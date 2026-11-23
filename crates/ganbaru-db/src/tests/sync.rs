@@ -5,7 +5,9 @@ fn version_values_may_be_elided_and_references_follow_their_row() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (1, 'row-a', 'live');
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (1, 'row-a', zeroblob(16), 'live');
              INSERT INTO sync_register_versions
                  (table_id, row_key, group_id, writer_id, seq, clock, value_hash, value)
              VALUES (1, 'row-a', 2, zeroblob(16), 3, 7, zeroblob(32), x'01'),
@@ -379,7 +381,9 @@ fn rows_start_visible_and_creations_cascade_with_their_row() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (1, 'row-a', 'live');",
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (1, 'row-a', zeroblob(16), 'live');",
         )
         .execute(&pool)
         .await

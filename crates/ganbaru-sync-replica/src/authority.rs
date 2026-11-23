@@ -156,6 +156,8 @@ pub async fn ensure_charter(
     let charter = sign_charter(
         &Charter {
             space: ctx.space,
+            founder: founding.person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: founding.device_id.to_string(),
             anchor_device_key: anchor.device.public_key(),
             anchor_tls_fingerprint: founding.tls_fingerprint,

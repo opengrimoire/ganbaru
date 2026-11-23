@@ -145,6 +145,9 @@ impl Manifest {
         for problem in self.order_problems(&self.reference_dependencies()) {
             let _ = writeln!(problems, "{problem}");
         }
+        for problem in self.scope_problems() {
+            let _ = writeln!(problems, "{problem}");
+        }
         if problems.is_empty() {
             Ok(())
         } else {

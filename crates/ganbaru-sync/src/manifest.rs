@@ -25,6 +25,7 @@ use crate::assets::{AssetClass, LocalAssetColumn};
 use crate::domains::themes::is_theme_id;
 
 pub mod order;
+pub mod scopes;
 pub mod summary;
 mod validate;
 pub mod vault;
@@ -58,6 +59,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_writers",
     "sync_ops",
     "sync_rows",
+    "sync_scopes",
     "sync_register_versions",
     "sync_version_refs",
     "sync_tombstones",
@@ -1061,6 +1063,9 @@ pub struct Manifest {
     pub local: &'static [&'static str],
     /// Engine tables: [`SYNC_TABLES`] and the domains' engine-side tables.
     pub engine: &'static [&'static str],
+    /// Scope and write rule of each replicated table, empty when the manifest declares none
+    /// (see [`scopes`]).
+    pub scopes: &'static [scopes::TableScope],
 }
 
 impl Manifest {
@@ -1103,6 +1108,7 @@ impl Manifest {
             derived: leak(derived),
             local: leak(local),
             engine: leak(engine),
+            scopes: &[],
         }
     }
 

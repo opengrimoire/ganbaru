@@ -20,8 +20,8 @@ pub use card::{
 pub use display_text::{DisplayTextError, is_disallowed_display_character, validate_display_text};
 pub use identity::{
     PUBLIC_KEY_BYTES, PUBLIC_KEY_TEXT_LENGTH, PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES,
-    SignatureError, is_small_order_public_key, is_valid_public_key_text, nonces_match,
-    random_bytes, verify,
+    SignatureError, is_contact_id, is_small_order_public_key, is_valid_public_key_text,
+    nonces_match, random_bytes, verify,
 };
 pub use request::{
     CARD_NONCE_BYTES, CLOCK_TOLERANCE_DAYS, REQUEST_SIGNATURE_DOMAIN, REQUEST_TTL_DAYS,

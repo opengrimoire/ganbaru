@@ -1,3 +1,5 @@
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
+import { notesLocalUserDisplayName } from "$lib/notes/collaboration/local-user";
 import { notesErrorDetail } from "$lib/notes/failure";
 import {
   acceptNotesSuggestion,
@@ -16,9 +18,9 @@ import {
   toggleNotesCommentReaction,
   updateNotesComment,
 } from "$lib/api/notes";
-import { blockPlainText } from "$lib/notes/blocks/factory";
+import { blockEditableRichText } from "$lib/notes/blocks/factory";
 import {
-  notesCommentAnchorDraft,
+  notesCommentAnchorDraftFromRichText,
   notesCommentBodyRichText,
   notesCommentIsEmpty,
   notesCommentParentKey,
@@ -27,7 +29,7 @@ import {
 import {
   notesApplySuggestionToBlock,
   notesSuggestionCreateRequest,
-  notesSuggestionDraft,
+  notesSuggestionDraftFromRichText,
   type NotesSuggestionDraft,
 } from "$lib/notes/collaboration/suggestions";
 import type {
@@ -76,6 +78,8 @@ export function createNotesCollaborationController(
   let suggestionsError = $state<string | null>(null);
   let suggestionsIncludeDecided = $state(false);
   let localUser = $state<NotesLocalUser | null>(null);
+  registerNotesMentionLabelSource("user", (personId) =>
+    localUser?.id === personId ? notesLocalUserDisplayName(localUser.display_name) : null);
   let localUserLoading = $state(false);
   let localUserError = $state<string | null>(null);
   let pageNotificationLevel = $state<NotesPageNotificationLevel | null>(null);
@@ -242,7 +246,7 @@ export function createNotesCollaborationController(
   async function startInlineComment(blockId: string, start: number, end: number): Promise<void> {
     const block = context.readBlocksById()[blockId];
     if (!block) return;
-    const anchor = notesCommentAnchorDraft(blockPlainText(block), start, end);
+    const anchor = notesCommentAnchorDraftFromRichText(blockEditableRichText(block), start, end);
     if (!anchor) return;
     await context.flushBlockSave(blockId);
     activeCommentParent = { type: "block_id", block_id: blockId };
@@ -253,7 +257,7 @@ export function createNotesCollaborationController(
   async function startInlineSuggestion(blockId: string, start: number, end: number): Promise<void> {
     const block = context.readBlocksById()[blockId];
     if (!block) return;
-    const draft = notesSuggestionDraft(block.id, blockPlainText(block), start, end);
+    const draft = notesSuggestionDraftFromRichText(block.id, blockEditableRichText(block), start, end);
     if (!draft) return;
     await context.flushBlockSave(blockId);
     activeSuggestionDraft = draft;

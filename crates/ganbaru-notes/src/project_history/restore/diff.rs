@@ -39,7 +39,10 @@ const RESTORE_TABLES: [(&str, &[&str]); 24] = [
         &["template_id", "ordinal"],
     ),
     ("notes_page_aliases", &["id"]),
-    ("notes_page_notification_settings", &["page_id", "user_id"]),
+    (
+        "notes_page_notification_settings",
+        &["page_id", "person_id"],
+    ),
     ("notes_comment_threads", &["id"]),
     ("notes_comments", &["id"]),
     (
@@ -47,8 +50,8 @@ const RESTORE_TABLES: [(&str, &[&str]); 24] = [
         &["comment_id", "created_by", "emoji"],
     ),
     ("notes_comment_thread_anchors", &["thread_id"]),
-    ("notes_comment_thread_reads", &["thread_id", "user_id"]),
-    ("notes_comment_thread_mutes", &["thread_id", "user_id"]),
+    ("notes_comment_thread_reads", &["thread_id", "person_id"]),
+    ("notes_comment_thread_mutes", &["thread_id", "person_id"]),
     ("notes_suggestions", &["id"]),
     ("notes_mention_notifications", &["id"]),
     (

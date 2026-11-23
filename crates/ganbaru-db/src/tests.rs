@@ -21,6 +21,7 @@ mod query_plans;
 mod quick_notes;
 mod schema_catalog;
 mod sync;
+mod sync_spaces;
 mod themes;
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

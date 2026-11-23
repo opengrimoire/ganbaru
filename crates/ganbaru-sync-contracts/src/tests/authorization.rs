@@ -1,21 +1,20 @@
 use super::fixtures::{
-    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, authorization_operation, device_key,
-    enroll_entry, golden_authorization_log, golden_charter, other_writer_id, person, proposal,
-    space, writer_id, writer_key,
+    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, authorization_operation, enroll_entry,
+    golden_authorization_log, golden_charter, other_writer_id, proposal, space, writer_id,
+    writer_key,
 };
 use super::golden::assert_vector;
 use crate::authorization::entry_hash;
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
 use crate::op::{AUTHORIZATION_FORMAT_VERSION, FORMAT_VERSION, OPERATION_MAGIC};
-use crate::signing::{CHARTER_HASH_DOMAIN, PROPOSAL_DOMAIN, domain_digest};
+use crate::signing::PROPOSAL_DOMAIN;
 use crate::{
-    AdminKeyPair, AuthorizationError, AuthorizationRecord, CharterError, Content, DeviceRole,
-    Enroll, Entry, Envelope, Handover, LateResolution, LateRow, OperationError, OperationKind,
-    PayloadError, Proposal, ProposalRejection, Remove, ResolveLate, Sequencing, SignedCharter,
-    SignedProposal, TableId, Yield, sign_proposal,
+    AdminKeyPair, AuthorizationError, AuthorizationRecord, Content, DeviceRole, Enroll, Entry,
+    Envelope, Handover, LateResolution, LateRow, OperationError, OperationKind, PayloadError,
+    Proposal, ProposalRejection, Remove, ResolveLate, Sequencing, SignedProposal, TableId, Yield,
+    sign_proposal,
 };
-use ganbaru_contacts::PersonKeyPair;
 use std::collections::BTreeSet;
 
 fn record(entry: Entry, sequencing: Sequencing, revision: u64) -> AuthorizationRecord {
@@ -530,28 +529,4 @@ fn rejection_reasons_are_a_closed_stable_set() {
         ProposalRejection::from_u8(ProposalRejection::ALL.len() as u8),
         None
     );
-}
-
-#[test]
-fn charters_decode_before_the_person_key_and_verify_against_it() {
-    let charter = golden_charter();
-    let decoded = SignedCharter::decode(&charter.encode()).unwrap();
-    assert_eq!(decoded, charter);
-    assert_eq!(decoded.verify(&person().public_key()), Ok(()));
-    let (_, stranger) = PersonKeyPair::generate().unwrap();
-    assert_eq!(
-        decoded.verify(&stranger.public_key()),
-        Err(CharterError::Signature)
-    );
-    assert_eq!(
-        charter.hash(),
-        domain_digest(CHARTER_HASH_DOMAIN, &[&charter.encode()])
-    );
-    assert_eq!(charter.charter.anchor_device_key, device_key().public_key());
-    let mut version = charter.encode();
-    version[0] = 2;
-    assert_eq!(SignedCharter::decode(&version), Err(CharterError::Version));
-    let mut trailing = charter.encode();
-    trailing.push(0);
-    assert!(SignedCharter::decode(&trailing).is_err());
 }

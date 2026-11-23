@@ -205,7 +205,7 @@ fn backlinks_include_page_mentions() {
         assert_eq!(backlinks_json[0]["source_page"]["id"], PAGE_A);
         assert_eq!(backlinks_json[0]["source_block_id"], BLOCK_C);
         assert_eq!(backlinks_json[0]["reference_type"], "page_mention");
-        assert_eq!(backlinks_json[0]["snippet"], "See Target page");
+        assert_eq!(backlinks_json[0]["snippet"], "See");
     });
 }
 

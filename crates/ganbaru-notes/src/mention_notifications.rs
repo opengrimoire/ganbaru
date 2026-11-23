@@ -87,13 +87,13 @@ pub async fn page_notification_settings(
 ) -> Result<NotePageNotificationSettingsDto, String> {
     let page_id = page_id.trim();
     require_uuid(page_id, "page_id")?;
-    let local_user_id = crate::comments::current_local_user_id(pool).await?;
+    let local_person_id = crate::comments::current_local_person_id(pool).await?;
     ensure_live_page(pool, page_id).await?;
     let level: Option<String> = sqlx::query_scalar(
-        "SELECT level FROM notes_page_notification_settings WHERE page_id = ? AND user_id = ?",
+        "SELECT level FROM notes_page_notification_settings WHERE page_id = ? AND person_id = ?",
     )
     .bind(page_id)
-    .bind(&local_user_id)
+    .bind(&local_person_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("load notes page notification level: {e}"))?;
@@ -116,27 +116,27 @@ pub async fn set_page_notification_level(
     if !PAGE_NOTIFICATION_LEVELS.contains(&level) {
         return Err("page notification level must be all, mentions, or none".to_string());
     }
-    let local_user_id = crate::comments::current_local_user_id(pool).await?;
+    let local_person_id = crate::comments::current_local_person_id(pool).await?;
     ensure_live_page(pool, page_id).await?;
     if level == PAGE_NOTIFICATION_LEVEL_ALL {
         sqlx::query(
-            "DELETE FROM notes_page_notification_settings WHERE page_id = ? AND user_id = ?",
+            "DELETE FROM notes_page_notification_settings WHERE page_id = ? AND person_id = ?",
         )
         .bind(page_id)
-        .bind(&local_user_id)
+        .bind(&local_person_id)
         .execute(pool)
         .await
         .map_err(|e| format!("reset notes page notification level: {e}"))?;
     } else {
         sqlx::query(
-            "INSERT INTO notes_page_notification_settings (page_id, user_id, level)
+            "INSERT INTO notes_page_notification_settings (page_id, person_id, level)
              VALUES (?, ?, ?)
-             ON CONFLICT(page_id, user_id) DO UPDATE
+             ON CONFLICT(page_id, person_id) DO UPDATE
              SET level = excluded.level,
                  updated_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
         )
         .bind(page_id)
-        .bind(&local_user_id)
+        .bind(&local_person_id)
         .bind(level)
         .execute(pool)
         .await
@@ -501,7 +501,7 @@ async fn replace_source_candidates(
 async fn active_pending_notification_rows(
     pool: &SqlitePool,
 ) -> Result<Vec<NoteMentionNotificationRow>, String> {
-    let local_user_id = crate::comments::current_local_user_id(pool).await?;
+    let local_person_id = crate::comments::current_local_person_id(pool).await?;
     sqlx::query_as::<_, NoteMentionNotificationRow>(
         "SELECT notification.*,
                 page.title AS page_title,
@@ -514,7 +514,7 @@ async fn active_pending_notification_rows(
                         FROM notes_comments AS muted_comment
                         JOIN notes_comment_thread_mutes AS mute
                           ON mute.thread_id = muted_comment.thread_id
-                         AND mute.user_id = ?1
+                         AND mute.person_id = ?1
                         WHERE muted_comment.id = notification.comment_id
                     ) THEN 1
                     ELSE 0
@@ -523,9 +523,10 @@ async fn active_pending_notification_rows(
          JOIN notes_pages AS page ON page.id = notification.page_id
          LEFT JOIN notes_page_notification_settings AS settings
            ON settings.page_id = notification.page_id
-          AND settings.user_id = ?1
+          AND settings.person_id = ?1
          WHERE notification.status = 'pending'
            AND notification.suppressed_by_history_restore = 0
+           AND (notification.kind <> 'user_mention' OR notification.target_id = ?1)
            AND page.in_trash = 0
            AND page.archived = 0
            AND (
@@ -579,7 +580,7 @@ async fn active_pending_notification_rows(
                   notification.created_time ASC,
                   notification.id ASC",
     )
-    .bind(&local_user_id)
+    .bind(&local_person_id)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("list pending notes mention notifications: {e}"))

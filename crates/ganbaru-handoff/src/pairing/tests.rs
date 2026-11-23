@@ -1676,6 +1676,8 @@ fn pinned_charter(
     let charter = ganbaru_sync_contracts::sign_charter(
         &ganbaru_sync_contracts::Charter {
             space: ganbaru_sync_contracts::SpaceId::personal(vault_id),
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: anchor_device_id.to_string(),
             anchor_device_key: ganbaru_sync_contracts::DevicePublicKey::from_bytes([3; 32]),
             anchor_tls_fingerprint: Sha256::digest(certificate).into(),

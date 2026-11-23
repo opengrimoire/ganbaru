@@ -13,6 +13,7 @@
   import { isNotesUuid } from "$lib/notes/links/block-link";
   import { notesLinkTarget, openNotesTextLink } from "$lib/notes/links/navigation";
   import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { notesMentionItemLabel } from "$lib/notes/rich-text/mention-labels";
   import { notesLabeledRoute, notesPageLocationHeading } from "$lib/notes/rich-text/mention-preview";
   import type { NotesDatabaseReference } from "$lib/notes/types";
   import Database from "@lucide/svelte/icons/database";
@@ -68,7 +69,9 @@
     : database ? `#notes?page=${database.page_id}&block=${database.block_id}`
       : providedTarget?.blockId === referenceId ? `#notes?page=${providedTarget.pageId}&block=${referenceId}` : null);
   const href = $derived(destination ?? (isValidReference ? `#notes?block=${referenceId}` : undefined));
-  const fallbackTitle = $derived(reference.plain_text.trim() || t("notes.untitled"));
+  /** The title as this device resolves it now, so a rename shows without reloading the block. */
+  const shownText = $derived(notesMentionItemLabel(reference) ?? text);
+  const fallbackTitle = $derived(shownText.trim() || t("notes.untitled"));
   /** A page's location ends with its own title; a database's location ends with the page that holds it. */
   const heading = $derived(referenceType === "database"
     ? { route: notesLabeledRoute(location, t("notes.untitled")), title: database?.title.trim() || fallbackTitle }
@@ -223,7 +226,7 @@
   onpointerdown={handlePointerDown}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render referenceIcon("1em", 1.75)}</span>{/if}{text}</a>{#if preview.open && anchor}<NotesMentionPreviewCard
+>{#if showIcon}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render referenceIcon("1em", 1.75)}</span>{/if}{shownText}</a>{#if preview.open && anchor}<NotesMentionPreviewCard
   {anchor}
   id={previewId}
   route={heading.route}

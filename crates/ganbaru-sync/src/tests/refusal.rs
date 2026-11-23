@@ -398,10 +398,11 @@ fn distractions_settings_survive_a_hidden_row() {
         take(&mut replicas, 0, 1).await.unwrap();
         // The merge state a change from an excluded forked branch leaves for a row with no
         // creation.
+        let space = replicas[0].ctx.space.to_hex();
         replicas[0]
             .exec(&format!(
-                "INSERT INTO sync_rows (table_id, row_key, state, creation_pending)
-                 VALUES ({}, {}, 'live', 1)",
+                "INSERT INTO sync_rows (table_id, row_key, space_id, state, creation_pending)
+                 VALUES ({}, {}, X'{space}', 'live', 1)",
                 SETTINGS_TABLE.0,
                 quoted(SETTINGS_KEY),
             ))

@@ -246,6 +246,86 @@ fn repeated_resolve_and_reopen_keep_the_first_transition() {
 }
 
 #[test]
+fn comments_are_authored_by_the_person_id_and_only_the_author_changes_them() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let local_person_id = {
+            let mut connection = pool.acquire().await.unwrap();
+            local_user::current_person_id(&mut connection)
+                .await
+                .unwrap()
+        };
+        assert!(local_person_id.starts_with("person:"));
+        let thread = comments::create_comment(
+            &pool,
+            NoteCommentCreate {
+                id: COMMENT_A.to_string(),
+                parent: Some(page_parent(PAGE_A)),
+                discussion_id: None,
+                anchor: None,
+                rich_text: vec![rich_text("Mine")],
+                attachments: None,
+            },
+        )
+        .await
+        .unwrap();
+        let thread_id = serde_json::to_value(thread).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let stored_author: String =
+            sqlx::query_scalar("SELECT created_by FROM notes_comments WHERE id = ?")
+                .bind(COMMENT_A)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored_author, local_person_id);
+
+        let other_person = format!("person:{}", "A".repeat(32));
+        sqlx::query(
+            "INSERT INTO notes_comments (id, thread_id, rich_text, plain_text, created_by)
+             VALUES (?, ?, '[]', 'Theirs', ?)",
+        )
+        .bind(COMMENT_B)
+        .bind(&thread_id)
+        .bind(&other_person)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let edit = comments::update_comment(
+            &pool,
+            COMMENT_B,
+            NoteCommentUpdate {
+                rich_text: vec![rich_text("Forged")],
+                attachments: None,
+            },
+        )
+        .await;
+        assert_eq!(
+            edit.err().as_deref(),
+            Some("only the author can change a comment")
+        );
+        let removal = comments::delete_comment(&pool, COMMENT_B).await;
+        assert_eq!(
+            removal.err().as_deref(),
+            Some("only the author can change a comment")
+        );
+        let own_edit = comments::update_comment(
+            &pool,
+            COMMENT_A,
+            NoteCommentUpdate {
+                rich_text: vec![rich_text("Edited")],
+                attachments: None,
+            },
+        )
+        .await;
+        assert!(own_edit.is_ok());
+    });
+}
+
+#[test]
 fn comment_unread_state_tracks_local_identity() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
@@ -271,7 +351,7 @@ fn comment_unread_state_tracks_local_identity() {
         let thread_id = thread_value["id"].as_str().unwrap().to_string();
         assert_eq!(thread_value["unread"], false);
 
-        sqlx::query("DELETE FROM notes_comment_thread_reads WHERE thread_id = ? AND user_id = ?")
+        sqlx::query("DELETE FROM notes_comment_thread_reads WHERE thread_id = ? AND person_id = ?")
             .bind(&thread_id)
             .bind(&local_user_id)
             .execute(&pool)

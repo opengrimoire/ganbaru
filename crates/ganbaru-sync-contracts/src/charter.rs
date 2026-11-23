@@ -1,15 +1,23 @@
 //! Space charter: revision 0 of a space's authorization log.
 //!
-//! Big endian: version (1) | space id (16) | anchor device id length (1) and device id | anchor
-//! device public key (32) | anchor TLS fingerprint (32) | anchor admin public key (32) | recovery
-//! admin public key (32) | initial discovery key (32) | created at milliseconds (8) | person
-//! signature (64) over the charter domain and everything before it.
+//! Big endian: version (1) | space id (16) | founder person public key (32) | space kind tag (1),
+//! for a shared space followed by parent space id (16), scope kind (1), and root key length (1)
+//! and root key | anchor device id length (1) and device id | anchor device public key (32) |
+//! anchor TLS fingerprint (32) | anchor admin public key (32) | recovery admin public key (32) |
+//! initial discovery key (32) | created at milliseconds (8) | person signature (64) over the
+//! charter domain and everything before it.
+//!
+//! The founder signs the charter with their person key. A personal space's id derives from the
+//! vault id, which the charter does not carry, so a receiver checks it against the vault it
+//! pinned. A shared space's id derives from every other charter field, and decoding refuses a
+//! shared charter whose id does not match, so the id commits to the founder, the parent, the
+//! root, and the first anchor.
 //!
 //! The charter enrolls the first anchor as an admin desktop holding the anchor admin key, so the
-//! anchor signs its own proposals from revision 1 on. The person key that signs a charter is the vault owner's key. Decoding does not verify the
-//! signature, because a receiver may hold the charter before the person key arrives; verification
-//! is a separate step against the person key the receiver trusts. The charter hash is the
-//! previous entry hash of authorization revision 1.
+//! anchor signs its own proposals from revision 1 on. Decoding does not verify the signature,
+//! because a receiver may hold the charter before it trusts the founder's key; verification is a
+//! separate step against the person key the receiver trusts. The charter hash is the previous
+//! entry hash of authorization revision 1.
 
 use crate::bounds::{DISCOVERY_KEY_BYTES, MAX_CHARTER_BYTES, TLS_FINGERPRINT_BYTES};
 use crate::certificate::{CertificateError, read_device_id, validate_device_id};
@@ -19,10 +27,11 @@ use crate::keys::{AdminPublicKey, DevicePublicKey, PUBLIC_KEY_BYTES};
 use crate::signing::{
     CHARTER_DOMAIN, CHARTER_HASH_DOMAIN, Digest32, domain_digest, domain_message,
 };
+use crate::space::SpaceKind;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, verify};
 use std::fmt;
 
-const CHARTER_VERSION: u8 = 1;
+const CHARTER_VERSION: u8 = 2;
 
 /// A charter that cannot be signed, decoded, or verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +42,11 @@ pub enum CharterError {
     Version,
     /// The anchor device id is not a valid identifier.
     DeviceId,
-    /// The person signature does not verify against the expected person key.
+    /// A shared space's id does not derive from its charter.
+    SpaceId,
+    /// The person key that signs or verifies the charter is not its founder.
+    Founder,
+    /// The person signature does not verify against the founder's person key.
     Signature,
 }
 
@@ -43,6 +56,10 @@ impl fmt::Display for CharterError {
             Self::Codec(error) => write!(formatter, "space charter: {error}"),
             Self::Version => formatter.write_str("space charter version is unsupported"),
             Self::DeviceId => formatter.write_str("space charter anchor device id is invalid"),
+            Self::SpaceId => {
+                formatter.write_str("shared space id does not derive from its charter")
+            }
+            Self::Founder => formatter.write_str("space charter founder is another person"),
             Self::Signature => formatter.write_str("space charter signature does not verify"),
         }
     }
@@ -70,6 +87,10 @@ impl From<CertificateError> for CharterError {
 pub struct Charter {
     /// The space the charter founds.
     pub space: SpaceId,
+    /// Person key of the founder, who signs the charter and owns the space.
+    pub founder: PersonPublicKey,
+    /// Whether the space is personal or shared, and for a shared space its parent and root.
+    pub kind: SpaceKind,
     /// Device id of the first anchor.
     pub anchor_device_id: String,
     /// Device public key of the first anchor.
@@ -86,6 +107,52 @@ pub struct Charter {
     pub created_at_ms: i64,
 }
 
+impl Charter {
+    /// The id a shared space with this charter has: a digest of every field but the space id.
+    /// `None` for a personal space, whose id derives from its vault id instead.
+    pub fn shared_space_id(&self) -> Option<SpaceId> {
+        match self.kind {
+            SpaceKind::Personal => None,
+            SpaceKind::Shared { .. } => {
+                let mut writer = Writer::default();
+                self.encode_fields(None, &mut writer);
+                Some(SpaceId::shared(writer.as_bytes()))
+            }
+        }
+    }
+
+    /// Refuses a shared charter whose space id does not derive from its other fields.
+    fn check_space_id(&self) -> Result<(), CharterError> {
+        match self.shared_space_id() {
+            Some(derived) if derived != self.space => Err(CharterError::SpaceId),
+            _ => Ok(()),
+        }
+    }
+
+    /// Appends the unsigned encoding, with the space id only when `space` names it.
+    fn encode_fields(&self, space: Option<&SpaceId>, writer: &mut Writer) {
+        writer.u8(CHARTER_VERSION);
+        if let Some(space) = space {
+            writer.raw(space.as_bytes());
+        }
+        writer.raw(self.founder.as_bytes());
+        self.kind.encode_into(writer);
+        writer.bytes_u8(self.anchor_device_id.as_bytes());
+        writer.raw(self.anchor_device_key.as_bytes());
+        writer.raw(&self.anchor_tls_fingerprint);
+        writer.raw(self.anchor_admin_key.as_bytes());
+        writer.raw(self.recovery_admin_key.as_bytes());
+        writer.raw(&self.discovery_key);
+        writer.i64(self.created_at_ms);
+    }
+
+    fn signed_message(&self) -> Vec<u8> {
+        let mut writer = Writer::default();
+        self.encode_fields(Some(&self.space), &mut writer);
+        domain_message(CHARTER_DOMAIN, writer.as_bytes())
+    }
+}
+
 /// A charter with its person signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedCharter {
@@ -95,27 +162,18 @@ pub struct SignedCharter {
     pub signature: [u8; SIGNATURE_BYTES],
 }
 
-fn encode_unsigned(charter: &Charter, writer: &mut Writer) {
-    writer.u8(CHARTER_VERSION);
-    writer.raw(charter.space.as_bytes());
-    writer.bytes_u8(charter.anchor_device_id.as_bytes());
-    writer.raw(charter.anchor_device_key.as_bytes());
-    writer.raw(&charter.anchor_tls_fingerprint);
-    writer.raw(charter.anchor_admin_key.as_bytes());
-    writer.raw(charter.recovery_admin_key.as_bytes());
-    writer.raw(&charter.discovery_key);
-    writer.i64(charter.created_at_ms);
-}
-
-/// Signs a charter with the vault owner's person key.
+/// Signs a charter with the founder's person key. Refuses a key other than the charter's founder
+/// and a shared charter whose space id does not derive from it.
 pub fn sign_charter(
     charter: &Charter,
     person: &PersonKeyPair,
 ) -> Result<SignedCharter, CharterError> {
     validate_device_id(&charter.anchor_device_id)?;
-    let mut writer = Writer::default();
-    encode_unsigned(charter, &mut writer);
-    let signature = person.sign(&domain_message(CHARTER_DOMAIN, writer.as_bytes()));
+    if person.public_key() != charter.founder {
+        return Err(CharterError::Founder);
+    }
+    charter.check_space_id()?;
+    let signature = person.sign(&charter.signed_message());
     Ok(SignedCharter {
         charter: charter.clone(),
         signature,
@@ -125,7 +183,8 @@ pub fn sign_charter(
 impl SignedCharter {
     /// Appends the canonical encoding.
     pub fn encode_into(&self, writer: &mut Writer) {
-        encode_unsigned(&self.charter, writer);
+        self.charter
+            .encode_fields(Some(&self.charter.space), writer);
         writer.raw(&self.signature);
     }
 
@@ -136,12 +195,15 @@ impl SignedCharter {
         writer.into_bytes()
     }
 
-    /// Reads one charter without verifying its signature.
+    /// Reads one charter without verifying its signature. Refuses a shared charter whose space
+    /// id does not derive from it.
     pub fn decode_from(reader: &mut Reader<'_>) -> Result<Self, CharterError> {
         if reader.u8()? != CHARTER_VERSION {
             return Err(CharterError::Version);
         }
         let space = SpaceId::from_bytes(reader.array()?);
+        let founder = PersonPublicKey::from_bytes(reader.array()?);
+        let kind = SpaceKind::decode_from(reader)?;
         let anchor_device_id = read_device_id(reader)?;
         let anchor_device_key = DevicePublicKey::from_bytes(reader.array::<PUBLIC_KEY_BYTES>()?);
         let anchor_tls_fingerprint = reader.array()?;
@@ -150,19 +212,20 @@ impl SignedCharter {
         let discovery_key = reader.array()?;
         let created_at_ms = reader.i64()?;
         let signature = reader.array()?;
-        Ok(Self {
-            charter: Charter {
-                space,
-                anchor_device_id,
-                anchor_device_key,
-                anchor_tls_fingerprint,
-                anchor_admin_key,
-                recovery_admin_key,
-                discovery_key,
-                created_at_ms,
-            },
-            signature,
-        })
+        let charter = Charter {
+            space,
+            founder,
+            kind,
+            anchor_device_id,
+            anchor_device_key,
+            anchor_tls_fingerprint,
+            anchor_admin_key,
+            recovery_admin_key,
+            discovery_key,
+            created_at_ms,
+        };
+        charter.check_space_id()?;
+        Ok(Self { charter, signature })
     }
 
     /// Decodes a complete charter encoding without verifying its signature.
@@ -176,16 +239,14 @@ impl SignedCharter {
         Ok(charter)
     }
 
-    /// Verifies the person signature against the vault owner's person key.
+    /// Verifies that `person`, the key the receiver trusts as the space's founder, is the
+    /// charter's founder and signed it.
     pub fn verify(&self, person: &PersonPublicKey) -> Result<(), CharterError> {
-        let mut writer = Writer::default();
-        encode_unsigned(&self.charter, &mut writer);
-        verify(
-            person,
-            &domain_message(CHARTER_DOMAIN, writer.as_bytes()),
-            &self.signature,
-        )
-        .map_err(|_| CharterError::Signature)
+        if *person != self.charter.founder {
+            return Err(CharterError::Founder);
+        }
+        verify(person, &self.charter.signed_message(), &self.signature)
+            .map_err(|_| CharterError::Signature)
     }
 
     /// Charter hash over the signed encoding: the previous entry hash of revision 1.

@@ -62,6 +62,15 @@ pub async fn add_page_alias(
         .await
         .map_err(|e| format!("begin notes page alias create: {e}"))?;
     ensure_active_page_tx(&mut tx, page_id).await?;
+    let taken: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM notes_page_aliases WHERE normalized_alias = ? LIMIT 1")
+            .bind(&normalized_alias)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("check notes page alias: {e}"))?;
+    if taken.is_some() {
+        return Err("page alias already exists".to_string());
+    }
     sqlx::query(
         "INSERT INTO notes_page_aliases (id, page_id, alias, normalized_alias)
          VALUES (?, ?, ?, ?)",

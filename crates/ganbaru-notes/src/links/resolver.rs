@@ -56,15 +56,26 @@ pub async fn local_link_resolver(pool: &SqlitePool) -> Result<LocalLinkResolver,
             insert_ambiguous_target(&mut title_targets, normalized, row.id);
         }
     }
-    let alias_targets = aliases
-        .into_iter()
-        .map(|row| (row.normalized_alias, row.page_id))
-        .collect();
+    let alias_targets = preferred_alias_targets(aliases);
     Ok(LocalLinkResolver {
         active_page_ids,
         alias_targets,
         title_targets,
     })
+}
+
+/// Maps each normalized name to one page. Names are unique per space, not per vault, so the same name
+/// can exist in two spaces; the earliest created name wins, with the lowest row id as the tie break,
+/// so every device resolves the same link to the same page.
+fn preferred_alias_targets(mut aliases: Vec<NotePageAliasRow>) -> HashMap<String, String> {
+    aliases.sort_by(|left, right| {
+        (&left.created_time, &left.id).cmp(&(&right.created_time, &right.id))
+    });
+    let mut targets = HashMap::with_capacity(aliases.len());
+    for row in aliases {
+        targets.entry(row.normalized_alias).or_insert(row.page_id);
+    }
+    targets
 }
 
 pub fn page_ids_from_local_notes_url(url: &str, resolver: &LocalLinkResolver) -> Vec<String> {

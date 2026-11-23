@@ -1,0 +1,891 @@
+//! Scope and write rules: which space each replicated row lives in, and what a member needs to
+//! write it there.
+//!
+//! A shared space hangs from one scope root row, recorded in `sync_scopes`. Every other row finds
+//! its home by walking its declared parents to the nearest scope root; a row whose walk reaches
+//! no root lives in the personal space. Rules name parents by reference column, by key parent,
+//! or by the row that references this one, in the order the walk tries them: the first parent
+//! that is set decides. Tables that never leave the personal space are [`ScopeRule::Personal`].
+//!
+//! Write rules are declared here with the scope rules so one table entry says where a row lives
+//! and who may change it; the capability check applies once spaces carry roles.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use ganbaru_sync_contracts::{ScopeKind, TableId};
+
+use super::vault::notes::{MAX_BLOCK_DEPTH, MAX_FOLDER_DEPTH, MAX_PAGE_DEPTH};
+use super::vault::{
+    calendar, chat, contacts, distractions, focus, music, notes, preferences, projects,
+    quick_notes, themes,
+};
+use super::{Manifest, MergeKind, TableSpec};
+
+/// Longest parent walk a home resolution takes. Each nested page level adds at most its block
+/// nesting, a database, and a data source, and folders and a project sit above the top page, so
+/// every real walk stays below it; it only stops a corrupt or adversarial chain.
+pub const MAX_SCOPE_DEPTH: usize =
+    MAX_PAGE_DEPTH as usize * (MAX_BLOCK_DEPTH as usize + 3) + MAX_FOLDER_DEPTH as usize + 2;
+
+/// A permission a space role grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    /// Comment, react, and post messages.
+    Comment,
+    /// Change project tasks and their values.
+    EditTasks,
+    /// Change Notes pages and their content.
+    EditNotes,
+    /// Create, rename, and archive Chat channels and their memberships.
+    ManageChannels,
+    /// Invite people into the space.
+    Invite,
+    /// Change member roles and remove members.
+    ManageMembers,
+    /// Change the space itself: its root row, structure, and shared definitions.
+    ManageSpace,
+}
+
+impl Capability {
+    /// Stable name used in the manifest summary.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Comment => "comment",
+            Self::EditTasks => "edit_tasks",
+            Self::EditNotes => "edit_notes",
+            Self::ManageChannels => "manage_channels",
+            Self::Invite => "invite",
+            Self::ManageMembers => "manage_members",
+            Self::ManageSpace => "manage_space",
+        }
+    }
+}
+
+/// One parent a home walk may follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parent {
+    /// The row a reference column of this row names.
+    Column(&'static str),
+    /// The key parent row, which has the same key (see [`TableSpec::key_parent`]).
+    Key,
+    /// The row of `table` whose reference `column` names this row. It declares a containment
+    /// rule: at most one `table` row may name a given row, so a create that names a row that
+    /// already exists or that another row already names breaks it. A row that several rows
+    /// name resolves as contested and is never placed by any of them.
+    ReferencedBy {
+        /// Referencing table.
+        table: TableId,
+        /// Its reference column into this table.
+        column: &'static str,
+    },
+}
+
+/// Where the rows of a table live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeRule {
+    /// Always in the personal space.
+    Personal,
+    /// A row that may root a shared space of `kind`; when it roots none, it lives where the
+    /// first set parent lives.
+    Root {
+        /// Scope kind recorded in `sync_scopes` for rows of this table.
+        kind: ScopeKind,
+        /// Parents above the root, nearest first.
+        parents: &'static [Parent],
+    },
+    /// A row that lives where its first set parent lives, or in the personal space when none is
+    /// set.
+    Under {
+        /// Parents, nearest first.
+        parents: &'static [Parent],
+        /// Longest chain of rows of this table one walk follows, for a table that is its own
+        /// parent.
+        nesting: Option<u8>,
+    },
+    /// A row whose immutable column names its space id directly.
+    InSpace(&'static str),
+}
+
+impl ScopeRule {
+    /// The declared parents.
+    pub const fn parents(&self) -> &'static [Parent] {
+        match self {
+            Self::Root { parents, .. } | Self::Under { parents, .. } => parents,
+            Self::Personal | Self::InSpace(_) => &[],
+        }
+    }
+}
+
+/// What a member needs to write a row of a table in a shared space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteRule {
+    /// Capability every write needs.
+    pub capability: Capability,
+    /// Capability a write needs instead when the row roots its space.
+    pub at_root: Option<Capability>,
+    /// Column naming the person who created the row, fixed at creation.
+    pub author: Option<&'static str>,
+    /// Column that must name the writing person.
+    pub person: Option<&'static str>,
+    /// Whether rows are only ever added, never changed or deleted.
+    pub append_only: bool,
+}
+
+impl WriteRule {
+    /// A write that needs `capability`.
+    pub const fn needs(capability: Capability) -> Self {
+        Self {
+            capability,
+            at_root: None,
+            author: None,
+            person: None,
+            append_only: false,
+        }
+    }
+
+    /// The same rule, needing `capability` for a write to the space's root row.
+    pub const fn at_root(self, capability: Capability) -> Self {
+        Self {
+            at_root: Some(capability),
+            ..self
+        }
+    }
+
+    /// The same rule, bound to the author `column`.
+    pub const fn author(self, column: &'static str) -> Self {
+        Self {
+            author: Some(column),
+            ..self
+        }
+    }
+
+    /// The same rule, bound to the person `column`.
+    pub const fn person(self, column: &'static str) -> Self {
+        Self {
+            person: Some(column),
+            ..self
+        }
+    }
+
+    /// The same rule for an append-only table.
+    pub const fn append_only(self) -> Self {
+        Self {
+            append_only: true,
+            ..self
+        }
+    }
+}
+
+/// The scope and write rule of one replicated table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableScope {
+    /// Replicated table.
+    pub table: TableId,
+    /// Where its rows live.
+    pub rule: ScopeRule,
+    /// What a write in a shared space needs; `None` for a personal table.
+    pub write: Option<WriteRule>,
+}
+
+/// A table that always lives in the personal space.
+pub const fn personal(table: TableId) -> TableScope {
+    TableScope {
+        table,
+        rule: ScopeRule::Personal,
+        write: None,
+    }
+}
+
+/// A table whose rows may root a space of `kind`.
+pub const fn root(
+    table: TableId,
+    kind: ScopeKind,
+    parents: &'static [Parent],
+    write: WriteRule,
+) -> TableScope {
+    TableScope {
+        table,
+        rule: ScopeRule::Root { kind, parents },
+        write: Some(write),
+    }
+}
+
+/// A table whose rows live with their first set parent.
+pub const fn under(table: TableId, parents: &'static [Parent], write: WriteRule) -> TableScope {
+    TableScope {
+        table,
+        rule: ScopeRule::Under {
+            parents,
+            nesting: None,
+        },
+        write: Some(write),
+    }
+}
+
+/// A table that is its own parent, walked through at most `nesting` of its rows in a row.
+pub const fn nested(
+    table: TableId,
+    parents: &'static [Parent],
+    nesting: u8,
+    write: WriteRule,
+) -> TableScope {
+    TableScope {
+        table,
+        rule: ScopeRule::Under {
+            parents,
+            nesting: Some(nesting),
+        },
+        write: Some(write),
+    }
+}
+
+const fn column(name: &'static str) -> Parent {
+    Parent::Column(name)
+}
+
+const COMMENT: WriteRule = WriteRule::needs(Capability::Comment);
+const EDIT_TASKS: WriteRule = WriteRule::needs(Capability::EditTasks);
+const EDIT_NOTES: WriteRule = WriteRule::needs(Capability::EditNotes);
+const MANAGE_CHANNELS: WriteRule = WriteRule::needs(Capability::ManageChannels);
+const MANAGE_SPACE: WriteRule = WriteRule::needs(Capability::ManageSpace);
+
+/// Quick notes stay personal.
+pub const QUICK_NOTES: &[TableScope] = &[
+    personal(quick_notes::TAGS_TABLE),
+    personal(quick_notes::NOTES_TABLE),
+];
+
+/// Portable preferences stay personal.
+pub const PREFERENCES: &[TableScope] = &[personal(preferences::PREFERENCES_TABLE)];
+
+/// User themes stay personal.
+pub const THEMES: &[TableScope] = &[personal(themes::THEMES_TABLE)];
+
+/// Contacts stay personal.
+pub const CONTACTS: &[TableScope] = &[
+    personal(contacts::CONTACTS_TABLE),
+    personal(contacts::REQUESTS_TABLE),
+    personal(contacts::CARD_TABLE),
+];
+
+/// The Music library stays personal.
+pub const MUSIC: &[TableScope] = &[
+    personal(music::ROOTS_TABLE),
+    personal(music::ITEMS_TABLE),
+    personal(music::SIGNALS_TABLE),
+    personal(music::STATISTICS_TABLE),
+    personal(music::LOCATIONS_TABLE),
+    personal(music::COLLECTIONS_TABLE),
+    personal(music::COLLECTION_ITEMS_TABLE),
+    personal(music::PLAYLISTS_TABLE),
+    personal(music::INTENDED_USES_TABLE),
+    personal(music::MEMBERSHIPS_TABLE),
+    personal(music::SNOOZES_TABLE),
+    personal(music::SOUNDSCAPES_TABLE),
+    personal(music::PRESETS_TABLE),
+    personal(music::PRESET_SOUNDS_TABLE),
+    personal(music::ASSIGNMENTS_TABLE),
+];
+
+/// A project roots its space. Project groups, view preferences, and custom emojis are each
+/// person's own arrangement.
+pub const PROJECTS: &[TableScope] = &[
+    personal(projects::GROUPS_TABLE),
+    root(
+        projects::PROJECTS_TABLE,
+        ScopeKind::Project,
+        &[],
+        MANAGE_SPACE,
+    ),
+    under(
+        projects::FOLDERS_TABLE,
+        &[column("project_id")],
+        MANAGE_SPACE,
+    ),
+    under(
+        projects::PRIMARY_FOLDERS_TABLE,
+        &[Parent::Key],
+        MANAGE_SPACE,
+    ),
+    under(
+        projects::SECTIONS_TABLE,
+        &[column("project_id")],
+        MANAGE_SPACE,
+    ),
+    under(
+        projects::STATUSES_TABLE,
+        &[column("project_id")],
+        MANAGE_SPACE,
+    ),
+    under(
+        projects::PRIORITIES_TABLE,
+        &[column("project_id")],
+        MANAGE_SPACE,
+    ),
+    under(projects::TAGS_TABLE, &[column("project_id")], EDIT_TASKS),
+    under(projects::TASKS_TABLE, &[column("project_id")], EDIT_TASKS),
+    under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::DEPENDENCIES_TABLE,
+        &[column("blocking_task_id")],
+        EDIT_TASKS,
+    ),
+    under(projects::TAG_LINKS_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::FIELDS_TABLE,
+        &[column("project_id")],
+        MANAGE_SPACE,
+    ),
+    under(projects::OPTIONS_TABLE, &[column("field_id")], MANAGE_SPACE),
+    under(projects::VALUES_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::CHANGE_EVENTS_TABLE,
+        &[column("task_id")],
+        EDIT_TASKS.append_only(),
+    ),
+    under(projects::VIEWS_TABLE, &[column("project_id")], MANAGE_SPACE),
+    personal(projects::VIEW_PREFERENCES_TABLE),
+    personal(projects::EMOJIS_TABLE),
+];
+
+/// Calendar stays personal, task to event links included.
+pub const CALENDAR: &[TableScope] = &[
+    personal(calendar::CALENDARS_TABLE),
+    personal(calendar::OBJECTS_TABLE),
+    personal(calendar::COMPONENTS_TABLE),
+    personal(calendar::EVENTS_TABLE),
+    personal(calendar::ARCHIVES_TABLE),
+    personal(calendar::ARCHIVE_OBJECTS_TABLE),
+    personal(calendar::TASK_EVENT_LINKS_TABLE),
+];
+
+/// Focus history stays personal.
+pub const FOCUS: &[TableScope] = &[
+    personal(focus::RUNS_TABLE),
+    personal(focus::SEGMENTS_TABLE),
+    personal(focus::RUN_EVENTS_TABLE),
+    personal(focus::DEVICE_ACTIVITY_TABLE),
+];
+
+/// The distraction blocker stays personal.
+pub const DISTRACTIONS: &[TableScope] = &[
+    personal(distractions::SETTINGS_TABLE),
+    personal(distractions::CATEGORY_RULES_TABLE),
+    personal(distractions::CUSTOM_CATEGORIES_TABLE),
+    personal(distractions::HOST_RULES_TABLE),
+    personal(distractions::APP_RULES_TABLE),
+    personal(distractions::USAGE_LIMITS_TABLE),
+    personal(distractions::USAGE_TOTALS_TABLE),
+    personal(distractions::BLOCK_EVENTS_TABLE),
+];
+
+/// Notes folders and pages root spaces; content lives with its page. Local users and assets,
+/// which no reference ties to a page, stay personal.
+pub const NOTES: &[TableScope] = &[
+    personal(notes::LOCAL_USERS_TABLE),
+    root(
+        notes::FOLDERS_TABLE,
+        ScopeKind::NotesFolder,
+        &[column("parent_folder_id"), column("project_id")],
+        EDIT_NOTES.at_root(Capability::ManageSpace),
+    ),
+    root(
+        notes::PAGES_TABLE,
+        ScopeKind::NotesPage,
+        &[
+            column("child_block_id"),
+            column("parent_data_source_id"),
+            column("parent_row_page_id"),
+            column("folder_id"),
+            column("project_id"),
+        ],
+        EDIT_NOTES.at_root(Capability::ManageSpace),
+    ),
+    nested(
+        notes::BLOCKS_TABLE,
+        &[column("parent_block_id"), column("parent_page_id")],
+        MAX_BLOCK_DEPTH,
+        EDIT_NOTES,
+    ),
+    under(notes::DATABASES_TABLE, &[column("block_id")], EDIT_NOTES),
+    under(
+        notes::DATA_SOURCES_TABLE,
+        &[column("database_id")],
+        EDIT_NOTES,
+    ),
+    under(
+        notes::DATA_SOURCE_TEMPLATES_TABLE,
+        &[column("data_source_id")],
+        EDIT_NOTES,
+    ),
+    under(notes::ALIASES_TABLE, &[column("page_id")], EDIT_NOTES),
+    under(
+        notes::PROPERTIES_TABLE,
+        &[column("data_source_id")],
+        EDIT_NOTES,
+    ),
+    under(notes::OPTIONS_TABLE, &[column("property_key")], EDIT_NOTES),
+    under(notes::VALUES_TABLE, &[column("page_id")], EDIT_NOTES),
+    under(
+        notes::RELATION_EDGES_TABLE,
+        &[column("source_page_id")],
+        EDIT_NOTES,
+    ),
+    under(
+        notes::VIEWS_TABLE,
+        &[column("data_source_id"), column("database_id")],
+        EDIT_NOTES,
+    ),
+    under(
+        notes::PAGE_TEMPLATES_TABLE,
+        &[column("source_page_id")],
+        EDIT_NOTES,
+    ),
+    under(
+        notes::THREADS_TABLE,
+        &[column("parent_block_id"), column("parent_page_id")],
+        COMMENT,
+    ),
+    under(notes::ANCHORS_TABLE, &[Parent::Key], COMMENT),
+    under(
+        notes::COMMENTS_TABLE,
+        &[column("thread_id")],
+        COMMENT.author("created_by"),
+    ),
+    under(
+        notes::SUGGESTIONS_TABLE,
+        &[column("block_id")],
+        COMMENT.author("created_by"),
+    ),
+    personal(notes::ASSETS_TABLE),
+    under(
+        notes::REACTIONS_TABLE,
+        &[column("comment_id")],
+        COMMENT.person("created_by"),
+    ),
+];
+
+/// Chat channels and conversations root spaces; a channel's conversation lives with its channel.
+/// Participants, agents, approvals, read cursors, usage, and provider status stay personal.
+pub const CHAT: &[TableScope] = &[
+    personal(chat::PARTICIPANTS_TABLE),
+    personal(chat::AGENTS_TABLE),
+    personal(chat::POLICY_REVISIONS_TABLE),
+    personal(chat::APP_SETTINGS_TABLE),
+    under(chat::PROJECT_SETTINGS_TABLE, &[Parent::Key], MANAGE_SPACE),
+    root(
+        chat::CONVERSATIONS_TABLE,
+        ScopeKind::ChatConversation,
+        &[
+            Parent::ReferencedBy {
+                table: chat::CHANNELS_TABLE,
+                column: "conversation_id",
+            },
+            column("project_id"),
+        ],
+        MANAGE_CHANNELS,
+    ),
+    under(
+        chat::MEMBERSHIPS_TABLE,
+        &[column("conversation_id")],
+        MANAGE_CHANNELS,
+    ),
+    under(
+        chat::CHANNEL_MEMBERSHIPS_TABLE,
+        &[column("conversation_id")],
+        MANAGE_CHANNELS,
+    ),
+    personal(chat::PUSH_APPROVALS_TABLE),
+    personal(chat::REMEMBERED_APPROVALS_TABLE),
+    root(
+        chat::CHANNELS_TABLE,
+        ScopeKind::ChatChannel,
+        &[column("project_id")],
+        MANAGE_CHANNELS,
+    ),
+    under(
+        chat::REPLY_THREADS_TABLE,
+        &[column("conversation_id")],
+        COMMENT,
+    ),
+    under(chat::ITEMS_TABLE, &[column("conversation_id")], COMMENT),
+    under(
+        chat::CHANNEL_NOTES_TABLE,
+        &[column("channel_id")],
+        COMMENT.person("edited_by_participant_id"),
+    ),
+    under(
+        chat::MESSAGES_TABLE,
+        &[Parent::Key],
+        COMMENT.person("author_participant_id"),
+    ),
+    under(
+        chat::REVISIONS_TABLE,
+        &[column("message_item_id")],
+        COMMENT.append_only(),
+    ),
+    under(
+        chat::REFERENCES_TABLE,
+        &[column("message_revision_id")],
+        COMMENT,
+    ),
+    under(chat::CHANNEL_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    under(chat::ENVIRONMENT_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    under(chat::PARTICIPANT_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    under(chat::FOLDER_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    under(chat::PATH_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    personal(chat::CONVERSATION_CURSORS_TABLE),
+    personal(chat::REPLY_CURSORS_TABLE),
+    under(chat::SCHEDULED_TABLE, &[column("channel_id")], COMMENT),
+    under(
+        chat::RECURRENCES_TABLE,
+        &[column("scheduled_message_id")],
+        COMMENT,
+    ),
+    under(
+        chat::ASSIGNMENTS_TABLE,
+        &[column("reply_thread_id")],
+        COMMENT,
+    ),
+    under(chat::INPUTS_TABLE, &[column("message_item_id")], COMMENT),
+    under(chat::SEMANTIC_UPDATES_TABLE, &[Parent::Key], COMMENT),
+    personal(chat::AGENT_USAGE_DAILY_TABLE),
+    personal(chat::PROVIDER_STATUS_TABLE),
+];
+
+/// Scope rules of the vault domains, one list per domain.
+pub const VAULT_SCOPES: &[&[TableScope]] = &[
+    QUICK_NOTES,
+    PREFERENCES,
+    THEMES,
+    CONTACTS,
+    MUSIC,
+    PROJECTS,
+    CALENDAR,
+    FOCUS,
+    DISTRACTIONS,
+    NOTES,
+    CHAT,
+];
+
+impl Manifest {
+    /// The same manifest with the scope rules of `lists`. The flattened list lives for the rest
+    /// of the process, like the manifest.
+    pub fn with_scopes(self, lists: &[&'static [TableScope]]) -> Self {
+        let scopes = lists.iter().flat_map(|list| list.iter().copied()).collect();
+        Self {
+            scopes: Box::leak(Vec::into_boxed_slice(scopes)),
+            ..self
+        }
+    }
+
+    /// Scope rule of a replicated table.
+    pub fn scope(&self, table: TableId) -> Option<&'static TableScope> {
+        self.scopes.iter().find(|scope| scope.table == table)
+    }
+
+    /// Why the scope rules are malformed. A manifest without scope rules declares none; one with
+    /// any declares exactly one per replicated table. Parents are references the table declares
+    /// into tables that can leave the personal space, every cycle of parents passes through a
+    /// table that may root a space or is a nesting table's bounded walk of itself, a scope kind
+    /// roots one table, device-owned tables stay personal, and write rules name columns the
+    /// table has.
+    pub(crate) fn scope_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.scopes.is_empty() {
+            return problems;
+        }
+        let mut seen = BTreeSet::new();
+        for scope in self.scopes {
+            let Some(table) = self.table(scope.table) else {
+                problems.push(format!(
+                    "scope rule for table id {} that is not replicated",
+                    scope.table.0
+                ));
+                continue;
+            };
+            if !seen.insert(scope.table) {
+                problems.push(format!("{}: scope rule declared twice", table.name));
+            }
+            for problem in self.table_scope_problems(table, scope) {
+                problems.push(format!("{}: {problem}", table.name));
+            }
+        }
+        for table in self.tables {
+            if !seen.contains(&table.id) {
+                problems.push(format!("{}: no scope rule", table.name));
+            }
+        }
+        let mut kinds = BTreeMap::new();
+        for scope in self.scopes {
+            if let ScopeRule::Root { kind, .. } = scope.rule
+                && kinds.insert(kind, scope.table).is_some()
+            {
+                problems.push(format!(
+                    "scope kind {} roots more than one table",
+                    kind.as_str()
+                ));
+            }
+        }
+        problems.extend(self.scope_cycle_problems());
+        problems
+    }
+
+    fn table_scope_problems(&self, table: &TableSpec, scope: &TableScope) -> Vec<String> {
+        let mut problems = Vec::new();
+        match (scope.rule, scope.write) {
+            (ScopeRule::Personal, Some(_)) => {
+                problems.push("a personal table has no write rule".to_string());
+            }
+            (ScopeRule::Personal, None) => {}
+            (_, None) => problems.push("a table that can be shared needs a write rule".to_string()),
+            (rule, Some(write)) => {
+                if table.owner.is_some() {
+                    problems.push("a device-owned table stays personal".to_string());
+                }
+                problems.extend(write_problems(table, rule, write));
+            }
+        }
+        match scope.rule {
+            ScopeRule::Under { parents: [], .. } => {
+                problems.push("a table under a parent declares one".to_string());
+            }
+            ScopeRule::Under {
+                nesting: Some(nesting),
+                parents,
+            } => {
+                if nesting == 0 {
+                    problems.push("a nesting bound is at least one".to_string());
+                }
+                if !parents
+                    .iter()
+                    .any(|parent| self.parent_table(table, *parent) == Some(table.id))
+                {
+                    problems.push("a nesting bound needs the table as its own parent".to_string());
+                }
+            }
+            ScopeRule::InSpace(column) => {
+                let immutable = table.groups.iter().any(|group| {
+                    group.kind == MergeKind::Immutable
+                        && group.columns().iter().any(|spec| spec.name == column)
+                });
+                if !immutable {
+                    problems.push(format!("space column {column} is not immutable"));
+                }
+            }
+            _ => {}
+        }
+        for parent in scope.rule.parents() {
+            match self.parent_table(table, *parent) {
+                None => problems.push(format!(
+                    "parent {} is not a declared reference",
+                    parent_name(*parent)
+                )),
+                Some(target) => {
+                    if self
+                        .scope(target)
+                        .is_some_and(|scope| scope.rule == ScopeRule::Personal)
+                    {
+                        problems.push(format!(
+                            "parent {} crosses a personal table",
+                            parent_name(*parent)
+                        ));
+                    }
+                }
+            }
+        }
+        problems
+    }
+
+    /// The table a parent of `table` points into, when `table` declares it.
+    fn parent_table(&self, table: &TableSpec, parent: Parent) -> Option<TableId> {
+        match parent {
+            Parent::Column(column) => table
+                .references()
+                .find(|(_, _, reference)| reference.column == column)
+                .map(|(_, _, reference)| reference.table),
+            Parent::Key => table.key_parent,
+            Parent::ReferencedBy {
+                table: referrer,
+                column,
+            } => self.table(referrer).and_then(|referrer| {
+                referrer
+                    .references()
+                    .any(|(_, _, reference)| {
+                        reference.column == column && reference.table == table.id
+                    })
+                    .then_some(referrer.id)
+            }),
+        }
+    }
+
+    /// Cycles of parents that no scope root and no nesting bound cuts. A table that may root a
+    /// space ends walks that reach a bound root, and a nesting table bounds its walk through
+    /// itself; any other cycle could loop without a bound.
+    fn scope_cycle_problems(&self) -> Vec<String> {
+        let mut edges: BTreeMap<TableId, BTreeSet<TableId>> = BTreeMap::new();
+        for scope in self.scopes {
+            let ScopeRule::Under { parents, nesting } = scope.rule else {
+                continue;
+            };
+            let Some(table) = self.table(scope.table) else {
+                continue;
+            };
+            for parent in parents {
+                let Some(target) = self.parent_table(table, *parent) else {
+                    continue;
+                };
+                let rooted = self
+                    .scope(target)
+                    .is_some_and(|scope| matches!(scope.rule, ScopeRule::Root { .. }));
+                if rooted || (target == table.id && nesting.is_some()) {
+                    continue;
+                }
+                edges.entry(table.id).or_default().insert(target);
+            }
+        }
+        let mut problems = Vec::new();
+        let mut done = BTreeSet::new();
+        for start in edges.keys().copied() {
+            let mut path = Vec::new();
+            if let Some(cycle) = find_cycle(&edges, start, &mut path, &mut done) {
+                let names = cycle
+                    .iter()
+                    .map(|id| self.table(*id).map_or("?", |table| table.name))
+                    .collect::<Vec<_>>()
+                    .join(" -> ");
+                problems.push(format!("parents loop without a bound: {names}"));
+            }
+        }
+        problems.dedup();
+        problems
+    }
+
+    /// The summary lines of a table's scope rule, empty when the manifest declares none.
+    pub(crate) fn scope_summary(&self, table: TableId) -> String {
+        let mut text = String::new();
+        let Some(scope) = self.scope(table) else {
+            return text;
+        };
+        let parents = |parents: &[Parent]| {
+            parents
+                .iter()
+                .map(|parent| match parent {
+                    Parent::Column(column) => (*column).to_string(),
+                    Parent::Key => "key".to_string(),
+                    Parent::ReferencedBy { table, column } => format!("by {}.{column}", table.0),
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let _ = match scope.rule {
+            ScopeRule::Personal => writeln!(text, "  scope personal"),
+            ScopeRule::Root { kind, parents: [] } => {
+                writeln!(text, "  scope root {}", kind.as_str())
+            }
+            ScopeRule::Root {
+                kind,
+                parents: list,
+            } => {
+                writeln!(
+                    text,
+                    "  scope root {} parents {}",
+                    kind.as_str(),
+                    parents(list)
+                )
+            }
+            ScopeRule::Under {
+                parents: list,
+                nesting,
+            } => {
+                let nesting = nesting.map_or_else(String::new, |depth| format!(" nesting {depth}"));
+                writeln!(text, "  scope under {}{nesting}", parents(list))
+            }
+            ScopeRule::InSpace(column) => writeln!(text, "  scope in space {column}"),
+        };
+        if let Some(write) = scope.write {
+            let mut line = format!("  write {}", write.capability.as_str());
+            if let Some(capability) = write.at_root {
+                let _ = write!(line, " root {}", capability.as_str());
+            }
+            if let Some(column) = write.author {
+                let _ = write!(line, " author {column}");
+            }
+            if let Some(column) = write.person {
+                let _ = write!(line, " person {column}");
+            }
+            if write.append_only {
+                line.push_str(" append only");
+            }
+            let _ = writeln!(text, "{line}");
+        }
+        text
+    }
+}
+
+/// Why a write rule does not fit its table: author and person columns must exist, an author is
+/// fixed at creation, and only a table that may root a space has a root capability.
+fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<String> {
+    let mut problems = Vec::new();
+    let has_column = |name: &str| {
+        name == table.key_column
+            || table
+                .groups
+                .iter()
+                .any(|group| group.columns().iter().any(|column| column.name == name))
+    };
+    if let Some(column) = write.author {
+        let fixed = column == table.key_column
+            || table.groups.iter().any(|group| {
+                group.kind == MergeKind::Immutable
+                    && group.columns().iter().any(|spec| spec.name == column)
+            });
+        if !fixed {
+            problems.push(format!("author column {column} is not fixed at creation"));
+        }
+    }
+    if let Some(column) = write.person
+        && !has_column(column)
+    {
+        problems.push(format!("person column {column} is not a column"));
+    }
+    if write.at_root.is_some() && !matches!(rule, ScopeRule::Root { .. }) {
+        problems.push("a root capability needs a table that may root a space".to_string());
+    }
+    problems
+}
+
+fn parent_name(parent: Parent) -> String {
+    match parent {
+        Parent::Column(column) => column.to_string(),
+        Parent::Key => "key".to_string(),
+        Parent::ReferencedBy { table, column } => format!("referenced by {}.{column}", table.0),
+    }
+}
+
+/// A cycle reachable from `node`, as the tables on it from its first repeated table.
+fn find_cycle(
+    edges: &BTreeMap<TableId, BTreeSet<TableId>>,
+    node: TableId,
+    path: &mut Vec<TableId>,
+    done: &mut BTreeSet<TableId>,
+) -> Option<Vec<TableId>> {
+    if let Some(at) = path.iter().position(|id| *id == node) {
+        let mut cycle = path[at..].to_vec();
+        cycle.push(node);
+        return Some(cycle);
+    }
+    if done.contains(&node) {
+        return None;
+    }
+    path.push(node);
+    for next in edges.get(&node).into_iter().flatten() {
+        if let Some(cycle) = find_cycle(edges, *next, path, done) {
+            return Some(cycle);
+        }
+    }
+    path.pop();
+    done.insert(node);
+    None
+}

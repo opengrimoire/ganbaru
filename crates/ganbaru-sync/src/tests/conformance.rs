@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::{MAX_BLOB_FIELD_BYTES, MAX_TEXT_FIELD_BYTES};
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Field, GroupValue, OrderKey, RowKey, TableId, Value,
+    Change, ChangeAction, Field, GroupValue, OrderKey, RowKey, ScopeKind, TableId, Value,
 };
 use sqlx::SqlitePool;
 
@@ -21,9 +21,13 @@ use crate::domains::themes::MAX_THEME_ID_CHARS;
 use crate::domains::vault_adapters;
 use crate::edges::WALK_BUDGET;
 use crate::manifest::order::{Dependency, DependencyKind};
+use crate::manifest::scopes::{
+    Capability, Parent, ScopeRule, TableScope, VAULT_SCOPES, WriteRule, nested, personal, root,
+    under,
+};
 use crate::manifest::vault::themes::BUILT_IN_THEMES;
 use crate::manifest::vault::{VAULT_DOMAINS, VAULT_MANIFEST};
-use crate::manifest::vault::{chat, quick_notes};
+use crate::manifest::vault::{calendar, chat, notes, projects, quick_notes};
 use crate::manifest::{
     Classification, Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DomainManifest,
     GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MAX_TIMESTAMP_BYTES, Manifest,
@@ -2913,4 +2917,223 @@ fn a_derived_key_row_is_valid_only_under_the_key_its_inputs_derive() {
             );
         }
     }
+}
+
+#[test]
+fn scope_rules_are_declared_by_the_vault_and_test_manifests() {
+    for manifest in [&*VAULT_MANIFEST, &*TEST_MANIFEST] {
+        assert_eq!(manifest.scopes.len(), manifest.tables.len());
+        assert_eq!(manifest.validate(), Ok(()));
+    }
+    let summary = VAULT_MANIFEST.summary();
+    for line in [
+        "  scope root project\n",
+        "  scope under parent_block_id,parent_page_id nesting 64\n",
+        "  write edit_notes root manage_space\n",
+        "  write comment author created_by\n",
+        "  write edit_tasks append only\n",
+    ] {
+        assert!(summary.contains(line), "{line}");
+    }
+}
+
+/// The scope problems of the vault manifest with its rules changed by `edit`.
+fn scope_problems_with(edit: impl FnOnce(&mut Vec<TableScope>)) -> Vec<String> {
+    let mut scopes: Vec<TableScope> = VAULT_SCOPES
+        .iter()
+        .flat_map(|list| list.iter().copied())
+        .collect();
+    edit(&mut scopes);
+    let scopes: &'static [TableScope] = Box::leak(scopes.into_boxed_slice());
+    Manifest::from_domains(VAULT_MANIFEST.version, VAULT_DOMAINS)
+        .with_scopes(&[scopes])
+        .scope_problems()
+}
+
+/// The scope problems of the vault manifest with the rule of `scope.table` replaced by `scope`.
+fn scope_problems_replacing(scope: TableScope) -> Vec<String> {
+    scope_problems_with(|scopes| {
+        for entry in scopes.iter_mut().filter(|entry| entry.table == scope.table) {
+            *entry = scope;
+        }
+    })
+}
+
+#[track_caller]
+fn assert_scope_problem(problems: &[String], expected: &str) {
+    assert!(
+        problems.iter().any(|problem| problem.contains(expected)),
+        "expected {expected:?} among {problems:?}"
+    );
+}
+
+#[test]
+fn scope_rules_without_any_rule_declare_none() {
+    let manifest = Manifest::from_domains(VAULT_MANIFEST.version, VAULT_DOMAINS);
+    assert!(manifest.scopes.is_empty());
+    assert_eq!(manifest.scope_problems(), Vec::<String>::new());
+    assert!(!manifest.summary().contains("  scope "));
+}
+
+#[test]
+fn scope_rules_cover_each_replicated_table_once() {
+    let problems = scope_problems_with(|scopes| {
+        scopes.retain(|scope| scope.table != projects::TASKS_TABLE);
+    });
+    assert_scope_problem(&problems, "project_tasks: no scope rule");
+
+    let problems = scope_problems_with(|scopes| scopes.push(personal(quick_notes::NOTES_TABLE)));
+    assert_scope_problem(&problems, "scope rule declared twice");
+
+    let problems = scope_problems_with(|scopes| scopes.push(personal(TableId(9999))));
+    assert_scope_problem(&problems, "table id 9999 that is not replicated");
+}
+
+#[test]
+fn scope_write_rules_match_whether_a_table_can_be_shared() {
+    let problems = scope_problems_replacing(TableScope {
+        write: Some(WriteRule::needs(Capability::Comment)),
+        ..personal(calendar::EVENTS_TABLE)
+    });
+    assert_scope_problem(&problems, "a personal table has no write rule");
+
+    let problems = scope_problems_replacing(TableScope {
+        write: None,
+        ..under(
+            projects::TASKS_TABLE,
+            &[Parent::Column("project_id")],
+            WriteRule::needs(Capability::EditTasks),
+        )
+    });
+    assert_scope_problem(&problems, "a table that can be shared needs a write rule");
+
+    let problems = scope_problems_replacing(under(
+        chat::PROVIDER_STATUS_TABLE,
+        &[Parent::Column("project_id")],
+        WriteRule::needs(Capability::Comment),
+    ));
+    assert_scope_problem(&problems, "a device-owned table stays personal");
+}
+
+#[test]
+fn scope_parents_are_declared_references_into_shareable_tables() {
+    let edit = WriteRule::needs(Capability::EditTasks);
+    for (parents, expected) in [
+        (&[][..], "a table under a parent declares one"),
+        (
+            &[Parent::Column("title")][..],
+            "parent title is not a declared reference",
+        ),
+        (&[Parent::Key][..], "parent key is not a declared reference"),
+        (
+            &[Parent::ReferencedBy {
+                table: projects::CHECKLIST_TABLE,
+                column: "id",
+            }][..],
+            "is not a declared reference",
+        ),
+    ] {
+        let problems = scope_problems_replacing(under(projects::TASKS_TABLE, parents, edit));
+        assert_scope_problem(&problems, expected);
+    }
+
+    let problems = scope_problems_replacing(root(
+        projects::PROJECTS_TABLE,
+        ScopeKind::Project,
+        &[Parent::Column("group_id")],
+        WriteRule::needs(Capability::ManageSpace),
+    ));
+    assert_scope_problem(&problems, "parent group_id crosses a personal table");
+
+    let problems = scope_problems_replacing(root(
+        projects::TASKS_TABLE,
+        ScopeKind::Project,
+        &[Parent::Column("project_id")],
+        edit,
+    ));
+    assert_scope_problem(&problems, "scope kind project roots more than one table");
+}
+
+#[test]
+fn scope_parent_loops_need_a_root_or_a_nesting_bound() {
+    let edit_notes = WriteRule::needs(Capability::EditNotes);
+    let problems = scope_problems_replacing(under(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        edit_notes,
+    ));
+    assert_scope_problem(
+        &problems,
+        "parents loop without a bound: notes_blocks -> notes_blocks",
+    );
+
+    let problems = scope_problems_replacing(under(
+        notes::PAGES_TABLE,
+        &[Parent::Column("child_block_id")],
+        edit_notes,
+    ));
+    assert_scope_problem(&problems, "parents loop without a bound");
+
+    let problems = scope_problems_replacing(nested(
+        projects::TASKS_TABLE,
+        &[Parent::Column("project_id")],
+        4,
+        WriteRule::needs(Capability::EditTasks),
+    ));
+    assert_scope_problem(
+        &problems,
+        "a nesting bound needs the table as its own parent",
+    );
+
+    let problems = scope_problems_replacing(nested(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        0,
+        edit_notes,
+    ));
+    assert_scope_problem(&problems, "a nesting bound is at least one");
+}
+
+#[test]
+fn scope_write_columns_exist_and_authors_are_fixed() {
+    let tasks = |write| {
+        under(
+            projects::TASKS_TABLE,
+            &[Parent::Column("project_id")],
+            write,
+        )
+    };
+    let edit = WriteRule::needs(Capability::EditTasks);
+    for (write, expected) in [
+        (
+            edit.author("title"),
+            "author column title is not fixed at creation",
+        ),
+        (
+            edit.author("nowhere"),
+            "author column nowhere is not fixed at creation",
+        ),
+        (
+            edit.person("nowhere"),
+            "person column nowhere is not a column",
+        ),
+        (
+            edit.at_root(Capability::ManageSpace),
+            "a root capability needs a table that may root a space",
+        ),
+    ] {
+        assert_scope_problem(&scope_problems_replacing(tasks(write)), expected);
+    }
+
+    let problems = scope_problems_replacing(TableScope {
+        rule: ScopeRule::InSpace("title"),
+        ..tasks(edit)
+    });
+    assert_scope_problem(&problems, "space column title is not immutable");
 }

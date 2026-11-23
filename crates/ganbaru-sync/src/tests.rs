@@ -36,6 +36,7 @@ mod record_exchange;
 mod recovery;
 mod refusal;
 mod replica;
+mod scopes;
 mod settle;
 mod sim;
 mod space_keys;

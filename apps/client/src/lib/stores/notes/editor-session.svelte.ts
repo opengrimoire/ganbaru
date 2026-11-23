@@ -7,6 +7,8 @@ import {
 } from "$lib/api/notes";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { rememberNotesMentionLabel } from "$lib/notes/rich-text/mention-labels";
+import { notesPageTitle } from "$lib/notes/pages/title";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
 import { parseNotesLinkHash } from "$lib/notes/links/block-link";
@@ -348,11 +350,18 @@ export function createNotesEditorStore(
     return pageSession.titleDraftForPage(pageId);
   }
 
+  /** Keep loaded page titles so page mentions, which store only the id, resolve locally. */
+  function rememberPageTitles(loaded: readonly NotesPage[]): void {
+    for (const page of loaded) rememberNotesMentionLabel("page", page.id, notesPageTitle(page));
+  }
+
   function replacePages(nextPages: NotesPage[]): void {
+    rememberPageTitles(nextPages);
     pages = [...nextPages];
   }
 
   function replaceAllPages(nextPages: NotesPage[]): void {
+    rememberPageTitles(nextPages);
     allPages = [...nextPages];
   }
 

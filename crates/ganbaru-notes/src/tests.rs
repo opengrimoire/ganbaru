@@ -38,6 +38,7 @@ mod database_view_history;
 mod folders;
 mod html_export;
 mod html_import;
+mod id_only_references;
 mod json_graph_export;
 mod link_facts;
 mod links;

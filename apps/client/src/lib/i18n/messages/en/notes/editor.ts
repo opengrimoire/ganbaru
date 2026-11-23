@@ -23,6 +23,8 @@ export const editor = {
   noMentionResults: "No mentions",
   mentionGroupProjects: "Projects",
   mentionGroupCalendar: "Calendar",
+  mentionNoAccess: "No access",
+  mentionUnknownPerson: "Unknown person",
   mentionInvite: "Invite…",
   mentionInviteTitle: "Invite and mention",
   mentionInviteBack: "Back to mentions",

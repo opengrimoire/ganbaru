@@ -142,7 +142,7 @@ pub(crate) async fn seed_reply_thread(
     .unwrap();
     sqlx::query(
         "INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
-         VALUES (?, 'participant:local-owner', ?)",
+         VALUES (?, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', ?)",
     )
     .bind(&root_item_id)
     .bind(SEEDED_AT)
@@ -372,7 +372,7 @@ pub(crate) async fn seed_reply_thread_cursor(
         "INSERT INTO chat_reply_thread_read_cursors
             (reply_thread_id, participant_id, sync_key, last_read_order_key,
              last_read_item_id, updated_at)
-         VALUES (?, 'participant:local-owner', ?, ?, ?, ?)
+         VALUES (?, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', ?, ?, ?, ?)
          ON CONFLICT (reply_thread_id, participant_id) DO UPDATE SET
             last_read_order_key = excluded.last_read_order_key,
             last_read_item_id = excluded.last_read_item_id",

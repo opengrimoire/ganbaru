@@ -14,7 +14,7 @@ use super::workflow::{
     require_reviewable_assignment,
 };
 use super::{
-    LOCAL_PARTICIPANT_ID, PostOutcome, ReviewedWork, chat_pool, i64_value, identifier_error,
+    PostOutcome, ReviewedWork, chat_pool, i64_value, identifier_error, local_participant_id,
     now_timestamp, persistence_error,
 };
 use crate::chat::sync::SyncedAssignmentWork;
@@ -388,7 +388,7 @@ pub(super) async fn reroute_assignment(
             latest_assignment: Some(&previous),
             executing_device_id: device.id,
             execution_target: None,
-            poster_participant_id: LOCAL_PARTICIPANT_ID,
+            poster_participant_id: None,
             delegation: None,
         },
         device,
@@ -535,7 +535,7 @@ async fn recover_follow_up(
             latest_assignment: Some(&previous),
             executing_device_id: device.id,
             execution_target: None,
-            poster_participant_id: LOCAL_PARTICIPANT_ID,
+            poster_participant_id: None,
             delegation: None,
         },
         device,
@@ -588,12 +588,13 @@ pub(super) async fn accept_reviewed_assignment(
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     require_reviewable_assignment(&mut transaction, assignment_id, expected_revision).await?;
     require_no_pending_replies(&mut transaction, assignment_id).await?;
+    let local_id = local_participant_id(&mut *transaction).await?;
     let accepted = complete_reviewed_assignment(
         &mut transaction,
         assignment_id,
         Some(expected_revision),
         ChatAssignmentReviewOutcome::Accepted,
-        LOCAL_PARTICIPANT_ID,
+        &local_id,
         &now,
     )
     .await?;
@@ -1547,7 +1548,7 @@ pub(super) async fn persist_started_assignment(
             latest_assignment: latest.as_ref(),
             executing_device_id: device.id,
             execution_target: None,
-            poster_participant_id: LOCAL_PARTICIPANT_ID,
+            poster_participant_id: None,
             delegation: None,
         },
         device,

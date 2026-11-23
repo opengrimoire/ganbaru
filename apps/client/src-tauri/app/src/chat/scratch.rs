@@ -777,7 +777,7 @@ mod tests {
              VALUES ('item:scratch', '{conversation}', 'message', 'c000', '{NOW}');
              INSERT INTO chat_communication_messages
                 (item_id, author_participant_id, created_at)
-             VALUES ('item:scratch', 'participant:local-owner', '{NOW}');
+             VALUES ('item:scratch', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{NOW}');
              INSERT INTO chat_reply_threads
                 (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
              VALUES ('reply:scratch', '{conversation}', 'item:scratch', '{NOW}', '{NOW}', '{NOW}');
@@ -813,7 +813,7 @@ mod tests {
                 (id, assignment_id, revision, requester_participant_id, destination_conversation_id,
                  execution_environment_id, resolved_runtime_approval_policy, scope_digest,
                  decision_state, created_at)
-             VALUES ('{AUTHORIZATION}', 'assignment:scratch', 1, 'participant:local-owner', '{conversation}',
+             VALUES ('{AUTHORIZATION}', 'assignment:scratch', 1, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{conversation}',
                      'environment:scratch', '{approval}', printf('%064d', 0), 'allowed', '{NOW}');
              INSERT INTO chat_turns
                 (id, thread_id, ordinal, state, safety_mode, interaction_mode, created_at, updated_at)

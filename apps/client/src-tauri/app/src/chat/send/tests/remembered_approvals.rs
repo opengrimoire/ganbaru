@@ -140,7 +140,7 @@ async fn remembering_records_the_derived_rule_for_a_person_only_with_allow_once(
         vec![(
             "command".to_string(),
             "pnpm test".to_string(),
-            "participant:local-owner".to_string()
+            "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC".to_string()
         )]
     );
 }

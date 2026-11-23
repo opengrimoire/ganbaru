@@ -1,6 +1,16 @@
 use sqlx::{Row, SqlitePool};
 
+/// A migrated in-memory vault that holds the local person and their Chat participant.
 pub(super) async fn migrated_memory_pool() -> SqlitePool {
+    let pool = unseeded_memory_pool().await;
+    crate::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+/// A migrated in-memory vault as a fresh install leaves it, with no person identity.
+pub(super) async fn unseeded_memory_pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
@@ -92,7 +102,7 @@ pub(super) async fn insert_default_channel(pool: &SqlitePool) -> (String, String
                  '2026-10-23T00:00:00.000Z');
          INSERT INTO chat_conversation_memberships
             (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
-         VALUES ('conversation-default-learning', 'participant:local-owner',
+         VALUES ('conversation-default-learning', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                  'membership-default-learning-owner', 'owner', '2026-10-23T00:00:00.000Z',
                  '2026-10-23T00:00:00.000Z');",
     )

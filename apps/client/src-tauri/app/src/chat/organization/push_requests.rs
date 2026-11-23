@@ -7,7 +7,9 @@
 //! request with a reply by the local person that mentions the agent, whose ids derive from the
 //! request, so confirming one request on two devices posts one reply.
 
-use super::{PostOutcome, chat_pool, identifier_error, persistence_error, post_message};
+use super::{
+    PostOutcome, chat_pool, identifier_error, local_participant_id, persistence_error, post_message,
+};
 use crate::chat::channels::now_timestamp;
 use crate::chat::internal_mcp::InternalMcpFolderSource;
 use crate::chat::internal_mcp_tools::verify_authorized_folder_source;
@@ -328,6 +330,7 @@ async fn remember_push_approval(pool: &SqlitePool, stored: &StoredPushRequest) -
         ],
     )?;
     let now = now_timestamp()?;
+    let local_id = local_participant_id(pool).await?;
     sqlx::query(
         "INSERT INTO chat_push_approvals
             (conversation_id, agent_id, working_folder_id, push_url, destination_branch,
@@ -344,7 +347,7 @@ async fn remember_push_approval(pool: &SqlitePool, stored: &StoredPushRequest) -
     .bind(&request.target.push_url)
     .bind(&request.target.destination_branch)
     .bind(&sync_key)
-    .bind(super::LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(now.as_str())
     .execute(pool)
     .await

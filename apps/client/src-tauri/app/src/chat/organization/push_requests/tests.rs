@@ -250,7 +250,7 @@ async fn a_standing_push_needs_a_matching_approval_in_a_channel_at_ask_or_own() 
     let mut other_folder = stored.clone();
     other_folder.request.working_folder_id = "workspace-2".to_string();
     let mut other_agent = stored.clone();
-    other_agent.agent_id = "participant:local-owner".to_string();
+    other_agent.agent_id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC".to_string();
     let mut other_channel = stored.clone();
     other_channel.channel_id = "channel:push".to_string();
     let mut removed_agent = stored.clone();
@@ -319,7 +319,7 @@ async fn remembering_a_push_approves_again_under_one_key_by_the_local_person() {
         [(
             expected_key,
             conversation,
-            "participant:local-owner".to_string(),
+            "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC".to_string(),
             None,
             3
         )]

@@ -32,7 +32,6 @@ use super::fixture::{
 };
 use super::replica::{Replica, converge, device_id, forge_change, prepared, quoted};
 use super::sim::Rng;
-use crate::domains::chat::LOCAL_OWNER_PARTICIPANT_KEY;
 use crate::error::failpoints;
 use crate::hooks::{ChangeSink, HookFuture, MaterializeHook};
 use crate::manifest::TableSpec;
@@ -63,7 +62,7 @@ const POLICY_ROUNDS: usize = 4;
 const LATER_MS: u64 = 60_000;
 
 /// Replicas that each seeded their existing rows at vault open, as the app does, with operations
-/// exchanged, so the seeded local owner, vault agent settings, and routine projects are published
+/// exchanged, so the local owner, vault agent settings, and routine projects are published
 /// everywhere. Built once per count and copied, since converging the seeded rows dominates every
 /// Chat test.
 async fn replicas(count: usize) -> Vec<Replica> {
@@ -71,6 +70,7 @@ async fn replicas(count: usize) -> Vec<Replica> {
         let mut replicas = Vec::with_capacity(count);
         for index in 0..count {
             let mut replica = Replica::new(index, SALT).await;
+            seed_owner(&mut replica).await;
             let now = replica.now_ms;
             replica
                 .engine
@@ -878,7 +878,24 @@ fn chat_vault_agent_settings_are_never_deleted() {
     });
 }
 
-const OWNER: &str = "participant:local-owner";
+/// The person participant every replica adopts, as the same person on linked devices.
+const OWNER: &str = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
+
+/// Gives `replica` the participant of the local person under [`OWNER`], as Chat creates it for the
+/// person identity, before the replica seeds its captures.
+pub(super) async fn seed_owner(replica: &mut Replica) {
+    replica
+        .exec(&format!(
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, avatar_schema_version, avatar_data, revision,
+                 created_at, updated_at)
+             VALUES ({}, 'local_user', 'You', 1, '{{\"kind\":\"initials\"}}', 1,
+                     '2026-10-23T08:00:00.000Z', '2026-10-23T08:00:00.000Z')",
+            quoted(OWNER)
+        ))
+        .await;
+}
+
 const PROJECT: &str = "project-routine-learning";
 const FOLDER: &str = "working-folder-routine-learning";
 const CONVERSATION: &str = "conversation:design";
@@ -1795,7 +1812,7 @@ async fn read_position(replica: &mut Replica) -> String {
         .scalar_text(
             "SELECT last_read_order_key || ' ' || last_read_item_id
              FROM chat_conversation_read_cursors
-             WHERE participant_id = 'participant:local-owner'",
+             WHERE participant_id = 'person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab'",
         )
         .await
         .expect("the cursor arrived")
@@ -2382,10 +2399,7 @@ fn local_user_participant_under_another_key_is_invalid() {
                 }
             })
             .flatten()
-            .find(|change| {
-                change.table == PARTICIPANTS_TABLE
-                    && change.row.as_str() == LOCAL_OWNER_PARTICIPANT_KEY
-            })
+            .find(|change| change.table == PARTICIPANTS_TABLE && change.row.as_str() == OWNER)
             .expect("the seeded owner is sealed");
         assert_eq!(create.action, ChangeAction::Create);
         assert_eq!(

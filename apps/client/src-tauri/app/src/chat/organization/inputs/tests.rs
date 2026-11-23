@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::organization::LOCAL_PARTICIPANT_ID;
 
 const SEEDED_AT: &str = "2026-10-20T12:00:00.000Z";
 const EDITED_AT: &str = "2026-10-20T12:05:00.000Z";

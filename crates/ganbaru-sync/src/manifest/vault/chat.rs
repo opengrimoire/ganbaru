@@ -102,7 +102,8 @@ pub const DOMAIN_NAME: &str = "chat";
 pub const ADAPTER: &str = "chat";
 
 /// `chat_participants`.
-pub const PARTICIPANTS_TABLE: TableId = TableId(352);
+pub const PARTICIPANTS_TABLE: TableId =
+    TableId(ganbaru_sync_contracts::chat_agents::PARTICIPANTS_SYNC_TABLE_ID);
 /// `chat_agents`.
 pub const AGENTS_TABLE: TableId = TableId(353);
 /// `chat_agent_policy_revisions`.
@@ -801,8 +802,8 @@ const BASE: TableSpec = TableSpec {
 };
 
 /// `chat_participants`. Only an agent a person named is ever deleted, which the adapter checks
-/// from its key; every other participant is archived. The local owner keeps the id the baseline
-/// seeds, which an insert trigger enforces because the key is outside every group.
+/// from its key; every other participant is archived. A local user row takes the id derived from
+/// its person key, which an insert trigger enforces because the key is outside every group.
 pub const PARTICIPANTS: TableSpec = TableSpec {
     id: PARTICIPANTS_TABLE,
     name: "chat_participants",

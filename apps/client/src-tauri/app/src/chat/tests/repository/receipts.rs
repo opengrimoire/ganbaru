@@ -108,6 +108,9 @@ async fn racing_pool_with_thread(name: &str) -> (sqlx::SqlitePool, std::path::Pa
         .connect_with(options)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-chat', 'Chat', 'a1');
          INSERT INTO projects (id, group_id, name, order_key)

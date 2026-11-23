@@ -455,7 +455,9 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("chat_conversation_items_reply_thread_insert", CROSS_ROW),
     (
         "chat_participants_local_user_identity",
-        TriggerClass::Stateless("the participant row rule binds the local user to its key"),
+        TriggerClass::Stateless(
+            "the participant row rule binds the local user to the id derived from its person key",
+        ),
     ),
     (
         "chat_agent_channel_membership_identity_insert",

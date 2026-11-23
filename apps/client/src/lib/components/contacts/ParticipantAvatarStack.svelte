@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ChatAiAgentRead, ChatParticipantRead } from "$lib/chat/contracts";
-  import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/agents/participant-display";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
@@ -27,7 +27,7 @@
   const preferences = getPreferences();
   const localization = getLocalization();
   const { t } = localization;
-  const others = $derived(items.filter((item) => item.participant.id !== LOCAL_CHAT_PARTICIPANT_ID));
+  const others = $derived(items.filter((item) => !localChatParticipant.isLocal(item.participant.id)));
   const visible = $derived(others.slice(0, max));
   const overflow = $derived(others.length - visible.length);
   const overlap = $derived(Math.round(size * 0.3));

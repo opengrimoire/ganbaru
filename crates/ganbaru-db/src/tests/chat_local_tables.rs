@@ -284,7 +284,7 @@ fn a_message_deleted_while_sync_applies_leaves_the_search_index() {
             "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
              VALUES ('item-reply', 'conversation-general', 'message', 'c001', '2026-10-24T00:00:00.000Z');
              INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
-             VALUES ('item-reply', 'participant:local-owner', '2026-10-24T00:00:00.000Z');
+             VALUES ('item-reply', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '2026-10-24T00:00:00.000Z');
              INSERT INTO chat_communication_message_revisions
                  (id, message_item_id, normalized_markdown, created_at)
              VALUES ('message-revision-reply', 'item-reply', 'Searchable reply',

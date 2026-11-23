@@ -166,7 +166,6 @@ pub async fn project_history_source_rows(
         "notes_data_source_rollup_cache",
         "notes_link_facts",
         "notes_link_facts_state",
-        "notes_local_users",
         "notes_page_history_settings",
         "notes_page_history_snapshots",
         "notes_page_template_blocks",
@@ -301,7 +300,6 @@ fn table_family(name: &str) -> TableFamily {
     if matches!(
         name,
         "notes_undo_state"
-            | "notes_local_users"
             | "notes_comment_thread_reads"
             | "notes_comment_thread_mutes"
             | "notes_page_notification_settings"

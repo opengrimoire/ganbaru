@@ -258,23 +258,23 @@ fn schema_validates_project_notes_default_open_mode() {
 }
 
 #[test]
-fn schema_creates_notes_local_user_identity() {
+fn schema_authors_notes_by_person_id_without_a_local_user_table() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let id: String = sqlx::query_scalar(
-            "SELECT id FROM notes_local_users ORDER BY created_time ASC, id ASC LIMIT 1",
+        let local_users: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes_local_users'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(local_users, None);
+        let dangling: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE sql LIKE '%notes_local_users%'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_ne!(id, "local-user");
-        let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM pragma_table_info('notes_local_users') ORDER BY cid",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(columns, ["id", "created_time"]);
+        assert_eq!(dangling, 0, "nothing may reference the retired table");
 
         let created_by_column: Option<i64> = sqlx::query_scalar(
             "SELECT 1
@@ -949,7 +949,6 @@ fn replicated_notes_tables_capture_changes_and_keep_hook_maintained_placement_un
         .unwrap();
         assert_eq!(pending, 2);
         for table in [
-            "notes_local_users",
             "notes_folders",
             "notes_pages",
             "notes_page_aliases",

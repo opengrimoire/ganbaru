@@ -19,6 +19,29 @@ pub fn require_uuid(value: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Prefix of an absolute person id.
+const PERSON_ID_PREFIX: &str = "person:";
+/// Characters after the prefix of an absolute person id.
+const PERSON_ID_DIGEST_CHARS: usize = 32;
+
+/// Whether a value is an absolute person id: the prefix and a base64url digest of the person key.
+pub fn is_person_id(value: &str) -> bool {
+    value.strip_prefix(PERSON_ID_PREFIX).is_some_and(|digest| {
+        digest.len() == PERSON_ID_DIGEST_CHARS
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    })
+}
+
+/// Requires a person id, or a UUID for a person that an import named with a foreign id.
+pub fn require_person_or_uuid(value: &str, field: &str) -> Result<(), String> {
+    if is_person_id(value) || require_uuid(value, field).is_ok() {
+        return Ok(());
+    }
+    Err(format!("{field} must be a person id or a UUID"))
+}
+
 /// Page property keys that name columns, which writes set through their own fields.
 const COLUMN_PAGE_PROPERTY_KEYS: [&str; 2] = ["__ganbaru_project_id", "__ganbaru_trash_owner"];
 

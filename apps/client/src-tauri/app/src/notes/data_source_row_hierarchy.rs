@@ -1,4 +1,4 @@
-use crate::db::connect_sqlite;
+use super::connect_notes;
 use ganbaru_notes::data_sources::row_hierarchy::{self, NoteDataSourceRowParentUpdate};
 use ganbaru_notes::data_sources::row_page;
 use ganbaru_notes::models::{NoteDataSourceRowPageCreate, NoteLoadedPage};
@@ -13,7 +13,7 @@ pub async fn notes_create_data_source_subitem<R: Runtime>(
     parent_row_page_id: String,
     request: NoteDataSourceRowPageCreate,
 ) -> Result<super::project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         row_hierarchy::create_subitem(&pool, &data_source_id, &parent_row_page_id, request).await?;
     super::project_history::mutation_result(&pool, value).await
@@ -28,7 +28,7 @@ pub async fn notes_update_data_source_row_parent<R: Runtime>(
     row_page_id: String,
     update: NoteDataSourceRowParentUpdate,
 ) -> Result<super::project_history::NotesMutationResultDto<()>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     row_hierarchy::set_row_parent(&pool, &data_source_id, &row_page_id, update).await?;
     super::project_history::mutation_result(&pool, ()).await
 }
@@ -41,6 +41,6 @@ pub async fn notes_get_data_source_row_page_context<R: Runtime>(
     data_source_id: String,
     page_id: String,
 ) -> Result<row_page::NoteDataSourceRowPageContextDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     row_page::row_page_context(&pool, &data_source_id, &page_id).await
 }

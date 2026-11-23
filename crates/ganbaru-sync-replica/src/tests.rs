@@ -837,7 +837,7 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
             Some(DatabaseAccessMode::ReadWrite)
         );
 
-        sqlx::query("INSERT INTO notes_local_users (id) VALUES ('user-1')")
+        sqlx::query("INSERT INTO notes_pages (id, parent_type, title) VALUES ('page-1', 'workspace', 'Page')")
             .execute(&pool)
             .await
             .expect("every device writes Notes tables");

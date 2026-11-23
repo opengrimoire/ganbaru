@@ -500,8 +500,6 @@ table 279 distractions_block_events replicated key id rule any
   group 2 reference 225 set_null segment_id:optional_row_key
   group 3 immutable
     owned distractions_block_event_rule_snapshots parent block_event_id ordinal ordinal rows 1 codec generic rule_id:optional_text(..=1024) rule_kind:optional_text(..=32) rule_label:optional_text(..=1024) environment_id:optional_text(..=1024) blocker_mode:optional_text(..=32)
-table 288 notes_local_users replicated key id rule any
-  group 0 immutable created_time:timestamp
 table 289 notes_folders replicated key id rule any
   tree parent 2 position none depth 64
   group 0 immutable project_id:row_key->97:cascade created_time:timestamp
@@ -628,8 +626,8 @@ table 309 notes_comment_reactions replicated key sync_key rule any
   group 1 register created_time:timestamp display_name:optional_text(..=262144)
   group 2 register
 table 307 notes_suggestions replicated key id rule any
-  group 0 immutable block_id:row_key->292:cascade created_by:row_key->288:cascade display_name:optional_text(..=262144) range_start:integer(0..=9223372036854775807) range_end:integer(1..=9223372036854775807) original_text:text(..=2000) proposed_text:text(..=2000) prefix_text:text(..=120) suffix_text:text(..=120) created_time:timestamp
-  group 1 coupled status:text(..=200) accepted_at:optional_timestamp accepted_by:optional_row_key->288:set_null rejected_at:optional_timestamp rejected_by:optional_row_key->288:set_null
+  group 0 immutable block_id:row_key->292:cascade created_by:text(..=200) display_name:optional_text(..=262144) range_start:integer(0..=9223372036854775807) range_end:integer(1..=9223372036854775807) original_text:text(..=2000) proposed_text:text(..=2000) prefix_text:text(..=120) suffix_text:text(..=120) created_time:timestamp
+  group 1 coupled status:text(..=200) accepted_at:optional_timestamp accepted_by:optional_text(..=200) rejected_at:optional_timestamp rejected_by:optional_text(..=200)
   group 2 max last_edited_time:timestamp
   check range_start,range_end within 0
   check status,accepted_at,accepted_by,rejected_at,rejected_by within 1

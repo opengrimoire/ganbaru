@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parseNotesRichTextArray } from "$lib/notes/validation/rich-text";
 import {
   clearNotesMentionLabels,
+  notesMentionItemLabel,
+  registerNotesMentionLabelSource,
   rememberNotesMentionLabel,
   stripNotesMentionLabels,
 } from "./mention-labels";
@@ -54,9 +56,26 @@ describe("id-only mention labels", () => {
   });
 
   it("resolves a title from local data and ignores the stored text", () => {
-    rememberNotesMentionLabel("page", PAGE_ID, "Local title");
+    registerNotesMentionLabelSource("page", (id) => (id === PAGE_ID ? "Local title" : null));
     const [item] = parseNotesRichTextArray([pageMention("Remote title")], "rich_text");
     expect(item?.plain_text).toBe("Local title");
+  });
+
+  it("follows a rename at display time and falls back when the lookup finds nothing", () => {
+    let title: string | null = "First";
+    registerNotesMentionLabelSource("page", () => title);
+    const [item] = parseNotesRichTextArray([pageMention("")], "rich_text");
+    expect(notesMentionItemLabel(item!)).toBe("First");
+    title = "Renamed";
+    expect(notesMentionItemLabel(item!)).toBe("Renamed");
+    title = null;
+    expect(notesMentionItemLabel(item!)).toBe("No access");
+  });
+
+  it("keeps a session label only for kinds without a live source", () => {
+    rememberNotesMentionLabel("page", PAGE_ID, "Ignored");
+    const [item] = parseNotesRichTextArray([pageMention("")], "rich_text");
+    expect(item?.plain_text).toBe("No access");
   });
 
   it("empties id-only mention text and keeps date mention text when writing", () => {

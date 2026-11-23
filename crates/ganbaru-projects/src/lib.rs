@@ -6,6 +6,7 @@
 //! folder under the supplied vault root, and [`managed_folders`] decides where this vault keeps
 //! each managed folder.
 
+pub mod assignees;
 pub mod conflicts;
 pub mod conversion;
 pub mod custom_fields;
@@ -23,6 +24,7 @@ mod models;
 mod mutations;
 mod number;
 mod order;
+pub mod person;
 pub mod preferences;
 pub mod project_commands;
 pub mod recovery;

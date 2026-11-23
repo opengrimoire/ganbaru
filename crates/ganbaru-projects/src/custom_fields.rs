@@ -150,9 +150,9 @@ async fn custom_field_value_label(
 ) -> Result<Option<String>, String> {
     match field.field_type.as_str() {
         "text" | "url" | "phone" | "email" | "person" | "files" => sqlx::query_scalar::<_, String>(
-            "SELECT text_value
+            "SELECT COALESCE(person_id, text_value)
              FROM project_custom_field_values
-             WHERE task_id = ? AND field_id = ? AND text_value IS NOT NULL",
+             WHERE task_id = ? AND field_id = ? AND COALESCE(person_id, text_value) IS NOT NULL",
         )
         .bind(task_id)
         .bind(&field.id)
@@ -241,6 +241,9 @@ fn ensure_custom_field_value_payload_matches_type(
             {
                 return Err("text-backed custom fields only accept text values".to_string());
             }
+            if field_type == "person" && has_text && value.person_id.is_some() {
+                return Err("a person field holds a person or a text label, not both".to_string());
+            }
         }
         "number" => {
             if value.text_value.is_some()
@@ -290,6 +293,9 @@ fn ensure_custom_field_value_payload_matches_type(
         }
         _ => return Err("unsupported custom field type".to_string()),
     }
+    if field_type != "person" && value.person_id.is_some() {
+        return Err("person_id is only valid for person custom fields".to_string());
+    }
     if !matches!(
         field_type,
         "text" | "url" | "phone" | "email" | "person" | "files"
@@ -311,6 +317,7 @@ struct StoredValue<'a> {
     number: Option<FixedPointNumber>,
     date: Option<&'a str>,
     checkbox: Option<i64>,
+    person: Option<&'a str>,
     option_ids: Vec<String>,
 }
 
@@ -320,6 +327,7 @@ impl StoredValue<'_> {
             && self.number.is_none()
             && self.date.is_none()
             && self.checkbox.is_none()
+            && self.person.is_none()
             && self.option_ids.is_empty()
     }
 }
@@ -334,6 +342,7 @@ async fn stored_value<'a>(
     Ok(match field.field_type.as_str() {
         "text" | "url" | "phone" | "email" | "person" | "files" => StoredValue {
             text: non_empty(value.text_value.as_ref()),
+            person: non_empty(value.person_id.as_ref()),
             ..StoredValue::default()
         },
         "number" => StoredValue {
@@ -382,14 +391,15 @@ async fn write_stored_value(
     let sync_key = custom_field_value_key(task_id, field_id)?;
     sqlx::query(
         "INSERT INTO project_custom_field_values (
-            task_id, field_id, sync_key, text_value, number_value, date_value, checkbox_value
+            task_id, field_id, sync_key, text_value, number_value, date_value, checkbox_value, person_id
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id, field_id) DO UPDATE SET
             text_value = excluded.text_value,
             number_value = excluded.number_value,
             date_value = excluded.date_value,
             checkbox_value = excluded.checkbox_value,
+            person_id = excluded.person_id,
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
     )
     .bind(task_id)
@@ -399,6 +409,7 @@ async fn write_stored_value(
     .bind(stored.number.map(FixedPointNumber::millionths))
     .bind(stored.date)
     .bind(stored.checkbox)
+    .bind(stored.person)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("update custom field value: {e}"))?;

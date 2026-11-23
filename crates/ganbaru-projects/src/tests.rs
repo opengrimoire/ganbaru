@@ -118,6 +118,7 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     }
 }
 
+mod assignees;
 mod conversion;
 mod custom_fields;
 mod dependency_cascade;

@@ -15,6 +15,7 @@ pub struct ProjectsMutationRows {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -39,6 +40,7 @@ pub enum ProjectMutationRemoval {
     ChecklistItem { id: String },
     Tag { id: String },
     TaskTagLink { task_id: String, tag_id: String },
+    TaskAssignee { task_id: String, person_id: String },
     CustomField { id: String },
     CustomFieldOption { id: String },
     CustomFieldValue { task_id: String, field_id: String },
@@ -374,6 +376,19 @@ impl_sqlite_from_row!(ProjectTaskTagLinkRow {
     created_at,
 });
 
+/// A person assigned to a task, named by person id.
+#[derive(Serialize)]
+pub struct ProjectTaskAssigneeRow {
+    pub(crate) task_id: String,
+    pub(crate) person_id: String,
+    pub(crate) created_at: String,
+}
+impl_sqlite_from_row!(ProjectTaskAssigneeRow {
+    task_id,
+    person_id,
+    created_at,
+});
+
 #[derive(Deserialize, Serialize)]
 pub struct ProjectCustomFieldRow {
     pub(crate) revision: i64,
@@ -427,6 +442,7 @@ pub struct ProjectCustomFieldValueRow {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<i64>,
+    pub(crate) person_id: Option<String>,
     pub(crate) updated_at: String,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueRow {
@@ -441,6 +457,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
                 .map(FixedPointNumber::from_millionths),
             date_value: row.try_get("date_value")?,
             checkbox_value: row.try_get("checkbox_value")?,
+            person_id: row.try_get("person_id")?,
             updated_at: row.try_get("updated_at")?,
         })
     }
@@ -499,6 +516,7 @@ pub struct ProjectTaskChangeEventRow {
     pub(crate) old_value: Option<String>,
     pub(crate) new_value: Option<String>,
     pub(crate) reason: Option<String>,
+    pub(crate) actor_person_id: Option<String>,
     pub(crate) occurred_at: String,
 }
 impl_sqlite_from_row!(ProjectTaskChangeEventRow {
@@ -509,6 +527,7 @@ impl_sqlite_from_row!(ProjectTaskChangeEventRow {
     old_value,
     new_value,
     reason,
+    actor_person_id,
     occurred_at,
 });
 
@@ -1125,6 +1144,9 @@ pub struct ProjectCustomFieldValueUpdate {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<bool>,
+    /// Person id held by a person field; free text stays in `text_value`.
+    #[serde(default)]
+    pub(crate) person_id: Option<String>,
     pub(crate) option_ids: Vec<String>,
 }
 

@@ -1,0 +1,316 @@
+use super::*;
+use crate::assignees::{assign_task_person, list_task_assignees, unassign_task_person};
+use crate::custom_fields::update_custom_field_value_with_history;
+use crate::keys::task_assignee_key;
+use crate::person::local_person_id;
+use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+
+fn public_key(seed: u8) -> PersonPublicKey {
+    PersonKeyPair::from_seed(&[seed; 32]).unwrap().public_key()
+}
+
+fn person_of(seed: u8) -> String {
+    public_key(seed).contact_id()
+}
+
+async fn insert_identity(pool: &SqlitePool, seed: u8) {
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, '2026-01-01T00:00:00.000Z')",
+    )
+    .bind(public_key(seed).to_text())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn actors(pool: &SqlitePool, task_id: &str) -> Vec<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT actor_person_id FROM project_task_change_events
+         WHERE task_id = ? AND field_name = 'assignees' ORDER BY rowid",
+    )
+    .bind(task_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn person_field(pool: &SqlitePool) {
+    sqlx::query(
+        "INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key)
+         VALUES ('owner', 'project-a', 'Owner', 'person', 'a1'),
+                ('note', 'project-a', 'Note', 'text', 'a2')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn person_value(
+    field_id: &str,
+    text: Option<&str>,
+    person: Option<&str>,
+) -> ProjectCustomFieldValueUpdate {
+    ProjectCustomFieldValueUpdate {
+        task_id: "task-a".to_string(),
+        field_id: field_id.to_string(),
+        text_value: text.map(str::to_string),
+        number_value: None,
+        date_value: None,
+        checkbox_value: None,
+        person_id: person.map(str::to_string),
+        option_ids: Vec::new(),
+    }
+}
+
+#[test]
+fn assigning_a_person_lists_them_and_records_the_actor() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        insert_identity(&pool, 1).await;
+        let person = person_of(2);
+
+        let mutation = assign_task_person(&pool, "task-a".to_string(), person.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(mutation.task_assignees.len(), 1);
+        assert_eq!(mutation.task_assignees[0].person_id, person);
+        let listed = list_task_assignees(&pool, "task-a").await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(actors(&pool, "task-a").await, vec![Some(person_of(1))]);
+        let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_assignees")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(key, task_assignee_key("task-a", &person).unwrap());
+    });
+}
+
+#[test]
+fn assigning_the_same_person_twice_writes_one_row_and_one_event() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = person_of(2);
+
+        assign_task_person(&pool, "task-a".to_string(), person.clone())
+            .await
+            .unwrap();
+        let again = assign_task_person(&pool, "task-a".to_string(), person)
+            .await
+            .unwrap();
+
+        assert_eq!(list_task_assignees(&pool, "task-a").await.unwrap().len(), 1);
+        assert!(
+            again
+                .task_change_events
+                .iter()
+                .all(|event| event.field_name.as_deref() == Some("assignees"))
+        );
+        assert_eq!(actors(&pool, "task-a").await.len(), 1);
+    });
+}
+
+#[test]
+fn events_have_no_actor_until_the_vault_has_a_person_identity() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let mut connection = pool.acquire().await.unwrap();
+        assert_eq!(local_person_id(&mut connection).await.unwrap(), None);
+        drop(connection);
+
+        assign_task_person(&pool, "task-a".to_string(), person_of(2))
+            .await
+            .unwrap();
+
+        assert_eq!(actors(&pool, "task-a").await, vec![None]);
+    });
+}
+
+#[test]
+fn unassigning_removes_the_row_reports_it_and_records_history() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        insert_identity(&pool, 1).await;
+        let person = person_of(2);
+        assign_task_person(&pool, "task-a".to_string(), person.clone())
+            .await
+            .unwrap();
+
+        let mutation = unassign_task_person(&pool, "task-a".to_string(), person.clone())
+            .await
+            .unwrap();
+
+        assert!(
+            list_task_assignees(&pool, "task-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(mutation.removals.len(), 1);
+        assert_eq!(actors(&pool, "task-a").await.len(), 2);
+
+        let noop = unassign_task_person(&pool, "task-a".to_string(), person)
+            .await
+            .unwrap();
+        assert!(noop.task_change_events.is_empty());
+        assert_eq!(actors(&pool, "task-a").await.len(), 2);
+    });
+}
+
+#[test]
+fn deleting_a_task_removes_its_assignees() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        assign_task_person(&pool, "task-c".to_string(), person_of(2))
+            .await
+            .unwrap();
+
+        sqlx::query("DELETE FROM project_tasks WHERE id = 'task-c'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_assignees")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+    });
+}
+
+#[test]
+fn assigning_refuses_a_malformed_person_id_and_a_missing_task() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+
+        for bad in [
+            "",
+            "participant:local-owner",
+            "person:short",
+            "not-a-person",
+        ] {
+            let result = assign_task_person(&pool, "task-a".to_string(), bad.to_string()).await;
+            assert_eq!(
+                result.err().as_deref(),
+                Some("person_id must be a person id"),
+                "{bad}"
+            );
+        }
+        let missing = assign_task_person(&pool, "missing".to_string(), person_of(2)).await;
+        assert_eq!(missing.err().as_deref(), Some("project task not found"));
+        assert!(
+            list_task_assignees(&pool, "task-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn the_schema_refuses_an_assignee_that_is_not_a_person_id() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+
+        let result = sqlx::query(
+            "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
+             VALUES ('task-a', 'participant:local-owner', 'k')",
+        )
+        .execute(&pool)
+        .await;
+
+        assert!(result.is_err());
+    });
+}
+
+#[test]
+fn a_person_field_stores_a_person_id_and_shows_it_as_its_label() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+        let person = person_of(2);
+
+        let mut tx = pool.begin().await.unwrap();
+        update_custom_field_value_with_history(
+            &mut tx,
+            &person_value("owner", None, Some(&person)),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let stored: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT person_id, text_value FROM project_custom_field_values
+             WHERE task_id = 'task-a' AND field_id = 'owner'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, (Some(person), None));
+    });
+}
+
+#[test]
+fn a_person_field_keeps_plain_text_and_rejects_text_mixed_with_an_id() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+        let person = person_of(2);
+
+        let mut tx = pool.begin().await.unwrap();
+        update_custom_field_value_with_history(&mut tx, &person_value("owner", Some("Ana"), None))
+            .await
+            .unwrap();
+        let mixed = update_custom_field_value_with_history(
+            &mut tx,
+            &person_value("owner", Some("Ana"), Some(&person)),
+        )
+        .await;
+        assert!(mixed.is_err());
+    });
+}
+
+#[test]
+fn a_person_id_is_refused_on_a_field_that_is_not_a_person_field() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let result = update_custom_field_value_with_history(
+            &mut tx,
+            &person_value("note", None, Some(&person_of(2))),
+        )
+        .await;
+
+        assert!(result.is_err());
+    });
+}
+
+#[test]
+fn a_person_field_refuses_a_malformed_person_id() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+
+        let result = crate::validation::validate_custom_field_value_update(&person_value(
+            "owner",
+            None,
+            Some("Ana"),
+        ));
+
+        assert_eq!(result, Err("person_id must be a person id".to_string()));
+    });
+}

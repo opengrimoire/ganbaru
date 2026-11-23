@@ -502,6 +502,8 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("project_statuses_order_key_update", ORDER_KEY),
     ("project_tags_order_key_insert", ORDER_KEY),
     ("project_tags_order_key_update", ORDER_KEY),
+    ("project_task_assignees_sync_key_insert", SYNC_KEY),
+    ("project_task_assignees_sync_key_update", SYNC_KEY),
     ("project_task_event_links_sync_key_insert", SYNC_KEY),
     ("project_task_event_links_sync_key_update", SYNC_KEY),
     ("project_task_tag_links_sync_key_insert", SYNC_KEY),

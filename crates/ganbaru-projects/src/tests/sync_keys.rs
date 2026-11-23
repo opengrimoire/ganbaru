@@ -21,6 +21,7 @@ fn number_value(task_id: &str, number: Option<&str>) -> ProjectCustomFieldValueU
         number_value: number.map(|text| FixedPointNumber::parse(text).unwrap()),
         date_value: None,
         checkbox_value: None,
+        person_id: None,
         option_ids: Vec::new(),
     }
 }

@@ -22,7 +22,8 @@ const SUMMARY_SELECT: &str = concat!(
 /// Prefix of a subquery that finds a scalar value of task `t`; the caller binds the field id.
 const SCALAR_VALUE_EXISTS: &str = "SELECT 1 FROM project_custom_field_values fv
      WHERE (fv.text_value IS NOT NULL OR fv.number_value IS NOT NULL
-            OR fv.date_value IS NOT NULL OR fv.checkbox_value IS NOT NULL)
+            OR fv.date_value IS NOT NULL OR fv.checkbox_value IS NOT NULL
+            OR fv.person_id IS NOT NULL)
        AND fv.task_id = t.id AND fv.field_id = ";
 /// Prefix of a subquery that finds a selected option of task `t`, read through its value row and ignoring an
 /// option of another field; the caller binds the field id.
@@ -400,7 +401,7 @@ fn push_order(
 
 /// Preserve numeric ordering and use option names when sorting a custom property.
 fn push_custom_column_sort(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, field_id: &str) {
-    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), '')) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
+    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), ''), fv.person_id) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
         .push_bind(field_id)
         .push(" LIMIT 1), (SELECT GROUP_CONCAT(name, ', ') FROM (SELECT LOWER(o.name) AS name FROM project_custom_field_values ov JOIN project_custom_field_option_values sel ON sel.value_key = ov.sync_key JOIN project_custom_field_options o ON o.id = sel.option_id AND o.field_id = ov.field_id WHERE ov.task_id = t.id AND ov.field_id = ")
         .push_bind(field_id).push(" ORDER BY o.order_key, o.id)))");
@@ -677,7 +678,7 @@ async fn list_column_calculations(
     let mut fields = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
     push_filtered_cte(&mut fields, request, None);
     fields.push(" SELECT f.id AS field_id,
-        COUNT(DISTINCT CASE WHEN v.number_value IS NOT NULL OR v.checkbox_value IS NOT NULL
+        COUNT(DISTINCT CASE WHEN v.number_value IS NOT NULL OR v.checkbox_value IS NOT NULL OR v.person_id IS NOT NULL
           OR NULLIF(TRIM(v.text_value), '') IS NOT NULL OR NULLIF(TRIM(v.date_value), '') IS NOT NULL
           OR EXISTS(SELECT 1 FROM project_custom_field_option_values sel
                     JOIN project_custom_field_options oo ON oo.id = sel.option_id AND oo.field_id = f.id

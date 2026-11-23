@@ -341,10 +341,11 @@ async fn insert_task_change_event_with_reason(
     new_value: Option<&str>,
     reason: Option<&str>,
 ) -> Result<(), String> {
+    let actor = crate::person::local_person_id(tx).await?;
     sqlx::query(
         "INSERT INTO project_task_change_events
-            (id, task_id, event_type, field_name, old_value, new_value, reason)
-         VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?)",
+            (id, task_id, event_type, field_name, old_value, new_value, reason, actor_person_id)
+         VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(task_id)
     .bind(event_type)
@@ -352,6 +353,7 @@ async fn insert_task_change_event_with_reason(
     .bind(old_value)
     .bind(new_value)
     .bind(reason)
+    .bind(actor)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("insert project task change event: {e}"))?;

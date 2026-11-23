@@ -326,6 +326,7 @@ pub const PROJECTS: &[TableScope] = &[
     under(projects::TAGS_TABLE, &[column("project_id")], EDIT_TASKS),
     under(projects::TASKS_TABLE, &[column("project_id")], EDIT_TASKS),
     under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(projects::ASSIGNEES_TABLE, &[column("task_id")], EDIT_TASKS),
     under(
         projects::DEPENDENCIES_TABLE,
         &[column("blocking_task_id")],

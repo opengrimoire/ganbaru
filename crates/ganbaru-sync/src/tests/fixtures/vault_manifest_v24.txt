@@ -343,15 +343,16 @@ table 109 project_custom_field_options replicated key id rule any
 table 110 project_custom_field_values replicated key sync_key rule any
   derived key exists 3 inputs task_id,field_id prefix custom-field-value
   group 0 immutable task_id:row_key->104:cascade field_id:row_key->108:cascade
-  group 1 coupled text_value:optional_text(..=65536) number_value:optional_integer(-9223372036854775808..=9223372036854775807) date_value:optional_text(..=32) checkbox_value:optional_integer(0..=1)
+  group 1 coupled text_value:optional_text(..=65536) number_value:optional_integer(-9223372036854775808..=9223372036854775807) date_value:optional_text(..=32) checkbox_value:optional_integer(0..=1) person_id:optional_text(..=128)
     owned project_custom_field_option_values parent value_key ordinal ordinal rows 1000 codec generic option_id:row_key->109:cascade
   group 2 max updated_at:timestamp
   group 3 register
   check text_value,number_value,date_value,checkbox_value within 1
+  check text_value,number_value,date_value,checkbox_value,person_id within 1
   scope under task_id
   write edit_tasks
 table 111 project_task_change_events replicated key id rule any
-  group 0 immutable task_id:row_key->104:cascade event_type:text(..=32) field_name:optional_text(..=32) old_value:optional_text(..=65536) new_value:optional_text(..=65536) reason:optional_text(..=65536) occurred_at:timestamp
+  group 0 immutable task_id:row_key->104:cascade event_type:text(..=32) field_name:optional_text(..=32) old_value:optional_text(..=65536) new_value:optional_text(..=65536) reason:optional_text(..=65536) actor_person_id:optional_text(..=128) occurred_at:timestamp
   scope under task_id
   write edit_tasks append only
 table 112 project_views replicated key id rule any
@@ -375,6 +376,13 @@ table 114 project_custom_emojis replicated key id rule any
   group 3 position order_key:order_key
   group 4 max updated_at:timestamp
   scope personal
+table 115 project_task_assignees replicated key sync_key rule any
+  derived key exists 2 inputs task_id,person_id prefix task-assignee
+  group 0 immutable task_id:row_key->104:cascade person_id:row_key
+  group 1 register created_at:timestamp
+  group 2 register
+  scope under task_id
+  write edit_tasks
 table 160 calendars replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register recoverable name:trimmed_text(1..=262144)

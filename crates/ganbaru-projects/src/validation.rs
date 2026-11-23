@@ -436,6 +436,13 @@ pub(super) fn validate_custom_field_value_update(
     if let Some(date_value) = &value.date_value {
         validate_date(date_value, "date_value")?;
     }
+    if let Some(person_id) = value
+        .person_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
+        crate::person::validate_person_id(person_id, "person_id")?;
+    }
     Ok(())
 }
 

@@ -8,7 +8,7 @@ const NOW: &str = "2026-11-12T09:00:00.000Z";
 const FIRST_AT: &str = "2026-11-13T08:00:00.000Z";
 const PROJECT_ID: &str = "project-schedule-proposals";
 const AGENT: &str = "participant:proposals-helper";
-const OWNER: &str = "participant:local-owner";
+const OWNER: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 const ASSIGNMENT: &str = "assignment:proposals";
 const RUN: &str = "run:proposals-1";
 const THREAD: &str = "reply:proposals";
@@ -22,6 +22,9 @@ async fn migrated_pool() -> SqlitePool {
         .await
         .unwrap();
     ganbaru_db::test_support::apply_migrated_template(&pool)
+        .await
+        .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
         .await
         .unwrap();
     sqlx::raw_sql("PRAGMA foreign_keys=OFF")

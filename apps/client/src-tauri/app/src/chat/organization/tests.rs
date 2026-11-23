@@ -35,6 +35,9 @@ pub(super) async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 
@@ -97,7 +100,7 @@ async fn seed_review_assignment_with_stranded_replies(pool: &SqlitePool) {
          INSERT INTO chat_conversation_memberships
              (conversation_id, participant_id, sync_key, membership_role, created_at,
               updated_at)
-         VALUES ('conversation:review', 'participant:local-owner', 'membership:review-owner',
+         VALUES ('conversation:review', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'membership:review-owner',
                  'owner', '2026-08-04T17:00:00.000Z', '2026-08-04T17:00:00.000Z');",
     )
     .execute(pool)
@@ -157,7 +160,7 @@ async fn seed_review_assignment_with_stranded_replies(pool: &SqlitePool) {
          INSERT INTO chat_communication_messages
              (item_id, author_participant_id, author_label_snapshot, created_at)
          VALUES (
-             'item:review-root', 'participant:local-owner', 'You',
+             'item:review-root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
              '2026-08-04T17:00:00.000Z'
          );
          INSERT INTO chat_communication_message_revisions
@@ -187,9 +190,9 @@ async fn seed_review_assignment_with_stranded_replies(pool: &SqlitePool) {
          INSERT INTO chat_communication_messages
              (item_id, author_participant_id, author_label_snapshot, created_at)
          VALUES
-             ('item:review-reply-1', 'participant:local-owner', 'You',
+             ('item:review-reply-1', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
               '2026-08-04T17:01:00.000Z'),
-             ('item:review-reply-2', 'participant:local-owner', 'You',
+             ('item:review-reply-2', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
               '2026-08-04T17:02:00.000Z');
          INSERT INTO chat_communication_message_revisions
              (id, message_item_id, normalized_markdown, created_at)

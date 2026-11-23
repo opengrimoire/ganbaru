@@ -29,6 +29,9 @@ async fn benchmark_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 

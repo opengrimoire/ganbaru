@@ -13,7 +13,7 @@ async fn approve(pool: &SqlitePool, key: &str, folder: &str, branch: &str) {
             (conversation_id, agent_id, working_folder_id, push_url, destination_branch, sync_key,
              approved_by_participant_id, approved_at)
          VALUES (?, ?, ?, 'git@example.invalid:org/repo.git', ?, ?,
-                 'participant:local-owner', '2026-10-20T12:00:00.000Z')",
+                 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '2026-10-20T12:00:00.000Z')",
     )
     .bind(conversation.as_str())
     .bind(AGENT)

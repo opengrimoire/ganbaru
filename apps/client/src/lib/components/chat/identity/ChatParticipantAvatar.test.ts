@@ -7,6 +7,9 @@ import { getChat } from "$lib/stores/chat.svelte";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import { modelSettings } from "$lib/components/chat/composer/composer-test-store";
 import ChatParticipantAvatar from "./ChatParticipantAvatar.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 const profileImage = vi.hoisted(() => ({
   load: vi.fn(async (relativePath: string) => `https://profile.invalid/${relativePath}`),
@@ -17,7 +20,7 @@ vi.mock("$lib/api/profile-image", () => ({
 }));
 
 const localParticipant: ChatParticipantRead = {
-  id: "participant:local-owner",
+  id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
   kind: "local_user",
   displayName: "You",
   avatar: { schemaVersion: 1, value: {} },

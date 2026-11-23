@@ -117,6 +117,13 @@ export async function readChatChannel(channelId: ChatChannelId): Promise<ChatCha
   }));
 }
 
+/** Reads the id of the participant that is the local person. */
+export async function readLocalChatParticipantId(): Promise<string> {
+  const id = await invoke<unknown>("chat_read_local_participant_id", { dbUrl: await ensureDbUrl() });
+  if (typeof id !== "string" || id.length === 0) throw new Error("The local Chat participant id is invalid");
+  return id;
+}
+
 export async function createChatChannel(request: CreateChatChannelRequest): Promise<ChatChannelRead> {
   return parseChatChannel(await invoke<unknown>("chat_create_channel", {
     dbUrl: await ensureDbUrl(), request,

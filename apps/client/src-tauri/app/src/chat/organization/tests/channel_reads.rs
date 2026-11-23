@@ -41,7 +41,7 @@ fn channel_unread_count_excludes_local_messages() {
              INSERT INTO chat_communication_messages
                  (item_id, author_participant_id, author_label_snapshot, created_at)
              VALUES
-                 ('item:local-unread', 'participant:local-owner', 'You',
+                 ('item:local-unread', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                   '2026-08-04T19:00:00.000Z'),
                  ('item:incoming-unread', 'participant:collaborator', 'Collaborator',
                   '2026-08-04T19:01:00.000Z');",
@@ -94,7 +94,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
              INSERT INTO chat_communication_messages
                  (item_id, author_participant_id, author_label_snapshot, created_at)
              VALUES (
-                 'item:thread-root', 'participant:local-owner', 'You',
+                 'item:thread-root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                  '2026-08-04T19:00:00.000Z'
              );
              INSERT INTO chat_communication_message_revisions
@@ -126,7 +126,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
              INSERT INTO chat_communication_messages
                  (item_id, author_participant_id, author_label_snapshot, created_at)
              VALUES (
-                 'item:thread-local', 'participant:local-owner', 'You',
+                 'item:thread-local', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                  '2026-08-04T19:02:00.000Z'
              );
              INSERT INTO chat_communication_message_revisions
@@ -191,7 +191,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
             .unwrap();
         let read_position: (String, String) = sqlx::query_as(
             "SELECT last_read_order_key, last_read_item_id FROM chat_reply_thread_read_cursors
-             WHERE reply_thread_id = ? AND participant_id = 'participant:local-owner'",
+             WHERE reply_thread_id = ? AND participant_id = 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC'",
         )
         .bind(thread_id.as_str())
         .fetch_one(&pool)
@@ -217,7 +217,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
              INSERT INTO chat_communication_messages
                  (item_id, author_participant_id, author_label_snapshot, created_at)
              VALUES (
-                 'item:thread-local-after-read', 'participant:local-owner', 'You',
+                 'item:thread-local-after-read', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                  '2026-08-04T19:04:00.000Z'
              );",
         )
@@ -248,7 +248,7 @@ async fn seed_review_root_messages(pool: &SqlitePool, messages: &[(&str, &str, b
         sqlx::query(
             "INSERT INTO chat_communication_messages
                  (item_id, author_participant_id, author_label_snapshot, deleted_at, created_at)
-             VALUES (?, 'participant:local-owner', 'You', ?, '2026-08-04T17:05:00.000Z')",
+             VALUES (?, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You', ?, '2026-08-04T17:05:00.000Z')",
         )
         .bind(item_id)
         .bind(deleted.then_some("2026-08-04T17:06:00.000Z"))
@@ -485,7 +485,7 @@ fn message_search_keeps_messages_whose_author_identity_is_gone() {
             "UPDATE chat_communication_messages SET author_participant_id = NULL
              WHERE item_id = 'item:unattributed';
              UPDATE chat_participants SET display_name = 'Renamed owner'
-             WHERE id = 'participant:local-owner';",
+             WHERE id = 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC';",
         )
         .execute(&pool)
         .await
@@ -512,7 +512,7 @@ fn message_search_keeps_messages_whose_author_identity_is_gone() {
                 .author_participant_id
                 .as_ref()
                 .map(ChatParticipantId::as_str),
-            Some("participant:local-owner")
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC")
         );
         assert_eq!(attributed.author_kind, Some(ChatParticipantKind::LocalUser));
         assert_eq!(attributed.author_display_name, "Renamed owner");

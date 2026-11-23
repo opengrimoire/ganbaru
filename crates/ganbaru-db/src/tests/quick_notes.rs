@@ -1,4 +1,4 @@
-use super::helpers::migrated_memory_pool;
+use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 
 #[test]
 fn schema_creates_normalized_quick_notes_storage() {
@@ -143,7 +143,7 @@ fn tags_have_no_count_limit() {
 #[test]
 fn notes_and_tags_capture_their_columns_index_search_and_clear_deleted_tags() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
+        let pool = unseeded_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO quick_note_tags (id, name, order_key) VALUES ('tag-a', 'Work', 'a0');
              INSERT INTO quick_notes (id, title, body_plain_text, tag_id, order_key)

@@ -22,6 +22,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 
@@ -52,7 +55,7 @@ async fn seed_placeholders(pool: &SqlitePool) -> String {
         "DELETE FROM chat_conversation_memberships;
          INSERT INTO chat_conversation_memberships
             (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
-         VALUES ('{conversation}', 'participant:local-owner', 'pending:2', 'owner', '{NOW}',
+         VALUES ('{conversation}', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'pending:2', 'owner', '{NOW}',
                  '{NOW}');
          INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
          VALUES ('{AGENT_ID}', 'ai_agent', 'Agent', '{NOW}', '{NOW}');

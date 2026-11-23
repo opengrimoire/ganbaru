@@ -7,7 +7,7 @@
 //! concurrent accept.
 
 use super::{
-    LOCAL_PARTICIPANT_ID, NoteAction, normalized_note_body, read_note, record_receipt,
+    NoteAction, local_participant_id, normalized_note_body, read_note, record_receipt,
     replayed_note, require_room_for_a_note, require_writable_member,
 };
 use crate::chat::channels::{identifier_error, now_timestamp, persistence_error};
@@ -314,6 +314,7 @@ async fn insert_settled_note(
     deleted_at: Option<&str>,
     now: &str,
 ) -> ChatResult<()> {
+    let local_id = local_participant_id(&mut *connection).await?;
     sqlx::query(
         "INSERT INTO chat_channel_notes
             (id, channel_id, source_item_id, proposed_by_participant_id, body,
@@ -325,7 +326,7 @@ async fn insert_settled_note(
     .bind(proposal.item_id.as_str())
     .bind(&proposal.proposed_by)
     .bind(body)
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(deleted_at)
     .bind(&proposal.created_at)
     .bind(now)

@@ -5,8 +5,8 @@
 //! write records an organizational command receipt keyed by its client command id in the same
 //! transaction, so repeating a command returns its first result instead of writing again.
 
-use super::LOCAL_PARTICIPANT_ID;
 use super::common::map_command_receipt_error;
+use super::local_participant_id;
 use crate::chat::channels::{
     i64_value, identifier_error, now_timestamp, persistence_error, timestamp, u64_value,
 };
@@ -141,6 +141,7 @@ pub(super) async fn create_channel_note(
     let note_id =
         ChatChannelNoteId::new(new_id(CHANNEL_NOTE_ID_PREFIX)?).map_err(identifier_error)?;
     let now = now_timestamp()?;
+    let local_id = local_participant_id(&mut *transaction).await?;
     sqlx::query(
         "INSERT INTO chat_channel_notes
             (id, channel_id, body, edited_by_participant_id, created_at, updated_at)
@@ -149,7 +150,7 @@ pub(super) async fn create_channel_note(
     .bind(note_id.as_str())
     .bind(request.channel_id.as_str())
     .bind(&body)
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(now.as_str())
     .bind(now.as_str())
     .execute(&mut *transaction)
@@ -196,13 +197,14 @@ pub(super) async fn update_channel_note(
     let channel_id = live_note_channel(&mut transaction, &request.note_id).await?;
     require_writable_member(&mut transaction, &channel_id).await?;
     let now = now_timestamp()?;
+    let local_id = local_participant_id(&mut *transaction).await?;
     let updated = sqlx::query(
         "UPDATE chat_channel_notes
          SET body = ?, edited_by_participant_id = ?, revision = revision + 1, updated_at = ?
          WHERE id = ? AND revision = ? AND deleted_at IS NULL",
     )
     .bind(&body)
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(now.as_str())
     .bind(request.note_id.as_str())
     .bind(i64_value(request.expected_revision)?)
@@ -252,6 +254,7 @@ pub(super) async fn delete_channel_note(
     let channel_id = live_note_channel(&mut transaction, &request.note_id).await?;
     require_writable_member(&mut transaction, &channel_id).await?;
     let now = now_timestamp()?;
+    let local_id = local_participant_id(&mut *transaction).await?;
     let deleted = sqlx::query(
         "UPDATE chat_channel_notes
          SET deleted_at = ?, edited_by_participant_id = ?, revision = revision + 1,
@@ -259,7 +262,7 @@ pub(super) async fn delete_channel_note(
          WHERE id = ? AND revision = ? AND deleted_at IS NULL",
     )
     .bind(now.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(now.as_str())
     .bind(request.note_id.as_str())
     .bind(i64_value(request.expected_revision)?)
@@ -385,6 +388,7 @@ async fn require_member(
     connection: &mut SqliteConnection,
     channel_id: &ChatChannelId,
 ) -> ChatResult<bool> {
+    let local_id = local_participant_id(&mut *connection).await?;
     let row: Option<(bool, bool)> = sqlx::query_as(
         "SELECT channel.archived_at IS NOT NULL,
                 EXISTS(
@@ -394,7 +398,7 @@ async fn require_member(
                 )
          FROM chat_channels channel WHERE channel.id = ?",
     )
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(channel_id.as_str())
     .fetch_optional(connection)
     .await

@@ -936,7 +936,10 @@ mod tests {
         let review = ChatAssignmentReviewRead {
             outcome: ChatAssignmentReviewOutcome::ChangesRequested,
             reviewed_at: UtcTimestamp::new("2026-11-11T10:00:00.000Z").unwrap(),
-            reviewed_by_participant_id: ChatParticipantId::new("participant:local-owner").unwrap(),
+            reviewed_by_participant_id: ChatParticipantId::new(
+                "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
+            )
+            .unwrap(),
         };
 
         let wire = serde_json::to_value(&review).unwrap();
@@ -945,7 +948,7 @@ mod tests {
             json!({
                 "outcome": "changes_requested",
                 "reviewedAt": "2026-11-11T10:00:00.000Z",
-                "reviewedByParticipantId": "participant:local-owner",
+                "reviewedByParticipantId": "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
             })
         );
         assert_eq!(

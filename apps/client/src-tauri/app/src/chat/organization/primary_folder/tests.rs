@@ -22,6 +22,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-primary', 'Primary', 'a0');
          INSERT INTO projects (id, group_id, name, order_key) VALUES

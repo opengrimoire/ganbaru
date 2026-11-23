@@ -15,14 +15,14 @@ function membership(id: string, kind: ChatParticipantKind, removedAt: string | n
 describe("summarizeChannelMembers", () => {
   it("counts the local person once even without a membership row", () => {
     expect(summarizeChannelMembers([])).toEqual({ people: [], agentIds: new Set(), count: 1 });
-    const summary = summarizeChannelMembers([membership("participant:local-owner", "local_user")]);
+    const summary = summarizeChannelMembers([membership("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", "local_user")]);
     expect(summary.count).toBe(1);
     expect(summary.people).toEqual([]);
   });
 
   it("groups other people and agents and ignores removed memberships", () => {
     const summary = summarizeChannelMembers([
-      membership("participant:local-owner", "local_user"),
+      membership("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", "local_user"),
       membership("participant:ana", "human"),
       membership("participant:bot", "ai_agent"),
       membership("participant:old-bot", "ai_agent", "2026-10-01T00:00:00.000Z"),

@@ -34,8 +34,8 @@ use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::manifest::vault::notes::{
     ASSETS_TABLE, BLOCKS_TABLE, COMMENTS_TABLE, DATA_SOURCE_TEMPLATES_TABLE, DATA_SOURCES_TABLE,
-    DATABASES_TABLE, DOMAIN, FOLDERS_TABLE, LOCAL_USERS_TABLE, OPTIONS_TABLE, PAGE_TEMPLATES_TABLE,
-    PAGES_TABLE, RELATION_EDGES_TABLE, THREADS_TABLE, VALUES_TABLE,
+    DATABASES_TABLE, DOMAIN, FOLDERS_TABLE, OPTIONS_TABLE, PAGE_TEMPLATES_TABLE, PAGES_TABLE,
+    RELATION_EDGES_TABLE, THREADS_TABLE, VALUES_TABLE,
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
@@ -194,7 +194,6 @@ fn kind(table: TableId) -> &'static str {
         PAGE_TEMPLATES_TABLE => "page template",
         THREADS_TABLE => "comment thread",
         COMMENTS_TABLE => "comment",
-        LOCAL_USERS_TABLE => "author",
         FOLDERS_TABLE => "folder",
         _ => "row",
     }

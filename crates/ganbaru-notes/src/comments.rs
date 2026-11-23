@@ -133,7 +133,7 @@ pub async fn mark_comment_threads_read(
             return Err("comment thread does not belong to the requested page".to_string());
         }
         ensure_thread_target_active(&mut tx, &thread).await?;
-        mark_thread_read_for_user_tx(&mut tx, &thread.id, &local_user.id).await?;
+        mark_thread_read_for_person_tx(&mut tx, &thread.id, &local_user.id).await?;
     }
     tx.commit()
         .await
@@ -290,6 +290,7 @@ pub(crate) async fn update_comment_tx(
     validate_comment_update(&update)?;
     let plain_text = rich_text_items_plain_text(&update.rich_text);
     let row = load_comment_row(tx, comment_id).await?;
+    ensure_comment_author(tx, &row).await?;
     let thread = load_thread_row(tx, &row.thread_id).await?;
     if let Some(attachments) = update.attachments.as_ref() {
         sqlx::query(
@@ -354,6 +355,7 @@ pub async fn delete_comment(
         .await
         .map_err(|e| format!("begin notes comment delete: {e}"))?;
     let row = load_comment_row(&mut tx, comment_id).await?;
+    ensure_comment_author(&mut tx, &row).await?;
     let thread = load_thread_row(&mut tx, &row.thread_id).await?;
     ensure_thread_target_active(&mut tx, &thread).await?;
     sqlx::query(
@@ -551,11 +553,11 @@ pub async fn set_comment_thread_muted(
     let thread = load_thread_row(&mut tx, discussion_id).await?;
     ensure_thread_target_active(&mut tx, &thread).await?;
     let statement = if muted {
-        "INSERT INTO notes_comment_thread_mutes (thread_id, user_id)
+        "INSERT INTO notes_comment_thread_mutes (thread_id, person_id)
          VALUES (?, ?)
-         ON CONFLICT(thread_id, user_id) DO NOTHING"
+         ON CONFLICT(thread_id, person_id) DO NOTHING"
     } else {
-        "DELETE FROM notes_comment_thread_mutes WHERE thread_id = ? AND user_id = ?"
+        "DELETE FROM notes_comment_thread_mutes WHERE thread_id = ? AND person_id = ?"
     };
     sqlx::query(statement)
         .bind(discussion_id)
@@ -631,22 +633,22 @@ async fn load_thread(pool: &SqlitePool, thread_id: &str) -> Result<NoteCommentTh
     .await
     .map_err(|e| format!("load notes comment thread: {e}"))?
     .ok_or_else(|| "notes comment thread not found".to_string())?;
-    let local_user_id = current_local_user_id(pool).await?;
+    let local_person_id = current_local_person_id(pool).await?;
     let local_author_name = local_user::local_author_name_from_pool(pool).await?;
-    thread_dto(pool, thread, &local_user_id, &local_author_name).await
+    thread_dto(pool, thread, &local_person_id, &local_author_name).await
 }
 
 async fn thread_dto(
     pool: &SqlitePool,
     thread: NoteCommentThreadRow,
-    local_user_id: &str,
+    local_person_id: &str,
     local_author_name: &str,
 ) -> Result<NoteCommentThreadDto, String> {
-    let comments = load_comment_dtos(pool, &thread, local_user_id, local_author_name).await?;
+    let comments = load_comment_dtos(pool, &thread, local_person_id, local_author_name).await?;
     let anchor = load_comment_anchor_dto(pool, &thread.id).await?;
     let viewer = NoteCommentThreadViewerState {
-        unread: thread_is_unread(pool, &thread.id, local_user_id).await?,
-        muted: thread_is_muted(pool, &thread.id, local_user_id).await?,
+        unread: thread_is_unread(pool, &thread.id, local_person_id).await?,
+        muted: thread_is_muted(pool, &thread.id, local_person_id).await?,
     };
     NoteCommentThreadDto::new(thread, comments, anchor, viewer)
 }
@@ -658,47 +660,43 @@ async fn thread_dtos(
     if threads.is_empty() {
         return Ok(Vec::new());
     }
-    let local_user_id = current_local_user_id(pool).await?;
+    let local_person_id = current_local_person_id(pool).await?;
     let local_author_name = local_user::local_author_name_from_pool(pool).await?;
     let mut dtos = Vec::with_capacity(threads.len());
     for thread in threads {
-        dtos.push(thread_dto(pool, thread, &local_user_id, &local_author_name).await?);
+        dtos.push(thread_dto(pool, thread, &local_person_id, &local_author_name).await?);
     }
     Ok(dtos)
 }
 
-pub(crate) async fn current_local_user_id(pool: &SqlitePool) -> Result<String, String> {
-    let mut tx = pool
-        .begin()
+pub(crate) async fn current_local_person_id(pool: &SqlitePool) -> Result<String, String> {
+    let mut connection = pool
+        .acquire()
         .await
-        .map_err(|e| format!("begin notes local user read for comments: {e}"))?;
-    let local_user = local_user::current_local_user_tx(&mut tx).await?;
-    tx.commit()
-        .await
-        .map_err(|e| format!("commit notes local user read for comments: {e}"))?;
-    Ok(local_user.id)
+        .map_err(|e| format!("acquire notes local person read for comments: {e}"))?;
+    local_user::current_person_id(&mut connection).await
 }
 
 async fn thread_is_unread(
     pool: &SqlitePool,
     thread_id: &str,
-    local_user_id: &str,
+    local_person_id: &str,
 ) -> Result<bool, String> {
     let unread: Option<i64> = sqlx::query_scalar(
         "SELECT 1
          FROM notes_comments AS comment
          LEFT JOIN notes_comment_thread_reads AS read_state
            ON read_state.thread_id = comment.thread_id
-          AND read_state.user_id = ?
+          AND read_state.person_id = ?
          WHERE comment.thread_id = ?
            AND comment.deleted_at IS NULL
            AND comment.created_by <> ?
            AND comment.last_edited_time > COALESCE(read_state.read_at, '')
          LIMIT 1",
     )
-    .bind(local_user_id)
+    .bind(local_person_id)
     .bind(thread_id)
-    .bind(local_user_id)
+    .bind(local_person_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("load notes comment unread state: {e}"))?;
@@ -708,13 +706,13 @@ async fn thread_is_unread(
 async fn thread_is_muted(
     pool: &SqlitePool,
     thread_id: &str,
-    local_user_id: &str,
+    local_person_id: &str,
 ) -> Result<bool, String> {
     let muted: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM notes_comment_thread_mutes WHERE thread_id = ? AND user_id = ?",
+        "SELECT 1 FROM notes_comment_thread_mutes WHERE thread_id = ? AND person_id = ?",
     )
     .bind(thread_id)
-    .bind(local_user_id)
+    .bind(local_person_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("load notes comment mute state: {e}"))?;
@@ -740,7 +738,7 @@ async fn load_comment_anchor_dto(
 async fn load_comment_dtos(
     pool: &SqlitePool,
     thread: &NoteCommentThreadRow,
-    local_user_id: &str,
+    local_person_id: &str,
     local_author_name: &str,
 ) -> Result<Vec<NoteCommentDto>, String> {
     let rows = sqlx::query_as::<_, NoteCommentRow>(
@@ -754,7 +752,7 @@ async fn load_comment_dtos(
     .await
     .map_err(|e| format!("list notes comments: {e}"))?;
     let mut reactions =
-        load_thread_reactions(pool, &thread.id, local_user_id, local_author_name).await?;
+        load_thread_reactions(pool, &thread.id, local_person_id, local_author_name).await?;
     rows.into_iter()
         .map(|row| {
             let comment_reactions = reactions.remove(&row.id).unwrap_or_default();
@@ -767,7 +765,7 @@ async fn load_comment_dtos(
 async fn load_thread_reactions(
     pool: &SqlitePool,
     thread_id: &str,
-    local_user_id: &str,
+    local_person_id: &str,
     local_author_name: &str,
 ) -> Result<HashMap<String, Vec<NoteCommentReactionDto>>, String> {
     let rows = sqlx::query_as::<_, (String, String, Option<String>, String)>(
@@ -799,7 +797,7 @@ async fn load_thread_reactions(
                 display_name.as_deref(),
                 local_author_name,
             )),
-            created_by == local_user_id,
+            created_by == local_person_id,
         );
     }
     Ok(grouped)
@@ -982,6 +980,19 @@ async fn load_thread_row(
         .ok_or_else(|| "notes comment thread not found".to_string())
 }
 
+/// Refuses a change to a comment that another person wrote.
+async fn ensure_comment_author(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &NoteCommentRow,
+) -> Result<(), String> {
+    let local_person = local_user::current_local_user_tx(tx).await?;
+    if row.created_by == local_person.id {
+        Ok(())
+    } else {
+        Err("only the author can change a comment".to_string())
+    }
+}
+
 async fn load_comment_row(
     tx: &mut Transaction<'_, Sqlite>,
     comment_id: &str,
@@ -1014,22 +1025,22 @@ async fn mark_thread_read_for_current_user_tx(
     thread_id: &str,
 ) -> Result<(), String> {
     let local_user = local_user::current_local_user_tx(tx).await?;
-    mark_thread_read_for_user_tx(tx, thread_id, &local_user.id).await
+    mark_thread_read_for_person_tx(tx, thread_id, &local_user.id).await
 }
 
-async fn mark_thread_read_for_user_tx(
+async fn mark_thread_read_for_person_tx(
     tx: &mut Transaction<'_, Sqlite>,
     thread_id: &str,
-    user_id: &str,
+    person_id: &str,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO notes_comment_thread_reads (thread_id, user_id, read_at)
+        "INSERT INTO notes_comment_thread_reads (thread_id, person_id, read_at)
          VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-         ON CONFLICT(thread_id, user_id) DO UPDATE
+         ON CONFLICT(thread_id, person_id) DO UPDATE
          SET read_at = excluded.read_at",
     )
     .bind(thread_id)
-    .bind(user_id)
+    .bind(person_id)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("mark notes comment thread read: {e}"))?;

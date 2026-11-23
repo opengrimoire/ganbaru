@@ -151,7 +151,7 @@ fn a_resolution_finds_each_field_only_on_its_own_page() {
             };
             let found = resolve(page_id).await;
             assert!(
-                matches!(&found, Err(NotesConflictError::Resolved(message)) if message.contains("does not sync")),
+                matches!(&found, Err(NotesConflictError::Resolved(message)) if message.contains("conflict is resolved")),
                 "{target:?}: {found:?}"
             );
             let other_page = if page_id == PAGE_A { PAGE_C } else { PAGE_A };

@@ -705,6 +705,7 @@ fn compound_edit_receipt_survives_closing_and_reopening_the_database() {
             .await
             .unwrap();
         run_migrations(&pool).await.unwrap();
+        crate::local_user::seed_person_identity(&pool).await;
         create_page(&pool, PAGE_A, BLOCK_A).await;
         let request = split_request(&pool).await;
         let receipt = apply(&pool, request.clone()).await.unwrap();

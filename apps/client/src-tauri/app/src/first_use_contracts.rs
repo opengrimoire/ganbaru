@@ -546,7 +546,6 @@ fn empty_notes_first_use_has_a_fixed_backend_contract() {
         for optional_table in [
             "notes_database_views",
             "notes_page_templates",
-            "notes_local_users",
             "notes_page_history",
             "notes_project_history",
             "notes_history_maintenance_state",

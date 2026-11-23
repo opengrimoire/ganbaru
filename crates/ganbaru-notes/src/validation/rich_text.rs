@@ -147,7 +147,7 @@ pub fn validate_user_mention(mention: &serde_json::Map<String, Value>) -> Result
         .and_then(|user| user.get("id"))
         .and_then(Value::as_str)
         .ok_or_else(|| "rich text mention.user.id must be a string".to_string())?;
-    require_uuid(user_id, "rich text mention.user.id")
+    require_person_or_uuid(user_id, "rich text mention.user.id")
 }
 
 pub fn validate_database_mention(mention: &serde_json::Map<String, Value>) -> Result<(), String> {

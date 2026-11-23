@@ -668,6 +668,7 @@ mod tests {
         ganbaru_db::test_support::apply_migrated_template(&pool)
             .await
             .unwrap();
+        crate::local_user::seed_person_identity(&pool).await;
         pool
     }
 

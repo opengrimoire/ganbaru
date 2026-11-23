@@ -1,4 +1,5 @@
-use crate::{db::connect_sqlite, vault};
+use super::connect_notes;
+use crate::vault;
 #[cfg(desktop)]
 use std::path::PathBuf;
 #[cfg(desktop)]
@@ -30,7 +31,7 @@ pub async fn notes_pick_file_asset<R: Runtime>(
     let Some(path) = picked.map(dialog_path).transpose()? else {
         return Ok(None);
     };
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     ganbaru_notes::assets::files::save_selected_file(&pool, &vault_root, block_type, &path)
         .await
@@ -43,7 +44,7 @@ pub async fn notes_file_asset_data_url<R: Runtime>(
     db_url: String,
     relative_path: String,
 ) -> Result<String, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let vault_root = vault::active_vault_path(&app)?;
     ganbaru_notes::assets::files::file_asset_data_url(&pool, &vault_root, relative_path).await
 }

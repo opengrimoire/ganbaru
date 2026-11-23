@@ -1,5 +1,29 @@
-use crate::db::connect_sqlite;
+use sqlx::SqlitePool;
 use tauri::{AppHandle, Runtime, State};
+
+/// Connects to the vault database for a Notes command after the person identity exists. Notes
+/// authors are person ids, so the first Notes use of a vault creates the identity; later uses read only the stored public key row. A linked device
+/// that cannot create it waits for sync to deliver the coordinator's identity, and Notes writes
+/// then refuse with a clear message until it arrives.
+pub(crate) async fn connect_notes<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+) -> Result<SqlitePool, String> {
+    let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
+    let has_identity =
+        sqlx::query_scalar::<_, i64>("SELECT 1 FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| format!("read person identity: {error}"))?
+            .is_some();
+    if has_identity {
+        return Ok(pool);
+    }
+    match crate::contacts::identity::ensure_identity(&app, &pool).await {
+        Ok(_) | Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => Ok(pool),
+        Err(error) => Err(format!("create person identity: {}", error.into_message())),
+    }
+}
 
 pub(crate) mod conflicts;
 mod data_source_layouts;
@@ -43,7 +67,7 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
     request: writes::compound::NoteCompoundEdit,
 ) -> Result<project_history::NotesMutationResultDto<writes::compound::NoteCompoundEditResult>, String>
 {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::compound::apply_compound_edit(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -54,7 +78,7 @@ pub async fn notes_load_workspace_shell<R: Runtime>(
     db_url: String,
     request: NoteWorkspaceShellRequest,
 ) -> Result<NoteWorkspaceShellDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     workspace_shell::load_workspace_shell(&pool, request).await
 }
 
@@ -64,7 +88,7 @@ pub async fn notes_list_trashed_pages<R: Runtime>(
     db_url: String,
     request: Option<NotePageSummaryWindowRequest>,
 ) -> Result<NotePageSummaryWindowDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     writes::purge_expired_trashed_pages(&pool).await?;
     reads::list_trashed_page_window(&pool, request.unwrap_or_default()).await
 }
@@ -75,7 +99,7 @@ pub async fn notes_list_archived_pages<R: Runtime>(
     db_url: String,
     request: Option<NotePageSummaryWindowRequest>,
 ) -> Result<NotePageSummaryWindowDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     writes::purge_expired_trashed_pages(&pool).await?;
     reads::list_archived_page_window(&pool, request.unwrap_or_default()).await
 }
@@ -86,7 +110,7 @@ pub async fn notes_list_sidebar_pages<R: Runtime>(
     db_url: String,
     request: NoteSidebarPagesRequest,
 ) -> Result<NoteSidebarPageList, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     writes::purge_expired_trashed_pages(&pool).await?;
     reads::list_sidebar_pages(&pool, request).await
 }
@@ -96,7 +120,7 @@ pub async fn notes_list_folders<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<NoteFolderDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     folders::list_folders(&pool).await
 }
 
@@ -106,7 +130,7 @@ pub async fn notes_create_folder<R: Runtime>(
     db_url: String,
     folder: NoteFolderCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = folders::create_folder(&pool, folder).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -118,7 +142,7 @@ pub async fn notes_update_folder<R: Runtime>(
     folder_id: String,
     update: NoteFolderUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = folders::update_folder(&pool, &folder_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -129,7 +153,7 @@ pub async fn notes_delete_folder<R: Runtime>(
     db_url: String,
     folder_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = folders::delete_folder(&pool, &folder_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -140,7 +164,7 @@ pub async fn notes_list_backlinks<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NoteBacklinkDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     links::backlinks::list_backlinks(&pool, &page_id).await
 }
 
@@ -150,7 +174,7 @@ pub async fn notes_page_breadcrumb<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NotePageBreadcrumbItemDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::page_breadcrumb(&pool, &page_id).await
 }
 
@@ -160,7 +184,7 @@ pub async fn notes_page_location<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::page_location(&pool, &page_id).await
 }
 
@@ -183,7 +207,7 @@ pub async fn notes_list_mention_scope<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<NotesMentionScopeDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let project_ids = reads::page_project_group_project_ids(&pool, &page_id).await?;
     let tasks = ganbaru_projects::task_summaries::list_task_summaries(
         &pool,
@@ -212,7 +236,7 @@ pub async fn notes_search<R: Runtime>(
     include_resolved_comments: Option<bool>,
     cursor: Option<String>,
 ) -> Result<NoteSearchWindowDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     search::search_window(
         &pool,
         &query,
@@ -229,7 +253,7 @@ pub async fn notes_list_page_aliases<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NotePageAliasDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     links::list_page_aliases(&pool, &page_id).await
 }
 
@@ -240,7 +264,7 @@ pub async fn notes_add_page_alias<R: Runtime>(
     page_id: String,
     request: NotePageAliasCreate,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = links::add_page_alias(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -253,7 +277,7 @@ pub async fn notes_delete_page_alias<R: Runtime>(
     page_id: String,
     alias_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = links::delete_page_alias(&pool, &page_id, &alias_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -265,7 +289,7 @@ pub async fn notes_list_unresolved_links<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NoteUnresolvedLinkDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     links::list_unresolved_links(&pool, &page_id).await
 }
 
@@ -276,7 +300,7 @@ pub async fn notes_resolve_unresolved_link<R: Runtime>(
     link_id: String,
     request: NoteUnresolvedLinkResolve,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteUnresolvedLinkDto>>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let source_page_id: Option<String> =
         sqlx::query_scalar("SELECT source_page_id FROM notes_unresolved_link_index WHERE id = ?")
             .bind(&link_id)
@@ -296,7 +320,7 @@ pub async fn notes_import_html_page<R: Runtime>(
     db_url: String,
     request: NoteHtmlImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteHtmlImportDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = transfers::html_import::import_page(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -315,7 +339,7 @@ pub async fn notes_import_notion_api<R: Runtime>(
         .as_deref()
         .map(|import_id| imports.register(import_id))
         .transpose()?;
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let unaddressed = transfers::notion_api_import::NotionImportCancellation::new();
     let cancellation = registered
         .as_ref()
@@ -341,7 +365,7 @@ pub async fn notes_import_notion_export_folder<R: Runtime>(
     db_url: String,
     request: NoteNotionExportImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<Option<NoteNotionExportImportDto>>, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let value = export_dialogs::pick_and_import_notion_export(&app, &pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -353,7 +377,7 @@ pub async fn notes_pick_and_write_html_archive<R: Runtime>(
     db_url: String,
     request: NoteHtmlExportRequest,
 ) -> Result<NoteHtmlArchiveSaveDto, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     export_dialogs::pick_and_write_archive(&app, &pool, request).await
 }
 
@@ -364,7 +388,7 @@ pub async fn notes_pick_and_write_json_graph<R: Runtime>(
     db_url: String,
     request: NoteJsonGraphExportRequest,
 ) -> Result<NoteJsonGraphExportSaveDto, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     export_dialogs::pick_and_write_graph(&app, &pool, request).await
 }
 
@@ -375,7 +399,7 @@ pub async fn notes_pick_and_write_agent_bridge<R: Runtime>(
     db_url: String,
     request: NoteAgentBridgeExportRequest,
 ) -> Result<NoteAgentBridgeExportSaveDto, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     export_dialogs::pick_and_write_bridge(&app, &pool, request).await
 }
 
@@ -384,7 +408,7 @@ pub async fn notes_local_user<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<NoteLocalUserDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     local_user::load_local_user(&pool).await
 }
 
@@ -393,7 +417,7 @@ pub async fn notes_list_page_templates<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<NotePageTemplateDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::list_page_templates(&pool).await
 }
 
@@ -403,7 +427,7 @@ pub async fn notes_create_page_template_from_page<R: Runtime>(
     db_url: String,
     request: NotePageTemplateCreateFromPage,
 ) -> Result<NotePageTemplateDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::create_page_template_from_page(&pool, request).await
 }
 
@@ -414,7 +438,7 @@ pub async fn notes_apply_page_template<R: Runtime>(
     template_id: String,
     request: NotePageTemplateApply,
 ) -> Result<NoteLoadedPage, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::apply_page_template(&pool, &template_id, request).await
 }
 
@@ -425,7 +449,7 @@ pub async fn notes_update_page_template<R: Runtime>(
     template_id: String,
     update: NotePageTemplateUpdate,
 ) -> Result<NotePageTemplateDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::update_page_template(&pool, &template_id, update).await
 }
 
@@ -436,7 +460,7 @@ pub async fn notes_duplicate_page_template<R: Runtime>(
     template_id: String,
     request: NotePageTemplateDuplicate,
 ) -> Result<NotePageTemplateDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::duplicate_page_template(&pool, &template_id, request).await
 }
 
@@ -446,7 +470,7 @@ pub async fn notes_delete_page_template<R: Runtime>(
     db_url: String,
     template_id: String,
 ) -> Result<String, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     templates::delete_page_template(&pool, &template_id).await
 }
 
@@ -455,7 +479,7 @@ pub async fn notes_load_page_history_settings<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<NotePageHistorySettingsDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     page_history::load_page_history_settings(&pool).await
 }
 
@@ -486,7 +510,7 @@ pub async fn notes_update_page_history_settings<R: Runtime>(
     db_url: String,
     update: NotePageHistorySettingsUpdate,
 ) -> Result<NotePageHistorySettingsDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     page_history::update_page_history_settings(&pool, update).await
 }
 
@@ -496,7 +520,7 @@ pub async fn notes_list_page_history_snapshots<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NotePageHistorySnapshotDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     page_history::list_page_history_snapshots(&pool, &page_id).await
 }
 
@@ -507,7 +531,7 @@ pub async fn notes_load_page_history_snapshot<R: Runtime>(
     page_id: String,
     snapshot_id: String,
 ) -> Result<NoteLoadedPage, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     page_history::load_page_history_snapshot(&pool, &page_id, &snapshot_id).await
 }
 
@@ -518,7 +542,7 @@ pub async fn notes_restore_page_history_snapshot<R: Runtime>(
     page_id: String,
     snapshot_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = page_history::restore_page_history_snapshot(&pool, &page_id, &snapshot_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -532,7 +556,7 @@ pub async fn notes_copy_page_history_blocks<R: Runtime>(
     snapshot_id: String,
     request: NotePageHistoryCopyBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value =
         page_history::copy_page_history_blocks(&pool, &page_id, &snapshot_id, request).await?;
@@ -547,7 +571,7 @@ pub async fn notes_list_comments<R: Runtime>(
     include_resolved: Option<bool>,
     block_ids: Option<Vec<String>>,
 ) -> Result<Vec<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     comments::list_comments_for_blocks(
         &pool,
         &page_id,
@@ -563,7 +587,7 @@ pub async fn notes_mark_comment_threads_read<R: Runtime>(
     db_url: String,
     request: NoteCommentThreadReadUpdate,
 ) -> Result<Vec<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     comments::mark_comment_threads_read(&pool, request).await
 }
 
@@ -573,7 +597,7 @@ pub async fn notes_create_comment<R: Runtime>(
     db_url: String,
     request: NoteCommentCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = comments::create_comment(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -585,7 +609,7 @@ pub async fn notes_update_comment<R: Runtime>(
     comment_id: String,
     update: NoteCommentUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = comments::update_comment(&pool, &comment_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -596,7 +620,7 @@ pub async fn notes_delete_comment<R: Runtime>(
     db_url: String,
     comment_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = comments::delete_comment(&pool, &comment_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -608,7 +632,7 @@ pub async fn notes_resolve_comment_thread<R: Runtime>(
     discussion_id: String,
     resolved: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         comments::resolve_comment_thread(&pool, &discussion_id, resolved.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
@@ -622,7 +646,7 @@ pub async fn notes_toggle_comment_reaction<R: Runtime>(
     comment_id: String,
     emoji: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = comments::toggle_comment_reaction(&pool, &comment_id, &emoji).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -635,7 +659,7 @@ pub async fn notes_set_comment_thread_muted<R: Runtime>(
     discussion_id: String,
     muted: bool,
 ) -> Result<NoteCommentThreadDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     comments::set_comment_thread_muted(&pool, &discussion_id, muted).await
 }
 
@@ -646,7 +670,7 @@ pub async fn notes_list_suggestions<R: Runtime>(
     page_id: String,
     include_decided: Option<bool>,
 ) -> Result<Vec<NoteSuggestionDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     suggestions::list_suggestions(&pool, &page_id, include_decided.unwrap_or(false)).await
 }
 
@@ -656,7 +680,7 @@ pub async fn notes_create_suggestion<R: Runtime>(
     db_url: String,
     request: NoteSuggestionCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = suggestions::create_suggestion(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -667,7 +691,7 @@ pub async fn notes_accept_suggestion<R: Runtime>(
     db_url: String,
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = suggestions::accept_suggestion(&pool, &suggestion_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -678,7 +702,7 @@ pub async fn notes_reject_suggestion<R: Runtime>(
     db_url: String,
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = suggestions::reject_suggestion(&pool, &suggestion_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -688,7 +712,7 @@ pub async fn notes_list_pending_mention_notifications<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<NoteMentionNotificationDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     mention_notifications::list_pending(&pool).await
 }
 
@@ -698,7 +722,7 @@ pub async fn notes_mark_mention_notifications_delivered<R: Runtime>(
     db_url: String,
     request: NoteMentionNotificationDeliveryUpdate,
 ) -> Result<Vec<NoteMentionNotificationDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     mention_notifications::mark_delivered(&pool, request).await
 }
 
@@ -709,7 +733,7 @@ pub async fn notes_get_page_notification_settings<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<NotePageNotificationSettingsDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     mention_notifications::page_notification_settings(&pool, &page_id).await
 }
 
@@ -721,7 +745,7 @@ pub async fn notes_set_page_notification_level<R: Runtime>(
     page_id: String,
     level: String,
 ) -> Result<NotePageNotificationSettingsDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     mention_notifications::set_page_notification_level(&pool, &page_id, &level).await
 }
 
@@ -731,7 +755,7 @@ pub async fn notes_create_page<R: Runtime>(
     db_url: String,
     page: NotePageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::create_page(&pool, page).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -743,7 +767,7 @@ pub async fn notes_create_child_page_from_block<R: Runtime>(
     block_id: String,
     request: NoteChildPageFromBlockCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::create_child_page_from_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -754,7 +778,7 @@ pub async fn notes_create_database<R: Runtime>(
     db_url: String,
     request: NoteDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = databases::create_database(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -765,7 +789,7 @@ pub async fn notes_database_reference<R: Runtime>(
     db_url: String,
     block_id: String,
 ) -> Result<NoteDatabaseReferenceDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     databases::database_reference(&pool, &block_id).await
 }
 
@@ -775,7 +799,7 @@ pub async fn notes_duplicate_database<R: Runtime>(
     db_url: String,
     request: NoteDatabaseDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = databases::duplicate_database(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -786,7 +810,7 @@ pub async fn notes_create_linked_database_view<R: Runtime>(
     db_url: String,
     request: NoteLinkedDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = databases::create_linked_database_view(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -798,7 +822,7 @@ pub async fn notes_rename_database<R: Runtime>(
     database_id: String,
     update: NoteDatabaseRename,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = databases::rename_database(&pool, &database_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -809,7 +833,7 @@ pub async fn notes_list_database_views<R: Runtime>(
     db_url: String,
     database_id: String,
 ) -> Result<Vec<NoteDatabaseViewDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     databases::view_management::list_database_views(&pool, &database_id).await
 }
 
@@ -819,7 +843,7 @@ pub async fn notes_duplicate_database_view<R: Runtime>(
     db_url: String,
     request: NoteDatabaseViewDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = databases::view_management::duplicate_database_view(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -832,7 +856,7 @@ pub async fn notes_rename_database_view<R: Runtime>(
     view_id: String,
     update: NoteDatabaseViewRename,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         databases::view_management::rename_database_view(&pool, &database_id, &view_id, update)
             .await?;
@@ -846,7 +870,7 @@ pub async fn notes_reorder_database_views<R: Runtime>(
     database_id: String,
     view_ids: Vec<String>,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteDatabaseViewDto>>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         databases::view_management::reorder_database_views(&pool, &database_id, &view_ids).await?;
     project_history::mutation_result(&pool, value).await
@@ -859,7 +883,7 @@ pub async fn notes_delete_database_view<R: Runtime>(
     database_id: String,
     view_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         databases::view_management::delete_database_view(&pool, &database_id, &view_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -870,7 +894,7 @@ pub async fn notes_list_data_sources<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<NoteDataSourceListItemDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     data_sources::schema::list_data_sources(&pool).await
 }
 
@@ -882,7 +906,7 @@ pub async fn notes_data_source_schema<R: Runtime>(
     database_id: Option<String>,
     view_id: Option<String>,
 ) -> Result<NoteDataSourceSchemaDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     data_sources::schema::data_source_schema(
         &pool,
         &data_source_id,
@@ -901,7 +925,7 @@ pub async fn notes_update_data_source_schema<R: Runtime>(
     view_id: Option<String>,
     update: NoteDataSourceSchemaUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceSchemaDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = data_sources::schema::update_data_source_schema(
         &pool,
         &data_source_id,
@@ -919,7 +943,7 @@ pub async fn notes_list_data_source_row_pages<R: Runtime>(
     db_url: String,
     data_source_id: String,
 ) -> Result<Vec<NotePageDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     data_sources::rows::list_data_source_row_pages(&pool, &data_source_id).await
 }
 
@@ -930,7 +954,7 @@ pub async fn notes_create_data_source_row_page<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceRowPageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         data_sources::rows::create_data_source_row_page(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -943,7 +967,7 @@ pub async fn notes_import_data_source_csv<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceCsvImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceCsvImportDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = data_sources::csv_import::import_csv(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -956,7 +980,7 @@ pub async fn notes_pick_and_write_data_source_csv<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceCsvExportRequest,
 ) -> Result<NoteDataSourceCsvExportSaveDto, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     export_dialogs::pick_and_write_csv(&app, &pool, &data_source_id, request).await
 }
 
@@ -966,7 +990,7 @@ pub async fn notes_list_data_source_templates<R: Runtime>(
     db_url: String,
     data_source_id: String,
 ) -> Result<Vec<NoteDataSourceTemplateDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     data_sources::templates::list_data_source_templates(&pool, &data_source_id).await
 }
 
@@ -977,7 +1001,7 @@ pub async fn notes_create_data_source_template_from_row<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceTemplateCreateFromRow,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTemplateDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = data_sources::templates::create_data_source_template_from_row(
         &pool,
         &data_source_id,
@@ -995,7 +1019,7 @@ pub async fn notes_apply_data_source_template<R: Runtime>(
     template_id: String,
     request: NoteDataSourceTemplateApply,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = data_sources::templates::apply_data_source_template(
         &pool,
         &data_source_id,
@@ -1013,7 +1037,7 @@ pub async fn notes_delete_data_source_template<R: Runtime>(
     data_source_id: String,
     template_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value =
         data_sources::templates::delete_data_source_template(&pool, &data_source_id, &template_id)
             .await?;
@@ -1027,7 +1051,7 @@ pub async fn notes_duplicate_page<R: Runtime>(
     page_id: String,
     request: NoteDuplicatePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::duplicate_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1039,7 +1063,7 @@ pub async fn notes_move_page<R: Runtime>(
     page_id: String,
     request: NoteMovePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;
     let value = writes::move_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -1052,7 +1076,7 @@ pub async fn notes_update_page<R: Runtime>(
     page_id: String,
     update: NotePageUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::update_page(&pool, &page_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1064,7 +1088,7 @@ pub async fn notes_trash_page<R: Runtime>(
     page_id: String,
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_trash").await?;
     writes::purge_expired_trashed_pages(&pool).await?;
     let value = writes::trash_page(&pool, &page_id, in_trash.unwrap_or(true)).await?;
@@ -1078,7 +1102,7 @@ pub async fn notes_archive_page<R: Runtime>(
     page_id: String,
     archived: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_archive").await?;
     let value = writes::archive_page(&pool, &page_id, archived.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
@@ -1090,7 +1114,7 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
         .await?;
     writes::purge_expired_trashed_pages(&pool).await?;
@@ -1104,7 +1128,7 @@ pub async fn notes_load_page<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<NoteLoadedPage, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::load_page(&pool, &page_id).await
 }
 
@@ -1114,7 +1138,7 @@ pub async fn notes_open_page<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<NotePageOpenDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::open_page(&pool, &page_id).await
 }
 
@@ -1124,7 +1148,7 @@ pub async fn notes_block_frontier<R: Runtime>(
     db_url: String,
     parent_ids: Vec<String>,
 ) -> Result<NoteBlockFrontierDto, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::block_frontier(&pool, &parent_ids).await
 }
 
@@ -1135,7 +1159,7 @@ pub async fn notes_block_outline_frontier<R: Runtime>(
     page_id: String,
     parent_ids: Vec<String>,
 ) -> Result<Vec<NoteBlockOutlineDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::block_outline_frontier(&pool, &page_id, &parent_ids).await
 }
 
@@ -1145,7 +1169,7 @@ pub async fn notes_hydrate_blocks<R: Runtime>(
     db_url: String,
     request: NoteBlockHydrationRequest,
 ) -> Result<Vec<NoteBlockDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::hydrate_blocks(&pool, request).await
 }
 
@@ -1157,7 +1181,7 @@ pub async fn notes_block_children<R: Runtime>(
     start_cursor: Option<String>,
     page_size: Option<i64>,
 ) -> Result<NotePaginatedBlockList, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     reads::block_children(&pool, &parent_id, start_cursor.as_deref(), page_size).await
 }
 
@@ -1167,7 +1191,7 @@ pub async fn notes_append_block_children<R: Runtime>(
     db_url: String,
     request: NoteAppendBlockChildren,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::append_block_children(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1180,7 +1204,7 @@ pub async fn notes_update_block<R: Runtime>(
     update: NoteBlockUpdate,
     expected_content_revision: Option<String>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::update_block_if_unchanged(
         &pool,
         &block_id,
@@ -1198,7 +1222,7 @@ pub async fn notes_trash_block<R: Runtime>(
     block_id: String,
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::trash_block(&pool, &block_id, in_trash.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1209,7 +1233,7 @@ pub async fn notes_trash_blocks<R: Runtime>(
     db_url: String,
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::trash_blocks(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1221,7 +1245,7 @@ pub async fn notes_move_block<R: Runtime>(
     block_id: String,
     request: NoteMoveBlock,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     let value = writes::move_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1232,7 +1256,7 @@ pub async fn notes_load_undo_state<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Option<String>, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     undo_state::load_undo_state(&pool, &page_id).await
 }
 
@@ -1243,7 +1267,7 @@ pub async fn notes_save_undo_state<R: Runtime>(
     page_id: String,
     state_json: String,
 ) -> Result<(), String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     undo_state::save_undo_state(&pool, &page_id, &state_json).await
 }
 
@@ -1253,6 +1277,6 @@ pub async fn notes_clear_undo_state<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<(), String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     undo_state::clear_undo_state(&pool, &page_id).await
 }

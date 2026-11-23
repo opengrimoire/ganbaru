@@ -1,6 +1,6 @@
 import { NOTES_DATE_MENTION_MAX_REMINDER_MINUTES_BEFORE, type NotesDateMentionReminder, type NotesDateMentionValue, type NotesRichText, type NotesRichTextAnnotations } from "../contracts/core";
 import { normalizeRichTextEquationExpression, normalizeRichTextLinkUrl } from "$lib/notes/rich-text/core";
-import { readBoolean, readDateMentionBoundary, readInteger, readNullableDateMentionFormat, readLocalObjectMentionType, readMentionObjectId, readNotesColor, readNullableDateMentionBoundary, readNullableDisplayString, readNullableString, readRecord, readString, readUuidString } from "./readers";
+import { readBoolean, readDateMentionBoundary, readInteger, readNullableDateMentionFormat, readLocalObjectMentionType, readMentionObjectId, readNotesColor, readNullableDateMentionBoundary, readNullableDisplayString, readNullableString, readRecord, readString, readUuidString, readPersonOrUuidString } from "./readers";
 
 export function parseNotesRichTextArray(value: unknown, label: string): NotesRichText[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
@@ -52,7 +52,7 @@ function parseNotesRichText(value: unknown, label: string): NotesRichText {
           type: "user",
           user: {
             object: "user",
-            id: readUuidString(user.id, `${label}.mention.user.id`),
+            id: readPersonOrUuidString(user.id, `${label}.mention.user.id`),
           },
         },
         annotations,

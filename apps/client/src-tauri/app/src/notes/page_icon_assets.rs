@@ -1,4 +1,5 @@
-use crate::{db::connect_sqlite, vault};
+use super::connect_notes;
+use crate::vault;
 #[cfg(desktop)]
 use std::path::PathBuf;
 #[cfg(desktop)]
@@ -38,7 +39,7 @@ pub async fn notes_pick_page_icon_file<R: Runtime>(
         ganbaru_notes::assets::page_icons::read_picked_file_capped(&path)
     })
     .await?;
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     ganbaru_notes::assets::page_icons::save_page_icon_bytes(
         &pool,
@@ -58,7 +59,7 @@ pub async fn notes_save_page_icon_data_url<R: Runtime>(
     original_name: Option<String>,
 ) -> Result<NotePageIconAssetDto, String> {
     let bytes = ganbaru_notes::assets::page_icons::decode_page_icon_data_url(&data_url)?;
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     ganbaru_notes::assets::page_icons::save_page_icon_bytes(
         &pool,
@@ -75,7 +76,7 @@ pub async fn notes_page_icon_asset_data_url<R: Runtime>(
     db_url: String,
     relative_path: String,
 ) -> Result<String, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let vault_root = vault::active_vault_path(&app)?;
     ganbaru_notes::assets::page_icons::page_icon_asset_data_url(&pool, &vault_root, relative_path)
         .await

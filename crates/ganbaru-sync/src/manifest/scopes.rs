@@ -383,7 +383,6 @@ pub const DISTRACTIONS: &[TableScope] = &[
 /// Notes folders and pages root spaces; content lives with its page. Local users and assets,
 /// which no reference ties to a page, stay personal.
 pub const NOTES: &[TableScope] = &[
-    personal(notes::LOCAL_USERS_TABLE),
     root(
         notes::FOLDERS_TABLE,
         ScopeKind::NotesFolder,

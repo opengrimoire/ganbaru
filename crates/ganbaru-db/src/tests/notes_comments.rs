@@ -8,26 +8,23 @@ use sqlx::AssertSqlSafe;
 fn schema_creates_notes_comment_thread_read_state() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        for table in ["notes_comment_thread_reads", "notes_local_users"] {
-            let exists: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-                    .bind(table)
-                    .fetch_optional(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(exists, Some(1), "{table} should exist");
-        }
-
-        let user_id_fk: Option<i64> = sqlx::query_scalar(
-            "SELECT 1
-             FROM pragma_foreign_key_list('notes_comment_thread_reads')
-             WHERE \"table\" = 'notes_local_users'
-               AND \"from\" = 'user_id'",
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND name IN ('notes_comment_thread_reads', 'notes_local_users')
+             ORDER BY name",
         )
-        .fetch_optional(&pool)
+        .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(user_id_fk, Some(1));
+        assert_eq!(tables, ["notes_comment_thread_reads"]);
+
+        let columns: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM pragma_table_info('notes_comment_thread_reads') ORDER BY cid",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(columns, ["thread_id", "person_id", "read_at"]);
     });
 }
 
@@ -35,11 +32,7 @@ fn schema_creates_notes_comment_thread_read_state() {
 fn schema_creates_notes_comment_reactions_and_notification_preferences() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let user_id: String =
-            sqlx::query_scalar("SELECT id FROM notes_local_users ORDER BY id LIMIT 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let user_id = "person-a";
         for statement in [
             "INSERT INTO notes_pages (id, parent_type, title)
              VALUES ('page-a', 'workspace', 'Inbox')",
@@ -88,16 +81,16 @@ fn schema_creates_notes_comment_reactions_and_notification_preferences() {
         );
 
         sqlx::query(
-            "INSERT INTO notes_comment_thread_mutes (thread_id, user_id) VALUES ('thread-a', ?)",
+            "INSERT INTO notes_comment_thread_mutes (thread_id, person_id) VALUES ('thread-a', ?)",
         )
-        .bind(&user_id)
+        .bind(user_id)
         .execute(&pool)
         .await
         .unwrap();
         assert!(
             sqlx::query(
-                "INSERT INTO notes_comment_thread_mutes (thread_id, user_id)
-                 VALUES ('thread-a', 'missing-user')",
+                "INSERT INTO notes_comment_thread_mutes (thread_id, person_id)
+                 VALUES ('thread-a', ' ')",
             )
             .execute(&pool)
             .await
@@ -106,10 +99,10 @@ fn schema_creates_notes_comment_reactions_and_notification_preferences() {
 
         let insert_level = |level: &'static str| {
             sqlx::query(
-                "INSERT OR REPLACE INTO notes_page_notification_settings (page_id, user_id, level)
+                "INSERT OR REPLACE INTO notes_page_notification_settings (page_id, person_id, level)
                  VALUES ('page-a', ?, ?)",
             )
-            .bind(user_id.clone())
+            .bind(user_id)
             .bind(level)
         };
         for level in ["all", "mentions", "none"] {
@@ -303,27 +296,15 @@ fn schema_creates_notes_suggestions() {
                 .unwrap();
         assert_eq!(exists, Some(1));
 
-        for (column, action) in [
-            ("created_by", "CASCADE"),
-            ("accepted_by", "SET NULL"),
-            ("rejected_by", "SET NULL"),
-        ] {
-            let user_fk: Option<String> = sqlx::query_scalar(
-                "SELECT on_delete
-                 FROM pragma_foreign_key_list('notes_suggestions')
-                 WHERE \"table\" = 'notes_local_users'
-                   AND \"from\" = ?",
-            )
-            .bind(column)
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                user_fk.as_deref(),
-                Some(action),
-                "{column} should reference notes_local_users"
-            );
-        }
+        let author_references: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+             FROM pragma_foreign_key_list('notes_suggestions')
+             WHERE \"from\" IN ('created_by', 'accepted_by', 'rejected_by')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(author_references, 0, "authors are person ids, not rows");
 
         sqlx::query(
             "INSERT INTO notes_pages (id, parent_type, title)
@@ -357,12 +338,7 @@ fn schema_creates_notes_suggestions() {
         .execute(&pool)
         .await
         .unwrap();
-        let user_id: String = sqlx::query_scalar(
-            "SELECT id FROM notes_local_users ORDER BY created_time ASC, id ASC LIMIT 1",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let user_id = "person-a";
         assert!(
             sqlx::query(
                 "INSERT INTO notes_suggestions (
@@ -392,8 +368,8 @@ fn schema_creates_notes_suggestions() {
                 ?
              )",
             )
-            .bind(&user_id)
-            .bind(&user_id)
+            .bind(user_id)
+            .bind(user_id)
             .execute(&pool)
             .await
             .is_err()

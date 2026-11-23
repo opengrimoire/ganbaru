@@ -3,7 +3,7 @@
 use ganbaru_notes::conflicts::{NotesConflictError, NotesConflictRead, NotesConflictResolution};
 use tauri::{AppHandle, Runtime};
 
-use crate::db::connect_sqlite;
+use super::connect_notes;
 
 /// The conflicts of a page: its title, block text, property values, discussion status, and
 /// comment bodies, each with the devices that wrote the versions.
@@ -15,7 +15,7 @@ pub async fn notes_conflicts<R: Runtime>(
 ) -> Result<NotesConflictRead, NotesConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
     let devices = crate::sync::devices::read(&app)?;
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     ganbaru_notes::conflicts::conflicts_from_pool(&pool, &vault_id, &devices, &page_id).await
 }
 
@@ -27,7 +27,7 @@ pub async fn notes_preview_mismatched_value<R: Runtime>(
     page_id: String,
     property_id: String,
 ) -> Result<ganbaru_notes::data_sources::MismatchedValuePreview, String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     ganbaru_notes::data_sources::preview_mismatched_value(&pool, &page_id, &property_id).await
 }
 
@@ -40,7 +40,7 @@ pub async fn notes_settle_mismatched_value<R: Runtime>(
     property_id: String,
     convert: bool,
 ) -> Result<(), String> {
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     ganbaru_notes::data_sources::settle_mismatched_value(&pool, &page_id, &property_id, convert)
         .await
 }
@@ -54,6 +54,6 @@ pub async fn notes_resolve_conflict<R: Runtime>(
 ) -> Result<(), NotesConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
     let now_ms = crate::sync::now_ms()?;
-    let pool = connect_sqlite(app, db_url).await?;
+    let pool = connect_notes(app, db_url).await?;
     ganbaru_notes::conflicts::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
 }

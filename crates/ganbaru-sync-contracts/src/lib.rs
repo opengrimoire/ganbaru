@@ -36,10 +36,10 @@ pub mod vector;
 mod tests;
 
 pub use authorization::{
-    AuthorizationError, AuthorizationRecord, DeviceKey, DeviceKind, DeviceRole, Enroll, Entry,
-    Handover, KeyEpoch, LateResolution, LateRow, Proposal, ProposalRejection, RecoveryKey, Remove,
-    ResolveLate, Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedProposal, Yield,
-    sign_device_proposal, sign_proposal,
+    AuthorizationError, AuthorizationRecord, ChildSpace, DeviceKey, DeviceKind, DeviceRole, Enroll,
+    Entry, Handover, KeyEpoch, LateResolution, LateRow, Proposal, ProposalRejection, RecoveryKey,
+    Remove, ResolveLate, ScopeBind, Sequencing, Server, ServerConfig, ServerMode, SetRole,
+    SignedProposal, Yield, sign_device_proposal, sign_proposal,
 };
 pub use certificate::{
     CertificateError, SignedCertificate, WriterCertificate, sign_certificate, validate_device_id,
@@ -71,5 +71,5 @@ pub use relay::{
     RelayRecord, RelayRecordHeader, relay_asset_chunk_count, seal_relay_asset,
 };
 pub use signing::{Digest32, WriterKeyError, WriterKeyPair, WriterPublicKey};
-pub use space::{ScopeKind, ScopeRoot, SpaceKind};
+pub use space::{ScopeKind, ScopeRoot, SpaceKind, SpaceMembership};
 pub use vector::VersionVector;

@@ -342,6 +342,7 @@ export function syncRejectionLabel(t: Translate, rejection: SyncProposalRejectio
     case "key_unavailable": return t("sync.outbox.rejection.key_unavailable");
     case "anchor_only": return t("sync.outbox.rejection.anchor_only");
     case "rotation_pending": return t("sync.outbox.rejection.rotation_pending");
+    case "scope_taken": return t("sync.outbox.rejection.scope_taken");
   }
 }
 

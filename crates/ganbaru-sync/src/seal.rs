@@ -39,7 +39,8 @@ pub(crate) use firewall::recorded_in;
 pub(crate) use capture::sink_roots;
 use capture::{PlannedCaptures, delete_captures, pending_captures, plan_captures, plan_rows};
 pub(crate) use capture::{
-    capture_edit, captured, captured_in, existence_write, force_capture, force_delete_capture,
+    capture_edit, captured, captured_in, delete_capture, existence_write, force_capture,
+    force_delete_capture,
 };
 use firewall::Firewall;
 

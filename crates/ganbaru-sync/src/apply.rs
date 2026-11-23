@@ -27,7 +27,7 @@ use crate::seal::{self, SealReport, SealSlot};
 use crate::store::HoldReason;
 use crate::visibility::{DeriveScope, RowRef, Visibility};
 use crate::{
-    Engine, LocalWriter, SpaceContext, authorization, exclusion, fork, hydrate, materialize,
+    Engine, LocalWriter, SpaceContext, authorization, bind, exclusion, fork, hydrate, materialize,
     repair, sql, store,
 };
 
@@ -725,6 +725,9 @@ struct Unknown<'a> {
     /// Rows only a forked branch created, whose changes apply to a row that waits for a
     /// creation.
     deferred: BTreeSet<(TableId, &'a str)>,
+    /// Rows a bind moves out of the space, changed through their writer's bind cutoff, which
+    /// apply as base changes without resolving into the space, see [`crate::bind`].
+    based: BTreeSet<(TableId, &'a str)>,
 }
 
 /// The rows of `changes` that are written or tombstoned without being known, or `None` when the
@@ -732,20 +735,44 @@ struct Unknown<'a> {
 /// context reaches no operation that other replicas drop, or changes a row outside the
 /// operation's space (see [`containment`]). A row is known when it is published, created
 /// earlier in the operation, or created by a late operation of a removed device.
+/// Changes a bind of the space moves are sorted first, see [`bind::classify`].
 async fn admitted_rows<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
     op: &containment::Operation<'a>,
+    (seq, revision): (Seq, u64),
     reach: Reach,
 ) -> SyncResult<Option<Unknown<'a>>> {
     let changes = op.changes;
+    if changes
+        .iter()
+        .any(|change| engine.manifest().table(change.table).is_none())
+    {
+        return Ok(None);
+    }
+    let bound = bind::Operation {
+        space: op.space,
+        writer: op.writer,
+        seq,
+        revision,
+        changes,
+    };
+    let Some(classes) =
+        bind::classify(engine, conn, &bound, reach.beyond || reach.past_fork).await?
+    else {
+        return Ok(None);
+    };
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
-    let mut unknown = Unknown::default();
+    let mut unknown = Unknown {
+        skipped: classes.skipped,
+        based: classes.based,
+        ..Unknown::default()
+    };
     for change in changes {
-        if engine.manifest().table(change.table).is_none() {
-            return Ok(None);
-        }
         let key = (change.table, change.row.as_str());
+        if unknown.skipped.contains(&key) {
+            continue;
+        }
         match change.action {
             ChangeAction::Create => {
                 created.insert(key);
@@ -817,7 +844,8 @@ async fn apply_one(
                 context,
                 changes,
             };
-            let Some(unknown) = admitted_rows(engine, conn, &op, reach).await? else {
+            let position = (candidate.seq, operation.header.authorization_revision);
+            let Some(unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
                 return Ok(Outcome::Held);
             };
             // The rows it changes and the rows it names, so a reference never materializes to
@@ -1344,6 +1372,10 @@ impl Engine {
     ) -> SyncResult<ApplyReport> {
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
+        // A bound space applies nothing until its bind has, see [`bind::waits`].
+        if bind::waits(&mut tx, ctx.space).await? {
+            return Ok(ApplyReport::default());
+        }
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;
         if let Some(writer) = &writer {
@@ -1674,6 +1706,7 @@ impl Engine {
         }
         flush_applied(&mut tx, ctx, &batch, &mut advanced).await?;
         retention.flush(&mut tx, ctx.space).await?;
+        bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
         let Some(changed) = finish(
             self,
             &mut tx,

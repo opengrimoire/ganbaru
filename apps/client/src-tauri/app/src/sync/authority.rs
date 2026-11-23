@@ -344,6 +344,8 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
                 | Entry::KeyEpoch(_)
                 | Entry::RecoveryKey(_)
                 | Entry::ServerConfig(_)
+                | Entry::ChildSpace(_)
+                | Entry::ScopeBind(_)
                 | Entry::Unknown { .. } => (ProposalChangeView::Unknown, None),
             };
             let state = match entry.state {

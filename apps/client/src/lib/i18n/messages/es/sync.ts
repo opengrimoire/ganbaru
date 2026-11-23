@@ -394,6 +394,7 @@ export const sync = {
       key_unavailable: "El ancla no pudo abrir la clave de cifrado actual de la bóveda.",
       anchor_only: "Solo el ancla hace este cambio.",
       rotation_pending: "El ancla aún estaba terminando un cambio de clave de cifrado.",
+      scope_taken: "Ese elemento ya se comparte en otro espacio.",
     },
   },
   late: {

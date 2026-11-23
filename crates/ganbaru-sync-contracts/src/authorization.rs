@@ -44,10 +44,15 @@
 //! - Recovery key (8): recovery encryption public key (32).
 //! - Server config (9): empty to remove the configuration, or mode (1) | endpoint count (1) and
 //!   per endpoint length (1) and `host:port` | certificate fingerprint (32).
+//! - Child space (10): child charter hash (32) | child space id (16) | scope kind (1) | root key
+//!   length (1) and key | membership (1).
+//! - Scope bind (11): space id (16) | scope kind (1) | root key length (1) and key.
 //!
 //! Sequencing is what only the anchor knows when it orders a proposal, outside the signature:
 //! for a removal, the stored sequence cutoff of each writer of the removed device and a fresh
-//! discovery key; for a handover, sealed by the new anchor as the first entry of its epoch, the
+//! discovery key; for a child space or a scope bind, the stored sequence of every writer of the
+//! log's space, count (2) and per writer id (16) | sequence (8), ascending and nonzero; for a
+//! handover, sealed by the new anchor as the first entry of its epoch, the
 //! old anchor's stored vector when known; for a device key, flag (1) and, when `1`, the envelope
 //! of the current epoch's key sealed to the new device key (96). Other kinds have empty
 //! sequencing, and an unknown kind keeps its sequencing bytes.
@@ -72,6 +77,7 @@ use crate::signing::{
     AUTHORIZATION_ENTRY_DOMAIN, DEVICE_PROPOSAL_DOMAIN, DIGEST_BYTES, Digest32, PROPOSAL_DOMAIN,
     PROPOSAL_HASH_DOMAIN, domain_digest,
 };
+use crate::space::{ScopeRoot, SpaceMembership};
 use crate::vector::VersionVector;
 use ganbaru_contacts::validate_display_text;
 use std::fmt;
@@ -88,8 +94,10 @@ const ENTRY_DEVICE_KEY: u8 = 6;
 const ENTRY_KEY_EPOCH: u8 = 7;
 const ENTRY_RECOVERY_KEY: u8 = 8;
 const ENTRY_SERVER_CONFIG: u8 = 9;
+const ENTRY_CHILD_SPACE: u8 = 10;
+const ENTRY_SCOPE_BIND: u8 = 11;
 /// The highest entry kind this build knows.
-const ENTRY_LAST_KNOWN: u8 = ENTRY_SERVER_CONFIG;
+const ENTRY_LAST_KNOWN: u8 = ENTRY_SCOPE_BIND;
 
 const ROLE_MEMBER: u8 = 0;
 const ROLE_ADMIN: u8 = 1;
@@ -463,6 +471,32 @@ pub fn validate_server_endpoint(endpoint: &str) -> bool {
     port_valid && host_valid
 }
 
+/// Declares a child space of the log's space and binds its scope root at the entry's revision.
+/// It serves both a new, empty root and a root that already holds content: rows under the root
+/// move into the child space once the log's space has applied its operations through the
+/// cutoffs the anchor sequenced with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildSpace {
+    /// Hash of the child space's charter.
+    pub charter_digest: Digest32,
+    /// The child space, which the charter's fields derive.
+    pub space: SpaceId,
+    /// The row the child space hangs from, which lives in the log's space.
+    pub root: ScopeRoot,
+    /// Whether the child's members follow the log's space.
+    pub membership: SpaceMembership,
+}
+
+/// Binds a scope root of the log's space to a space the log did not declare as its child, at the
+/// entry's revision, with the same cutoffs and re-homing as a child space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeBind {
+    /// The space the root moves into.
+    pub space: SpaceId,
+    /// The row that becomes the space's root.
+    pub root: ScopeRoot,
+}
+
 fn read_encryption_key(reader: &mut Reader<'_>) -> Result<EncryptionPublicKey, CodecError> {
     EncryptionPublicKey::from_bytes(reader.array::<ENCRYPTION_PUBLIC_KEY_BYTES>()?)
         .map_err(|_| CodecError::Malformed("encryption key"))
@@ -491,6 +525,10 @@ pub enum Entry {
     RecoveryKey(RecoveryKey),
     /// Sets or removes the server configuration.
     ServerConfig(ServerConfig),
+    /// Declares a child space and binds its root.
+    ChildSpace(ChildSpace),
+    /// Binds a root to another space.
+    ScopeBind(ScopeBind),
     /// An entry kind this build does not know, kept byte for byte.
     Unknown {
         /// Wire kind.
@@ -514,7 +552,19 @@ impl Entry {
             Self::KeyEpoch(_) => ENTRY_KEY_EPOCH,
             Self::RecoveryKey(_) => ENTRY_RECOVERY_KEY,
             Self::ServerConfig(_) => ENTRY_SERVER_CONFIG,
+            Self::ChildSpace(_) => ENTRY_CHILD_SPACE,
+            Self::ScopeBind(_) => ENTRY_SCOPE_BIND,
             Self::Unknown { kind, .. } => *kind,
+        }
+    }
+
+    /// The space and scope root a child space or scope bind entry binds; `None` for every other
+    /// entry.
+    pub fn binding(&self) -> Option<(SpaceId, &ScopeRoot)> {
+        match self {
+            Self::ChildSpace(child) => Some((child.space, &child.root)),
+            Self::ScopeBind(bind) => Some((bind.space, &bind.root)),
+            _ => None,
         }
     }
 
@@ -554,7 +604,7 @@ impl Entry {
                     return Err(CodecError::Malformed("handover").into());
                 }
             }
-            Self::Yield(_) | Self::RecoveryKey(_) => {}
+            Self::Yield(_) | Self::RecoveryKey(_) | Self::ChildSpace(_) | Self::ScopeBind(_) => {}
             Self::DeviceKey(device_key) => validate_device_id(&device_key.device_id)?,
             Self::KeyEpoch(key_epoch) => {
                 if key_epoch.key_epoch == 0
@@ -664,6 +714,16 @@ impl Entry {
                     }
                     writer.raw(&server.certificate_fingerprint);
                 }
+            }
+            Self::ChildSpace(child) => {
+                writer.raw(&child.charter_digest);
+                writer.raw(child.space.as_bytes());
+                child.root.encode_into(&mut writer);
+                writer.u8(child.membership.as_u8());
+            }
+            Self::ScopeBind(bind) => {
+                writer.raw(bind.space.as_bytes());
+                bind.root.encode_into(&mut writer);
             }
             Self::Unknown { bytes, .. } => writer.raw(bytes),
         }
@@ -810,6 +870,17 @@ impl Entry {
                 };
                 Self::ServerConfig(ServerConfig { server })
             }
+            ENTRY_CHILD_SPACE => Self::ChildSpace(ChildSpace {
+                charter_digest: reader.array::<DIGEST_BYTES>()?,
+                space: SpaceId::from_bytes(reader.array()?),
+                root: ScopeRoot::decode_from(&mut reader)?,
+                membership: SpaceMembership::from_u8(reader.u8()?)
+                    .ok_or(CodecError::Malformed("space membership"))?,
+            }),
+            ENTRY_SCOPE_BIND => Self::ScopeBind(ScopeBind {
+                space: SpaceId::from_bytes(reader.array()?),
+                root: ScopeRoot::decode_from(&mut reader)?,
+            }),
             _ => {
                 let bytes = reader.take(reader.remaining())?.to_vec();
                 Self::Unknown { kind, bytes }
@@ -996,6 +1067,13 @@ pub enum Sequencing {
         /// Discovery key that replaces the current one.
         discovery_key: [u8; DISCOVERY_KEY_BYTES],
     },
+    /// The cutoffs of a child space or scope bind.
+    Bind {
+        /// Stored sequence of each writer of the log's space when the anchor ordered the bind,
+        /// ascending by writer, nonzero. Operations of a writer past its cutoff, or of a writer
+        /// absent here, do not change the rows the bind moves.
+        cutoffs: Vec<(WriterId, Seq)>,
+    },
     /// The old anchor's stored vector, when the new anchor knows it.
     Handover {
         /// Stored vector of the old anchor.
@@ -1020,13 +1098,10 @@ impl Sequencing {
                 cutoffs,
                 discovery_key,
             } => {
-                writer.u16(cutoffs.len() as u16);
-                for (writer_id, seq) in cutoffs {
-                    writer.raw(writer_id.as_bytes());
-                    writer.u64(*seq);
-                }
+                encode_cutoffs(&mut writer, cutoffs);
                 writer.raw(discovery_key);
             }
+            Self::Bind { cutoffs } => encode_cutoffs(&mut writer, cutoffs),
             Self::Handover { old_anchor_vector } => match old_anchor_vector {
                 Some(vector) => {
                     writer.u8(VECTOR_PRESENT);
@@ -1066,20 +1141,13 @@ impl Sequencing {
                 },
                 _ => return Err(CodecError::Malformed("device key envelope")),
             },
-            Entry::Remove(_) => {
-                let count = usize::from(reader.u16()?);
-                if count > MAX_REMOVAL_CUTOFFS {
-                    return Err(CodecError::Bounds("removal cutoffs"));
-                }
-                let mut cutoffs = Vec::with_capacity(count);
-                for _ in 0..count {
-                    cutoffs.push((WriterId::from_bytes(reader.array()?), reader.u64()?));
-                }
-                Self::Removal {
-                    cutoffs,
-                    discovery_key: reader.array()?,
-                }
-            }
+            Entry::Remove(_) => Self::Removal {
+                cutoffs: decode_cutoffs(&mut reader, MAX_REMOVAL_CUTOFFS, "removal cutoffs")?,
+                discovery_key: reader.array()?,
+            },
+            Entry::ChildSpace(_) | Entry::ScopeBind(_) => Self::Bind {
+                cutoffs: decode_cutoffs(&mut reader, MAX_WRITERS_PER_SPACE, "bind cutoffs")?,
+            },
             Entry::Handover(_) => match reader.u8()? {
                 VECTOR_ABSENT => Self::Handover {
                     old_anchor_vector: None,
@@ -1117,14 +1185,10 @@ impl Sequencing {
                 _ => Ok(()),
             },
             (Entry::Remove(_), Self::Removal { cutoffs, .. }) => {
-                if cutoffs.len() > MAX_REMOVAL_CUTOFFS {
-                    return Err(CodecError::Bounds("removal cutoffs"));
-                }
-                let ascending = cutoffs.windows(2).all(|pair| pair[0].0 < pair[1].0);
-                if !ascending || cutoffs.iter().any(|(_, seq)| *seq == 0) {
-                    return Err(CodecError::Malformed("removal cutoffs"));
-                }
-                Ok(())
+                validate_cutoffs(cutoffs, MAX_REMOVAL_CUTOFFS, "removal cutoffs")
+            }
+            (Entry::ChildSpace(_) | Entry::ScopeBind(_), Self::Bind { cutoffs }) => {
+                validate_cutoffs(cutoffs, MAX_WRITERS_PER_SPACE, "bind cutoffs")
             }
             (Entry::Handover(_), Self::Handover { old_anchor_vector }) => {
                 if old_anchor_vector
@@ -1138,6 +1202,48 @@ impl Sequencing {
             _ => Err(CodecError::Malformed("sequencing")),
         }
     }
+}
+
+/// Appends per-writer cutoffs: count (2), then writer id (16) and sequence (8) each.
+fn encode_cutoffs(writer: &mut Writer, cutoffs: &[(WriterId, Seq)]) {
+    writer.u16(cutoffs.len() as u16);
+    for (writer_id, seq) in cutoffs {
+        writer.raw(writer_id.as_bytes());
+        writer.u64(*seq);
+    }
+}
+
+/// Reads per-writer cutoffs, refusing a count above `bound` before reading any.
+fn decode_cutoffs(
+    reader: &mut Reader<'_>,
+    bound: usize,
+    what: &'static str,
+) -> Result<Vec<(WriterId, Seq)>, CodecError> {
+    let count = usize::from(reader.u16()?);
+    if count > bound {
+        return Err(CodecError::Bounds(what));
+    }
+    let mut cutoffs = Vec::with_capacity(count);
+    for _ in 0..count {
+        cutoffs.push((WriterId::from_bytes(reader.array()?), reader.u64()?));
+    }
+    Ok(cutoffs)
+}
+
+/// Refuses cutoffs above `bound`, not strictly ascending by writer, or with a zero sequence.
+fn validate_cutoffs(
+    cutoffs: &[(WriterId, Seq)],
+    bound: usize,
+    what: &'static str,
+) -> Result<(), CodecError> {
+    if cutoffs.len() > bound {
+        return Err(CodecError::Bounds(what));
+    }
+    let ascending = cutoffs.windows(2).all(|pair| pair[0].0 < pair[1].0);
+    if !ascending || cutoffs.iter().any(|(_, seq)| *seq == 0) {
+        return Err(CodecError::Malformed(what));
+    }
+    Ok(())
 }
 
 /// One revision of the authorization log, as a kind 4 operation body carries it.
@@ -1274,11 +1380,14 @@ pub enum ProposalRejection {
     /// A removal or recovery change waits for the key epoch that the anchor seals right after it,
     /// so no other entry may follow it yet.
     RotationPending,
+    /// The bind names the log's own space, a root another bind already took, or a space that
+    /// already has a root.
+    ScopeTaken,
 }
 
 impl ProposalRejection {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::NotAnchor,
         Self::WrongSpace,
         Self::NotAdmin,
@@ -1298,6 +1407,7 @@ impl ProposalRejection {
         Self::KeyUnavailable,
         Self::AnchorOnly,
         Self::RotationPending,
+        Self::ScopeTaken,
     ];
 
     /// Wire value.
@@ -1322,6 +1432,7 @@ impl ProposalRejection {
             Self::KeyUnavailable => 16,
             Self::AnchorOnly => 17,
             Self::RotationPending => 18,
+            Self::ScopeTaken => 19,
         }
     }
 
@@ -1352,6 +1463,7 @@ impl ProposalRejection {
             Self::KeyUnavailable => "key_unavailable",
             Self::AnchorOnly => "anchor_only",
             Self::RotationPending => "rotation_pending",
+            Self::ScopeTaken => "scope_taken",
         }
     }
 }

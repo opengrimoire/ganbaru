@@ -42,6 +42,7 @@ pub mod triggers;
 
 mod apply;
 mod authorization;
+mod bind;
 mod compact;
 mod conflicts;
 mod edges;

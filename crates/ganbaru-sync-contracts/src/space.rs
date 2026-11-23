@@ -75,6 +75,61 @@ pub struct ScopeRoot {
     pub key: RowKey,
 }
 
+impl ScopeRoot {
+    /// Appends the canonical encoding: scope kind code (1) | root key length (1) and key.
+    pub(crate) fn encode_into(&self, writer: &mut Writer) {
+        writer.u8(self.kind.code());
+        writer.bytes_u8(self.key.as_str().as_bytes());
+    }
+
+    /// Reads one scope root, refusing unknown scope kinds and invalid root keys.
+    pub(crate) fn decode_from(reader: &mut Reader<'_>) -> Result<Self, CodecError> {
+        let kind = ScopeKind::from_code(reader.u8()?).ok_or(CodecError::Malformed("scope kind"))?;
+        let key = reader.bytes_u8(crate::bounds::MAX_ROW_KEY_BYTES, "scope root key")?;
+        let key = std::str::from_utf8(key)
+            .ok()
+            .and_then(|key| RowKey::new(key).ok())
+            .ok_or(CodecError::Malformed("scope root key"))?;
+        Ok(Self { kind, key })
+    }
+}
+
+/// Who belongs to a child space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpaceMembership {
+    /// The child's own member list.
+    Explicit,
+    /// The parent's members plus the child's own.
+    Inherit,
+}
+
+impl SpaceMembership {
+    /// Wire value.
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Explicit => 0,
+            Self::Inherit => 1,
+        }
+    }
+
+    /// Membership for a wire value, `None` for a value this build does not know.
+    pub const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Explicit),
+            1 => Some(Self::Inherit),
+            _ => None,
+        }
+    }
+
+    /// Stable name stored in `sync_spaces.membership`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Inherit => "inherit",
+        }
+    }
+}
+
 /// Whether a space is the personal space of a vault or a shared space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceKind {
@@ -106,8 +161,7 @@ impl SpaceKind {
             Self::Shared { parent, root } => {
                 writer.u8(SHARED_TAG);
                 writer.raw(parent.as_bytes());
-                writer.u8(root.kind.code());
-                writer.bytes_u8(root.key.as_str().as_bytes());
+                root.encode_into(writer);
             }
         }
     }
@@ -118,17 +172,8 @@ impl SpaceKind {
             PERSONAL_TAG => Ok(Self::Personal),
             SHARED_TAG => {
                 let parent = SpaceId::from_bytes(reader.array()?);
-                let kind = ScopeKind::from_code(reader.u8()?)
-                    .ok_or(CodecError::Malformed("scope kind"))?;
-                let key = reader.bytes_u8(crate::bounds::MAX_ROW_KEY_BYTES, "scope root key")?;
-                let key = std::str::from_utf8(key)
-                    .ok()
-                    .and_then(|key| RowKey::new(key).ok())
-                    .ok_or(CodecError::Malformed("scope root key"))?;
-                Ok(Self::Shared {
-                    parent,
-                    root: ScopeRoot { kind, key },
-                })
+                let root = ScopeRoot::decode_from(reader)?;
+                Ok(Self::Shared { parent, root })
             }
             _ => Err(CodecError::Malformed("space kind")),
         }

@@ -69,7 +69,10 @@ pub enum Parent {
     Column(&'static str),
     /// The key parent row, which has the same key (see [`TableSpec::key_parent`]).
     Key,
-    /// The row of `table` whose reference `column` names this row.
+    /// The row of `table` whose reference `column` names this row. It declares a containment
+    /// rule: at most one `table` row may name a given row, so a create that names a row that
+    /// already exists or that another row already names breaks it. A row that several rows
+    /// name resolves as contested and is never placed by any of them.
     ReferencedBy {
         /// Referencing table.
         table: TableId,
@@ -464,7 +467,7 @@ pub const NOTES: &[TableScope] = &[
 ];
 
 /// Chat channels and conversations root spaces; a channel's conversation lives with its channel.
-/// Participants, agents, read cursors, usage, and provider status stay personal.
+/// Participants, agents, approvals, read cursors, usage, and provider status stay personal.
 pub const CHAT: &[TableScope] = &[
     personal(chat::PARTICIPANTS_TABLE),
     personal(chat::AGENTS_TABLE),
@@ -493,16 +496,8 @@ pub const CHAT: &[TableScope] = &[
         &[column("conversation_id")],
         MANAGE_CHANNELS,
     ),
-    under(
-        chat::PUSH_APPROVALS_TABLE,
-        &[column("conversation_id")],
-        MANAGE_CHANNELS.person("approved_by_participant_id"),
-    ),
-    under(
-        chat::REMEMBERED_APPROVALS_TABLE,
-        &[column("conversation_id")],
-        MANAGE_CHANNELS.person("approved_by_participant_id"),
-    ),
+    personal(chat::PUSH_APPROVALS_TABLE),
+    personal(chat::REMEMBERED_APPROVALS_TABLE),
     root(
         chat::CHANNELS_TABLE,
         ScopeKind::ChatChannel,

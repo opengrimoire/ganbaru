@@ -14,7 +14,7 @@ use crate::manifest::TableSpec;
 use crate::manifest::vault::notes::MAX_BLOCK_DEPTH;
 use crate::manifest::vault::{VAULT_MANIFEST, calendar, chat, notes, projects};
 use crate::merge;
-use crate::scope::{Home, Resolver, RowSource, Unresolved};
+use crate::scope::{Home, Referrers, Resolver, RowSource, Unresolved};
 
 const SHARED: SpaceId = SpaceId::from_bytes([7; 16]);
 const OTHER: SpaceId = SpaceId::from_bytes([9; 16]);
@@ -79,19 +79,25 @@ impl RowSource for Memory {
             .and_then(|fields| fields.get(column).cloned()))
     }
 
-    async fn referrer(
+    async fn referrers(
         &mut self,
         table: &TableSpec,
         column: &str,
         key: &str,
-    ) -> SyncResult<Option<String>> {
+    ) -> SyncResult<Referrers> {
         self.reads += 1;
         let target = Field::Text(key.to_string());
-        Ok(self
+        let mut claims: Vec<String> = self
             .rows
             .iter()
-            .find(|((id, _), fields)| *id == table.id && fields.get(column) == Some(&target))
-            .map(|((_, key), _)| key.clone()))
+            .filter(|((id, _), fields)| *id == table.id && fields.get(column) == Some(&target))
+            .map(|((_, key), _)| key.clone())
+            .collect();
+        Ok(match claims.len() {
+            0 => Referrers::None,
+            1 => claims.pop().map_or(Referrers::None, Referrers::One),
+            _ => Referrers::Many,
+        })
     }
 }
 
@@ -298,6 +304,59 @@ fn scope_notes_folder_under_a_shared_project_follows_the_project() {
 }
 
 #[test]
+fn scope_notes_page_under_a_project_without_a_folder_follows_the_project() {
+    let mut memory = Memory::default()
+        .root(ScopeKind::Project, "p", SHARED, true)
+        .row(projects::PROJECTS_TABLE, "p", &[])
+        .row(notes::PAGES_TABLE, "page", &[("project_id", "p")])
+        .row(notes::BLOCKS_TABLE, "block", &[("parent_page_id", "page")]);
+    for (table, key) in [(notes::PAGES_TABLE, "page"), (notes::BLOCKS_TABLE, "block")] {
+        assert_eq!(
+            memory.resolve(table, key),
+            Home::Space(SHARED),
+            "{table:?} {key}"
+        );
+    }
+}
+
+#[test]
+fn scope_notes_row_subpages_follow_their_row_page() {
+    let mut memory = notes_rows()
+        .root(ScopeKind::NotesPage, "row", OTHER, true)
+        .row(
+            notes::PAGES_TABLE,
+            "row-sub",
+            &[("parent_row_page_id", "row")],
+        )
+        .row(
+            notes::BLOCKS_TABLE,
+            "row-sub-block",
+            &[("parent_page_id", "row-sub")],
+        );
+    for (table, key) in [
+        (notes::PAGES_TABLE, "row-sub"),
+        (notes::BLOCKS_TABLE, "row-sub-block"),
+    ] {
+        assert_eq!(
+            memory.resolve(table, key),
+            Home::Space(OTHER),
+            "{table:?} {key}"
+        );
+    }
+    let mut memory = notes_rows()
+        .root(ScopeKind::NotesFolder, "top", SHARED, true)
+        .row(
+            notes::PAGES_TABLE,
+            "row-sub",
+            &[("parent_row_page_id", "row")],
+        );
+    assert_eq!(
+        memory.resolve(notes::PAGES_TABLE, "row-sub"),
+        Home::Space(SHARED)
+    );
+}
+
+#[test]
 fn scope_folder_loops_resolve_as_cycles() {
     let mut memory = Memory::default()
         .root(ScopeKind::Project, "p", SHARED, true)
@@ -412,6 +471,64 @@ fn scope_a_direct_conversation_roots_its_own_space() {
         memory.resolve(chat::ITEMS_TABLE, "item"),
         Home::Space(SHARED)
     );
+}
+
+#[test]
+fn scope_a_conversation_two_channels_claim_is_never_placed() {
+    let mut memory = chat_rows()
+        .root(ScopeKind::Project, "p", SHARED, true)
+        .root(ScopeKind::ChatChannel, "channel", OTHER, true)
+        .row(
+            chat::CHANNELS_TABLE,
+            "a-claim",
+            &[("project_id", "p"), ("conversation_id", "conv")],
+        );
+    for (table, key) in [
+        (chat::CONVERSATIONS_TABLE, "conv"),
+        (chat::ITEMS_TABLE, "item"),
+        (chat::MESSAGES_TABLE, "item"),
+        (chat::REFERENCES_TABLE, "ref"),
+    ] {
+        assert_eq!(
+            memory.resolve(table, key),
+            Home::Unresolved(Unresolved::Contested),
+            "{table:?} {key}"
+        );
+    }
+    assert_eq!(
+        memory.resolve(chat::CHANNEL_NOTES_TABLE, "note"),
+        Home::Space(OTHER)
+    );
+}
+
+#[test]
+fn scope_a_task_discussion_follows_its_project() {
+    let mut memory = Memory::default()
+        .root(ScopeKind::Project, "p", SHARED, true)
+        .row(projects::PROJECTS_TABLE, "p", &[])
+        .row(
+            chat::CONVERSATIONS_TABLE,
+            "discussion",
+            &[
+                ("project_id", "p"),
+                ("conversation_kind", "task_discussion"),
+            ],
+        )
+        .row(
+            chat::ITEMS_TABLE,
+            "item",
+            &[("conversation_id", "discussion")],
+        );
+    for (table, key) in [
+        (chat::CONVERSATIONS_TABLE, "discussion"),
+        (chat::ITEMS_TABLE, "item"),
+    ] {
+        assert_eq!(
+            memory.resolve(table, key),
+            Home::Space(SHARED),
+            "{table:?} {key}"
+        );
+    }
 }
 
 #[test]

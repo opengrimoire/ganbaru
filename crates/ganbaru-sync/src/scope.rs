@@ -4,8 +4,9 @@
 //! A walk reads winning values from retained versions, so a tombstoned row resolves as it did
 //! while it was live. It stops at the first scope root recorded in `sync_scopes`, at a row whose
 //! parents are all unset, or at a malformed chain: a loop, a walk longer than
-//! [`MAX_SCOPE_DEPTH`], a nesting table chained deeper than its bound, or a row on the walk that
-//! has no merge state. A malformed chain resolves as [`Home::Unresolved`], never as a space.
+//! [`MAX_SCOPE_DEPTH`], a nesting table chained deeper than its bound, a row on the walk that
+//! has no merge state, or a row that several referrers claim. A malformed chain resolves as
+//! [`Home::Unresolved`], never as a space.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ use crate::Engine;
 use crate::error::{SyncResult, corrupt};
 use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
 use crate::manifest::{Manifest, TableSpec};
+use crate::merge::RowState;
 use crate::{hydrate, merge};
 
 /// The space a row lives in.
@@ -40,6 +42,19 @@ pub enum Unresolved {
     TooDeep,
     /// A row on the walk has no merge state.
     Missing,
+    /// More than one row claims the row as its own, so no claim is followed.
+    Contested,
+}
+
+/// The rows whose reference names a row, for a parent reached through its referrer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Referrers {
+    /// No row names it.
+    None,
+    /// Exactly one row names it.
+    One(String),
+    /// Several rows name it.
+    Many,
 }
 
 /// Resolves home spaces, remembering each row a walk passes. The memory holds until
@@ -201,10 +216,13 @@ async fn step<S: RowSource>(
                 let referrer = manifest
                     .table(table)
                     .ok_or_else(|| corrupt("a parent in an unknown table"))?;
-                source
-                    .referrer(referrer, column, key)
-                    .await?
-                    .map(|parent| (table, parent))
+                match source.referrers(referrer, column, key).await? {
+                    Referrers::None => None,
+                    Referrers::One(parent) => Some((table, parent)),
+                    Referrers::Many => {
+                        return Ok(Step::Home(Home::Unresolved(Unresolved::Contested)));
+                    }
+                }
             }
         };
         if let Some(next) = next {
@@ -233,13 +251,14 @@ pub(crate) trait RowSource {
         column: &str,
     ) -> SyncResult<Option<Field>>;
 
-    /// The smallest key of a `table` row whose winning `column` names `key`.
-    async fn referrer(
+    /// The `table` rows whose winning `column` names `key`. Live rows count first; tombstoned
+    /// rows count only when no live row names `key`, so a deleted pair keeps its home.
+    async fn referrers(
         &mut self,
         table: &TableSpec,
         column: &str,
         key: &str,
-    ) -> SyncResult<Option<String>>;
+    ) -> SyncResult<Referrers>;
 }
 
 /// The engine's merge state on one connection.
@@ -317,12 +336,12 @@ impl RowSource for MergeState<'_> {
             .and_then(|version| version.value.fields().get(index).cloned()))
     }
 
-    async fn referrer(
+    async fn referrers(
         &mut self,
         table: &TableSpec,
         column: &str,
         key: &str,
-    ) -> SyncResult<Option<String>> {
+    ) -> SyncResult<Referrers> {
         let Some((group, index)) = table.groups.iter().find_map(|group| {
             group
                 .reference_columns()
@@ -345,11 +364,23 @@ impl RowSource for MergeState<'_> {
         .bind(index)
         .fetch_all(&mut *self.conn)
         .await?;
+        let mut live = Vec::new();
+        let mut tombstoned = Vec::new();
         for candidate in candidates {
-            if self.field(table, &candidate, column).await? == Some(Field::Text(key.to_string())) {
-                return Ok(Some(candidate));
+            if self.field(table, &candidate, column).await? != Some(Field::Text(key.to_string())) {
+                continue;
+            }
+            match merge::row_state(&mut *self.conn, table.id, &candidate).await? {
+                Some(RowState::Live) => live.push(candidate),
+                Some(RowState::Tombstoned) => tombstoned.push(candidate),
+                None => {}
             }
         }
-        Ok(None)
+        let mut claims = if live.is_empty() { tombstoned } else { live };
+        Ok(match claims.len() {
+            0 => Referrers::None,
+            1 => claims.pop().map_or(Referrers::None, Referrers::One),
+            _ => Referrers::Many,
+        })
     }
 }

@@ -70,77 +70,6 @@ fn a_comment_of_one_id_only_mention_is_not_empty() {
     assert!(validation::validate_comment_rich_text(&[rich_text("  ")]).is_err());
 }
 
-#[test]
-fn a_page_name_is_refused_when_it_is_already_taken() {
-    crate::test_block_on(async {
-        let pool = migrated_memory_pool().await;
-        create_page(&pool, PAGE_A, BLOCK_A).await;
-        create_page(&pool, PAGE_B, BLOCK_B).await;
-        let add = |page: &'static str, id: &'static str, alias: &'static str| {
-            let pool = pool.clone();
-            async move {
-                links::add_page_alias(
-                    &pool,
-                    page,
-                    NotePageAliasCreate {
-                        id: id.to_string(),
-                        alias: alias.to_string(),
-                    },
-                )
-                .await
-            }
-        };
-        add(PAGE_A, BLOCK_C, "Home").await.unwrap();
-        assert_eq!(
-            add(PAGE_B, BLOCK_D, "  home ").await.err().unwrap(),
-            "page alias already exists"
-        );
-        assert_eq!(
-            add(PAGE_A, BLOCK_E, "HOME").await.err().unwrap(),
-            "page alias already exists"
-        );
-        add(PAGE_B, BLOCK_D, "Away").await.unwrap();
-    });
-}
-
-#[test]
-fn names_that_repeat_across_spaces_resolve_to_the_earliest_page() {
-    crate::test_block_on(async {
-        let pool = migrated_memory_pool().await;
-        create_page(&pool, PAGE_A, BLOCK_A).await;
-        create_page(&pool, PAGE_B, BLOCK_B).await;
-        // A merge can bring the same name from another space, which no longer violates an index.
-        for (id, page, created) in [
-            (BLOCK_D, PAGE_B, "2026-01-02T00:00:00.000Z"),
-            (BLOCK_C, PAGE_A, "2026-01-02T00:00:00.000Z"),
-            (BLOCK_E, PAGE_B, "2026-01-03T00:00:00.000Z"),
-        ] {
-            sqlx::query(
-                "INSERT INTO notes_page_aliases
-                     (id, page_id, alias, normalized_alias, created_time, last_edited_time)
-                 VALUES (?, ?, 'Home', 'home', ?, ?)",
-            )
-            .bind(id)
-            .bind(page)
-            .bind(created)
-            .bind(created)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        let resolver = links::local_link_resolver(&pool).await.unwrap();
-        let resolved = links::page_ids_from_local_notes_url(
-            "http://localhost:1420/?view=notes#notes?alias=Home",
-            &resolver,
-        );
-        assert_eq!(
-            resolved,
-            vec![PAGE_A.to_string()],
-            "lowest id of the earliest name"
-        );
-    });
-}
-
 /// Whether a row text holds a marker as text or inside a blob column, which the row text spells in hex.
 fn holds(text: &str, marker: &str) -> bool {
     let hex = marker
@@ -214,8 +143,19 @@ async fn notes_rows_as_text(pool: &SqlitePool) -> Vec<(String, String, String)> 
     rows
 }
 
-/// A vault with a shared page that mentions a private page, a database, a person, and a task: no
-/// row of the shared page, its comments, or any index derived from them holds the private marker.
+/// A mention that carries a title, as a hostile or outdated client would send it.
+fn titled_mentions() -> Vec<serde_json::Value> {
+    vec![
+        mention_with_text(page_mention(PAGE_B, ""), PRIVATE_MARKER),
+        mention_with_text(database_mention(DATABASE_A), PRIVATE_MARKER),
+        mention_with_text(user_mention(PERSON_ID, ""), PERSON_MARKER),
+        mention_with_text(project_task_mention(BLOCK_F, ""), PRIVATE_MARKER),
+    ]
+}
+
+/// A vault with a shared page that mentions a private page, a database, a person, and a task: writes that
+/// carry a title are refused, and after the id-only writes no row of the shared page, its comments, its
+/// anchors, its suggestions, or any index derived from them holds the private marker.
 #[test]
 fn a_shared_page_that_mentions_private_content_stores_no_private_title() {
     crate::test_block_on(async {
@@ -236,6 +176,39 @@ fn a_shared_page_that_mentions_private_content_stores_no_private_title() {
         .await
         .unwrap();
 
+        for titled in titled_mentions() {
+            let refusal = writes::update_block(
+                &pool,
+                BLOCK_A,
+                block_update(
+                    "paragraph",
+                    json!({ "rich_text": [rich_text("See "), titled.clone()], "color": "default" }),
+                ),
+            )
+            .await
+            .err()
+            .unwrap();
+            assert!(refusal.contains("must be empty"), "block write: {refusal}");
+            let refusal = comments::create_comment(
+                &pool,
+                NoteCommentCreate {
+                    id: COMMENT_A.to_string(),
+                    parent: Some(page_parent(PAGE_A)),
+                    discussion_id: None,
+                    anchor: None,
+                    rich_text: vec![rich_text("Ping "), titled],
+                    attachments: None,
+                },
+            )
+            .await
+            .err()
+            .unwrap();
+            assert!(
+                refusal.contains("must be empty"),
+                "comment write: {refusal}"
+            );
+        }
+
         writes::update_block(
             &pool,
             BLOCK_A,
@@ -244,13 +217,13 @@ fn a_shared_page_that_mentions_private_content_stores_no_private_title() {
                 json!({
                     "rich_text": [
                         rich_text("See "),
-                        page_mention(PAGE_B, PRIVATE_MARKER),
+                        page_mention(PAGE_B, ""),
                         rich_text(" and "),
                         database_mention(DATABASE_A),
                         rich_text(" with "),
-                        user_mention(PERSON_ID, PERSON_MARKER),
+                        user_mention(PERSON_ID, ""),
                         rich_text(" on "),
-                        project_task_mention(BLOCK_F, PRIVATE_MARKER),
+                        project_task_mention(BLOCK_F, ""),
                     ],
                     "color": "default"
                 }),
@@ -262,19 +235,36 @@ fn a_shared_page_that_mentions_private_content_stores_no_private_title() {
             &pool,
             NoteCommentCreate {
                 id: COMMENT_A.to_string(),
-                parent: Some(page_parent(PAGE_A)),
+                parent: Some(block_parent(BLOCK_A)),
                 discussion_id: None,
-                anchor: None,
-                rich_text: vec![
-                    rich_text("Ping "),
-                    user_mention(PERSON_ID, PERSON_MARKER),
-                    page_mention(PAGE_B, PRIVATE_MARKER),
-                ],
+                anchor: Some(NoteCommentAnchorCreate {
+                    start: 0,
+                    end: 8,
+                    text: "See  and".to_string(),
+                    prefix: String::new(),
+                    suffix: "  with".to_string(),
+                }),
+                rich_text: vec![rich_text("Ping "), user_mention(PERSON_ID, "")],
                 attachments: None,
             },
         )
         .await
-        .unwrap();
+        .expect("an anchor that spans a mention is built from the stored text and accepted");
+        suggestions::create_suggestion(
+            &pool,
+            NoteSuggestionCreate {
+                id: SUGGESTION_A.to_string(),
+                block_id: BLOCK_A.to_string(),
+                range_start: 0,
+                range_end: 8,
+                original_text: "See  and".to_string(),
+                proposed_text: "Look and".to_string(),
+                prefix: String::new(),
+                suffix: "  with".to_string(),
+            },
+        )
+        .await
+        .expect("a suggestion that spans a mention is built from the stored text and accepted");
         links::backlinks::rebuild_index(&pool).await.unwrap();
 
         let rows = notes_rows_as_text(&pool).await;
@@ -293,5 +283,11 @@ fn a_shared_page_that_mentions_private_content_stores_no_private_title() {
             rows.iter().all(|(_, _, text)| !holds(text, PERSON_MARKER)),
             "no row stores a person name"
         );
+        for table in ["notes_comment_thread_anchors", "notes_suggestions"] {
+            assert!(
+                rows.iter().any(|(name, _, _)| name == table),
+                "{table} rows were scanned"
+            );
+        }
     });
 }

@@ -10,6 +10,9 @@ import type {
 } from "$lib/chat/contracts";
 import { getChat } from "$lib/stores/chat.svelte";
 import ChatTimeline from "./ChatTimeline.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "participant:local-owner";
 
 const timestamp = "2026-07-29T12:00:00.000Z";
 

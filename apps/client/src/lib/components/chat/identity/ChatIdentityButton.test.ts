@@ -14,6 +14,9 @@ import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import * as chatApi from "$lib/api/chat";
 import { interactionState, modelSettings } from "$lib/components/chat/composer/composer-test-store";
 import ChatIdentityButton from "./ChatIdentityButton.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "participant:local-owner";
 
 const localParticipant: ChatParticipantRead = {
   id: "participant:local-owner",

@@ -32,7 +32,6 @@ use super::fixture::{
 };
 use super::replica::{Replica, converge, device_id, forge_change, prepared, quoted};
 use super::sim::Rng;
-use crate::domains::chat::LOCAL_OWNER_PARTICIPANT_KEY;
 use crate::error::failpoints;
 use crate::hooks::{ChangeSink, HookFuture, MaterializeHook};
 use crate::manifest::TableSpec;
@@ -71,6 +70,7 @@ async fn replicas(count: usize) -> Vec<Replica> {
         let mut replicas = Vec::with_capacity(count);
         for index in 0..count {
             let mut replica = Replica::new(index, SALT).await;
+            adopt_owner(&mut replica).await;
             let now = replica.now_ms;
             replica
                 .engine
@@ -878,7 +878,30 @@ fn chat_vault_agent_settings_are_never_deleted() {
     });
 }
 
-const OWNER: &str = "participant:local-owner";
+/// The person participant every replica adopts, as the same person on linked devices.
+const OWNER: &str = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
+
+/// Moves the seeded local participant of `replica` to [`OWNER`], as Chat does when the person
+/// identity exists: the key guard is lifted around the one rename, with sync capture suspended.
+pub(super) async fn adopt_owner(replica: &mut Replica) {
+    let guard = "sync_immutable_chat_participants";
+    let definition = replica
+        .scalar_text(&format!(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = '{guard}'"
+        ))
+        .await
+        .expect("the key guard is installed");
+    replica
+        .exec(&format!(
+            "UPDATE sync_apply_state SET applying = 1;
+             DROP TRIGGER {guard};
+             UPDATE chat_participants SET id = {} WHERE is_local = 1;
+             {definition};
+             UPDATE sync_apply_state SET applying = 0;",
+            quoted(OWNER)
+        ))
+        .await;
+}
 const PROJECT: &str = "project-routine-learning";
 const FOLDER: &str = "working-folder-routine-learning";
 const CONVERSATION: &str = "conversation:design";
@@ -1795,7 +1818,7 @@ async fn read_position(replica: &mut Replica) -> String {
         .scalar_text(
             "SELECT last_read_order_key || ' ' || last_read_item_id
              FROM chat_conversation_read_cursors
-             WHERE participant_id = 'participant:local-owner'",
+             WHERE participant_id = 'person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab'",
         )
         .await
         .expect("the cursor arrived")
@@ -2382,10 +2405,7 @@ fn local_user_participant_under_another_key_is_invalid() {
                 }
             })
             .flatten()
-            .find(|change| {
-                change.table == PARTICIPANTS_TABLE
-                    && change.row.as_str() == LOCAL_OWNER_PARTICIPANT_KEY
-            })
+            .find(|change| change.table == PARTICIPANTS_TABLE && change.row.as_str() == OWNER)
             .expect("the seeded owner is sealed");
         assert_eq!(create.action, ChangeAction::Create);
         assert_eq!(

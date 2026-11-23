@@ -12,7 +12,7 @@ use ganbaru_sync_contracts::{
 
 use super::authorization::{seal_at, view};
 use super::block_on;
-use super::chat::{CHANNEL, folder_approval_sql};
+use super::chat::{CHANNEL, adopt_owner, folder_approval_sql};
 use super::engine::with_group;
 use super::replica::{
     Replica, converge, forge_change, forge_changes, pair, quoted, rank, sealed_change,
@@ -39,7 +39,9 @@ pub(super) const MANAGED_FOLDER: &str = "working-folder:project-shared";
 async fn replicas(count: usize) -> Vec<Replica> {
     let mut replicas = Vec::with_capacity(count);
     for index in 0..count {
-        replicas.push(Replica::new(index, 96).await);
+        let mut replica = Replica::new(index, 96).await;
+        adopt_owner(&mut replica).await;
+        replicas.push(replica);
     }
     replicas
 }

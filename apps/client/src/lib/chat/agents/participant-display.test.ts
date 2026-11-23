@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { chatParticipantDisplayName } from "./participant-display";
+import { localChatParticipant } from "./local-participant.svelte";
+
+localChatParticipant.id = "participant:local-owner";
 
 describe("Chat participant display", () => {
   it("resolves every local-user snapshot through the current profile", () => {

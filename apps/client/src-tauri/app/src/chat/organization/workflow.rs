@@ -14,7 +14,7 @@ use super::inputs::place_delivered_reply;
 use super::now_timestamp;
 use super::reads::{read_active_or_latest_assignment, read_assignment, read_participant};
 use super::{
-    LOCAL_PARTICIPANT_ID, ReviewedWork, i64_value, identifier_error, persistence_error, u64_value,
+    ReviewedWork, i64_value, identifier_error, local_participant_id, persistence_error, u64_value,
 };
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
@@ -487,7 +487,7 @@ pub(super) async fn persist_assignment_routing(
             latest_assignment,
             executing_device_id: &executing_device_id,
             execution_target,
-            poster_participant_id: LOCAL_PARTICIPANT_ID,
+            poster_participant_id: None,
             delegation: None,
         },
         device,
@@ -526,8 +526,8 @@ pub(super) struct NewAssignment<'a> {
     pub(super) executing_device_id: &'a str,
     pub(super) execution_target: Option<&'a ChatExecutionTarget>,
     /// Participant who posted the trigger, recorded as the reviewer when the new assignment
-    /// follows reviewed work.
-    pub(super) poster_participant_id: &'a str,
+    /// follows reviewed work. `None` is the local person.
+    pub(super) poster_participant_id: Option<&'a str>,
     /// The delegation that creates it, when an agent delegated it. Without one, a successor
     /// of delegated work inherits its predecessor's delegation.
     pub(super) delegation: Option<DelegationWrite<'a>>,
@@ -646,12 +646,20 @@ pub(super) async fn create_assignment(
         .latest_assignment
         .filter(|latest| latest.state == ChatWorkAssignmentState::ReadyForReview);
     if let Some(previous) = reviewed_previous {
+        let local_id;
+        let poster = match assignment.poster_participant_id {
+            Some(poster) => poster,
+            None => {
+                local_id = local_participant_id(&mut **transaction).await?;
+                &local_id
+            }
+        };
         let settled = complete_reviewed_assignment(
             transaction,
             &previous.id,
             None,
             ChatAssignmentReviewOutcome::ChangesRequested,
-            assignment.poster_participant_id,
+            poster,
             now,
         )
         .await?;

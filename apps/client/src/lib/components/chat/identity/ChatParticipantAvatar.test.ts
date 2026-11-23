@@ -7,6 +7,9 @@ import { getChat } from "$lib/stores/chat.svelte";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import { modelSettings } from "$lib/components/chat/composer/composer-test-store";
 import ChatParticipantAvatar from "./ChatParticipantAvatar.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "participant:local-owner";
 
 const profileImage = vi.hoisted(() => ({
   load: vi.fn(async (relativePath: string) => `https://profile.invalid/${relativePath}`),

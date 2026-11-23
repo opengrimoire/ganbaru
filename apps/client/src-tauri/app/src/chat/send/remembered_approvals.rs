@@ -20,8 +20,6 @@ use std::future::Future;
 use std::time::Duration;
 use tauri::Manager;
 
-/// The person every choice made on this device is recorded for.
-const LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
 /// Prefix of the command ids of answers Ganbaru gives for a remembered approval.
 const REMEMBERED_APPROVAL_COMMAND_PREFIX: &str = "remembered-approval:";
 /// How long the answer waits for the provider to hold the request open before it leaves the
@@ -150,12 +148,13 @@ pub(super) async fn prepare_choice(
 /// Returns a persistence error when the write fails.
 async fn record_choice(pool: &SqlitePool, choice: &RememberedChoice) -> ChatResult<()> {
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
+    let local_id = ganbaru_chat::local_participant::local_participant_id(&mut *connection).await?;
     let now = now_timestamp()?;
     remember_approval(
         &mut connection,
         &choice.scope,
         &choice.rule,
-        LOCAL_PARTICIPANT_ID,
+        &local_id,
         now.as_str(),
     )
     .await

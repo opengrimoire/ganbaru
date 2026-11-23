@@ -60,7 +60,7 @@ import {
   toggleChatMessageReactionParticipant,
   type ChatMessageReaction,
 } from "$lib/chat/timeline/organizational-message-model";
-import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/agents/participant-display";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 import { providerBecameReady, readyProviderInstances } from "$lib/chat/agents/agent-setup";
 import { getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
 import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -696,6 +696,7 @@ export class ChatStore {
       chatApi.listChatNavigationChannels(),
       chatApi.listChatAgents(false),
       chatApi.listChatAgents(true),
+      localChatParticipant.refresh(),
     ]);
     if (vaultGeneration === this.vaultGeneration) {
       shared.applyAgentRead(agentGeneration, agents, archivedAgents);
@@ -963,7 +964,7 @@ export class ChatStore {
       current,
       value,
       {
-        participantId: LOCAL_CHAT_PARTICIPANT_ID,
+        participantId: localChatParticipant.id ?? "",
         displayName: displayName.trim(),
       },
     );

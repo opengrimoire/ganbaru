@@ -21,7 +21,7 @@
 //! outranks the other active states.
 
 use ganbaru_sync_contracts::bounds::{MAX_DEVICE_ID_BYTES, MAX_ORDER_KEY_BYTES};
-use ganbaru_sync_contracts::chat_agents::is_named_agent_key;
+use ganbaru_sync_contracts::chat_agents::{is_named_agent_key, is_person_participant_key};
 use ganbaru_sync_contracts::chat_provider_status::{
     is_canonical_catalog, is_canonical_limits, provider_status_key,
 };
@@ -78,8 +78,6 @@ pub const MAX_ENUM_CHARS: usize = 32;
 pub const PARTICIPANT_KINDS: [&str; 3] = ["local_user", "ai_agent", "human"];
 /// Participant kind of the local user.
 const LOCAL_USER_KIND: &str = "local_user";
-/// The key the baseline seeds for the local user, the only one the kind may hold.
-pub const LOCAL_OWNER_PARTICIPANT_KEY: &str = "participant:local-owner";
 /// Agent access levels, widest first: own the folder, ask before commands, read only, and talk
 /// only.
 pub const AGENT_ACCESS_LEVELS: [&str; 4] = ["own", "ask", "read", "talk"];
@@ -347,14 +345,14 @@ fn validate_agent_tombstone(
     }
 }
 
-/// Refuses a local user under any key but the seeded one.
+/// Refuses a local user under any key but one derived from a person key.
 fn validate_participant_row(row: &RowKey, groups: &[GroupValue]) -> Result<(), AdapterError> {
     let local_user = groups
         .iter()
         .find(|value| value.group == participant_group::CREATED)
         .and_then(|value| value.value.fields().first())
         .is_some_and(|kind| matches!(kind, Field::Text(kind) if kind == LOCAL_USER_KIND));
-    if local_user && row.as_str() != LOCAL_OWNER_PARTICIPANT_KEY {
+    if local_user && !is_person_participant_key(row.as_str()) {
         return Err(AdapterError("chat local user key"));
     }
     Ok(())

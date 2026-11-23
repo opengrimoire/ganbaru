@@ -23,7 +23,7 @@
   import { chatScrollBehavior } from "$lib/chat/responsive-layout";
   import type { ChatParticipantRead, ChatThreadShellRead, ChatTimelinePageRead, ChatTurnId, ProviderFamilyId, ProviderInstanceId, ProviderProbeResult } from "$lib/chat/contracts";
   import { activityFilePath, fileChangePresentation, fileReadActivityPresentation, fileSearchActivityPresentation, isFileReadActivity, isFileSearchActivity, isImageViewActivity, summarizeActivityKinds, transientActivitySummary, webActivityPresentation, type ActivitySummaryCount } from "$lib/chat/timeline/activity-presentation";
-  import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/agents/participant-display";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import { chatModelParticipant, type ChatModelParticipant } from "$lib/chat/agents/participant-identity";
   import { buildTimelineDisplayRows, includeOptimisticTimelineMessage, projectTimelineReadModel, stabilizeTimelineRows, timelineActivityShowsLiveStatus, timelineActivitySupportsDisclosure, timelineFinishedRenderKey, timelineModelGroupStartIds, timelineRowsForTurn, type TimelineActivityGroupRow, type TimelineActivityRow, type TimelineDisplayRow, type TimelineMessageRow, type TimelinePlanRow, type TimelineRow, type TimelineTurnFoldRow } from "$lib/chat/timeline/model";
   import { computeTimelineVirtualWindow, nextTimelineUnreadCount, scrollTopForPreservedAnchor, timelineMinimapRows, timelineScrollbarThumbGeometry, timelineScrollIntent, type TimelineScrollbarThumbGeometry, type TimelineScrollIntent } from "$lib/chat/timeline/virtualization";
@@ -177,7 +177,7 @@
     : chat.selectedWorkingFolder);
   const selectedProvider = $derived(chat.settings?.providerInstances.find((provider) => provider.configuration.instanceId === selectedThread?.providerInstanceId) ?? null);
   const localParticipant = $derived<ChatParticipantRead>({
-    id: LOCAL_CHAT_PARTICIPANT_ID,
+    id: localChatParticipant.id ?? "",
     kind: "local_user",
     displayName: preferences.profileDisplayName || t("chat.timeline.you"),
     avatar: { schemaVersion: 1, value: {} },

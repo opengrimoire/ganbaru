@@ -102,7 +102,8 @@ pub const DOMAIN_NAME: &str = "chat";
 pub const ADAPTER: &str = "chat";
 
 /// `chat_participants`.
-pub const PARTICIPANTS_TABLE: TableId = TableId(352);
+pub const PARTICIPANTS_TABLE: TableId =
+    TableId(ganbaru_sync_contracts::chat_agents::PARTICIPANTS_SYNC_TABLE_ID);
 /// `chat_agents`.
 pub const AGENTS_TABLE: TableId = TableId(353);
 /// `chat_agent_policy_revisions`.
@@ -773,6 +774,12 @@ const REVISION: LocalColumn = LocalColumn {
     materialize: "1",
 };
 
+/// The device-local marker of the participant that is the local person.
+const IS_LOCAL: LocalColumn = LocalColumn {
+    name: "is_local",
+    materialize: "0",
+};
+
 const BASE: TableSpec = TableSpec {
     id: PARTICIPANTS_TABLE,
     name: "",
@@ -801,8 +808,9 @@ const BASE: TableSpec = TableSpec {
 };
 
 /// `chat_participants`. Only an agent a person named is ever deleted, which the adapter checks
-/// from its key; every other participant is archived. The local owner keeps the id the baseline
-/// seeds, which an insert trigger enforces because the key is outside every group.
+/// from its key; every other participant is archived. A local user row takes the id derived from
+/// its person key, which an insert trigger enforces because the key is outside every group. The
+/// `is_local` marker is device state and never replicates.
 pub const PARTICIPANTS: TableSpec = TableSpec {
     id: PARTICIPANTS_TABLE,
     name: "chat_participants",
@@ -834,7 +842,7 @@ pub const PARTICIPANTS: TableSpec = TableSpec {
         )),
         updated(participant_group::UPDATED),
     ],
-    local_columns: &[REVISION],
+    local_columns: &[REVISION, IS_LOCAL],
     revision_column: Some("revision"),
     resolutions: &[within(
         &["archived_at", "hidden_at"],
@@ -844,6 +852,8 @@ pub const PARTICIPANTS: TableSpec = TableSpec {
         gated("chat_participant_push_approvals_archive"),
         gated("chat_participant_remembered_approvals_archive"),
         applier_visible("chat_participants_local_user_identity"),
+        applier_visible("chat_participants_local_marker_insert"),
+        applier_visible("chat_participants_local_marker_update"),
         gated("chat_participants_named_agent_delete"),
     ],
     ..BASE

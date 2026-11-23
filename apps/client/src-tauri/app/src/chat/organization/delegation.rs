@@ -201,7 +201,7 @@ pub(super) async fn persist_delegation(
             latest_assignment: None,
             executing_device_id: &executing_device_id,
             execution_target: None,
-            poster_participant_id: parent.agent_id.as_str(),
+            poster_participant_id: Some(parent.agent_id.as_str()),
             delegation: Some(DelegationWrite {
                 parent_assignment_id: request.parent_assignment_id,
                 depth,

@@ -1,12 +1,11 @@
 import type { ChatParticipantKind } from "$lib/chat/contracts";
+import { localChatParticipant } from "./local-participant.svelte";
 
 export interface ChatParticipantDisplaySource {
   id: string;
   kind: ChatParticipantKind;
   displayName: string;
 }
-
-export const LOCAL_CHAT_PARTICIPANT_ID = "participant:local-owner";
 
 /**
  * Resolves a participant label without rewriting durable message history.
@@ -21,7 +20,7 @@ export function chatParticipantDisplayName(
   localProfileDisplayName: string,
   localFallback: string,
 ): string {
-  if (participant.id !== LOCAL_CHAT_PARTICIPANT_ID || participant.kind !== "local_user") {
+  if (!localChatParticipant.isLocal(participant.id) ||participant.kind !== "local_user") {
     return participant.displayName;
   }
   return localProfileDisplayName.trim() || localFallback;

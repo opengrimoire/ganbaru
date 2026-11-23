@@ -7,7 +7,7 @@ use super::common::{
 use super::inputs::AWAITING_DELIVERY_SQL;
 use super::workflow::{parse_model_selection, read_message_references};
 use super::{
-    LOCAL_PARTICIPANT_ID, identifier_error, now_timestamp, optional_timestamp, persistence_error,
+    identifier_error, local_participant_id, now_timestamp, optional_timestamp, persistence_error,
     timestamp, u64_value,
 };
 use crate::chat::channels::{sync_key, unseen_thread_failure_sql};
@@ -476,6 +476,7 @@ pub(crate) async fn read_reply_thread_summary(
         );
     }
     let reply_count = u64_value(row.try_get("reply_count").map_err(persistence_error)?)?;
+    let local_id = local_participant_id(pool).await?;
     let unread: i64 = sqlx::query_scalar(
         "SELECT EXISTS(
             SELECT 1
@@ -493,9 +494,9 @@ pub(crate) async fn read_reply_thread_summary(
          )",
     )
     .bind(reply_thread_id.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(reply_thread_id.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .fetch_one(pool)
     .await
     .map_err(persistence_error)?;
@@ -582,7 +583,7 @@ pub(super) async fn read_reply_thread_page(
     mark_reply_thread_read(
         pool,
         reply_thread_id,
-        LOCAL_PARTICIPANT_ID,
+        &local_participant_id(pool).await?,
         &now_timestamp()?,
     )
     .await?;

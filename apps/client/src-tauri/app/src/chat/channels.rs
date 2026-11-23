@@ -4,6 +4,11 @@ use crate::db;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
 use ganbaru_chat::ids::new_id;
+use ganbaru_chat::local_participant::{LOCAL_PARTICIPANT_SQL, local_participant_id};
+/// The seeded local participant id that fixtures in tests keep, since the migrated template seeds it.
+#[cfg(test)]
+const LOCAL_PARTICIPANT_ID: &str =
+    ganbaru_sync_contracts::chat_agents::UNADOPTED_LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::project_defaults;
 use ganbaru_chat_contracts::models::{
     ChatChannelId, ChatChannelRead, ChatConversationId, ChatError, ChatErrorCode, ChatResult,
@@ -13,7 +18,6 @@ use serde::Deserialize;
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
 
-const LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
 const MAX_CHANNEL_RESULTS: u32 = 500;
@@ -93,7 +97,7 @@ pub(crate) fn unseen_thread_failure_sql(seen_elsewhere: &str) -> String {
               AND NOT EXISTS (
                   SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
                   WHERE thread_cursor.reply_thread_id = thread.id
-                    AND thread_cursor.participant_id = '{LOCAL_PARTICIPANT_ID}'
+                    AND thread_cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
                     AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
                         >= (failure_item.order_key, failure_item.id)
               )
@@ -110,7 +114,7 @@ fn channel_seen_at_sql() -> String {
         "coalesce((
             SELECT seen.updated_at FROM chat_conversation_read_cursors seen
             WHERE seen.conversation_id = channel.conversation_id
-              AND seen.participant_id = '{LOCAL_PARTICIPANT_ID}'
+              AND seen.participant_id = {LOCAL_PARTICIPANT_SQL}
         ), '')"
     )
 }
@@ -179,6 +183,16 @@ pub async fn chat_read_channel(
     read_channel(&chat_pool(app, db_url).await?, &channel_id).await
 }
 
+/// Returns the id of the participant that is the local person, which every device derives from
+/// the same person key.
+#[tauri::command]
+pub async fn chat_read_local_participant_id(
+    app: tauri::AppHandle,
+    db_url: String,
+) -> ChatResult<String> {
+    local_participant_id(&chat_pool(app, db_url).await?).await
+}
+
 #[tauri::command]
 pub async fn chat_create_channel(
     app: tauri::AppHandle,
@@ -194,6 +208,7 @@ pub async fn chat_create_channel(
     let now = now_timestamp()?;
     let conversation_id =
         ChatConversationId::new(new_id("conversation")?).map_err(identifier_error)?;
+    let local_id = local_participant_id(&pool).await?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     sqlx::query(
         "INSERT INTO chat_conversations
@@ -229,10 +244,10 @@ pub async fn chat_create_channel(
          VALUES (?, ?, ?, 'owner', ?, ?)",
     )
     .bind(conversation_id.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .bind(sync_key(membership_key(
         conversation_id.as_str(),
-        LOCAL_PARTICIPANT_ID,
+        &local_id,
     ))?)
     .bind(now.as_str())
     .bind(now.as_str())
@@ -307,12 +322,12 @@ pub async fn chat_set_channel_read(
 ) -> ChatResult<ChatChannelRead> {
     let pool = chat_pool(app, db_url).await?;
     let channel = read_channel(&pool, &channel_id).await?;
+    let local_id = local_participant_id(&pool).await?;
     let now = now_timestamp()?;
     if read {
-        mark_conversation_read(&pool, &channel.conversation_id, LOCAL_PARTICIPANT_ID, &now).await?;
+        mark_conversation_read(&pool, &channel.conversation_id, &local_id, &now).await?;
     } else {
-        mark_conversation_unread(&pool, &channel.conversation_id, LOCAL_PARTICIPANT_ID, &now)
-            .await?;
+        mark_conversation_unread(&pool, &channel.conversation_id, &local_id, &now).await?;
     }
     read_channel(&pool, &channel_id).await
 }
@@ -501,11 +516,11 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                AND item.reply_thread_id IS NULL
                AND item.item_kind = 'message'
                AND message.deleted_at IS NULL
-               AND message.author_participant_id IS NOT '{LOCAL_PARTICIPANT_ID}'
+               AND message.author_participant_id IS NOT {LOCAL_PARTICIPANT_SQL}
                AND NOT EXISTS (
                     SELECT 1 FROM chat_conversation_read_cursors cursor
                     WHERE cursor.conversation_id = channel.conversation_id
-                      AND cursor.participant_id = '{LOCAL_PARTICIPANT_ID}'
+                      AND cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
                       AND (cursor.last_read_order_key, cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )) AS unread_count,
@@ -515,12 +530,12 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
              WHERE item.conversation_id = channel.conversation_id
                AND item.item_kind = 'message'
                AND message.deleted_at IS NULL
-               AND message.author_participant_id IS NOT '{LOCAL_PARTICIPANT_ID}'
+               AND message.author_participant_id IS NOT {LOCAL_PARTICIPANT_SQL}
                AND item.created_at > {seen_at}
                AND NOT EXISTS (
                     SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
                     WHERE thread_cursor.reply_thread_id = thread.id
-                      AND thread_cursor.participant_id = '{LOCAL_PARTICIPANT_ID}'
+                      AND thread_cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
                       AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )
@@ -528,7 +543,7 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                     SELECT 1 FROM chat_conversation_items own
                     JOIN chat_communication_messages own_message ON own_message.item_id = own.id
                     WHERE (own.id = thread.root_item_id OR own.reply_thread_id = thread.id)
-                      AND own_message.author_participant_id = '{LOCAL_PARTICIPANT_ID}'
+                      AND own_message.author_participant_id = {LOCAL_PARTICIPANT_SQL}
                )) AS unread_reply_count,
             EXISTS (
                 SELECT 1 FROM chat_reply_threads thread

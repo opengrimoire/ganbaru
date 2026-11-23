@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_MAX_ACTIVE_CHANNEL_NOTES, CHAT_MAX_CHANNEL_NOTE_CHARS } from "$lib/chat/contracts";
-import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/agents/participant-display";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+const LOCAL_CHAT_PARTICIPANT_ID = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
+localChatParticipant.id = LOCAL_CHAT_PARTICIPANT_ID;
 import { channelNoteDraftProblem, channelNoteParticipantName, type ChannelNoteNameSources } from "./presentation";
 
 const sources: ChannelNoteNameSources = {

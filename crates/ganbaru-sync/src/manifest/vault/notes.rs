@@ -148,6 +148,10 @@ pub const MAX_TEMPLATE_BLOCKS: usize = 1_024;
 pub const MAX_FOLDER_DEPTH: u8 = 64;
 /// Greatest database row hierarchy depth, as Notes checks it.
 pub const MAX_ROW_DEPTH: u8 = 32;
+/// Greatest block nesting depth, as Notes checks it.
+pub const MAX_BLOCK_DEPTH: u8 = 64;
+/// Greatest page nesting depth through blocks, databases, and data sources, as Notes checks it.
+pub const MAX_PAGE_DEPTH: u8 = 64;
 
 /// Folder field groups.
 pub mod folder_group {

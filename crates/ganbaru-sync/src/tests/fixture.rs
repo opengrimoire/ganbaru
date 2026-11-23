@@ -21,6 +21,7 @@ use crate::adapter::{AdapterError, Adapters, DomainAdapter, Presentation};
 use crate::assets::{AssetClass, LocalAssetColumn, LocalDigest};
 use crate::domains::{vault_adapters, vault_hooks};
 use crate::hooks::{ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, SettleFuture};
+use crate::manifest::scopes::{TableScope, VAULT_SCOPES, personal};
 use crate::manifest::vault::{
     VAULT_MANIFEST_VERSION, calendar, chat, contacts, distractions, focus, music, notes,
     preferences, projects, quick_notes, themes,
@@ -1678,9 +1679,44 @@ pub(super) const TEST_DOMAINS: &[&DomainManifest] = &[
     &FIXTURE_DOMAIN,
 ];
 
+/// The fixture tables, all personal.
+pub(super) const FIXTURE_SCOPES: &[TableScope] = &[
+    personal(ITEMS_TABLE),
+    personal(CYCLE_A_TABLE),
+    personal(CYCLE_B_TABLE),
+    personal(LINKS_TABLE),
+    personal(MEMBERSHIPS_TABLE),
+    personal(NODES_TABLE),
+    personal(EDGES_TABLE),
+    personal(DRAFTS_TABLE),
+    personal(DRAFT_PARTS_TABLE),
+    personal(MEMOS_TABLE),
+    personal(MEMO_LINES_TABLE),
+    personal(MEMO_TAGS_TABLE),
+    personal(LISTS_TABLE),
+    personal(BOARDS_TABLE),
+    personal(HANDLES_TABLE),
+    personal(SCROLLS_TABLE),
+    personal(DRAFT_NOTES_TABLE),
+    personal(OVERRIDES_TABLE),
+    personal(NODE_NOTES_TABLE),
+    personal(EDGE_NOTES_TABLE),
+    personal(NOTE_POINTERS_TABLE),
+];
+
+/// The vault scope rules followed by [`FIXTURE_SCOPES`].
+pub(super) fn test_scopes() -> Vec<&'static [TableScope]> {
+    VAULT_SCOPES
+        .iter()
+        .copied()
+        .chain([FIXTURE_SCOPES])
+        .collect()
+}
+
 /// The manifest of [`TEST_DOMAINS`].
-pub(super) static TEST_MANIFEST: LazyLock<Manifest> =
-    LazyLock::new(|| Manifest::from_domains(VAULT_MANIFEST_VERSION, TEST_DOMAINS));
+pub(super) static TEST_MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(VAULT_MANIFEST_VERSION, TEST_DOMAINS).with_scopes(&test_scopes())
+});
 
 /// The vault adapters and [`FixtureAdapter`].
 pub(super) fn test_adapters() -> Adapters {
@@ -1785,6 +1821,7 @@ fn with_handle_rules(rules: &'static [Resolution]) -> Manifest {
         VAULT_MANIFEST_VERSION,
         Box::leak(domains.into_boxed_slice()),
     )
+    .with_scopes(&test_scopes())
 }
 
 /// The engine of [`test_engine`] for another manifest of the same tables.

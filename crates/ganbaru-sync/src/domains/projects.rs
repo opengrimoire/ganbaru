@@ -579,17 +579,22 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
     if group != value_group::VALUE {
         return Ok(());
     }
-    let [text, number, date, checkbox, Field::Blob(options)] =
+    let [text, number, date, checkbox, person, Field::Blob(options)] =
         fields(value, "project custom field value")?
     else {
         return Err(AdapterError("project custom field value"));
     };
-    let present = [text, number, date, checkbox]
+    let present = [text, number, date, checkbox, person]
         .iter()
         .filter(|field| !matches!(field, Field::Null))
         .count();
     if present > 1 {
         return Err(AdapterError("project custom field value"));
+    }
+    match person {
+        Field::Null => {}
+        Field::Text(id) if ganbaru_contacts::is_contact_id(id) => {}
+        _ => return Err(AdapterError("project custom field person")),
     }
     match checkbox {
         Field::Null | Field::Integer(0 | 1) => {}
@@ -1202,6 +1207,7 @@ mod tests {
             Field::Null,
             Field::Null,
             Field::Null,
+            Field::Null,
             blob.clone(),
         ]);
         assert!(
@@ -1212,6 +1218,7 @@ mod tests {
         let double = value(vec![
             text("note"),
             Field::Integer(3),
+            Field::Null,
             Field::Null,
             Field::Null,
             blob,

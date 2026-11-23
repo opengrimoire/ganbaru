@@ -2,11 +2,11 @@
 //!
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
-//! their options and values, task change events, views, view preferences, and custom emojis
-//! replicate. Priorities, tag links, values, and view preferences have a composite primary key
-//! and are keyed by `sync_key`; dependencies keep their derived key in `id`. Collapsed flags and
-//! revisions are `Local` columns, and the three command receipt tables stay on the device.
-//! Ids 115 to 159 are reserved.
+//! their options and values, task assignees, task change events, views, view preferences, and
+//! custom emojis replicate. Priorities, tag links, assignees, values, and view preferences have a
+//! composite primary key and are keyed by `sync_key`; dependencies keep their derived key in `id`.
+//! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
+//! the device. Ids 116 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -75,6 +75,8 @@ pub const VIEWS_TABLE: TableId = TableId(112);
 pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 /// `project_custom_emojis`.
 pub const EMOJIS_TABLE: TableId = TableId(114);
+/// `project_task_assignees`.
+pub const ASSIGNEES_TABLE: TableId = TableId(115);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -82,6 +84,8 @@ pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
 pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 /// Prefix of task tag link keys, over the task and tag.
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
+/// Prefix of task assignee keys, over the task and person id.
+pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -365,11 +369,23 @@ pub mod value_group {
     pub const EXISTS: GroupId = group_id(3);
 }
 
+/// Task assignee field groups.
+pub mod assignee_group {
+    use super::{GroupId, group_id};
+
+    /// `task_id` and `person_id`, the primary key.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(1);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
 /// Task change event field groups.
 pub mod change_event_group {
     use super::{GroupId, group_id};
 
-    /// Every column; events are append only.
+    /// Every column, the acting person included; events are append only.
     pub const CREATED: GroupId = group_id(0);
 }
 
@@ -1295,6 +1311,33 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `project_task_assignees`: one row per task and assigned person.
+pub const ASSIGNEES: TableSpec = TableSpec {
+    id: ASSIGNEES_TABLE,
+    name: "project_task_assignees",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        immutable(
+            assignee_group::IDENTITY,
+            "identity",
+            &[row_key("task_id"), row_key("person_id")],
+            &[cascade("task_id", TASKS_TABLE)],
+        ),
+        register(assignee_group::CREATED, "created", &[CREATED_AT]),
+        exists(assignee_group::EXISTS),
+    ],
+    triggers: &[
+        applier_visible("project_task_assignees_sync_key_insert"),
+        applier_visible("project_task_assignees_sync_key_update"),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: assignee_group::EXISTS,
+        prefix: Some(TASK_ASSIGNEE_KEY_PREFIX),
+        key_inputs: &["task_id", "person_id"],
+    }),
+    ..BASE
+};
+
 /// `project_custom_fields`. The type is fixed at creation.
 pub const FIELDS: TableSpec = TableSpec {
     id: FIELDS_TABLE,
@@ -1403,6 +1446,7 @@ pub const VALUES: TableSpec = TableSpec {
                     optional_integer("number_value", i64::MIN, i64::MAX),
                     optional_text("date_value", MAX_DATE_CHARS),
                     optional_integer("checkbox_value", 0, 1),
+                    optional_text("person_id", MAX_ID_CHARS),
                 ],
                 tables: &[OPTION_VALUES],
             },
@@ -1414,10 +1458,24 @@ pub const VALUES: TableSpec = TableSpec {
         updated(value_group::UPDATED),
         exists(value_group::EXISTS),
     ],
-    resolutions: &[within(
-        &["text_value", "number_value", "date_value", "checkbox_value"],
-        value_group::VALUE,
-    )],
+    // The original check spans four scalar columns; the person column added a second check
+    // over all five, and SQLite cannot widen the first.
+    resolutions: &[
+        within(
+            &["text_value", "number_value", "date_value", "checkbox_value"],
+            value_group::VALUE,
+        ),
+        within(
+            &[
+                "text_value",
+                "number_value",
+                "date_value",
+                "checkbox_value",
+                "person_id",
+            ],
+            value_group::VALUE,
+        ),
+    ],
     derived_key: Some(DerivedKey {
         exists_group: value_group::EXISTS,
         prefix: Some(CUSTOM_FIELD_VALUE_KEY_PREFIX),
@@ -1440,6 +1498,7 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
             optional_text("old_value", MAX_LONG_TEXT_CHARS),
             optional_text("new_value", MAX_LONG_TEXT_CHARS),
             optional_text("reason", MAX_LONG_TEXT_CHARS),
+            optional_text("actor_person_id", MAX_ID_CHARS),
             timestamp("occurred_at"),
         ],
         &[cascade("task_id", TASKS_TABLE)],
@@ -1587,6 +1646,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         VIEWS,
         VIEW_PREFERENCES,
         EMOJIS,
+        ASSIGNEES,
     ],
     derived: &[],
     local: &[

@@ -58,6 +58,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_writers",
     "sync_ops",
     "sync_rows",
+    "sync_scopes",
     "sync_register_versions",
     "sync_version_refs",
     "sync_tombstones",

@@ -185,18 +185,21 @@ async fn record_creation(
 
 /// Adds merge state for a row no operation this replica applied created, so changes from an
 /// operation that saw it created on an excluded forked branch apply and stay hidden until an
-/// operation creates the row.
+/// operation creates the row. The row's home is `space`, the space of that operation.
 pub(crate) async fn defer_creation(
     conn: &mut SqliteConnection,
+    space: SpaceId,
     table: TableId,
     key: &str,
 ) -> SyncResult<()> {
     sqlx::query(
-        "INSERT INTO sync_rows (table_id, row_key, state, creation_pending) VALUES (?, ?, 'live', 1)
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state, creation_pending)
+         VALUES (?, ?, ?, 'live', 1)
          ON CONFLICT DO NOTHING",
     )
     .bind(table_param(table))
     .bind(key)
+    .bind(space.as_bytes().as_slice())
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -727,11 +730,12 @@ pub(crate) async fn apply_change(
     // Register versions reference their row, so a row created here has none to supersede.
     let created = if change.action == ChangeAction::Create {
         sqlx::query(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')
              ON CONFLICT DO NOTHING",
         )
         .bind(table_param(change.table))
         .bind(key)
+        .bind(batch.space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?
         .rows_affected()
@@ -741,11 +745,14 @@ pub(crate) async fn apply_change(
     } else if exclusion::created_late(conn, change.table, key).await? {
         // An honest operation that saw a late create of a removed device writes the row, which
         // stays hidden as a late change until an admin restores it.
-        sqlx::query("INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')")
-            .bind(table_param(change.table))
-            .bind(key)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')",
+        )
+        .bind(table_param(change.table))
+        .bind(key)
+        .bind(batch.space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
         false
     } else {
         return Err(corrupt("change for an unpublished row reached apply"));

@@ -315,6 +315,8 @@ fn charter_trust_at(created_ms: i64) -> crate::sync::CharterTrust {
     let charter = ganbaru_sync_contracts::sign_charter(
         &ganbaru_sync_contracts::Charter {
             space: SpaceId::personal(VAULT_ID),
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: "device-a".to_string(),
             anchor_device_key: DevicePublicKey::from_bytes([7; 32]),
             anchor_tls_fingerprint: [0; 32],

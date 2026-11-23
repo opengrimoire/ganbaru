@@ -11,7 +11,7 @@ pub(crate) use restore::{read_only_uri, repair_foreign_keys};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
     AdminPublicKey, Digest32, EncryptionPublicKey, Envelope, GroupId, RecoveryPublicKeys, Seq,
-    SpaceId, TableId, Value, VersionVector, WriterId, WriterPublicKey,
+    SignedCharter, SpaceId, TableId, Value, VersionVector, WriterId, WriterPublicKey,
 };
 use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection};
 use std::collections::BTreeSet;
@@ -70,6 +70,46 @@ pub async fn space_context(
         space: SpaceId::personal(vault_id),
         person_key,
     }))
+}
+
+/// The space context of every space the vault takes part in: its personal space first, then each
+/// active shared space whose charter is installed, in space id order, signed by that charter's
+/// founder. Empty while the vault has no person identity and therefore does not sync.
+///
+/// A shared space without a charter yet has no founder to verify against, so it is left out
+/// until its charter arrives. A stored charter that does not decode, is not shared, or names
+/// another space is corruption.
+pub async fn space_contexts(
+    conn: &mut SqliteConnection,
+    vault_id: &str,
+) -> SyncResult<Vec<SpaceContext>> {
+    let Some(personal) = space_context(conn, vault_id).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = sqlx::query(
+        "SELECT space_id, charter FROM sync_spaces
+         WHERE vault_id = ? AND kind = 'shared' AND state = 'active' AND charter IS NOT NULL
+         ORDER BY space_id",
+    )
+    .bind(vault_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut contexts = Vec::with_capacity(rows.len() + 1);
+    contexts.push(personal);
+    for row in &rows {
+        let space = SpaceId::from_slice(&row.try_get::<Vec<u8>, _>(0)?)
+            .ok_or_else(|| corrupt("space id length"))?;
+        let charter = SignedCharter::decode(&row.try_get::<Vec<u8>, _>(1)?)
+            .map_err(|_| corrupt("stored shared space charter does not decode"))?;
+        if charter.charter.space != space || charter.charter.shared_space_id().is_none() {
+            return Err(corrupt("stored shared space charter names another space"));
+        }
+        contexts.push(SpaceContext {
+            space,
+            person_key: charter.charter.founder,
+        });
+    }
+    Ok(contexts)
 }
 
 /// Whether local captures wait to be sealed.

@@ -435,7 +435,9 @@ async fn published_source() -> sqlx::SqlitePool {
     .await;
     sqlx::raw_sql(
         "DELETE FROM sync_capture;
-        INSERT INTO sync_rows (table_id, row_key, state) VALUES (163, 'source', 'live');",
+        INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+        INSERT INTO sync_rows (table_id, row_key, space_id, state)
+        VALUES (163, 'source', zeroblob(16), 'live');",
     )
     .execute(&pool)
     .await

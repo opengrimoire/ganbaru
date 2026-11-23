@@ -3,17 +3,22 @@
 
 use super::calendar::{calendar_sql, event_sql};
 use super::focus::open_run_sql;
-use super::replica::{Replica, VAULT_ID, connection_from, person};
+use super::replica::{Replica, VAULT_ID, connection_from, person, test_charter};
 use super::{block_on, migrated_pool};
 use crate::local::{
     self, LocalWriterHead, decode_bundle, encode_bundle, has_pending_captures,
-    prepare_snapshot_copy, restore_local_state, space_context, verified_replacement_vector,
+    prepare_snapshot_copy, restore_local_state, space_context, space_contexts,
+    verified_replacement_vector,
 };
 use crate::log::WriterState;
 use crate::manifest::Manifest;
 use crate::manifest::vault::VAULT_MANIFEST;
 use crate::{COMPACTION_BATCH_OPS, StoreRefusal, SyncError};
-use ganbaru_sync_contracts::{RecoverySeed, VersionVector, WriterId};
+use ganbaru_contacts::PersonKeyPair;
+use ganbaru_sync_contracts::{
+    RecoverySeed, RowKey, ScopeKind, ScopeRoot, SignedCharter, SpaceKind, VersionVector, WriterId,
+    sign_charter,
+};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,6 +53,136 @@ fn space_context_needs_the_person_identity() {
             .unwrap()
             .unwrap();
         assert_eq!(ctx, replica.ctx);
+    });
+}
+
+/// A charter of a space carved out of `replica`'s personal space at project `root`, founded by
+/// `founder`.
+fn shared_charter(replica: &Replica, founder: &PersonKeyPair, root: &str) -> SignedCharter {
+    let mut charter = test_charter(founder, replica.ctx.space).charter;
+    charter.founder = founder.public_key();
+    charter.kind = SpaceKind::Shared {
+        parent: replica.ctx.space,
+        root: ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(root).unwrap(),
+        },
+    };
+    charter.space = charter.shared_space_id().unwrap();
+    sign_charter(&charter, founder).unwrap()
+}
+
+/// Records a shared space of the replica's vault with `charter`, or with no charter yet.
+async fn hold_shared_space(
+    replica: &mut Replica,
+    space: ganbaru_sync_contracts::SpaceId,
+    state: &str,
+    charter: Option<Vec<u8>>,
+) {
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, state, created_at_ms, charter)
+         VALUES (?, ?, 'shared', ?, ?, 1, ?)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(VAULT_ID)
+    .bind(replica.ctx.space.as_bytes().as_slice())
+    .bind(state)
+    .bind(charter)
+    .execute(&mut replica.conn)
+    .await
+    .unwrap();
+}
+
+async fn add_person_identity(replica: &mut Replica) {
+    replica
+        .exec(&format!(
+            "INSERT INTO contacts_local_identity
+                (singleton, public_key, created_at)
+             VALUES (1, '{}', '2026-01-01T00:00:00Z')",
+            person().public_key().to_text()
+        ))
+        .await;
+}
+
+#[test]
+fn space_contexts_list_the_personal_space_then_active_chartered_shared_spaces() {
+    block_on(async {
+        let mut replica = Replica::new(0, 1).await;
+        assert!(
+            space_contexts(&mut replica.conn, VAULT_ID)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        add_person_identity(&mut replica).await;
+        assert_eq!(
+            space_contexts(&mut replica.conn, VAULT_ID).await.unwrap(),
+            vec![replica.ctx.clone()]
+        );
+
+        let host = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+        let hosted = shared_charter(&replica, &host, "project-hosted");
+        let owned = shared_charter(&replica, &person(), "project-owned");
+        let closed = shared_charter(&replica, &host, "project-closed");
+        let pending = shared_charter(&replica, &host, "project-pending");
+        for (charter, state, stored) in [
+            (&hosted, "active", true),
+            (&owned, "active", true),
+            (&closed, "closed", true),
+            (&pending, "active", false),
+        ] {
+            let bytes = stored.then(|| charter.encode());
+            hold_shared_space(&mut replica, charter.charter.space, state, bytes).await;
+        }
+
+        let contexts = space_contexts(&mut replica.conn, VAULT_ID).await.unwrap();
+        let mut shared = vec![
+            (hosted.charter.space, host.public_key()),
+            (owned.charter.space, person().public_key()),
+        ];
+        shared.sort();
+        let mut expected = vec![replica.ctx.clone()];
+        expected.extend(
+            shared
+                .into_iter()
+                .map(|(space, person_key)| crate::SpaceContext { space, person_key }),
+        );
+        assert_eq!(contexts, expected);
+        assert_eq!(
+            space_context(&mut replica.conn, VAULT_ID).await.unwrap(),
+            Some(replica.ctx.clone())
+        );
+    });
+}
+
+#[test]
+fn space_contexts_refuse_a_stored_charter_of_another_space() {
+    block_on(async {
+        let mut replica = Replica::new(0, 1).await;
+        add_person_identity(&mut replica).await;
+        let host = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+        let charter = shared_charter(&replica, &host, "project-a");
+        let other = shared_charter(&replica, &host, "project-b");
+        hold_shared_space(
+            &mut replica,
+            charter.charter.space,
+            "active",
+            Some(other.encode()),
+        )
+        .await;
+        assert!(matches!(
+            space_contexts(&mut replica.conn, VAULT_ID).await,
+            Err(SyncError::Corrupt(_))
+        ));
+
+        replica
+            .exec("UPDATE sync_spaces SET charter = X'02' WHERE kind = 'shared'")
+            .await;
+        assert!(matches!(
+            space_contexts(&mut replica.conn, VAULT_ID).await,
+            Err(SyncError::Corrupt(_))
+        ));
     });
 }
 

@@ -4,10 +4,11 @@ use crate::{
     Charter, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole, EncryptionKeyPair,
     EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue, Handover, Header,
     Hlc, KeyEnvelope, KeyEpoch, LateResolution, LateRow, Operation, OperationKind, Proposal,
-    RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate, RowKey, Sequencing, Server,
-    ServerConfig, ServerMode, SetRole, SignedCertificate, SignedCharter, SignedProposal, SpaceId,
-    TableId, Value, WriterCertificate, WriterId, WriterKeyPair, WriterPublicKey, sign_certificate,
-    sign_charter, sign_device_proposal, sign_proposal,
+    RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate, RowKey, ScopeKind,
+    ScopeRoot, Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedCertificate,
+    SignedCharter, SignedProposal, SpaceId, SpaceKind, TableId, Value, WriterCertificate, WriterId,
+    WriterKeyPair, WriterPublicKey, sign_certificate, sign_charter, sign_device_proposal,
+    sign_proposal,
 };
 use ganbaru_contacts::PersonKeyPair;
 use zeroize::Zeroizing;
@@ -244,6 +245,7 @@ pub const ADMIN_SEED: [u8; 32] = [0x55; 32];
 pub const RECOVERY_SEED: [u8; 32] = [0x66; 32];
 pub const ENROLLED_DEVICE_ID: &str = "device-b.phone";
 pub const NEXT_ANCHOR_DEVICE_ID: &str = "device-c.desktop";
+pub const GOLDEN_SCOPE_ROOT_KEY: &str = "project-golden";
 
 pub fn device_key() -> DeviceKeyPair {
     DeviceKeyPair::from_seed(&DEVICE_SEED).unwrap()
@@ -260,6 +262,8 @@ pub fn recovery_seed() -> RecoverySeed {
 pub fn golden_charter() -> SignedCharter {
     let charter = Charter {
         space: space(),
+        founder: person().public_key(),
+        kind: SpaceKind::Personal,
         anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
         anchor_device_key: device_key().public_key(),
         anchor_tls_fingerprint: [0xa1; 32],
@@ -268,6 +272,21 @@ pub fn golden_charter() -> SignedCharter {
         discovery_key: [0xd1; 32],
         created_at_ms: GOLDEN_CREATED_AT_MS,
     };
+    sign_charter(&charter, &person()).unwrap()
+}
+
+/// A shared space carved out of the golden personal space at a project, founded by the golden
+/// person with the golden anchor.
+pub fn golden_shared_charter() -> SignedCharter {
+    let mut charter = golden_charter().charter;
+    charter.kind = SpaceKind::Shared {
+        parent: space(),
+        root: ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(GOLDEN_SCOPE_ROOT_KEY).unwrap(),
+        },
+    };
+    charter.space = charter.shared_space_id().unwrap();
     sign_charter(&charter, &person()).unwrap()
 }
 

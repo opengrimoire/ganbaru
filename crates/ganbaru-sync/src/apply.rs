@@ -826,7 +826,8 @@ async fn apply_one(
                     continue;
                 }
                 if unknown.deferred.contains(&key) {
-                    merge::defer_creation(conn, change.table, change.row.as_str()).await?;
+                    merge::defer_creation(conn, batch.space, change.table, change.row.as_str())
+                        .await?;
                 }
                 let table = engine
                     .manifest()

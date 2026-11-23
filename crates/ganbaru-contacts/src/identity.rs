@@ -17,6 +17,16 @@ pub const PUBLIC_KEY_TEXT_LENGTH: usize = 43;
 const CONTACT_ID_PREFIX: &str = "person:";
 const CONTACT_ID_DIGEST_CHARS: usize = 32;
 
+/// Whether a value has the shape of a contact id: the prefix and a base64url digest.
+pub fn is_contact_id(value: &str) -> bool {
+    value.strip_prefix(CONTACT_ID_PREFIX).is_some_and(|digest| {
+        digest.len() == CONTACT_ID_DIGEST_CHARS
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    })
+}
+
 /// Ed25519 y coordinates of the points whose order divides 8, little endian with the sign bit
 /// clear: 0, 1, the two order-8 values, `p - 1`, and the non-canonical `p` and `p + 1`, which
 /// verifiers decode as 0 and 1.

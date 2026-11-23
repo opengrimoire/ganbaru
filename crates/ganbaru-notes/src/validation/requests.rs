@@ -19,19 +19,9 @@ pub fn require_uuid(value: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Prefix of an absolute person id.
-const PERSON_ID_PREFIX: &str = "person:";
-/// Characters after the prefix of an absolute person id.
-const PERSON_ID_DIGEST_CHARS: usize = 32;
-
 /// Whether a value is an absolute person id: the prefix and a base64url digest of the person key.
 pub fn is_person_id(value: &str) -> bool {
-    value.strip_prefix(PERSON_ID_PREFIX).is_some_and(|digest| {
-        digest.len() == PERSON_ID_DIGEST_CHARS
-            && digest
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    })
+    ganbaru_contacts::is_contact_id(value)
 }
 
 /// Requires a person id, or a UUID for a person that an import named with a foreign id.

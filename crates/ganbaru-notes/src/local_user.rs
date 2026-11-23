@@ -31,7 +31,7 @@ pub async fn load_local_user(pool: &SqlitePool) -> Result<NoteLocalUserDto, Stri
 pub async fn current_local_user_tx(
     tx: &mut Transaction<'_, Sqlite>,
 ) -> Result<NoteLocalUserRow, String> {
-    local_person(&mut **tx).await
+    local_person(tx).await
 }
 
 /// The absolute person id of this vault's person identity.

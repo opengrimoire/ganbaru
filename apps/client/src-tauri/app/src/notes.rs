@@ -2,7 +2,7 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, Runtime, State};
 
 /// Connects to the vault database for a Notes command after the person identity exists. Notes
-/// authors are person ids, so the first Notes use of a vault creates the identity. A linked device
+/// authors are person ids, so the first Notes use of a vault creates the identity; later uses read only the stored public key row. A linked device
 /// that cannot create it waits for sync to deliver the coordinator's identity, and Notes writes
 /// then refuse with a clear message until it arrives.
 pub(crate) async fn connect_notes<R: Runtime>(
@@ -10,6 +10,15 @@ pub(crate) async fn connect_notes<R: Runtime>(
     db_url: String,
 ) -> Result<SqlitePool, String> {
     let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
+    let has_identity =
+        sqlx::query_scalar::<_, i64>("SELECT 1 FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| format!("read person identity: {error}"))?
+            .is_some();
+    if has_identity {
+        return Ok(pool);
+    }
     match crate::contacts::identity::ensure_identity(&app, &pool).await {
         Ok(_) | Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => Ok(pool),
         Err(error) => Err(format!("create person identity: {}", error.into_message())),

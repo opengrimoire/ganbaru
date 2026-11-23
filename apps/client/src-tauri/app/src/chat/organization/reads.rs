@@ -477,6 +477,7 @@ pub(crate) async fn read_reply_thread_summary(
     }
     let reply_count = u64_value(row.try_get("reply_count").map_err(persistence_error)?)?;
     let local_id = local_participant_id(pool).await?;
+    let local_sql = ganbaru_chat::local_participant::local_participant_sql(&local_id)?;
     let unread: i64 = sqlx::query_scalar(
         "SELECT EXISTS(
             SELECT 1
@@ -502,7 +503,7 @@ pub(crate) async fn read_reply_thread_summary(
     .map_err(persistence_error)?;
     let unseen_failure: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {} FROM chat_reply_threads thread WHERE thread.id = ?",
-        unseen_thread_failure_sql("")
+        unseen_thread_failure_sql(&local_sql, "")
     )))
     .bind(reply_thread_id.as_str())
     .fetch_one(pool)

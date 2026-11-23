@@ -1,14 +1,12 @@
 //! Organizational project channels.
 
-use crate::db;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
 use ganbaru_chat::ids::new_id;
-use ganbaru_chat::local_participant::{LOCAL_PARTICIPANT_SQL, local_participant_id};
-/// The seeded local participant id that fixtures in tests keep, since the migrated template seeds it.
+use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
+/// The local participant id of test vaults.
 #[cfg(test)]
-const LOCAL_PARTICIPANT_ID: &str =
-    ganbaru_sync_contracts::chat_agents::UNADOPTED_LOCAL_PARTICIPANT_ID;
+const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::project_defaults;
 use ganbaru_chat_contracts::models::{
     ChatChannelId, ChatChannelRead, ChatConversationId, ChatError, ChatErrorCode, ChatResult,
@@ -74,7 +72,7 @@ const CHANNEL_ATTENTION_STATES_SQL: &str =
 /// is not deciding what follows, and the failure message, aliased `failure_item`, lies after the
 /// thread's read cursor. `seen_elsewhere` adds further conditions on `failure_item`, starting
 /// with `AND`, or is empty.
-pub(crate) fn unseen_thread_failure_sql(seen_elsewhere: &str) -> String {
+pub(crate) fn unseen_thread_failure_sql(local_sql: &str, seen_elsewhere: &str) -> String {
     format!(
         "EXISTS (
             SELECT 1 FROM chat_work_assignments assignment
@@ -97,7 +95,7 @@ pub(crate) fn unseen_thread_failure_sql(seen_elsewhere: &str) -> String {
               AND NOT EXISTS (
                   SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
                   WHERE thread_cursor.reply_thread_id = thread.id
-                    AND thread_cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
+                    AND thread_cursor.participant_id = {local_sql}
                     AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
                         >= (failure_item.order_key, failure_item.id)
               )
@@ -109,12 +107,12 @@ pub(crate) fn unseen_thread_failure_sql(seen_elsewhere: &str) -> String {
 /// The time the local person last opened the conversation aliased `channel`, or an empty string
 /// when they never did. Opening a channel stamps its read cursor even when no top-level message
 /// arrived, so replies and failures posted before then count as seen.
-fn channel_seen_at_sql() -> String {
+fn channel_seen_at_sql(local_sql: &str) -> String {
     format!(
         "coalesce((
             SELECT seen.updated_at FROM chat_conversation_read_cursors seen
             WHERE seen.conversation_id = channel.conversation_id
-              AND seen.participant_id = {LOCAL_PARTICIPANT_SQL}
+              AND seen.participant_id = {local_sql}
         ), '')"
     )
 }
@@ -433,15 +431,18 @@ pub(crate) async fn read_channel(
     pool: &SqlitePool,
     channel_id: &ChatChannelId,
 ) -> ChatResult<ChatChannelRead> {
-    let row = sqlx::query(AssertSqlSafe(channel_read_query("channel.id = ?", None)))
-        .bind(current_failure_window_start())
-        .bind(channel_id.as_str())
-        .fetch_optional(pool)
-        .await
-        .map_err(persistence_error)?
-        .ok_or_else(|| {
-            ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true)
-        })?;
+    let local_sql = local_participant_sql(&local_participant_id(pool).await?)?;
+    let row = sqlx::query(AssertSqlSafe(channel_read_query(
+        &local_sql,
+        "channel.id = ?",
+        None,
+    )))
+    .bind(current_failure_window_start())
+    .bind(channel_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true))?;
     channel_from_row(pool, &row).await
 }
 
@@ -463,7 +464,9 @@ async fn read_channels(
             WHERE project.id = channel.project_id AND project.status != 'archived'
           )"
     };
+    let local_sql = local_participant_sql(&local_participant_id(pool).await?)?;
     let query = channel_read_query(
+        &local_sql,
         &format!("{archive_clause}{project_clause}"),
         Some("channel.is_default DESC, channel.name COLLATE NOCASE, channel.id LIMIT ?"),
     );
@@ -484,10 +487,12 @@ async fn read_channels(
     Ok(channels)
 }
 
-fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
-    let seen_at = channel_seen_at_sql();
-    let unseen_failure =
-        unseen_thread_failure_sql(&format!("AND failure_item.created_at > {seen_at}"));
+fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> String {
+    let seen_at = channel_seen_at_sql(local_sql);
+    let unseen_failure = unseen_thread_failure_sql(
+        local_sql,
+        &format!("AND failure_item.created_at > {seen_at}"),
+    );
     format!(
         "{}
          SELECT
@@ -516,11 +521,11 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                AND item.reply_thread_id IS NULL
                AND item.item_kind = 'message'
                AND message.deleted_at IS NULL
-               AND message.author_participant_id IS NOT {LOCAL_PARTICIPANT_SQL}
+               AND message.author_participant_id IS NOT {local_sql}
                AND NOT EXISTS (
                     SELECT 1 FROM chat_conversation_read_cursors cursor
                     WHERE cursor.conversation_id = channel.conversation_id
-                      AND cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
+                      AND cursor.participant_id = {local_sql}
                       AND (cursor.last_read_order_key, cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )) AS unread_count,
@@ -530,12 +535,12 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
              WHERE item.conversation_id = channel.conversation_id
                AND item.item_kind = 'message'
                AND message.deleted_at IS NULL
-               AND message.author_participant_id IS NOT {LOCAL_PARTICIPANT_SQL}
+               AND message.author_participant_id IS NOT {local_sql}
                AND item.created_at > {seen_at}
                AND NOT EXISTS (
                     SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
                     WHERE thread_cursor.reply_thread_id = thread.id
-                      AND thread_cursor.participant_id = {LOCAL_PARTICIPANT_SQL}
+                      AND thread_cursor.participant_id = {local_sql}
                       AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )
@@ -543,7 +548,7 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                     SELECT 1 FROM chat_conversation_items own
                     JOIN chat_communication_messages own_message ON own_message.item_id = own.id
                     WHERE (own.id = thread.root_item_id OR own.reply_thread_id = thread.id)
-                      AND own_message.author_participant_id = {LOCAL_PARTICIPANT_SQL}
+                      AND own_message.author_participant_id = {local_sql}
                )) AS unread_reply_count,
             EXISTS (
                 SELECT 1 FROM chat_reply_threads thread
@@ -820,15 +825,7 @@ fn parse_work_state(value: &str) -> ChatResult<ChatWorkAssignmentState> {
     })
 }
 
-pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url).await.map_err(|_| {
-        ChatError::new(
-            ChatErrorCode::Persistence,
-            "Chat database is unavailable",
-            true,
-        )
-    })
-}
+pub(crate) use super::command_support::chat_pool;
 
 /// Projects whose Chat defaults a command creates before it reads. A missing project or working
 /// folder leaves nothing to create.

@@ -563,15 +563,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
 
     async fn create_identity(&self, pool: &SqlitePool) -> Result<bool, String> {
         match crate::contacts::identity::ensure_identity(self, pool).await {
-            Ok(identity) => {
-                ganbaru_chat::local_participant::adopt_person_participant_id(
-                    pool,
-                    &identity.public_key.contact_id(),
-                )
-                .await
-                .map_err(|error| format!("adopt the local Chat participant: {}", error.message))?;
-                Ok(true)
-            }
+            Ok(_) => Ok(true),
             Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => Ok(false),
             Err(error) => Err(format!("create person identity: {}", error.into_message())),
         }

@@ -15,6 +15,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "PRAGMA foreign_keys=OFF;
          UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;

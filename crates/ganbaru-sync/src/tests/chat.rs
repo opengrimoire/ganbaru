@@ -62,7 +62,7 @@ const POLICY_ROUNDS: usize = 4;
 const LATER_MS: u64 = 60_000;
 
 /// Replicas that each seeded their existing rows at vault open, as the app does, with operations
-/// exchanged, so the seeded local owner, vault agent settings, and routine projects are published
+/// exchanged, so the local owner, vault agent settings, and routine projects are published
 /// everywhere. Built once per count and copied, since converging the seeded rows dominates every
 /// Chat test.
 async fn replicas(count: usize) -> Vec<Replica> {
@@ -70,7 +70,7 @@ async fn replicas(count: usize) -> Vec<Replica> {
         let mut replicas = Vec::with_capacity(count);
         for index in 0..count {
             let mut replica = Replica::new(index, SALT).await;
-            adopt_owner(&mut replica).await;
+            seed_owner(&mut replica).await;
             let now = replica.now_ms;
             replica
                 .engine
@@ -881,27 +881,21 @@ fn chat_vault_agent_settings_are_never_deleted() {
 /// The person participant every replica adopts, as the same person on linked devices.
 const OWNER: &str = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
 
-/// Moves the seeded local participant of `replica` to [`OWNER`], as Chat does when the person
-/// identity exists: the key guard is lifted around the one rename, with sync capture suspended.
-pub(super) async fn adopt_owner(replica: &mut Replica) {
-    let guard = "sync_immutable_chat_participants";
-    let definition = replica
-        .scalar_text(&format!(
-            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = '{guard}'"
-        ))
-        .await
-        .expect("the key guard is installed");
+/// Gives `replica` the participant of the local person under [`OWNER`], as Chat creates it for the
+/// person identity, before the replica seeds its captures.
+pub(super) async fn seed_owner(replica: &mut Replica) {
     replica
         .exec(&format!(
-            "UPDATE sync_apply_state SET applying = 1;
-             DROP TRIGGER {guard};
-             UPDATE chat_participants SET id = {} WHERE is_local = 1;
-             {definition};
-             UPDATE sync_apply_state SET applying = 0;",
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, avatar_schema_version, avatar_data, revision,
+                 created_at, updated_at)
+             VALUES ({}, 'local_user', 'You', 1, '{{\"kind\":\"initials\"}}', 1,
+                     '2026-10-23T08:00:00.000Z', '2026-10-23T08:00:00.000Z')",
             quoted(OWNER)
         ))
         .await;
 }
+
 const PROJECT: &str = "project-routine-learning";
 const FOLDER: &str = "working-folder-routine-learning";
 const CONVERSATION: &str = "conversation:design";

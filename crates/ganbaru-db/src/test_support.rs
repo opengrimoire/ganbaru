@@ -81,6 +81,41 @@ pub async fn apply_migrated_template(pool: &SqlitePool) -> Result<(), String> {
         .map_err(|error| format!("load template database: {error}"))
 }
 
+/// Public key of the local person that test vaults use, as base64url text.
+pub const TEST_LOCAL_PERSON_PUBLIC_KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+
+/// The Chat participant id derived from [`TEST_LOCAL_PERSON_PUBLIC_KEY`].
+pub const TEST_LOCAL_PARTICIPANT_ID: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
+
+/// Gives a migrated test vault the local person: the identity row and the Chat participant that
+/// Chat creates for it, under [`TEST_LOCAL_PARTICIPANT_ID`]. Running it again changes nothing.
+///
+/// # Errors
+///
+/// Returns an error when either row cannot be written.
+pub async fn seed_test_local_person(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, '2026-10-23T08:00:00.000Z')",
+    )
+    .bind(TEST_LOCAL_PERSON_PUBLIC_KEY)
+    .execute(pool)
+    .await
+    .map_err(|error| format!("seed test person identity: {error}"))?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO chat_participants
+            (id, participant_kind, display_name, avatar_schema_version, avatar_data, revision,
+             archived_at, created_at, updated_at)
+         VALUES (?, 'local_user', 'You', 1, '{\"kind\":\"initials\"}', 1, NULL,
+                 '2026-10-23T08:00:00.000Z', '2026-10-23T08:00:00.000Z')",
+    )
+    .bind(TEST_LOCAL_PARTICIPANT_ID)
+    .execute(pool)
+    .await
+    .map_err(|error| format!("seed test local participant: {error}"))?;
+    Ok(())
+}
+
 /// Writes a copy of the migrated template to the database file at `path`, so opening it
 /// through [`crate::DatabasePoolRegistry`] validates the schema and applies no migrations.
 ///

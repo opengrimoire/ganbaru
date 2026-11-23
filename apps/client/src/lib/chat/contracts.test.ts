@@ -171,7 +171,7 @@ describe("Chat provider contracts", () => {
         revisionId: "revision-1",
         revision: 1,
         author: {
-          id: "participant:local-owner",
+          id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
           kind: "local_user",
           displayName: "You",
           avatar: { schemaVersion: 1, value: {} },
@@ -228,7 +228,7 @@ describe("Chat provider contracts", () => {
     expect(unattributed.messages[0]?.author).toBeNull();
     expect(() => parseChatChannelPage({
       ...page,
-      messages: [{ ...page.messages[0]!, author: "participant:local-owner" }],
+      messages: [{ ...page.messages[0]!, author: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC" }],
     })).toThrow("author");
 
     const referenced = parseChatChannelPage({
@@ -275,7 +275,7 @@ describe("Chat provider contracts", () => {
       replyThreadId: null,
       messageItemId: "message-1",
       anchorCursor: "through:c001:message-1",
-      authorParticipantId: "participant:local-owner",
+      authorParticipantId: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
       authorKind: "local_user",
       authorDisplayName: "You",
       excerpt: "Done",
@@ -1448,7 +1448,7 @@ describe("chat channel note contracts", () => {
 
   it("parses a note with and without provenance", () => {
     expect(parseChatChannelNote(note)).toEqual(note);
-    const written = { ...note, sourceItemId: null, proposedBy: null, editedBy: "participant:local-owner" };
+    const written = { ...note, sourceItemId: null, proposedBy: null, editedBy: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC" };
     expect(parseChatChannelNotes([written, note])).toEqual([written, note]);
     expect(parseChatChannelNote({ ...note, body: "é".repeat(1_000) }).body).toHaveLength(1_000);
   });

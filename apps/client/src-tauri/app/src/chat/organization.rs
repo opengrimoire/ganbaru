@@ -18,10 +18,9 @@ use sqlx::{Row, SqlitePool};
 use sqlx::{Sqlite, Transaction};
 
 use ganbaru_chat::local_participant::local_participant_id;
-/// The seeded local participant id that fixtures in tests keep, since the migrated template seeds it.
+/// The local participant id of test vaults.
 #[cfg(test)]
-const LOCAL_PARTICIPANT_ID: &str =
-    ganbaru_sync_contracts::chat_agents::UNADOPTED_LOCAL_PARTICIPANT_ID;
+const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 #[cfg(desktop)]
 const MAX_CHANNEL_CONTEXT_MESSAGES: usize = 20;
 #[cfg(desktop)]

@@ -6,7 +6,7 @@
 //! channel ids derive from the project id, so every device that creates them agrees on the ids.
 
 use crate::conversion::membership_key;
-use crate::local_participant::local_participant_id;
+use crate::local_participant::ensure_local_participant;
 use crate::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
 use ganbaru_sync_contracts::derived_key;
 use sqlx::SqliteConnection;
@@ -168,7 +168,7 @@ async fn ensure_default_channel(
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;
-    let owner_id = local_participant_id(&mut *connection).await?;
+    let owner_id = ensure_local_participant(&mut *connection).await?;
     let membership_key =
         membership_key(&conversation_id, &owner_id).map_err(|_| invalid_project_error())?;
     sqlx::query(

@@ -922,7 +922,7 @@ pub(crate) mod tests {
              VALUES ('item:folders', '{conversation}', 'message', 'a1', '{NOW}');
              INSERT INTO chat_communication_messages
                 (item_id, author_participant_id, created_at)
-             VALUES ('item:folders', 'participant:local-owner', '{NOW}');
+             VALUES ('item:folders', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{NOW}');
              INSERT INTO chat_reply_threads
                 (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
              VALUES ('reply:folders', '{conversation}', 'item:folders',
@@ -940,11 +940,11 @@ pub(crate) mod tests {
                  execution_environment_id, working_folder_id,
                  resolved_runtime_approval_policy, scope_digest, decision_state, created_at)
              VALUES
-                ('authorization:working', 'assignment:folders', 1, 'participant:local-owner',
+                ('authorization:working', 'assignment:folders', 1, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                  '{conversation}',
                  (SELECT id FROM chat_execution_environments WHERE working_folder_id = 'workspace-1'),
                  'workspace-1', 'ask', printf('%064d', 0), 'allowed', '{NOW}'),
-                ('authorization:queued', 'assignment:folders', 2, 'participant:local-owner',
+                ('authorization:queued', 'assignment:folders', 2, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                  '{conversation}',
                  (SELECT id FROM chat_execution_environments WHERE working_folder_id = 'workspace-1'),
                  'workspace-1', 'ask', printf('%064d', 0), 'allowed', '{NOW}');

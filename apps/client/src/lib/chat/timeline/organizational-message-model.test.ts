@@ -93,7 +93,7 @@ describe("shortened projected messages", () => {
 });
 
 describe("local message reactions", () => {
-  const localParticipant = { participantId: "participant:local-owner", displayName: "Alice" };
+  const localParticipant = { participantId: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", displayName: "Alice" };
   const agent = { participantId: "participant:agent", displayName: "Atlas" };
 
   it("accepts only Unicode and custom emoji picker values", () => {

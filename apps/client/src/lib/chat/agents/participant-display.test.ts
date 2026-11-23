@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { chatParticipantDisplayName } from "./participant-display";
 import { localChatParticipant } from "./local-participant.svelte";
 
-localChatParticipant.id = "participant:local-owner";
+localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 describe("Chat participant display", () => {
   it("resolves every local-user snapshot through the current profile", () => {
     expect(chatParticipantDisplayName(
-      { id: "participant:local-owner", kind: "local_user", displayName: "You" },
+      { id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", kind: "local_user", displayName: "You" },
       "Alice",
       "You",
     )).toBe("Alice");
@@ -15,7 +15,7 @@ describe("Chat participant display", () => {
 
   it("uses the localized fallback for an unnamed local profile", () => {
     expect(chatParticipantDisplayName(
-      { id: "participant:local-owner", kind: "local_user", displayName: "Stale name" },
+      { id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", kind: "local_user", displayName: "Stale name" },
       "",
       "You",
     )).toBe("You");

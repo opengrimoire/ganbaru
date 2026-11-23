@@ -1282,12 +1282,12 @@ mod tests {
                     (id, channel_id, body, edited_by_participant_id, deleted_at, created_at,
                      updated_at)
                  VALUES
-                    ('note:kept', '{channel}', 'Use tabs', 'participant:local-owner', NULL,
+                    ('note:kept', '{channel}', 'Use tabs', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', NULL,
                      '2026-10-20T12:00:00.000Z', '2026-10-20T12:00:00.000Z'),
-                    ('note:gone', '{channel}', 'Use spaces', 'participant:local-owner',
+                    ('note:gone', '{channel}', 'Use spaces', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                      '2026-10-20T12:10:00.000Z', '2026-10-20T12:00:00.000Z',
                      '2026-10-20T12:10:00.000Z'),
-                    ('note:removed', '{channel}', 'Old rule', 'participant:local-owner',
+                    ('note:removed', '{channel}', 'Old rule', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                      '2026-10-20T12:10:00.000Z', '2026-10-20T12:00:00.000Z',
                      '2026-10-20T12:10:00.000Z');
                  INSERT INTO chat_agent_run_delivered_sources

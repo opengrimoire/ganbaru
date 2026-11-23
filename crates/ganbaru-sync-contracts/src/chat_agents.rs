@@ -14,10 +14,14 @@ pub const PARTICIPANTS_SYNC_TABLE_ID: u16 = 352;
 pub const PERSON_PARTICIPANT_KEY_PREFIX: &str = "person:";
 /// Characters of the key digest after [`PERSON_PARTICIPANT_KEY_PREFIX`] in a person's id.
 pub const PERSON_PARTICIPANT_KEY_DIGITS: usize = 32;
-/// The id the vault seeds for the local person before the person identity exists. Chat moves the
-/// row to the person's derived id on first use, so this value is never replicated and nothing
-/// else names it.
-pub const UNADOPTED_LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
+/// The id of the participant that is the person who owns `public_key_text`, the base64url text of
+/// a person public key, or `None` when the text is not a valid key. Every device derives the same
+/// id from the same key, so the participant replicates under one identity.
+pub fn person_participant_key(public_key_text: &str) -> Option<String> {
+    ganbaru_contacts::PersonPublicKey::from_text(public_key_text)
+        .ok()
+        .map(|key| key.contact_id())
+}
 
 /// Whether `key` is the id of a person's participant: [`PERSON_PARTICIPANT_KEY_PREFIX`] followed
 /// by [`PERSON_PARTICIPANT_KEY_DIGITS`] base64url characters, as `PersonPublicKey::contact_id`
@@ -56,7 +60,7 @@ mod tests {
     fn only_a_random_agent_id_names_a_deletable_agent() {
         assert!(is_named_agent_key("agent:0123456789abcdef0123456789abcdef"));
         for key in [
-            UNADOPTED_LOCAL_PARTICIPANT_ID,
+            "participant:owner",
             "person:0123456789abcdef0123456789abcdef",
             "agent:0123456789ABCDEF0123456789ABCDEF",
             "agent:0123456789abcdef0123456789abcde",
@@ -76,7 +80,7 @@ mod tests {
             "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab"
         ));
         for key in [
-            UNADOPTED_LOCAL_PARTICIPANT_ID,
+            "participant:owner",
             "person:",
             "person:short",
             "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9AbC",

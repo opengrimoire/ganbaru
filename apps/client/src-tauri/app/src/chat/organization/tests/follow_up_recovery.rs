@@ -434,7 +434,7 @@ async fn insert_pending_review_input_from_outside_the_thread(pool: &SqlitePool) 
                  '2026-08-04T17:00:30.000Z');
          INSERT INTO chat_communication_messages
              (item_id, author_participant_id, author_label_snapshot, created_at)
-         VALUES ('item:review-elsewhere', 'participant:local-owner', 'You',
+         VALUES ('item:review-elsewhere', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                  '2026-08-04T17:00:30.000Z');
          INSERT INTO chat_communication_message_revisions
              (id, message_item_id, normalized_markdown, created_at)
@@ -527,7 +527,7 @@ async fn insert_foreign_trigger_review_assignments(pool: &SqlitePool, count: u32
                  '2026-08-04T17:00:30.000Z');
          INSERT INTO chat_communication_messages
              (item_id, author_participant_id, author_label_snapshot, created_at)
-         VALUES ('item:foreign', 'participant:local-owner', 'You', '2026-08-04T17:00:30.000Z')",
+         VALUES ('item:foreign', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You', '2026-08-04T17:00:30.000Z')",
     )
     .execute(pool)
     .await

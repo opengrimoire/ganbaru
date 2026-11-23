@@ -86,7 +86,7 @@ beforeEach(() => {
   vi.spyOn(chatApi, "recoverInterruptedChatTurns").mockResolvedValue();
   vi.spyOn(chatApi, "recoverChatAssignmentDispatchJobs").mockResolvedValue(0);
   vi.spyOn(chatApi, "listChatNavigationChannels").mockResolvedValue([channel(), channel("other")]);
-  vi.spyOn(chatApi, "readLocalChatParticipantId").mockResolvedValue("participant:local-owner");
+  vi.spyOn(chatApi, "readLocalChatParticipantId").mockResolvedValue("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC");
   vi.spyOn(chatApi, "listChatAgents").mockResolvedValue([]);
   vi.spyOn(chatApi, "listChatReviewQueue").mockResolvedValue({ items: [], total: 0, failureCount: 0, truncated: false });
   vi.spyOn(chatApi, "readChatProjectPrimaryWorkingFolder").mockRejectedValue(new Error("no working folder"));

@@ -460,18 +460,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
         ),
     ),
     (
-        "chat_participants_local_marker_insert",
-        TriggerClass::Stateless(
-            "the local marker is device state that only the local user can carry",
-        ),
-    ),
-    (
-        "chat_participants_local_marker_update",
-        TriggerClass::Stateless(
-            "the local marker is device state that only the local user can carry",
-        ),
-    ),
-    (
         "chat_agent_channel_membership_identity_insert",
         TriggerClass::MergeState("the membership cascades from its agent"),
     ),

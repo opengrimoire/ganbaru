@@ -12,7 +12,7 @@ import { getChat } from "$lib/stores/chat.svelte";
 import ChatTimeline from "./ChatTimeline.svelte";
 import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 
-localChatParticipant.id = "participant:local-owner";
+localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 const timestamp = "2026-07-29T12:00:00.000Z";
 

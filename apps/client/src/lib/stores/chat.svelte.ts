@@ -688,7 +688,7 @@ export class ChatStore {
     const vaultGeneration = this.vaultGeneration;
     if (localExecutionAvailable) await chatApi.recoverInterruptedChatTurns();
     const agentGeneration = shared.beginAgentRead();
-    const [settings, workingFolders, navigationChannels, agents, archivedAgents] = await Promise.all([
+    const [settings, workingFolders, navigationChannels, agents, archivedAgents, localParticipantId] = await Promise.all([
       chatApi.readChatSettings(),
       localExecutionAvailable
         ? workingFolderApi.listCachedProjectWorkingFolders()
@@ -696,9 +696,10 @@ export class ChatStore {
       chatApi.listChatNavigationChannels(),
       chatApi.listChatAgents(false),
       chatApi.listChatAgents(true),
-      localChatParticipant.refresh(),
+      localChatParticipant.read(),
     ]);
     if (vaultGeneration === this.vaultGeneration) {
+      localChatParticipant.apply(localParticipantId);
       shared.applyAgentRead(agentGeneration, agents, archivedAgents);
       this.configurationController.hydrate(settings, workingFolders);
     }
@@ -1881,6 +1882,7 @@ export function useChat(): ChatStore {
 /** Invalidates every pane's Chat state and the shared Chat state before prewarming another vault. */
 export function resetChatForVault(): void {
   for (const store of paneStores.all()) store.resetPaneForVault();
+  localChatParticipant.clear();
   shared.providerDiscoveryStarted = false;
   shared.resetAgents();
   shared.configuration.reset();

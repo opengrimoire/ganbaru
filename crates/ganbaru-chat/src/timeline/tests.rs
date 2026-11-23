@@ -20,6 +20,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 
@@ -48,7 +51,7 @@ async fn seed_channel(pool: &SqlitePool) -> String {
         "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
          VALUES ('item:root', '{conversation}', 'message', 'c000', '{NOW}');
          INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
-         VALUES ('item:root', 'participant:local-owner', '{NOW}');
+         VALUES ('item:root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{NOW}');
          INSERT INTO chat_reply_threads
             (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
          VALUES ('reply:timeline', '{conversation}', 'item:root', '{NOW}', '{NOW}', '{NOW}');"

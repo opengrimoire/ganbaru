@@ -1,5 +1,5 @@
 use super::*;
-use ganbaru_sync_contracts::chat_agents::UNADOPTED_LOCAL_PARTICIPANT_ID;
+use ganbaru_db::test_support::{TEST_LOCAL_PARTICIPANT_ID, seed_test_local_person};
 use sqlx::SqlitePool;
 
 const PROJECT_ID: &str = "project-defaults";
@@ -19,6 +19,7 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    seed_test_local_person(&pool).await.unwrap();
     pool
 }
 
@@ -103,7 +104,7 @@ async fn default_channel_uses_derived_ids_with_owner_membership_and_folder_envir
          WHERE conversation_id = ? AND participant_id = ?",
     )
     .bind(&conversation_id)
-    .bind(UNADOPTED_LOCAL_PARTICIPANT_ID)
+    .bind(TEST_LOCAL_PARTICIPANT_ID)
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -173,7 +174,7 @@ async fn existing_default_channel_keeps_its_id() {
     let conversation_id = "conversation:used-default";
     let channel_id = "channel:used-default";
     let owner_key =
-        crate::conversion::membership_key(conversation_id, UNADOPTED_LOCAL_PARTICIPANT_ID).unwrap();
+        crate::conversion::membership_key(conversation_id, TEST_LOCAL_PARTICIPANT_ID).unwrap();
     let created = now();
     let created = created.as_str();
     sqlx::query(
@@ -209,7 +210,7 @@ async fn existing_default_channel_keeps_its_id() {
          VALUES (?, ?, ?, 'owner', ?, ?)",
     )
     .bind(conversation_id)
-    .bind(UNADOPTED_LOCAL_PARTICIPANT_ID)
+    .bind(TEST_LOCAL_PARTICIPANT_ID)
     .bind(owner_key)
     .bind(created)
     .bind(created)

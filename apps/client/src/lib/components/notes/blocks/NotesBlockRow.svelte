@@ -14,15 +14,16 @@
   import type NotesCalloutIconPicker from "./NotesCalloutIconPicker.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import {
-    notesCommentAnchorsForBlock,
+    notesCommentAnchorsForRichText,
     unreadNotesCommentThreadCount,
   } from "$lib/notes/collaboration/comments";
   import { filterNotesDiscussions } from "$lib/notes/collaboration/discussions";
   import {
-    notesSuggestionAnchorsForBlock,
+    notesSuggestionAnchorsForRichText,
   } from "$lib/notes/collaboration/suggestions";
   import type { NotesUnsupportedConversionTarget } from "$lib/notes/block-types/unsupported";
   import {
+    blockEditableRichText,
     blockPlainText,
     headingIsToggleable,
     headingToggleOpen,
@@ -370,8 +371,8 @@
     if (latest) notes.requestDiscussion(latest.id);
     else onComment(block.id);
   }
-  const commentAnchors = $derived(notesCommentAnchorsForBlock(notes.commentThreads, block.id, text));
-  const suggestionAnchors = $derived(notesSuggestionAnchorsForBlock(notes.suggestions, block.id, text));
+  const commentAnchors = $derived(notesCommentAnchorsForRichText(notes.commentThreads, block.id, blockEditableRichText(block)));
+  const suggestionAnchors = $derived(notesSuggestionAnchorsForRichText(notes.suggestions, block.id, blockEditableRichText(block)));
   const calloutContainerOnly = $derived(notesCalloutIsOwnTextHidden(
     block,
     notes.childIdsByParentId[block.id]?.length ?? 0,

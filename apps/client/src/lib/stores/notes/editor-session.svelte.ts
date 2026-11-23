@@ -7,6 +7,8 @@ import {
 } from "$lib/api/notes";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
+import { notesPageTitle } from "$lib/notes/pages/title";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
 import { parseNotesLinkHash } from "$lib/notes/links/block-link";
@@ -166,6 +168,14 @@ const BLOCK_SAVE_DEBOUNCE_MS = 350;
 
 let pages = $state<NotesPage[]>([]);
 let allPages = $state<NotesPage[]>([]);
+
+/** Page titles by id over every page this device holds, so a page mention resolves its title when it renders. */
+const pageTitlesById = $derived.by(() => {
+  const titles = new Map<string, string>();
+  for (const page of [...allPages, ...pages]) titles.set(page.id, notesPageTitle(page));
+  return titles;
+});
+registerNotesMentionLabelSource("page", (pageId) => pageTitlesById.get(pageId));
 let navigationDatabases = $state<NotesNavigationDatabase[]>([]);
 let pendingPageRemovals = $state<Record<string, string[]>>({});
 const pendingPageRemovalIds = $derived(new Set(Object.values(pendingPageRemovals).flat()));

@@ -54,6 +54,7 @@ import { getPreferences } from "$lib/stores/preferences.svelte";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { sortSidebarItems, starredFirst, withStarredId } from "$lib/utils/sidebar-order";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import type {
   Project,
   ProjectChecklistItem,
@@ -1151,6 +1152,8 @@ export function getProjectsStore(scope: WorkspacePaneScope): ProjectsStore {
 export function getProjects(): ProjectsStore {
   return getProjectsStore("primary");
 }
+
+registerNotesMentionLabelSource("project", (projectId) => getProjects().projectById(projectId)?.name);
 
 /** The Projects store of the calling view's split pane. Call during component initialization. */
 export function useProjects(): ProjectsStore {

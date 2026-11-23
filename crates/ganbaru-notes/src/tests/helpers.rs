@@ -268,7 +268,7 @@ pub(super) fn inline_equation_rich_text(expression: &str) -> serde_json::Value {
     })
 }
 
-pub(super) fn page_mention(page_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn page_mention(page_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -285,7 +285,7 @@ pub(super) fn page_mention(page_id: &str, title: &str) -> serde_json::Value {
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": format!("http://localhost:1420/?view=notes#notes?page={page_id}")
     })
 }
@@ -318,7 +318,7 @@ pub(super) fn date_mention(start: &str, title: &str, reminder: bool) -> serde_js
     })
 }
 
-pub(super) fn user_mention(user_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn user_mention(user_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -336,12 +336,12 @@ pub(super) fn user_mention(user_id: &str, title: &str) -> serde_json::Value {
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": null
     })
 }
 
-pub(super) fn project_task_mention(task_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn project_task_mention(task_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -359,7 +359,7 @@ pub(super) fn project_task_mention(task_id: &str, title: &str) -> serde_json::Va
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": null
     })
 }

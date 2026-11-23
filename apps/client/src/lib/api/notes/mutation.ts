@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { stripNotesMentionLabels } from "$lib/notes/rich-text/mention-labels";
 import { publishNotesDatabaseChange } from "$lib/notes/database/window-sync";
 import { applyNotesProjectHistoryMutationDeadline } from "$lib/notes/history/project-history-scheduler";
 
@@ -7,7 +8,7 @@ export async function invokeNotesMutation(
   command: string,
   args: Record<string, unknown>,
 ): Promise<unknown> {
-  const result = await invoke<unknown>(command, args);
+  const result = await invoke<unknown>(command, stripNotesMentionLabels(args));
   publishNotesDatabaseChange();
   if (typeof result !== "object" || result === null || Array.isArray(result)) {
     throw new Error(`${command} returned an invalid Notes mutation envelope`);

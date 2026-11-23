@@ -871,12 +871,22 @@ fn purging_a_former_parent_keeps_a_moved_out_page_and_parks_its_published_block(
             .await
             .unwrap();
         // Sync published the block, so its key may never be created again.
-        sqlx::query("INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')")
-            .bind(i64::from(BLOCKS_TABLE.0))
-            .bind(PAGE_B)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'live')",
+        )
+        .bind(i64::from(BLOCKS_TABLE.0))
+        .bind(PAGE_B)
+        .execute(&pool)
+        .await
+        .unwrap();
         writes::trash_page(&pool, PAGE_A, true).await.unwrap();
         let deleted = writes::permanently_delete_page(&pool, PAGE_A)
             .await

@@ -36,6 +36,8 @@ fn refounded_charter(replica: &Replica) -> SignedCharter {
     sign_charter(
         &Charter {
             space: replica.ctx.space,
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: ANCHOR_DEVICE_ID.to_owned(),
             anchor_device_key: anchor_device_key(&person).public_key(),
             anchor_tls_fingerprint: [3; 32],

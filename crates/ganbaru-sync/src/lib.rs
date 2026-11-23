@@ -113,9 +113,9 @@ use manifest::vault::VAULT_MANIFEST;
 /// The space an engine call works in and the person key that signs its charter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceContext {
-    /// Replication space of the vault.
+    /// Replication space the call works in.
     pub space: SpaceId,
-    /// Person key of the vault owner, which signs the space charter.
+    /// Person key of the space's founder, which signs its charter.
     pub person_key: PersonPublicKey,
 }
 
@@ -312,7 +312,7 @@ impl Engine {
     ///
     /// Refuses with [`SyncError::PendingKey`] while a replicated row still holds a `pending:`
     /// placeholder key, and with [`SyncError::Corrupt`] when the database already holds another
-    /// vault's space: a vault database holds only its own vault's space, so such a database was
+    /// vault's space: a vault database holds only its own vault's spaces, so such a database was
     /// moved in from another vault and its sync state must not be mixed with this one's. Reset
     /// sync state clears the space and lets the next start found this vault's.
     pub async fn init_space(
@@ -334,7 +334,8 @@ impl Engine {
         }
         let space = SpaceId::personal(vault_id);
         sqlx::query(
-            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (?, ?, ?)
+            "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
+             VALUES (?, ?, 'personal', ?)
              ON CONFLICT DO NOTHING",
         )
         .bind(space.as_bytes().as_slice())
@@ -342,11 +343,12 @@ impl Engine {
         .bind(log::clamp_ms(now_ms))
         .execute(&mut *conn)
         .await?;
-        let stored: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE vault_id = ?")
-                .bind(vault_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+        let stored: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
+        )
+        .bind(vault_id)
+        .fetch_optional(&mut *conn)
+        .await?;
         match stored {
             Some(bytes) if bytes == space.as_bytes() => Ok(space),
             _ => Err(error::corrupt("sync space does not match the vault id")),

@@ -2,6 +2,7 @@ mod authorization;
 mod backup;
 mod bounds;
 mod certificates;
+mod charters;
 mod clock;
 mod crypto;
 mod fixtures;

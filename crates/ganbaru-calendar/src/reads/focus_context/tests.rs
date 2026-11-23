@@ -227,7 +227,15 @@ fn native_focus_canonical_edit_changes_the_fingerprint_and_cancelled_events_are_
 /// Marks the open conflict groups of event `row_key`.
 async fn mark_conflict(tx: &mut SqliteConnection, row_key: &str, mask: GroupMask) {
     sqlx::query(
-        "INSERT INTO sync_rows (table_id, row_key, state, conflict_mask) VALUES (?, ?, 'live', ?)
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state, conflict_mask)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'live', ?)
          ON CONFLICT (table_id, row_key) DO UPDATE SET conflict_mask = excluded.conflict_mask",
     )
     .bind(i64::from(EVENTS_TABLE.0))

@@ -491,7 +491,15 @@ impl SweepVault {
     async fn retain_note_image(&self, contents: &[u8]) {
         let value = note_image_value(contents);
         sqlx::query(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, 'gone', 'tombstoned')",
+            "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault', 0)",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, 'gone', (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'tombstoned')",
         )
         .bind(i64::from(NOTES_TABLE.0))
         .execute(&self.pool)

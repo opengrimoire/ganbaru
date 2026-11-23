@@ -533,7 +533,15 @@ mod tests {
             );
             for key in [base.clone(), format!("{base}-2")] {
                 sqlx::query(
-                    "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'tombstoned')",
+                    "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+                     VALUES (zeroblob(16), 'vault', 0)",
+                )
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'tombstoned')",
                 )
                 .bind(i64::from(
                     ganbaru_sync::manifest::vault::music::COLLECTIONS_TABLE.0,

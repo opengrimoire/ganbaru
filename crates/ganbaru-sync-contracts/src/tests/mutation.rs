@@ -1,7 +1,7 @@
 use super::fixtures::{
     XorShift, certificate_for, fully_verifies, golden_authorization_log, golden_cause,
-    golden_chain, golden_charter, golden_entries, golden_key_entries, other_writer_id, person,
-    proposal, writer_key,
+    golden_chain, golden_charter, golden_entries, golden_key_entries, golden_shared_charter,
+    other_writer_id, person, proposal, writer_key,
 };
 use crate::{
     AuthorizationRecord, Envelope, SignedCertificate, SignedCharter, SignedProposal, VersionVector,
@@ -126,6 +126,7 @@ fn proposal_verifies(bytes: &[u8]) -> bool {
 fn authorization_vectors() -> Vec<(Vec<u8>, Verifier)> {
     let mut vectors: Vec<(Vec<u8>, Verifier)> = vec![
         (golden_charter().encode(), charter_verifies),
+        (golden_shared_charter().encode(), charter_verifies),
         (
             certificate_for(&writer_key().public_key(), Some(other_writer_id())).encode(),
             certificate_verifies,

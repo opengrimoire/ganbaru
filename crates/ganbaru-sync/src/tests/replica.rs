@@ -156,6 +156,8 @@ pub(super) fn test_charter(person: &PersonKeyPair, space: SpaceId) -> SignedChar
     sign_charter(
         &Charter {
             space,
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: ANCHOR_DEVICE_ID.to_owned(),
             anchor_device_key: anchor_device_key(person).public_key(),
             anchor_tls_fingerprint: [1; 32],

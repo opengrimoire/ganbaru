@@ -29,6 +29,7 @@ pub mod order_placement;
 pub mod recovery;
 pub mod relay;
 pub mod signing;
+pub mod space;
 pub mod vector;
 
 #[cfg(test)]
@@ -70,4 +71,5 @@ pub use relay::{
     RelayRecord, RelayRecordHeader, relay_asset_chunk_count, seal_relay_asset,
 };
 pub use signing::{Digest32, WriterKeyError, WriterKeyPair, WriterPublicKey};
+pub use space::{ScopeKind, ScopeRoot, SpaceKind};
 pub use vector::VersionVector;

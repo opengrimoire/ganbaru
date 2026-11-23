@@ -599,7 +599,9 @@ async fn forge_newest_record(founder: &Founder) {
 /// update and restored after it.
 async fn replace_person(founder: &Founder) {
     let other = PersonKeyPair::from_seed(&[8; 32]).unwrap();
-    let charter = sign_charter(&founder.charter.charter, &other).unwrap();
+    let mut charter = founder.charter.charter.clone();
+    charter.founder = other.public_key();
+    let charter = sign_charter(&charter, &other).unwrap();
     sqlx::query("UPDATE sync_spaces SET charter = ?")
         .bind(charter.encode())
         .execute(&founder.pool)

@@ -281,6 +281,8 @@ mod tests {
         let charter = ganbaru_sync_contracts::sign_charter(
             &ganbaru_sync_contracts::Charter {
                 space: ganbaru_sync_contracts::SpaceId::personal("vault-1"),
+                founder: person.public_key(),
+                kind: ganbaru_sync_contracts::SpaceKind::Personal,
                 anchor_device_id: "device-server".to_string(),
                 anchor_device_key: ganbaru_sync_contracts::DevicePublicKey::from_bytes([3; 32]),
                 anchor_tls_fingerprint: [6; 32],

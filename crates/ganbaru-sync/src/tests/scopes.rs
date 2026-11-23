@@ -587,6 +587,21 @@ fn scope_resolves_through_merge_state_and_keeps_tombstoned_rows_home() {
             .unwrap();
         assert_eq!(home, Home::Personal);
 
+        // The delete seals while the project is personal; a root recorded afterwards places the
+        // tombstoned row with the rest of the project.
+        replica
+            .exec("DELETE FROM project_tasks WHERE id = 'task-a'")
+            .await;
+        replica.seal().await.unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM sync_rows WHERE table_id = ? AND row_key = 'task-a'",
+        )
+        .bind(merge::table_param(projects::TASKS_TABLE))
+        .fetch_one(&mut replica.conn)
+        .await
+        .unwrap();
+        assert_eq!(state, "tombstoned");
+
         sqlx::query(
             "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
              VALUES (?, ?, 'shared', ?, 1)",
@@ -618,29 +633,5 @@ fn scope_resolves_through_merge_state_and_keeps_tombstoned_rows_home() {
                 .unwrap();
             assert_eq!(home, Home::Space(SHARED), "{key}");
         }
-
-        replica
-            .exec("DELETE FROM project_tasks WHERE id = 'task-a'")
-            .await;
-        replica.seal().await.unwrap();
-        let state: String = sqlx::query_scalar(
-            "SELECT state FROM sync_rows WHERE table_id = ? AND row_key = 'task-a'",
-        )
-        .bind(merge::table_param(projects::TASKS_TABLE))
-        .fetch_one(&mut replica.conn)
-        .await
-        .unwrap();
-        assert_eq!(state, "tombstoned");
-        resolver.clear();
-        let home = resolver
-            .resolve(
-                &replica.engine,
-                &mut replica.conn,
-                projects::TASKS_TABLE,
-                "task-a",
-            )
-            .await
-            .unwrap();
-        assert_eq!(home, Home::Space(SHARED));
     });
 }

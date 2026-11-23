@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ganbaru_sync_contracts::{CryptoError, OperationError, WriterId};
+use ganbaru_sync_contracts::{CryptoError, OperationError, TableId, WriterId};
 
 /// An engine failure. Store refusals and held operations are outcomes, not errors.
 #[derive(Debug)]
@@ -67,6 +67,14 @@ pub enum SyncError {
     /// A replicated row of the named table still holds a `pending:` placeholder key, which a
     /// domain must replace with its final key before the transaction that inserted it commits.
     PendingKey(&'static str),
+    /// A seal reached a change whose row does not live in the sealed space by its recorded
+    /// home and scope roots, so nothing was sealed.
+    SealFirewall {
+        /// Table of the row.
+        table: TableId,
+        /// Key of the row.
+        row_key: String,
+    },
     /// A peer lacks operations of `writer` whose bodies compaction dropped, up to `seq`, so it
     /// must bootstrap from a snapshot.
     Compacted {
@@ -138,6 +146,11 @@ impl fmt::Display for SyncError {
                 "authorization storage is full; sync stores only recovery and contest records",
             ),
             Self::InvalidRequest(detail) => write!(formatter, "invalid sync request: {detail}"),
+            Self::SealFirewall { table, row_key } => write!(
+                formatter,
+                "a seal reached row {row_key} of table {} outside the sealed space",
+                table.0
+            ),
             Self::PendingKey(table) => write!(
                 formatter,
                 "a replicated row of {table} still holds a pending placeholder key"

@@ -33,6 +33,8 @@ use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, sql, validate};
 mod capture;
 mod firewall;
 
+pub(crate) use firewall::recorded_in;
+
 #[cfg(test)]
 pub(crate) use capture::sink_roots;
 use capture::{PlannedCaptures, delete_captures, pending_captures, plan_captures, plan_rows};

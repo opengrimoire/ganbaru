@@ -23,7 +23,7 @@ use super::{InvalidRow, SealReport, change_dependencies};
 use crate::error::{SyncResult, corrupt};
 use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
 use crate::merge;
-use crate::scope::{Home, Overlay, Resolver, Unresolved, column_position};
+use crate::scope::{self, Home, Overlay, Resolver, Unresolved, column_position};
 use crate::visibility::RowRef;
 use crate::{Engine, SpaceContext, SyncError};
 
@@ -56,28 +56,10 @@ impl Firewall {
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<Self> {
-        // A vault database records exactly one personal space, its own vault's.
-        let personal: Vec<Vec<u8>> =
-            sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE kind = 'personal' LIMIT 2")
-                .fetch_all(&mut *conn)
-                .await?;
-        let personal = match personal.as_slice() {
-            [] => None,
-            [bytes] => Some(SpaceId::from_slice(bytes).ok_or_else(|| corrupt("stored space id"))?),
-            _ => return Err(corrupt("the database records more than one personal space")),
-        };
-        let any_scope: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_scopes)")
-            .fetch_one(&mut *conn)
-            .await?;
-        let names_space = engine
-            .manifest()
-            .scopes
-            .iter()
-            .any(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
         Ok(Self {
             space: ctx.space,
-            personal,
-            open: !any_scope && !names_space,
+            personal: scope::personal_space(conn).await?,
+            open: scope::all_personal(engine, conn).await?,
         })
     }
 
@@ -125,7 +107,7 @@ impl Firewall {
                     .await?,
             );
             let walked = self.place(walk(engine, conn, Some(&overlay), change.table, key).await?);
-            let recorded = recorded_home(conn, change.table, key).await?;
+            let recorded = merge::row_home(conn, change.table, key).await?;
             let refusal = match (resolved, walked) {
                 (Place::Pending(_), _) | (_, Place::Pending(_)) => {
                     report.pending_scope_rows += 1;
@@ -208,7 +190,7 @@ impl Firewall {
         for change in changes {
             let key = change.row.as_str();
             let walked = self.place(walk(engine, conn, Some(&overlay), change.table, key).await?);
-            let recorded = recorded_home(conn, change.table, key).await?;
+            let recorded = merge::row_home(conn, change.table, key).await?;
             let home = Place::Space(self.space);
             // A row with sync state stops the walk at its recorded home, so the parent its
             // planned values name is walked as well: a change that moves the row under a parent
@@ -277,23 +259,6 @@ fn keep_captures(consumed: &mut Vec<(i64, String)>, changes: &[Change]) {
     consumed.retain(|(table, key)| !kept.contains(&(*table, key.as_str())));
 }
 
-/// The recorded home of a row with sync state.
-async fn recorded_home(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-) -> SyncResult<Option<SpaceId>> {
-    let space: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT space_id FROM sync_rows WHERE table_id = ? AND row_key = ?")
-            .bind(i64::from(table.0))
-            .bind(key)
-            .fetch_optional(&mut *conn)
-            .await?;
-    space
-        .map(|bytes| SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("stored row space id")))
-        .transpose()
-}
-
 /// The home of a row by the separate walk: a recorded scope root first, then the row's
 /// recorded home, and for a row the seal creates, the parent its planned values name. It reads
 /// no retained version, so it does not share the resolver's reading of merge state.
@@ -314,7 +279,7 @@ async fn walk(
         if let Some(home) = scope_root(engine, conn, table, key).await? {
             return Ok(home);
         }
-        if let Some(space) = recorded_home(conn, table, key).await? {
+        if let Some(space) = merge::row_home(conn, table, key).await? {
             return Ok(Home::Space(space));
         }
         let Some(overlay) = overlay.filter(|overlay| overlay.contains(table, key)) else {
@@ -454,4 +419,24 @@ fn planned_referrers(
         .into_iter()
         .filter(|row| overlay.field(referrer, row, group.id, index).as_ref() == Some(&names))
         .collect())
+}
+
+/// The changes among `changes` whose row's recorded home is `space`, or that have no recorded
+/// home yet, which [`Firewall::verify`] decides. Repairs are planned over the rows of every
+/// space; a repair of a row of another space is left for that space, whose apply plans it again.
+pub(crate) async fn recorded_in(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    changes: Vec<Change>,
+) -> SyncResult<Vec<Change>> {
+    let mut kept = Vec::with_capacity(changes.len());
+    for change in changes {
+        if merge::row_home(conn, change.table, change.row.as_str())
+            .await?
+            .is_none_or(|home| home == space)
+        {
+            kept.push(change);
+        }
+    }
+    Ok(kept)
 }

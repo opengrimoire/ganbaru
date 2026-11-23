@@ -93,6 +93,9 @@ pub(crate) struct Batch {
     /// it applied as anchor, which released what they displaced. They are captured before the
     /// call materializes, while the domain rows still hold the values those operations wrote.
     pub(crate) released: BTreeMap<(TableId, String), GroupMask>,
+    /// Writers known to write in `space`. Writers are never removed from a space, so only
+    /// membership is remembered.
+    members: BTreeSet<WriterId>,
 }
 
 impl Batch {
@@ -105,8 +108,50 @@ impl Batch {
             orphaned: BTreeSet::new(),
             republish: BTreeMap::new(),
             released: BTreeMap::new(),
+            members: BTreeSet::new(),
         })
     }
+
+    /// Whether `writer` writes in the batch's space. A retained version of any other writer is
+    /// a base version: it came with the row from another space, and every version of the row's
+    /// home space covers it, since no context of the home space can name it.
+    pub(crate) async fn writes_space(
+        &mut self,
+        conn: &mut SqliteConnection,
+        writer: WriterId,
+    ) -> SyncResult<bool> {
+        if self.members.contains(&writer) {
+            return Ok(true);
+        }
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sync_writers WHERE space_id = ? AND writer_id = ?)",
+        )
+        .bind(self.space.as_bytes().as_slice())
+        .bind(writer.as_bytes().as_slice())
+        .fetch_one(&mut *conn)
+        .await?;
+        if member {
+            self.members.insert(writer);
+        }
+        Ok(member)
+    }
+}
+
+/// The recorded home of a row with sync state, `None` for a row without.
+pub(crate) async fn row_home(
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Option<SpaceId>> {
+    let space: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT space_id FROM sync_rows WHERE table_id = ? AND row_key = ?")
+            .bind(table_param(table))
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await?;
+    space
+        .map(|bytes| SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("stored row space id")))
+        .transpose()
 }
 
 pub(crate) fn table_param(table: TableId) -> i64 {
@@ -554,15 +599,21 @@ async fn keep_create(
         let own = kept.swap_remove(own);
         forget(conn, table.id, key, &own).await?;
     }
-    if kept
-        .iter()
-        .any(|other| context.covers(&other.stored.writer, other.stored.seq))
-    {
+    let mut covered = false;
+    for other in &kept {
+        if context.covers(&other.stored.writer, other.stored.seq)
+            || !batch.writes_space(conn, other.stored.writer).await?
+        {
+            covered = true;
+            break;
+        }
+    }
+    if covered {
         hold(engine, conn, table, key, create).await?;
         return Ok(false);
     }
     // Clocks are not checked against what an operation saw, so every version is asked; the
-    // group keeps at most one per writer.
+    // group keeps at most one per writer. Base versions were all asked above.
     for other in kept {
         if other.held {
             continue;
@@ -610,15 +661,25 @@ pub(crate) async fn settle_kept(
             .table(table)
             .ok_or_else(|| corrupt("held Create of an unknown table"))?;
         let kept = kept_creates(conn, table, &key, group).await?;
-        let mut enters = Vec::with_capacity(kept.len());
+        let mut base = Vec::with_capacity(kept.len());
         for entry in &kept {
+            base.push(!batch.writes_space(conn, entry.stored.writer).await?);
+        }
+        let mut enters = Vec::with_capacity(kept.len());
+        for (entry, is_base) in kept.iter().zip(&base) {
+            // A base version has no context in this space and keeps what it is; a version of
+            // the home space saw every base version.
+            if *is_base {
+                enters.push(!entry.held);
+                continue;
+            }
             let context = batch
                 .contexts
                 .get(conn, batch.space, entry.stored.writer, entry.stored.seq)
                 .await?;
-            enters.push(!kept.iter().any(|other| {
+            enters.push(!kept.iter().zip(&base).any(|(other, other_base)| {
                 other.stored.writer != entry.stored.writer
-                    && context.covers(&other.stored.writer, other.stored.seq)
+                    && (*other_base || context.covers(&other.stored.writer, other.stored.seq))
             }));
         }
         for (entry, enters) in kept.iter().zip(enters) {
@@ -825,7 +886,8 @@ pub(crate) async fn apply_change(
             .collect::<SyncResult<Vec<_>>>()?;
         let mut superseded = false;
         for other in versions {
-            if context.covers(&other.writer, other.seq) {
+            let base = !batch.writes_space(conn, other.writer).await?;
+            if base || context.covers(&other.writer, other.seq) {
                 if retain {
                     displace(engine, conn, table, key, other.clone(), writer, seq).await?;
                 }

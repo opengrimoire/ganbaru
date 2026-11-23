@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
 use ganbaru_sync_contracts::{
-    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, TableId,
+    AuthorizationRecord, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, TableId,
     VersionVector, WriterId, ends_group, hlc,
 };
 use sqlx::sqlite::SqliteRow;
@@ -30,6 +30,8 @@ use crate::{
     Engine, LocalWriter, SpaceContext, authorization, exclusion, fork, hydrate, materialize,
     repair, sql, store,
 };
+
+mod containment;
 
 /// Most operations one apply transaction takes, so a batch of single-change operations stays
 /// within the 50 ms desktop apply budget.
@@ -726,16 +728,17 @@ struct Unknown<'a> {
 }
 
 /// The rows of `changes` that are written or tombstoned without being known, or `None` when the
-/// operation must be held: a change names an unknown table, or writes an unknown row although
-/// its context reaches no operation that other replicas drop. A row is known when it is
-/// published, created earlier in the operation, or created by a late operation of a removed
-/// device.
+/// operation must be held: a change names an unknown table, writes an unknown row although its
+/// context reaches no operation that other replicas drop, or changes a row outside the
+/// operation's space (see [`containment`]). A row is known when it is published, created
+/// earlier in the operation, or created by a late operation of a removed device.
 async fn admitted_rows<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    changes: &'a [Change],
+    op: &containment::Operation<'a>,
     reach: Reach,
 ) -> SyncResult<Option<Unknown<'a>>> {
+    let changes = op.changes;
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
     let mut unknown = Unknown::default();
     for change in changes {
@@ -764,6 +767,9 @@ async fn admitted_rows<'a>(
                 }
             }
         }
+    }
+    if !containment::contained(engine, conn, op, &unknown, reach).await? {
+        return Ok(None);
     }
     Ok(Some(unknown))
 }
@@ -805,7 +811,12 @@ async fn apply_one(
     match &operation.content {
         Content::Genesis(_) | Content::Acknowledgement => Ok(Outcome::Applied),
         Content::Changes(changes) => {
-            let Some(unknown) = admitted_rows(engine, conn, changes, reach).await? else {
+            let op = containment::Operation {
+                space: ctx.space,
+                writer: candidate.writer,
+                changes,
+            };
+            let Some(unknown) = admitted_rows(engine, conn, &op, reach).await? else {
                 return Ok(Outcome::Held);
             };
             // The rows it changes and the rows it names, so a reference never materializes to
@@ -1180,6 +1191,7 @@ pub(crate) async fn finish(
             repair::expand_references(engine, conn, batch, &mut visibility).await?;
             let repairs =
                 repair::repair_changes(engine, conn, &mut visibility, &batch.dirty).await?;
+            let repairs = seal::recorded_in(conn, ctx.space, repairs).await?;
             // Between two groups of one chain the state is part of one edit, which the rest of
             // the chain completes. Every row it touched stays stale until it has applied, so
             // its repairs are planned only against the state the whole chain leaves.

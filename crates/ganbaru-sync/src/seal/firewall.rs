@@ -10,8 +10,9 @@
 //! and reported. Every refused or waiting change keeps its capture.
 //!
 //! Before any operation is signed, [`Firewall::verify`] checks the finished change list again
-//! with the separate walk alone, so a change that reaches a seal by any path and does not live
-//! in the sealed space aborts the seal.
+//! with the separate walk alone, also walking the parent a recorded row's planned values name,
+//! so a change that reaches a seal by any path and does not live in the sealed space aborts the
+//! seal.
 
 use std::collections::BTreeSet;
 
@@ -21,6 +22,7 @@ use sqlx::SqliteConnection;
 use super::{InvalidRow, SealReport, change_dependencies};
 use crate::error::{SyncResult, corrupt};
 use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
+use crate::merge;
 use crate::scope::{Home, Overlay, Resolver, Unresolved, column_position};
 use crate::visibility::RowRef;
 use crate::{Engine, SpaceContext, SyncError};
@@ -41,7 +43,7 @@ enum Place {
 pub(crate) struct Firewall {
     /// The space being sealed.
     space: SpaceId,
-    /// The personal space of the vault the sealed space belongs to.
+    /// The personal space of the local vault.
     personal: Option<SpaceId>,
     /// No scope root is recorded and no table names its space, so every home is personal.
     open: bool,
@@ -54,16 +56,16 @@ impl Firewall {
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<Self> {
-        let personal: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT space_id FROM sync_spaces WHERE kind = 'personal' AND vault_id =
-               (SELECT vault_id FROM sync_spaces WHERE space_id = ?)",
-        )
-        .bind(ctx.space.as_bytes().as_slice())
-        .fetch_optional(&mut *conn)
-        .await?;
-        let personal = personal
-            .map(|bytes| SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("stored space id")))
-            .transpose()?;
+        // A vault database records exactly one personal space, its own vault's.
+        let personal: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE kind = 'personal' LIMIT 2")
+                .fetch_all(&mut *conn)
+                .await?;
+        let personal = match personal.as_slice() {
+            [] => None,
+            [bytes] => Some(SpaceId::from_slice(bytes).ok_or_else(|| corrupt("stored space id"))?),
+            _ => return Err(corrupt("the database records more than one personal space")),
+        };
         let any_scope: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_scopes)")
             .fetch_one(&mut *conn)
             .await?;
@@ -152,11 +154,15 @@ impl Firewall {
             }
         }
         // A change that names a row whose creation stays captured waits with it, so no
-        // operation carries a reference to a row its space has not received.
-        let mut waiting: BTreeSet<RowRef> = left
-            .iter()
-            .map(|change| (change.table, change.row.as_str().to_string()))
-            .collect();
+        // operation carries a reference to a row its space has not received. A kept capture of
+        // a row that already has sync state blocks nothing: receivers hold that row already.
+        let mut waiting = BTreeSet::new();
+        for change in &left {
+            let key = change.row.as_str();
+            if merge::row_state(conn, change.table, key).await?.is_none() {
+                waiting.insert((change.table, key.to_string()));
+            }
+        }
         loop {
             let (blocked, kept): (Vec<Change>, Vec<Change>) =
                 sealed.into_iter().partition(|change| {
@@ -204,7 +210,17 @@ impl Firewall {
             let walked = self.place(walk(engine, conn, Some(&overlay), change.table, key).await?);
             let recorded = recorded_home(conn, change.table, key).await?;
             let home = Place::Space(self.space);
-            if walked != home || recorded.is_some_and(|space| Place::Space(space) != home) {
+            // A row with sync state stops the walk at its recorded home, so the parent its
+            // planned values name is walked as well: a change that moves the row under a parent
+            // of another space aborts the seal too.
+            let moved = match recorded {
+                Some(_) => self.planned_home(engine, conn, &overlay, change).await?,
+                None => None,
+            };
+            if walked != home
+                || recorded.is_some_and(|space| Place::Space(space) != home)
+                || moved.is_some_and(|planned| planned != home)
+            {
                 return Err(SyncError::SealFirewall {
                     table: change.table,
                     row_key: key.to_string(),
@@ -213,6 +229,40 @@ impl Firewall {
         }
         Ok(())
     }
+
+    /// Where the planned values of `change` place its row, read past the row's recorded home;
+    /// `None` when its scope root fixes the home or the change does not carry the values that
+    /// name its parent.
+    async fn planned_home(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        overlay: &Overlay,
+        change: &Change,
+    ) -> SyncResult<Option<Place>> {
+        let (table, key) = (change.table, change.row.as_str());
+        if !overlay.contains(table, key) || scope_root(engine, conn, table, key).await?.is_some() {
+            return Ok(None);
+        }
+        let home = match planned_step(engine, overlay, table, key, true)? {
+            Step::Home(home) => home,
+            Step::Parent((parent, parent_key)) => {
+                walk(engine, conn, Some(overlay), parent, &parent_key).await?
+            }
+            Step::Unplanned => return Ok(None),
+        };
+        Ok(Some(self.place(home)))
+    }
+}
+
+/// The next step of a walk from a row the seal writes, read from the row's planned values.
+enum Step {
+    /// The row's rule or values give its home.
+    Home(Home),
+    /// The row lives where this parent lives.
+    Parent(RowRef),
+    /// The planned change does not carry the values that name the row's parent.
+    Unplanned,
 }
 
 /// Removes the captures of `changes` from `consumed`, so they are kept.
@@ -254,7 +304,6 @@ async fn walk(
     table: TableId,
     key: &str,
 ) -> SyncResult<Home> {
-    let manifest = engine.manifest();
     let mut passed = BTreeSet::new();
     let mut at: RowRef = (table, key.to_string());
     for _ in 0..MAX_SCOPE_DEPTH {
@@ -262,29 +311,8 @@ async fn walk(
             return Ok(Home::Unresolved(Unresolved::Cycle));
         }
         let (table, key) = (at.0, at.1.as_str());
-        let spec = manifest
-            .table(table)
-            .ok_or_else(|| corrupt("home of an unknown table"))?;
-        let scope = manifest
-            .scope(table)
-            .ok_or_else(|| corrupt(format!("{} has no scope rule", spec.name)))?;
-        if let ScopeRule::Root { kind, .. } = scope.rule {
-            let root: Option<(Vec<u8>, String)> = sqlx::query_as(
-                "SELECT space_id, state FROM sync_scopes WHERE scope_kind = ? AND root_key = ?",
-            )
-            .bind(kind.as_str())
-            .bind(key)
-            .fetch_optional(&mut *conn)
-            .await?;
-            if let Some((space, state)) = root {
-                let space =
-                    SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored scope space id"))?;
-                return Ok(match state.as_str() {
-                    "active" => Home::Space(space),
-                    "pending" => Home::Pending(space),
-                    _ => return Err(corrupt("stored scope state")),
-                });
-            }
+        if let Some(home) = scope_root(engine, conn, table, key).await? {
+            return Ok(home);
         }
         if let Some(space) = recorded_home(conn, table, key).await? {
             return Ok(Home::Space(space));
@@ -292,62 +320,116 @@ async fn walk(
         let Some(overlay) = overlay.filter(|overlay| overlay.contains(table, key)) else {
             return Ok(Home::Unresolved(Unresolved::Missing));
         };
-        let planned = |column: &str| {
-            column_position(spec, column)
-                .and_then(|(group, index)| overlay.field(table, key, group.id, index))
-                .flatten()
-        };
-        let parents = match scope.rule {
-            ScopeRule::Personal => return Ok(Home::Personal),
-            ScopeRule::InSpace(column) => {
-                return Ok(match planned(column) {
-                    Some(Field::Blob(bytes)) => SpaceId::from_slice(&bytes)
-                        .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
-                    _ => Home::Personal,
-                });
-            }
-            ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
-        };
-        let mut next = None;
-        for parent in parents {
-            next = match *parent {
-                Parent::Column(column) => {
-                    let target = spec
-                        .references()
-                        .find(|(_, _, reference)| reference.column == column)
-                        .map(|(_, _, reference)| reference.table)
-                        .ok_or_else(|| {
-                            corrupt(format!("{}.{column} is not a reference", spec.name))
-                        })?;
-                    match planned(column) {
-                        Some(Field::Text(parent)) => Some((target, parent)),
-                        _ => None,
-                    }
-                }
-                Parent::Key => Some((
-                    spec.key_parent
-                        .ok_or_else(|| corrupt(format!("{} has no key parent", spec.name)))?,
-                    key.to_string(),
-                )),
-                Parent::ReferencedBy {
-                    table: referrer,
-                    column,
-                } => match planned_referrers(engine, overlay, referrer, column, key)?.as_slice() {
-                    [] => None,
-                    [row] => Some((referrer, row.clone())),
-                    _ => return Ok(Home::Unresolved(Unresolved::Contested)),
-                },
-            };
-            if next.is_some() {
-                break;
-            }
-        }
-        match next {
-            Some(parent) => at = parent,
-            None => return Ok(Home::Personal),
+        match planned_step(engine, overlay, table, key, false)? {
+            Step::Home(home) => return Ok(home),
+            Step::Parent(parent) => at = parent,
+            Step::Unplanned => return Ok(Home::Personal),
         }
     }
     Ok(Home::Unresolved(Unresolved::TooDeep))
+}
+
+/// The home a recorded scope root gives a row of a root table, `None` for any other row.
+async fn scope_root(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Option<Home>> {
+    let scope = engine
+        .manifest()
+        .scope(table)
+        .ok_or_else(|| corrupt("home of a table without a scope rule"))?;
+    let ScopeRule::Root { kind, .. } = scope.rule else {
+        return Ok(None);
+    };
+    let root: Option<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT space_id, state FROM sync_scopes WHERE scope_kind = ? AND root_key = ?",
+    )
+    .bind(kind.as_str())
+    .bind(key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((space, state)) = root else {
+        return Ok(None);
+    };
+    let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored scope space id"))?;
+    match state.as_str() {
+        "active" => Ok(Some(Home::Space(space))),
+        "pending" => Ok(Some(Home::Pending(space))),
+        _ => Err(corrupt("stored scope state")),
+    }
+}
+
+/// The step from a planned row toward its home. For a row that `exists` with sync state, a
+/// parent value the change does not carry may still name a stored parent, so the step is
+/// [`Step::Unplanned`]; for a new row, a missing value names no parent.
+fn planned_step(
+    engine: &Engine,
+    overlay: &Overlay,
+    table: TableId,
+    key: &str,
+    exists: bool,
+) -> SyncResult<Step> {
+    let manifest = engine.manifest();
+    let spec = manifest
+        .table(table)
+        .ok_or_else(|| corrupt("home of an unknown table"))?;
+    let scope = manifest
+        .scope(table)
+        .ok_or_else(|| corrupt(format!("{} has no scope rule", spec.name)))?;
+    let planned = |column: &str| {
+        column_position(spec, column)
+            .and_then(|(group, index)| overlay.field(table, key, group.id, index))
+    };
+    let parents = match scope.rule {
+        ScopeRule::Personal => return Ok(Step::Home(Home::Personal)),
+        ScopeRule::InSpace(column) => {
+            return Ok(match planned(column) {
+                None if exists => Step::Unplanned,
+                Some(Some(Field::Blob(bytes))) => Step::Home(
+                    SpaceId::from_slice(&bytes)
+                        .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
+                ),
+                _ => Step::Home(Home::Personal),
+            });
+        }
+        ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
+    };
+    for parent in parents {
+        let next = match *parent {
+            Parent::Column(column) => {
+                let target = spec
+                    .references()
+                    .find(|(_, _, reference)| reference.column == column)
+                    .map(|(_, _, reference)| reference.table)
+                    .ok_or_else(|| corrupt(format!("{}.{column} is not a reference", spec.name)))?;
+                match planned(column) {
+                    None if exists => return Ok(Step::Unplanned),
+                    Some(Some(Field::Text(parent))) => Some((target, parent)),
+                    _ => None,
+                }
+            }
+            Parent::Key => Some((
+                spec.key_parent
+                    .ok_or_else(|| corrupt(format!("{} has no key parent", spec.name)))?,
+                key.to_string(),
+            )),
+            Parent::ReferencedBy {
+                table: referrer,
+                column,
+            } => match planned_referrers(engine, overlay, referrer, column, key)?.as_slice() {
+                [] if exists => return Ok(Step::Unplanned),
+                [] => None,
+                [row] => Some((referrer, row.clone())),
+                _ => return Ok(Step::Home(Home::Unresolved(Unresolved::Contested))),
+            },
+        };
+        if let Some(next) = next {
+            return Ok(Step::Parent(next));
+        }
+    }
+    Ok(Step::Home(Home::Personal))
 }
 
 /// The planned rows of `referrer` whose `column` names `key`. The walk reads only planned

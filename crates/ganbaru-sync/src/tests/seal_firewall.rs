@@ -1,24 +1,27 @@
 //! The seal firewall: captures seal only into the space their row lives in, captures under a
-//! pending scope root wait for the bind, a row never moves across spaces by a seal, and a
-//! change that reaches a seal outside its space aborts the seal.
+//! pending scope root wait for the bind, a row never moves across spaces by a seal, a row whose
+//! two resolutions disagree is refused, and a change that reaches a seal outside its space
+//! aborts the seal.
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, DeviceRole, Proposal, RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceKind,
-    TableId, sign_charter, sign_proposal,
+    Change, ChangeAction, Content, DeviceRole, Envelope, Proposal, RowKey, ScopeKind, ScopeRoot,
+    SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
 };
 use sqlx::Connection;
 
 use super::block_on;
+use super::calendar::{calendar_sql, event_sql};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
     device_key, enroll_entry, quoted, rank, test_charter,
 };
+use crate::manifest::vault::calendar::EVENTS_TABLE;
 use crate::manifest::vault::{projects, quick_notes};
 use crate::merge::{self, Batch};
 use crate::seal::{SealReport, SealSlot};
-use crate::{SpaceContext, SyncError, sql};
+use crate::{SpaceContext, SyncError, SyncResult, sql};
 
 const PROJECT_B: &str = "project-b";
 
@@ -336,34 +339,98 @@ fn seal_refuses_a_capture_that_moves_its_row_across_spaces() {
 }
 
 #[test]
+fn seal_refuses_a_row_whose_home_walks_disagree() {
+    block_on(async {
+        let mut replica = Replica::new(0, 405).await;
+        replica
+            .exec(&format!(
+                "{}{}",
+                project_sql(),
+                task_sql("task-a", "Write", 1)
+            ))
+            .await;
+        replica.seal().await.unwrap();
+        let mut shared = Shared::found(&mut replica, PROJECT, 90).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        // The task keeps its recorded personal home while its project now roots the shared
+        // space, so the resolver places a new checklist item in the shared space and the
+        // separate walk places it with the task.
+        replica
+            .exec(&format!(
+                "INSERT INTO project_checklist_items (id, task_id, title, order_key)
+                 VALUES ('item-a', 'task-a', 'Draft', {});",
+                quoted(&rank(1)),
+            ))
+            .await;
+
+        for report in [
+            replica.seal().await.unwrap(),
+            shared.seal(&mut replica).await,
+        ] {
+            assert!(
+                report
+                    .invalid_rows
+                    .iter()
+                    .any(|row| row.row_key == "item-a" && row.reason == "home walks disagree"),
+                "{report:?}"
+            );
+        }
+        assert!(captured(&mut replica, projects::CHECKLIST_TABLE, "item-a").await);
+        assert_eq!(
+            row_space(&mut replica, projects::CHECKLIST_TABLE, "item-a").await,
+            None
+        );
+    });
+}
+
+#[test]
+fn seal_does_not_hold_a_change_that_names_a_kept_row_with_sync_state() {
+    block_on(async {
+        let mut replica = Replica::new(0, 406).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 100).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica.exec(&project_sql()).await;
+        replica.seal().await.unwrap();
+        shared.seal(&mut replica).await;
+        assert_eq!(
+            row_space(&mut replica, projects::PROJECTS_TABLE, PROJECT).await,
+            Some(shared.ctx.space)
+        );
+
+        // A personal event names the shared project, whose rename waits for the shared seal.
+        replica
+            .exec(&format!(
+                "UPDATE projects SET name = 'Renamed' WHERE id = {project};
+                 {}{}
+                 UPDATE calendar_events SET project_id = {project} WHERE id = 'event-a';",
+                calendar_sql(),
+                event_sql("event-a", "uid-a", "Standup"),
+                project = quoted(PROJECT),
+            ))
+            .await;
+        let personal = replica.seal().await.unwrap();
+        assert!(personal.invalid_rows.is_empty(), "{personal:?}");
+        assert!(personal.other_space_rows >= 1, "{personal:?}");
+        assert!(captured(&mut replica, projects::PROJECTS_TABLE, PROJECT).await);
+        assert!(!captured(&mut replica, EVENTS_TABLE, "event-a").await);
+        assert_eq!(
+            row_space(&mut replica, EVENTS_TABLE, "event-a").await,
+            Some(replica.ctx.space)
+        );
+    });
+}
+
+#[test]
 fn seal_verify_aborts_a_change_outside_the_sealed_space() {
     block_on(async {
-        let mut replica = Replica::new(0, 404).await;
-        let mut shared = Shared::found(&mut replica, PROJECT, 80).await;
+        let mut replica = Replica::new(0, 407).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 110).await;
         shared.root(&mut replica, PROJECT, "active").await;
         replica.exec(&format!("{NOTE_SQL}{}", project_sql())).await;
         replica.seal().await.unwrap();
         shared.seal(&mut replica).await;
         let before = change_ops(&mut replica, shared.ctx.space).await;
 
-        // A personal row injected into a seal of the shared space, as a repair or replay that
-        // routing never saw would carry it.
-        let mut tx = replica.conn.begin().await.unwrap();
-        sql::begin_engine_write(&mut tx).await.unwrap();
-        let mut batch = Batch::load(&mut tx, shared.ctx.space).await.unwrap();
-        let mut writer = shared.writer.local();
-        let mut slot = SealSlot::new(Some(&mut writer));
-        let (sealer, writer) = slot
-            .open(
-                &replica.engine,
-                &mut tx,
-                &shared.ctx,
-                &mut batch,
-                replica.now_ms,
-            )
-            .await
-            .unwrap()
-            .unwrap();
         let change = Change {
             table: quick_notes::NOTES_TABLE,
             row: RowKey::new("note-1").unwrap(),
@@ -372,19 +439,7 @@ fn seal_verify_aborts_a_change_outside_the_sealed_space() {
             replaced_by: None,
             cause: None,
         };
-        let refused = sealer
-            .seal_changes(
-                &replica.engine,
-                &mut tx,
-                &shared.ctx,
-                &mut batch,
-                writer,
-                vec![change],
-                None,
-                replica.now_ms,
-                &mut SealReport::default(),
-            )
-            .await;
+        let refused = seal_past_routing(&mut replica, &mut shared, vec![change]).await;
         assert!(
             matches!(
                 &refused,
@@ -393,7 +448,6 @@ fn seal_verify_aborts_a_change_outside_the_sealed_space() {
             ),
             "{refused:?}"
         );
-        drop(tx);
 
         assert_eq!(change_ops(&mut replica, shared.ctx.space).await, before);
         assert_eq!(
@@ -406,4 +460,116 @@ fn seal_verify_aborts_a_change_outside_the_sealed_space() {
             Some("live")
         );
     });
+}
+
+#[test]
+fn seal_verify_aborts_a_recorded_row_moved_under_a_parent_of_another_space() {
+    block_on(async {
+        let mut replica = Replica::new(0, 408).await;
+        let mut first = Shared::found(&mut replica, PROJECT, 120).await;
+        let mut second = Shared::found(&mut replica, PROJECT_B, 130).await;
+        first.root(&mut replica, PROJECT, "active").await;
+        second.root(&mut replica, PROJECT_B, "active").await;
+        replica
+            .exec(&format!(
+                "{}{}{}",
+                project_sql(),
+                task_sql("task-a", "Write", 1),
+                project_b_sql()
+            ))
+            .await;
+        replica.seal().await.unwrap();
+        first.seal(&mut replica).await;
+        second.seal(&mut replica).await;
+        let before = change_ops(&mut replica, first.ctx.space).await;
+
+        // A write of the first space's task that carries the second project's values, as a
+        // repair that routing never saw would carry it.
+        let mut change =
+            sealed_create(&mut replica, &second.ctx, projects::TASKS_TABLE, "task-b").await;
+        change.row = RowKey::new("task-a").unwrap();
+        change.action = ChangeAction::Write;
+        let refused = seal_past_routing(&mut replica, &mut first, vec![change]).await;
+        assert!(
+            matches!(
+                &refused,
+                Err(SyncError::SealFirewall { table, row_key })
+                    if *table == projects::TASKS_TABLE && row_key == "task-a"
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(change_ops(&mut replica, first.ctx.space).await, before);
+    });
+}
+
+/// Seals `changes` into `shared` past routing, the way a repair or replay reaches a seal, and
+/// rolls the transaction back.
+async fn seal_past_routing(
+    replica: &mut Replica,
+    shared: &mut Shared,
+    changes: Vec<Change>,
+) -> SyncResult<()> {
+    let mut tx = replica.conn.begin().await.unwrap();
+    sql::begin_engine_write(&mut tx).await.unwrap();
+    let mut batch = Batch::load(&mut tx, shared.ctx.space).await.unwrap();
+    let mut writer = shared.writer.local();
+    let mut slot = SealSlot::new(Some(&mut writer));
+    let (sealer, writer) = slot
+        .open(
+            &replica.engine,
+            &mut tx,
+            &shared.ctx,
+            &mut batch,
+            replica.now_ms,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    sealer
+        .seal_changes(
+            &replica.engine,
+            &mut tx,
+            &shared.ctx,
+            &mut batch,
+            writer,
+            changes,
+            None,
+            replica.now_ms,
+            &mut SealReport::default(),
+        )
+        .await
+}
+
+/// The create of row `key` of `table` sealed into the space of `ctx`.
+async fn sealed_create(
+    replica: &mut Replica,
+    ctx: &SpaceContext,
+    table: TableId,
+    key: &str,
+) -> Change {
+    let page = replica
+        .engine
+        .ops_after(&mut replica.conn, ctx, &VersionVector::new(), 1024 * 1024)
+        .await
+        .unwrap();
+    page.ops
+        .iter()
+        .filter_map(|bytes| {
+            match Envelope::decode(bytes)
+                .unwrap()
+                .operation()
+                .unwrap()
+                .content
+            {
+                Content::Changes(changes) => Some(changes),
+                _ => None,
+            }
+        })
+        .flatten()
+        .find(|change| {
+            change.table == table
+                && change.row.as_str() == key
+                && change.action == ChangeAction::Create
+        })
+        .expect("the row's create is sealed")
 }

@@ -7,7 +7,7 @@ import {
 } from "$lib/api/notes";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { getLocalization } from "$lib/i18n/translator.svelte";
-import { rememberNotesMentionLabel } from "$lib/notes/rich-text/mention-labels";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import { notesPageTitle } from "$lib/notes/pages/title";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
@@ -168,6 +168,14 @@ const BLOCK_SAVE_DEBOUNCE_MS = 350;
 
 let pages = $state<NotesPage[]>([]);
 let allPages = $state<NotesPage[]>([]);
+
+/** Page titles by id over every page this device holds, so a page mention resolves its title when it renders. */
+const pageTitlesById = $derived.by(() => {
+  const titles = new Map<string, string>();
+  for (const page of [...allPages, ...pages]) titles.set(page.id, notesPageTitle(page));
+  return titles;
+});
+registerNotesMentionLabelSource("page", (pageId) => pageTitlesById.get(pageId));
 let navigationDatabases = $state<NotesNavigationDatabase[]>([]);
 let pendingPageRemovals = $state<Record<string, string[]>>({});
 const pendingPageRemovalIds = $derived(new Set(Object.values(pendingPageRemovals).flat()));
@@ -350,18 +358,11 @@ export function createNotesEditorStore(
     return pageSession.titleDraftForPage(pageId);
   }
 
-  /** Keep loaded page titles so page mentions, which store only the id, resolve locally. */
-  function rememberPageTitles(loaded: readonly NotesPage[]): void {
-    for (const page of loaded) rememberNotesMentionLabel("page", page.id, notesPageTitle(page));
-  }
-
   function replacePages(nextPages: NotesPage[]): void {
-    rememberPageTitles(nextPages);
     pages = [...nextPages];
   }
 
   function replaceAllPages(nextPages: NotesPage[]): void {
-    rememberPageTitles(nextPages);
     allPages = [...nextPages];
   }
 

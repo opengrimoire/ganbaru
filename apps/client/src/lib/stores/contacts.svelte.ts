@@ -24,6 +24,7 @@ import {
 } from "$lib/api/contacts";
 import { listenSyncApplied } from "$lib/api/sync";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
 /**
  * Replicated tables whose changes alter the contacts snapshot: the lists, and the identity's card revision that the
@@ -36,6 +37,7 @@ const CONTACT_CARD_TABLE = "contact_card";
 let identity = $state<LocalIdentity | null>(null);
 let card = $state<ContactCardData | null>(null);
 let contacts = $state<Contact[]>([]);
+registerNotesMentionLabelSource("user", (personId) => contacts.find((contact) => contact.id === personId)?.displayName);
 let requests = $state<ContactRequest[]>([]);
 let loaded = $state(false);
 let loading = $state(false);

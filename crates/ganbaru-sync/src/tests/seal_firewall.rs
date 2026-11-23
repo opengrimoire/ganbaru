@@ -114,7 +114,12 @@ impl Shared {
     }
 
     /// Enrolls device `index` as a member of the space and returns a writer of that device.
-    pub(super) async fn enroll(&mut self, replica: &mut Replica, index: usize, seed: u8) -> Identity {
+    pub(super) async fn enroll(
+        &mut self,
+        replica: &mut Replica,
+        index: usize,
+        seed: u8,
+    ) -> Identity {
         let admin = anchor_admin(&replica.person);
         let proposal = sign_proposal(
             &Proposal {

@@ -5,8 +5,8 @@
 //! versions any home version displaces, and unique classes are per space.
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Envelope, Field, GroupValue, Header, HlcClock, Operation, RowKey,
-    Seq, SpaceId, Value, VersionVector, WriterId,
+    Change, ChangeAction, Content, Envelope, Field, GroupValue, Header, HlcClock, Operation,
+    RowKey, Seq, SpaceId, Value, VersionVector, WriterId,
 };
 
 use super::block_on;
@@ -393,14 +393,24 @@ fn apply_converges_concurrent_referrers_of_one_conversation_in_either_order() {
             };
             let sealed = source
                 .engine
-                .seal(&mut source.conn, &shared.ctx, &mut writer.local(), source.now_ms)
+                .seal(
+                    &mut source.conn,
+                    &shared.ctx,
+                    &mut writer.local(),
+                    source.now_ms,
+                )
                 .await
                 .unwrap();
             assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
             source.exec(&task_sql(task, "Follow up", 3)).await;
             let sealed = source
                 .engine
-                .seal(&mut source.conn, &shared.ctx, &mut writer.local(), source.now_ms)
+                .seal(
+                    &mut source.conn,
+                    &shared.ctx,
+                    &mut writer.local(),
+                    source.now_ms,
+                )
                 .await
                 .unwrap();
             assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
@@ -429,7 +439,6 @@ fn apply_converges_concurrent_referrers_of_one_conversation_in_either_order() {
         assert_eq!(chat_state(&mut first).await, chat_state(&mut second).await);
     });
 }
-
 
 /// `change` as a tombstone, or as a write of its groups that are not immutable.
 fn acting(replica: &Replica, mut change: Change, action: ChangeAction) -> Change {
@@ -501,8 +510,6 @@ fn apply_holds_shared_space_changes_to_rows_outside_the_space() {
         }
     });
 }
-
-
 
 #[test]
 fn apply_admits_rows_under_the_root_and_a_root_with_outward_references() {

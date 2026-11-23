@@ -21,7 +21,7 @@ async fn approve_push(pool: &SqlitePool) {
             (conversation_id, agent_id, working_folder_id, push_url, destination_branch,
              sync_key, approved_by_participant_id, approved_at)
          VALUES (?, ?, 'workspace-1', 'https://example.invalid/repo.git', 'main',
-                 'push-approval:folders', 'participant:local-owner', ?)",
+                 'push-approval:folders', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', ?)",
     )
     .bind(&channel_ids().0)
     .bind(AGENT)

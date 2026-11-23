@@ -1,4 +1,6 @@
-use super::helpers::{insert_default_channel, load_project_chat_graph, migrated_memory_pool};
+use super::helpers::{
+    insert_default_channel, load_project_chat_graph, migrated_memory_pool, unseeded_memory_pool,
+};
 use sqlx::{AssertSqlSafe, Row};
 
 const NOW: &str = "2026-07-20T12:00:00Z";
@@ -435,16 +437,16 @@ fn fresh_vaults_seed_primary_folders_but_no_chat_conversations_or_pending_keys()
 }
 
 #[test]
-fn fresh_chat_has_only_the_local_owner_and_unprivileged_profile_recipes() {
+fn fresh_chat_holds_no_participant_until_the_local_person_exists() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
+        let pool = unseeded_memory_pool().await;
         let participants: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_participants")
             .fetch_one(&pool)
             .await
             .unwrap();
         let local_owners: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM chat_participants
-             WHERE id = 'participant:local-owner' AND participant_kind = 'local_user'",
+             WHERE participant_kind = 'local_user'",
         )
         .fetch_one(&pool)
         .await
@@ -456,8 +458,8 @@ fn fresh_chat_has_only_the_local_owner_and_unprivileged_profile_recipes() {
         .await
         .unwrap();
 
-        assert_eq!(participants, 1);
-        assert_eq!(local_owners, 1);
+        assert_eq!(participants, 0);
+        assert_eq!(local_owners, 0);
         assert_eq!(ai_agents, 0);
     });
 }
@@ -625,7 +627,7 @@ fn authorization_source_snapshots_are_immutable_and_folder_policy_is_required() 
                 (id, assignment_id, revision, requester_participant_id,
                  destination_conversation_id,
                  resolved_runtime_approval_policy, scope_digest, decision_state, created_at)
-             VALUES ('authorization:test', 'assignment:test', 1, 'participant:local-owner',
+             VALUES ('authorization:test', 'assignment:test', 1, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
                      'conversation:test', 'ask', ?, 'allowed', ?)",
         )
         .bind("d".repeat(64))
@@ -1707,7 +1709,7 @@ fn channel_notes_are_indexed_by_channel_and_bound_their_body() {
         .unwrap();
         assert_eq!(index, "channel_id,deleted_at,updated_at");
 
-        let owner = Some("participant:local-owner");
+        let owner = Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC");
         insert_channel_note(&pool, "note-longest", &"n".repeat(1000), owner)
             .await
             .unwrap();
@@ -1762,9 +1764,14 @@ fn channel_notes_are_written_only_by_people_outside_the_sync_applier() {
                 .to_string();
             assert!(error.contains(refused), "{editor:?}: {error}");
         }
-        insert_channel_note(&pool, "note-owner", "Fact", Some("participant:local-owner"))
-            .await
-            .unwrap();
+        insert_channel_note(
+            &pool,
+            "note-owner",
+            "Fact",
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+        )
+        .await
+        .unwrap();
         insert_channel_note(&pool, "note-person", "Fact", Some("participant-person"))
             .await
             .unwrap();
@@ -1890,9 +1897,13 @@ fn push_approvals_are_made_only_by_people_outside_the_sync_applier() {
                 .to_string();
             assert!(error.contains(refused), "{approver:?}: {error}");
         }
-        insert_push_approval(&pool, "main", Some("participant:local-owner"))
-            .await
-            .unwrap();
+        insert_push_approval(
+            &pool,
+            "main",
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+        )
+        .await
+        .unwrap();
         insert_push_approval(&pool, "release", Some("participant-person"))
             .await
             .unwrap();
@@ -1969,9 +1980,13 @@ fn push_approvals_are_revoked_when_the_agent_leaves_the_channel() {
         for (case, statement) in removals {
             let pool = migrated_memory_pool().await;
             load_project_chat_graph(&pool).await;
-            insert_push_approval(&pool, "main", Some("participant:local-owner"))
-                .await
-                .unwrap();
+            insert_push_approval(
+                &pool,
+                "main",
+                Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+            )
+            .await
+            .unwrap();
             sqlx::query(AssertSqlSafe(statement))
                 .execute(&pool)
                 .await
@@ -1998,9 +2013,13 @@ fn push_approvals_survive_unrelated_and_applied_changes() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         load_project_chat_graph(&pool).await;
-        insert_push_approval(&pool, "main", Some("participant:local-owner"))
-            .await
-            .unwrap();
+        insert_push_approval(
+            &pool,
+            "main",
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+        )
+        .await
+        .unwrap();
         for statement in [
             "UPDATE chat_channels SET agent_access = 'read' WHERE id = 'channel-general'",
             "UPDATE chat_agent_channel_memberships
@@ -2073,9 +2092,13 @@ fn remembered_approvals_are_made_only_by_people_outside_the_sync_applier() {
                 .to_string();
             assert!(error.contains(refused), "{approver:?}: {error}");
         }
-        insert_remembered_approval(&pool, "cargo test", Some("participant:local-owner"))
-            .await
-            .unwrap();
+        insert_remembered_approval(
+            &pool,
+            "cargo test",
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+        )
+        .await
+        .unwrap();
         sqlx::query(
             "UPDATE chat_remembered_approvals SET approved_by_participant_id = NULL
              WHERE subject_key = 'cargo test'",
@@ -2113,7 +2136,7 @@ fn remembered_approvals_are_made_only_by_people_outside_the_sync_applier() {
                      (conversation_id, agent_id, subject_kind, subject_key, sync_key,
                       approved_by_participant_id, approved_at, granted_access)
                  VALUES ('conversation-general', 'participant-agent', ?, ?, 'refused',
-                         'participant:local-owner', ?, ?)",
+                         'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', ?, ?)",
             )
             .bind(kind)
             .bind(key)
@@ -2154,9 +2177,13 @@ fn remembered_approvals_are_revoked_when_the_agent_leaves_the_channel() {
         for (case, statement) in removals {
             let pool = migrated_memory_pool().await;
             load_project_chat_graph(&pool).await;
-            insert_remembered_approval(&pool, "cargo test", Some("participant:local-owner"))
-                .await
-                .unwrap();
+            insert_remembered_approval(
+                &pool,
+                "cargo test",
+                Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+            )
+            .await
+            .unwrap();
             sqlx::query(AssertSqlSafe(statement))
                 .execute(&pool)
                 .await
@@ -2177,9 +2204,13 @@ fn remembered_approvals_survive_applied_removals_and_go_with_their_channel() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         load_project_chat_graph(&pool).await;
-        insert_remembered_approval(&pool, "cargo test", Some("participant:local-owner"))
-            .await
-            .unwrap();
+        insert_remembered_approval(
+            &pool,
+            "cargo test",
+            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"),
+        )
+        .await
+        .unwrap();
         set_sync_applying(&pool, true).await;
         sqlx::query(
             "UPDATE chat_agent_channel_memberships SET removed_at = '2026-07-20T12:05:00.000Z'
@@ -2509,7 +2540,7 @@ fn only_a_named_agent_participant_is_deleted_outside_the_sync_applier() {
         let named = "agent:0123456789abcdef0123456789abcdef";
         for id in [
             "participant-agent",
-            "participant:local-owner",
+            "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
             "agent:0123456789ABCDEF0123456789ABCDEF",
             "agent:0123456789abcdef0123456789abcdef0",
         ] {

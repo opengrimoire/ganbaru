@@ -268,7 +268,7 @@ async fn delegation_creates_a_queued_child_narrowed_to_the_parent_ceiling() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(requester, "participant:local-owner");
+    assert_eq!(requester, "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC");
     assert_eq!(approval, "ask");
     assert!(
         claim(&pool, child).await,

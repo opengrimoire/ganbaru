@@ -35,7 +35,7 @@ async fn freeze_review_reply_context(older_reply_text: Option<&str>) -> (Vec<Str
                  '2026-08-04T17:03:00.000Z');
          INSERT INTO chat_communication_messages
              (item_id, author_participant_id, author_label_snapshot, created_at)
-         VALUES ('item:review-later', 'participant:local-owner', 'You',
+         VALUES ('item:review-later', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'You',
                  '2026-08-04T17:03:00.000Z');
          INSERT INTO chat_communication_message_revisions
              (id, message_item_id, normalized_markdown, created_at)
@@ -239,7 +239,7 @@ fn frozen_packages_point_to_long_agent_replies_and_deliver_them_as_pointers() {
 fn frozen_packages_keep_long_human_replies_as_text() {
     tauri::async_runtime::block_on(async {
         let (pool, package_id, serialized, long_reply) =
-            freeze_long_older_reply("participant:local-owner").await;
+            freeze_long_older_reply("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC").await;
 
         let records = super::continuation::read_package_records(&pool, &package_id, &serialized)
             .await

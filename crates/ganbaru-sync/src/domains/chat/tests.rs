@@ -224,7 +224,11 @@ fn chat_push_approval_revocation_outranks_approval() {
         adapter.priority(
             PUSH_APPROVALS_TABLE,
             push_approval_group::APPROVAL,
-            &value(vec![t("participant:local-owner"), t(AT), optional(revoked)]),
+            &value(vec![
+                t("person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab"),
+                t(AT),
+                optional(revoked),
+            ]),
         )
     };
     assert!(priority(Some(AT)) > priority(None));
@@ -238,7 +242,7 @@ fn chat_remembered_approval_revocation_outranks_approval() {
             REMEMBERED_APPROVALS_TABLE,
             remembered_approval_group::APPROVAL,
             &value(vec![
-                t("participant:local-owner"),
+                t("person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab"),
                 t(AT),
                 optional(revoked),
                 t("own"),
@@ -269,7 +273,12 @@ fn chat_remembered_approvals_name_a_known_kind_a_printable_subject_and_an_access
     let approval = |revoked: Field, access: &str| {
         check(
             remembered_approval_group::APPROVAL,
-            vec![t("participant:local-owner"), t(AT), revoked, t(access)],
+            vec![
+                t("person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab"),
+                t(AT),
+                revoked,
+                t(access),
+            ],
         )
     };
     assert!(approval(Field::Null, "ask").is_ok());

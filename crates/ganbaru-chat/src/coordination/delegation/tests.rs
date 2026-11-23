@@ -24,6 +24,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 
@@ -64,7 +67,7 @@ async fn seed_delegation(pool: &SqlitePool, parent_state: &str) {
          VALUES ('item:parent-root', '{conversation}', 'message', 'c000', '{NOW}'),
                 ('item:child-root', '{conversation}', 'message', 'c001', '{NOW}');
          INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
-         VALUES ('item:parent-root', 'participant:local-owner', '{NOW}'),
+         VALUES ('item:parent-root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{NOW}'),
                 ('item:child-root', '{PARENT_AGENT}', '{NOW}');
          INSERT INTO chat_communication_message_revisions
             (id, message_item_id, normalized_markdown, created_at)

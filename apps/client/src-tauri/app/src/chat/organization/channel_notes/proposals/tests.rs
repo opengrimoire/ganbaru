@@ -3,6 +3,7 @@ use super::super::{
     create_channel_note, delete_channel_note, list_channel_notes,
 };
 use super::*;
+use crate::chat::organization::LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::coordination::reports::{HostCall, ReportKind, record_host_report};
 use ganbaru_chat::project_defaults::default_channel_ids;
 use ganbaru_chat_contracts::models::ChatParticipantId;

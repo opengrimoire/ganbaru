@@ -26,14 +26,18 @@ fn assignment_review_columns_accept_only_known_outcomes_and_full_timestamps() {
         };
 
         assert!(
-            review("approved", NOW, "participant:local-owner")
+            review("approved", NOW, "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC")
                 .await
                 .is_err()
         );
         assert!(
-            review("accepted", "2026-07-20", "participant:local-owner")
-                .await
-                .is_err()
+            review(
+                "accepted",
+                "2026-07-20",
+                "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC"
+            )
+            .await
+            .is_err()
         );
         assert!(review("accepted", NOW, "").await.is_err());
         for reviewer in [
@@ -53,7 +57,7 @@ fn assignment_review_columns_accept_only_known_outcomes_and_full_timestamps() {
             review("accepted", NOW, &reviewer).await.unwrap();
         }
         for outcome in ["accepted", "changes_requested"] {
-            review(outcome, NOW, "participant:local-owner")
+            review(outcome, NOW, "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC")
                 .await
                 .unwrap();
         }
@@ -69,7 +73,7 @@ fn assignment_review_columns_accept_only_known_outcomes_and_full_timestamps() {
             (
                 "changes_requested".to_owned(),
                 NOW.to_owned(),
-                "participant:local-owner".to_owned()
+                "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC".to_owned()
             )
         );
     });
@@ -97,7 +101,7 @@ fn assignment_reviews_are_whole_and_only_on_completed_assignments() {
             .bind(reviewer.map(str::to_owned))
             .execute(&pool)
         };
-        let owner = Some("participant:local-owner");
+        let owner = Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC");
         let refused = |result: Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>| {
             let error = result.expect_err("the table constraint refuses the review");
             assert!(

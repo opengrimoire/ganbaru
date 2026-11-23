@@ -9,7 +9,7 @@ const LATER: &str = "2026-10-24T09:05:00.000Z";
 const PROJECT_ID: &str = "project-sync-effects";
 const OTHER_PROJECT_ID: &str = "project-sync-effects-other";
 const AGENT_ID: &str = "participant:sync-effects-agent";
-const OWNER_ID: &str = "participant:local-owner";
+const OWNER_ID: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 const FOLDER_ID: &str = "folder:sync-effects";
 const FOLDER_ENVIRONMENT_ID: &str = "environment:folder";
 const ASSIGNMENT_ID: &str = "assignment:sync-effects";
@@ -27,6 +27,9 @@ async fn migrated_pool() -> SqlitePool {
         .await
         .unwrap();
     ganbaru_db::test_support::apply_migrated_template(&pool)
+        .await
+        .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
         .await
         .unwrap();
     pool

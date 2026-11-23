@@ -8,7 +8,7 @@
 
 use super::common::{insert_revision_copied_attachments, json_object, message_revision_id};
 use super::{
-    LOCAL_PARTICIPANT_ID, chat_pool, identifier_error, optional_timestamp, persistence_error,
+    chat_pool, identifier_error, local_participant_id, optional_timestamp, persistence_error,
     u64_value,
 };
 use ganbaru_chat::timeline::{
@@ -158,7 +158,8 @@ pub(super) async fn edit_assignment_input(
         .try_get("current_revision_id")
         .map_err(persistence_error)?;
     let attachment_count: i64 = row.try_get("attachment_count").map_err(persistence_error)?;
-    if author.as_deref() != Some(LOCAL_PARTICIPANT_ID) {
+    let local_id = local_participant_id(&mut *transaction).await?;
+    if author.as_deref() != Some(local_id.as_str()) {
         return Err(ChatError::new(
             ChatErrorCode::Permission,
             "Only the author of a reply can edit it",

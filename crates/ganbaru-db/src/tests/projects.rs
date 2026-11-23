@@ -1,4 +1,4 @@
-use super::helpers::migrated_memory_pool;
+use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 
 const ICON_FILE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png";
 
@@ -251,7 +251,7 @@ fn migration_gives_seeded_projects_the_default_views_in_order_key_order() {
 #[test]
 fn fresh_vault_plans_the_seeded_learning_project_with_the_balanced_preset() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
+        let pool = unseeded_memory_pool().await;
         let row: (String, Option<String>) = sqlx::query_as(
             "SELECT default_pomodoro_mode, default_pomodoro_preset_key FROM projects
              WHERE id = 'project-routine-learning'",

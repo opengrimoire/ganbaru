@@ -37,7 +37,10 @@ pub fn validate_comment_body_rich_text(
     for item in rich_text {
         validate_rich_text_item(item)?;
     }
-    if !has_attachments && rich_text_items_plain_text(rich_text).trim().is_empty() {
+    if !has_attachments
+        && rich_text_items_plain_text(rich_text).trim().is_empty()
+        && !rich_text.iter().any(is_id_only_mention_item)
+    {
         return Err("comment rich_text must not be empty".to_string());
     }
     validate_comment_text_size(rich_text)
@@ -119,6 +122,13 @@ pub fn validate_mention_rich_text_item(
         .get("mention")
         .and_then(Value::as_object)
         .ok_or_else(|| "rich text mention payload is required".to_string())?;
+    if mention
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(is_id_only_mention_type)
+    {
+        validate_id_only_mention_text(object)?;
+    }
     match mention.get("type") {
         Some(Value::String(kind)) if kind == "page" => validate_page_mention(mention),
         Some(Value::String(kind)) if kind == "date" => validate_date_mention(mention),
@@ -130,6 +140,36 @@ pub fn validate_mention_rich_text_item(
         Some(Value::String(_)) => Err("rich text mention.type is unsupported".to_string()),
         _ => Err("rich text mention.type must be a string".to_string()),
     }
+}
+
+/// Whether a mention kind stores the target id only. Page, database, person, and app object mentions
+/// never store the target's title or name, because a block that leaves its space would carry the
+/// title of a page or the name of a person the reader cannot see. Each reader resolves the label from
+/// its own local data. Date mentions carry their own content and keep their text.
+pub fn is_id_only_mention_type(kind: &str) -> bool {
+    matches!(kind, "page" | "database" | "user" | "ganbaru_object")
+}
+
+/// Whether a rich text item is a mention that stores its target id only.
+fn is_id_only_mention_item(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("mention")
+        && item
+            .get("mention")
+            .and_then(|mention| mention.get("type"))
+            .and_then(Value::as_str)
+            .is_some_and(is_id_only_mention_type)
+}
+
+/// Refuse a title snapshot on an id-only mention.
+fn validate_id_only_mention_text(object: &serde_json::Map<String, Value>) -> Result<(), String> {
+    match object.get("plain_text") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(text)) if text.is_empty() => {}
+        Some(_) => {
+            return Err("rich text mention plain_text must be empty because mentions store the target id only".to_string());
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_page_mention(mention: &serde_json::Map<String, Value>) -> Result<(), String> {

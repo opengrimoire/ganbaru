@@ -10,13 +10,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_sync_contracts::{Field, ScopeKind, SpaceId, TableId};
+use ganbaru_sync_contracts::{
+    Change, ChangeAction, Field, GroupId, ScopeKind, SpaceId, TableId, Value,
+};
 use sqlx::SqliteConnection;
 
 use crate::Engine;
 use crate::error::{SyncResult, corrupt};
 use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
-use crate::manifest::{Manifest, TableSpec};
+use crate::manifest::{GroupSpec, Manifest, TableSpec};
 use crate::merge::RowState;
 use crate::{hydrate, merge};
 
@@ -85,7 +87,30 @@ impl Resolver {
         table: TableId,
         key: &str,
     ) -> SyncResult<Home> {
-        let mut source = MergeState { engine, conn };
+        let mut source = MergeState {
+            engine,
+            conn,
+            overlay: None,
+        };
+        self.resolve_in(engine.manifest(), &mut source, table, key)
+            .await
+    }
+
+    /// The home of row `key` of `table` in the merge state of `conn` with the values of
+    /// `overlay` read first, for rows a seal is about to publish.
+    pub(crate) async fn resolve_planned(
+        &mut self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        overlay: &Overlay,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Home> {
+        let mut source = MergeState {
+            engine,
+            conn,
+            overlay: Some(overlay),
+        };
         self.resolve_in(engine.manifest(), &mut source, table, key)
             .await
     }
@@ -101,6 +126,9 @@ impl Resolver {
         if manifest.scopes.is_empty() {
             return Ok(Home::Personal);
         }
+        let names_space = manifest
+            .scope(table)
+            .is_some_and(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
         let any_scope = match self.any_scope {
             Some(any) => any,
             None => {
@@ -109,7 +137,9 @@ impl Resolver {
                 any
             }
         };
-        if !any_scope {
+        // Without a scope root every walk ends in the personal space, except a row that names
+        // its space itself.
+        if !any_scope && !names_space {
             return Ok(Home::Personal);
         }
         let mut path: Vec<(TableId, String)> = Vec::new();
@@ -261,10 +291,97 @@ pub(crate) trait RowSource {
     ) -> SyncResult<Referrers>;
 }
 
-/// The engine's merge state on one connection.
+/// Group values of rows a seal is about to create or write, which merge state does not hold
+/// yet. A walk reads a group from here before it reads the row's winning version.
+#[derive(Debug, Default)]
+pub(crate) struct Overlay {
+    rows: BTreeMap<(TableId, String), OverlayRow>,
+}
+
+#[derive(Debug)]
+struct OverlayRow {
+    /// Whether the row is created, so it has no merge state yet.
+    created: bool,
+    groups: BTreeMap<GroupId, Value>,
+}
+
+impl Overlay {
+    /// The values the creates and writes among `changes` carry. Tombstones carry none.
+    pub(crate) fn from_changes<'c>(changes: impl IntoIterator<Item = &'c Change>) -> Self {
+        let mut rows = BTreeMap::new();
+        for change in changes {
+            if change.action == ChangeAction::Tombstone {
+                continue;
+            }
+            rows.insert(
+                (change.table, change.row.as_str().to_string()),
+                OverlayRow {
+                    created: change.action == ChangeAction::Create,
+                    groups: change
+                        .groups
+                        .iter()
+                        .map(|group| (group.group, group.value.clone()))
+                        .collect(),
+                },
+            );
+        }
+        Self { rows }
+    }
+
+    /// Whether the overlay holds the row.
+    pub(crate) fn contains(&self, table: TableId, key: &str) -> bool {
+        self.rows.contains_key(&(table, key.to_string()))
+    }
+
+    /// Field `index` of `group` of the row, `None` when the overlay does not carry the group.
+    pub(crate) fn field(
+        &self,
+        table: TableId,
+        key: &str,
+        group: GroupId,
+        index: usize,
+    ) -> Option<Option<Field>> {
+        self.rows
+            .get(&(table, key.to_string()))
+            .and_then(|row| row.groups.get(&group))
+            .map(|value| value.fields().get(index).cloned())
+    }
+
+    /// Keys of the `table` rows that carry `group`, in key order.
+    pub(crate) fn rows_with(&self, table: TableId, group: GroupId) -> Vec<String> {
+        self.rows
+            .iter()
+            .filter(|((row_table, _), row)| *row_table == table && row.groups.contains_key(&group))
+            .map(|((_, key), _)| key.clone())
+            .collect()
+    }
+
+    fn created(&self, table: TableId, key: &str) -> bool {
+        self.rows
+            .get(&(table, key.to_string()))
+            .is_some_and(|row| row.created)
+    }
+}
+
+/// The group holding `column` of `table` and the column's index in the group value.
+pub(crate) fn column_position(
+    table: &TableSpec,
+    column: &str,
+) -> Option<(&'static GroupSpec, usize)> {
+    table.groups.iter().find_map(|group| {
+        group
+            .columns()
+            .iter()
+            .position(|spec| spec.name == column)
+            .map(|index| (group, index))
+    })
+}
+
+/// The engine's merge state on one connection, with planned values read first.
 struct MergeState<'a> {
     engine: &'a Engine,
     conn: &'a mut SqliteConnection,
+    overlay: Option<&'a Overlay>,
 }
 
 impl RowSource for MergeState<'_> {
@@ -298,6 +415,12 @@ impl RowSource for MergeState<'_> {
     }
 
     async fn exists(&mut self, table: &TableSpec, key: &str) -> SyncResult<bool> {
+        if self
+            .overlay
+            .is_some_and(|overlay| overlay.contains(table.id, key))
+        {
+            return Ok(true);
+        }
         Ok(merge::row_state(&mut *self.conn, table.id, key)
             .await?
             .is_some())
@@ -309,15 +432,15 @@ impl RowSource for MergeState<'_> {
         key: &str,
         column: &str,
     ) -> SyncResult<Option<Field>> {
-        let Some((group, index)) = table.groups.iter().find_map(|group| {
-            group
-                .columns()
-                .iter()
-                .position(|spec| spec.name == column)
-                .map(|index| (group, index))
-        }) else {
+        let Some((group, index)) = column_position(table, column) else {
             return Err(corrupt(format!("{}.{column} is not a column", table.name)));
         };
+        if let Some(planned) = self
+            .overlay
+            .and_then(|overlay| overlay.field(table.id, key, group.id, index))
+        {
+            return Ok(planned);
+        }
         let rows = sqlx::query(
             "SELECT group_id, writer_id, seq, clock, value_hash, value FROM sync_register_versions
              WHERE table_id = ? AND row_key = ? AND group_id = ? ORDER BY writer_id",
@@ -353,21 +476,32 @@ impl RowSource for MergeState<'_> {
                 table.name
             )));
         };
-        let index = i64::try_from(index).map_err(|_| corrupt("reference field out of range"))?;
-        let candidates: Vec<String> = sqlx::query_scalar(
+        let field = i64::try_from(index).map_err(|_| corrupt("reference field out of range"))?;
+        let stored: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT row_key FROM sync_version_refs
              WHERE ref_key = ? AND table_id = ? AND group_id = ? AND field = ? ORDER BY row_key",
         )
         .bind(key)
         .bind(merge::table_param(table.id))
         .bind(i64::from(group.id.get()))
-        .bind(index)
+        .bind(field)
         .fetch_all(&mut *self.conn)
         .await?;
+        let mut candidates: BTreeSet<String> = stored.into_iter().collect();
+        if let Some(overlay) = self.overlay {
+            candidates.extend(overlay.rows_with(table.id, group.id));
+        }
         let mut live = Vec::new();
         let mut tombstoned = Vec::new();
         for candidate in candidates {
             if self.field(table, &candidate, column).await? != Some(Field::Text(key.to_string())) {
+                continue;
+            }
+            if self
+                .overlay
+                .is_some_and(|overlay| overlay.created(table.id, &candidate))
+            {
+                live.push(candidate);
                 continue;
             }
             match merge::row_state(&mut *self.conn, table.id, &candidate).await? {
@@ -383,4 +517,34 @@ impl RowSource for MergeState<'_> {
             _ => Referrers::Many,
         })
     }
+}
+
+/// The personal space of the local vault, `None` before one is recorded. A vault database
+/// records exactly one personal space, its own vault's.
+pub(crate) async fn personal_space(conn: &mut SqliteConnection) -> SyncResult<Option<SpaceId>> {
+    let personal: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE kind = 'personal' LIMIT 2")
+            .fetch_all(&mut *conn)
+            .await?;
+    match personal.as_slice() {
+        [] => Ok(None),
+        [bytes] => Ok(Some(
+            SpaceId::from_slice(bytes).ok_or_else(|| corrupt("stored space id"))?,
+        )),
+        _ => Err(corrupt("the database records more than one personal space")),
+    }
+}
+
+/// Whether every row lives in the personal space: no scope root is recorded and no table names
+/// its space.
+pub(crate) async fn all_personal(engine: &Engine, conn: &mut SqliteConnection) -> SyncResult<bool> {
+    let any_scope: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_scopes)")
+        .fetch_one(&mut *conn)
+        .await?;
+    let names_space = engine
+        .manifest()
+        .scopes
+        .iter()
+        .any(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
+    Ok(!any_scope && !names_space)
 }

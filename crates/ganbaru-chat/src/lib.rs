@@ -20,6 +20,7 @@ pub mod git;
 pub mod ids;
 #[cfg(feature = "native-runtime")]
 pub mod ingestion;
+pub mod local_participant;
 pub mod project_defaults;
 pub mod provider_status;
 pub mod repository;

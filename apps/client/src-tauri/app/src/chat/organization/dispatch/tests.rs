@@ -485,7 +485,7 @@ mod launch {
                  FROM chat_reply_threads WHERE id = 'reply:folders';
                  INSERT INTO chat_communication_messages
                     (item_id, author_participant_id, created_at)
-                 VALUES ('{item_id}', 'participant:local-owner', '{CLAIMED_AT}');
+                 VALUES ('{item_id}', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{CLAIMED_AT}');
                  INSERT INTO chat_communication_message_revisions
                     (id, message_item_id, normalized_markdown, created_at)
                  VALUES ('revision:{item_id}', '{item_id}', '{text}', '{CLAIMED_AT}');

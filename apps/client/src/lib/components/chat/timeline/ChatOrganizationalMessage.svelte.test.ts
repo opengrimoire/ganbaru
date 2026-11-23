@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessageRead, ChatParticipantRead } from "$lib/chat/contracts";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import ChatOrganizationalMessage from "./ChatOrganizationalMessage.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 const localParticipant: ChatParticipantRead = {
-  id: "participant:local-owner",
+  id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
   kind: "local_user",
   displayName: "You",
   avatar: { schemaVersion: 1, value: {} },

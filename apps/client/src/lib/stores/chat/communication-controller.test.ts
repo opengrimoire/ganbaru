@@ -25,7 +25,7 @@ vi.mock("$lib/api/chat", async (importOriginal) => ({
 const REPLY_THREAD_ID = "reply-thread:test";
 
 const author: ChatParticipantRead = {
-  id: "participant:local-owner",
+  id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
   kind: "local_user",
   displayName: "You",
   avatar: { schemaVersion: 1, value: {} },

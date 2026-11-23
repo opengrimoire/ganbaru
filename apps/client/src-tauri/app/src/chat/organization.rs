@@ -17,7 +17,10 @@ use sqlx::{Row, SqlitePool};
 #[cfg(desktop)]
 use sqlx::{Sqlite, Transaction};
 
-const LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
+use ganbaru_chat::local_participant::local_participant_id;
+/// The local participant id of test vaults.
+#[cfg(test)]
+const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 #[cfg(desktop)]
 const MAX_CHANNEL_CONTEXT_MESSAGES: usize = 20;
 #[cfg(desktop)]

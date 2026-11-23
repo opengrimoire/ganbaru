@@ -8,12 +8,12 @@ use super::super::common::{
 };
 use super::super::reads::{read_active_or_latest_assignment, read_assignment, read_message};
 use super::super::{
-    LOCAL_PARTICIPANT_ID, StoredPostMessageReceipt, i64_value, identifier_error, persistence_error,
+    StoredPostMessageReceipt, i64_value, identifier_error, local_participant_id, persistence_error,
     u64_value,
 };
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat_contracts::models::*;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 /// Who writes a communication message.
 #[derive(Clone, Copy, Debug)]
@@ -26,10 +26,11 @@ pub(in crate::chat::organization) enum MessageAuthor<'a> {
 }
 
 impl MessageAuthor<'_> {
-    fn participant_id(&self) -> &str {
+    /// The participant id this author writes under.
+    async fn participant_id(&self, connection: &mut SqliteConnection) -> ChatResult<String> {
         match self {
-            Self::LocalPerson => LOCAL_PARTICIPANT_ID,
-            Self::Agent(agent_id) => agent_id.as_str(),
+            Self::LocalPerson => local_participant_id(connection).await,
+            Self::Agent(agent_id) => Ok(agent_id.as_str().to_string()),
         }
     }
 }
@@ -64,6 +65,7 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
+    let author_id = write.author.participant_id(transaction).await?;
     sqlx::query(
         "INSERT INTO chat_communication_messages
             (item_id, author_participant_id, author_label_snapshot, created_at)
@@ -72,7 +74,7 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     )
     .bind(write.item_id.as_str())
     .bind(write.now.as_str())
-    .bind(write.author.participant_id())
+    .bind(&author_id)
     .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;

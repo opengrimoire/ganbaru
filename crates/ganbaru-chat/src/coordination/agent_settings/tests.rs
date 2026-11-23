@@ -8,7 +8,7 @@ const LATER: &str = "2026-11-18T09:05:00.000Z";
 const PROJECT_ID: &str = "project-agent-settings";
 const AGENT_ID: &str = "participant:settings-agent";
 const OTHER_AGENT_ID: &str = "participant:settings-other";
-const OWNER_ID: &str = "participant:local-owner";
+const OWNER_ID: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 const FOLDER_ID: &str = "folder:agent-settings";
 
 async fn migrated_pool() -> SqlitePool {
@@ -22,6 +22,9 @@ async fn migrated_pool() -> SqlitePool {
         .await
         .unwrap();
     ganbaru_db::test_support::apply_migrated_template(&pool)
+        .await
+        .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
         .await
         .unwrap();
     pool

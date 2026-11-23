@@ -485,3 +485,34 @@ async fn a_scheduled_attachment_keeps_its_file_after_its_attachment_row_is_gone(
     let kept = engine.kept_asset_digests(&mut connection).await.unwrap();
     assert!(!kept.contains(&kept_file));
 }
+
+#[tokio::test]
+async fn the_local_participant_resolves_after_a_snapshot_copy_is_prepared() {
+    use ganbaru_db::test_support::{TEST_LOCAL_PARTICIPANT_ID, seed_test_local_person};
+    let pool = migrated_pool().await;
+    seed_test_local_person(&pool).await.unwrap();
+    let engine = ganbaru_sync::Engine::vault();
+    let mut connection = pool.acquire().await.unwrap();
+    ganbaru_sync::local::prepare_snapshot_copy(&mut connection, engine.manifest())
+        .await
+        .unwrap();
+    assert_eq!(
+        ganbaru_chat::local_participant::local_participant_id(&mut *connection)
+            .await
+            .unwrap(),
+        TEST_LOCAL_PARTICIPANT_ID
+    );
+    assert_eq!(
+        ganbaru_chat::local_participant::ensure_local_participant(&mut connection)
+            .await
+            .unwrap(),
+        TEST_LOCAL_PARTICIPANT_ID
+    );
+    let people: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_participants WHERE participant_kind = 'local_user'",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(people, 1);
+}

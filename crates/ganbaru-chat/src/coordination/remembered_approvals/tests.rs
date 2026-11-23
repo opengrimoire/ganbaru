@@ -175,9 +175,7 @@ async fn seed_channel_run(pool: &SqlitePool) {
     execute(
         pool,
         &format!(
-            "INSERT OR IGNORE INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
-             VALUES ('{OWNER}', 'local_user', 'Me', '{NOW}', '{NOW}');
-             INSERT INTO chat_conversation_memberships
+            "INSERT INTO chat_conversation_memberships
                 (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
              VALUES ('{conversation}', '{AGENT}', 'membership:helper', 'member', '{NOW}', '{NOW}');
              INSERT INTO chat_agent_channel_memberships

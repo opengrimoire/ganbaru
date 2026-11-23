@@ -13,10 +13,9 @@ pub use reclaim::*;
 
 use crate::chat::channels::{identifier_error, persistence_error, u64_value};
 use crate::chat::scratch;
+use ganbaru_chat::local_participant::local_participant_id;
 use ganbaru_chat_contracts::models::*;
 use sqlx::{Row, SqlitePool};
-
-const LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
 
 struct ScratchIdentity {
     scope_id: ChatScratchScopeId,
@@ -97,10 +96,11 @@ async fn require_scratch_inspection_authority(
             if allow_restricted =>
         {
             require_local_owner_destination_membership(pool, &identity.conversation_id).await?;
+            let local_id = local_participant_id(pool).await?;
             if scratch::generation_sources_readable_by(
                 pool,
                 identity.generation_id.as_str(),
-                LOCAL_PARTICIPANT_ID,
+                &local_id,
             )
             .await?
             {
@@ -145,13 +145,14 @@ async fn require_current_scratch_authority(
     .fetch_one(pool)
     .await
     .map_err(persistence_error)?;
+    let local_id = local_participant_id(pool).await?;
     if !can_participate
         || !scratch::generation_constraints_hold(
             pool,
             identity.generation_id.as_str(),
             identity.conversation_id.as_str(),
             identity.agent_id.as_str(),
-            LOCAL_PARTICIPANT_ID,
+            &local_id,
             None,
         )
         .await?
@@ -166,13 +167,14 @@ async fn require_current_scratch_authority(
 }
 
 async fn require_local_owner(pool: &SqlitePool) -> ChatResult<()> {
+    let local_id = local_participant_id(pool).await?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(
            SELECT 1 FROM chat_participants
            WHERE id = ? AND participant_kind = 'local_user' AND archived_at IS NULL
          )",
     )
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .fetch_one(pool)
     .await
     .map_err(persistence_error)?;
@@ -191,6 +193,7 @@ async fn require_local_owner_destination_membership(
     pool: &SqlitePool,
     conversation_id: &ChatConversationId,
 ) -> ChatResult<()> {
+    let local_id = local_participant_id(pool).await?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(
            SELECT 1 FROM chat_conversation_memberships
@@ -198,7 +201,7 @@ async fn require_local_owner_destination_membership(
          )",
     )
     .bind(conversation_id.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&local_id)
     .fetch_one(pool)
     .await
     .map_err(persistence_error)?;

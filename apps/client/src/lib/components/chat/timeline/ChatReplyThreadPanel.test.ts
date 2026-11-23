@@ -28,7 +28,7 @@ class ResizeObserverMock implements ResizeObserver {
 }
 
 const localParticipant: ChatParticipantRead = {
-  id: "participant:local-owner",
+  id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
   kind: "local_user",
   displayName: "You",
   avatar: { schemaVersion: 1, value: {} },

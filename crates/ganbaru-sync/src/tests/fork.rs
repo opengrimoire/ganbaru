@@ -11,6 +11,7 @@ use ganbaru_sync_contracts::{Content, DeviceRole, Envelope, ProposalRejection, W
 
 use super::authorization::{admin_entry, forge_handover, remove_entry, superseded, view};
 use super::block_on;
+use super::chat::seed_owner;
 use super::exclusion::{
     created_versions, deliver, displaced, edit, late_changes, note, own_head, title,
 };
@@ -710,6 +711,7 @@ fn the_anchor_captures_a_forked_edit_of_a_kept_folder_again() {
     block_on(async {
         let mut anchor = Replica::anchor(0, 312).await;
         let mut original = Replica::new(1, 312).await;
+        seed_owner(&mut original).await;
         edit(
             &mut original,
             &format!("{}{}", project_sql(), managed_folder_sql()),

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { blockPlainText } from "$lib/notes/blocks/factory";
+  import { blockEditableRichText } from "$lib/notes/blocks/factory";
+  import { notesStoredTextMap } from "$lib/notes/collaboration/stored-text";
   import {
     notesResolveSuggestionAnchor,
     openNotesSuggestionCount,
@@ -58,7 +59,7 @@
 
   function isSuggestionTargetMissing(suggestion: NotesSuggestion): boolean {
     const block = notes.blockById(suggestion.block_id);
-    return !block || !notesResolveSuggestionAnchor(suggestion, blockPlainText(block));
+    return !block || !notesResolveSuggestionAnchor(suggestion, notesStoredTextMap(blockEditableRichText(block)).stored);
   }
 
   function suggestionErrorMessage(message: string): string {

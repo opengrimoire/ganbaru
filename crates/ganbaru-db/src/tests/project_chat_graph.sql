@@ -57,7 +57,7 @@ VALUES ('project-chat', 'read', 'Prefer small diffs', '2026-10-23T00:00:00.000Z'
         '2026-10-23T00:00:00.000Z');
 INSERT INTO chat_conversation_memberships
     (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
-VALUES ('conversation-general', 'participant:local-owner', 'membership-owner', 'owner',
+VALUES ('conversation-general', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'membership-owner', 'owner',
         '2026-10-23T00:00:00.000Z', '2026-10-23T00:00:00.000Z'),
        ('conversation-general', 'participant-agent', 'membership-agent', 'member',
         '2026-10-23T00:00:00.000Z', '2026-10-23T00:00:00.000Z');
@@ -69,16 +69,16 @@ INSERT INTO chat_push_approvals
     (conversation_id, agent_id, working_folder_id, push_url, destination_branch, sync_key,
      approved_by_participant_id, approved_at)
 VALUES ('conversation-general', 'participant-agent', 'folder-managed',
-        'git@example.com:team/app.git', 'trunk', 'push-managed', 'participant:local-owner',
+        'git@example.com:team/app.git', 'trunk', 'push-managed', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
         '2026-10-23T00:00:00.000Z'),
        ('conversation-general', 'participant-agent', 'folder-archived',
-        'git@example.com:team/old.git', 'trunk', 'push-archived', 'participant:local-owner',
+        'git@example.com:team/old.git', 'trunk', 'push-archived', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
         '2026-10-23T00:00:00.000Z');
 
 INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
 VALUES ('item-root', 'conversation-general', 'message', 'c000', '2026-10-23T00:00:00.000Z');
 INSERT INTO chat_communication_messages (item_id, author_participant_id, current_revision_id, created_at)
-VALUES ('item-root', 'participant:local-owner', 'message-revision-root', '2026-10-23T00:00:00.000Z');
+VALUES ('item-root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'message-revision-root', '2026-10-23T00:00:00.000Z');
 INSERT INTO chat_communication_message_revisions (id, message_item_id, normalized_markdown, created_at)
 VALUES ('message-revision-root', 'item-root', 'Look at the folder', '2026-10-23T00:00:00.000Z');
 INSERT INTO chat_message_references
@@ -108,7 +108,7 @@ INSERT INTO chat_assignment_authorization_revisions
     (id, assignment_id, revision, requester_participant_id, destination_conversation_id,
      execution_environment_id, working_folder_id, resolved_runtime_approval_policy, scope_digest,
      decision_state, created_at)
-VALUES ('authorization-1', 'assignment-1', 1, 'participant:local-owner',
+VALUES ('authorization-1', 'assignment-1', 1, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
         'conversation-general',
         'current-folder:folder-managed', 'folder-managed', 'ask',
         '1111111111111111111111111111111111111111111111111111111111111111', 'allowed',
@@ -207,7 +207,7 @@ INSERT INTO chat_assignment_authorization_revisions
     (id, assignment_id, revision, requester_participant_id, destination_conversation_id,
      execution_environment_id, working_folder_id, resolved_runtime_approval_policy, scope_digest,
      decision_state, created_at)
-VALUES ('authorization-scratch', 'assignment-1', 2, 'participant:local-owner',
+VALUES ('authorization-scratch', 'assignment-1', 2, 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
         'conversation-general', 'scratch-environment', NULL,
         'ask', '2222222222222222222222222222222222222222222222222222222222222222', 'allowed',
         '2026-10-23T00:00:00.000Z');

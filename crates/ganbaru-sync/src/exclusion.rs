@@ -673,6 +673,10 @@ pub(crate) async fn restore_displaced(
         let existing = group_versions(conn, table, &key, stored.group).await?;
         let mut superseded = false;
         for (other, other_seq) in existing {
+            // A base version from another space never saw a version of this one.
+            if other != stored.writer && !batch.writes_space(conn, other).await? {
+                continue;
+            }
             if other == stored.writer
                 || batch
                     .contexts

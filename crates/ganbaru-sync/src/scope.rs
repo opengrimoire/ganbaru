@@ -518,3 +518,33 @@ impl RowSource for MergeState<'_> {
         })
     }
 }
+
+/// The personal space of the local vault, `None` before one is recorded. A vault database
+/// records exactly one personal space, its own vault's.
+pub(crate) async fn personal_space(conn: &mut SqliteConnection) -> SyncResult<Option<SpaceId>> {
+    let personal: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE kind = 'personal' LIMIT 2")
+            .fetch_all(&mut *conn)
+            .await?;
+    match personal.as_slice() {
+        [] => Ok(None),
+        [bytes] => Ok(Some(
+            SpaceId::from_slice(bytes).ok_or_else(|| corrupt("stored space id"))?,
+        )),
+        _ => Err(corrupt("the database records more than one personal space")),
+    }
+}
+
+/// Whether every row lives in the personal space: no scope root is recorded and no table names
+/// its space.
+pub(crate) async fn all_personal(engine: &Engine, conn: &mut SqliteConnection) -> SyncResult<bool> {
+    let any_scope: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_scopes)")
+        .fetch_one(&mut *conn)
+        .await?;
+    let names_space = engine
+        .manifest()
+        .scopes
+        .iter()
+        .any(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
+    Ok(!any_scope && !names_space)
+}

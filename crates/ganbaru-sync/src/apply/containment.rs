@@ -1,0 +1,328 @@
+//! Containment at apply: an operation of a space changes only rows that live in that space.
+//!
+//! A write or tombstone needs the row's recorded home to be the operation's space. A create
+//! needs any recorded home of its key to be that space, so a concurrent create of the same key
+//! in the same space still applies, and its planned home, resolved with the operation's own
+//! values read first, to be that space: its parents resolve there, or the row is the registered
+//! root of that space. The parents of a registered root point above it and are never followed,
+//! so outward references need not resolve in the space. A write that carries a value naming
+//! the row's parent must leave the row's planned home in the space as well. Reference values
+//! are not otherwise checked.
+//!
+//! A [`Parent::ReferencedBy`] parent allows one referrer. A change that names a row through
+//! such a reference is refused when another change of the operation names that row too, and
+//! when the operation's causal context includes a version of another row that names it. It is
+//! also refused when the context includes a creation of the named row and the row lives in
+//! another space, or a creation came from another writer and no version of the changed row the
+//! context includes named it. A creation by the operation's own writer is a group split over
+//! several of its operations. Every replica decides from the same context, so the decision does
+//! not depend on the order operations arrive in; a second referrer concurrent with the first is
+//! admitted, and the resolver leaves the named row contested.
+//!
+//! An operation that breaks containment is held as invalid, see [`super::admitted_rows`].
+
+use ganbaru_sync_contracts::{
+    Change, ChangeAction, Field, GroupId, Seq, SpaceId, TableId, VersionVector, WriterId,
+};
+use sqlx::SqliteConnection;
+
+use super::{Reach, Unknown};
+use crate::Engine;
+use crate::error::{SyncResult, corrupt};
+use crate::log::writer_id;
+use crate::manifest::TableSpec;
+use crate::manifest::scopes::{Parent, ScopeRule};
+use crate::merge::{self, table_param};
+use crate::scope::{self, Home, Overlay, Resolver, Unresolved, column_position};
+
+/// The operation whose changes containment checks.
+pub(super) struct Operation<'a> {
+    /// The space the operation was sealed into.
+    pub(super) space: SpaceId,
+    /// Its writer.
+    pub(super) writer: WriterId,
+    /// Its causal context.
+    pub(super) context: &'a VersionVector,
+    /// Its changes.
+    pub(super) changes: &'a [Change],
+}
+
+impl Operation<'_> {
+    /// Whether the operation's causal context includes the operation `(writer, seq)`.
+    fn saw(&self, writer: WriterId, seq: Seq) -> bool {
+        self.context.covers(&writer, seq)
+    }
+}
+
+/// Whether every change of `op` stays in the operation's space. Rows `unknown` lists are left to
+/// the exclusion rules that admitted them.
+pub(super) async fn contained(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    op: &Operation<'_>,
+    unknown: &Unknown<'_>,
+    reach: Reach,
+) -> SyncResult<bool> {
+    let personal = scope::personal_space(conn).await?;
+    if scope::all_personal(engine, conn).await? {
+        return Ok(personal == Some(op.space));
+    }
+    let check = Check {
+        space: op.space,
+        personal,
+        reach,
+    };
+    let overlay = Overlay::from_changes(op.changes);
+    let mut resolver = Resolver::new();
+    for change in op.changes {
+        let (table, key) = (change.table, change.row.as_str());
+        if unknown.skipped.contains(&(table, key)) || unknown.deferred.contains(&(table, key)) {
+            continue;
+        }
+        if merge::row_home(conn, table, key)
+            .await?
+            .is_some_and(|home| home != op.space)
+        {
+            return Ok(false);
+        }
+        let spec = engine
+            .manifest()
+            .table(table)
+            .ok_or_else(|| corrupt("containment of an unknown table"))?;
+        let places = match change.action {
+            ChangeAction::Create => true,
+            ChangeAction::Write => carries_parent(engine, spec, change)?,
+            ChangeAction::Tombstone => false,
+        };
+        if places {
+            let home = resolver
+                .resolve_planned(engine, conn, &overlay, table, key)
+                .await?;
+            if !check.admits(home) {
+                return Ok(false);
+            }
+        }
+    }
+    for change in op.changes {
+        if change.action != ChangeAction::Tombstone
+            && !sole_referrer(engine, conn, op, change).await?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The homes an operation's rows may resolve to.
+struct Check {
+    space: SpaceId,
+    personal: Option<SpaceId>,
+    reach: Reach,
+}
+
+impl Check {
+    /// Whether a resolved planned home is the operation's space. A walk that meets a row
+    /// without merge state is admitted only for an operation whose context reaches operations
+    /// other replicas drop, which may have created that row. A contested walk is admitted:
+    /// [`sole_referrer`] refuses every referrer the operation saw, so a contest that remains
+    /// comes from a concurrent referrer, which replicas meet in either order, and the contested
+    /// row is never placed.
+    fn admits(&self, home: Home) -> bool {
+        match home {
+            Home::Personal => self.personal == Some(self.space),
+            Home::Space(space) | Home::Pending(space) => space == self.space,
+            Home::Unresolved(Unresolved::Missing) => self.reach.beyond || self.reach.past_fork,
+            Home::Unresolved(Unresolved::Contested) => true,
+            Home::Unresolved(_) => false,
+        }
+    }
+}
+
+/// Whether `change` carries a value that names its row's parent or space.
+fn carries_parent(engine: &Engine, spec: &TableSpec, change: &Change) -> SyncResult<bool> {
+    let scope = engine
+        .manifest()
+        .scope(spec.id)
+        .ok_or_else(|| corrupt(format!("{} has no scope rule", spec.name)))?;
+    let columns: Vec<&str> = match scope.rule {
+        ScopeRule::Personal => return Ok(false),
+        ScopeRule::InSpace(column) => vec![column],
+        ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents
+            .iter()
+            .filter_map(|parent| match parent {
+                Parent::Column(column) => Some(*column),
+                Parent::Key | Parent::ReferencedBy { .. } => None,
+            })
+            .collect(),
+    };
+    Ok(columns.into_iter().any(|column| {
+        column_position(spec, column).is_some_and(|(group, _)| {
+            change
+                .groups
+                .iter()
+                .any(|carried| carried.group == group.id)
+        })
+    }))
+}
+
+/// One `ReferencedBy` parent declared on `child`: rows of `referrer` name a child through the
+/// reference at `field` of `group`.
+struct Claim {
+    child: TableId,
+    referrer: &'static TableSpec,
+    group: GroupId,
+    field: usize,
+}
+
+/// The `ReferencedBy` parents whose referrer is the table of `change`.
+fn claims(engine: &Engine, table: TableId) -> SyncResult<Vec<Claim>> {
+    let manifest = engine.manifest();
+    let mut claims = Vec::new();
+    for scope in manifest.scopes {
+        for parent in scope.rule.parents() {
+            let Parent::ReferencedBy {
+                table: referrer,
+                column,
+            } = *parent
+            else {
+                continue;
+            };
+            if referrer != table {
+                continue;
+            }
+            let spec = manifest
+                .table(referrer)
+                .ok_or_else(|| corrupt("a parent in an unknown table"))?;
+            let (group, field) = spec
+                .groups
+                .iter()
+                .find_map(|group| {
+                    group
+                        .reference_columns()
+                        .find(|(_, reference)| reference.column == column)
+                        .map(|(index, _)| (group.id, index))
+                })
+                .ok_or_else(|| corrupt(format!("{}.{column} is not a reference", spec.name)))?;
+            claims.push(Claim {
+                child: scope.table,
+                referrer: spec,
+                group,
+                field,
+            });
+        }
+    }
+    Ok(claims)
+}
+
+/// Whether every row `change` names through a `ReferencedBy` parent keeps it as its only
+/// referrer.
+async fn sole_referrer(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    op: &Operation<'_>,
+    change: &Change,
+) -> SyncResult<bool> {
+    let key = change.row.as_str();
+    for claim in claims(engine, change.table)? {
+        let Some(carried) = change
+            .groups
+            .iter()
+            .find(|group| group.group == claim.group)
+        else {
+            continue;
+        };
+        let Some(Field::Text(named)) = carried.value.fields().get(claim.field) else {
+            continue;
+        };
+        let names = |other: &Change| {
+            other.table == change.table
+                && other.action != ChangeAction::Tombstone
+                && other.row.as_str() != key
+                && other.groups.iter().any(|group| {
+                    group.group == claim.group
+                        && group.value.fields().get(claim.field)
+                            == Some(&Field::Text(named.clone()))
+                })
+        };
+        if op.changes.iter().any(names) {
+            return Ok(false);
+        }
+        let referrers = referrer_versions(conn, &claim, named).await?;
+        if referrers
+            .iter()
+            .any(|(row, writer, seq)| row != key && op.saw(*writer, *seq))
+        {
+            return Ok(false);
+        }
+        let seen: Vec<WriterId> = creations(conn, claim.child, named)
+            .await?
+            .into_iter()
+            .filter(|(writer, seq)| op.saw(*writer, *seq))
+            .map(|(writer, _)| writer)
+            .collect();
+        if seen.is_empty() {
+            continue;
+        }
+        let named_before = referrers
+            .iter()
+            .any(|(row, writer, seq)| row == key && op.saw(*writer, *seq));
+        let home = merge::row_home(conn, claim.child, named).await?;
+        let foreign = home.is_some_and(|home| home != op.space);
+        let by_another = seen.iter().any(|writer| *writer != op.writer);
+        if foreign || (by_another && !named_before) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The retained versions of `claim.referrer` rows that name `named`: each row and the version's
+/// writer and sequence.
+async fn referrer_versions(
+    conn: &mut SqliteConnection,
+    claim: &Claim,
+    named: &str,
+) -> SyncResult<Vec<(String, WriterId, Seq)>> {
+    let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT r.row_key, v.writer_id, v.seq
+         FROM sync_version_refs r JOIN sync_register_versions v
+            ON v.table_id = r.table_id AND v.row_key = r.row_key AND v.group_id = r.group_id
+               AND v.writer_id = r.writer_id
+         WHERE r.ref_key = ? AND r.table_id = ? AND r.group_id = ? AND r.field = ?",
+    )
+    .bind(named)
+    .bind(table_param(claim.referrer.id))
+    .bind(i64::from(claim.group.get()))
+    .bind(field_param(claim.field)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(row, writer, seq)| Ok((row, writer_id(&writer)?, seq_param(seq)?)))
+        .collect()
+}
+
+/// The recorded creations of row `key` of `table`, as writers and sequences.
+async fn creations(
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Vec<(WriterId, Seq)>> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT writer_id, seq FROM sync_row_creations WHERE table_id = ? AND row_key = ?",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(writer, seq)| Ok((writer_id(&writer)?, seq_param(seq)?)))
+        .collect()
+}
+
+fn seq_param(seq: i64) -> SyncResult<Seq> {
+    Seq::try_from(seq).map_err(|_| corrupt("stored sequence out of range"))
+}
+
+fn field_param(field: usize) -> SyncResult<i64> {
+    i64::try_from(field).map_err(|_| corrupt("reference field out of range"))
+}

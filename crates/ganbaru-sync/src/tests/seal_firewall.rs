@@ -5,8 +5,8 @@
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, DeviceRole, Envelope, Proposal, RowKey, ScopeKind, ScopeRoot,
-    SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
+    Change, ChangeAction, Content, DeviceRole, Digest32, Envelope, Proposal, RowKey, ScopeKind,
+    ScopeRoot, SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
 };
 use sqlx::Connection;
 
@@ -27,14 +27,17 @@ const PROJECT_B: &str = "project-b";
 
 /// A shared space of the replica's vault rooted at a project, with the replica's device
 /// enrolled and a writer of its own.
-struct Shared {
-    ctx: SpaceContext,
-    writer: Identity,
+pub(super) struct Shared {
+    pub(super) ctx: SpaceContext,
+    pub(super) writer: Identity,
+    /// The writer that sequences the space's authorization log.
+    anchor: Identity,
+    charter: Digest32,
 }
 
 impl Shared {
     /// Founds the space of project `root`, records it, and enrolls the replica's device.
-    async fn found(replica: &mut Replica, root: &str, salt: u8) -> Self {
+    pub(super) async fn found(replica: &mut Replica, root: &str, salt: u8) -> Self {
         let person: &PersonKeyPair = &replica.person;
         let mut charter = test_charter(person, replica.ctx.space).charter;
         charter.kind = SpaceKind::Shared {
@@ -102,11 +105,56 @@ impl Shared {
             &device_id(replica.index),
             None,
         );
-        Self { ctx, writer }
+        Self {
+            ctx,
+            writer,
+            anchor,
+            charter: charter.hash(),
+        }
+    }
+
+    /// Enrolls device `index` as a member of the space and returns a writer of that device.
+    pub(super) async fn enroll(
+        &mut self,
+        replica: &mut Replica,
+        index: usize,
+        seed: u8,
+    ) -> Identity {
+        let admin = anchor_admin(&replica.person);
+        let proposal = sign_proposal(
+            &Proposal {
+                space: self.ctx.space,
+                charter: self.charter,
+                author: admin.public_key(),
+                created_at_ms: replica.now_ms as i64,
+                entry: enroll_entry(&replica.person, index, DeviceRole::Member),
+            },
+            &admin,
+        )
+        .unwrap();
+        replica
+            .engine
+            .sequence_proposal(
+                &mut replica.conn,
+                &self.ctx,
+                &proposal,
+                [0; 32],
+                &mut self.anchor.local(),
+                replica.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        Identity::new(
+            [seed; 32],
+            &device_key(&replica.person, index),
+            &device_id(index),
+            None,
+        )
     }
 
     /// Records the space's root as `state`, active or pending.
-    async fn root(&self, replica: &mut Replica, key: &str, state: &str) {
+    pub(super) async fn root(&self, replica: &mut Replica, key: &str, state: &str) {
         let revision = (state == "active").then_some(1_i64);
         sqlx::query(
             "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
@@ -121,7 +169,7 @@ impl Shared {
         .unwrap();
     }
 
-    async fn seal(&mut self, replica: &mut Replica) -> SealReport {
+    pub(super) async fn seal(&mut self, replica: &mut Replica) -> SealReport {
         replica
             .engine
             .seal(
@@ -136,7 +184,7 @@ impl Shared {
 }
 
 /// A second project in the group of [`project_sql`], with one section, one status, and a task.
-fn project_b_sql() -> String {
+pub(super) fn project_b_sql() -> String {
     let created = quoted("2027-01-01T00:00:00.000Z");
     let first = quoted(&rank(1));
     format!(
@@ -157,11 +205,11 @@ fn project_b_sql() -> String {
     )
 }
 
-const NOTE_SQL: &str =
+pub(super) const NOTE_SQL: &str =
     "INSERT INTO quick_notes (id, title, order_key) VALUES ('note-1', 'Groceries', 'a0');";
 
 /// The recorded home of a row.
-async fn row_space(replica: &mut Replica, table: TableId, key: &str) -> Option<SpaceId> {
+pub(super) async fn row_space(replica: &mut Replica, table: TableId, key: &str) -> Option<SpaceId> {
     let space: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT space_id FROM sync_rows WHERE table_id = ? AND row_key = ?")
             .bind(merge::table_param(table))
@@ -541,7 +589,7 @@ async fn seal_past_routing(
 }
 
 /// The create of row `key` of `table` sealed into the space of `ctx`.
-async fn sealed_create(
+pub(super) async fn sealed_create(
     replica: &mut Replica,
     ctx: &SpaceContext,
     table: TableId,

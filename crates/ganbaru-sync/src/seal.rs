@@ -31,6 +31,7 @@ use crate::visibility::RowRef;
 use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, sql, validate};
 
 mod capture;
+mod firewall;
 
 #[cfg(test)]
 pub(crate) use capture::sink_roots;
@@ -38,6 +39,7 @@ use capture::{PlannedCaptures, delete_captures, pending_captures, plan_captures,
 pub(crate) use capture::{
     capture_edit, captured, captured_in, existence_write, force_capture, force_delete_capture,
 };
+use firewall::Firewall;
 
 /// A captured local row that could not be sealed. Its capture is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,11 @@ pub struct SealReport {
     pub invalid_rows: Vec<InvalidRow>,
     /// Captures of rows another device owns, consumed without sealing.
     pub foreign_owned_rows: usize,
+    /// Captures of rows under a scope root that is not bound yet, kept until the bind.
+    pub pending_scope_rows: usize,
+    /// Captures of rows that live in another space, or that name a row whose capture is kept,
+    /// kept for a seal of that space.
+    pub other_space_rows: usize,
     /// Domain tables the call changed while materializing merges and repairs.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported while materializing.
@@ -88,6 +95,8 @@ impl SealReport {
         self.last_seq = other.last_seq.or(self.last_seq);
         self.invalid_rows.extend(other.invalid_rows);
         self.foreign_owned_rows += other.foreign_owned_rows;
+        self.pending_scope_rows += other.pending_scope_rows;
+        self.other_space_rows += other.other_space_rows;
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);
@@ -647,6 +656,10 @@ impl Sealer {
         now_ms: u64,
         report: &mut SealReport,
     ) -> SyncResult<()> {
+        Firewall::load(engine, conn, ctx)
+            .await?
+            .verify(engine, conn, &changes)
+            .await?;
         let mut whole = whole.min(changes.len());
         let mut pending = changes.into_iter().peekable();
         while pending.peek().is_some() {
@@ -783,7 +796,8 @@ impl Sealer {
         let mut report = SealReport::default();
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
-        let planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        route(engine, conn, ctx, &mut planned, &mut report).await?;
         self.seal_planned(
             engine,
             conn,
@@ -814,6 +828,7 @@ impl Sealer {
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        route(engine, conn, ctx, &mut planned, &mut report).await?;
         let (selected, rest) = select_batch(engine, std::mem::take(&mut planned.changes));
         if !rest.is_empty() {
             let left: BTreeSet<(i64, &str)> = rest
@@ -855,7 +870,8 @@ impl Sealer {
         report: &mut SealReport,
     ) -> SyncResult<()> {
         let device = writer.certificate.certificate.device_id.as_str();
-        let planned = plan_rows(engine, conn, rows, Some(device), report).await?;
+        let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
+        route(engine, conn, ctx, &mut planned, report).await?;
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }
@@ -882,6 +898,22 @@ impl Sealer {
         .await?;
         delete_captures(conn, &planned.consumed).await
     }
+}
+
+/// Keeps the planned changes whose rows live in `ctx.space`, see [`firewall`].
+async fn route(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    planned: &mut PlannedCaptures,
+    report: &mut SealReport,
+) -> SyncResult<()> {
+    let changes = std::mem::take(&mut planned.changes);
+    planned.changes = Firewall::load(engine, conn, ctx)
+        .await?
+        .route(engine, conn, changes, &mut planned.consumed, report)
+        .await?;
+    Ok(())
 }
 
 /// The sealer slot of an engine call: the local writer it may seal with, opened on first use.
@@ -1450,6 +1482,12 @@ fn select_batch(engine: &Engine, changes: Vec<Change>) -> (Vec<Change>, Vec<Chan
 
 impl Engine {
     /// Seals local captures with the local writer, sealing its genesis first when needed.
+    ///
+    /// Only captures of rows whose home is `ctx.space` seal; the others stay captured for a
+    /// seal of their own space, or until their scope root is bound, and a capture whose home
+    /// does not resolve or that moves its row across spaces is refused into
+    /// [`SealReport::invalid_rows`]. A change that reaches the seal outside `ctx.space` aborts
+    /// it with [`SyncError::SealFirewall`].
     ///
     /// One call commits at most [`MAX_OPS_PER_SEAL`] operations, [`MAX_CHANGES_PER_SEAL`]
     /// changes, and [`MAX_BYTES_PER_SEAL`] change bytes; [`SealReport::more`] asks the caller

@@ -1,11 +1,14 @@
 //! Shared infrastructure for thin Chat command facades.
 
 use crate::db;
+#[cfg(desktop)]
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::local_participant::{
     ensure_local_participant, identity_missing_error, is_identity_missing,
 };
-use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
+#[cfg(desktop)]
+use ganbaru_chat_contracts::models::UtcTimestamp;
+use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult};
 use sqlx::SqlitePool;
 
 pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
@@ -43,6 +46,7 @@ pub(crate) async fn ensure_local_chat_person<R: tauri::Runtime>(
     ensure_local_participant(&mut connection).await.map(|_| ())
 }
 
+#[cfg(desktop)]
 pub(crate) fn now_timestamp() -> ChatResult<UtcTimestamp> {
     let now: chrono::DateTime<Utc> = std::time::SystemTime::now().into();
     UtcTimestamp::new(now.to_rfc3339_opts(SecondsFormat::Millis, true))

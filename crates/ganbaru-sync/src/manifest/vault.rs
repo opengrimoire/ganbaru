@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use super::scopes::VAULT_SCOPES;
 use super::{DomainManifest, Manifest};
 
 pub mod calendar;
@@ -34,6 +35,7 @@ pub const VAULT_DOMAINS: &[&DomainManifest] = &[
     &chat::DOMAIN,
 ];
 
-/// The vault manifest.
-pub static VAULT_MANIFEST: LazyLock<Manifest> =
-    LazyLock::new(|| Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS));
+/// The vault manifest with the scope rules of its domains.
+pub static VAULT_MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS).with_scopes(VAULT_SCOPES)
+});

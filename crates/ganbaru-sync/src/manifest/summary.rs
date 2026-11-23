@@ -138,6 +138,7 @@ impl Manifest {
                     }
                 };
             }
+            text.push_str(&self.scope_summary(table.id));
         }
         text
     }

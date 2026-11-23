@@ -1,0 +1,355 @@
+//! Home space resolution: which space a replicated row lives in, from the scope rules of the
+//! manifest (see [`crate::manifest::scopes`]) and the merge state of the rows on its parent walk.
+//!
+//! A walk reads winning values from retained versions, so a tombstoned row resolves as it did
+//! while it was live. It stops at the first scope root recorded in `sync_scopes`, at a row whose
+//! parents are all unset, or at a malformed chain: a loop, a walk longer than
+//! [`MAX_SCOPE_DEPTH`], a nesting table chained deeper than its bound, or a row on the walk that
+//! has no merge state. A malformed chain resolves as [`Home::Unresolved`], never as a space.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ganbaru_sync_contracts::{Field, ScopeKind, SpaceId, TableId};
+use sqlx::SqliteConnection;
+
+use crate::Engine;
+use crate::error::{SyncResult, corrupt};
+use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
+use crate::manifest::{Manifest, TableSpec};
+use crate::{hydrate, merge};
+
+/// The space a row lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    /// The personal space of the vault.
+    Personal,
+    /// An active shared space.
+    Space(SpaceId),
+    /// A shared space whose root is recorded but not yet bound.
+    Pending(SpaceId),
+    /// The parent walk is malformed.
+    Unresolved(Unresolved),
+}
+
+/// Why a parent walk found no home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unresolved {
+    /// The walk came back to a row it had passed.
+    Cycle,
+    /// The walk passed [`MAX_SCOPE_DEPTH`] rows, or a nesting table's bound.
+    TooDeep,
+    /// A row on the walk has no merge state.
+    Missing,
+}
+
+/// Resolves home spaces, remembering each row a walk passes. The memory holds until
+/// [`Resolver::clear`], so a resolver lives for one pass over unchanging merge state.
+#[derive(Debug, Default)]
+pub struct Resolver {
+    homes: BTreeMap<(TableId, String), Home>,
+    any_scope: Option<bool>,
+}
+
+impl Resolver {
+    /// An empty resolver.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forgets every resolved row, for merge state that changed.
+    pub fn clear(&mut self) {
+        self.homes.clear();
+        self.any_scope = None;
+    }
+
+    /// The home of row `key` of `table` in the merge state of `conn`.
+    pub async fn resolve(
+        &mut self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Home> {
+        let mut source = MergeState { engine, conn };
+        self.resolve_in(engine.manifest(), &mut source, table, key)
+            .await
+    }
+
+    /// The home of a row read through `source`.
+    pub(crate) async fn resolve_in<S: RowSource>(
+        &mut self,
+        manifest: &Manifest,
+        source: &mut S,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Home> {
+        if manifest.scopes.is_empty() {
+            return Ok(Home::Personal);
+        }
+        let any_scope = match self.any_scope {
+            Some(any) => any,
+            None => {
+                let any = source.any_scope().await?;
+                self.any_scope = Some(any);
+                any
+            }
+        };
+        if !any_scope {
+            return Ok(Home::Personal);
+        }
+        let mut path: Vec<(TableId, String)> = Vec::new();
+        let mut passed = BTreeSet::new();
+        let mut chained = 0usize;
+        let mut at = (table, key.to_string());
+        let home = loop {
+            if let Some(home) = self.homes.get(&at) {
+                break *home;
+            }
+            if !passed.insert(at.clone()) {
+                break Home::Unresolved(Unresolved::Cycle);
+            }
+            if path.len() >= MAX_SCOPE_DEPTH {
+                break Home::Unresolved(Unresolved::TooDeep);
+            }
+            path.push(at.clone());
+            let (table, key) = &at;
+            let step = step(manifest, source, *table, key).await?;
+            let next = match step {
+                Step::Home(home) => break home,
+                Step::Parent(next) => next,
+            };
+            chained = if next.0 == *table { chained + 1 } else { 0 };
+            if let Some(ScopeRule::Under {
+                nesting: Some(bound),
+                ..
+            }) = manifest.scope(*table).map(|scope| scope.rule)
+                && chained >= usize::from(bound)
+            {
+                break Home::Unresolved(Unresolved::TooDeep);
+            }
+            at = next;
+        };
+        for row in path {
+            self.homes.insert(row, home);
+        }
+        Ok(home)
+    }
+}
+
+/// One row of a walk: its home, or the parent row to continue with.
+enum Step {
+    Home(Home),
+    Parent((TableId, String)),
+}
+
+/// The home of one row if it decides one, otherwise its first set parent.
+async fn step<S: RowSource>(
+    manifest: &Manifest,
+    source: &mut S,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Step> {
+    let spec = manifest
+        .table(table)
+        .ok_or_else(|| corrupt("home of an unknown table"))?;
+    let scope = manifest
+        .scope(table)
+        .ok_or_else(|| corrupt(format!("{} has no scope rule", spec.name)))?;
+    if let ScopeRule::Root { kind, .. } = scope.rule
+        && let Some((space, active)) = source.scope(kind, key).await?
+    {
+        return Ok(Step::Home(if active {
+            Home::Space(space)
+        } else {
+            Home::Pending(space)
+        }));
+    }
+    if !source.exists(spec, key).await? {
+        return Ok(Step::Home(Home::Unresolved(Unresolved::Missing)));
+    }
+    let parents = match scope.rule {
+        ScopeRule::Personal => return Ok(Step::Home(Home::Personal)),
+        ScopeRule::InSpace(column) => {
+            return Ok(Step::Home(match source.field(spec, key, column).await? {
+                Some(Field::Blob(bytes)) => SpaceId::from_slice(&bytes)
+                    .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
+                _ => Home::Personal,
+            }));
+        }
+        ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
+    };
+    for parent in parents {
+        let next = match *parent {
+            Parent::Column(column) => {
+                let target = spec
+                    .references()
+                    .find(|(_, _, reference)| reference.column == column)
+                    .map(|(_, _, reference)| reference.table)
+                    .ok_or_else(|| corrupt(format!("{}.{column} is not a reference", spec.name)))?;
+                match source.field(spec, key, column).await? {
+                    Some(Field::Text(parent)) => Some((target, parent)),
+                    _ => None,
+                }
+            }
+            Parent::Key => {
+                let parent = spec
+                    .key_parent
+                    .ok_or_else(|| corrupt(format!("{} has no key parent", spec.name)))?;
+                Some((parent, key.to_string()))
+            }
+            Parent::ReferencedBy { table, column } => {
+                let referrer = manifest
+                    .table(table)
+                    .ok_or_else(|| corrupt("a parent in an unknown table"))?;
+                source
+                    .referrer(referrer, column, key)
+                    .await?
+                    .map(|parent| (table, parent))
+            }
+        };
+        if let Some(next) = next {
+            return Ok(Step::Parent(next));
+        }
+    }
+    Ok(Step::Home(Home::Personal))
+}
+
+/// The merge state a walk reads.
+pub(crate) trait RowSource {
+    /// Whether any scope root is recorded at all.
+    async fn any_scope(&mut self) -> SyncResult<bool>;
+
+    /// The space a recorded scope root roots, and whether it is active.
+    async fn scope(&mut self, kind: ScopeKind, key: &str) -> SyncResult<Option<(SpaceId, bool)>>;
+
+    /// Whether the row has merge state.
+    async fn exists(&mut self, table: &TableSpec, key: &str) -> SyncResult<bool>;
+
+    /// The winning value of one column of the row, `None` when no version holds it.
+    async fn field(
+        &mut self,
+        table: &TableSpec,
+        key: &str,
+        column: &str,
+    ) -> SyncResult<Option<Field>>;
+
+    /// The smallest key of a `table` row whose winning `column` names `key`.
+    async fn referrer(
+        &mut self,
+        table: &TableSpec,
+        column: &str,
+        key: &str,
+    ) -> SyncResult<Option<String>>;
+}
+
+/// The engine's merge state on one connection.
+struct MergeState<'a> {
+    engine: &'a Engine,
+    conn: &'a mut SqliteConnection,
+}
+
+impl RowSource for MergeState<'_> {
+    async fn any_scope(&mut self) -> SyncResult<bool> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM sync_scopes)")
+                .fetch_one(&mut *self.conn)
+                .await?
+                != 0,
+        )
+    }
+
+    async fn scope(&mut self, kind: ScopeKind, key: &str) -> SyncResult<Option<(SpaceId, bool)>> {
+        let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+            "SELECT space_id, state FROM sync_scopes WHERE scope_kind = ? AND root_key = ?",
+        )
+        .bind(kind.as_str())
+        .bind(key)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        row.map(|(space, state)| {
+            let space =
+                SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored scope space id"))?;
+            match state.as_str() {
+                "active" => Ok((space, true)),
+                "pending" => Ok((space, false)),
+                _ => Err(corrupt("stored scope state")),
+            }
+        })
+        .transpose()
+    }
+
+    async fn exists(&mut self, table: &TableSpec, key: &str) -> SyncResult<bool> {
+        Ok(merge::row_state(&mut *self.conn, table.id, key)
+            .await?
+            .is_some())
+    }
+
+    async fn field(
+        &mut self,
+        table: &TableSpec,
+        key: &str,
+        column: &str,
+    ) -> SyncResult<Option<Field>> {
+        let Some((group, index)) = table.groups.iter().find_map(|group| {
+            group
+                .columns()
+                .iter()
+                .position(|spec| spec.name == column)
+                .map(|index| (group, index))
+        }) else {
+            return Err(corrupt(format!("{}.{column} is not a column", table.name)));
+        };
+        let rows = sqlx::query(
+            "SELECT group_id, writer_id, seq, clock, value_hash, value FROM sync_register_versions
+             WHERE table_id = ? AND row_key = ? AND group_id = ? ORDER BY writer_id",
+        )
+        .bind(merge::table_param(table.id))
+        .bind(key)
+        .bind(i64::from(group.id.get()))
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let stored = rows
+            .iter()
+            .map(|row| merge::stored_from_row(row, 0))
+            .collect::<SyncResult<Vec<_>>>()?;
+        let versions = hydrate::row(self.engine, &mut *self.conn, table, key, stored).await?;
+        Ok(merge::winner(self.engine, table, group, versions.iter())
+            .and_then(|version| version.value.fields().get(index).cloned()))
+    }
+
+    async fn referrer(
+        &mut self,
+        table: &TableSpec,
+        column: &str,
+        key: &str,
+    ) -> SyncResult<Option<String>> {
+        let Some((group, index)) = table.groups.iter().find_map(|group| {
+            group
+                .reference_columns()
+                .find(|(_, reference)| reference.column == column)
+                .map(|(index, _)| (group, index))
+        }) else {
+            return Err(corrupt(format!(
+                "{}.{column} is not a reference",
+                table.name
+            )));
+        };
+        let index = i64::try_from(index).map_err(|_| corrupt("reference field out of range"))?;
+        let candidates: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT row_key FROM sync_version_refs
+             WHERE ref_key = ? AND table_id = ? AND group_id = ? AND field = ? ORDER BY row_key",
+        )
+        .bind(key)
+        .bind(merge::table_param(table.id))
+        .bind(i64::from(group.id.get()))
+        .bind(index)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        for candidate in candidates {
+            if self.field(table, &candidate, column).await? == Some(Field::Text(key.to_string())) {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+}

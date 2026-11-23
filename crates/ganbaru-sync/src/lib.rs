@@ -35,6 +35,7 @@ pub mod local;
 pub mod manifest;
 pub mod provenance;
 pub mod relay;
+pub mod scope;
 pub mod seed;
 pub mod stability;
 pub mod triggers;

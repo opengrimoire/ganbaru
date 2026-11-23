@@ -814,6 +814,7 @@ async fn apply_one(
             let op = containment::Operation {
                 space: ctx.space,
                 writer: candidate.writer,
+                context,
                 changes,
             };
             let Some(unknown) = admitted_rows(engine, conn, &op, reach).await? else {

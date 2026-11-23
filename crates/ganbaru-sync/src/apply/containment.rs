@@ -10,19 +10,26 @@
 //! are not otherwise checked.
 //!
 //! A [`Parent::ReferencedBy`] parent allows one referrer. A change that names a row through
-//! such a reference is refused when another row already names that row, and when the named row
-//! already exists, unless the same operation creates it, the changed row named it before, or
-//! the operation's writer created it. The last two are a group split over several operations of
-//! one writer and a concurrent create of the same derived keys.
+//! such a reference is refused when another change of the operation names that row too, and
+//! when the operation's causal context includes a version of another row that names it. It is
+//! also refused when the context includes a creation of the named row and the row lives in
+//! another space, or a creation came from another writer and no version of the changed row the
+//! context includes named it. A creation by the operation's own writer is a group split over
+//! several of its operations. Every replica decides from the same context, so the decision does
+//! not depend on the order operations arrive in; a second referrer concurrent with the first is
+//! admitted, and the resolver leaves the named row contested.
 //!
 //! An operation that breaks containment is held as invalid, see [`super::admitted_rows`].
 
-use ganbaru_sync_contracts::{Change, ChangeAction, Field, GroupId, SpaceId, TableId, WriterId};
+use ganbaru_sync_contracts::{
+    Change, ChangeAction, Field, GroupId, Seq, SpaceId, TableId, VersionVector, WriterId,
+};
 use sqlx::SqliteConnection;
 
 use super::{Reach, Unknown};
 use crate::Engine;
 use crate::error::{SyncResult, corrupt};
+use crate::log::writer_id;
 use crate::manifest::TableSpec;
 use crate::manifest::scopes::{Parent, ScopeRule};
 use crate::merge::{self, table_param};
@@ -34,8 +41,17 @@ pub(super) struct Operation<'a> {
     pub(super) space: SpaceId,
     /// Its writer.
     pub(super) writer: WriterId,
+    /// Its causal context.
+    pub(super) context: &'a VersionVector,
     /// Its changes.
     pub(super) changes: &'a [Change],
+}
+
+impl Operation<'_> {
+    /// Whether the operation's causal context includes the operation `(writer, seq)`.
+    fn saw(&self, writer: WriterId, seq: Seq) -> bool {
+        self.context.covers(&writer, seq)
+    }
 }
 
 /// Whether every change of `op` stays in the operation's space. Rows `unknown` lists are left to
@@ -107,12 +123,16 @@ struct Check {
 impl Check {
     /// Whether a resolved planned home is the operation's space. A walk that meets a row
     /// without merge state is admitted only for an operation whose context reaches operations
-    /// other replicas drop, which may have created that row.
+    /// other replicas drop, which may have created that row. A contested walk is admitted:
+    /// [`sole_referrer`] refuses every referrer the operation saw, so a contest that remains
+    /// comes from a concurrent referrer, which replicas meet in either order, and the contested
+    /// row is never placed.
     fn admits(&self, home: Home) -> bool {
         match home {
             Home::Personal => self.personal == Some(self.space),
             Home::Space(space) | Home::Pending(space) => space == self.space,
             Home::Unresolved(Unresolved::Missing) => self.reach.beyond || self.reach.past_fork,
+            Home::Unresolved(Unresolved::Contested) => true,
             Home::Unresolved(_) => false,
         }
     }
@@ -227,93 +247,80 @@ async fn sole_referrer(
         if op.changes.iter().any(names) {
             return Ok(false);
         }
-        if named_by_another(conn, &claim, named, key).await? {
-            return Ok(false);
-        }
-        let created_here = op.changes.iter().any(|other| {
-            other.table == claim.child
-                && other.action == ChangeAction::Create
-                && other.row.as_str() == named.as_str()
-        });
-        if created_here {
-            continue;
-        }
-        let Some(home) = merge::row_home(conn, claim.child, named).await? else {
-            continue;
-        };
-        if home != op.space {
-            return Ok(false);
-        }
-        if !named_before(conn, &claim, named, key).await?
-            && !created_by(conn, claim.child, named, op.writer).await?
+        let referrers = referrer_versions(conn, &claim, named).await?;
+        if referrers
+            .iter()
+            .any(|(row, writer, seq)| row != key && op.saw(*writer, *seq))
         {
+            return Ok(false);
+        }
+        let seen: Vec<WriterId> = creations(conn, claim.child, named)
+            .await?
+            .into_iter()
+            .filter(|(writer, seq)| op.saw(*writer, *seq))
+            .map(|(writer, _)| writer)
+            .collect();
+        if seen.is_empty() {
+            continue;
+        }
+        let named_before = referrers
+            .iter()
+            .any(|(row, writer, seq)| row == key && op.saw(*writer, *seq));
+        let home = merge::row_home(conn, claim.child, named).await?;
+        let foreign = home.is_some_and(|home| home != op.space);
+        let by_another = seen.iter().any(|writer| *writer != op.writer);
+        if foreign || (by_another && !named_before) {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// Whether a retained version of a `claim.referrer` row other than `key` names `named`.
-async fn named_by_another(
+/// The retained versions of `claim.referrer` rows that name `named`: each row and the version's
+/// writer and sequence.
+async fn referrer_versions(
     conn: &mut SqliteConnection,
     claim: &Claim,
     named: &str,
-    key: &str,
-) -> SyncResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM sync_version_refs
-            WHERE ref_key = ? AND table_id = ? AND group_id = ? AND field = ? AND row_key <> ?
-         )",
+) -> SyncResult<Vec<(String, WriterId, Seq)>> {
+    let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT r.row_key, v.writer_id, v.seq
+         FROM sync_version_refs r JOIN sync_register_versions v
+            ON v.table_id = r.table_id AND v.row_key = r.row_key AND v.group_id = r.group_id
+               AND v.writer_id = r.writer_id
+         WHERE r.ref_key = ? AND r.table_id = ? AND r.group_id = ? AND r.field = ?",
     )
     .bind(named)
     .bind(table_param(claim.referrer.id))
     .bind(i64::from(claim.group.get()))
     .bind(field_param(claim.field)?)
-    .bind(key)
-    .fetch_one(&mut *conn)
-    .await?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(row, writer, seq)| Ok((row, writer_id(&writer)?, seq_param(seq)?)))
+        .collect()
 }
 
-/// Whether a retained version of row `key` of `claim.referrer` names `named`.
-async fn named_before(
-    conn: &mut SqliteConnection,
-    claim: &Claim,
-    named: &str,
-    key: &str,
-) -> SyncResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM sync_version_refs
-            WHERE ref_key = ? AND table_id = ? AND group_id = ? AND field = ? AND row_key = ?
-         )",
-    )
-    .bind(named)
-    .bind(table_param(claim.referrer.id))
-    .bind(i64::from(claim.group.get()))
-    .bind(field_param(claim.field)?)
-    .bind(key)
-    .fetch_one(&mut *conn)
-    .await?)
-}
-
-/// Whether an operation of `writer` created row `key` of `table`.
-async fn created_by(
+/// The recorded creations of row `key` of `table`, as writers and sequences.
+async fn creations(
     conn: &mut SqliteConnection,
     table: TableId,
     key: &str,
-    writer: WriterId,
-) -> SyncResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM sync_row_creations WHERE table_id = ? AND row_key = ? AND writer_id = ?
-         )",
+) -> SyncResult<Vec<(WriterId, Seq)>> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT writer_id, seq FROM sync_row_creations WHERE table_id = ? AND row_key = ?",
     )
     .bind(table_param(table))
     .bind(key)
-    .bind(writer.as_bytes().as_slice())
-    .fetch_one(&mut *conn)
-    .await?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(writer, seq)| Ok((writer_id(&writer)?, seq_param(seq)?)))
+        .collect()
+}
+
+fn seq_param(seq: i64) -> SyncResult<Seq> {
+    Seq::try_from(seq).map_err(|_| corrupt("stored sequence out of range"))
 }
 
 fn field_param(field: usize) -> SyncResult<i64> {

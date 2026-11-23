@@ -1,22 +1,22 @@
 //! Containment at apply: an operation of a shared space that writes, deletes, or creates a row
-//! outside that space is held, a `ReferencedBy` parent keeps one referrer, rows whose parents
-//! resolve in the space and roots with outward references apply, versions written outside the
-//! batch's space are base versions any home version displaces, and unique classes are per space.
+//! outside that space is held, a `ReferencedBy` parent keeps one referrer its writer saw, a
+//! concurrent second referrer converges in either order, rows whose parents resolve in the space
+//! and roots with outward references apply, versions written outside the batch's space are base
+//! versions any home version displaces, and unique classes are per space.
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Envelope, Field, GroupValue, RowKey, SpaceId, Value,
-    VersionVector,
+    Change, ChangeAction, Content, Envelope, Field, GroupValue, Header, HlcClock, Operation, RowKey,
+    Seq, SpaceId, Value, VersionVector, WriterId,
 };
 
-use super::authorization::seal_after;
 use super::block_on;
 use super::engine::replicas;
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Replica, VAULT_ID, converge, quoted};
+use super::replica::{Identity, Replica, VAULT_ID, converge, quoted};
 use super::seal_firewall::{NOTE_SQL, Shared, project_b_sql, row_space, sealed_create};
 use crate::manifest::MergeKind;
 use crate::manifest::vault::{chat, projects, quick_notes};
-use crate::{ApplyReport, StoreOutcome};
+use crate::{ApplyReport, SpaceContext, StoreOutcome};
 
 const CONVERSATION: &str = "conversation-1";
 const CHANNEL: &str = "channel-1";
@@ -59,84 +59,377 @@ async fn shared_vault(salt: u8) -> (Replica, Shared) {
     (replica, shared)
 }
 
-/// The next operation of the shared space's writer carrying `changes`.
-async fn forged(replica: &mut Replica, shared: &Shared, changes: Vec<Change>) -> Vec<u8> {
-    let page = replica
+/// The last operation `writer` sealed into `ctx`, as `source` holds it.
+async fn last_op(source: &mut Replica, ctx: &SpaceContext, writer: WriterId) -> Vec<u8> {
+    let page = source
         .engine
-        .ops_after(
-            &mut replica.conn,
-            &shared.ctx,
-            &VersionVector::new(),
-            1024 * 1024,
-        )
+        .ops_after(&mut source.conn, ctx, &VersionVector::new(), 1024 * 1024)
         .await
         .unwrap();
-    let last = page
-        .ops
-        .iter()
+    page.ops
+        .into_iter()
         .filter_map(|bytes| {
-            let operation = Envelope::decode(bytes).unwrap().operation().unwrap();
-            (operation.writer == shared.writer.id()).then_some((operation.seq, bytes))
+            let operation = Envelope::decode(&bytes).unwrap().operation().unwrap();
+            (operation.writer == writer).then_some((operation.seq, bytes))
         })
         .max_by_key(|(seq, _)| *seq)
-        .expect("the shared writer sealed an operation")
+        .expect("the writer sealed an operation")
         .1
-        .clone();
-    let revision = Envelope::decode(&last)
-        .unwrap()
-        .operation()
-        .unwrap()
-        .header
-        .authorization_revision;
-    seal_after(
-        &last,
-        &shared.writer.key,
-        Content::Changes(changes),
-        revision,
-        replica.now_ms + 1,
-    )
 }
 
-/// Applies `changes` from the shared space's writer on a fresh installation of `replica`, after
-/// running `prepare` there.
+/// The operations `writer` sealed into `ctx`, as `source` holds them, in sequence order.
+async fn ops_of(source: &mut Replica, ctx: &SpaceContext, writer: WriterId) -> Vec<Vec<u8>> {
+    let page = source
+        .engine
+        .ops_after(&mut source.conn, ctx, &VersionVector::new(), 1024 * 1024)
+        .await
+        .unwrap();
+    let mut ops: Vec<(Seq, Vec<u8>)> = page
+        .ops
+        .into_iter()
+        .filter_map(|bytes| {
+            let operation = Envelope::decode(&bytes).unwrap().operation().unwrap();
+            (operation.writer == writer).then_some((operation.seq, bytes))
+        })
+        .collect();
+    ops.sort_by_key(|(seq, _)| *seq);
+    ops.into_iter().map(|(_, bytes)| bytes).collect()
+}
+
+/// The next operation of `writer` after its last on `source`, carrying `changes` and depending
+/// on `dependencies`.
+async fn next_op(
+    source: &mut Replica,
+    ctx: &SpaceContext,
+    writer: &Identity,
+    changes: Vec<Change>,
+    dependencies: Vec<(WriterId, Seq)>,
+) -> Vec<u8> {
+    let last = last_op(source, ctx, writer.id()).await;
+    let envelope = Envelope::decode(&last).unwrap();
+    let previous = envelope.operation().unwrap();
+    Operation {
+        space: previous.space,
+        writer: previous.writer,
+        seq: previous.seq + 1,
+        previous_hash: envelope.hash(),
+        header: Header {
+            clock: HlcClock::new(previous.header.clock).tick(source.now_ms + 1),
+            manifest_version: previous.header.manifest_version,
+            authorization_revision: previous.header.authorization_revision,
+            key_epoch: 0,
+            group_continues: false,
+            dependencies,
+        },
+        content: Content::Changes(changes),
+    }
+    .seal(&writer.key)
+    .unwrap()
+    .into_bytes()
+}
+
+/// Stores `ops` on `receiver` and applies them.
+async fn receive(receiver: &mut Replica, ctx: &SpaceContext, ops: &[Vec<u8>]) -> ApplyReport {
+    let outcomes = receiver
+        .engine
+        .store_many(&mut receiver.conn, ctx, ops, receiver.now_ms + 1)
+        .await
+        .unwrap();
+    assert!(
+        outcomes.iter().all(|outcome| matches!(
+            outcome,
+            StoreOutcome::Stored { held: None } | StoreOutcome::Duplicate
+        )),
+        "{outcomes:?}"
+    );
+    receiver
+        .engine
+        .apply(&mut receiver.conn, ctx, None, receiver.now_ms + 1)
+        .await
+        .unwrap()
+}
+
+/// Applies `changes` from the shared space's writer on a fresh installation of `replica`.
 async fn receive_on_clone(
     replica: &mut Replica,
     shared: &Shared,
     index: usize,
-    prepare: &str,
     changes: Vec<Change>,
 ) -> (Replica, ApplyReport) {
-    let bytes = forged(replica, shared, changes).await;
+    let bytes = next_op(replica, &shared.ctx, &shared.writer, changes, Vec::new()).await;
     let mut receiver = replica.clone_installation(index).await;
-    if !prepare.is_empty() {
-        receiver.exec(prepare).await;
-    }
-    let outcomes = receiver
+    let report = receive(&mut receiver, &shared.ctx, &[bytes]).await;
+    (receiver, report)
+}
+
+/// Enrolls device `index` in the shared space and returns an installation of that device whose
+/// writer has sealed a task under the root into the space.
+async fn member(
+    replica: &mut Replica,
+    shared: &mut Shared,
+    index: usize,
+    seed: u8,
+) -> (Replica, Identity) {
+    let mut writer = shared.enroll(replica, index, seed).await;
+    let mut device = replica.clone_installation(index).await;
+    device.exec(&task_sql("task-m", "Review", 2)).await;
+    let sealed = device
         .engine
-        .store_many(
-            &mut receiver.conn,
+        .seal(
+            &mut device.conn,
             &shared.ctx,
-            &[bytes],
-            receiver.now_ms + 1,
+            &mut writer.local(),
+            device.now_ms,
         )
         .await
         .unwrap();
-    assert!(
-        matches!(outcomes[..], [StoreOutcome::Stored { held: None }]),
-        "{outcomes:?}"
-    );
-    let report = receiver
-        .engine
-        .apply(&mut receiver.conn, &shared.ctx, None, receiver.now_ms + 1)
-        .await
-        .unwrap();
-    (receiver, report)
+    assert!(sealed.sealed_ops >= 1, "{sealed:?}");
+    assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+    (device, writer)
+}
+
+/// The shared writer's latest operation as a dependency.
+async fn after_shared(replica: &mut Replica, shared: &Shared) -> Vec<(WriterId, Seq)> {
+    let last = last_op(replica, &shared.ctx, shared.writer.id()).await;
+    let seq = Envelope::decode(&last).unwrap().operation().unwrap().seq;
+    vec![(shared.writer.id(), seq)]
 }
 
 fn renamed(mut change: Change, key: &str) -> Change {
     change.row = RowKey::new(key).unwrap();
     change
 }
+
+/// `channel` renamed to `key` and naming `conversation`.
+fn naming(channel: Change, key: &str, conversation: &str) -> Change {
+    let mut change = renamed(channel, key);
+    for group in &mut change.groups {
+        let fields = group
+            .value
+            .fields()
+            .iter()
+            .map(|field| match field {
+                Field::Text(text) if text == CONVERSATION => Field::Text(conversation.into()),
+                other => other.clone(),
+            })
+            .collect();
+        *group = GroupValue::new(
+            chat::CHANNELS_TABLE,
+            group.group,
+            Value::new(fields).unwrap(),
+        );
+    }
+    change
+}
+
+/// SQL for a conversation of [`PROJECT`] with key `key`.
+fn conversation_sql(key: &str) -> String {
+    format!(
+        "INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('{key}', '{PROJECT}', 'channel', {created}, {created}, {created});",
+        created = quoted("2027-01-01T00:00:00.000Z")
+    )
+}
+
+/// SQL for a channel `key` of [`PROJECT`] naming `conversation`.
+fn named_channel_sql(key: &str, conversation: &str) -> String {
+    format!(
+        "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at)
+         VALUES ('{key}', '{PROJECT}', '{conversation}', '{key}', {created}, {created});",
+        created = quoted("2027-01-01T00:00:00.000Z")
+    )
+}
+
+/// A shared vault whose writer sealed `conversation-2`, which no channel names, and a member
+/// installation that has seen it.
+async fn unnamed_conversation(salt: u8) -> (Replica, Shared, Replica, Identity) {
+    let (mut replica, mut shared) = shared_vault(salt).await;
+    replica.exec(&conversation_sql("conversation-2")).await;
+    let sealed = shared.seal(&mut replica).await;
+    assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+    let (device, member) = member(&mut replica, &mut shared, 7, salt.wrapping_add(10)).await;
+    (replica, shared, device, member)
+}
+
+async fn channels_named(replica: &mut Replica, conversation: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM chat_channels WHERE conversation_id = ?")
+        .bind(conversation)
+        .fetch_one(&mut replica.conn)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn apply_holds_a_member_create_of_an_existing_conversation_with_a_channel_naming_it() {
+    block_on(async {
+        let (mut replica, shared, mut device, member) = unnamed_conversation(84).await;
+        let conversation = sealed_create(
+            &mut replica,
+            &shared.ctx,
+            chat::CONVERSATIONS_TABLE,
+            "conversation-2",
+        )
+        .await;
+        let channel = sealed_create(&mut replica, &shared.ctx, chat::CHANNELS_TABLE, CHANNEL).await;
+        let seen = after_shared(&mut replica, &shared).await;
+        let bytes = next_op(
+            &mut device,
+            &shared.ctx,
+            &member,
+            vec![conversation, naming(channel, "channel-2", "conversation-2")],
+            seen,
+        )
+        .await;
+        let mut receiver = device.clone_installation(9).await;
+        let report = receive(&mut receiver, &shared.ctx, &[bytes]).await;
+        assert_eq!(report.applied, 0, "{report:?}");
+        assert!(report.held >= 1, "{report:?}");
+        assert_eq!(channels_named(&mut receiver, "conversation-2").await, 0);
+    });
+}
+
+#[test]
+fn apply_holds_a_member_channel_naming_a_conversation_it_created_after_another_writer() {
+    block_on(async {
+        let (mut replica, shared, mut device, member) = unnamed_conversation(85).await;
+        let conversation = sealed_create(
+            &mut replica,
+            &shared.ctx,
+            chat::CONVERSATIONS_TABLE,
+            "conversation-2",
+        )
+        .await;
+        let channel = sealed_create(&mut replica, &shared.ctx, chat::CHANNELS_TABLE, CHANNEL).await;
+        let seen = after_shared(&mut replica, &shared).await;
+        let mut receiver = device.clone_installation(9).await;
+        let create = next_op(&mut device, &shared.ctx, &member, vec![conversation], seen).await;
+        let report = receive(&mut receiver, &shared.ctx, &[create]).await;
+        assert_eq!(report.held, 0, "{report:?}");
+        assert_eq!(report.applied, 1, "{report:?}");
+
+        let claim = next_op(
+            &mut receiver,
+            &shared.ctx,
+            &member,
+            vec![naming(channel, "channel-2", "conversation-2")],
+            Vec::new(),
+        )
+        .await;
+        let report = receive(&mut receiver, &shared.ctx, &[claim]).await;
+        assert_eq!(report.applied, 0, "{report:?}");
+        assert!(report.held >= 1, "{report:?}");
+        assert_eq!(channels_named(&mut receiver, "conversation-2").await, 0);
+    });
+}
+
+#[test]
+fn apply_admits_a_channel_naming_a_conversation_its_writer_created_earlier() {
+    block_on(async {
+        let (mut replica, shared, _, _) = unnamed_conversation(86).await;
+        let channel = sealed_create(&mut replica, &shared.ctx, chat::CHANNELS_TABLE, CHANNEL).await;
+        let (mut receiver, report) = receive_on_clone(
+            &mut replica,
+            &shared,
+            2,
+            vec![naming(channel, "channel-2", "conversation-2")],
+        )
+        .await;
+        assert_eq!(
+            report.held, 0,
+            "a group split by its writer applies: {report:?}"
+        );
+        assert_eq!(channels_named(&mut receiver, "conversation-2").await, 1);
+    });
+}
+
+/// The channels, conversations, tasks, and recorded homes of a replica.
+async fn chat_state(replica: &mut Replica) -> Vec<(i64, String, Option<Vec<u8>>, String)> {
+    sqlx::query_as(
+        "SELECT r.table_id, r.row_key, r.space_id, COALESCE(c.conversation_id, '')
+         FROM sync_rows r LEFT JOIN chat_channels c ON r.row_key = c.id
+         ORDER BY r.table_id, r.row_key",
+    )
+    .fetch_all(&mut replica.conn)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn apply_converges_concurrent_referrers_of_one_conversation_in_either_order() {
+    block_on(async {
+        let (mut replica, mut shared) = shared_vault(87).await;
+        let (mut device, mut member) = member(&mut replica, &mut shared, 7, 97).await;
+        let mut first = replica.clone_installation(1).await;
+        let mut second = replica.clone_installation(2).await;
+        receive(
+            &mut first,
+            &shared.ctx,
+            &ops_of(&mut device, &shared.ctx, member.id()).await,
+        )
+        .await;
+        receive(
+            &mut second,
+            &shared.ctx,
+            &ops_of(&mut device, &shared.ctx, member.id()).await,
+        )
+        .await;
+
+        for (source, channel, task) in [
+            (&mut replica, "channel-a", "task-w2"),
+            (&mut device, "channel-b", "task-m2"),
+        ] {
+            source
+                .exec(&format!(
+                    "{}{}",
+                    conversation_sql("conversation-3"),
+                    named_channel_sql(channel, "conversation-3")
+                ))
+                .await;
+            let writer = if channel == "channel-a" {
+                &mut shared.writer
+            } else {
+                &mut member
+            };
+            let sealed = source
+                .engine
+                .seal(&mut source.conn, &shared.ctx, &mut writer.local(), source.now_ms)
+                .await
+                .unwrap();
+            assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+            source.exec(&task_sql(task, "Follow up", 3)).await;
+            let sealed = source
+                .engine
+                .seal(&mut source.conn, &shared.ctx, &mut writer.local(), source.now_ms)
+                .await
+                .unwrap();
+            assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+        }
+        let from_shared = ops_of(&mut replica, &shared.ctx, shared.writer.id()).await;
+        let from_member = ops_of(&mut device, &shared.ctx, member.id()).await;
+
+        for (receiver, order) in [
+            (&mut first, [&from_shared, &from_member]),
+            (&mut second, [&from_member, &from_shared]),
+        ] {
+            for ops in order {
+                let report = receive(receiver, &shared.ctx, ops).await;
+                assert_eq!(report.held, 0, "{report:?}");
+            }
+            for task in ["task-w2", "task-m2"] {
+                let count: i64 =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM project_tasks WHERE id = ?")
+                        .bind(task)
+                        .fetch_one(&mut receiver.conn)
+                        .await
+                        .unwrap();
+                assert_eq!(count, 1, "{task} applies, so its writer is not blocked");
+            }
+        }
+        assert_eq!(chat_state(&mut first).await, chat_state(&mut second).await);
+    });
+}
+
 
 /// `change` as a tombstone, or as a write of its groups that are not immutable.
 fn acting(replica: &Replica, mut change: Change, action: ChangeAction) -> Change {
@@ -183,7 +476,7 @@ fn apply_holds_shared_space_changes_to_rows_outside_the_space() {
         ];
         for (index, (case, change)) in (1..).zip(cases) {
             let (mut receiver, report) =
-                receive_on_clone(&mut replica, &shared, index, "", vec![change]).await;
+                receive_on_clone(&mut replica, &shared, index, vec![change]).await;
             assert_eq!(report.applied, 0, "{case}: {report:?}");
             assert!(report.held >= 1, "{case}: {report:?}");
             assert_eq!(
@@ -209,79 +502,7 @@ fn apply_holds_shared_space_changes_to_rows_outside_the_space() {
     });
 }
 
-#[test]
-fn apply_holds_a_channel_create_naming_an_existing_conversation() {
-    block_on(async {
-        let (mut replica, shared) = shared_vault(82).await;
-        replica
-            .exec(&format!(
-                "INSERT INTO chat_conversations
-                    (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-                 VALUES ('conversation-2', '{PROJECT}', 'channel', {created}, {created},
-                         {created});",
-                created = quoted("2027-01-01T00:00:00.000Z")
-            ))
-            .await;
-        let mut shared = shared;
-        let sealed = shared.seal(&mut replica).await;
-        assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
-        let channel = sealed_create(&mut replica, &shared.ctx, chat::CHANNELS_TABLE, CHANNEL).await;
-        let mut change = renamed(channel, "channel-2");
-        for group in &mut change.groups {
-            let fields = group
-                .value
-                .fields()
-                .iter()
-                .map(|field| match field {
-                    Field::Text(text) if text == CONVERSATION => {
-                        Field::Text("conversation-2".into())
-                    }
-                    other => other.clone(),
-                })
-                .collect();
-            *group = GroupValue::new(
-                chat::CHANNELS_TABLE,
-                group.group,
-                Value::new(fields).unwrap(),
-            );
-        }
-        let created_elsewhere = format!(
-            "UPDATE sync_row_creations SET writer_id = {}
-             WHERE table_id = {} AND row_key = 'conversation-2'",
-            quoted_blob(&[0xAA; 16]),
-            chat::CONVERSATIONS_TABLE.0
-        );
-        let (mut receiver, report) = receive_on_clone(
-            &mut replica,
-            &shared,
-            1,
-            &created_elsewhere,
-            vec![change.clone()],
-        )
-        .await;
-        assert_eq!(report.applied, 0, "{report:?}");
-        assert!(report.held >= 1, "{report:?}");
-        assert_eq!(
-            receiver
-                .count("SELECT COUNT(*) FROM chat_channels WHERE id = 'channel-2'")
-                .await,
-            0
-        );
 
-        let (mut receiver, report) =
-            receive_on_clone(&mut replica, &shared, 2, "", vec![change]).await;
-        assert_eq!(
-            report.held, 0,
-            "a group split by its writer applies: {report:?}"
-        );
-        assert_eq!(
-            receiver
-                .count("SELECT COUNT(*) FROM chat_channels WHERE id = 'channel-2'")
-                .await,
-            1
-        );
-    });
-}
 
 #[test]
 fn apply_admits_rows_under_the_root_and_a_root_with_outward_references() {
@@ -295,7 +516,7 @@ fn apply_admits_rows_under_the_root_and_a_root_with_outward_references() {
             acting(&replica, project, ChangeAction::Write),
             renamed(task, "task-new"),
         ];
-        let (mut receiver, report) = receive_on_clone(&mut replica, &shared, 1, "", changes).await;
+        let (mut receiver, report) = receive_on_clone(&mut replica, &shared, 1, changes).await;
         assert_eq!(report.held, 0, "{report:?}");
         assert_eq!(report.applied, 1, "{report:?}");
         assert_eq!(

@@ -5,8 +5,8 @@
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, DeviceRole, Envelope, Proposal, RowKey, ScopeKind, ScopeRoot,
-    SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
+    Change, ChangeAction, Content, DeviceRole, Digest32, Envelope, Proposal, RowKey, ScopeKind,
+    ScopeRoot, SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
 };
 use sqlx::Connection;
 
@@ -30,6 +30,9 @@ const PROJECT_B: &str = "project-b";
 pub(super) struct Shared {
     pub(super) ctx: SpaceContext,
     pub(super) writer: Identity,
+    /// The writer that sequences the space's authorization log.
+    anchor: Identity,
+    charter: Digest32,
 }
 
 impl Shared {
@@ -102,7 +105,47 @@ impl Shared {
             &device_id(replica.index),
             None,
         );
-        Self { ctx, writer }
+        Self {
+            ctx,
+            writer,
+            anchor,
+            charter: charter.hash(),
+        }
+    }
+
+    /// Enrolls device `index` as a member of the space and returns a writer of that device.
+    pub(super) async fn enroll(&mut self, replica: &mut Replica, index: usize, seed: u8) -> Identity {
+        let admin = anchor_admin(&replica.person);
+        let proposal = sign_proposal(
+            &Proposal {
+                space: self.ctx.space,
+                charter: self.charter,
+                author: admin.public_key(),
+                created_at_ms: replica.now_ms as i64,
+                entry: enroll_entry(&replica.person, index, DeviceRole::Member),
+            },
+            &admin,
+        )
+        .unwrap();
+        replica
+            .engine
+            .sequence_proposal(
+                &mut replica.conn,
+                &self.ctx,
+                &proposal,
+                [0; 32],
+                &mut self.anchor.local(),
+                replica.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        Identity::new(
+            [seed; 32],
+            &device_key(&replica.person, index),
+            &device_id(index),
+            None,
+        )
     }
 
     /// Records the space's root as `state`, active or pending.

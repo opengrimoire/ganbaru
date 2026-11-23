@@ -18,12 +18,12 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
-    ADAPTER, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN, EMOJIS_TABLE,
-    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PRIORITIES_TABLE,
-    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE,
-    VIEW_PREFERENCES_TABLE, change_event_group, dependency_group, emoji_group, field_group,
-    folder_group, group_group, priority_group, project_group, section_group, status_group,
-    tag_link_group, task_group, value_group, view_preference_group,
+    ADAPTER, ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN,
+    EMOJIS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES,
+    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+    VALUES_TABLE, VIEW_PREFERENCES_TABLE, assignee_group, change_event_group, dependency_group,
+    emoji_group, field_group, folder_group, group_group, priority_group, project_group,
+    section_group, status_group, tag_link_group, task_group, value_group, view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -571,6 +571,15 @@ fn validate_task(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     }
 }
 
+/// A person id field is null or a contact id.
+fn optional_person_id(field: &Field, what: &'static str) -> Result<(), AdapterError> {
+    match field {
+        Field::Null => Ok(()),
+        Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
+        _ => Err(AdapterError(what)),
+    }
+}
+
 /// A custom field value holds at most one scalar kind.
 fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == value_group::IDENTITY {
@@ -591,11 +600,7 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
     if present > 1 {
         return Err(AdapterError("project custom field value"));
     }
-    match person {
-        Field::Null => {}
-        Field::Text(id) if ganbaru_contacts::is_contact_id(id) => {}
-        _ => return Err(AdapterError("project custom field person")),
-    }
+    optional_person_id(person, "project custom field person")?;
     match checkbox {
         Field::Null | Field::Integer(0 | 1) => {}
         _ => return Err(AdapterError("project custom field checkbox")),
@@ -739,15 +744,23 @@ impl DomainAdapter for ProjectsAdapter {
             },
             VALUES_TABLE => validate_field_value(group, value),
             CHANGE_EVENTS_TABLE if group == change_event_group::CREATED => {
-                let [task, event_type, ..] = value.fields() else {
-                    return Err(AdapterError("project task change event"));
-                };
+                let [task, event_type, _, _, _, _, actor, _] =
+                    fields(value, "project task change event")?;
                 required(task, "project task change event task")?;
                 one_of(
                     event_type,
                     allowed::CHANGE_EVENT_TYPES,
                     "project task change event type",
-                )
+                )?;
+                optional_person_id(actor, "project task change event actor")
+            }
+            ASSIGNEES_TABLE if group == assignee_group::IDENTITY => {
+                let [task, person] = fields(value, "project task assignee")?;
+                required(task, "project task assignee task")?;
+                match person {
+                    Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
+                    _ => Err(AdapterError("project task assignee person")),
+                }
             }
             VIEW_PREFERENCES_TABLE if group == view_preference_group::IDENTITY => {
                 required_identity(value, "project view preference identity")
@@ -1226,6 +1239,67 @@ mod tests {
         assert!(
             adapter
                 .validate(VALUES_TABLE, value_group::VALUE, &double)
+                .is_err()
+        );
+    }
+
+    const PERSON: &str = "person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    #[test]
+    fn task_assignees_name_a_person_id() {
+        let adapter = ProjectsAdapter;
+        let assignee = |person: Field| value(vec![text("task-a"), person]);
+        assert!(
+            adapter
+                .validate(
+                    ASSIGNEES_TABLE,
+                    assignee_group::IDENTITY,
+                    &assignee(text(PERSON))
+                )
+                .is_ok()
+        );
+        for bad in [text("not-a-person"), Field::Null] {
+            assert!(
+                adapter
+                    .validate(ASSIGNEES_TABLE, assignee_group::IDENTITY, &assignee(bad))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn change_event_actors_are_null_or_person_ids() {
+        let adapter = ProjectsAdapter;
+        let event = |actor: Field| {
+            value(vec![
+                text("task-a"),
+                text("created"),
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                actor,
+                text("2026-01-01T00:00:00.000Z"),
+            ])
+        };
+        for good in [Field::Null, text(PERSON)] {
+            assert!(
+                adapter
+                    .validate(
+                        CHANGE_EVENTS_TABLE,
+                        change_event_group::CREATED,
+                        &event(good)
+                    )
+                    .is_ok()
+            );
+        }
+        assert!(
+            adapter
+                .validate(
+                    CHANGE_EVENTS_TABLE,
+                    change_event_group::CREATED,
+                    &event(text("someone"))
+                )
                 .is_err()
         );
     }

@@ -1170,6 +1170,29 @@ pub(crate) struct SelectedHead {
     pub(crate) kit_handovers: u32,
     /// The recovery key the head names.
     pub(crate) recovery_admin_key: AdminPublicKey,
+    /// The kit key the head names.
+    pub(crate) kit_key: AdminPublicKey,
+    /// The owner from each revision, the founder from 0.
+    pub(crate) owners: Vec<(u64, ganbaru_contacts::PersonPublicKey)>,
+    /// What each person the chain names holds, the owner included.
+    pub(crate) capabilities:
+        BTreeMap<ganbaru_contacts::PersonPublicKey, ganbaru_sync_contracts::Capabilities>,
+}
+
+/// Why the state `chain` derives from `charter` refuses `next`, or `Ok` when it admits it.
+/// Every record of `chain` must pass in order; no veto applies.
+#[cfg(test)]
+pub(crate) fn check_after(
+    charter: &SignedCharter,
+    chain: &[AuthorizationRecord],
+    next: &AuthorizationRecord,
+) -> Result<(), ganbaru_sync_contracts::ProposalRejection> {
+    let mut state = AuthState::from_charter(charter, Arc::default());
+    for record in chain {
+        state.check(record).expect("the chain passes");
+        state.advance(record, record.hash());
+    }
+    state.check(next)
 }
 
 /// What the stored `records` derive from `charter`, each carried by its writer at its sequence,
@@ -1209,6 +1232,14 @@ pub(crate) fn select_records(
         held: selection.held.clone(),
         kit_handovers: state.kit_handovers,
         recovery_admin_key: state.recovery_admin_key,
+        kit_key: state.kit_key,
+        owners: state.owners.as_ref().clone(),
+        capabilities: state
+            .people
+            .keys()
+            .chain(std::iter::once(&state.owner))
+            .map(|person| (*person, state.capabilities_of(person)))
+            .collect(),
     }
 }
 

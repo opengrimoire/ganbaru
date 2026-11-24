@@ -29,7 +29,7 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
     DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
     KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
-    SetRole, SignedCharter, SpaceId, SpaceMembership, VersionVector, WriterId,
+    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, VersionVector, WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -66,7 +66,7 @@ pub(crate) use selection::{EnrolledCache, Selection, enrolled_on_any_chain, sele
 use selection::{Outcome, Resolution, Stored, Walk};
 #[cfg(test)]
 pub(crate) use selection::{
-    ReversalCheck, SelectedHead, reversal_in_records, select_records, tour_spans,
+    ReversalCheck, SelectedHead, check_after, reversal_in_records, select_records, tour_spans,
 };
 
 /// An enrolled device as the selected chain leaves it.
@@ -156,8 +156,13 @@ struct DeviceState {
     /// Cutoffs of the removal, by writer.
     cutoffs: BTreeMap<WriterId, Seq>,
     /// The revision no operation of a writer of the device that no narrowing names may claim to
-    /// be older than: its enrollment, or the latest narrowing of its person.
+    /// be older than: its enrollment, 0 for a device its owner enrolled while owning the space,
+    /// or the latest narrowing of its person.
     floor: u64,
+    /// Whether the device's person owned the space when the device was enrolled. Such a device
+    /// writes nothing it held no capability for before its enrollment, so its enrollment
+    /// excludes nothing and its floor starts at 0, an ownership transfer later included.
+    by_owner: bool,
     /// What the first narrowing of the device's person that named a writer fixed for it, by
     /// writer.
     narrowed: BTreeMap<WriterId, Narrowed>,
@@ -169,7 +174,9 @@ struct DeviceState {
 }
 
 impl DeviceState {
-    /// A live device enrolled at `enrolled`, with no removal or narrowing.
+    /// A live device of `person` enrolled at `enrolled`, with no removal or narrowing, where
+    /// `owner` owns the space.
+    #[allow(clippy::too_many_arguments)]
     fn enrolled(
         device_key: DevicePublicKey,
         tls_fingerprint: [u8; 32],
@@ -178,7 +185,9 @@ impl DeviceState {
         role: DeviceRole,
         enrolled: u64,
         person: PersonPublicKey,
+        owner: &PersonPublicKey,
     ) -> Self {
+        let by_owner = person == *owner;
         Self {
             device_key,
             tls_fingerprint,
@@ -188,7 +197,8 @@ impl DeviceState {
             enrolled,
             removed: None,
             cutoffs: BTreeMap::new(),
-            floor: enrolled,
+            floor: if by_owner { 0 } else { enrolled },
+            by_owner,
             narrowed: BTreeMap::new(),
             encryption_key: None,
             person,
@@ -379,8 +389,13 @@ pub(crate) struct AuthState {
     /// Handovers on the chain that the kit key signed and no rotation vetoed.
     kit_handovers: u32,
     devices: BTreeMap<String, DeviceState>,
-    /// The charter's founder, who owns the space and holds every capability.
+    /// The person who owns the space and holds every capability: the charter's founder until
+    /// an ownership transfer names another, see [`Self::transfers_to`].
     owner: PersonPublicKey,
+    /// The owner from each revision that changed it, the founder from revision 0 first.
+    owners: Arc<Vec<(u64, PersonPublicKey)>>,
+    /// Whether the space is the personal space, whose ownership never moves.
+    personal: bool,
     /// Every other person the chain names, removed people included.
     people: Arc<BTreeMap<PersonPublicKey, PersonState>>,
     /// Admin keys the chain took away without removing a device, see
@@ -469,6 +484,7 @@ impl AuthState {
             DeviceRole::Admin(body.anchor_admin_key),
             0,
             body.founder,
+            &body.founder,
         );
         Self {
             space: body.space,
@@ -485,6 +501,8 @@ impl AuthState {
             kit_handovers: 0,
             devices: BTreeMap::from([(body.anchor_device_id.clone(), anchor)]),
             owner: body.founder,
+            owners: Arc::new(vec![(0, body.founder)]),
+            personal: matches!(body.kind, SpaceKind::Personal),
             people: Arc::default(),
             retired_admin_keys: Arc::default(),
             frozen_at: None,
@@ -559,14 +577,47 @@ impl AuthState {
     }
 
     /// The kit key, an installed recovery key where [`Self::recovery_admits`] it, and every
-    /// enrolled admin key whose device is not removed.
+    /// enrolled admin key whose device is not removed and belongs to the owner. The admin key of
+    /// a transfer candidate, see [`Self::transfers_to`], signs only the take of its own device.
     fn is_admin(&self, key: &AdminPublicKey) -> bool {
         *key == self.kit_key
             || self.recovery_admits(key)
-            || self
-                .devices
-                .values()
-                .any(|device| device.removed.is_none() && device.role == DeviceRole::Admin(*key))
+            || self.devices.values().any(|device| {
+                device.removed.is_none()
+                    && device.person == self.owner
+                    && device.role == DeviceRole::Admin(*key)
+            })
+    }
+
+    /// Whether a live device holds `key` as its admin key.
+    fn held_by_device(&self, key: &AdminPublicKey) -> bool {
+        self.devices
+            .values()
+            .any(|device| device.removed.is_none() && device.role == DeviceRole::Admin(*key))
+    }
+
+    /// Whether `person` may receive the space's ownership: in a shared space, a live person
+    /// other than the owner whose direct grant holds every capability this build knows and
+    /// never ends. An inherited grant mirrors another space's decision, so it never qualifies.
+    fn transfer_candidate(&self, person: &PersonPublicKey) -> bool {
+        !self.personal
+            && *person != self.owner
+            && self.people.get(person).is_some_and(|held| {
+                held.direct.is_some_and(|grant| {
+                    Capabilities::ALL.within(grant.capabilities) && grant.expires_at_ms.is_none()
+                })
+            })
+    }
+
+    /// The person a take in `record` transfers the space's ownership to: the target's person,
+    /// when the target is not the owner's device and its own admin key signed the take.
+    fn transfers_to(&self, record: &AuthorizationRecord) -> Option<PersonPublicKey> {
+        let Entry::Handover(handover) = &record.proposal.proposal.entry else {
+            return None;
+        };
+        let target = self.devices.get(&handover.new_anchor_device_id)?;
+        (target.person != self.owner && self.signer(record) == Some(Signer::Take))
+            .then_some(target.person)
     }
 
     /// Whether `key` is a recovery key the anchor installed and an admin here: in a state its
@@ -644,10 +695,8 @@ impl AuthState {
         if self.proposals.contains(&record.proposal.hash()) {
             return Err(ProposalRejection::Malformed);
         }
-        // A device-signed entry is signed by a device key, which its arm checks.
-        if proposal.device_author().is_none() && !self.is_admin(&proposal.author) {
-            return Err(ProposalRejection::NotAdmin);
-        }
+        // A handover names its signer through its target, see `signer`, which admits only admin
+        // keys, so it is checked before the admin check that would refuse a transfer.
         if let Entry::Handover(handover) = &proposal.entry {
             if record.epoch != self.epoch.wrapping_add(1) || self.epoch == u32::MAX {
                 return Err(ProposalRejection::HandoverConflict);
@@ -663,20 +712,32 @@ impl AuthState {
             {
                 return Err(ProposalRejection::DeviceRemoved);
             }
-            // The anchor sequences every entry, so only a device of the owner anchors.
-            if device.person != self.owner {
-                return Err(ProposalRejection::NotPermitted);
-            }
             // A handover is a take, signed by the admin key its target holds, unless the kit key
             // or an admitted installed recovery key signed it: those name any live desktop or
             // server, because the anchor that would sequence its promotion to admin may be lost.
-            if self.signer(record).is_none() {
+            let Some(signer) = self.signer(record) else {
                 return Err(ProposalRejection::NotAdmin);
+            };
+            // The anchor sequences every entry, so only a device of the owner anchors, unless
+            // the take transfers the ownership: the candidate's own key signs it, the person
+            // still holds full access, and no rotation waits, so the old owner's anchor seals
+            // every key epoch its own entries opened.
+            if device.person != self.owner {
+                if signer != Signer::Take || !self.transfer_candidate(&device.person) {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if self.pending.is_some() {
+                    return Err(ProposalRejection::RotationPending);
+                }
             }
             if !device.kind.may_be_admin() {
                 return Err(ProposalRejection::AdminNotDesktop);
             }
             return Ok(());
+        }
+        // A device-signed entry is signed by a device key, which its arm checks.
+        if proposal.device_author().is_none() && !self.is_admin(&proposal.author) {
+            return Err(ProposalRejection::NotAdmin);
         }
         if record.epoch != self.epoch || record.anchor_device_id != self.anchor_device_id {
             return Err(ProposalRejection::NotAnchor);
@@ -729,8 +790,25 @@ impl AuthState {
                 if matches!(role, DeviceRole::Admin(_)) && !device.kind.may_be_admin() {
                     return Err(ProposalRejection::AdminNotDesktop);
                 }
-                // An admin key is the owner's authority, so only a device of the owner holds one.
-                if matches!(role, DeviceRole::Admin(_)) && device.person != self.owner {
+                // An admin key is the owner's authority, so only a device of the owner holds one,
+                // apart from the offer of a transfer: the anchor's own key names an admin key for
+                // a device of a transfer candidate, which then signs only the take of its device.
+                if matches!(role, DeviceRole::Admin(_))
+                    && device.person != self.owner
+                    && (self.anchor_admin_key() != Some(proposal.author)
+                        || !self.transfer_candidate(&device.person))
+                {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                // The offered key is the candidate's own: one the chain ever named for another
+                // role would let its holder sign the candidate's take.
+                if let DeviceRole::Admin(key) = role
+                    && device.person != self.owner
+                    && (self.held_by_device(key)
+                        || *key == self.kit_key
+                        || *key == self.recovery_admin_key
+                        || self.retired_admin_keys.contains(key))
+                {
                     return Err(ProposalRejection::NotPermitted);
                 }
             }
@@ -1163,7 +1241,7 @@ impl AuthState {
         self.narrowings.contains(&revision)
             || self.devices.values().any(|device| {
                 device.removed == Some(revision)
-                    || (device.person != self.owner && device.enrolled == revision)
+                    || (!device.by_owner && device.enrolled == revision)
             })
     }
 
@@ -1220,6 +1298,7 @@ impl AuthState {
     fn advance(&mut self, record: &AuthorizationRecord, hash: Digest32) {
         let author = record.proposal.proposal.author;
         let signer = self.signer(record);
+        let transfer = self.transfers_to(record);
         self.revision = record.revision;
         self.entry_hash = hash;
         Arc::make_mut(&mut self.proposals).insert(record.proposal.hash());
@@ -1256,6 +1335,9 @@ impl AuthState {
                     Some(Signer::Recovery) => self.recovery_opened = Some(hash),
                     _ => {}
                 }
+                if let Some(owner) = transfer {
+                    self.transfer(owner, &handover.new_anchor_device_id, record.revision);
+                }
             }
             Entry::Enroll(enroll) => {
                 self.devices.insert(
@@ -1268,6 +1350,7 @@ impl AuthState {
                         enroll.role,
                         record.revision,
                         self.owner,
+                        &self.owner,
                     ),
                 );
             }
@@ -1319,6 +1402,7 @@ impl AuthState {
                         DeviceRole::Member,
                         record.revision,
                         certificate.person_key,
+                        &self.owner,
                     ),
                 );
             }
@@ -1413,10 +1497,56 @@ impl AuthState {
         self.retire((replaced != self.kit_key).then_some(replaced));
     }
 
-    /// Records admin keys the chain took away without removing a device.
+    /// Moves the space's ownership to `owner` with the take of their device `target` at
+    /// `revision`. The target's admin key becomes the only admin key and the kit key, until the
+    /// new anchor rotates the kit to the new owner's own; every other admin is demoted and the
+    /// previous kit and recovery keys retire, so nothing of the previous owner's authority
+    /// signs again. The previous recovery encryption key receives no later key epoch, and the
+    /// previous owner keeps a direct full access grant that never ends.
+    fn transfer(&mut self, owner: PersonPublicKey, target: &str, revision: u64) {
+        let Some(DeviceRole::Admin(target_key)) =
+            self.devices.get(target).map(|device| device.role)
+        else {
+            return;
+        };
+        let mut retired = vec![self.kit_key, self.recovery_admin_key];
+        for (device_id, device) in &mut self.devices {
+            if device_id != target && device.removed.is_none() {
+                if let DeviceRole::Admin(key) = device.role {
+                    retired.push(key);
+                }
+                device.role = DeviceRole::Member;
+            }
+        }
+        self.kit_key = target_key;
+        self.recovery_admin_key = target_key;
+        self.installer = None;
+        self.recovery_opened = None;
+        self.recovery_encryption_key = None;
+        self.retire(retired);
+        let previous = std::mem::replace(&mut self.owner, owner);
+        Arc::make_mut(&mut self.owners).push((revision, owner));
+        if let Some(held) = Arc::make_mut(&mut self.people).get_mut(&owner) {
+            held.direct = None;
+            held.inherited = None;
+            held.removed = None;
+        }
+        let full = Grant {
+            capabilities: Capabilities::ALL,
+            expires_at_ms: None,
+        };
+        self.set_grant(&previous, false, Some(full), revision);
+    }
+
+    /// Records admin keys the chain took away without removing a device. A key a live device
+    /// still holds stays that device's: after a transfer the anchor's admin key is also the kit
+    /// key until the kit rotates away from it.
     fn retire(&mut self, keys: impl IntoIterator<Item = AdminPublicKey>) {
-        let mut keys = keys.into_iter().peekable();
-        if keys.peek().is_some() {
+        let keys: Vec<AdminPublicKey> = keys
+            .into_iter()
+            .filter(|key| !self.held_by_device(key))
+            .collect();
+        if !keys.is_empty() {
             Arc::make_mut(&mut self.retired_admin_keys).extend(keys);
         }
     }
@@ -1455,8 +1585,23 @@ impl AuthState {
                     revoked.push(Revocation::Key(self.recovery_admin_key));
                 }
                 if proposal.author == self.kit_key && *recovery_admin_key != self.kit_key {
-                    revoked.push(Revocation::Key(self.kit_key));
+                    // The anchor key a transfer made the kit key stays the anchor's.
+                    if !self.held_by_device(&self.kit_key) {
+                        revoked.push(Revocation::Key(self.kit_key));
+                    }
                     revoked.push(Revocation::KitRotation(self.kit_key));
+                }
+                revoked
+            }
+            // A transfer retires the previous owner's kit as a rotation away from it does, so
+            // a handover that kit signs outside the transfer's ancestry is vetoed.
+            Entry::Handover(_) if self.transfers_to(record).is_some() => {
+                let mut revoked = vec![
+                    Revocation::Key(self.kit_key),
+                    Revocation::KitRotation(self.kit_key),
+                ];
+                if self.recovery_admin_key != self.kit_key {
+                    revoked.push(Revocation::Key(self.recovery_admin_key));
                 }
                 revoked
             }
@@ -1788,7 +1933,7 @@ pub(crate) async fn rederive(
         .bind(device.removed.map(seq_i64).transpose()?)
         .bind(i64::from(selection.held.contains(device_id)))
         .bind(device.person.as_bytes().as_slice())
-        .bind(seq_i64(device.writer_floor(&selection.state.owner, None))?)
+        .bind(seq_i64(device.writer_floor(None))?)
         .execute(&mut *conn)
         .await?;
         for (writer, narrowed) in &device.narrowed {
@@ -1816,7 +1961,7 @@ pub(crate) async fn rederive(
         let cut = match selection.state.devices.get(&writer.device_id) {
             Some(device) => {
                 let narrowed = device.narrowed.get(&writer.id).copied();
-                let floor = device.writer_floor(&selection.state.owner, narrowed);
+                let floor = device.writer_floor(narrowed);
                 let below = below_floor(conn, space, writer.id, floor).await?;
                 device.cut(writer.id, narrowed, below)
             }
@@ -1866,12 +2011,8 @@ async fn below_floor(
 impl DeviceState {
     /// The floor of a writer of the device that `narrowed` names, or of one no narrowing names
     /// when `None`: the revision no operation of it that changes rows may claim to be older
-    /// than. The owner holds every capability at every revision, so the owner's devices have
-    /// none (0).
-    fn writer_floor(&self, owner: &PersonPublicKey, narrowed: Option<Narrowed>) -> u64 {
-        if self.person == *owner {
-            return 0;
-        }
+    /// than, see [`DeviceState::floor`].
+    fn writer_floor(&self, narrowed: Option<Narrowed>) -> u64 {
         narrowed.map_or(self.floor, |narrowed| narrowed.floor)
     }
 
@@ -1907,14 +2048,32 @@ async fn write_people(
         .bind(space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
-    sqlx::query(
-        "INSERT INTO sync_people (space_id, person_key, is_owner, admitted_revision)
-         VALUES (?, ?, 1, 0)",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(state.owner.as_bytes().as_slice())
-    .execute(&mut *conn)
-    .await?;
+    sqlx::query("DELETE FROM sync_space_owners WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    if !state.people.contains_key(&state.owner) {
+        sqlx::query(
+            "INSERT INTO sync_people (space_id, person_key, is_owner, admitted_revision)
+             VALUES (?, ?, 1, 0)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(state.owner.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    }
+    for (revision, owner) in state.owners.iter() {
+        sqlx::query(
+            "INSERT INTO sync_space_owners (space_id, revision, person_key) VALUES (?, ?, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(seq_i64(*revision)?)
+        .bind(owner.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    }
+    // An owner a transfer named keeps the history of what they held before it, which judges
+    // their operations sealed under an earlier revision.
     for (person, held) in state.people.iter() {
         let bits = |grant: Option<Grant>| grant.map(|grant| i64::from(grant.capabilities.bits()));
         let ends = |grant: Option<Grant>| grant.and_then(|grant| grant.expires_at_ms);
@@ -1923,10 +2082,11 @@ async fn write_people(
                 (space_id, person_key, is_owner, direct_capabilities, direct_expires_at_ms,
                  inherited_capabilities, inherited_expires_at_ms, admitted_revision,
                  removed_revision)
-             VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
         .bind(person.as_bytes().as_slice())
+        .bind(i64::from(*person == state.owner))
         .bind(bits(held.direct))
         .bind(ends(held.direct))
         .bind(bits(held.inherited))

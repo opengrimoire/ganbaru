@@ -37,7 +37,7 @@ fn now(replica: &Replica) -> i64 {
 }
 
 /// `entry` for the space `space` with charter `charter`, signed by `signer` as a device signs it.
-fn signed_in(
+pub(super) fn signed_in(
     space: SpaceId,
     charter: Digest32,
     signer: &DeviceKeyPair,
@@ -144,7 +144,12 @@ pub(super) fn proven_device(
 }
 
 /// The device of `holder` named `device`, with key `index` and TLS identity `tls`.
-fn person_device(holder: &PersonKeyPair, device: &str, index: usize, tls: usize) -> Entry {
+pub(super) fn person_device(
+    holder: &PersonKeyPair,
+    device: &str,
+    index: usize,
+    tls: usize,
+) -> Entry {
     let certificate = DeviceCertificate {
         person_key: holder.public_key(),
         device_id: device.to_owned(),
@@ -1206,5 +1211,36 @@ fn a_pending_person_removal_lists_every_device_of_the_person() {
                 .unwrap()
                 .is_empty()
         );
+    });
+}
+
+/// A transfer moves the owner from its revision on, so the judge of an operation sealed under
+/// an earlier revision still treats its writer as the owner, and of a later one does not.
+#[test]
+fn the_judge_reads_the_owner_as_of_the_operations_revision() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 611).await;
+        let space = anchor.ctx.space;
+        sqlx::query(
+            "INSERT INTO sync_space_owners (space_id, revision, person_key) VALUES (?, 5, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(guest(0x72).public_key().as_bytes().as_slice())
+        .execute(&mut anchor.conn)
+        .await
+        .unwrap();
+        let owner = crate::authorization::OWNER_CAPABILITIES;
+        for (revision, held) in [
+            (0, owner),
+            (4, owner),
+            (5, Capabilities::NONE),
+            (9, Capabilities::NONE),
+        ] {
+            let judge =
+                crate::enforce::Judge::load(&mut anchor.conn, space, ANCHOR_DEVICE_ID, revision)
+                    .await
+                    .unwrap();
+            assert_eq!(judge.held(), held, "revision {revision}");
+        }
     });
 }

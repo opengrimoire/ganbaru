@@ -1,6 +1,7 @@
 import { render } from "svelte/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createDatabaseMentionRichText, createPageMentionRichText, createUserMentionRichText } from "$lib/notes/rich-text/core";
+import { clearNotesMentionLabels, registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import type { NotesResolvedCommentAnchor } from "$lib/notes/collaboration/comments";
 import type { NotesResolvedSuggestionAnchor } from "$lib/notes/collaboration/suggestions";
 import type { NotesRichText } from "$lib/notes/types";
@@ -8,6 +9,7 @@ import NotesRichTextInline from "./NotesRichTextInline.svelte";
 
 const PAGE_ID = "11111111-1111-4111-8111-111111111111";
 const DATABASE_ID = "22222222-2222-4222-8222-222222222222";
+const PERSON_ID = "33333333-3333-4333-8333-333333333333";
 
 /** Render the actual rich-text branch to verify editor metadata crosses the component boundary. */
 function renderReference(
@@ -20,6 +22,12 @@ function renderReference(
 }
 
 describe("rich-text local reference rendering", () => {
+  beforeEach(() => {
+    clearNotesMentionLabels();
+    registerNotesMentionLabelSource("page", (id) => (id === PAGE_ID ? "Project" : undefined));
+    registerNotesMentionLabelSource("user", (id) => (id === PERSON_ID ? "Agent" : undefined));
+  });
+
   it("renders a page mention as a semantic anchor with no extra copied text or regular link popover marker", () => {
     const html = renderReference([createPageMentionRichText(PAGE_ID, "Project")]);
     expect(html).toContain(`href="#notes?page=${PAGE_ID}"`);
@@ -60,7 +68,7 @@ describe("rich-text local reference rendering", () => {
   });
 
   it("keeps other mention kinds in their existing rendering branch", () => {
-    const html = renderReference([createUserMentionRichText(PAGE_ID, "Agent")]);
+    const html = renderReference([createUserMentionRichText(PERSON_ID, "")]);
     expect(html).not.toContain("data-notes-reference-id");
     expect(html).not.toContain("<a ");
     expect(html.replace(/<[^>]*>/gu, "")).toBe("Agent");

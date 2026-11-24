@@ -293,7 +293,7 @@
   onpointerleave={() => preview.scheduleClose()}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}{@render icon()}{/if}{text}</span>{:else}<span
+>{#if showIcon}{@render icon()}{/if}{itemText}</span>{:else}<span
   {...attributes}
   bind:this={element}
   use:mentionEvents
@@ -306,7 +306,7 @@
   onpointerleave={() => preview.scheduleClose()}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}{@render icon()}{/if}{text}</span>{/if}{#if preview.open && element}<NotesMentionPreviewCard
+>{#if showIcon}{@render icon()}{/if}{itemText}</span>{/if}{#if preview.open && element}<NotesMentionPreviewCard
   anchor={element}
   id={previewId}
   route={previewHeading.route}

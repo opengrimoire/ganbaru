@@ -192,7 +192,7 @@ fn assigning_refuses_a_malformed_person_id_and_a_missing_task() {
 
         for bad in [
             "",
-            "participant:local-owner",
+            "participant:not-a-person",
             "person:short",
             "not-a-person",
         ] {
@@ -222,7 +222,7 @@ fn the_schema_refuses_an_assignee_that_is_not_a_person_id() {
 
         let result = sqlx::query(
             "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
-             VALUES ('task-a', 'participant:local-owner', 'k')",
+             VALUES ('task-a', 'participant:not-a-person', 'k')",
         )
         .execute(&pool)
         .await;

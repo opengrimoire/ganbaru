@@ -2,6 +2,7 @@
 
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearNotesMentionLabels, registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import {
   notesPlainTextFromEditableRoot,
   notesTextSelectionFromEditableRoot,
@@ -19,6 +20,7 @@ import NotesRichTextInline from "./NotesRichTextInline.svelte";
 const PROJECT_ID = "33333333-3333-4333-8333-333333333333";
 const PROJECT_EMOJI = "\u{1F34E}";
 const GROUP_ID = "44444444-4444-4444-8444-444444444444";
+const PERSON_ID = "55555555-5555-4555-8555-555555555555";
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
@@ -59,6 +61,9 @@ function editableRoot(
 }
 
 beforeEach(() => {
+  clearNotesMentionLabels();
+  registerNotesMentionLabelSource("project", (id) => (id === PROJECT_ID ? "Eating plan" : undefined));
+  registerNotesMentionLabelSource("user", (id) => (id === PERSON_ID ? "Agent" : undefined));
   vi.useFakeTimers();
   loadTask.mockReset().mockResolvedValue({ task: { projectId: PROJECT_ID, title: "Plan meals" } });
 });
@@ -115,7 +120,7 @@ describe("rich-text object mention rendering", () => {
   });
 
   it("keeps people mentions as plain chips that do not navigate", () => {
-    const root = editableRoot([createUserMentionRichText(PROJECT_ID, "Agent")]);
+    const root = editableRoot([createUserMentionRichText(PERSON_ID, "")]);
     const chip = root.querySelector("[data-notes-mention-chip]");
     expect(chip?.getAttribute("data-notes-mention-type")).toBe("user");
     expect(chip?.hasAttribute("role")).toBe(false);
@@ -125,7 +130,7 @@ describe("rich-text object mention rendering", () => {
   it("opens the date editor from a date chip with the stored item, but not while text is selected", () => {
     const onEdit = vi.fn<(item: NotesDateMentionRichText, anchor: HTMLElement) => void>();
     const date = createDateMentionRichText(createDateMentionValue("2026-10-12", false), "Tomorrow");
-    const root = editableRoot([date, createUserMentionRichText(PROJECT_ID, "Agent")], onEdit);
+    const root = editableRoot([date, createUserMentionRichText(PERSON_ID, "")], onEdit);
     const [dateChip, userChip] = root.querySelectorAll<HTMLElement>("[data-notes-mention-chip]");
     expect(dateChip.getAttribute("aria-haspopup")).toBe("dialog");
     expect(userChip.hasAttribute("aria-haspopup")).toBe(false);
@@ -168,7 +173,7 @@ describe("rich-text mention previews", () => {
   });
 
   it("previews non-navigable people mentions without a route", async () => {
-    const root = editableRoot([createUserMentionRichText(PROJECT_ID, "Agent")]);
+    const root = editableRoot([createUserMentionRichText(PERSON_ID, "")]);
     const card = await hoverPreview(root.querySelector("[data-notes-mention-chip]"));
     expect(previewParts(card)).toEqual({ route: undefined, title: "Agent" });
   });

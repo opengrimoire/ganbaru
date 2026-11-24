@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod enrollment;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 mod founding;
 #[cfg(test)]
@@ -399,6 +400,11 @@ impl Spaces {
         runtime: &RuntimeState,
         view: &mut SyncStatusView,
     ) -> Result<bool, String> {
+        // A request this device proves installs the charter of its space, which joins the
+        // contexts below. A failed enrollment step never stops the pass.
+        if let Err(error) = enrollment::prove(personal, manager).await {
+            eprintln!("sync: prove a device enrollment: {error}");
+        }
         let contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, options.records)
             .await?;
@@ -408,6 +414,9 @@ impl Spaces {
             return Ok(false);
         }
         let own_device_id = manager.device_id()?;
+        if let Err(error) = enrollment::issue(personal, &own_device_id, &contexts).await {
+            eprintln!("sync: issue device enrollments: {error}");
+        }
         let parent_head = read_head(personal).await?.view.as_ref().map(log_head);
         let assets = personal.host.asset_store(&personal.files.vault_id)?;
         let mut answered = Vec::with_capacity(links.len());
@@ -684,6 +693,14 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         outcome.applied = self.apply_if_due(state).await?;
         if self.moves_operations(state) {
+            match self.forward_enrollments(state).await {
+                Ok(sealed) => outcome.more |= sealed && !self.links.is_empty(),
+                Err(error) => state
+                    .status
+                    .report(format!("forward device enrollments: {error}")),
+            }
+        }
+        if self.moves_operations(state) {
             // The exchange and the apply may have moved the anchor, so the outbox goes to the
             // anchor the log names now.
             let head = read_head(session).await?;
@@ -854,6 +871,33 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             Ok(done) => Ok(!done.revisions.is_empty() || done.more),
             Err(rejection) => Err(format!("maintain the people of the space: {rejection}")),
         }
+    }
+
+    /// Places the proven enrollment requests of the space in its outbox when the selected log
+    /// holds this device live. The next exchange carries them to the anchor; a desktop or
+    /// server that anchors the space and may sequence sequences its outbox here, since no
+    /// exchange reaches itself. Returns whether an entry was sealed.
+    async fn forward_enrollments(&self, state: &mut SpaceState) -> Result<bool, String> {
+        let Some(view) = read_head(self.session).await?.view else {
+            return Ok(false);
+        };
+        if crate::hub::log_refusal(&view, self.own_device_id).is_some() {
+            return Ok(false);
+        }
+        enrollment::forward(self.session, &view).await?;
+        #[cfg(desktop)]
+        if self.may_sequence
+            && view.anchor_device_id == self.own_device_id
+            && let Some(active) = state.writer.as_mut()
+        {
+            return self
+                .session
+                .sequence_own_outbox(active, &VersionVector::new())
+                .await;
+        }
+        #[cfg(not(desktop))]
+        let _ = state;
+        Ok(false)
     }
 
     /// Whether the selected log at `head` removed this device.

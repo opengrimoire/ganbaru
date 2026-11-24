@@ -439,6 +439,8 @@ pub(super) struct Replica {
     generation: u32,
     /// Clones made of this installation, so each draws distinct writers.
     clones: u32,
+    /// Further spaces the installation holds, each with its local writer, see [`Self::enter`].
+    held: Vec<(SpaceContext, Identity)>,
 }
 
 impl Replica {
@@ -493,7 +495,41 @@ impl Replica {
             salt,
             generation: 0,
             clones: 0,
+            held: Vec::new(),
         }
+    }
+
+    /// Adds `ctx` to the spaces the installation holds, written by `identity`.
+    pub(super) fn hold(&mut self, ctx: SpaceContext, identity: Identity) {
+        assert!(
+            !self.spaces().contains(&ctx.space),
+            "replica {} already holds the space",
+            self.index
+        );
+        self.held.push((ctx, identity));
+    }
+
+    /// Every space the installation holds, the one its helpers act in first.
+    pub(super) fn spaces(&self) -> Vec<SpaceId> {
+        std::iter::once(self.ctx.space)
+            .chain(self.held.iter().map(|(ctx, _)| ctx.space))
+            .collect()
+    }
+
+    /// Makes `space`, one the installation holds, the space its helpers act in: they seal,
+    /// store, apply, and serve that space with its local writer until the next call.
+    pub(super) fn enter(&mut self, space: SpaceId) {
+        if self.ctx.space == space {
+            return;
+        }
+        let position = self
+            .held
+            .iter()
+            .position(|(ctx, _)| ctx.space == space)
+            .unwrap_or_else(|| panic!("replica {} does not hold the space", self.index));
+        let (ctx, identity) = &mut self.held[position];
+        std::mem::swap(&mut self.ctx, ctx);
+        std::mem::swap(&mut self.identity, identity);
     }
 
     /// A clone of this installation's database and writer, as a restored backup would be. Its
@@ -525,6 +561,11 @@ impl Replica {
             salt: clone_salt(self.salt, self.clones),
             generation: self.generation,
             clones: 0,
+            held: self
+                .held
+                .iter()
+                .map(|(ctx, identity)| (ctx.clone(), identity.duplicate()))
+                .collect(),
         }
     }
 
@@ -535,6 +576,7 @@ impl Replica {
             self.identity.keys.is_none(),
             "a prepared replica holds no space keys"
         );
+        assert!(self.held.is_empty(), "a prepared replica holds one space");
         assert_eq!(
             self.person.public_key().to_text(),
             person().public_key().to_text(),
@@ -578,6 +620,7 @@ impl Replica {
             salt: prepared.salt,
             generation: prepared.generation,
             clones: prepared.clones,
+            held: Vec::new(),
         }
     }
 

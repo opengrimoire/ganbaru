@@ -1,12 +1,14 @@
 //! Two replicas, a coordinator and a linked computer, over an in-memory dialer: the pass
 //! converges every space, leaves an idle space alone, stops a space that closed or removed the
 //! device, keeps a failing or unreadable space from the others and from the personal schedule,
-//! and never offers a space that does not show the coordinator.
+//! never offers a space that does not show the coordinator, starts key epochs of every shared
+//! space, and moves the files each space reaches in both directions.
 
 use super::install_shared_charter;
 use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
+use crate::relay::{RelayTarget, claim_space};
 use crate::service::host::SyncHost;
 use crate::service::status::{SyncState, SyncStatusView};
 use crate::service::transport::{DialFuture, SyncDialer};
@@ -14,14 +16,25 @@ use crate::service::{Next, ServiceState, SyncRuntime, acquire, ensure_device_key
 use crate::writer::{MemoryKeyStore, SyncKeyStore};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
+use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::pairing::{Enrollment, PairingManager, encode_certificate};
+use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_LIFETIME, RelaySetupToken};
 use ganbaru_handoff::protocol::{self, ControlMessage, DeviceKind};
+use ganbaru_server::identity::RelayIdentity;
+use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
+use ganbaru_server::store::{RelayStore, RetentionPolicy};
+use ganbaru_sync::RelayKeys;
+use ganbaru_sync::assets::AssetRef;
+use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
+use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
 use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId, sign_charter};
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use tokio::net::TcpListener;
 
 const VAULT_ID: &str = "vault-space-pass";
 const COORDINATOR: &str = "device-desk";
@@ -96,6 +109,8 @@ struct HubDialer {
     dialed: Arc<Mutex<Vec<Dialed>>>,
     /// A space whose requests fail before they reach the hub.
     unreachable: Arc<Mutex<Option<String>>>,
+    /// Every request fails, as if the coordinator were switched off.
+    offline: Arc<AtomicBool>,
 }
 
 impl SyncDialer for HubDialer {
@@ -105,6 +120,9 @@ impl SyncDialer for HubDialer {
         message: ControlMessage,
     ) -> DialFuture<'a> {
         Box::pin(async move {
+            if self.offline.load(Ordering::Relaxed) {
+                return Err("the coordinator is switched off".to_string());
+            }
             let dialed = match &message {
                 ControlMessage::SyncSpaces { spaces, .. } => Some(Dialed::Handshake(
                     spaces.iter().map(|head| head.space_id.clone()).collect(),
@@ -412,6 +430,7 @@ struct Pair {
     member: Device,
     dialed: Arc<Mutex<Vec<Dialed>>>,
     unreachable: Arc<Mutex<Option<String>>>,
+    offline: Arc<AtomicBool>,
 }
 
 impl Pair {
@@ -420,12 +439,14 @@ impl Pair {
         let coordinator = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
         let dialed: Arc<Mutex<Vec<Dialed>>> = Arc::default();
         let unreachable: Arc<Mutex<Option<String>>> = Arc::default();
+        let offline: Arc<AtomicBool> = Arc::default();
         let member = Device::new(
             MEMBER,
             Arc::new(HubDialer {
                 device: coordinator.clone(),
                 dialed: dialed.clone(),
                 unreachable: unreachable.clone(),
+                offline: offline.clone(),
             }),
         )
         .await;
@@ -488,9 +509,85 @@ impl Pair {
             member,
             dialed,
             unreachable,
+            offline,
         };
         pair.settle().await;
         pair
+    }
+
+    /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
+    /// and claims the space on the relay with the admin key the shared charter names, the one
+    /// of the personal space.
+    async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
+        let engine = Engine::vault();
+        let ctx = SpaceContext {
+            space,
+            person_key: person().public_key(),
+        };
+        let keys = self.coordinator.host.key_store().expect("key store");
+        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &SpaceId::personal(VAULT_ID))
+            .expect("read admin key")
+            .expect("admin key");
+        let now = crate::now_ms().expect("clock");
+        let mut state = self.coordinator.state.lock().await;
+        let writer = state
+            .spaces
+            .states
+            .get_mut(&space)
+            .and_then(|space| space.writer.as_mut())
+            .expect("shared writer");
+        let holder = writer.space_keys().expect("shared space keys").clone();
+        let mut conn = acquire(&self.coordinator.pool).await.expect("connection");
+        let proposal = authority::propose(
+            space,
+            authority::charter_hash(&engine, &mut conn, &ctx)
+                .await
+                .expect("charter hash"),
+            &admin,
+            Entry::ServerConfig(ServerConfig {
+                server: Some(Server {
+                    mode: ServerMode::Relay,
+                    endpoints: relay.target.endpoints.clone(),
+                    certificate_fingerprint: relay.target.certificate_fingerprint,
+                }),
+            }),
+            now,
+        )
+        .expect("sign server configuration");
+        authority::sequence(
+            &engine,
+            &mut conn,
+            &ctx,
+            &mut writer.local(),
+            &proposal,
+            now,
+        )
+        .await
+        .expect("sequence server configuration")
+        .expect("the anchor accepts the server configuration");
+        let stored = engine
+            .space_keys(&mut conn, &ctx)
+            .await
+            .expect("stored space keys");
+        let relay_keys = RelayKeys::open(space, &stored, holder.as_ref());
+        let token = RelaySetupToken::generate().expect("setup token");
+        let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
+        relay
+            .store
+            .add_setup_token(&token, unix_time_ms() + lifetime)
+            .await
+            .expect("issue setup token");
+        claim_space(
+            &relay.target,
+            space,
+            LoopbackPolicy::Allow,
+            &token,
+            relay_keys.key(1).expect("epoch 1 key"),
+            &admin,
+            &[admin.public_key()],
+        )
+        .await
+        .expect("claim the space");
     }
 
     /// Runs passes on both devices until neither reports a problem and both are idle, which
@@ -857,5 +954,174 @@ fn an_unreadable_space_leaves_the_others_offered() {
             .find(|status| status.space == one.charter.space)
             .expect("space status");
         assert!(damaged.problem.is_some());
+    });
+}
+
+#[test]
+fn shared_spaces_start_key_epochs_every_device_opens() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        pair.settle().await;
+        for (device, name) in [(&pair.coordinator, "coordinator"), (&pair.member, "member")] {
+            let state = device.state.lock().await;
+            for space in [one.charter.space, two.charter.space] {
+                let writer = state
+                    .spaces
+                    .states
+                    .get(&space)
+                    .and_then(|space| space.writer.as_ref())
+                    .expect("shared writer");
+                assert!(
+                    writer.space_keys().is_some(),
+                    "the {name} holds no keys of {}",
+                    space.to_hex()
+                );
+            }
+        }
+    });
+}
+
+/// Stores `bytes` as a project icon in the vault of `device` and names it on `project`.
+async fn set_icon(device: &Device, project: &str, bytes: &[u8]) -> AssetRef {
+    let sha256: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let path = icon_path(&sha256, "image/webp").expect("icon path");
+    let asset = parse_icon_path(&path)
+        .expect("parse icon path")
+        .asset(u32::try_from(bytes.len()).expect("icon size"))
+        .expect("icon asset");
+    let file = asset.path(&device.host.vault());
+    std::fs::create_dir_all(file.parent().expect("icon folder")).expect("create icon folder");
+    std::fs::write(&file, bytes).expect("write icon");
+    sqlx::query("UPDATE projects SET icon = ?, icon_byte_size = ? WHERE id = ?")
+        .bind(format!("asset:{path}"))
+        .bind(i64::try_from(bytes.len()).expect("icon size"))
+        .bind(project)
+        .execute(&device.pool)
+        .await
+        .expect("name icon");
+    asset
+}
+
+#[test]
+fn the_files_of_a_shared_space_move_between_its_devices() {
+    block_on(|| async {
+        let (pair, _one, _two) = pair_with_three_spaces().await;
+        let sent = b"coordinator icon".to_vec();
+        let sent_icon = set_icon(&pair.coordinator, "one", &sent).await;
+        let replied = b"member icon".to_vec();
+        let replied_icon = set_icon(&pair.member, "two", &replied).await;
+        pair.settle().await;
+        // An extra round lets a file that follows its operations finish moving.
+        pair.member.pass().await;
+        pair.coordinator.pass().await;
+        assert_eq!(
+            std::fs::read(sent_icon.path(&pair.member.host.vault())).ok(),
+            Some(sent)
+        );
+        assert_eq!(
+            std::fs::read(replied_icon.path(&pair.coordinator.host.vault())).ok(),
+            Some(replied)
+        );
+        for status in pair.member.runtime.space_statuses() {
+            assert_eq!(status.problem, None);
+        }
+    });
+}
+
+/// A relay server on a loopback port for one test, stopped and removed on drop.
+struct TestRelay {
+    root: PathBuf,
+    store: RelayStore,
+    target: RelayTarget,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TestRelay {
+    fn drop(&mut self) {
+        self.task.abort();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn start_relay() -> TestRelay {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "ganbaru-space-relay-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create relay directory");
+    let identity = RelayIdentity::load_or_create(&root).expect("relay identity");
+    let store = RelayStore::open(&root.join("relay.sqlite"), RetentionPolicy::default())
+        .await
+        .expect("relay store");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
+    let server = RelayServer::new(
+        listener,
+        identity.server_config().expect("relay TLS"),
+        store.clone(),
+        ConnectionLimits::default(),
+    );
+    let address = server.local_addr().expect("relay address");
+    TestRelay {
+        task: tokio::spawn(server.run()),
+        root,
+        store,
+        target: RelayTarget {
+            endpoints: vec![address.to_string()],
+            certificate_fingerprint: identity.fingerprint_bytes(),
+        },
+    }
+}
+
+#[test]
+fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        let relay = start_relay().await;
+        for charter in [&one, &two] {
+            pair.name_relay(&relay, charter.charter.space).await;
+        }
+        // The member learns of the relay over the LAN.
+        pair.settle().await;
+        pair.offline.store(true, Ordering::Relaxed);
+
+        pair.coordinator.add_task("one", "one-task", 0).await;
+        pair.coordinator.add_task("two", "two-task", 0).await;
+        pair.coordinator.pass().await;
+        pair.member.pass().await;
+        pair.member.pass().await;
+        assert_eq!(pair.member.count("project_tasks", "one-task").await, 1);
+        assert_eq!(pair.member.count("project_tasks", "two-task").await, 1);
+
+        pair.member.add_task("one", "one-reply", 1).await;
+        pair.member.add_task("two", "two-reply", 1).await;
+        pair.member.pass().await;
+        pair.coordinator.pass().await;
+        pair.coordinator.pass().await;
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "one-reply").await,
+            1
+        );
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "two-reply").await,
+            1
+        );
+        // The personal space names no relay, so its operations wait for the coordinator.
+        pair.member.add_task("three", "three-task", 0).await;
+        pair.member.pass().await;
+        pair.coordinator.pass().await;
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "three-task").await,
+            0
+        );
+        for status in pair.member.runtime.space_statuses() {
+            let relay = status.relay.expect("a relay status of every shared space");
+            assert_eq!(relay.problem, None, "{}", status.space.to_hex());
+        }
     });
 }

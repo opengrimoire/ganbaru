@@ -666,7 +666,14 @@ impl SyncHub {
             }
             ControlMessage::SyncPropose { proposal, .. } => {
                 let proposal = decode_sync_proposal(&proposal).map_err(invalid)?;
-                let outcome = match self.proposals.as_ref().filter(|_| !shared) {
+                // The pass sequences a proposal in the space it names, so it must be the space
+                // the request was checked against.
+                if proposal.proposal.space != space {
+                    return Err(invalid(
+                        "the sync proposal names another space than the request".to_string(),
+                    ));
+                }
+                let outcome = match self.proposals.as_ref() {
                     Some(sequence) => sequence(proposal).await.map_err(HubError::unavailable)?,
                     None => Err(ProposalRejection::NotAnchor),
                 };

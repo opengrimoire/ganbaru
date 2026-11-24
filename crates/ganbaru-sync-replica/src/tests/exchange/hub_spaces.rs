@@ -751,6 +751,38 @@ fn a_space_closed_by_a_superseded_bind_answers_record_exchange_only() {
 }
 
 #[test]
+fn the_hub_refuses_a_proposal_that_names_another_space_than_the_request() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-propose", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let (transport, _changes) = hub(&hub_replica);
+        let personal = personal_space();
+        for (request_space, proposal_space) in [(open.space, personal), (personal, open.space)] {
+            let request = ControlMessage::SyncPropose {
+                protocol_version: PROTOCOL_VERSION,
+                space_id: request_space.to_hex(),
+                device_id: PHONE_DEVICE.to_string(),
+                proposal: encode_sync_proposal(
+                    &authority::propose(
+                        proposal_space,
+                        [0; 32],
+                        &hub_keys().admin,
+                        authority::remove_entry(TABLET_DEVICE),
+                        NOW_MS,
+                    )
+                    .expect("sign proposal"),
+                ),
+            };
+            assert_eq!(
+                error_code(transport.0.respond(request).await),
+                "invalid_sync_request"
+            );
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
 fn the_hub_serves_no_proposals_or_forwards_of_a_shared_space() {
     block_on(async {
         let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;

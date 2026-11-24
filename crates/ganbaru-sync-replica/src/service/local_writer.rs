@@ -242,9 +242,7 @@ impl<H: SyncHost> Session<'_, H> {
         writer: &mut ganbaru_sync::LocalWriter<'_>,
         view: &ganbaru_sync::AuthorizationView,
     ) -> Result<bool, String> {
-        use crate::authority::{
-            read_admin_key as read_stored_admin_key, start_key_epochs, starts_key_epochs,
-        };
+        use crate::authority::{start_key_epochs, starts_key_epochs};
         let Some(kit) = local::recovery_kit_keys(conn)
             .await
             .map_err(|error| format!("read the sync recovery kit: {error}"))?
@@ -254,12 +252,7 @@ impl<H: SyncHost> Session<'_, H> {
         if !starts_key_epochs(view, &writer.certificate.certificate.device_id, &kit) {
             return Ok(false);
         }
-        let keys = self.keys.clone();
-        let vault_id = self.files.vault_id.clone();
-        let space = self.ctx.space;
-        let Some(admin) =
-            blocking(move || read_stored_admin_key(keys.as_ref(), &vault_id, &space)).await?
-        else {
+        let Some(admin) = self.stored_admin_key(conn).await? else {
             return Ok(false);
         };
         match start_key_epochs(
@@ -279,6 +272,34 @@ impl<H: SyncHost> Session<'_, H> {
                 Ok(false)
             }
         }
+    }
+
+    /// The admin key this installation signs entries of the session's space with, `None` before
+    /// the vault's root secret exists. A shared space names the admin key of the personal space,
+    /// because its id derives from its charter and so cannot name a key derived from that id.
+    /// It reads the charter on `conn`, so a caller that holds a pooled connection passes it
+    /// instead of waiting for a second one.
+    pub(super) async fn stored_admin_key(
+        &self,
+        conn: &mut sqlx::SqliteConnection,
+    ) -> Result<Option<ganbaru_sync_contracts::AdminKeyPair>, String> {
+        let personal = ganbaru_sync_contracts::SpaceId::personal(&self.files.vault_id);
+        let space = if self.ctx.space == personal {
+            personal
+        } else {
+            let charter = self
+                .engine
+                .charter(conn, &self.ctx)
+                .await
+                .map_err(|error| format!("read sync charter: {error}"))?;
+            match charter.map(|charter| charter.charter.kind) {
+                Some(ganbaru_sync_contracts::SpaceKind::Shared { .. }) => personal,
+                _ => self.ctx.space,
+            }
+        };
+        let keys = self.keys.clone();
+        let vault_id = self.files.vault_id.clone();
+        blocking(move || crate::authority::read_admin_key(keys.as_ref(), &vault_id, &space)).await
     }
 
     /// Creates a successor writer certified by this installation's device key. A device without

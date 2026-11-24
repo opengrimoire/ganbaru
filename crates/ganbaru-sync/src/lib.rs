@@ -46,6 +46,7 @@ mod bind;
 mod compact;
 mod conflicts;
 mod edges;
+mod enforce;
 mod exclusion;
 mod fork;
 mod hydrate;

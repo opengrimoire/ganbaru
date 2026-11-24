@@ -3112,16 +3112,12 @@ fn scope_write_columns_exist_and_authors_are_fixed() {
     let edit = WriteRule::needs(Capability::EditTasks);
     for (write, expected) in [
         (
-            edit.author("title"),
-            "author column title is not fixed at creation",
-        ),
-        (
             edit.author("nowhere"),
-            "author column nowhere is not fixed at creation",
+            "author column nowhere is not a column",
         ),
         (
-            edit.person("nowhere"),
-            "person column nowhere is not a column",
+            edit.editor("nowhere"),
+            "editor column nowhere is not a column",
         ),
         (
             edit.at_root(Capability::ManageSpace),
@@ -3130,6 +3126,21 @@ fn scope_write_columns_exist_and_authors_are_fixed() {
     ] {
         assert_scope_problem(&scope_problems_replacing(tasks(write)), expected);
     }
+
+    // Blocks have no group fixed at creation, so nothing names who created a block.
+    let problems = scope_problems_replacing(nested(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        4,
+        WriteRule::needs(Capability::EditNotes).author("source_provider"),
+    ));
+    assert_scope_problem(
+        &problems,
+        "author column source_provider is not fixed at creation",
+    );
 
     let problems = scope_problems_replacing(TableScope {
         rule: ScopeRule::InSpace("title"),

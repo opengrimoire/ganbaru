@@ -199,6 +199,11 @@ async fn add_evidence(conn: &mut SqliteConnection, seed: u8, seq: i64) {
     .expect("evidence");
 }
 
+/// A cut at `seq` by a removal at revision 1.
+fn removal_cut(seq: u64) -> log::Cut {
+    log::Cut { seq, revision: 1 }
+}
+
 async fn stored(conn: &mut SqliteConnection, space: SpaceId, seed: u8) -> log::WriterRow {
     log::writer(conn, space, writer(seed))
         .await
@@ -217,7 +222,7 @@ fn settling_writes_the_derived_state_with_the_removal_cutoff() {
             .expect("writer");
 
         let row = stored(&mut conn, space, 1).await;
-        let revoked = log::settle_state(&mut conn, space, &row, Some(2))
+        let revoked = log::settle_state(&mut conn, space, &row, Some(removal_cut(2)))
             .await
             .expect("remove");
         assert_eq!(revoked, WriterState::Revoked { cutoff: 2 });
@@ -235,7 +240,7 @@ fn settling_writes_the_derived_state_with_the_removal_cutoff() {
 
         // Fork evidence wins over the removal and outlives it.
         add_evidence(&mut conn, 1, 4).await;
-        let forked = log::settle_state(&mut conn, space, &row, Some(2))
+        let forked = log::settle_state(&mut conn, space, &row, Some(removal_cut(2)))
             .await
             .expect("fork");
         assert_eq!(forked, WriterState::Forked { cutoff: 3 });
@@ -260,12 +265,12 @@ fn settling_from_a_stale_read_changes_nothing() {
             .expect("writer");
         let stale = stored(&mut conn, space, 1).await;
         let current = stored(&mut conn, space, 1).await;
-        log::settle_state(&mut conn, space, &current, Some(2))
+        log::settle_state(&mut conn, space, &current, Some(removal_cut(2)))
             .await
             .expect("remove");
 
         assert!(
-            log::settle_state(&mut conn, space, &stale, Some(5))
+            log::settle_state(&mut conn, space, &stale, Some(removal_cut(5)))
                 .await
                 .is_err()
         );

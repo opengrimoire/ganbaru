@@ -28,7 +28,7 @@ use crate::{AuthorizationView, MAX_MIRRORED_PER_PASS, SpaceContext};
 
 const HOUR_MS: i64 = 3_600_000;
 
-fn guest(seed: u8) -> PersonKeyPair {
+pub(super) fn guest(seed: u8) -> PersonKeyPair {
     PersonKeyPair::from_seed(&[seed; 32]).unwrap()
 }
 
@@ -67,7 +67,7 @@ fn signed(replica: &Replica, signer: &DeviceKeyPair, entry: Entry) -> SignedProp
 }
 
 /// Sequences `entry` signed by `signer` on the anchor replica.
-async fn propose(
+pub(super) async fn propose(
     anchor: &mut Replica,
     signer: &DeviceKeyPair,
     entry: Entry,
@@ -76,7 +76,11 @@ async fn propose(
     anchor.sequence_signed(&proposal).await.unwrap()
 }
 
-fn admit(person: &PersonPublicKey, capabilities: Capabilities, expires: Option<i64>) -> Entry {
+pub(super) fn admit(
+    person: &PersonPublicKey,
+    capabilities: Capabilities,
+    expires: Option<i64>,
+) -> Entry {
     Entry::PersonAdmit(PersonAdmit {
         person_key: *person,
         capabilities,
@@ -84,7 +88,7 @@ fn admit(person: &PersonPublicKey, capabilities: Capabilities, expires: Option<i
     })
 }
 
-fn access(person: &PersonPublicKey, capabilities: Capabilities) -> Entry {
+pub(super) fn access(person: &PersonPublicKey, capabilities: Capabilities) -> Entry {
     Entry::PersonAccess(PersonAccess {
         person_key: *person,
         capabilities,
@@ -154,7 +158,12 @@ fn person_device(holder: &PersonKeyPair, device: &str, index: usize, tls: usize)
 }
 
 /// Adds the device of `holder` named `device`, signed by its own key.
-async fn join(anchor: &mut Replica, holder: &PersonKeyPair, device: &str, index: usize) -> u64 {
+pub(super) async fn join(
+    anchor: &mut Replica,
+    holder: &PersonKeyPair,
+    device: &str,
+    index: usize,
+) -> u64 {
     let entry = person_device(holder, device, index, 100 + index);
     propose(anchor, &device_key(holder, index), entry)
         .await
@@ -669,7 +678,10 @@ fn an_inheriting_child_mirrors_the_parent_people_and_keeps_the_broadest_grant() 
     });
 }
 
-async fn end_expired(replica: &mut Replica, now_ms: u64) -> Result<Vec<u64>, ProposalRejection> {
+pub(super) async fn end_expired(
+    replica: &mut Replica,
+    now_ms: u64,
+) -> Result<Vec<u64>, ProposalRejection> {
     let ctx = replica.ctx.clone();
     replica
         .engine

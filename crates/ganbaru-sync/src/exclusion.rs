@@ -1,9 +1,14 @@
-//! Removal exclusion, displaced versions, and late changes.
+//! Removal and narrowing exclusion, displaced versions, and late changes.
 //!
 //! A selected removal lists a cutoff per writer of the removed device: what the anchor had
-//! stored when it sequenced the removal. Operations past it are excluded on every replica but
-//! the removed device itself. They are still stored, up to [`excluded_limit`] per
-//! writer, and forwarded, but held as invalid, and the merge effects of those already applied
+//! stored when it sequenced the removal. A selected narrowing of a person lists one per writer
+//! of the person's devices the same way, and a writer whose Changes operation claims a revision
+//! below its floor (its admission, raised to the latest narrowing of its person) is cut before
+//! that operation. Operations past a cutoff are excluded on every replica but a removed device
+//! itself; a narrowed device excludes its own too, so every replica converges. They are still
+//! stored, up to [`excluded_limit`] per writer on other replicas and all of them on the device
+//! that wrote them, so a narrowed device keeps every own edit as a late change, and forwarded,
+//! but held as invalid, and the merge effects of those already applied
 //! are removed. The versions such an operation superseded come back from
 //! `sync_displaced_versions`, which a member fills while the anchor has not confirmed storing
 //! the superseding operation; the anchor never applies an operation past a cutoff, so it keeps
@@ -126,23 +131,24 @@ pub(crate) const fn entry_limit(cutoff: Seq) -> Seq {
     excluded_limit(cutoff).saturating_add(MAX_EXCLUDED_ENTRIES_PER_WRITER)
 }
 
-/// Revision of the selected removal of `device_id`.
-pub(crate) async fn removal_revision(
+/// Whether this replica keeps the operations of `device_id` past their cut: it is the local
+/// device and the selected chain removed it. A narrowed local device excludes its own, so every
+/// replica derives the same rows and late changes.
+pub(crate) async fn keeps_own(
     conn: &mut SqliteConnection,
     space: SpaceId,
     device_id: &str,
-) -> SyncResult<u64> {
-    let revision: Option<Option<i64>> = sqlx::query_scalar(
-        "SELECT removed_revision FROM sync_devices WHERE space_id = ? AND device_id = ?",
+) -> SyncResult<bool> {
+    let keeps: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces s
+         JOIN sync_devices d ON d.space_id = s.space_id AND d.device_id = s.local_device_id
+         WHERE s.space_id = ? AND s.local_device_id = ? AND d.removed_revision IS NOT NULL)",
     )
     .bind(space.as_bytes().as_slice())
     .bind(device_id)
-    .fetch_optional(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
-    let revision = revision
-        .flatten()
-        .ok_or_else(|| corrupt("a writer with a removal cutoff has no selected removal"))?;
-    stored_u64(revision, "removal revision")
+    Ok(keeps != 0)
 }
 
 /// Device of the local writer, once an engine call that seals recorded it.
@@ -226,8 +232,10 @@ pub(crate) async fn excluding(
         2,
         " AS surplus
          FROM sync_writers w JOIN sync_spaces s ON s.space_id = w.space_id
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
          WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-            AND (s.local_device_id IS NULL OR w.device_id <> s.local_device_id)"
+            AND (s.local_device_id IS NULL OR w.device_id <> s.local_device_id
+                OR d.removed_revision IS NULL)"
     ))
     .bind(space.as_bytes().as_slice())
     .bind(MAX_UNNAMED_WRITERS_PER_REMOVED_DEVICE)
@@ -402,15 +410,14 @@ pub(crate) async fn reconcile(
 ) -> SyncResult<bool> {
     let local = local_device(conn, ctx.space).await?;
     let rows: Vec<(Vec<u8>, i64, String, i64, i64)> = sqlx::query_as(
-        "SELECT o.writer_id, o.seq, o.state, d.removed_revision, w.removal_cutoff_seq
+        "SELECT o.writer_id, o.seq, o.state, w.removal_revision, w.removal_cutoff_seq
          FROM sync_writers w
-         JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
          JOIN sync_ops o ON o.space_id = w.space_id AND o.writer_id = w.writer_id
             AND o.seq > w.removal_cutoff_seq
          WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-            AND d.removed_revision IS NOT NULL
-            AND (?2 IS NULL OR w.device_id <> ?2)
-            AND o.excluded_revision IS NOT d.removed_revision
+            AND (?2 IS NULL OR w.device_id <> ?2 OR d.removed_revision IS NULL)
+            AND o.excluded_revision IS NOT w.removal_revision
          ORDER BY o.writer_id, o.seq",
     )
     .bind(ctx.space.as_bytes().as_slice())
@@ -550,7 +557,11 @@ async fn release(
             ON w.space_id = o.space_id AND w.writer_id = o.writer_id
          WHERE o.space_id = ?1 AND o.excluded_revision IS NOT NULL
             AND (w.removal_cutoff_seq IS NULL OR o.seq <= w.removal_cutoff_seq
-                OR w.device_id = ?2)
+                OR (w.device_id = ?2 AND EXISTS (
+                    SELECT 1 FROM sync_devices d
+                    WHERE d.space_id = w.space_id AND d.device_id = w.device_id
+                        AND d.removed_revision IS NOT NULL
+                )))
          ORDER BY o.writer_id, o.seq",
     )
     .bind(ctx.space.as_bytes().as_slice())
@@ -885,7 +896,8 @@ pub(crate) async fn settle(
 /// state only when no kept operation created it, honest changes included, since a replica that
 /// never stored the creation skips those changes (see [`beyond_bound`]). A row a kept operation
 /// also created keeps its merge state, and excluding the dropped operations' applied effects
-/// removes what they wrote to it. The local device keeps its own operations. Returns whether a
+/// removes what they wrote to it. The local device keeps all of its own operations, so a narrowed
+/// device loses none of its edits past the cutoff, which stay late changes. Returns whether a
 /// dropped operation carried an entry.
 async fn drop_beyond_bound(
     engine: &Engine,
@@ -900,9 +912,7 @@ async fn drop_beyond_bound(
         4,
         " AS surplus
             FROM sync_writers w
-            JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
             WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-                AND d.removed_revision IS NOT NULL
                 AND (?2 IS NULL OR w.device_id <> ?2)
          )
          WHERE stored_seq > removal_cutoff_seq + ?3 OR (stored_seq > ?5 AND surplus)"

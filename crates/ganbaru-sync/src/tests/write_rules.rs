@@ -1,0 +1,765 @@
+//! Write rules at apply and seal: a change its writer's person lacks the capability for, an
+//! author column naming someone else, a rewrite of another person's comment, and a change of
+//! another person's row are held on every replica that receives them, which converge; a
+//! deletion follows its parent's only when the parent is a real parent the writer may delete,
+//! a message keeps the person who created it whoever writes its author column later, a row in
+//! an agent's name is denied, an honest writer drops what the rules deny at seal together with
+//! what depends on it and records them for recovery, an unknown capability bit grants nothing,
+//! and `can` answers what a device holds.
+
+use ganbaru_contacts::PersonKeyPair;
+use ganbaru_sync_contracts::{
+    AccessLevel, Capabilities, Cause, Change, ChangeAction, Content, Envelope, RowKey, TableId,
+    derived_key,
+};
+
+use super::block_on;
+use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
+use super::people::{admit, guest, join, propose};
+use super::projects::{PROJECT, project_sql, task_sql};
+use super::replica::{
+    Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
+    rank, sealed_change,
+};
+use crate::manifest::scopes::Capability;
+use crate::manifest::vault::chat::MESSAGES_TABLE;
+use crate::manifest::vault::notes::{
+    BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
+};
+use crate::manifest::vault::projects::TASKS_TABLE;
+use crate::{ApplyReport, SealReport, SpaceRecovery};
+
+const SALT: u64 = 631;
+const THREAD: &str = "thread-a";
+
+/// A person admitted with `capabilities` and the installation of their device `index`, which
+/// holds the anchor's log.
+async fn member(
+    anchor: &mut Replica,
+    seed: u8,
+    index: usize,
+    capabilities: Capabilities,
+) -> (PersonKeyPair, Replica) {
+    let holder = guest(seed);
+    let owner = anchor_device_key(&person());
+    propose(
+        anchor,
+        &owner,
+        admit(&holder.public_key(), capabilities, None),
+    )
+    .await
+    .unwrap();
+    let device = format!("guest-{seed}.desktop");
+    join(anchor, &holder, &device, index).await;
+    let mut replica = Replica::new(index, SALT).await;
+    replica.identity = Identity::new([seed; 32], &device_key(&holder, index), &device, None);
+    replica.device_id = device;
+    replica.pull(anchor).await;
+    (holder, replica)
+}
+
+/// Operations held across `reports`.
+fn held(reports: &[ApplyReport]) -> usize {
+    reports.iter().map(|report| report.held).sum()
+}
+
+/// Stores `forged` on `replica` and applies it, returning how many operations it held.
+async fn deliver(replica: &mut Replica, forged: &[u8]) -> usize {
+    replica.receive(&[forged.to_vec()]).await;
+    let reports = replica.apply_all().await.unwrap();
+    held(&reports)
+}
+
+async fn seal(replica: &mut Replica) -> SealReport {
+    replica.seal().await.unwrap()
+}
+
+/// The denied edits `replica` lists for recovery, as table and row key.
+async fn denied(replica: &mut Replica) -> Vec<(u16, String)> {
+    replica
+        .engine
+        .space_recoveries(&mut replica.conn)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            SpaceRecovery::DeniedEdit { table, row_key, .. } => Some((table.0, row_key)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// SQL adding comment `id` by `author` to the thread.
+fn comment_sql(id: &str, author: &str, content: &str) -> String {
+    comment_on(THREAD, id, author, content)
+}
+
+/// SQL adding comment `id` by `author` to `thread`.
+fn comment_on(thread: &str, id: &str, author: &str, content: &str) -> String {
+    format!(
+        "INSERT INTO notes_comments
+             (id, thread_id, rich_text, plain_text, created_by, created_time, last_edited_time)
+         VALUES ({id}, {thread}, '[]', {plain}, {author}, {created}, {created});",
+        id = quoted(id),
+        thread = quoted(thread),
+        plain = quoted(content),
+        author = quoted(author),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL editing the body of comment `id`.
+fn edit_sql(id: &str, content: &str) -> String {
+    format!(
+        "UPDATE notes_comments SET plain_text = {plain}, last_edited_time = {edited}
+         WHERE id = {id};",
+        id = quoted(id),
+        plain = quoted(content),
+        edited = quoted(EDITED),
+    )
+}
+
+fn reaction_key(comment: &str, author: &str) -> String {
+    derived_key(REACTION_KEY_PREFIX, &[comment, author, "+1"])
+        .unwrap()
+        .as_str()
+        .to_owned()
+}
+
+/// SQL adding the `+1` reaction of `author` to comment `comment`.
+fn reaction_sql(comment: &str, author: &str) -> String {
+    format!(
+        "INSERT INTO notes_comment_reactions (comment_id, created_by, emoji, sync_key, created_time)
+         VALUES ({comment}, {author}, '+1', {key}, {created});",
+        comment = quoted(comment),
+        author = quoted(author),
+        key = quoted(&reaction_key(comment, author)),
+        created = quoted(CREATED),
+    )
+}
+
+/// The page with a thread on its first block, sealed by the owner.
+async fn commented_page(anchor: &mut Replica) {
+    anchor
+        .exec(&format!(
+            "{page}
+             INSERT INTO notes_comment_threads
+                 (id, page_id, parent_type, parent_block_id, created_time, last_edited_time)
+             VALUES ({thread}, {page_id}, 'block_id', 'block-a', {created}, {created});",
+            page = page_sql(),
+            thread = quoted(THREAD),
+            page_id = quoted(PAGE),
+            created = quoted(CREATED),
+        ))
+        .await;
+    seal(anchor).await;
+}
+
+async fn texts(replica: &mut Replica, sql: &str) -> Vec<String> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_all(&mut replica.conn)
+        .await
+        .unwrap()
+}
+
+/// The latest change `replica` sealed for the row `key` of `table`, whatever its action.
+async fn last_change(replica: &mut Replica, table: TableId, key: &str) -> Change {
+    let mut found = None;
+    for action in [
+        ChangeAction::Create,
+        ChangeAction::Write,
+        ChangeAction::Tombstone,
+    ] {
+        let ops = replica.own_ops().await;
+        let position = ops.iter().rposition(|bytes| {
+            matches!(
+                Envelope::decode(bytes).unwrap().operation().unwrap().content,
+                Content::Changes(changes) if changes.iter().any(|change| {
+                    change.table == table && change.row.as_str() == key && change.action == action
+                })
+            )
+        });
+        if let Some(position) = position
+            && found.as_ref().is_none_or(|(at, _)| position > *at)
+        {
+            found = Some((position, sealed_change(replica, table, key, action).await));
+        }
+    }
+    found.expect("the row has a sealed change").1
+}
+
+/// An owner installation of the shared vault that never shares, holding what `source` holds,
+/// so changes it seals are what a modified client would forge. The owner is exempt from the
+/// write rules in the personal space, so it seals anything.
+async fn forger_source(source: &mut Replica, index: usize) -> Replica {
+    let mut replica = Replica::new(index, SALT).await;
+    replica.pull(source).await;
+    replica
+}
+
+#[test]
+fn a_change_its_person_lacks_the_capability_for_is_held_on_every_replica() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        anchor
+            .exec(&format!(
+                "{}{}",
+                project_sql(),
+                task_sql("task-a", "First", 1)
+            ))
+            .await;
+        seal(&mut anchor).await;
+        let viewing = AccessLevel::CanView.capabilities();
+        let (_, mut viewer) = member(&mut anchor, 0x71, 1, viewing).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (_, mut commenter) = member(&mut anchor, 0x72, 2, commenting).await;
+        let mut follower = Replica::new(3, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        // Honest writers drop what the rules deny and list it, so their chains stay applicable.
+        let rename = "UPDATE project_tasks SET title = 'Renamed' WHERE id = 'task-a'";
+        for replica in [&mut viewer, &mut commenter] {
+            replica.exec(rename).await;
+            let report = seal(replica).await;
+            assert_eq!((report.changes, report.denied_changes), (0, 1));
+            assert_eq!(
+                denied(replica).await,
+                vec![(TASKS_TABLE.0, "task-a".to_string())]
+            );
+        }
+
+        // A modified client carries the edits anyway: every receiver holds them.
+        let mut source = forger_source(&mut anchor, 4).await;
+        source.exec(rename).await;
+        source.exec(&task_sql("task-b", "Second", 2)).await;
+        seal(&mut source).await;
+        let write = last_change(&mut source, TASKS_TABLE, "task-a").await;
+        let create = last_change(&mut source, TASKS_TABLE, "task-b").await;
+        assert_eq!(create.action, ChangeAction::Create);
+        let forged = [
+            forge_change(&mut viewer, write).await,
+            forge_change(&mut commenter, create).await,
+        ];
+        for receiver in [&mut anchor, &mut follower] {
+            receiver.pull(&mut viewer).await;
+            receiver.pull(&mut commenter).await;
+        }
+        for forged in &forged {
+            assert_eq!(deliver(&mut anchor, forged).await, 1);
+            assert_eq!(deliver(&mut follower, forged).await, 1);
+        }
+        let titles = "SELECT id || ':' || title FROM project_tasks ORDER BY id";
+        assert_eq!(texts(&mut anchor, titles).await, vec!["task-a:First"]);
+        assert_eq!(texts(&mut follower, titles).await, vec!["task-a:First"]);
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+fn an_author_column_names_its_writer_and_only_the_author_rewrites_it() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (author, mut writer) = member(&mut anchor, 0x73, 1, commenting).await;
+        let editing = AccessLevel::CanEdit.capabilities();
+        let (editor, mut other) = member(&mut anchor, 0x74, 2, editing).await;
+        let author_id = author.public_key().contact_id();
+        let editor_id = editor.public_key().contact_id();
+
+        // The author comments and edits their own comment; nothing is denied.
+        writer
+            .exec(&comment_sql("comment-a", &author_id, "mine"))
+            .await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        writer.exec(&edit_sql("comment-a", "mine, edited")).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+        other.pull(&mut anchor).await;
+        let body = "SELECT plain_text FROM notes_comments WHERE id = 'comment-a'";
+        assert_eq!(texts(&mut anchor, body).await, vec!["mine, edited"]);
+
+        // An editor's honest seal never carries a rewrite of someone else's comment.
+        other.exec(&edit_sql("comment-a", "rewritten")).await;
+        assert_eq!(seal(&mut other).await.denied_changes, 1);
+        other
+            .exec(&comment_sql("comment-x", &editor_id, "theirs"))
+            .await;
+        assert_eq!(seal(&mut other).await.denied_changes, 0);
+        anchor.pull(&mut other).await;
+        let mut follower = Replica::new(3, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        // A rewrite by the editor and a comment by the author naming the editor are held.
+        let mut source = forger_source(&mut anchor, 4).await;
+        source.exec(&edit_sql("comment-a", "rewritten")).await;
+        source
+            .exec(&comment_sql("comment-b", &editor_id, "forged"))
+            .await;
+        seal(&mut source).await;
+        let rewrite = last_change(&mut source, COMMENTS_TABLE, "comment-a").await;
+        let impersonation = last_change(&mut source, COMMENTS_TABLE, "comment-b").await;
+        let forged = [
+            forge_change(&mut other, rewrite).await,
+            forge_change(&mut writer, impersonation).await,
+        ];
+        for forged in &forged {
+            assert_eq!(deliver(&mut anchor, forged).await, 1);
+            assert_eq!(deliver(&mut follower, forged).await, 1);
+        }
+        let comments = "SELECT id || ':' || plain_text FROM notes_comments ORDER BY id";
+        let expected = vec!["comment-a:mine, edited", "comment-x:theirs"];
+        assert_eq!(texts(&mut anchor, comments).await, expected);
+        assert_eq!(texts(&mut follower, comments).await, expected);
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+fn a_reaction_changes_only_by_its_author() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let (first, mut reactor) = member(&mut anchor, 0x75, 1, Capabilities::COMMENT).await;
+        let (second, mut other) = member(&mut anchor, 0x76, 2, Capabilities::COMMENT).await;
+        let first_id = first.public_key().contact_id();
+        let second_id = second.public_key().contact_id();
+        reactor
+            .exec(&comment_sql("comment-a", &first_id, "hello"))
+            .await;
+        reactor.exec(&reaction_sql("comment-a", &first_id)).await;
+        assert_eq!(seal(&mut reactor).await.denied_changes, 0);
+        anchor.pull(&mut reactor).await;
+        other.pull(&mut anchor).await;
+        other.exec(&reaction_sql("comment-a", &second_id)).await;
+        assert_eq!(seal(&mut other).await.denied_changes, 0);
+        anchor.pull(&mut other).await;
+        let mut follower = Replica::new(3, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        // Removing someone else's reaction is denied at seal.
+        let first_key = reaction_key("comment-a", &first_id);
+        let remove = format!(
+            "DELETE FROM notes_comment_reactions WHERE sync_key = {}",
+            quoted(&first_key)
+        );
+        other.exec(&remove).await;
+        assert_eq!(seal(&mut other).await.denied_changes, 1);
+
+        // Forged, the removal and a reaction in someone else's name are held.
+        let mut source = forger_source(&mut anchor, 4).await;
+        source.exec(&remove).await;
+        let third = guest(0x79).public_key().contact_id();
+        source.exec(&reaction_sql("comment-a", &third)).await;
+        seal(&mut source).await;
+        let removal = last_change(&mut source, REACTIONS_TABLE, &first_key).await;
+        let foreign = reaction_key("comment-a", &third);
+        let foreign = last_change(&mut source, REACTIONS_TABLE, &foreign).await;
+        let forged = [
+            forge_change(&mut other, removal).await,
+            forge_change(&mut reactor, foreign).await,
+        ];
+        for forged in &forged {
+            assert_eq!(deliver(&mut anchor, forged).await, 1);
+            assert_eq!(deliver(&mut follower, forged).await, 1);
+        }
+        let reactions = "SELECT created_by FROM notes_comment_reactions ORDER BY created_by";
+        let mut expected = vec![first_id, second_id];
+        expected.sort();
+        assert_eq!(texts(&mut anchor, reactions).await, expected);
+        assert_eq!(texts(&mut follower, reactions).await, expected);
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+fn an_unknown_capability_bit_grants_nothing() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let unknown = Capabilities::from_bits(1 << 20);
+        let (holder, mut replica) = member(&mut anchor, 0x77, 1, unknown).await;
+        let id = holder.public_key().contact_id();
+        replica.exec(&comment_sql("comment-a", &id, "hello")).await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (0, 1));
+        let space = replica.ctx.space;
+        let device = replica.device_id.clone();
+        for capability in [
+            Capability::Comment,
+            Capability::EditNotes,
+            Capability::ManageSpace,
+        ] {
+            assert!(
+                !replica
+                    .engine
+                    .can(&mut replica.conn, space, &device, capability)
+                    .await
+                    .unwrap()
+            );
+        }
+    });
+}
+
+#[test]
+fn can_answers_what_the_device_holds_at_the_selected_revision() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let (_, mut replica) =
+            member(&mut anchor, 0x78, 1, AccessLevel::CanComment.capabilities()).await;
+        let space = replica.ctx.space;
+        let device = replica.device_id.clone();
+        let can = async |replica: &mut Replica, device: &str, capability| {
+            replica
+                .engine
+                .can(&mut replica.conn, space, device, capability)
+                .await
+                .unwrap()
+        };
+        assert!(can(&mut replica, &device, Capability::Comment).await);
+        assert!(!can(&mut replica, &device, Capability::EditNotes).await);
+        assert!(!can(&mut replica, "unknown.desktop", Capability::Comment).await);
+        let owner = anchor.device_id.clone();
+        assert!(can(&mut anchor, &owner, Capability::ManageSpace).await);
+    });
+}
+
+/// `change` claiming to follow the deletion of row `key` of `table`.
+fn caused(mut change: Change, table: TableId, key: &str) -> Change {
+    change.cause = Some(Cause {
+        table,
+        row: RowKey::new(key).unwrap(),
+    });
+    change
+}
+
+/// The changes of the last operation `replica` sealed.
+async fn last_op_changes(replica: &mut Replica) -> Vec<Change> {
+    let ops = replica.own_ops().await;
+    match Envelope::decode(ops.last().unwrap())
+        .unwrap()
+        .operation()
+        .unwrap()
+        .content
+    {
+        Content::Changes(changes) => changes,
+        _ => panic!("the last operation carries changes"),
+    }
+}
+
+/// A fresh owner installation holding what `anchor` holds, to receive one forged operation.
+async fn receiver(anchor: &mut Replica, index: usize) -> Replica {
+    let mut replica = Replica::new(index, SALT).await;
+    replica.pull(anchor).await;
+    replica
+}
+
+const COMMENT_IDS: &str = "SELECT id FROM notes_comments ORDER BY id";
+
+#[test]
+fn a_deletion_follows_only_a_real_parent_the_writer_may_delete() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (author, mut writer) = member(&mut anchor, 0x7a, 1, commenting).await;
+        let (forger, mut other) = member(&mut anchor, 0x7b, 2, commenting).await;
+        let viewing = AccessLevel::CanView.capabilities();
+        let (viewing_person, mut viewer) = member(&mut anchor, 0x7c, 3, viewing).await;
+        // The viewer's honest seal carries nothing but starts its chain.
+        let viewer_id = viewing_person.public_key().contact_id();
+        viewer
+            .exec(&comment_sql("comment-v", &viewer_id, "denied"))
+            .await;
+        assert_eq!(seal(&mut viewer).await.denied_changes, 1);
+        assert!(!viewer.own_ops().await.is_empty());
+        anchor.pull(&mut viewer).await;
+        let author_id = author.public_key().contact_id();
+        writer
+            .exec(&comment_sql("comment-a", &author_id, "mine"))
+            .await;
+        seal(&mut writer).await;
+        anchor.pull(&mut writer).await;
+        other.pull(&mut anchor).await;
+        let forger_id = forger.public_key().contact_id();
+        other
+            .exec(&comment_sql("comment-b", &forger_id, "theirs"))
+            .await;
+        seal(&mut other).await;
+        anchor.pull(&mut other).await;
+        // An old deletion of a row that is no parent of the comments.
+        anchor
+            .exec(&format!(
+                "DELETE FROM notes_blocks WHERE id = {}",
+                quoted(BLOCK_B)
+            ))
+            .await;
+        seal(&mut anchor).await;
+        for replica in [&mut writer, &mut other, &mut viewer] {
+            replica.pull(&mut anchor).await;
+        }
+
+        // Real tombstones, sealed by owner installations that never share.
+        let mut direct = forger_source(&mut anchor, 4).await;
+        direct
+            .exec("DELETE FROM notes_comments WHERE id IN ('comment-a', 'comment-b')")
+            .await;
+        seal(&mut direct).await;
+        let comment_a = last_change(&mut direct, COMMENTS_TABLE, "comment-a").await;
+        let comment_b = last_change(&mut direct, COMMENTS_TABLE, "comment-b").await;
+        let mut cascade = forger_source(&mut anchor, 5).await;
+        cascade
+            .exec(&format!(
+                "DELETE FROM notes_comment_threads WHERE id = {}",
+                quoted(THREAD)
+            ))
+            .await;
+        seal(&mut cascade).await;
+        let thread_deletion = last_op_changes(&mut cascade).await;
+        let followed = last_change(&mut cascade, COMMENTS_TABLE, "comment-a").await;
+        assert_eq!(
+            followed.cause.as_ref().map(|cause| cause.table),
+            Some(THREADS_TABLE)
+        );
+        let mut root = forger_source(&mut anchor, 6).await;
+        root.exec(&format!(
+            "DELETE FROM notes_pages WHERE id = {}",
+            quoted(PAGE)
+        ))
+        .await;
+        seal(&mut root).await;
+        let page = last_change(&mut root, PAGES_TABLE, PAGE).await;
+
+        // A tombstone naming its own row as its cause does not encode.
+        let forged = [
+            // The cause is the forger's own comment, deleted alongside but no parent.
+            forge_changes(
+                &mut other,
+                vec![
+                    comment_b,
+                    caused(comment_a.clone(), COMMENTS_TABLE, "comment-b"),
+                ],
+            )
+            .await,
+            // The cause is an old deletion of a row that is no parent.
+            forge_changes(
+                &mut other,
+                vec![caused(comment_a.clone(), BLOCKS_TABLE, BLOCK_B)],
+            )
+            .await,
+            // The cause is the real parent, which the operation does not delete.
+            forge_changes(&mut other, vec![followed.clone()]).await,
+            // The parent's deletion is one the writer may not make.
+            forge_changes(&mut viewer, thread_deletion.clone()).await,
+            // A viewer deletes the space root, naming an old deletion as its cause.
+            forge_changes(&mut viewer, vec![caused(page, BLOCKS_TABLE, BLOCK_B)]).await,
+        ];
+        let kept = vec!["comment-a".to_string(), "comment-b".to_string()];
+        let mut receivers = Vec::new();
+        for (index, forged) in forged.iter().enumerate() {
+            let mut replica = receiver(&mut anchor, 7 + index).await;
+            assert_eq!(deliver(&mut replica, forged).await, 1, "case {index}");
+            assert_eq!(texts(&mut replica, COMMENT_IDS).await, kept, "case {index}");
+            receivers.push(replica);
+        }
+
+        // A held writer blocks only its own chain: others still seal and apply.
+        writer
+            .exec(&comment_sql("comment-c", &author_id, "later"))
+            .await;
+        assert_eq!(seal(&mut writer).await.changes, 1);
+        let first = &mut receivers[0];
+        first.pull(&mut writer).await;
+        assert!(
+            texts(first, COMMENT_IDS)
+                .await
+                .contains(&"comment-c".to_string())
+        );
+
+        // A commenter that deletes the thread takes its comments with it.
+        let honest = forge_changes(&mut other, thread_deletion).await;
+        let mut replica = receiver(&mut anchor, 13).await;
+        assert_eq!(deliver(&mut replica, &honest).await, 0);
+        assert!(texts(&mut replica, COMMENT_IDS).await.is_empty());
+    });
+}
+
+const CONVERSATION: &str = "conversation-shared";
+const AGENT: &str = "agent-helper";
+
+/// SQL creating [`CONVERSATION`] with its channel on [`PROJECT`].
+fn conversation_sql() -> String {
+    format!(
+        "INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ({conversation}, {project}, 'channel', {created}, {created}, {created});
+         INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at)
+         VALUES ('channel-shared', {project}, {conversation}, 'design', {created}, {created});",
+        conversation = quoted(CONVERSATION),
+        project = quoted(PROJECT),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL adding participant `id` of `kind` when it is missing.
+fn participant_sql(id: &str, kind: &str) -> String {
+    format!(
+        "INSERT OR IGNORE INTO chat_participants
+            (id, participant_kind, display_name, created_at, updated_at)
+         VALUES ({id}, {kind}, 'Someone', {created}, {created});",
+        id = quoted(id),
+        kind = quoted(kind),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL posting message `item` by participant `author` of `kind` in [`CONVERSATION`].
+fn message_sql(item: &str, author: &str, kind: &str) -> String {
+    format!(
+        "{participant}
+         INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         VALUES ({item}, {conversation}, 'message', {order_key}, {created});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ({item}, {author}, {created}, 'Someone');",
+        participant = participant_sql(author, kind),
+        item = quoted(item),
+        conversation = quoted(CONVERSATION),
+        order_key = quoted(&rank(1)),
+        author = quoted(author),
+        created = quoted(CREATED),
+    )
+}
+
+const AUTHORS: &str =
+    "SELECT item_id || ':' || coalesce(author_participant_id, '') FROM chat_communication_messages
+     ORDER BY item_id";
+
+#[test]
+fn a_message_keeps_its_creator_and_no_one_posts_as_an_agent() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        anchor
+            .exec(&format!("{}{}", project_sql(), conversation_sql()))
+            .await;
+        seal(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (author, mut writer) = member(&mut anchor, 0x7d, 1, commenting).await;
+        let (other_person, mut other) = member(&mut anchor, 0x7e, 2, commenting).await;
+        let author_id = author.public_key().contact_id();
+        let other_id = other_person.public_key().contact_id();
+        // Members have no personal space here, so the owner shares the participants.
+        anchor
+            .exec(&format!(
+                "{}{}{}",
+                participant_sql(&author_id, "human"),
+                participant_sql(&other_id, "human"),
+                participant_sql(AGENT, "ai_agent"),
+            ))
+            .await;
+        seal(&mut anchor).await;
+        writer.pull(&mut anchor).await;
+        writer
+            .exec(&message_sql("item-a", &author_id, "human"))
+            .await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+        let expected = vec![format!("item-a:{author_id}")];
+        assert_eq!(texts(&mut anchor, AUTHORS).await, expected);
+
+        // An honest writer never seals a message in an agent's name.
+        writer.exec(&message_sql("item-b", AGENT, "ai_agent")).await;
+        assert!(seal(&mut writer).await.denied_changes >= 1);
+        anchor.pull(&mut writer).await;
+        assert_eq!(texts(&mut anchor, AUTHORS).await, expected);
+
+        // Writing oneself into another person's message, or editing it, is denied at seal.
+        other.pull(&mut anchor).await;
+        let takeover = format!(
+            "{}UPDATE chat_communication_messages SET author_participant_id = {}
+             WHERE item_id = 'item-a';",
+            participant_sql(&other_id, "human"),
+            quoted(&other_id)
+        );
+        other.exec(&takeover).await;
+        assert_eq!(seal(&mut other).await.denied_changes, 1);
+        anchor.pull(&mut other).await;
+        assert_eq!(texts(&mut anchor, AUTHORS).await, expected);
+
+        // Forged, the takeover, an edit after it, and an agent's message are held.
+        let mut source = forger_source(&mut anchor, 4).await;
+        source.exec(&takeover).await;
+        seal(&mut source).await;
+        let taken = last_change(&mut source, MESSAGES_TABLE, "item-a").await;
+        source
+            .exec(&format!(
+                "UPDATE chat_communication_messages SET edited_at = {} WHERE item_id = 'item-a';",
+                quoted(EDITED)
+            ))
+            .await;
+        seal(&mut source).await;
+        let edit = last_change(&mut source, MESSAGES_TABLE, "item-a").await;
+        source.exec(&message_sql("item-c", AGENT, "ai_agent")).await;
+        seal(&mut source).await;
+        let agent = last_op_changes(&mut source).await;
+        let forged = [
+            forge_change(&mut other, taken).await,
+            forge_change(&mut other, edit).await,
+            forge_changes(&mut writer, agent).await,
+        ];
+        for (index, forged) in forged.iter().enumerate() {
+            let mut replica = receiver(&mut anchor, 5 + index).await;
+            assert_eq!(deliver(&mut replica, forged).await, 1, "case {index}");
+            assert_eq!(texts(&mut replica, AUTHORS).await, expected, "case {index}");
+        }
+    });
+}
+
+#[test]
+fn a_change_that_needs_a_denied_one_is_dropped_with_it() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (holder, mut commenter) = member(&mut anchor, 0x7f, 1, commenting).await;
+        let id = holder.public_key().contact_id();
+
+        // A commenter may not create a page, so its thread and comment go with it.
+        commenter
+            .exec(&format!(
+                "INSERT INTO notes_pages (id, parent_type, title, created_time, last_edited_time)
+                 VALUES ('page-c', 'workspace', 'Mine', {created}, {created});
+                 INSERT INTO notes_comment_threads
+                     (id, page_id, parent_type, parent_page_id, created_time, last_edited_time)
+                 VALUES ('thread-c', 'page-c', 'page_id', 'page-c', {created}, {created});
+                 {comment}",
+                created = quoted(CREATED),
+                comment = comment_on("thread-c", "comment-c", &id, "hidden"),
+            ))
+            .await;
+        let report = seal(&mut commenter).await;
+        assert_eq!((report.changes, report.denied_changes), (0, 3));
+        let mut listed = denied(&mut commenter).await;
+        listed.sort();
+        assert_eq!(
+            listed,
+            vec![
+                (PAGES_TABLE.0, "page-c".to_string()),
+                (THREADS_TABLE.0, "thread-c".to_string()),
+                (COMMENTS_TABLE.0, "comment-c".to_string()),
+            ]
+        );
+
+        // The chain stays applicable: a later comment reaches the anchor.
+        commenter.exec(&comment_sql("comment-a", &id, "seen")).await;
+        assert_eq!(seal(&mut commenter).await.changes, 1);
+        anchor.pull(&mut commenter).await;
+        assert_eq!(texts(&mut anchor, COMMENT_IDS).await, vec!["comment-a"]);
+        assert_eq!(
+            anchor
+                .count("SELECT count(*) FROM sync_ops WHERE state = 'held'")
+                .await,
+            0
+        );
+    });
+}

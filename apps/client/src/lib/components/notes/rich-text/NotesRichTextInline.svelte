@@ -8,6 +8,7 @@
   import { getNotesEditor } from "$lib/components/notes/editor-context";
   import NotesLocalReference, { isNotesLocalReference } from "./NotesLocalReference.svelte";
   import NotesObjectMention from "./NotesObjectMention.svelte";
+  import { notesMentionItemLabel } from "$lib/notes/rich-text/mention-labels";
   import { isNotesDateMentionRichText, isNotesExternalMentionRichText } from "$lib/notes/rich-text/core";
 
   let {
@@ -55,7 +56,7 @@
 
   function richTextItemIsVisible(item: NotesRichText): boolean {
     if (item.type === "equation") return equationPreviewText(item.equation.expression).length > 0;
-    return item.plain_text.length > 0;
+    return visibleText(item).length > 0;
   }
 
   function textClass(item: NotesRichText): string {
@@ -74,7 +75,8 @@
   }
 
   function visibleText(item: NotesRichText): string {
-    return item.type === "equation" ? equationPreviewText(item.equation.expression) : item.plain_text;
+    if (item.type === "equation") return equationPreviewText(item.equation.expression);
+    return notesMentionItemLabel(item) ?? item.plain_text;
   }
 
   function visibleRichTextRuns(items: readonly NotesRichText[]): VisibleRichTextRun[] {

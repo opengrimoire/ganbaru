@@ -226,7 +226,7 @@
   onpointerdown={handlePointerDown}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render referenceIcon("1em", 1.75)}</span>{/if}{shownText}</a>{#if preview.open && anchor}<NotesMentionPreviewCard
+>{#if showIcon}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render referenceIcon("1em", 1.75)}</span>{/if}{text}</a>{#if preview.open && anchor}<NotesMentionPreviewCard
   {anchor}
   id={previewId}
   route={heading.route}

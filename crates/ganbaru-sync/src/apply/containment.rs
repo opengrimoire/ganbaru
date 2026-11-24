@@ -1,8 +1,13 @@
 //! Containment at apply: an operation of a space changes only rows that live in that space.
 //!
 //! A write or tombstone needs the row's recorded home to be the operation's space. A create
-//! needs any recorded home of its key to be that space, so a concurrent create of the same key
-//! in the same space still applies, and its planned home, resolved with the operation's own
+//! of a key whose recorded home is another space is a key collision: the first applied creation
+//! keeps the row, and this one is recorded in `sync_key_collisions` and skipped, as are later
+//! changes of the space to that key, or to rows whose planned walk passes it, from the colliding
+//! writer or from a context that covers the recorded creation. A write of another space's row
+//! with no such recorded creation stays invalid. Otherwise a create needs any recorded home of
+//! its key to be the operation's space, so a concurrent create of the same key in the same space
+//! still applies, and its planned home, resolved with the operation's own
 //! values read first, to be that space: its parents resolve there, or the row is the registered
 //! root of that space. The parents of a registered root point above it and are never followed,
 //! so outward references need not resolve in the space. A write that carries a value naming
@@ -54,13 +59,19 @@ impl Operation<'_> {
     }
 }
 
-/// Whether every change of `op` stays in the operation's space. Rows `unknown` lists are left to
-/// the exclusion and bind rules that admitted them.
-pub(super) async fn contained(
+/// Whether every change of `op` stays in the operation's space, adding the rows a key collision
+/// skips to `unknown`. Rows `unknown` lists are left to the exclusion and bind rules that
+/// admitted them.
+///
+/// A key collision is a create of a key that lives in another space, or a create or a write
+/// naming a parent whose planned walk passes a row the space collided on. Such a change is
+/// skipped instead of held, and so is a write or tombstone of a row of another space when the
+/// operation saw a collision of that row in its space (see [`covers_collision`]).
+pub(super) async fn contained<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    op: &Operation<'_>,
-    unknown: &Unknown<'_>,
+    op: &Operation<'a>,
+    unknown: &mut Unknown<'a>,
     reach: Reach,
 ) -> SyncResult<bool> {
     let personal = scope::personal_space(conn).await?;
@@ -72,25 +83,43 @@ pub(super) async fn contained(
         personal,
         reach,
     };
-    let overlay = Overlay::from_changes(op.changes);
-    let mut resolver = Resolver::new();
+    let passed = |unknown: &Unknown<'_>, row: &(TableId, &str)| {
+        unknown.skipped.contains(row)
+            || unknown.deferred.contains(row)
+            || unknown.based.contains(row)
+    };
     for change in op.changes {
-        let (table, key) = (change.table, change.row.as_str());
-        if unknown.skipped.contains(&(table, key))
-            || unknown.deferred.contains(&(table, key))
-            || unknown.based.contains(&(table, key))
-        {
+        let row = (change.table, change.row.as_str());
+        if passed(unknown, &row) {
             continue;
         }
-        if merge::row_home(conn, table, key)
+        if merge::row_home(conn, row.0, row.1)
             .await?
             .is_some_and(|home| home != op.space)
         {
+            if change.action == ChangeAction::Create
+                || covers_collision(conn, op, unknown, row.0, row.1).await?
+            {
+                unknown.collide(row);
+                continue;
+            }
             return Ok(false);
+        }
+    }
+    let overlay = Overlay::from_changes(op.changes.iter().filter(|change| {
+        !unknown
+            .collided
+            .contains(&(change.table, change.row.as_str()))
+    }));
+    let mut resolver = Resolver::new();
+    for change in op.changes {
+        let row = (change.table, change.row.as_str());
+        if passed(unknown, &row) {
+            continue;
         }
         let spec = engine
             .manifest()
-            .table(table)
+            .table(row.0)
             .ok_or_else(|| corrupt("containment of an unknown table"))?;
         let places = match change.action {
             ChangeAction::Create => true,
@@ -99,21 +128,96 @@ pub(super) async fn contained(
         };
         if places {
             let home = resolver
-                .resolve_planned(engine, conn, &overlay, table, key)
+                .resolve_planned(engine, conn, &overlay, row.0, row.1)
                 .await?;
             if !check.admits(home) {
+                if walks_through_collision(engine, conn, op, unknown, &overlay, row).await? {
+                    unknown.collide(row);
+                    continue;
+                }
                 return Ok(false);
             }
         }
     }
     for change in op.changes {
         if change.action != ChangeAction::Tombstone
+            && !unknown
+                .collided
+                .contains(&(change.table, change.row.as_str()))
             && !sole_referrer(engine, conn, op, change).await?
         {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether `op` saw a creation of row `key` of `table` that its space collided on: one
+/// recorded in `sync_key_collisions` whose operation the context covers or that came from the
+/// operation's own writer, or one collided earlier in the operation.
+pub(super) async fn covers_collision(
+    conn: &mut SqliteConnection,
+    op: &Operation<'_>,
+    unknown: &Unknown<'_>,
+    table: TableId,
+    key: &str,
+) -> SyncResult<bool> {
+    if unknown
+        .collided
+        .iter()
+        .any(|(collided, row)| *collided == table && *row == key)
+    {
+        return Ok(true);
+    }
+    saw_collision(conn, op.space, op.writer, op.context, table, key).await
+}
+
+/// Whether an operation of `space` by `writer` with causal `context` saw a recorded creation
+/// of row `key` of `table` that the space collided on: one its own writer made, or one the
+/// context covers.
+pub(crate) async fn saw_collision(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    context: &VersionVector,
+    table: TableId,
+    key: &str,
+) -> SyncResult<bool> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT writer_id, seq FROM sync_key_collisions
+         WHERE table_id = ? AND row_key = ? AND space_id = ?",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    for (collider, seq) in rows {
+        let (collider, seq) = (writer_id(&collider)?, seq_param(seq)?);
+        if collider == writer || context.covers(&collider, seq) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the planned walk of `row` passes a row other than itself that `op` saw its space
+/// collide on.
+async fn walks_through_collision(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    op: &Operation<'_>,
+    unknown: &Unknown<'_>,
+    overlay: &Overlay,
+    row: (TableId, &str),
+) -> SyncResult<bool> {
+    let path = scope::planned_path(engine, conn, overlay, row.0, row.1).await?;
+    for (table, key) in path.iter().skip(1) {
+        if covers_collision(conn, op, unknown, *table, key).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The homes an operation's rows may resolve to.

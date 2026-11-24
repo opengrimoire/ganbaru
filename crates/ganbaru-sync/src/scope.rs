@@ -181,6 +181,39 @@ impl Resolver {
     }
 }
 
+/// The rows the planned walk from row `key` of `table` passes, the row itself first, read
+/// through the merge state of `conn` with the values of `overlay` read first. Unlike
+/// [`Resolver::resolve_planned`] it keeps no memo, so every row of the walk is listed. The walk
+/// stops where a row decides a home, at a repeated row, or after [`MAX_SCOPE_DEPTH`] rows.
+pub(crate) async fn planned_path(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    overlay: &Overlay,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Vec<(TableId, String)>> {
+    let manifest = engine.manifest();
+    let mut source = MergeState {
+        engine,
+        conn,
+        overlay: Some(overlay),
+    };
+    let mut path = Vec::new();
+    let mut passed = BTreeSet::new();
+    let mut at = (table, key.to_string());
+    while path.len() < MAX_SCOPE_DEPTH && passed.insert(at.clone()) {
+        path.push(at.clone());
+        if manifest.scopes.is_empty() {
+            break;
+        }
+        match step(manifest, &mut source, at.0, &at.1).await? {
+            Step::Home(_) => break,
+            Step::Parent(next) => at = next,
+        }
+    }
+    Ok(path)
+}
+
 /// One row of a walk: its home, or the parent row to continue with.
 enum Step {
     Home(Home),

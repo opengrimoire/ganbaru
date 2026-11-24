@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
 use ganbaru_sync_contracts::{
-    AuthorizationRecord, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, TableId,
-    VersionVector, WriterId, ends_group, hlc,
+    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, SpaceId,
+    TableId, VersionVector, WriterId, ends_group, hlc,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
@@ -32,6 +32,8 @@ use crate::{
 };
 
 mod containment;
+
+pub(crate) use containment::saw_collision;
 
 /// Most operations one apply transaction takes, so a batch of single-change operations stays
 /// within the 50 ms desktop apply budget.
@@ -732,13 +734,26 @@ struct Unknown<'a> {
     /// Rows a bind moves out of the space, changed through their writer's bind cutoff, which
     /// apply as base changes without resolving into the space, see [`crate::bind`].
     based: BTreeSet<(TableId, &'a str)>,
+    /// Rows a key collision skips, see [`containment::contained`]: their creations are recorded
+    /// in `sync_key_collisions` and every change of them is skipped.
+    collided: BTreeSet<(TableId, &'a str)>,
+}
+
+impl<'a> Unknown<'a> {
+    /// Skips every change of `row` as a key collision.
+    fn collide(&mut self, row: (TableId, &'a str)) {
+        self.collided.insert(row);
+        self.skipped.insert(row);
+    }
 }
 
 /// The rows of `changes` that are written or tombstoned without being known, or `None` when the
 /// operation must be held: a change names an unknown table, writes an unknown row although its
 /// context reaches no operation that other replicas drop, or changes a row outside the
-/// operation's space (see [`containment`]). A row is known when it is published, created
-/// earlier in the operation, or created by a late operation of a removed device.
+/// operation's space (see [`containment`]). A change to a row the space collided on, which the
+/// operation covers, is skipped instead, see [`containment::covers_collision`]. A row is known
+/// when it is published, created earlier in the operation, or created by a late operation of a
+/// removed device.
 /// Changes a bind of the space moves are sorted first, see [`bind::classify`].
 async fn admitted_rows<'a>(
     engine: &Engine,
@@ -789,7 +804,9 @@ async fn admitted_rows<'a>(
                         .is_none()
                     && !exclusion::created_late(conn, change.table, change.row.as_str()).await?
                 {
-                    if reach.beyond {
+                    if containment::covers_collision(conn, op, &unknown, key.0, key.1).await? {
+                        unknown.collide(key);
+                    } else if reach.beyond {
                         unknown.skipped.insert(key);
                     } else if reach.past_fork {
                         unknown.deferred.insert(key);
@@ -800,10 +817,32 @@ async fn admitted_rows<'a>(
             }
         }
     }
-    if !containment::contained(engine, conn, op, &unknown, reach).await? {
+    if !containment::contained(engine, conn, op, &mut unknown, reach).await? {
         return Ok(None);
     }
     Ok(Some(unknown))
+}
+
+/// Records that operation `(writer, seq)` of `space` created a row its space collided on.
+async fn record_collision(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    change: &Change,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_key_collisions (table_id, row_key, space_id, writer_id, seq)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(merge::table_param(change.table))
+    .bind(change.row.as_str())
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Excludes fork branches and records the entries of excluded operations, either of which may
@@ -867,6 +906,10 @@ async fn apply_one(
             }
             for change in changes {
                 let key = (change.table, change.row.as_str());
+                if change.action == ChangeAction::Create && unknown.collided.contains(&key) {
+                    record_collision(conn, ctx.space, change, candidate.writer, candidate.seq)
+                        .await?;
+                }
                 if unknown.skipped.contains(&key) {
                     continue;
                 }
@@ -1188,6 +1231,7 @@ pub(crate) async fn finish(
     now_ms: u64,
     report: &mut SealReport,
 ) -> SyncResult<Option<Materialized>> {
+    engine.ensure_asset_index(conn).await?;
     fork::capture_released(engine, conn, batch, now_ms).await?;
     let resuming = repairs_wait(conn, ctx, slot).await?;
     let mut stale_left = !resuming
@@ -1397,6 +1441,12 @@ impl Engine {
             )
             .await?;
         }
+        // A space a dropped bind closed seals nothing, so it applies as if without a writer.
+        let writer = if bind::suspended(&mut tx, ctx.space).await? {
+            None
+        } else {
+            writer
+        };
         let mut slot = SealSlot::bounded(writer);
         let mut sealed = SealReport::default();
         // Writers whose applied sequence moved past `sync_writers`, written before anything

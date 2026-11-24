@@ -872,6 +872,9 @@ impl Engine {
         if record.resolution.is_some() {
             return Ok(SealReport::default());
         }
+        if crate::bind::suspended(&mut tx, ctx.space).await? {
+            return Err(SyncError::InvalidRequest(crate::bind::SUSPENDED));
+        }
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;
         note_local_device(

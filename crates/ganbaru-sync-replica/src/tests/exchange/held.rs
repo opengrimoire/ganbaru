@@ -686,10 +686,13 @@ fn asset_query(device_id: &str, assets: &[AssetRef]) -> ControlMessage {
 #[test]
 fn held_device_cannot_query_asset_presence() {
     block_on(async {
-        let hub_replica = Replica::new("hub-held-query", HUB_DEVICE).await;
+        let mut hub_replica = Replica::new("hub-held-query", HUB_DEVICE).await;
         let bytes = png(64, 7);
         images::import_image(hub_replica.directory.path(), &bytes).expect("store image");
         let image = reference(&bytes);
+        add_note(&mut *acquire(&hub_replica.pool).await, "note-images").await;
+        hub_replica.name_image("note-images", 0, &image).await;
+        hub_replica.seal().await;
         let (transport, _changes) = hub(&hub_replica);
         hold(&hub_replica, TABLET_DEVICE).await;
 
@@ -721,7 +724,7 @@ fn held_device_cannot_query_asset_presence() {
 fn held_client_skips_the_asset_pass_quietly() {
     block_on(async {
         let hub_replica = Replica::new("hub-held-pass", HUB_DEVICE).await;
-        let tablet = Replica::new("tablet-held-pass", TABLET_DEVICE).await;
+        let mut tablet = Replica::new("tablet-held-pass", TABLET_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
         hold(&hub_replica, TABLET_DEVICE).await;
         add_note(&mut *acquire(&tablet.pool).await, "note-images").await;
@@ -729,6 +732,7 @@ fn held_client_skips_the_asset_pass_quietly() {
         let lacking_bytes = png(64, 9);
         let lacking = tablet.add_image("note-images", 1, &lacking_bytes).await;
         std::fs::remove_file(lacking.path(tablet.directory.path())).expect("remove image");
+        tablet.seal().await;
         images::import_image(hub_replica.directory.path(), &lacking_bytes).expect("store image");
         let ids = tablet_ids();
         let session = tablet.assets(&transport, &ids, MAX_ASSET_PASS_BYTES);

@@ -787,6 +787,9 @@ impl Engine {
         }
         RowKey::new(key).map_err(|_| SyncError::InvalidRequest("row key"))?;
         let mut tx = conn.begin().await?;
+        if crate::bind::suspended(&mut tx, ctx.space).await? {
+            return Err(SyncError::InvalidRequest(crate::bind::SUSPENDED));
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         let root = (table, key.to_string());
         let mut visibility = read_visibility(self, &mut tx).await?;

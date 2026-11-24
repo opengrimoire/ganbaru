@@ -591,6 +591,25 @@ impl Engine {
         .await?;
         ids.iter().map(|id| writer_id(id)).collect()
     }
+
+    /// Whether `device_id` holds an active writer in `ctx`'s space, so it may still write there.
+    pub async fn device_writes(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        device_id: &str,
+    ) -> SyncResult<bool> {
+        ensure_space(conn, ctx.space).await?;
+        let writes: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sync_writers
+                WHERE space_id = ? AND device_id = ? AND state = 'active')",
+        )
+        .bind(ctx.space.as_bytes().as_slice())
+        .bind(device_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        Ok(writes)
+    }
 }
 
 /// The page of [`Engine::ops_after`], with every lane ending before its first row change when

@@ -40,7 +40,7 @@ use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{Engine, SpaceContext, exclusion, reseal, seal, sql};
+use crate::{Engine, SpaceContext, apply, exclusion, reseal, seal, sql};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -138,9 +138,67 @@ async fn charter_matches(
     Ok(charter.hash() == *digest && founds)
 }
 
+/// Why a row restore or late change decision in a space [`suspended`] closes is refused.
+pub(crate) const SUSPENDED: &str = "the space is closed by an applied bind its chain dropped";
+
+/// Records that a chain selection of `space` dropped `bound` after it applied. The rows it moved
+/// stay in the bound space, which [`suspended`] then closes.
+async fn supersede(conn: &mut SqliteConnection, space: SpaceId, bound: &Bound) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_superseded_binds
+            (space_id, revision, child_space_id, scope_kind, root_key)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(seq_i64(bound.revision)?)
+    .bind(bound.child.as_bytes().as_slice())
+    .bind(bound.root.kind.as_str())
+    .bind(bound.root.key.as_str())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether `space`, or a space on its walk to the personal space, is the bound space of an
+/// applied bind a later chain selection dropped. Such a space neither seals nor serves: the rows
+/// the bind moved stay there although no selected entry orders the move, so the replica fails
+/// closed until the binds are resolved.
+pub(crate) async fn suspended(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let mut at = Some(space);
+    let mut depth = 0;
+    while let Some(current) = at {
+        let dropped: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sync_superseded_binds WHERE child_space_id = ?)",
+        )
+        .bind(current.as_bytes().as_slice())
+        .fetch_one(&mut *conn)
+        .await?;
+        if dropped {
+            return Ok(true);
+        }
+        if depth > MAX_SPACE_DEPTH {
+            break;
+        }
+        depth += 1;
+        let parent: Option<Option<Vec<u8>>> =
+            sqlx::query_scalar("SELECT parent_space_id FROM sync_spaces WHERE space_id = ?")
+                .bind(current.as_bytes().as_slice())
+                .fetch_optional(&mut *conn)
+                .await?;
+        at = match parent.flatten() {
+            Some(bytes) => {
+                Some(SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("parent space id length"))?)
+            }
+            None => None,
+        };
+    }
+    Ok(false)
+}
+
 /// Rewrites `sync_binds` and `sync_bind_cutoffs` of `space` from the binds of `state`, and the
 /// pending scopes, see [`refresh_scopes`]. A bind the rewrite leaves unchanged keeps its outcome;
-/// a bind of a superseded chain disappears with its pending scope. A space at
+/// a bind of a superseded chain disappears with its pending scope, and one that had applied is
+/// recorded in `sync_superseded_binds`. A space at
 /// [`MAX_SPACE_DEPTH`] records no bind. A child space entry records its space under `space`; a
 /// scope bind names a space that has its own parent.
 pub(crate) async fn write_binds(
@@ -161,6 +219,9 @@ pub(crate) async fn write_binds(
                 && bind.cutoffs == bound.cutoffs
         });
         if !same {
+            if matches!(bound.outcome, Outcome::Applied) {
+                supersede(conn, space, &bound).await?;
+            }
             sqlx::query("DELETE FROM sync_binds WHERE space_id = ? AND revision = ?")
                 .bind(space.as_bytes().as_slice())
                 .bind(seq_i64(bound.revision)?)
@@ -422,7 +483,9 @@ pub(crate) struct Classes<'a> {
 /// settled bind although its writer had settled that bind too: it knew the bind's revision and
 /// had applied every operation through the cutoffs, so its own seal would have written the row
 /// into the bound space. That holds the operation as invalid, on every replica alike, since the
-/// verdict reads only the operation.
+/// verdict reads only the operation. A key collision past the cutoff (a create of a key another
+/// space holds, or a change of it whose writer saw that collision) is left to containment,
+/// which records and skips it.
 pub(crate) async fn classify<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -442,6 +505,7 @@ pub(crate) async fn classify<'a>(
     let overlay = Overlay::from_changes(op.changes);
     let mut resolver = Resolver::new();
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
+    let mut collided: BTreeSet<(TableId, &str)> = BTreeSet::new();
     for change in op.changes {
         let key = (change.table, change.row.as_str());
         let recorded = merge::row_home(conn, change.table, key.1).await?;
@@ -472,7 +536,21 @@ pub(crate) async fn classify<'a>(
                     && op.revision >= bound.revision
                     && bound.covered_by(op.writer, op.context) =>
             {
-                return Ok(None);
+                // A writer that saw the bind and creates a key the bound space holds makes a
+                // key collision, as does its later change of that key once it saw the
+                // collision. Containment records and skips them, so a creation can never stop
+                // a writer of the operation's space.
+                let collides = recorded.is_some_and(|home| home != op.space)
+                    && (change.action == ChangeAction::Create
+                        || collided.contains(&key)
+                        || apply::saw_collision(
+                            conn, op.space, op.writer, op.context, key.0, key.1,
+                        )
+                        .await?);
+                if !collides {
+                    return Ok(None);
+                }
+                collided.insert(key);
             }
             Some(_) => {
                 classes.skipped.insert(key);

@@ -708,7 +708,7 @@ pub(crate) async fn restore_displaced(
             .value
             .clone()
             .ok_or_else(|| corrupt("a displaced version has no value"))?;
-        merge::restore_version(conn, spec, &key, &stored, value).await?;
+        merge::restore_version(engine, conn, spec, &key, &stored, value).await?;
         batch.dirty.insert((table, key));
     }
     Ok(())

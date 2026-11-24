@@ -60,6 +60,7 @@ mod refused;
 mod repair;
 mod reseal;
 mod seal;
+mod space_recovery;
 mod sql;
 mod status;
 mod store;
@@ -101,6 +102,7 @@ pub use reseal::ResealReport;
 pub use seal::{
     InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL, SealReport,
 };
+pub use space_recovery::SpaceRecovery;
 pub use status::{HeldCounts, HeldOp, SyncStatus, WriterSummary};
 pub use store::{HoldReason, StoreOutcome, StoreRefusal};
 

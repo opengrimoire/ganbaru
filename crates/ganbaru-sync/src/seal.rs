@@ -80,6 +80,9 @@ pub struct SealReport {
     /// Captures, or stale rows a chain deferred, remain beyond the transaction budget, so the
     /// caller seals again; each seal takes a bounded number of stale rows back.
     pub more: bool,
+    /// The space is closed by an applied bind a later chain selection dropped, so nothing
+    /// sealed, see [`Engine::space_recoveries`] and [`Engine::space_suspended`].
+    pub suspended: bool,
 }
 
 impl SealReport {
@@ -93,6 +96,7 @@ impl SealReport {
 
     pub(crate) fn absorb(&mut self, other: Self) {
         self.more |= other.more;
+        self.suspended |= other.suspended;
         self.sealed_ops += other.sealed_ops;
         self.changes += other.changes;
         self.last_seq = other.last_seq.or(self.last_seq);
@@ -1497,7 +1501,8 @@ impl Engine {
     /// One call commits at most [`MAX_OPS_PER_SEAL`] operations, [`MAX_CHANGES_PER_SEAL`]
     /// changes, and [`MAX_BYTES_PER_SEAL`] change bytes; [`SealReport::more`] asks the caller
     /// to seal again at once. Captures held past `now_ms` stay captured;
-    /// [`crate::hold::next_hold_expiry`] says when to seal them.
+    /// [`crate::hold::next_hold_expiry`] says when to seal them. A space a dropped bind closed
+    /// seals nothing and reports [`SealReport::suspended`].
     pub async fn seal(
         &self,
         conn: &mut SqliteConnection,
@@ -1506,6 +1511,12 @@ impl Engine {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut tx = conn.begin().await?;
+        if crate::bind::suspended(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                suspended: true,
+                ..SealReport::default()
+            });
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;

@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, GroupId, Hlc, RowKey, TableId, Value, VersionVector, WriterId,
+    Change, ChangeAction, GroupId, Hlc, RowKey, SpaceId, TableId, Value, VersionVector, WriterId,
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -143,18 +143,28 @@ async fn tombstones(
         .collect()
 }
 
-/// The context of an operation, advanced past the operation itself.
+/// The context of an operation, advanced past the operation itself. The operation of a writer
+/// of another space is read from that space's log: a version or tombstone that came with its
+/// row through a bind, or one of a flagged row of another space that the call checks again.
 pub(crate) async fn operation_context(
     conn: &mut SqliteConnection,
     batch: &mut Batch,
     writer: WriterId,
     seq: u64,
 ) -> SyncResult<VersionVector> {
-    let mut context = batch
-        .contexts
-        .get(conn, batch.space, writer, seq)
-        .await?
-        .clone();
+    let space = if batch.writes_space(conn, writer).await? {
+        batch.space
+    } else {
+        let space: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT space_id FROM sync_writers WHERE writer_id = ?")
+                .bind(writer.as_bytes().as_slice())
+                .fetch_optional(&mut *conn)
+                .await?;
+        space
+            .and_then(|bytes| SpaceId::from_slice(&bytes))
+            .ok_or_else(|| corrupt("merge state of an unknown writer"))?
+    };
+    let mut context = batch.contexts.get(conn, space, writer, seq).await?.clone();
     context.advance(writer, seq);
     Ok(context)
 }

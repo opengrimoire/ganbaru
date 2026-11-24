@@ -20,6 +20,7 @@ This directory specifies deterministic domain decisions that must stay consisten
 
 ## Sync
 
+- [Spaces and binds](sync/spaces.md)
 - [Sync merge rules](sync/README.md)
 
 ## Reading algorithm status

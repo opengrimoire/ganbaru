@@ -20,6 +20,7 @@
 
 mod peer;
 mod relay;
+mod spaces;
 
 use std::collections::{BTreeMap, BTreeSet};
 

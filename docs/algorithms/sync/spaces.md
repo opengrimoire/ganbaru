@@ -1,0 +1,66 @@
+# Spaces and binds
+
+**Status: Reference.** These rules are implemented in the sync engine and covered by its tests and simulation. Nothing in the app creates a shared space yet, so every vault still replicates as one personal space. Merging inside a space is owned by [Sync merge rules](README.md); the reasons behind the design are in [Collaboration space decisions](../../architecture/decisions/collaboration-spaces.md).
+
+## Model
+
+- **Space.** A replication unit with its own writers, operation log, and authorization log. A vault has one personal space; a shared space hangs from one scope root row and records the space it was carved out of as its parent.
+- **Home.** Every replicated row lives in exactly one space, recorded with its merge state. All spaces share the one vault database.
+- **Writer.** A writer key belongs to one space. A device that holds several spaces has one writer in each.
+- **Bind.** An entry of a space's authorization log that moves the rows under a scope root into another space. A child space entry also introduces the space by its charter digest; a scope bind entry names a space the replica already records.
+
+## Home resolution
+
+A row's home is resolved from the scope rules of the manifest, as described under [Home spaces](README.md#home-spaces): the walk follows the row's declared parents to the nearest scope root. An active root resolves to its space, a root whose bind has not settled resolves as pending, a row that reaches no root is personal, and a malformed walk is unresolved and never placed in a shared space.
+
+## Seal firewall
+
+A captured change seals into a space only when its row lives there. The seal resolves the home of every planned change twice, once with the resolver over merge state and once by a separate walk over the recorded homes and scope roots, both reading the values the seal is about to publish. A change seals when both agree on the space being sealed and the recorded home, if any, is that space.
+
+- A change under a pending scope keeps its capture until the bind settles, so it never seals into the parent space.
+- A change of another space keeps its capture for that space's seal.
+- A change whose walks disagree, do not resolve, or would move its row across spaces is refused and reported.
+
+Before anything is signed, the finished change list is checked once more with the separate walk alone, and a change that does not live in the sealed space aborts the seal.
+
+## Containment
+
+A replica applies an operation of a space only when every change stays in that space. A write or tombstone needs the row's recorded home to be the operation's space. A create needs any recorded home of its key to be that space, and its planned home, resolved with the operation's own values, to be that space as well. A write that names a new parent must leave the row in the space. A parent declared as "the row that references this one" allows one referrer, and the decision uses only what the operation's causal context saw, so it does not depend on arrival order.
+
+An operation that breaks containment is held as invalid, and its writer's later operations wait behind it.
+
+## Binds
+
+The anchor of a space sequences a bind with cutoffs: the applied sequence of every writer of the space at that moment. It refuses a bind whose root does not live in the space, whose child space charter does not match, whose space or root another bind already names, or whose space is four levels below the personal space.
+
+Every replica settles a bind the same way, once it has applied the log's operations through the cutoffs:
+
+1. Row changes it applied past the cutoffs are rolled back, so the bind is judged on the state at the cutoffs.
+2. A bind whose root did not live in the space then, or whose charter does not match, is void and moves nothing.
+3. Otherwise the scope becomes active and every row that resolves through the root is re-homed into the bound space. The versions those rows carry become base versions there: every version written in the bound space supersedes them.
+4. The rolled back operations apply again against the settled homes.
+
+After the bind, a change of the old space to a moved row is admitted as a base change through its writer's cutoff and skipped past it. A device whose own change was skipped captures the row again, and its next seal publishes the change in the bound space. An operation that changes a moved row although its header and context prove its writer had settled the bind is held as invalid. Row changes past a cutoff wait while a bind is pending, and operations of a bound space wait until a bind into it has applied.
+
+### Worked example
+
+A vault holds project P with tasks T1 and T2 in the personal space. Device A is the anchor and device B is offline.
+
+1. The anchor has applied A through sequence 5 and B through sequence 3. It sequences a child space entry that binds P into space S, with cutoffs A:5 and B:3.
+2. Offline, B had sealed B:4, which renames T1, and B:5, which creates T3 under P. Both are personal operations past B's cutoff.
+3. Every replica that settles the bind moves P, its sections and statuses, T1, and T2 into S. Their values through A:5 and B:3 are the base of S.
+4. B:4 and B:5 reach the other replicas later, or were already applied and are rolled back. Either way their changes are skipped, because T1 moved and T3 resolves through P.
+5. When B settles the bind, it captures T1 and T3 again and seals them with its writer of S. Every member of S receives the rename and the new task there.
+
+A replica that met B:4 before the bind and one that met it after end with the same rows in the same spaces. The simulation runs this with random edits, binds, and exchange orders across several spaces per replica.
+
+## Known gaps
+
+These are limits of the current engine, not intended behavior. None of them places a row in two spaces.
+
+- **A key created in two spaces.** When two operations of different spaces create the same row key, each replica keeps the row in the space whose creation it applied first and holds the other creation as invalid. Replicas that met the creations in different orders disagree. Row keys are random, so honest devices do not collide, but causing a collision needs neither concurrency nor prediction: any writer who may create rows in a shareable table and knows a key can create it again in another space, whether a member of both spaces or a member of one who saw the id in a link or reference. A replica that applies the hostile creation first holds the legitimate creation as invalid. Because an operation is ready only when the applied state covers its context, every honest operation whose context covers the held creation waits as well, so the stall reaches beyond the creator's own writer. Planned, and required before a second person can write to a shared space: the first applied creation keeps the row, the losing creation is recorded and skipped instead of held as invalid, and later changes of that space to the key, or to rows that resolve through it, are skipped when their context covers the recorded creation. A write with no such creation stays invalid, and the one row that still differs between replicas is surfaced as a recovery entry.
+- **A bind of a superseded chain.** When the selected authorization chain changes after a bind settled, the bind disappears from the log but its rows stay in the bound space. Planned as the minimum before shared spaces ship: when a chain reselection deletes an applied bind, the replica stops sealing and serving that scope and raises a recovery entry, so it fails closed; a full undo can follow.
+- **Merge state from a space the replica does not hold.** A base version or tombstone whose writer belongs to a space the replica does not record makes the apply fail with a corrupt state error. This cannot happen while every replica holds the parent space of each space it holds.
+- **A bind that never settles.** A bind whose cutoffs name operations that never arrive keeps the row changes past its cutoffs waiting, and local seals behind them.
+- **A writer outside the bound space.** A device whose skipped change belongs in a bound space it is not a member of keeps the capture and cannot seal it. A recovery entry for it, and for a change under a void bind, is not written yet.
+- **Depth from local parents.** The four level limit follows the parent each replica recorded for a space, so it holds only where the parents are known.

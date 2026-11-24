@@ -1,0 +1,420 @@
+use super::fixtures::{
+    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, GUEST_DEVICE_ID, admin_key, device_key, golden_charter,
+    golden_device_certificate, golden_person_entries, guest_device_certificate, guest_person,
+    person, proposal, space,
+};
+use super::golden::assert_vector;
+use crate::bounds::{MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES};
+use crate::codec::{CodecError, Writer};
+use crate::ids::hex;
+use crate::signing::DEVICE_PROPOSAL_DOMAIN;
+use crate::{
+    AccessLevel, AdminPublicKey, AuthorizationError, AuthorizationRecord, Capabilities,
+    DeviceCertificateError, Entry, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove,
+    PersonRemove, Proposal, Sequencing, SignedDeviceCertificate, SignedProposal,
+    sign_device_certificate, sign_device_proposal, sign_proposal,
+};
+use ganbaru_contacts::PersonPublicKey;
+
+/// Offset of the device kind byte of the golden certificate: version, person key, device id,
+/// device key, TLS fingerprint, and encryption key come first.
+const KIND_OFFSET: usize = 1 + 32 + 1 + GUEST_DEVICE_ID.len() + 32 + 32 + 32;
+/// The identity point, a small-order Ed25519 key that verifies forged signatures.
+const SMALL_ORDER_KEY: [u8; 32] = {
+    let mut bytes = [0u8; 32];
+    bytes[0] = 1;
+    bytes
+};
+
+fn device_author() -> AdminPublicKey {
+    AdminPublicKey::from_bytes(*device_key().public_key().as_bytes())
+}
+
+fn unsigned_proposal(entry: Entry, author: AdminPublicKey) -> Proposal {
+    Proposal {
+        space: space(),
+        charter: golden_charter().hash(),
+        author,
+        created_at_ms: GOLDEN_CREATED_AT_MS,
+        entry,
+    }
+}
+
+fn sign_error(entry: Entry) -> AuthorizationError {
+    sign_device_proposal(&unsigned_proposal(entry, device_author()), &device_key()).unwrap_err()
+}
+
+/// A device-signed proposal whose entry bytes are `entry`, so malformed entries reach the decoder.
+fn device_signed_raw(kind: u8, entry: &[u8]) -> Result<SignedProposal, AuthorizationError> {
+    let mut writer = Writer::default();
+    writer.u8(2);
+    writer.raw(space().as_bytes());
+    writer.raw(&golden_charter().hash());
+    writer.raw(device_author().as_bytes());
+    writer.i64(GOLDEN_CREATED_AT_MS);
+    writer.u8(kind);
+    writer.bytes_u32(entry);
+    let signature = device_key().sign(DEVICE_PROPOSAL_DOMAIN, writer.as_bytes());
+    writer.raw(&signature);
+    SignedProposal::decode(writer.as_bytes())
+}
+
+/// Offset of the entry bytes in a proposal: version, space id, charter hash, author, creation
+/// time, kind, and entry length come first.
+const ENTRY_OFFSET: usize = 1 + 16 + 32 + 32 + 8 + 1 + 4;
+
+/// The kind and wire bytes of a valid entry.
+fn encoded(entry: Entry) -> (u8, Vec<u8>) {
+    let kind = entry.kind();
+    let bytes = proposal(entry, 0).encode();
+    (kind, bytes[ENTRY_OFFSET..bytes.len() - 64].to_vec())
+}
+
+fn entry_bytes(name: &str) -> (u8, Vec<u8>) {
+    let (_, entry, _) = golden_person_entries()
+        .into_iter()
+        .find(|(entry_name, _, _)| *entry_name == name)
+        .unwrap();
+    encoded(entry)
+}
+
+#[test]
+fn presets_nest_and_map_back_from_their_bits() {
+    let mut previous = Capabilities::NONE;
+    for level in AccessLevel::ALL {
+        let capabilities = level.capabilities();
+        assert!(previous.within(capabilities), "{level:?}");
+        assert!(!capabilities.has_unknown(), "{level:?}");
+        previous = capabilities;
+    }
+    assert_eq!(AccessLevel::CanView.capabilities(), Capabilities::NONE);
+    assert_eq!(
+        AccessLevel::CanComment.capabilities(),
+        Capabilities::COMMENT
+    );
+    assert_eq!(
+        AccessLevel::FullAccess.capabilities(),
+        AccessLevel::Owner.capabilities()
+    );
+    assert_eq!(AccessLevel::Owner.capabilities(), Capabilities::ALL);
+    for level in AccessLevel::ALL {
+        let expected = match level {
+            AccessLevel::Owner => AccessLevel::FullAccess,
+            other => other,
+        };
+        assert_eq!(AccessLevel::preset(level.capabilities()), Some(expected));
+    }
+    let custom = AccessLevel::CanComment
+        .capabilities()
+        .union(Capabilities::INVITE);
+    assert_eq!(AccessLevel::preset(custom), None);
+}
+
+#[test]
+fn unknown_capability_bits_are_kept_and_grant_nothing() {
+    let future = Capabilities::from_bits(1 << 20);
+    let held = Capabilities::EDIT_NOTES.union(future);
+    assert_eq!(held.bits(), Capabilities::EDIT_NOTES.bits() | 1 << 20);
+    assert!(held.has_unknown());
+    assert_eq!(held.known(), Capabilities::EDIT_NOTES);
+    assert!(held.grants(Capabilities::EDIT_NOTES));
+    assert!(!held.grants(future));
+    assert!(!Capabilities::from_bits(u32::MAX).grants(future));
+    assert!(Capabilities::from_bits(u32::MAX).grants(Capabilities::ALL));
+    assert!(!held.grants(Capabilities::EDIT_TASKS));
+    assert_eq!(
+        AccessLevel::preset(AccessLevel::CanEdit.capabilities().union(future)),
+        Some(AccessLevel::CanEdit)
+    );
+    assert_eq!(held.without(Capabilities::EDIT_NOTES), future);
+    assert!(Capabilities::EDIT_NOTES.within(held));
+    assert!(held.within(held));
+    assert!(!held.within(Capabilities::ALL));
+    assert!(!future.within(Capabilities::NONE));
+
+    let entry = Entry::PersonAccess(PersonAccess {
+        person_key: guest_person().public_key(),
+        capabilities: Capabilities::from_bits(u32::MAX),
+        expires_at_ms: None,
+    });
+    let signed = proposal(entry.clone(), 0);
+    let decoded = SignedProposal::decode(&signed.encode()).unwrap();
+    assert_eq!(decoded.proposal.entry, entry);
+    assert_eq!(decoded.encode(), signed.encode());
+}
+
+#[test]
+fn device_certificates_encode_to_frozen_bytes_and_round_trip() {
+    let certificate = golden_device_certificate();
+    let bytes = certificate.encode();
+    assert_vector("device-certificate", &hex(&bytes));
+    let decoded = SignedDeviceCertificate::decode(&bytes).unwrap();
+    assert_eq!(decoded, certificate);
+    assert_eq!(decoded.encode(), bytes);
+}
+
+#[test]
+fn only_the_named_person_signs_a_device_certificate() {
+    assert_eq!(
+        sign_device_certificate(&guest_device_certificate(), &person()),
+        Err(DeviceCertificateError::WrongPerson)
+    );
+    let mut claimed = golden_device_certificate();
+    claimed.certificate.person_key = person().public_key();
+    assert_eq!(
+        SignedDeviceCertificate::decode(&claimed.encode()),
+        Err(DeviceCertificateError::Signature)
+    );
+    let mut forged = golden_device_certificate();
+    forged.signature[0] ^= 1;
+    assert_eq!(
+        SignedDeviceCertificate::decode(&forged.encode()),
+        Err(DeviceCertificateError::Signature)
+    );
+}
+
+#[test]
+fn malformed_device_certificates_are_refused() {
+    let bytes = golden_device_certificate().encode();
+    for length in 0..bytes.len() {
+        assert!(
+            SignedDeviceCertificate::decode(&bytes[..length]).is_err(),
+            "truncated at {length}"
+        );
+    }
+
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+        SignedDeviceCertificate::decode(&trailing),
+        Err(DeviceCertificateError::Codec(CodecError::Trailing))
+    );
+
+    let mut version = bytes.clone();
+    version[0] = 2;
+    assert_eq!(
+        SignedDeviceCertificate::decode(&version),
+        Err(DeviceCertificateError::Version)
+    );
+
+    let mut kind = bytes.clone();
+    kind[KIND_OFFSET] = 0xff;
+    assert_eq!(
+        SignedDeviceCertificate::decode(&kind),
+        Err(DeviceCertificateError::Codec(CodecError::Malformed(
+            "device kind"
+        )))
+    );
+
+    assert_eq!(
+        SignedDeviceCertificate::decode(&vec![1; MAX_DEVICE_CERTIFICATE_BYTES + 1]),
+        Err(DeviceCertificateError::Codec(CodecError::Bounds(
+            "device certificate"
+        )))
+    );
+
+    let mut bad_id = guest_device_certificate();
+    bad_id.device_id = String::new();
+    assert_eq!(
+        sign_device_certificate(&bad_id, &guest_person()),
+        Err(DeviceCertificateError::DeviceId)
+    );
+    bad_id.device_id = "d".repeat(MAX_DEVICE_ID_BYTES + 1);
+    assert!(sign_device_certificate(&bad_id, &guest_person()).is_err());
+}
+
+#[test]
+fn the_device_certificate_bound_fits_the_largest_certificate() {
+    let mut largest = guest_device_certificate();
+    largest.device_id = "d".repeat(MAX_DEVICE_ID_BYTES);
+    let signed = sign_device_certificate(&largest, &guest_person()).unwrap();
+    let bytes = signed.encode();
+    assert_eq!(bytes.len(), MAX_DEVICE_CERTIFICATE_BYTES);
+    assert_eq!(SignedDeviceCertificate::decode(&bytes).unwrap(), signed);
+}
+
+#[test]
+fn person_entries_encode_to_frozen_bytes_and_round_trip() {
+    for (name, entry, sequencing) in golden_person_entries() {
+        let record = AuthorizationRecord {
+            epoch: 0,
+            revision: 5,
+            previous_entry_hash: [0x0d; 32],
+            anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
+            proposal: proposal(entry, 0),
+            sequencing,
+        };
+        let bytes = record.encode();
+        assert_vector(name, &hex(&bytes));
+        let decoded = AuthorizationRecord::decode(&bytes).unwrap();
+        assert_eq!(decoded, record, "{name}");
+        assert_eq!(decoded.encode(), bytes, "{name}");
+        assert_eq!(decoded.proposal.proposal.entry.binding(), None, "{name}");
+    }
+}
+
+#[test]
+fn person_entries_are_signed_by_the_proposing_device_only() {
+    for (name, entry, _) in golden_person_entries() {
+        assert!(entry.device_signed(), "{name}");
+        let signed = proposal(entry.clone(), 0);
+        assert!(signed.proposal.device_author().is_some(), "{name}");
+        assert!(signed.proposal.admin_author().is_none(), "{name}");
+        let as_admin = unsigned_proposal(entry, admin_key().public_key());
+        assert_eq!(
+            sign_proposal(&as_admin, &admin_key()),
+            Err(AuthorizationError::Signer),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn person_entries_refuse_small_order_keys_and_non_positive_end_dates() {
+    let small = PersonPublicKey::from_bytes(SMALL_ORDER_KEY);
+    for entry in [
+        Entry::PersonAdmit(PersonAdmit {
+            person_key: small,
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: None,
+        }),
+        Entry::PersonAccess(PersonAccess {
+            person_key: small,
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: None,
+        }),
+        Entry::PersonRemove(PersonRemove { person_key: small }),
+        Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: small,
+            device_id: GUEST_DEVICE_ID.to_string(),
+        }),
+    ] {
+        assert_eq!(sign_error(entry), AuthorizationError::PersonKey);
+    }
+    for name in [
+        "authorization-person-admit",
+        "authorization-person-access",
+        "authorization-person-remove",
+        "authorization-person-device-remove",
+    ] {
+        let (kind, mut bytes) = entry_bytes(name);
+        bytes[..32].copy_from_slice(&SMALL_ORDER_KEY);
+        assert_eq!(
+            device_signed_raw(kind, &bytes),
+            Err(AuthorizationError::PersonKey),
+            "{name}"
+        );
+    }
+
+    let (kind, admit) = entry_bytes("authorization-person-admit");
+    let end = 32 + 4 + 1;
+    for expires_at_ms in [0, -1, i64::MIN] {
+        let entry = Entry::PersonAdmit(PersonAdmit {
+            person_key: guest_person().public_key(),
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: Some(expires_at_ms),
+        });
+        assert_eq!(sign_error(entry), AuthorizationError::EndDate);
+        let mut bytes = admit.clone();
+        bytes[end..end + 8].copy_from_slice(&expires_at_ms.to_be_bytes());
+        assert_eq!(
+            device_signed_raw(kind, &bytes),
+            Err(AuthorizationError::EndDate)
+        );
+    }
+
+    let invalid_id = Entry::PersonDeviceRemove(PersonDeviceRemove {
+        person_key: guest_person().public_key(),
+        device_id: String::new(),
+    });
+    assert!(matches!(
+        sign_error(invalid_id),
+        AuthorizationError::Codec(_) | AuthorizationError::DeviceId
+    ));
+}
+
+#[test]
+fn malformed_person_entries_are_refused() {
+    let (kind, mut admit) = entry_bytes("authorization-person-admit");
+    let end_flag = 32 + 4;
+    admit[end_flag] = 2;
+    assert_eq!(
+        device_signed_raw(kind, &admit),
+        Err(AuthorizationError::Codec(CodecError::Malformed("end date")))
+    );
+
+    for name in [
+        "authorization-person-admit",
+        "authorization-person-access",
+        "authorization-person-remove",
+        "authorization-person-device",
+        "authorization-person-device-remove",
+        "authorization-space-parent",
+        "authorization-space-close",
+    ] {
+        let (kind, bytes) = entry_bytes(name);
+        assert!(device_signed_raw(kind, &bytes).is_ok(), "{name}");
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(
+            device_signed_raw(kind, &trailing),
+            Err(AuthorizationError::Codec(CodecError::Trailing)),
+            "{name}"
+        );
+        for length in 0..bytes.len() {
+            assert!(
+                device_signed_raw(kind, &bytes[..length]).is_err(),
+                "{name} truncated at {length}"
+            );
+        }
+    }
+
+    let (kind, mut parent) = entry_bytes("authorization-space-parent");
+    parent[16] = 0xff;
+    assert_eq!(
+        device_signed_raw(kind, &parent),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "space membership"
+        )))
+    );
+
+    let (kind, mut device) = entry_bytes("authorization-person-device");
+    let last = device.len() - 1;
+    device[last] ^= 1;
+    assert_eq!(
+        device_signed_raw(kind, &device),
+        Err(AuthorizationError::DeviceCertificate(
+            DeviceCertificateError::Signature
+        ))
+    );
+
+    let mut forged = golden_device_certificate();
+    forged.signature[0] ^= 1;
+    assert_eq!(
+        sign_error(Entry::PersonDevice(PersonDevice {
+            certificate: forged
+        })),
+        AuthorizationError::DeviceCertificate(DeviceCertificateError::Signature)
+    );
+}
+
+#[test]
+fn person_entries_take_empty_sequencing_only() {
+    for (name, entry, _) in golden_person_entries() {
+        let record = AuthorizationRecord {
+            epoch: 0,
+            revision: 5,
+            previous_entry_hash: [0x0d; 32],
+            anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
+            proposal: proposal(entry, 0),
+            sequencing: Sequencing::Removal {
+                cutoffs: Vec::new(),
+                discovery_key: [0xd3; 32],
+            },
+        };
+        assert!(
+            AuthorizationRecord::decode(&record.encode()).is_err(),
+            "{name}"
+        );
+    }
+}

@@ -6,7 +6,10 @@ use crate::bounds::{MAX_CHARTER_BYTES, MAX_DEVICE_ID_BYTES, MAX_ROW_KEY_BYTES};
 use crate::codec::CodecError;
 use crate::ids::hex;
 use crate::signing::{CHARTER_HASH_DOMAIN, domain_digest};
-use crate::{CharterError, RowKey, ScopeKind, ScopeRoot, SignedCharter, SpaceKind, sign_charter};
+use crate::{
+    AdminKeyPair, CharterError, RowKey, ScopeKind, ScopeRoot, SignedCharter, SpaceKind,
+    sign_charter,
+};
 use ganbaru_contacts::PersonKeyPair;
 
 /// Offset of the space kind tag: version, space id, and founder key come first.
@@ -55,7 +58,28 @@ fn charters_decode_before_the_person_key_and_verify_against_it() {
 }
 
 #[test]
-fn shared_charters_round_trip_and_commit_their_id_to_every_field() {
+fn the_shared_space_id_leaves_out_the_anchor_admin_key_that_the_signature_covers() {
+    let charter = golden_shared_charter();
+    let admin = AdminKeyPair::from_seed(&[0x57; 32]).unwrap();
+    let mut rekeyed = charter.charter.clone();
+    rekeyed.anchor_admin_key = admin.public_key();
+    assert_eq!(rekeyed.shared_space_id(), Some(charter.charter.space));
+    let resigned = sign_charter(&rekeyed, &person()).unwrap();
+    assert_ne!(resigned.hash(), charter.hash());
+    assert_ne!(resigned.signature, charter.signature);
+
+    let mut swapped = charter.clone();
+    swapped.charter.anchor_admin_key = admin.public_key();
+    assert_eq!(
+        decode(&swapped.encode())
+            .unwrap()
+            .verify(&person().public_key()),
+        Err(CharterError::Signature)
+    );
+}
+
+#[test]
+fn shared_charters_round_trip_and_commit_their_id_to_every_other_field() {
     let charter = golden_shared_charter();
     let decoded = decode(&charter.encode()).unwrap();
     assert_eq!(decoded, charter);

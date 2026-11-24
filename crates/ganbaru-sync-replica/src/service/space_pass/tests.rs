@@ -30,7 +30,7 @@ use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
 use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
-use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId, sign_charter};
+use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId, SpaceKind, sign_charter};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -519,7 +519,7 @@ impl Pair {
 
     /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
     /// and claims the space on the relay with the admin key the shared charter names, the one
-    /// of the personal space.
+    /// derived from the id of the space.
     async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
         let engine = Engine::vault();
         let ctx = SpaceContext {
@@ -527,7 +527,7 @@ impl Pair {
             person_key: person().public_key(),
         };
         let keys = self.coordinator.host.key_store().expect("key store");
-        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &SpaceId::personal(VAULT_ID))
+        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &space)
             .expect("read admin key")
             .expect("admin key");
         let now = crate::now_ms().expect("clock");
@@ -784,7 +784,7 @@ fn a_removed_space_stops() {
         };
         {
             let keys = pair.coordinator.host.key_store().expect("key store");
-            let admin = read_admin_key(keys.as_ref(), VAULT_ID, &SpaceId::personal(VAULT_ID))
+            let admin = read_admin_key(keys.as_ref(), VAULT_ID, &two.charter.space)
                 .expect("read admin key")
                 .expect("admin key");
             let mut state = pair.coordinator.state.lock().await;
@@ -891,7 +891,26 @@ fn a_space_without_the_coordinator_is_never_offered() {
             .execute(&mut *conn)
             .await
             .expect("insert space");
-            Engine::vault()
+            // A bind row naming the charter stands in for the personal log's child space entry
+            // while the charter installs.
+            let SpaceKind::Shared { parent, root } = &elsewhere.charter.kind else {
+                panic!("the charter founds a shared space");
+            };
+            sqlx::query(
+                "INSERT INTO sync_binds
+                    (space_id, revision, child_space_id, scope_kind, root_key, charter_digest)
+                 SELECT ?1, COALESCE(MAX(revision), 0) + 1, ?2, ?3, ?4, ?5
+                 FROM sync_binds WHERE space_id = ?1",
+            )
+            .bind(parent.as_bytes().as_slice())
+            .bind(space.as_bytes().as_slice())
+            .bind(root.kind.as_str())
+            .bind(root.key.as_str())
+            .bind(elsewhere.hash().as_slice())
+            .execute(&mut *conn)
+            .await
+            .expect("record the bind");
+            let installed = Engine::vault()
                 .install_charter(
                     &mut conn,
                     &SpaceContext {
@@ -900,8 +919,14 @@ fn a_space_without_the_coordinator_is_never_offered() {
                     },
                     &elsewhere,
                 )
+                .await;
+            sqlx::query("DELETE FROM sync_binds WHERE space_id = ? AND child_space_id = ?")
+                .bind(parent.as_bytes().as_slice())
+                .bind(space.as_bytes().as_slice())
+                .execute(&mut *conn)
                 .await
-                .expect("install charter");
+                .expect("drop the bind");
+            installed.expect("install charter");
         }
 
         pair.dialed.lock().expect("dial log").clear();

@@ -134,10 +134,7 @@ async fn run_relay<H: SyncHost>(
             RelayError::new(RelayProblem::NoKeys, "this device holds no space keys yet")
         })?;
     let vault_id = session.host.active_vault_id()?;
-    let admin = {
-        let mut conn = acquire(&session.pool).await?;
-        session.stored_admin_key(&mut conn).await?
-    };
+    let admin = session.stored_admin_key().await?;
     let path = session.files.quarantine_path();
     let quarantine = blocking(move || Quarantine::load(&path)).await?;
     let assets: Arc<dyn AssetStore> = session.host.asset_store(&vault_id)?;

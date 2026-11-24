@@ -11,7 +11,7 @@ use ganbaru_sync_contracts::{
 use super::super::block_on;
 use super::super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
-    device_key, enroll_entry, pair, person, quoted, rank, test_charter,
+    device_key, enroll_entry, install_bound_charter, pair, person, quoted, rank, test_charter,
 };
 use super::{Rng, SEED_VARIABLE, SEEDS_VARIABLE, SeedGuard, number};
 use crate::manifest::vault::projects;
@@ -153,11 +153,7 @@ async fn found(replicas: &mut [Replica], key: &str) -> Shared {
         .execute(&mut replica.conn)
         .await
         .unwrap();
-        replica
-            .engine
-            .install_charter(&mut replica.conn, &ctx, &charter)
-            .await
-            .unwrap();
+        install_bound_charter(&replica.engine, &mut replica.conn, &ctx, &charter).await;
         let writer = Identity::new(
             seed(1, ctx.space, replica.index),
             &device_key(&person, replica.index),

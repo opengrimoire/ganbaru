@@ -17,6 +17,8 @@ pub const OPERATION_HASH_DOMAIN: &[u8] = b"ganbaru-sync/op-hash/v1";
 pub const VALUE_HASH_DOMAIN: &[u8] = b"ganbaru-sync/value/v1";
 /// Device signature over a writer certificate.
 pub const CERTIFICATE_DOMAIN: &[u8] = b"ganbaru-sync/writer-certificate/v2";
+/// Person signature over a device certificate.
+pub const DEVICE_CERTIFICATE_DOMAIN: &[u8] = b"ganbaru-sync/device-certificate/v1";
 /// Person signature over a space charter.
 pub const CHARTER_DOMAIN: &[u8] = b"ganbaru-sync/charter/v2";
 /// Charter hash: the previous entry hash of authorization revision 1.
@@ -34,7 +36,7 @@ pub const RECOVERY_KIT_DOMAIN: &[u8] = b"ganbaru-sync/recovery-kit/v1";
 /// Derivation of a personal space id from a vault id.
 pub const PERSONAL_SPACE_DOMAIN: &[u8] = b"ganbaru-sync/personal-space/v1";
 /// Derivation of a shared space id from the founding fields of its charter.
-pub const SHARED_SPACE_DOMAIN: &[u8] = b"ganbaru-sync/shared-space/v1";
+pub const SHARED_SPACE_DOMAIN: &[u8] = b"ganbaru-sync/shared-space/v2";
 /// Derivation of a writer id from a writer public key.
 pub const WRITER_ID_DOMAIN: &[u8] = b"ganbaru-sync/writer/v1";
 

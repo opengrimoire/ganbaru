@@ -19,7 +19,9 @@
 //! embedded author key; whether that key may author the entry at the record's revision is the
 //! log's question. Most entries are signed by an admin key under the proposal domain. Device key
 //! and key epoch entries are signed by a device key under the device proposal domain: a device
-//! key entry by the device it names, a key epoch entry by the anchor device.
+//! key entry by the device it names, a key epoch entry by the anchor device. Person and space
+//! entries are signed by the proposing device; whether that device belongs to a person who held
+//! the needed capability is the log's question too.
 //!
 //! Entries are extensible: an entry kind this build does not know decodes as
 //! [`Entry::Unknown`] with its bytes kept, so it can be stored, forwarded, and chained. Known
@@ -47,6 +49,14 @@
 //! - Child space (10): child charter hash (32) | child space id (16) | scope kind (1) | root key
 //!   length (1) and key | membership (1).
 //! - Scope bind (11): space id (16) | scope kind (1) | root key length (1) and key.
+//! - Person admit (12) and person access (13): person public key (32) | capabilities (4) | end
+//!   flag (1) and, when `1`, end time in Unix milliseconds (8), above zero. Capability bits this
+//!   build does not know are kept and grant nothing.
+//! - Person remove (14): person public key (32).
+//! - Person device (15): a device certificate, see [`crate::device_certificate`].
+//! - Person device remove (16): person public key (32) | device id length (1) and id.
+//! - Space parent (17): parent space id (16) | membership (1).
+//! - Space close (18): empty.
 //!
 //! Sequencing is what only the anchor knows when it orders a proposal, outside the signature:
 //! for a removal, the stored sequence cutoff of each writer of the removed device and a fresh
@@ -62,12 +72,14 @@ use crate::bounds::{
     MAX_LOG_POSITION, MAX_OPERATION_BYTES, MAX_REMOVAL_CUTOFFS, MAX_ROW_KEY_BYTES,
     MAX_SERVER_ENDPOINT_BYTES, MAX_SERVER_ENDPOINTS, MAX_WRITERS_PER_SPACE, TLS_FINGERPRINT_BYTES,
 };
+use crate::capabilities::Capabilities;
 use crate::certificate::{CertificateError, read_device_id, validate_device_id};
 use crate::codec::{CodecError, Reader, Writer};
 use crate::crypto::{
     CHAIN_LINK_BYTES, ChainLink, ENCRYPTION_PUBLIC_KEY_BYTES, EncryptionPublicKey,
     KEY_ENVELOPE_BYTES, KeyEnvelope,
 };
+use crate::device_certificate::{DeviceCertificateError, SignedDeviceCertificate};
 use crate::ids::{RowKey, Seq, SpaceId, TableId, WriterId};
 use crate::keys::{
     AdminKeyPair, AdminPublicKey, DeviceKeyPair, DevicePublicKey, PUBLIC_KEY_BYTES,
@@ -79,7 +91,7 @@ use crate::signing::{
 };
 use crate::space::{ScopeRoot, SpaceMembership};
 use crate::vector::VersionVector;
-use ganbaru_contacts::validate_display_text;
+use ganbaru_contacts::{PersonPublicKey, is_small_order_public_key, validate_display_text};
 use std::fmt;
 
 const PROPOSAL_VERSION: u8 = 2;
@@ -96,8 +108,15 @@ const ENTRY_RECOVERY_KEY: u8 = 8;
 const ENTRY_SERVER_CONFIG: u8 = 9;
 const ENTRY_CHILD_SPACE: u8 = 10;
 const ENTRY_SCOPE_BIND: u8 = 11;
+const ENTRY_PERSON_ADMIT: u8 = 12;
+const ENTRY_PERSON_ACCESS: u8 = 13;
+const ENTRY_PERSON_REMOVE: u8 = 14;
+const ENTRY_PERSON_DEVICE: u8 = 15;
+const ENTRY_PERSON_DEVICE_REMOVE: u8 = 16;
+const ENTRY_SPACE_PARENT: u8 = 17;
+const ENTRY_SPACE_CLOSE: u8 = 18;
 /// The highest entry kind this build knows.
-const ENTRY_LAST_KNOWN: u8 = ENTRY_SCOPE_BIND;
+const ENTRY_LAST_KNOWN: u8 = ENTRY_SPACE_CLOSE;
 
 const ROLE_MEMBER: u8 = 0;
 const ROLE_ADMIN: u8 = 1;
@@ -109,6 +128,8 @@ const LINK_ABSENT: u8 = 0;
 const LINK_PRESENT: u8 = 1;
 const ENVELOPE_ABSENT: u8 = 0;
 const ENVELOPE_PRESENT: u8 = 1;
+const END_ABSENT: u8 = 0;
+const END_PRESENT: u8 = 1;
 const SERVER_RELAY: u8 = 0;
 const SERVER_ANCHOR: u8 = 1;
 
@@ -127,9 +148,15 @@ pub enum AuthorizationError {
     WrongAuthor,
     /// The signature does not verify.
     Signature,
-    /// The entry kind is signed by the other kind of key: a device key for device key and key
-    /// epoch entries, an admin key for every other entry.
+    /// The entry kind is signed by the other kind of key: a device key for the entries that
+    /// [`Entry::device_signed`] names, an admin key for every other entry.
     Signer,
+    /// A person entry names a key that cannot verify a signature.
+    PersonKey,
+    /// A person entry's end date is not a positive time.
+    EndDate,
+    /// A person device entry carries a device certificate that does not decode or verify.
+    DeviceCertificate(DeviceCertificateError),
 }
 
 impl fmt::Display for AuthorizationError {
@@ -146,6 +173,9 @@ impl fmt::Display for AuthorizationError {
             Self::Signer => {
                 formatter.write_str("authorization entry kind is signed by another key kind")
             }
+            Self::PersonKey => formatter.write_str("authorization entry person key is invalid"),
+            Self::EndDate => formatter.write_str("authorization entry end date is invalid"),
+            Self::DeviceCertificate(error) => write!(formatter, "authorization entry: {error}"),
         }
     }
 }
@@ -497,6 +527,100 @@ pub struct ScopeBind {
     pub root: ScopeRoot,
 }
 
+/// Admits a person to the space with a set of capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonAdmit {
+    /// The admitted person.
+    pub person_key: PersonPublicKey,
+    /// What the person may do.
+    pub capabilities: Capabilities,
+    /// When the access ends, in Unix milliseconds; `None` keeps it until changed.
+    pub expires_at_ms: Option<i64>,
+}
+
+/// Changes the capabilities or end date of an admitted person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonAccess {
+    /// The person whose access changes.
+    pub person_key: PersonPublicKey,
+    /// What the person may do from this revision on.
+    pub capabilities: Capabilities,
+    /// When the access ends, in Unix milliseconds; `None` keeps it until changed.
+    pub expires_at_ms: Option<i64>,
+}
+
+/// Removes a person and every device of theirs from the space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonRemove {
+    /// The removed person.
+    pub person_key: PersonPublicKey,
+}
+
+/// Enrolls a device of an admitted person by the certificate that person's key signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDevice {
+    /// The device certificate.
+    pub certificate: SignedDeviceCertificate,
+}
+
+/// Removes one device of a person from the space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDeviceRemove {
+    /// The person the device belongs to.
+    pub person_key: PersonPublicKey,
+    /// Handoff device id of the removed device.
+    pub device_id: String,
+}
+
+/// Makes the space a child of another space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceParent {
+    /// The new parent space.
+    pub parent: SpaceId,
+    /// Whether the space's people follow the parent's.
+    pub membership: SpaceMembership,
+}
+
+fn write_end(writer: &mut Writer, expires_at_ms: Option<i64>) {
+    match expires_at_ms {
+        Some(expires_at_ms) => {
+            writer.u8(END_PRESENT);
+            writer.i64(expires_at_ms);
+        }
+        None => writer.u8(END_ABSENT),
+    }
+}
+
+fn read_end(reader: &mut Reader<'_>) -> Result<Option<i64>, CodecError> {
+    match reader.u8()? {
+        END_ABSENT => Ok(None),
+        END_PRESENT => Ok(Some(reader.i64()?)),
+        _ => Err(CodecError::Malformed("end date")),
+    }
+}
+
+fn read_person_key(reader: &mut Reader<'_>) -> Result<PersonPublicKey, CodecError> {
+    Ok(PersonPublicKey::from_bytes(
+        reader.array::<PUBLIC_KEY_BYTES>()?,
+    ))
+}
+
+/// Refuses a person key that can never verify a signature.
+fn validate_person_key(person_key: &PersonPublicKey) -> Result<(), AuthorizationError> {
+    if is_small_order_public_key(person_key.as_bytes()) {
+        return Err(AuthorizationError::PersonKey);
+    }
+    Ok(())
+}
+
+/// Refuses an end date at or before the Unix epoch.
+fn validate_end(expires_at_ms: Option<i64>) -> Result<(), AuthorizationError> {
+    if expires_at_ms.is_some_and(|expires_at_ms| expires_at_ms <= 0) {
+        return Err(AuthorizationError::EndDate);
+    }
+    Ok(())
+}
+
 fn read_encryption_key(reader: &mut Reader<'_>) -> Result<EncryptionPublicKey, CodecError> {
     EncryptionPublicKey::from_bytes(reader.array::<ENCRYPTION_PUBLIC_KEY_BYTES>()?)
         .map_err(|_| CodecError::Malformed("encryption key"))
@@ -529,6 +653,20 @@ pub enum Entry {
     ChildSpace(ChildSpace),
     /// Binds a root to another space.
     ScopeBind(ScopeBind),
+    /// Admits a person.
+    PersonAdmit(PersonAdmit),
+    /// Changes a person's access.
+    PersonAccess(PersonAccess),
+    /// Removes a person.
+    PersonRemove(PersonRemove),
+    /// Enrolls a device of a person by certificate.
+    PersonDevice(PersonDevice),
+    /// Removes one device of a person.
+    PersonDeviceRemove(PersonDeviceRemove),
+    /// Makes the space a child of another space.
+    SpaceParent(SpaceParent),
+    /// Closes the space to sync.
+    SpaceClose,
     /// An entry kind this build does not know, kept byte for byte.
     Unknown {
         /// Wire kind.
@@ -554,6 +692,13 @@ impl Entry {
             Self::ServerConfig(_) => ENTRY_SERVER_CONFIG,
             Self::ChildSpace(_) => ENTRY_CHILD_SPACE,
             Self::ScopeBind(_) => ENTRY_SCOPE_BIND,
+            Self::PersonAdmit(_) => ENTRY_PERSON_ADMIT,
+            Self::PersonAccess(_) => ENTRY_PERSON_ACCESS,
+            Self::PersonRemove(_) => ENTRY_PERSON_REMOVE,
+            Self::PersonDevice(_) => ENTRY_PERSON_DEVICE,
+            Self::PersonDeviceRemove(_) => ENTRY_PERSON_DEVICE_REMOVE,
+            Self::SpaceParent(_) => ENTRY_SPACE_PARENT,
+            Self::SpaceClose => ENTRY_SPACE_CLOSE,
             Self::Unknown { kind, .. } => *kind,
         }
     }
@@ -568,10 +713,22 @@ impl Entry {
         }
     }
 
-    /// Whether a device key, rather than an admin key, signs this entry. An unknown kind is
-    /// admin-signed.
+    /// Whether a device key, rather than an admin key, signs this entry: a device key, a key
+    /// epoch, and every person and space entry, which the proposing device signs. An unknown
+    /// kind is admin-signed.
     pub fn device_signed(&self) -> bool {
-        matches!(self, Self::DeviceKey(_) | Self::KeyEpoch(_))
+        matches!(
+            self,
+            Self::DeviceKey(_)
+                | Self::KeyEpoch(_)
+                | Self::PersonAdmit(_)
+                | Self::PersonAccess(_)
+                | Self::PersonRemove(_)
+                | Self::PersonDevice(_)
+                | Self::PersonDeviceRemove(_)
+                | Self::SpaceParent(_)
+                | Self::SpaceClose
+        )
     }
 
     fn validate(&self) -> Result<(), AuthorizationError> {
@@ -639,6 +796,30 @@ impl Entry {
                     }
                 }
             }
+            Self::PersonAdmit(PersonAdmit {
+                person_key,
+                expires_at_ms,
+                ..
+            })
+            | Self::PersonAccess(PersonAccess {
+                person_key,
+                expires_at_ms,
+                ..
+            }) => {
+                validate_person_key(person_key)?;
+                validate_end(*expires_at_ms)?;
+            }
+            Self::PersonRemove(remove) => validate_person_key(&remove.person_key)?,
+            Self::PersonDevice(device) => {
+                validate_person_key(&device.certificate.certificate.person_key)?;
+                SignedDeviceCertificate::decode(&device.certificate.encode())
+                    .map_err(AuthorizationError::DeviceCertificate)?;
+            }
+            Self::PersonDeviceRemove(remove) => {
+                validate_person_key(&remove.person_key)?;
+                validate_device_id(&remove.device_id)?;
+            }
+            Self::SpaceParent(_) | Self::SpaceClose => {}
             Self::Unknown { kind, .. } => {
                 if *kind <= ENTRY_LAST_KNOWN {
                     return Err(CodecError::Malformed("entry kind").into());
@@ -725,6 +906,31 @@ impl Entry {
                 writer.raw(bind.space.as_bytes());
                 bind.root.encode_into(&mut writer);
             }
+            Self::PersonAdmit(PersonAdmit {
+                person_key,
+                capabilities,
+                expires_at_ms,
+            })
+            | Self::PersonAccess(PersonAccess {
+                person_key,
+                capabilities,
+                expires_at_ms,
+            }) => {
+                writer.raw(person_key.as_bytes());
+                writer.u32(capabilities.bits());
+                write_end(&mut writer, *expires_at_ms);
+            }
+            Self::PersonRemove(remove) => writer.raw(remove.person_key.as_bytes()),
+            Self::PersonDevice(device) => device.certificate.encode_into(&mut writer),
+            Self::PersonDeviceRemove(remove) => {
+                writer.raw(remove.person_key.as_bytes());
+                writer.bytes_u8(remove.device_id.as_bytes());
+            }
+            Self::SpaceParent(parent) => {
+                writer.raw(parent.parent.as_bytes());
+                writer.u8(parent.membership.as_u8());
+            }
+            Self::SpaceClose => {}
             Self::Unknown { bytes, .. } => writer.raw(bytes),
         }
         writer.into_bytes()
@@ -881,6 +1087,33 @@ impl Entry {
                 space: SpaceId::from_bytes(reader.array()?),
                 root: ScopeRoot::decode_from(&mut reader)?,
             }),
+            ENTRY_PERSON_ADMIT => Self::PersonAdmit(PersonAdmit {
+                person_key: read_person_key(&mut reader)?,
+                capabilities: Capabilities::from_bits(reader.u32()?),
+                expires_at_ms: read_end(&mut reader)?,
+            }),
+            ENTRY_PERSON_ACCESS => Self::PersonAccess(PersonAccess {
+                person_key: read_person_key(&mut reader)?,
+                capabilities: Capabilities::from_bits(reader.u32()?),
+                expires_at_ms: read_end(&mut reader)?,
+            }),
+            ENTRY_PERSON_REMOVE => Self::PersonRemove(PersonRemove {
+                person_key: read_person_key(&mut reader)?,
+            }),
+            ENTRY_PERSON_DEVICE => Self::PersonDevice(PersonDevice {
+                certificate: SignedDeviceCertificate::decode_from(&mut reader)
+                    .map_err(AuthorizationError::DeviceCertificate)?,
+            }),
+            ENTRY_PERSON_DEVICE_REMOVE => Self::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: read_person_key(&mut reader)?,
+                device_id: read_device_id(&mut reader)?,
+            }),
+            ENTRY_SPACE_PARENT => Self::SpaceParent(SpaceParent {
+                parent: SpaceId::from_bytes(reader.array()?),
+                membership: SpaceMembership::from_u8(reader.u8()?)
+                    .ok_or(CodecError::Malformed("space membership"))?,
+            }),
+            ENTRY_SPACE_CLOSE => Self::SpaceClose,
             _ => {
                 let bytes = reader.take(reader.remaining())?.to_vec();
                 Self::Unknown { kind, bytes }
@@ -1057,7 +1290,7 @@ impl SignedProposal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sequencing {
     /// Nothing: enrollments, role changes, late resolutions, yields, key epochs, recovery keys,
-    /// and server configurations.
+    /// server configurations, and person and space entries.
     Empty,
     /// The removal's per-writer cutoffs and the rotated discovery key.
     Removal {
@@ -1130,7 +1363,14 @@ impl Sequencing {
             | Entry::Yield(_)
             | Entry::KeyEpoch(_)
             | Entry::RecoveryKey(_)
-            | Entry::ServerConfig(_) => Self::Empty,
+            | Entry::ServerConfig(_)
+            | Entry::PersonAdmit(_)
+            | Entry::PersonAccess(_)
+            | Entry::PersonRemove(_)
+            | Entry::PersonDevice(_)
+            | Entry::PersonDeviceRemove(_)
+            | Entry::SpaceParent(_)
+            | Entry::SpaceClose => Self::Empty,
             Entry::DeviceKey(_) => match reader.u8()? {
                 ENVELOPE_ABSENT => Self::DeviceKey { envelope: None },
                 ENVELOPE_PRESENT => Self::DeviceKey {
@@ -1174,7 +1414,14 @@ impl Sequencing {
                 | Entry::Yield(_)
                 | Entry::KeyEpoch(_)
                 | Entry::RecoveryKey(_)
-                | Entry::ServerConfig(_),
+                | Entry::ServerConfig(_)
+                | Entry::PersonAdmit(_)
+                | Entry::PersonAccess(_)
+                | Entry::PersonRemove(_)
+                | Entry::PersonDevice(_)
+                | Entry::PersonDeviceRemove(_)
+                | Entry::SpaceParent(_)
+                | Entry::SpaceClose,
                 Self::Empty,
             )
             | (Entry::Unknown { .. }, Self::Opaque(_)) => Ok(()),

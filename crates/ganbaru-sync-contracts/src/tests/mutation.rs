@@ -1,10 +1,11 @@
 use super::fixtures::{
     XorShift, certificate_for, fully_verifies, golden_authorization_log, golden_cause,
-    golden_chain, golden_charter, golden_entries, golden_key_entries, golden_shared_charter,
-    other_writer_id, person, proposal, writer_key,
+    golden_chain, golden_charter, golden_device_certificate, golden_entries, golden_key_entries,
+    golden_person_entries, golden_shared_charter, other_writer_id, person, proposal, writer_key,
 };
 use crate::{
-    AuthorizationRecord, Envelope, SignedCertificate, SignedCharter, SignedProposal, VersionVector,
+    AuthorizationRecord, Envelope, SignedCertificate, SignedCharter, SignedDeviceCertificate,
+    SignedProposal, VersionVector,
 };
 
 const MUTATIONS_PER_VECTOR: usize = 3_000;
@@ -101,6 +102,7 @@ fn random_inputs_never_panic_the_decoders() {
             let _ = envelope.genesis();
         }
         let _ = SignedCertificate::decode(&bytes);
+        let _ = SignedDeviceCertificate::decode(&bytes);
         let _ = SignedCharter::decode(&bytes);
         let _ = SignedProposal::decode(&bytes);
         let _ = AuthorizationRecord::decode(&bytes);
@@ -119,6 +121,10 @@ fn certificate_verifies(bytes: &[u8]) -> bool {
     SignedCertificate::decode(bytes).is_ok()
 }
 
+fn device_certificate_verifies(bytes: &[u8]) -> bool {
+    SignedDeviceCertificate::decode(bytes).is_ok()
+}
+
 fn proposal_verifies(bytes: &[u8]) -> bool {
     SignedProposal::decode(bytes).is_ok()
 }
@@ -131,8 +137,16 @@ fn authorization_vectors() -> Vec<(Vec<u8>, Verifier)> {
             certificate_for(&writer_key().public_key(), Some(other_writer_id())).encode(),
             certificate_verifies,
         ),
+        (
+            golden_device_certificate().encode(),
+            device_certificate_verifies,
+        ),
     ];
-    for (_, entry, _) in golden_entries().into_iter().chain(golden_key_entries()) {
+    for (_, entry, _) in golden_entries()
+        .into_iter()
+        .chain(golden_key_entries())
+        .chain(golden_person_entries())
+    {
         vectors.push((proposal(entry, 0).encode(), proposal_verifies));
     }
     vectors

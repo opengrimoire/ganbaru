@@ -512,7 +512,7 @@ impl AuthState {
         if self.proposals.contains(&record.proposal.hash()) {
             return Err(ProposalRejection::Malformed);
         }
-        // A device key or key epoch entry is signed by a device key, which its arm checks.
+        // A device-signed entry is signed by a device key, which its arm checks.
         if proposal.device_author().is_none() && !self.is_admin(&proposal.author) {
             return Err(ProposalRejection::NotAdmin);
         }
@@ -613,6 +613,16 @@ impl AuthState {
                 }
             }
             Entry::Yield(_) | Entry::Unknown { .. } => {}
+            // Person and space entries are device-signed, so the admin check above skips them.
+            // Nothing here tracks people yet to say whether the signing device held the needed
+            // capability, so no log may hold them.
+            Entry::PersonAdmit(_)
+            | Entry::PersonAccess(_)
+            | Entry::PersonRemove(_)
+            | Entry::PersonDevice(_)
+            | Entry::PersonDeviceRemove(_)
+            | Entry::SpaceParent(_)
+            | Entry::SpaceClose => return Err(ProposalRejection::UnsupportedEntry),
             Entry::ResolveLate(resolve) => {
                 let known = self
                     .devices
@@ -826,7 +836,16 @@ impl AuthState {
                     );
                 }
             }
-            Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
+            Entry::ResolveLate(_)
+            | Entry::Yield(_)
+            | Entry::PersonAdmit(_)
+            | Entry::PersonAccess(_)
+            | Entry::PersonRemove(_)
+            | Entry::PersonDevice(_)
+            | Entry::PersonDeviceRemove(_)
+            | Entry::SpaceParent(_)
+            | Entry::SpaceClose
+            | Entry::Unknown { .. } => {}
         }
     }
 

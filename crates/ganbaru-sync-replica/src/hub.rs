@@ -198,6 +198,25 @@ pub fn log_refusal(
     }
 }
 
+/// The refusal of `device_id` in the shared space `ctx` while the removal pending at its
+/// selected head names it, as it names every device of a removed person. Such a device keeps
+/// record exchange, which is how it learns the removal, and is served nothing else although the
+/// removal completes only once the anchor's key epoch follows it.
+async fn departing_refusal(
+    conn: &mut sqlx::SqliteConnection,
+    ctx: &SpaceContext,
+    device_id: &str,
+) -> Result<Option<super::peers::admission::MemberRefusal>, HubError> {
+    let departing = Engine::vault()
+        .pending_removal_devices(conn, ctx)
+        .await
+        .map_err(|error| HubError::failed(format!("read the pending sync removal: {error}")))?;
+    Ok(departing
+        .iter()
+        .any(|departing| departing == device_id)
+        .then_some(super::peers::admission::MemberRefusal::Removed))
+}
+
 /// The error code of every sync request but record exchange that a hub answers once its
 /// selected log removed the hub's own device.
 pub const HUB_REMOVED: &str = "hub_removed";
@@ -500,7 +519,10 @@ impl SyncHub {
             let hub_removed = view
                 .as_ref()
                 .is_some_and(|view| removes_device(view, &vault.device_id));
-            let refusal = view.as_ref().and_then(|view| log_refusal(view, &device_id));
+            let mut refusal = view.as_ref().and_then(|view| log_refusal(view, &device_id));
+            if shared && refusal.is_none() {
+                refusal = departing_refusal(&mut conn, &ctx, &device_id).await?;
+            }
             // The personal space serves its paired devices before a charter exists. A shared
             // space starts from its charter, so one without a selected log enrolls no device.
             // A shared space checks the requester first, so a device it never enrolled gets the
@@ -747,13 +769,18 @@ impl SyncHub {
                 continue;
             };
             let view = engine.authorization(&mut conn, ctx).await.map_err(read)?;
-            let enrolled = match view.as_ref() {
+            let mut enrolled = match view.as_ref() {
                 Some(view) => {
                     log_refusal(view, device_id).is_none()
                         && !removes_device(view, &vault.device_id)
                 }
                 None => ctx.space == personal,
             };
+            if enrolled && ctx.space != personal {
+                enrolled = departing_refusal(&mut conn, ctx, device_id)
+                    .await?
+                    .is_none();
+            }
             // Record exchange alone still answers a linked device in the personal space, and a
             // device a space removed.
             let records_only = (paired && ctx.space == personal)

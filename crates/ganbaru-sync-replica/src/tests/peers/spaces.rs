@@ -122,22 +122,61 @@ fn a_device_a_shared_space_removed_keeps_record_exchange_in_that_space_only() {
     );
 }
 
+fn propose(space: &SpaceId, device_id: &str) -> ControlMessage {
+    ControlMessage::SyncPropose {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: device_id.to_string(),
+        proposal: "proposal".to_string(),
+    }
+}
+
 #[test]
-fn a_shared_space_takes_no_proposals_or_forwards() {
-    let (admission, open, _) = admission(&BTreeSet::new());
-    let admission = admission.served_by("device-1").answering_forwards();
+fn a_departing_device_keeps_only_record_exchange_in_its_space() {
+    let (admission, open, closed) = admission(&BTreeSet::new());
+    let admission = admission
+        .served_by("device-1")
+        .with_departing(open, &["device-3".to_string()]);
     let third = fingerprint_hex(&[3; 32]);
+    for request in [hello(&open, "device-3"), propose(&open, "device-3")] {
+        assert_eq!(
+            admission.request(&third, &request),
+            Err(MemberRefusal::Removed),
+            "{request:?}"
+        );
+    }
     assert_eq!(
-        admission.request(
-            &third,
-            &ControlMessage::SyncPropose {
-                protocol_version: PROTOCOL_VERSION,
-                space_id: open.to_hex(),
-                device_id: "device-3".to_string(),
-                proposal: "proposal".to_string(),
-            }
-        ),
+        admission.request(&third, &record_get(&open, "device-3")),
+        Ok(())
+    );
+    assert_eq!(
+        admission.request(&fingerprint_hex(&[5; 32]), &hello(&closed, "device-5")),
+        Ok(()),
+        "a removal pending in one space leaves the others"
+    );
+}
+
+#[test]
+fn a_shared_space_takes_proposals_only_at_its_anchor_and_no_forwards() {
+    let third = fingerprint_hex(&[3; 32]);
+    let (unnamed, open, _) = admission(&BTreeSet::new());
+    assert_eq!(
+        unnamed.request(&third, &propose(&open, "device-3")),
+        Err(MemberRefusal::Proposal),
+        "a listener that names no device anchors nothing"
+    );
+    let (elsewhere, _, _) = admission(&BTreeSet::new());
+    assert_eq!(
+        elsewhere
+            .served_by("device-3")
+            .request(&third, &propose(&open, "device-3")),
         Err(MemberRefusal::Proposal)
+    );
+    let (admission, _, _) = admission(&BTreeSet::new());
+    let admission = admission.served_by("device-1").answering_forwards();
+    assert_eq!(
+        admission.request(&third, &propose(&open, "device-3")),
+        Ok(())
     );
     assert_eq!(
         admission.request(

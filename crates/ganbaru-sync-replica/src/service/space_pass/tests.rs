@@ -1,6 +1,7 @@
 //! Two replicas, a coordinator and a linked computer, over an in-memory dialer: the pass
-//! converges every space, leaves an idle space alone, and stops a space that closed or removed
-//! the device.
+//! converges every space, leaves an idle space alone, stops a space that closed or removed the
+//! device, keeps a failing or unreadable space from the others and from the personal schedule,
+//! and never offers a space that does not show the coordinator.
 
 use super::install_shared_charter;
 use crate::assets::{AssetStore, ContentAddressedStore};
@@ -9,14 +10,14 @@ use crate::recovery::RecoveryRestorers;
 use crate::service::host::SyncHost;
 use crate::service::status::{SyncState, SyncStatusView};
 use crate::service::transport::{DialFuture, SyncDialer};
-use crate::service::{ServiceState, SyncRuntime, acquire, ensure_device_key, sync_hub};
+use crate::service::{Next, ServiceState, SyncRuntime, acquire, ensure_device_key, sync_hub};
 use crate::writer::{MemoryKeyStore, SyncKeyStore};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_handoff::pairing::{Enrollment, PairingManager, encode_certificate};
 use ganbaru_handoff::protocol::{self, ControlMessage, DeviceKind};
 use ganbaru_sync::{Engine, SpaceContext};
-use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId};
+use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId, sign_charter};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +62,7 @@ fn person() -> PersonKeyPair {
 /// What a dial named: the space handshake, or a request for one space.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Dialed {
-    Handshake,
+    Handshake(Vec<String>),
     Space(String),
 }
 
@@ -93,6 +94,8 @@ impl SyncDialer for NoDialer {
 struct HubDialer {
     device: Device,
     dialed: Arc<Mutex<Vec<Dialed>>>,
+    /// A space whose requests fail before they reach the hub.
+    unreachable: Arc<Mutex<Option<String>>>,
 }
 
 impl SyncDialer for HubDialer {
@@ -103,11 +106,19 @@ impl SyncDialer for HubDialer {
     ) -> DialFuture<'a> {
         Box::pin(async move {
             let dialed = match &message {
-                ControlMessage::SyncSpaces { .. } => Some(Dialed::Handshake),
+                ControlMessage::SyncSpaces { spaces, .. } => Some(Dialed::Handshake(
+                    spaces.iter().map(|head| head.space_id.clone()).collect(),
+                )),
                 other => other
                     .sync_peer()
                     .map(|(space, _)| Dialed::Space(space.to_string())),
             };
+            let unreachable = self.unreachable.lock().expect("unreachable space").clone();
+            if let (Some(Dialed::Space(space)), Some(unreachable)) = (&dialed, &unreachable)
+                && space == unreachable
+            {
+                return Err("the space is unreachable".to_string());
+            }
             if let Some(dialed) = dialed {
                 self.dialed.lock().expect("dial log").push(dialed);
             }
@@ -307,8 +318,13 @@ impl Device {
     }
 
     async fn pass(&self) {
+        self.pass_next().await;
+    }
+
+    /// Runs one pass and returns what the service waits for after it.
+    async fn pass_next(&self) -> Next {
         let mut state = self.state.lock().await;
-        state.pass(&self.host, &self.runtime, &self.gate).await;
+        state.pass(&self.host, &self.runtime, &self.gate).await
     }
 
     fn status(&self) -> SyncStatusView {
@@ -395,6 +411,7 @@ struct Pair {
     coordinator: Device,
     member: Device,
     dialed: Arc<Mutex<Vec<Dialed>>>,
+    unreachable: Arc<Mutex<Option<String>>>,
 }
 
 impl Pair {
@@ -402,11 +419,13 @@ impl Pair {
     async fn linked() -> Self {
         let coordinator = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
         let dialed: Arc<Mutex<Vec<Dialed>>> = Arc::default();
+        let unreachable: Arc<Mutex<Option<String>>> = Arc::default();
         let member = Device::new(
             MEMBER,
             Arc::new(HubDialer {
                 device: coordinator.clone(),
                 dialed: dialed.clone(),
+                unreachable: unreachable.clone(),
             }),
         )
         .await;
@@ -468,6 +487,7 @@ impl Pair {
             coordinator,
             member,
             dialed,
+            unreachable,
         };
         pair.settle().await;
         pair
@@ -527,6 +547,17 @@ impl Pair {
         }
         panic!("the member never held the bind of {project}");
     }
+}
+
+/// The spaces each space handshake in `dialed` named.
+fn offers(dialed: &[Dialed]) -> Vec<&Vec<String>> {
+    dialed
+        .iter()
+        .filter_map(|dialed| match dialed {
+            Dialed::Handshake(spaces) => Some(spaces),
+            Dialed::Space(_) => None,
+        })
+        .collect()
 }
 
 /// A pair with the projects `one` and `two`, each rooted in its own shared space, settled.
@@ -602,7 +633,7 @@ fn an_idle_space_does_no_exchange() {
         assert_eq!(
             dialed
                 .iter()
-                .filter(|dialed| **dialed == Dialed::Handshake)
+                .filter(|dialed| matches!(dialed, Dialed::Handshake(_)))
                 .count(),
             1
         );
@@ -697,11 +728,134 @@ fn a_removed_space_stops() {
         pair.coordinator.pass().await;
         pair.member.pass().await;
         let dialed = pair.dialed();
-        assert!(dialed.contains(&Dialed::Handshake));
+        assert!(!offers(&dialed).is_empty());
         assert!(!dialed.contains(&Dialed::Space(two.charter.space.to_hex())));
         assert_eq!(
             pair.coordinator.count("project_tasks", "two-later").await,
             0
         );
+    });
+}
+
+#[test]
+fn a_failing_space_leaves_the_personal_schedule() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        assert!(matches!(pair.member.pass_next().await, Next::Online(_)));
+
+        *pair.unreachable.lock().expect("unreachable space") = Some(one.charter.space.to_hex());
+        pair.member.add_task("one", "one-task", 0).await;
+        pair.member.add_task("two", "two-task", 0).await;
+        for _ in 0..3 {
+            let next = pair.member.pass_next().await;
+            assert!(matches!(next, Next::Online(_) | Next::Continue));
+        }
+        assert!(matches!(pair.member.pass_next().await, Next::Online(_)));
+        let statuses = pair.member.runtime.space_statuses();
+        let problem = |space: SpaceId| {
+            statuses
+                .iter()
+                .find(|status| status.space == space)
+                .expect("space status")
+                .problem
+                .clone()
+        };
+        assert!(problem(one.charter.space).is_some());
+        assert_eq!(problem(two.charter.space), None);
+        pair.coordinator.pass().await;
+        assert_eq!(pair.coordinator.count("project_tasks", "one-task").await, 0);
+        assert_eq!(pair.coordinator.count("project_tasks", "two-task").await, 1);
+    });
+}
+
+#[test]
+fn a_space_without_the_coordinator_is_never_offered() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+
+        // A space this device holds whose charter names another anchor, and no log yet.
+        let mut elsewhere = one.charter.clone();
+        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        elsewhere.space = elsewhere.shared_space_id().expect("shared space id");
+        let elsewhere = sign_charter(&elsewhere, &person()).expect("sign charter");
+        let space = elsewhere.charter.space;
+        assert!(![one.charter.space, two.charter.space].contains(&space));
+        {
+            let mut conn = acquire(&pair.member.pool).await.expect("connection");
+            sqlx::query(
+                "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+                 VALUES (?, ?, 'shared', ?, 0)",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(VAULT_ID)
+            .bind(SpaceId::personal(VAULT_ID).as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await
+            .expect("insert space");
+            Engine::vault()
+                .install_charter(
+                    &mut conn,
+                    &SpaceContext {
+                        space,
+                        person_key: person().public_key(),
+                    },
+                    &elsewhere,
+                )
+                .await
+                .expect("install charter");
+        }
+
+        pair.dialed.lock().expect("dial log").clear();
+        pair.member.add_task("one", "one-task", 0).await;
+        pair.member.pass().await;
+        pair.member.pass().await;
+        assert!(
+            pair.member
+                .runtime
+                .space_statuses()
+                .iter()
+                .any(|status| status.space == space),
+            "the pass covers the space"
+        );
+        let dialed = pair.dialed();
+        let offers = offers(&dialed);
+        assert!(!offers.is_empty());
+        for offer in offers {
+            assert!(offer.contains(&one.charter.space.to_hex()));
+            assert!(offer.contains(&two.charter.space.to_hex()));
+            assert!(!offer.contains(&space.to_hex()));
+        }
+        assert!(!dialed.contains(&Dialed::Space(space.to_hex())));
+    });
+}
+
+#[test]
+fn an_unreadable_space_leaves_the_others_offered() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        sqlx::query("UPDATE sync_auth_envelopes SET envelope = X'00' WHERE space_id = ?")
+            .bind(one.charter.space.as_bytes().as_slice())
+            .execute(&pair.member.pool)
+            .await
+            .expect("damage records");
+        pair.member.add_task("two", "two-task", 0).await;
+        pair.dialed.lock().expect("dial log").clear();
+        pair.member.pass().await;
+        let dialed = pair.dialed();
+        let offers = offers(&dialed);
+        assert!(!offers.is_empty());
+        for offer in offers {
+            assert!(!offer.contains(&one.charter.space.to_hex()));
+            assert!(offer.contains(&two.charter.space.to_hex()));
+        }
+        pair.member.pass().await;
+        pair.coordinator.pass().await;
+        assert_eq!(pair.coordinator.count("project_tasks", "two-task").await, 1);
+        let statuses = pair.member.runtime.space_statuses();
+        let damaged = statuses
+            .iter()
+            .find(|status| status.space == one.charter.space)
+            .expect("space status");
+        assert!(damaged.problem.is_some());
     });
 }

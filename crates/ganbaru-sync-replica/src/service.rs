@@ -1327,10 +1327,11 @@ impl ServiceState {
             session.start(&mut self.writer).await?;
             self.started = true;
         }
+        let captures = session.pending_captures().await?;
         session
             .seal_pending(&mut self.writer, &mut self.stalled_captures)
             .await?;
-        self.spaces.seal(&session, &self.records).await?;
+        self.spaces.seal(&session, &self.records, captures).await?;
         self.hold_expiry = session.next_hold_expiry().await?;
         view.set_phase(SyncPhase::Idle);
         if !session.ensure_writer(&mut self.writer).await? {
@@ -1772,13 +1773,14 @@ impl ServiceState {
             }
             _ => None,
         };
-        let sooner = self
+        let more = self
             .spaces
             .run(&session, &manager, link, &self.records, runtime, view)
             .await?;
-        let next = match sooner {
-            Some(sooner) if matches!(next, Next::Idle | Next::Online(_)) => sooner,
-            _ => next,
+        let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
+            Next::Continue
+        } else {
+            next
         };
         apply_failure.map_or(Ok(next), Err)
     }

@@ -8,9 +8,7 @@
 use super::host::SyncHost;
 use super::status::{HeldView, SyncPhase, SyncState, SyncStatusView};
 use super::transport::PairedTransport;
-use super::{
-    ApplyMark, KeyRelease, MAX_FORK_RECOVERIES, Next, RuntimeState, Session, acquire, blocking,
-};
+use super::{ApplyMark, KeyRelease, MAX_FORK_RECOVERIES, RuntimeState, Session, acquire, blocking};
 use crate::client::{ClientSession, Exchange, Exchanged, PeerIds};
 use crate::now_ms;
 use crate::outbox::Outbox;
@@ -19,6 +17,7 @@ use crate::records::{RecordExchange, RecordLink};
 use crate::spaces;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
+use ganbaru_handoff::protocol::MAX_SYNC_SPACES;
 use ganbaru_sync::{AuthorizationView, SpaceContext, compaction_limit, local};
 use ganbaru_sync_contracts::{Digest32, Seq, SpaceId, VersionVector, WriterId};
 use sqlx::SqlitePool;
@@ -170,6 +169,8 @@ pub(super) struct Spaces {
     states: BTreeMap<SpaceId, SpaceState>,
     /// Which shared space runs stability and compaction in the next pass.
     turn: usize,
+    /// Captures the seals of the last pass left in the vault.
+    leftover: u64,
 }
 
 /// A session of the shared space `ctx` over the pool of the vault session `personal`.
@@ -275,14 +276,23 @@ impl Spaces {
     /// Seals the pending captures of every shared space. The engine seals one space per call,
     /// and an apply of any space stops on captures no seal drained, so the shared spaces seal
     /// right after the personal one. A space that fails keeps its captures and reports why.
+    /// `before_personal` counts the captures of the vault before the personal seal of this
+    /// pass: when it differs from what the last pass left, captures arrived, so every space
+    /// seals even if the personal seal brought the count back to where it was.
     pub(super) async fn seal<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
         records: &RecordExchange,
+        before_personal: u64,
     ) -> Result<(), String> {
         let contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, records)
             .await?;
+        if before_personal != self.leftover {
+            for state in self.states.values_mut() {
+                state.stalled_captures = None;
+            }
+        }
         for ctx in contexts {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
@@ -303,6 +313,7 @@ impl Spaces {
         // Captures are not attributed to a space before they seal, so what every seal left
         // behind counts against each space.
         let remaining = personal.pending_captures().await?;
+        self.leftover = remaining;
         for state in self.states.values_mut() {
             state.stalled_captures = (remaining > 0).then_some(remaining);
         }
@@ -314,8 +325,8 @@ impl Spaces {
     /// space that is not idle; then apply and acknowledgement of every space, stability and
     /// compaction of the space whose turn it is, and the status of each space, which `runtime`
     /// keeps and `view` summarizes. A space that fails reports why and leaves the others and
-    /// the pass running. Returns what the spaces need next, when it is sooner than the usual
-    /// schedule: another pass at once, or a retry.
+    /// the pass running, and never changes what the personal space waits for. Returns whether
+    /// a space needs another pass at once.
     pub(super) async fn run<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -324,27 +335,28 @@ impl Spaces {
         records: &RecordExchange,
         runtime: &RuntimeState,
         view: &mut SyncStatusView,
-    ) -> Result<Option<Next>, String> {
+    ) -> Result<bool, String> {
         let contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, records)
             .await?;
         if contexts.is_empty() {
             runtime.set_space_statuses(Vec::new());
-            return Ok(None);
+            return Ok(false);
         }
         let own_device_id = manager.device_id()?;
         let parent_head = read_head(personal).await?.view.as_ref().map(log_head);
-        let mut failed = false;
         let answered = match &link {
             None => BTreeMap::new(),
-            Some(link) => match self.handshake(personal, &contexts, link).await {
-                Ok(answered) => answered,
-                Err(error) => {
-                    eprintln!("sync: space handshake: {error}");
-                    failed = true;
-                    BTreeMap::new()
+            Some(link) => {
+                let offer = offer(personal, &contexts, &link.device_id).await?;
+                for (space, error) in offer.unreadable {
+                    eprintln!("sync: space {}: {error}", space.to_hex());
+                    if let Some(state) = self.states.get_mut(&space) {
+                        state.status.problem = Some(error);
+                    }
                 }
-            },
+                handshake(offer.spaces, link).await
+            }
         };
         let turn = self.turn % contexts.len();
         self.turn = turn + 1;
@@ -374,7 +386,6 @@ impl Spaces {
                 Err(error) => {
                     eprintln!("sync: space {}: {error}", space.to_hex());
                     state.status.problem = Some(error);
-                    failed = true;
                 }
             }
         }
@@ -388,50 +399,71 @@ impl Spaces {
             .collect();
         summarize(view, &statuses);
         runtime.set_space_statuses(statuses);
-        Ok(if more {
-            Some(Next::Continue)
-        } else if failed {
-            Some(Next::Retry)
-        } else {
-            None
-        })
+        Ok(more)
     }
+}
 
-    /// Runs the space handshake with the coordinator for the spaces whose own state shows the
-    /// coordinator in them. Returns the spaces the coordinator answered, with whether the
-    /// operation lanes are in step.
-    async fn handshake<H: SyncHost>(
-        &self,
-        personal: &Session<'_, H>,
-        contexts: &[SpaceContext],
-        link: &CoordinatorLink<'_>,
-    ) -> Result<BTreeMap<SpaceId, bool>, String> {
-        let mut offered = BTreeMap::new();
-        for ctx in contexts {
-            let session = shared_session(personal, ctx.clone())?;
+/// What a space handshake names to a peer.
+#[derive(Default)]
+struct Offer {
+    /// The spaces whose own state shows the peer in them, each with this device's head digest.
+    spaces: BTreeMap<SpaceId, Option<String>>,
+    /// The spaces whose state could not be read, with why. They are not named.
+    unreadable: BTreeMap<SpaceId, String>,
+}
+
+/// The offer of the spaces among `contexts` to `peer`. A space that cannot be read is left out
+/// and does not keep the others from being named.
+async fn offer<H: SyncHost>(
+    personal: &Session<'_, H>,
+    contexts: &[SpaceContext],
+    peer: &str,
+) -> Result<Offer, String> {
+    let mut offer = Offer::default();
+    for ctx in contexts {
+        let session = shared_session(personal, ctx.clone())?;
+        let named = async {
             let head = read_head(&session).await?;
-            if shows_peer(&session, head.view.as_ref(), &link.device_id).await? {
-                offered.insert(
-                    ctx.space,
-                    Some(spaces::head_digest(
-                        &ctx.space,
-                        head.view.as_ref(),
-                        &head.stored,
-                    )),
-                );
+            Ok::<_, String>(
+                shows_peer(&session, head.view.as_ref(), peer)
+                    .await?
+                    .then(|| spaces::head_digest(&ctx.space, head.view.as_ref(), &head.stored)),
+            )
+        };
+        match named.await {
+            Ok(Some(digest)) => {
+                offer.spaces.insert(ctx.space, Some(digest));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                offer.unreadable.insert(ctx.space, error);
             }
         }
-        if offered.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        Ok(
-            spaces::handshake(&link.transport, &link.ids.device_id, &offered)
-                .await?
-                .into_iter()
-                .map(|peer| (peer.space, peer.in_step))
-                .collect(),
-        )
     }
+    Ok(offer)
+}
+
+/// Runs the space handshake with the coordinator for the spaces `offered` names, in requests
+/// of at most [`MAX_SYNC_SPACES`] spaces. Returns the spaces the coordinator answered, with
+/// whether the operation lanes are in step. A request that fails leaves the spaces the
+/// earlier ones answered.
+async fn handshake(
+    offered: BTreeMap<SpaceId, Option<String>>,
+    link: &CoordinatorLink<'_>,
+) -> BTreeMap<SpaceId, bool> {
+    let offered: Vec<(SpaceId, Option<String>)> = offered.into_iter().collect();
+    let mut answered = BTreeMap::new();
+    for chunk in offered.chunks(MAX_SYNC_SPACES) {
+        let chunk: BTreeMap<SpaceId, Option<String>> = chunk.iter().cloned().collect();
+        match spaces::handshake(&link.transport, &link.ids.device_id, &chunk).await {
+            Ok(peers) => answered.extend(peers.into_iter().map(|peer| (peer.space, peer.in_step))),
+            Err(error) => {
+                eprintln!("sync: space handshake: {error}");
+                break;
+            }
+        }
+    }
+    answered
 }
 
 /// Adds the counts of the shared spaces to the summary the status surface shows, and reports

@@ -26,7 +26,9 @@
 | `sync_auth_wanted` | Entry hashes, envelope hashes, and writers the record store names but lacks, derived from it. |
 | `sync_auth_refetch` | Envelope hashes whose pending copy failed verification when the certificate arrived, requested again until a verified copy is stored. |
 | `sync_auth_selected` | The selected chain past the charter, one row per revision with its entry, proposal, and carrying envelope hash, derived on every selection. |
-| `sync_devices` | Devices the selected chain enrolls: device key, TLS fingerprint, kind, role and admin key, label, the revisions that enrolled and removed the device, and whether an unresolved handover contest holds its data. |
+| `sync_devices` | Devices the selected chain enrolls: device key, TLS fingerprint, kind, role and admin key, label, the revisions that enrolled and removed the device, the person it belongs to, and whether an unresolved handover contest holds its data. |
+| `sync_people` | People the selected chain names: the owner, and each admitted person with the direct grant and the grant mirrored from the parent space (capabilities and end date), the revision that admitted them, and the revision that removed them once no grant remains. |
+| `sync_person_access` | The effective capabilities of each person from each revision that changed them, derived from the selected chain. |
 | `sync_displaced_versions` | Versions an operation past the anchor mark superseded, kept until the anchor confirms it so excluding it can restore them, and the values of Creates an Immutable group left out, one row per Create naming its own operation as the displacing one, kept until a cutoff excludes that Create or an exclusion lets it enter. |
 | `sync_late_changes` | Rows a removed device changed past its cutoff, per removal, until an admin restores or discards them. |
 | `sync_fork_evidence` | Two signed operations of one writer at one sequence with different hashes, kept without their bodies, which drive the exclusion of both branches of the data lane. |

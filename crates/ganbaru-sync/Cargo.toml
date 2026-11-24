@@ -25,4 +25,5 @@ sqlx = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-notes = { workspace = true }
 ganbaru-db = { workspace = true, features = ["test-support"] }
+rcgen = { workspace = true }
 tokio = { workspace = true }

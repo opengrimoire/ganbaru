@@ -5,10 +5,12 @@
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, Digest32, Entry, KeyEnvelope, KeyEpoch,
-    Proposal, ProposalRejection, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey,
-    SpaceKind, VersionVector, WriterId, sign_device_proposal,
+    PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal, ProposalRejection, Seq,
+    Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey, SpaceKind, SpaceMembership,
+    VersionVector, WriterId, sign_device_proposal,
 };
 use sqlx::{Connection, SqliteConnection};
+use std::collections::BTreeMap;
 
 use crate::apply::{self, Constrained};
 use crate::error::{SyncError, SyncResult, corrupt, failpoint};
@@ -21,9 +23,13 @@ use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, local,
 use super::ContestAction;
 use super::selection::{handover_point, kit_point, select_for_sequencing};
 use super::{
-    AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, Signer, StoredSpaceKey,
-    load_charter, rederive, refuse_legacy, select, stored_space_keys, write_space_keys,
+    AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, OWNER_CAPABILITIES,
+    Signer, StoredSpaceKey, load_charter, rederive, refuse_legacy, select, stored_space_keys,
+    write_space_keys,
 };
+
+/// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
+pub const MAX_MIRRORED_PER_PASS: usize = 32;
 
 /// Opens the key of `state`'s key epoch with `holder` from any envelope of that epoch in
 /// `key_epochs`, the chain `state` heads: `None` before the first key epoch, and
@@ -259,6 +265,21 @@ impl Engine {
             .map(|selection| selection.view()))
     }
 
+    /// Every device the removal at the selected head names, which leave once the anchor's key
+    /// epoch follows it: one for a device removal, every device of the person for a person
+    /// removal. Empty without a pending removal or a charter.
+    pub async fn pending_removal_devices(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Vec<String>> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space)
+            .await?
+            .map(|selection| selection.state.pending_removal_devices().to_vec())
+            .unwrap_or_default())
+    }
+
     /// The key epochs of the selected chain for the local device, in epoch order, after
     /// rebuilding `sync_space_keys` from the stored record set, so a snapshot copy, which
     /// carries none, gets them back at service start. The service opens the newest envelope it
@@ -364,6 +385,7 @@ impl Engine {
             Ordering::Anchor {
                 discovery_key,
                 covered,
+                inherited: false,
             },
             writer,
             now_ms,
@@ -416,6 +438,198 @@ impl Engine {
         sql::set_applying(&mut tx, false).await?;
         tx.commit().await?;
         Ok(Ok(Some(revision)))
+    }
+
+    /// Mirrors the members of the parent space into this inheriting child space, on its anchor:
+    /// each person live in the parent, its owner with every capability, holds an inherited grant
+    /// here of what they hold there, with no end date of its own, and an inherited grant of a
+    /// person the parent no longer names, or of a child the parent no longer binds with
+    /// inherited membership, is removed. The child's owner is never mirrored. Each change is a
+    /// person entry the anchor's device signs and sequences; a removal that ends a membership
+    /// takes the next of `discovery_keys`. One pass sequences at most [`MAX_MIRRORED_PER_PASS`]
+    /// entries, removals first, so a large parent never holds the anchor's write transaction
+    /// for long; a pass that returns that many revisions leaves more for the next one. Returns
+    /// the revisions sequenced, none when the space is not an inheriting child or nothing
+    /// changed, or why the anchor cannot sequence them.
+    pub async fn mirror_inherited(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(charter) = load_charter(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+            return Ok(Ok(Vec::new()));
+        };
+        let Some(child) = select(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        if writer.certificate.certificate.device_id != child.state.anchor_device_id {
+            return Ok(Err(ProposalRejection::NotAnchor));
+        }
+        let mut desired = BTreeMap::new();
+        if let Some(parent) = select(conn, parent).await?
+            && parent.state.binds().values().any(|bind| {
+                bind.space == ctx.space
+                    && bind.membership == Some(SpaceMembership::Inherit)
+                    && bind.charter_digest == Some(charter.hash())
+            })
+        {
+            desired.insert(*parent.state.owner(), OWNER_CAPABILITIES);
+            for (person, held) in parent.state.people() {
+                if held.live() {
+                    desired.insert(*person, held.capabilities());
+                }
+            }
+        }
+        desired.remove(child.state.owner());
+        // Removals go first, so a pass the bound cuts short still takes access away before it
+        // adds any.
+        let mut entries = Vec::new();
+        for (person, held) in child.state.people() {
+            if held.inherited.is_some() && !desired.contains_key(person) {
+                entries.push(Entry::PersonRemove(PersonRemove {
+                    person_key: *person,
+                }));
+            }
+        }
+        for (person, capabilities) in &desired {
+            let current = child
+                .state
+                .people()
+                .get(person)
+                .and_then(|held| held.inherited);
+            match current {
+                None => entries.push(Entry::PersonAdmit(PersonAdmit {
+                    person_key: *person,
+                    capabilities: *capabilities,
+                    expires_at_ms: None,
+                })),
+                Some(grant)
+                    if grant.capabilities != *capabilities || grant.expires_at_ms.is_some() =>
+                {
+                    entries.push(Entry::PersonAccess(PersonAccess {
+                        person_key: *person,
+                        capabilities: *capabilities,
+                        expires_at_ms: None,
+                    }));
+                }
+                Some(_) => {}
+            }
+        }
+        entries.truncate(MAX_MIRRORED_PER_PASS);
+        let charter = child.state.charter;
+        self.sequence_own(
+            conn,
+            ctx,
+            charter,
+            entries,
+            true,
+            writer,
+            now_ms,
+            discovery_keys,
+        )
+        .await
+    }
+
+    /// Ends the direct grants whose end date `now_ms` reached, on the anchor of the space: each
+    /// becomes a direct person removal the anchor's device signs and sequences, and one that
+    /// ends a membership takes the next of `discovery_keys`. Only the anchor reads the clock
+    /// here; every replica reads only the removal in the log, so a replica whose clock is wrong
+    /// changes nothing. Returns the revisions sequenced, or why the anchor cannot sequence them.
+    pub async fn end_expired(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(selection) = select(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        if writer.certificate.certificate.device_id != selection.state.anchor_device_id {
+            return Ok(Err(ProposalRejection::NotAnchor));
+        }
+        let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        let entries = selection
+            .state
+            .people()
+            .iter()
+            .filter(|(_, held)| {
+                held.direct
+                    .and_then(|grant| grant.expires_at_ms)
+                    .is_some_and(|expires| expires <= now)
+            })
+            .map(|(person, _)| {
+                Entry::PersonRemove(PersonRemove {
+                    person_key: *person,
+                })
+            })
+            .collect();
+        let charter = selection.state.charter;
+        self.sequence_own(
+            conn,
+            ctx,
+            charter,
+            entries,
+            false,
+            writer,
+            now_ms,
+            discovery_keys,
+        )
+        .await
+    }
+
+    /// Signs each of `entries` with the local anchor's device key and sequences it in order,
+    /// as inherited entries when `inherited`. Stops at the first rejection.
+    #[allow(clippy::too_many_arguments)]
+    async fn sequence_own(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        charter: Digest32,
+        entries: Vec<Entry>,
+        inherited: bool,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        let mut revisions = Vec::new();
+        for entry in entries {
+            let Some(holder) = writer.keys else {
+                return Ok(Err(ProposalRejection::KeyUnavailable));
+            };
+            let device_key = holder.device_key();
+            let proposal = Proposal {
+                space: ctx.space,
+                charter,
+                author: AdminPublicKey::from_bytes(*device_key.public_key().as_bytes()),
+                created_at_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
+                entry,
+            };
+            let signed = sign_device_proposal(&proposal, device_key)
+                .map_err(|error| corrupt(format!("person entry does not sign: {error}")))?;
+            let ordering = Ordering::Anchor {
+                discovery_key: discovery_keys(),
+                covered: &VersionVector::new(),
+                inherited,
+            };
+            match self
+                .sequence(conn, ctx, &signed, ordering, writer, now_ms)
+                .await?
+            {
+                Ok(revision) => revisions.push(revision),
+                Err(rejection) => return Ok(Err(rejection)),
+            }
+        }
+        Ok(Ok(revisions))
     }
 
     /// Where a handover that `signer` signs for the desktop `target` continues from: the
@@ -552,6 +766,7 @@ impl Engine {
                 Ordering::Anchor {
                     discovery_key,
                     covered,
+                    inherited,
                 },
                 entry,
             ) => {
@@ -606,12 +821,57 @@ impl Engine {
                         Sequencing::DeviceKey { envelope }
                     }
                     Entry::KeyEpoch(_) => return Ok(Err(ProposalRejection::AnchorOnly)),
+                    Entry::PersonDevice(_) => Sequencing::Empty,
+                    Entry::PersonAdmit(_) | Entry::PersonAccess(_) => Sequencing::Person {
+                        inherited,
+                        removal: None,
+                    },
+                    // Removing a grant ends the membership only when the other one is absent;
+                    // then every live device of the person leaves with it.
+                    Entry::PersonRemove(remove) => {
+                        let remains = state
+                            .people()
+                            .get(&remove.person_key)
+                            .is_some_and(|person| person.grant(!inherited).is_some());
+                        let removal = if remains {
+                            None
+                        } else {
+                            let devices = state.live_devices_of(&remove.person_key);
+                            let removal = person_removal(
+                                &mut tx,
+                                ctx.space,
+                                &devices,
+                                state.catch_up.as_deref(),
+                                covered,
+                                discovery_key,
+                            )
+                            .await?;
+                            let Some(removal) = removal else {
+                                return Ok(Err(ProposalRejection::CatchingUp));
+                            };
+                            Some(removal)
+                        };
+                        Sequencing::Person { inherited, removal }
+                    }
+                    Entry::PersonDeviceRemove(remove) => {
+                        let removal = person_removal(
+                            &mut tx,
+                            ctx.space,
+                            std::slice::from_ref(&remove.device_id),
+                            state.catch_up.as_deref(),
+                            covered,
+                            discovery_key,
+                        )
+                        .await?;
+                        let Some(removal) = removal else {
+                            return Ok(Err(ProposalRejection::CatchingUp));
+                        };
+                        Sequencing::Person {
+                            inherited,
+                            removal: Some(removal),
+                        }
+                    }
                     Entry::Handover(_)
-                    | Entry::PersonAdmit(_)
-                    | Entry::PersonAccess(_)
-                    | Entry::PersonRemove(_)
-                    | Entry::PersonDevice(_)
-                    | Entry::PersonDeviceRemove(_)
                     | Entry::SpaceParent(_)
                     | Entry::SpaceClose
                     | Entry::Unknown { .. } => {
@@ -775,6 +1035,9 @@ enum Ordering<'a> {
     Anchor {
         discovery_key: [u8; DISCOVERY_KEY_BYTES],
         covered: &'a VersionVector,
+        /// The proposal is the anchor's own mirror of the parent space's members, so a person
+        /// entry changes the inherited grant.
+        inherited: bool,
     },
     /// By the new anchor a handover names, as the first entry of the next epoch.
     Handover {
@@ -805,6 +1068,31 @@ async fn bind_cutoffs(
             ))
         })
         .collect()
+}
+
+/// What a person entry that ends the membership of `device_ids` removes: the removal cutoffs of
+/// every writer of those devices, ascending by writer, and the rotated `discovery_key`. `None`
+/// while the anchor is still catching up, see [`removal_cutoffs`].
+async fn person_removal(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_ids: &[String],
+    catch_up: Option<&VersionVector>,
+    covered: &VersionVector,
+    discovery_key: [u8; DISCOVERY_KEY_BYTES],
+) -> SyncResult<Option<PersonRemoval>> {
+    let mut cutoffs = Vec::new();
+    for device_id in device_ids {
+        let Some(device) = removal_cutoffs(conn, space, device_id, catch_up, covered).await? else {
+            return Ok(None);
+        };
+        cutoffs.extend(device);
+    }
+    cutoffs.sort_by_key(|(writer, _)| *writer);
+    Ok(Some(PersonRemoval {
+        cutoffs,
+        discovery_key,
+    }))
 }
 
 /// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch

@@ -23,12 +23,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, ChainLink, Content, DeviceKind, DevicePublicKey,
-    DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId,
-    Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter,
-    SpaceId, SpaceMembership, VersionVector, WriterId,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceKind,
+    DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope, KeyEnvelope,
+    KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server, SetRole,
+    SignedCharter, SpaceId, SpaceMembership, VersionVector, WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -43,6 +44,7 @@ mod engine;
 mod exchange;
 mod key_epoch;
 mod selection;
+pub use engine::MAX_MIRRORED_PER_PASS;
 
 pub use contest::ContestRejection;
 pub use contest_view::{
@@ -133,8 +135,9 @@ pub struct AuthorizationView {
     pub key_epoch: u32,
     /// The encryption key of the recovery kit the latest recovery key entry published.
     pub recovery_encryption_key: Option<EncryptionPublicKey>,
-    /// Device a removal at the head names that takes effect once the anchor's key epoch
-    /// follows it.
+    /// First device a removal at the head names, which leaves once the anchor's key epoch
+    /// follows it. A person removal names every device of the person, which
+    /// [`Engine::pending_removal_devices`](crate::Engine::pending_removal_devices) lists.
     pub pending_removal: Option<String>,
     /// The sync server the latest server configuration names.
     pub server: Option<Server>,
@@ -154,7 +157,77 @@ struct DeviceState {
     cutoffs: BTreeMap<WriterId, Seq>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
+    /// The person the device belongs to: the owner for the charter anchor and enrolled devices,
+    /// the certified person for a person device.
+    person: PersonPublicKey,
 }
+
+/// Capabilities granted to a person, and when they end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grant {
+    /// What the grant allows, unknown bits kept.
+    pub(crate) capabilities: Capabilities,
+    /// When the grant ends in Unix milliseconds; `None` keeps it until changed. Only the anchor
+    /// reads the clock, proposing the removal once the time passes; replicas read only the log.
+    pub(crate) expires_at_ms: Option<i64>,
+}
+
+/// A person the chain names other than the owner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PersonState {
+    /// The grant the space's own entries set.
+    pub(crate) direct: Option<Grant>,
+    /// The grant the anchor mirrors from the parent space of an inheriting child.
+    pub(crate) inherited: Option<Grant>,
+    /// Revision of the entry that last admitted the person while they held no grant.
+    pub(crate) admitted: u64,
+    /// Revision of the entry that took the last grant away, while none is held.
+    pub(crate) removed: Option<u64>,
+    /// The effective capabilities from each revision that changed them.
+    pub(crate) history: Vec<(u64, Capabilities)>,
+}
+
+impl PersonState {
+    /// Whether the person holds a grant.
+    pub(crate) fn live(&self) -> bool {
+        self.direct.is_some() || self.inherited.is_some()
+    }
+
+    /// The union of both grants: the broadest grant wins.
+    pub(crate) fn capabilities(&self) -> Capabilities {
+        [self.direct, self.inherited]
+            .into_iter()
+            .flatten()
+            .fold(Capabilities::NONE, |held, grant| {
+                held.union(grant.capabilities)
+            })
+    }
+
+    /// When the person's access ends: the latest end of a held grant, `None` when a held grant
+    /// never ends or none is held.
+    fn access_end(&self) -> Option<i64> {
+        let grants: Vec<Grant> = [self.direct, self.inherited]
+            .into_iter()
+            .flatten()
+            .collect();
+        if grants.iter().any(|grant| grant.expires_at_ms.is_none()) {
+            return None;
+        }
+        grants.iter().filter_map(|grant| grant.expires_at_ms).max()
+    }
+
+    /// The grant an entry with this inheritance changes.
+    fn grant(&self, inherited: bool) -> Option<Grant> {
+        if inherited {
+            self.inherited
+        } else {
+            self.direct
+        }
+    }
+}
+
+/// What the owner holds: every bit, unknown bits included, so no grant is above the owner.
+const OWNER_CAPABILITIES: Capabilities = Capabilities::from_bits(u32::MAX);
 
 /// A scope root the chain binds to a space, from a child space or scope bind entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,30 +254,33 @@ struct PendingRotation {
     removal: Option<PendingRemoval>,
 }
 
-/// A removal waiting for its key epoch.
+/// A removal waiting for its key epoch: one device, or every live device of a removed person.
 #[derive(Debug, Clone)]
 struct PendingRemoval {
-    device_id: String,
+    device_ids: Vec<String>,
     revision: u64,
     cutoffs: BTreeMap<WriterId, Seq>,
     discovery_key: Option<[u8; DISCOVERY_KEY_BYTES]>,
 }
 
 impl PendingRemoval {
-    fn of(device_id: &str, record: &AuthorizationRecord) -> Self {
-        let (cutoffs, discovery_key) = match &record.sequencing {
-            Sequencing::Removal {
-                cutoffs,
-                discovery_key,
-            } => (cutoffs.iter().copied().collect(), Some(*discovery_key)),
-            _ => (BTreeMap::new(), None),
+    fn of(device_ids: Vec<String>, record: &AuthorizationRecord) -> Self {
+        let (cutoffs, discovery_key) = match record.sequencing.removal() {
+            Some((cutoffs, discovery_key)) => {
+                (cutoffs.iter().copied().collect(), Some(*discovery_key))
+            }
+            None => (BTreeMap::new(), None),
         };
         Self {
-            device_id: device_id.to_string(),
+            device_ids,
             revision: record.revision,
             cutoffs,
             discovery_key,
         }
+    }
+
+    fn names(&self, device_id: &str) -> bool {
+        self.device_ids.iter().any(|named| named == device_id)
     }
 }
 
@@ -257,6 +333,10 @@ pub(crate) struct AuthState {
     /// Handovers on the chain that the kit key signed and no rotation vetoed.
     kit_handovers: u32,
     devices: BTreeMap<String, DeviceState>,
+    /// The charter's founder, who owns the space and holds every capability.
+    owner: PersonPublicKey,
+    /// Every other person the chain names, removed people included.
+    people: Arc<BTreeMap<PersonPublicKey, PersonState>>,
     /// Admin keys the chain took away without removing a device, see
     /// [`AuthorizationView::retired_admin_keys`].
     retired_admin_keys: Arc<BTreeSet<AdminPublicKey>>,
@@ -343,6 +423,7 @@ impl AuthState {
             removed: None,
             cutoffs: BTreeMap::new(),
             encryption_key: None,
+            person: body.founder,
         };
         Self {
             space: body.space,
@@ -358,6 +439,8 @@ impl AuthState {
             recovery_opened: None,
             kit_handovers: 0,
             devices: BTreeMap::from([(body.anchor_device_id.clone(), anchor)]),
+            owner: body.founder,
+            people: Arc::default(),
             retired_admin_keys: Arc::default(),
             frozen_at: None,
             vetoes,
@@ -379,32 +462,35 @@ impl AuthState {
     }
 
     /// The encryption keys a key epoch that completes `pending` seals envelopes to, by key id:
-    /// every live device's published key except the one the pending removal names, and the
+    /// every live device's published key except those the pending removal names, and the
     /// recovery kit's key.
     fn rotation_recipients(
         &self,
         pending: &PendingRotation,
     ) -> BTreeMap<KeyId, EncryptionPublicKey> {
-        let removed = pending
-            .removal
-            .as_ref()
-            .map(|removal| removal.device_id.as_str());
+        let removed = |device_id: &str| {
+            pending
+                .removal
+                .as_ref()
+                .is_some_and(|removal| removal.names(device_id))
+        };
         self.devices
             .iter()
-            .filter(|(device_id, device)| {
-                device.removed.is_none() && Some(device_id.as_str()) != removed
-            })
+            .filter(|(device_id, device)| device.removed.is_none() && !removed(device_id))
             .filter_map(|(_, device)| device.encryption_key)
             .chain(self.recovery_encryption_key)
             .map(|key| (key.key_id(), key))
             .collect()
     }
 
-    /// Marks the device of `removal` removed and rotates the discovery key it names.
+    /// Marks the devices of `removal` removed and rotates the discovery key it names. Writer ids
+    /// are unique, so every removed device keeps the whole cutoff list and reads its own writers.
     fn apply_removal(&mut self, removal: PendingRemoval) {
-        if let Some(device) = self.devices.get_mut(&removal.device_id) {
-            device.removed = Some(removal.revision);
-            device.cutoffs = removal.cutoffs;
+        for device_id in &removal.device_ids {
+            if let Some(device) = self.devices.get_mut(device_id) {
+                device.removed = Some(removal.revision);
+                device.cutoffs = removal.cutoffs.clone();
+            }
         }
         if let Some(discovery_key) = removal.discovery_key
             && discovery_key != self.discovery_key
@@ -527,10 +613,13 @@ impl AuthState {
                 .pending
                 .as_ref()
                 .and_then(|pending| pending.removal.as_ref());
-            if pending_removal
-                .is_some_and(|removal| removal.device_id == handover.new_anchor_device_id)
+            if pending_removal.is_some_and(|removal| removal.names(&handover.new_anchor_device_id))
             {
                 return Err(ProposalRejection::DeviceRemoved);
+            }
+            // The anchor sequences every entry, so only a device of the owner anchors.
+            if device.person != self.owner {
+                return Err(ProposalRejection::NotPermitted);
             }
             // A handover is a take, signed by the admin key its target holds, unless the kit key
             // or an admitted installed recovery key signed it: those name any live desktop or
@@ -562,11 +651,7 @@ impl AuthState {
                 }
                 // A certificate names one device for the life of the log, removed or not, so
                 // enrolling and removing a decoy cannot refuse the device that holds it.
-                if self
-                    .devices
-                    .values()
-                    .any(|device| device.tls_fingerprint == enroll.tls_fingerprint)
-                {
+                if self.device_identity_used(&enroll.device_key, &enroll.tls_fingerprint) {
                     return Err(ProposalRejection::AlreadyEnrolled);
                 }
                 if matches!(enroll.role, DeviceRole::Admin(_)) && !enroll.device_kind.may_be_admin()
@@ -598,6 +683,10 @@ impl AuthState {
                 if matches!(role, DeviceRole::Admin(_)) && !device.kind.may_be_admin() {
                     return Err(ProposalRejection::AdminNotDesktop);
                 }
+                // An admin key is the owner's authority, so only a device of the owner holds one.
+                if matches!(role, DeviceRole::Admin(_)) && device.person != self.owner {
+                    return Err(ProposalRejection::NotPermitted);
+                }
             }
             // Only the kit key rotates the kit, and a rotation the stored tree vetoes is
             // refused. Otherwise only the anchor installs a recovery key.
@@ -613,16 +702,17 @@ impl AuthState {
                 }
             }
             Entry::Yield(_) | Entry::Unknown { .. } => {}
-            // Person and space entries are device-signed, so the admin check above skips them.
-            // Nothing here tracks people yet to say whether the signing device held the needed
-            // capability, so no log may hold them.
+            // Person entries are device-signed, so the admin check above skips them and
+            // `check_person` checks the signing device's person instead.
             Entry::PersonAdmit(_)
             | Entry::PersonAccess(_)
             | Entry::PersonRemove(_)
             | Entry::PersonDevice(_)
-            | Entry::PersonDeviceRemove(_)
-            | Entry::SpaceParent(_)
-            | Entry::SpaceClose => return Err(ProposalRejection::UnsupportedEntry),
+            | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
+            // Nothing reads a space's parent or closure yet, so no log may hold them.
+            Entry::SpaceParent(_) | Entry::SpaceClose => {
+                return Err(ProposalRejection::UnsupportedEntry);
+            }
             Entry::ResolveLate(resolve) => {
                 let known = self
                     .devices
@@ -674,6 +764,269 @@ impl AuthState {
             }
         }
         Ok(())
+    }
+
+    /// Whether any device the chain names, removed or not, holds `device_key` or presents
+    /// `tls_fingerprint`. A device identity names one device for the life of the log, so a
+    /// removed device's key or certificate never comes back under another id.
+    fn device_identity_used(
+        &self,
+        device_key: &DevicePublicKey,
+        tls_fingerprint: &[u8; 32],
+    ) -> bool {
+        self.devices.values().any(|device| {
+            device.device_key == *device_key || device.tls_fingerprint == *tls_fingerprint
+        })
+    }
+
+    /// What `person` holds: every bit for the owner, the union of their grants for anyone else,
+    /// and nothing for a person the chain does not name or removed.
+    pub(crate) fn capabilities_of(&self, person: &PersonPublicKey) -> Capabilities {
+        if *person == self.owner {
+            return OWNER_CAPABILITIES;
+        }
+        self.people
+            .get(person)
+            .map_or(Capabilities::NONE, PersonState::capabilities)
+    }
+
+    /// Whether `person` is a member: the owner, or a person holding a grant.
+    fn person_live(&self, person: &PersonPublicKey) -> bool {
+        *person == self.owner || self.people.get(person).is_some_and(PersonState::live)
+    }
+
+    /// When `person`'s access ends; `None` for the owner and for access that never ends.
+    fn access_end(&self, person: &PersonPublicKey) -> Option<i64> {
+        if *person == self.owner {
+            return None;
+        }
+        self.people.get(person).and_then(PersonState::access_end)
+    }
+
+    /// The live device whose device key signed `proposal`, with its id.
+    fn signing_device(
+        &self,
+        proposal: &Proposal,
+    ) -> Result<(&str, &DeviceState), ProposalRejection> {
+        let key = proposal
+            .device_author()
+            .ok_or(ProposalRejection::NotPermitted)?;
+        let (device_id, device) = self
+            .devices
+            .iter()
+            .find(|(_, device)| device.device_key == key)
+            .ok_or(ProposalRejection::UnknownDevice)?;
+        if device.removed.is_some() {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        if !self.person_live(&device.person) {
+            return Err(ProposalRejection::UnknownPerson);
+        }
+        Ok((device_id.as_str(), device))
+    }
+
+    /// Whether `record`, a person entry, follows from what its signing device's person holds.
+    ///
+    /// A direct entry is signed by a live device of a live person. Admitting needs `invite`;
+    /// admitting a person the log already names, changing or removing another person, and
+    /// removing another person's device need `manage_members`, and a person may always remove a
+    /// device of their own. Nobody admits themselves or changes their own access, so an
+    /// inherited or ending grant never becomes a lasting direct one. A grant is never
+    /// above the signer's own capabilities or end date, never grants `manage_members` or
+    /// `manage_space` without the signer holding `manage_members`, and names `manage_space` only
+    /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
+    /// names the owner. An inherited entry is the anchor mirroring the parent space, so only the
+    /// live anchor device signs it, and it changes only the inherited grant. A person device
+    /// entry is signed by the device key its certificate names, for a live person, with a
+    /// device id, key, and TLS fingerprint the log never held. A removal carries cutoffs exactly
+    /// when it takes the person's last grant away.
+    fn check_person(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
+        let proposal = &record.proposal.proposal;
+        if let Entry::PersonDevice(device) = &proposal.entry {
+            let certificate = &device.certificate.certificate;
+            if proposal.device_author() != Some(certificate.device_key) {
+                return Err(ProposalRejection::NotPermitted);
+            }
+            // Decoding verified the TLS proof already; an entry built in memory is held to it
+            // the same way, so a fingerprint enters the log only together with its key.
+            if device.verify().is_err() {
+                return Err(ProposalRejection::Malformed);
+            }
+            if !self.person_live(&certificate.person_key) {
+                return Err(ProposalRejection::UnknownPerson);
+            }
+            if self.devices.contains_key(&certificate.device_id)
+                || self.device_identity_used(&certificate.device_key, &certificate.tls_fingerprint)
+            {
+                return Err(ProposalRejection::AlreadyEnrolled);
+            }
+            return Ok(());
+        }
+        let inherited = record.sequencing.inherited();
+        let (signer_id, signer) = self.signing_device(proposal)?;
+        if inherited && signer_id != self.anchor_device_id {
+            return Err(ProposalRejection::NotAnchor);
+        }
+        let held = self.capabilities_of(&signer.person);
+        let held_end = self.access_end(&signer.person);
+        let Some(target) = proposal.entry.person() else {
+            return Err(ProposalRejection::Malformed);
+        };
+        let state = self.people.get(target);
+        let current = state.and_then(|person| person.grant(inherited));
+        // Changing someone who holds more than the signer would hand the signer their authority.
+        let above_signer = !self.capabilities_of(target).within(held);
+        // Granting to oneself would turn an inherited or ending grant into a lasting direct one.
+        let grants_self = !inherited && *target == signer.person;
+        match &proposal.entry {
+            Entry::PersonAdmit(admit) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if current.is_some() {
+                    return Err(ProposalRejection::PersonAdmitted);
+                }
+                check_grant_shape(admit.capabilities)?;
+                if !inherited {
+                    // Inviting adds someone new. Admitting a person the log already names, one a
+                    // removal took away or one holding only an inherited grant, undoes or
+                    // outlasts a membership decision, which is managing members.
+                    let required = if state.is_some() {
+                        Capabilities::MANAGE_MEMBERS
+                    } else {
+                        Capabilities::INVITE
+                    };
+                    check_grant(
+                        held,
+                        held_end,
+                        admit.capabilities,
+                        admit.expires_at_ms,
+                        required,
+                    )?;
+                }
+            }
+            Entry::PersonAccess(access) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if current.is_none() {
+                    return Err(ProposalRejection::UnknownPerson);
+                }
+                check_grant_shape(access.capabilities)?;
+                if !inherited {
+                    check_grant(
+                        held,
+                        held_end,
+                        access.capabilities,
+                        access.expires_at_ms,
+                        Capabilities::MANAGE_MEMBERS,
+                    )?;
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+            }
+            Entry::PersonRemove(_) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if current.is_none() {
+                    return Err(ProposalRejection::UnknownPerson);
+                }
+                if !inherited {
+                    if !held.grants(Capabilities::MANAGE_MEMBERS) {
+                        return Err(ProposalRejection::NotPermitted);
+                    }
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+                let remains = state.is_some_and(|person| person.grant(!inherited).is_some());
+                if record.sequencing.removal().is_some() == remains {
+                    return Err(ProposalRejection::Malformed);
+                }
+            }
+            Entry::PersonDeviceRemove(remove) => {
+                let device = self.live_device(&remove.device_id)?;
+                if device.person != *target {
+                    return Err(ProposalRejection::UnknownDevice);
+                }
+                if remove.device_id == self.anchor_device_id {
+                    return Err(ProposalRejection::NamesAnchor);
+                }
+                // The owner's devices leave only through an admin's removal entry, so a
+                // device-signed entry never takes an admin device away.
+                if device.person == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if !inherited && device.person != signer.person {
+                    if !held.grants(Capabilities::MANAGE_MEMBERS) {
+                        return Err(ProposalRejection::NotPermitted);
+                    }
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+            }
+            _ => return Err(ProposalRejection::Malformed),
+        }
+        Ok(())
+    }
+
+    /// Sets the grant of `person` that an entry with this inheritance changes, records the
+    /// effective capabilities at `revision`, and returns whether the person lost their last
+    /// grant.
+    fn set_grant(
+        &mut self,
+        person: &PersonPublicKey,
+        inherited: bool,
+        grant: Option<Grant>,
+        revision: u64,
+    ) -> bool {
+        let people = Arc::make_mut(&mut self.people);
+        let state = people.entry(*person).or_default();
+        let was_live = state.live();
+        if inherited {
+            state.inherited = grant;
+        } else {
+            state.direct = grant;
+        }
+        if state.live() && !was_live {
+            state.admitted = revision;
+            state.removed = None;
+        }
+        let ended = was_live && !state.live();
+        if ended {
+            state.removed = Some(revision);
+        }
+        let capabilities = state.capabilities();
+        state.history.push((revision, capabilities));
+        ended
+    }
+
+    /// The live devices of `person`.
+    fn live_devices_of(&self, person: &PersonPublicKey) -> Vec<String> {
+        self.devices
+            .iter()
+            .filter(|(_, device)| device.removed.is_none() && device.person == *person)
+            .map(|(device_id, _)| device_id.clone())
+            .collect()
+    }
+
+    /// The owner of the space.
+    pub(crate) fn owner(&self) -> &PersonPublicKey {
+        &self.owner
+    }
+
+    /// Every person the chain names other than the owner, removed people included.
+    pub(crate) fn people(&self) -> &BTreeMap<PersonPublicKey, PersonState> {
+        &self.people
     }
 
     /// Whether `key_epoch`, which `proposal` carries, completes the pending rotation: the next
@@ -760,13 +1113,66 @@ impl AuthState {
                         removed: None,
                         cutoffs: BTreeMap::new(),
                         encryption_key: None,
+                        person: self.owner,
                     },
                 );
             }
             // In a space with a key epoch a removal takes effect only with the key epoch the
             // anchor seals right after it, so the removed device gets no envelope to it.
             Entry::Remove(remove) => {
-                self.rotate(Some(PendingRemoval::of(&remove.device_id, record)), false);
+                self.rotate(
+                    Some(PendingRemoval::of(vec![remove.device_id.clone()], record)),
+                    false,
+                );
+            }
+            Entry::PersonAdmit(admit) => {
+                let grant = Grant {
+                    capabilities: admit.capabilities,
+                    expires_at_ms: admit.expires_at_ms,
+                };
+                let inherited = record.sequencing.inherited();
+                self.set_grant(&admit.person_key, inherited, Some(grant), record.revision);
+            }
+            Entry::PersonAccess(access) => {
+                let grant = Grant {
+                    capabilities: access.capabilities,
+                    expires_at_ms: access.expires_at_ms,
+                };
+                let inherited = record.sequencing.inherited();
+                self.set_grant(&access.person_key, inherited, Some(grant), record.revision);
+            }
+            // A person who loses their last grant loses every device with it, and the space
+            // key rotates past all of them at once.
+            Entry::PersonRemove(remove) => {
+                let inherited = record.sequencing.inherited();
+                if self.set_grant(&remove.person_key, inherited, None, record.revision) {
+                    let devices = self.live_devices_of(&remove.person_key);
+                    self.rotate(Some(PendingRemoval::of(devices, record)), false);
+                }
+            }
+            Entry::PersonDevice(device) => {
+                let certificate = &device.certificate.certificate;
+                self.devices.insert(
+                    certificate.device_id.clone(),
+                    DeviceState {
+                        device_key: certificate.device_key,
+                        tls_fingerprint: certificate.tls_fingerprint,
+                        label: None,
+                        kind: certificate.device_kind,
+                        role: DeviceRole::Member,
+                        enrolled: record.revision,
+                        removed: None,
+                        cutoffs: BTreeMap::new(),
+                        encryption_key: None,
+                        person: certificate.person_key,
+                    },
+                );
+            }
+            Entry::PersonDeviceRemove(remove) => {
+                self.rotate(
+                    Some(PendingRemoval::of(vec![remove.device_id.clone()], record)),
+                    false,
+                );
             }
             Entry::SetRole(SetRole::Device { device_id, role }) => {
                 if let Some(device) = self.devices.get_mut(device_id) {
@@ -838,11 +1244,6 @@ impl AuthState {
             }
             Entry::ResolveLate(_)
             | Entry::Yield(_)
-            | Entry::PersonAdmit(_)
-            | Entry::PersonAccess(_)
-            | Entry::PersonRemove(_)
-            | Entry::PersonDevice(_)
-            | Entry::PersonDeviceRemove(_)
             | Entry::SpaceParent(_)
             | Entry::SpaceClose
             | Entry::Unknown { .. } => {}
@@ -905,6 +1306,13 @@ impl AuthState {
                 }
                 revoked
             }
+            // Only the owner's devices hold admin keys, and person entries never remove those.
+            Entry::PersonDeviceRemove(remove) => vec![Revocation::Device(remove.device_id.clone())],
+            Entry::PersonRemove(remove) if record.sequencing.removal().is_some() => self
+                .live_devices_of(&remove.person_key)
+                .into_iter()
+                .map(Revocation::Device)
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -961,13 +1369,18 @@ impl AuthState {
             previous_discovery_key: self.previous_discovery_key,
             key_epoch: self.key_epoch,
             recovery_encryption_key: self.recovery_encryption_key,
-            pending_removal: self
-                .pending
-                .as_ref()
-                .and_then(|pending| pending.removal.as_ref())
-                .map(|removal| removal.device_id.clone()),
+            pending_removal: self.pending_removal_devices().first().cloned(),
             server: self.server.clone(),
         }
+    }
+
+    /// Every device the removal at the head names, all devices of a removed person included;
+    /// empty when no removal is pending.
+    pub(crate) fn pending_removal_devices(&self) -> &[String] {
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.removal.as_ref())
+            .map_or(&[], |removal| removal.device_ids.as_slice())
     }
 }
 
@@ -993,6 +1406,47 @@ fn push_epoch_keys(key_epochs: &mut Vec<EpochKeys>, record: &AuthorizationRecord
         }
         _ => {}
     }
+}
+
+/// Refuses a grant that names `manage_space` without `manage_members`: changing the space
+/// itself includes changing who is in it.
+fn check_grant_shape(capabilities: Capabilities) -> Result<(), ProposalRejection> {
+    let space = capabilities.bits() & Capabilities::MANAGE_SPACE.bits() != 0;
+    let members = capabilities.bits() & Capabilities::MANAGE_MEMBERS.bits() != 0;
+    if space && !members {
+        return Err(ProposalRejection::Malformed);
+    }
+    Ok(())
+}
+
+/// Whether a signer holding `held` until `held_end` may make a grant of `capabilities` until
+/// `expires_at_ms` with an entry that needs `required`: the signer holds `required`, the grant
+/// is within the signer's own bits, unknown ones included, and ends no later than the signer's
+/// access, and a grant of `manage_members` or `manage_space` needs the signer to hold
+/// `manage_members`.
+fn check_grant(
+    held: Capabilities,
+    held_end: Option<i64>,
+    capabilities: Capabilities,
+    expires_at_ms: Option<i64>,
+    required: Capabilities,
+) -> Result<(), ProposalRejection> {
+    if !held.grants(required) {
+        return Err(ProposalRejection::NotPermitted);
+    }
+    let management = Capabilities::MANAGE_MEMBERS.union(Capabilities::MANAGE_SPACE);
+    if capabilities.bits() & management.bits() != 0 && !held.grants(Capabilities::MANAGE_MEMBERS) {
+        return Err(ProposalRejection::NotPermitted);
+    }
+    if !capabilities.within(held) {
+        return Err(ProposalRejection::AboveOwnAccess);
+    }
+    if let Some(end) = held_end
+        && expires_at_ms.is_none_or(|expires| expires > end)
+    {
+        return Err(ProposalRejection::AboveOwnAccess);
+    }
+    Ok(())
 }
 
 fn kind_text(kind: DeviceKind) -> &'static str {
@@ -1161,8 +1615,8 @@ pub(crate) async fn rederive(
         sqlx::query(
             "INSERT INTO sync_devices
                 (space_id, device_id, device_key, tls_fingerprint, label, kind, role, admin_key,
-                 enrolled_revision, removed_revision, held)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 enrolled_revision, removed_revision, held, person_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
         .bind(device_id.as_str())
@@ -1175,9 +1629,11 @@ pub(crate) async fn rederive(
         .bind(seq_i64(device.enrolled)?)
         .bind(device.removed.map(seq_i64).transpose()?)
         .bind(i64::from(selection.held.contains(device_id)))
+        .bind(device.person.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
     }
+    write_people(conn, space, &selection.state).await?;
     crate::bind::write_binds(conn, space, &selection.state).await?;
     write_space_keys(conn, space, &selection).await?;
     for writer in log::writers(conn, space).await? {
@@ -1192,6 +1648,61 @@ pub(crate) async fn rederive(
         log::settle_state(conn, space, &writer, removal_cutoff).await?;
     }
     Ok(Some(selection))
+}
+
+/// Rewrites `sync_people` and `sync_person_access` from `state`: the owner, then every other
+/// person with their grants and the effective capabilities from each revision that changed them.
+async fn write_people(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+) -> SyncResult<()> {
+    sqlx::query("DELETE FROM sync_people WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sync_people (space_id, person_key, is_owner, admitted_revision)
+         VALUES (?, ?, 1, 0)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(state.owner.as_bytes().as_slice())
+    .execute(&mut *conn)
+    .await?;
+    for (person, held) in state.people.iter() {
+        let bits = |grant: Option<Grant>| grant.map(|grant| i64::from(grant.capabilities.bits()));
+        let ends = |grant: Option<Grant>| grant.and_then(|grant| grant.expires_at_ms);
+        sqlx::query(
+            "INSERT INTO sync_people
+                (space_id, person_key, is_owner, direct_capabilities, direct_expires_at_ms,
+                 inherited_capabilities, inherited_expires_at_ms, admitted_revision,
+                 removed_revision)
+             VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(person.as_bytes().as_slice())
+        .bind(bits(held.direct))
+        .bind(ends(held.direct))
+        .bind(bits(held.inherited))
+        .bind(ends(held.inherited))
+        .bind(seq_i64(held.admitted)?)
+        .bind(held.removed.map(seq_i64).transpose()?)
+        .execute(&mut *conn)
+        .await?;
+        for (revision, capabilities) in &held.history {
+            sqlx::query(
+                "INSERT INTO sync_person_access (space_id, person_key, revision, capabilities)
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(person.as_bytes().as_slice())
+            .bind(seq_i64(*revision)?)
+            .bind(i64::from(capabilities.bits()))
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Rewrites `sync_space_keys` from the key epochs of `selection`: each epoch's chain link and
@@ -1328,17 +1839,18 @@ pub(crate) async fn removal_cutoff(
     .bind(device_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let cutoff = match envelope
+    let cutoff = envelope
         .as_deref()
         .and_then(record_of)
-        .map(|record| record.sequencing)
-    {
-        Some(Sequencing::Removal { cutoffs, .. }) => cutoffs
-            .iter()
-            .find(|(named, _)| *named == writer)
-            .map_or(0, |(_, seq)| *seq),
-        _ => 0,
-    };
+        .and_then(|record| {
+            record.sequencing.removal().and_then(|(cutoffs, _)| {
+                cutoffs
+                    .iter()
+                    .find(|(named, _)| *named == writer)
+                    .map(|(_, seq)| *seq)
+            })
+        })
+        .unwrap_or(0);
     Ok(cutoff)
 }
 

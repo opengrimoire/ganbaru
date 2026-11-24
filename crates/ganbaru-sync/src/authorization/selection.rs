@@ -123,6 +123,16 @@ fn reverses(later: &Entry, earlier: &Entry) -> bool {
         }
         (Entry::SetRole(SetRole::Recovery { .. }), Entry::SetRole(SetRole::Recovery { .. }))
         | (Entry::RecoveryKey(_), Entry::RecoveryKey(_)) => true,
+        (Entry::PersonDevice(device), Entry::PersonDeviceRemove(remove)) => {
+            device.certificate.certificate.device_id == remove.device_id
+        }
+        (Entry::PersonDevice(device), Entry::Remove(remove)) => {
+            device.certificate.certificate.device_id == remove.device_id
+        }
+        (
+            Entry::PersonAdmit(_) | Entry::PersonAccess(_),
+            Entry::PersonAccess(_) | Entry::PersonRemove(_),
+        ) => earlier.person() == later.person(),
         _ => false,
     }
 }
@@ -346,9 +356,17 @@ impl<'a> Walk<'a> {
         let node = &stored.nodes[index];
         let record = &node.record;
         let entry = &record.proposal.proposal.entry;
-        if let Entry::Enroll(enroll) = entry {
-            self.enrolled
-                .insert((enroll.device_id.clone(), enroll.device_key));
+        match entry {
+            Entry::Enroll(enroll) => {
+                self.enrolled
+                    .insert((enroll.device_id.clone(), enroll.device_key));
+            }
+            Entry::PersonDevice(device) => {
+                let certificate = &device.certificate.certificate;
+                self.enrolled
+                    .insert((certificate.device_id.clone(), certificate.device_key));
+            }
+            _ => {}
         }
         let handover = match entry {
             Entry::Handover(handover) => state
@@ -362,6 +380,7 @@ impl<'a> Walk<'a> {
         };
         let removes = match entry {
             Entry::Remove(remove) => Some(remove.device_id.clone()),
+            Entry::PersonDeviceRemove(remove) => Some(remove.device_id.clone()),
             _ => None,
         };
         let parent_anchor_key = state.anchor_admin_key();

@@ -76,6 +76,8 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_auth_refetch",
     "sync_auth_selected",
     "sync_devices",
+    "sync_people",
+    "sync_person_access",
     "sync_displaced_versions",
     "sync_late_changes",
     "sync_fork_evidence",

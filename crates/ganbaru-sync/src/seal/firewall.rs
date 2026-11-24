@@ -7,7 +7,9 @@
 //! being sealed and the row's recorded home, if any, is that space too. A change under a
 //! pending scope waits for its bind, a change of another space waits for that space's seal,
 //! and a change whose walks disagree, do not resolve, or move its row across spaces is refused
-//! and reported. Every refused or waiting change keeps its capture.
+//! and reported. Every refused or waiting change keeps its capture, except a change of a space
+//! whose selected chain removed the local device: no seal can carry it, so its capture is
+//! consumed and counted.
 //!
 //! Before any operation is signed, [`Firewall::verify`] checks the finished change list again
 //! with the separate walk alone, also walking the parent a recorded row's planned values name,
@@ -39,7 +41,7 @@ enum Place {
 }
 
 /// The homes a seal checks its changes against.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Firewall {
     /// The space being sealed.
     space: SpaceId,
@@ -47,6 +49,8 @@ pub(crate) struct Firewall {
     personal: Option<SpaceId>,
     /// No scope root is recorded and no table names its space, so every home is personal.
     open: bool,
+    /// Spaces whose selected chain removed the local device: their captures can never seal.
+    removed: BTreeSet<SpaceId>,
 }
 
 impl Firewall {
@@ -60,6 +64,7 @@ impl Firewall {
             space: ctx.space,
             personal: scope::personal_space(conn).await?,
             open: scope::all_personal(engine, conn).await?,
+            removed: removed_spaces(conn).await?,
         })
     }
 
@@ -99,6 +104,7 @@ impl Firewall {
         let mut resolver = Resolver::new();
         let mut sealed = Vec::with_capacity(changes.len());
         let mut left = Vec::new();
+        let mut discarded = BTreeSet::new();
         for change in changes {
             let key = change.row.as_str();
             let resolved = self.place(
@@ -130,6 +136,14 @@ impl Firewall {
                 left.push(change);
             } else if resolved == Place::Space(self.space) {
                 sealed.push(change);
+            } else if matches!(resolved, Place::Space(space) if self.removed.contains(&space)) {
+                // Consumed, so a removed device's edits stop blocking seals and idle detection.
+                // A new row stays in `waiting`, so a change that names it is still kept.
+                report.removed_space_rows += 1;
+                let key = change.row.as_str();
+                if merge::row_state(conn, change.table, key).await?.is_none() {
+                    discarded.insert((change.table, key.to_string()));
+                }
             } else {
                 report.other_space_rows += 1;
                 left.push(change);
@@ -138,7 +152,7 @@ impl Firewall {
         // A change that names a row whose creation stays captured waits with it, so no
         // operation carries a reference to a row its space has not received. A kept capture of
         // a row that already has sync state blocks nothing: receivers hold that row already.
-        let mut waiting = BTreeSet::new();
+        let mut waiting = discarded;
         for change in &left {
             let key = change.row.as_str();
             if merge::row_state(conn, change.table, key).await?.is_none() {
@@ -245,6 +259,20 @@ enum Step {
     Parent(RowRef),
     /// The planned change does not carry the values that name the row's parent.
     Unplanned,
+}
+
+/// The spaces whose selected chain removed the device the local writer recorded there.
+async fn removed_spaces(conn: &mut SqliteConnection) -> SyncResult<BTreeSet<SpaceId>> {
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT s.space_id FROM sync_spaces s
+         JOIN sync_devices d ON d.space_id = s.space_id AND d.device_id = s.local_device_id
+         WHERE d.removed_revision IS NOT NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|space| SpaceId::from_slice(space).ok_or_else(|| corrupt("stored space id")))
+        .collect()
 }
 
 /// Removes the captures of `changes` from `consumed`, so they are kept.

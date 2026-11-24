@@ -124,10 +124,13 @@ pub struct WriteRule {
     pub capability: Capability,
     /// Capability a write needs instead when the row roots its space.
     pub at_root: Option<Capability>,
-    /// Column naming the person who created the row, fixed at creation.
+    /// Column naming the person who created the row. A create names the writer's person, and
+    /// only the creator changes the row afterwards: the creator is the column's value when its
+    /// group is fixed at creation, otherwise the person behind the writer of the row's create.
     pub author: Option<&'static str>,
-    /// Column that must name the writing person.
-    pub person: Option<&'static str>,
+    /// Column naming the person who last wrote the row: a write names the writer's person or
+    /// no one. It grants no ownership of the row.
+    pub editor: Option<&'static str>,
     /// Whether rows are only ever added, never changed or deleted.
     pub append_only: bool,
 }
@@ -139,7 +142,7 @@ impl WriteRule {
             capability,
             at_root: None,
             author: None,
-            person: None,
+            editor: None,
             append_only: false,
         }
     }
@@ -160,10 +163,10 @@ impl WriteRule {
         }
     }
 
-    /// The same rule, bound to the person `column`.
-    pub const fn person(self, column: &'static str) -> Self {
+    /// The same rule, with `column` naming the last writer.
+    pub const fn editor(self, column: &'static str) -> Self {
         Self {
-            person: Some(column),
+            editor: Some(column),
             ..self
         }
     }
@@ -462,7 +465,7 @@ pub const NOTES: &[TableScope] = &[
     under(
         notes::REACTIONS_TABLE,
         &[column("comment_id")],
-        COMMENT.person("created_by"),
+        COMMENT.author("created_by"),
     ),
 ];
 
@@ -513,12 +516,12 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::CHANNEL_NOTES_TABLE,
         &[column("channel_id")],
-        COMMENT.person("edited_by_participant_id"),
+        COMMENT.editor("edited_by_participant_id"),
     ),
     under(
         chat::MESSAGES_TABLE,
         &[Parent::Key],
-        COMMENT.person("author_participant_id"),
+        COMMENT.author("author_participant_id"),
     ),
     under(
         chat::REVISIONS_TABLE,
@@ -812,8 +815,8 @@ impl Manifest {
             if let Some(column) = write.author {
                 let _ = write!(line, " author {column}");
             }
-            if let Some(column) = write.person {
-                let _ = write!(line, " person {column}");
+            if let Some(column) = write.editor {
+                let _ = write!(line, " editor {column}");
             }
             if write.append_only {
                 line.push_str(" append only");
@@ -824,8 +827,9 @@ impl Manifest {
     }
 }
 
-/// Why a write rule does not fit its table: author and person columns must exist, an author is
-/// fixed at creation, and only a table that may root a space has a root capability.
+/// Why a write rule does not fit its table: author and editor columns must exist, an author
+/// is fixed at creation or its table has a group fixed at creation whose writer is the
+/// creator, and only a table that may root a space has a root capability.
 fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<String> {
     let mut problems = Vec::new();
     let has_column = |name: &str| {
@@ -836,19 +840,20 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
                 .any(|group| group.columns().iter().any(|column| column.name == name))
     };
     if let Some(column) = write.author {
-        let fixed = column == table.key_column
-            || table.groups.iter().any(|group| {
-                group.kind == MergeKind::Immutable
-                    && group.columns().iter().any(|spec| spec.name == column)
-            });
-        if !fixed {
+        let created = table
+            .groups
+            .iter()
+            .any(|group| group.kind == MergeKind::Immutable);
+        if !has_column(column) {
+            problems.push(format!("author column {column} is not a column"));
+        } else if !created && column != table.key_column {
             problems.push(format!("author column {column} is not fixed at creation"));
         }
     }
-    if let Some(column) = write.person
+    if let Some(column) = write.editor
         && !has_column(column)
     {
-        problems.push(format!("person column {column} is not a column"));
+        problems.push(format!("editor column {column} is not a column"));
     }
     if write.at_root.is_some() && !matches!(rule, ScopeRule::Root { .. }) {
         problems.push("a root capability needs a table that may root a space".to_string());

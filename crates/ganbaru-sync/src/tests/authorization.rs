@@ -2329,6 +2329,7 @@ fn refused_person_and_space_entries(
     let direct = Sequencing::Person {
         inherited: false,
         removal: None,
+        narrowing: None,
     };
     let removal = Sequencing::Person {
         inherited: false,
@@ -2336,6 +2337,7 @@ fn refused_person_and_space_entries(
             cutoffs: Vec::new(),
             discovery_key: [5; 32],
         }),
+        narrowing: None,
     };
     let entries = [
         (

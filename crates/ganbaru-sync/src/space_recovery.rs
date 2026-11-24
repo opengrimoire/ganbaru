@@ -6,9 +6,12 @@
 //! [`crate::apply`]). Replicas that met the creations in different orders keep the row in
 //! different spaces, so the entry names the one row that may differ. A superseded bind is an
 //! applied bind a later chain selection dropped; its bound space stays closed, see
-//! [`Engine::space_suspended`].
+//! [`Engine::space_suspended`]. A denied edit is a local edit the write rules did not let the
+//! local writer seal, see [`crate::enforce`]; it never left this device.
 
-use ganbaru_sync_contracts::{RowKey, ScopeKind, ScopeRoot, Seq, SpaceId, TableId, WriterId};
+use ganbaru_sync_contracts::{
+    Change, RowKey, ScopeKind, ScopeRoot, Seq, SpaceId, TableId, WriterId,
+};
 use sqlx::{Row, SqliteConnection};
 
 use crate::error::{SyncResult, corrupt};
@@ -43,6 +46,39 @@ pub enum SpaceRecovery {
         /// The root the bind moved.
         root: ScopeRoot,
     },
+    /// The write rules of `space` denied the local writer's latest edit of row `row_key` of
+    /// `table`, so it was not sealed and the domain row holds it only on this device.
+    DeniedEdit {
+        /// The space the edit was sealed for.
+        space: SpaceId,
+        /// Table of the row.
+        table: TableId,
+        /// Key of the row.
+        row_key: String,
+        /// Why the rules denied it.
+        reason: String,
+    },
+}
+
+/// Records that the write rules of `space` denied the local `change`, replacing an earlier
+/// denial of the same row.
+pub(crate) async fn record_denied(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    change: &Change,
+    reason: &str,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO sync_denied_edits (space_id, table_id, row_key, reason)
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(i64::from(change.table.0))
+    .bind(change.row.as_str())
+    .bind(reason)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 impl Engine {
@@ -87,6 +123,22 @@ impl Engine {
                         .ok_or_else(|| corrupt("a superseded bind of an unknown scope kind"))?,
                     key: RowKey::new(key).map_err(|_| corrupt("a superseded bind root key"))?,
                 },
+            });
+        }
+        let rows = sqlx::query(
+            "SELECT space_id, table_id, row_key, reason FROM sync_denied_edits
+             ORDER BY space_id, table_id, row_key",
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        for row in rows {
+            entries.push(SpaceRecovery::DeniedEdit {
+                space: space_id(&row.try_get::<Vec<u8>, _>(0)?)?,
+                table: u16::try_from(row.try_get::<i64, _>(1)?)
+                    .map(TableId)
+                    .map_err(|_| corrupt("a denied edit of a table id out of range"))?,
+                row_key: row.try_get(2)?,
+                reason: row.try_get(3)?,
             });
         }
         Ok(entries)

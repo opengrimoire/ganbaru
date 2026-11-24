@@ -15,6 +15,7 @@ use ganbaru_sync_contracts::{
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::enforce::{self, Judge, Seen};
 use crate::error::{SyncError, SyncResult, corrupt, failpoint};
 use crate::exclusion::{Excluding, Retention};
 use crate::hooks::ChangeNotice;
@@ -519,6 +520,56 @@ async fn envelope_bytes(
     Ok(bytes)
 }
 
+/// The tombstones of the operations of `writer` after `seq` up to the end of the chain `seq`
+/// continues, at most [`MAX_OPERATIONS_PER_CHAIN`] operations. A body that does not decode
+/// ends the list, as apply holds that operation anyway.
+async fn later_tombstones(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Vec<Change>> {
+    let rows = sqlx::query(
+        "SELECT seq, group_continues, envelope FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .bind(i64::try_from(MAX_OPERATIONS_PER_CHAIN).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tombstones = Vec::new();
+    let mut expected = seq;
+    for row in &rows {
+        let at = stored_u64(row.try_get(0)?, "sequence")?;
+        expected += 1;
+        if at != expected {
+            break;
+        }
+        let bytes: Option<Vec<u8>> = row.try_get(2)?;
+        let Some(operation) = bytes
+            .as_deref()
+            .and_then(|bytes| Envelope::decode(bytes).ok())
+            .and_then(|envelope| envelope.operation().ok())
+        else {
+            break;
+        };
+        if let Content::Changes(changes) = operation.content {
+            tombstones.extend(
+                changes
+                    .into_iter()
+                    .filter(|change| change.action == ChangeAction::Tombstone),
+            );
+        }
+        let continues: bool = row.try_get(1)?;
+        if !continues {
+            break;
+        }
+    }
+    Ok(tombstones)
+}
+
 async fn hold_invalid(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
@@ -892,6 +943,49 @@ async fn apply_one(
             let Some(unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
                 return Ok(Outcome::Held);
             };
+            // The write rules are judged once readiness holds, so the selected chain has reached
+            // the operation's revision and every version its context covers is applied here.
+            let writer = log::writer(conn, ctx.space, candidate.writer)
+                .await?
+                .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?;
+            // A writer never applies changes under a revision older than its floor: the
+            // capabilities held there may be ones a narrowing since took away. Storing such an
+            // operation cuts the writer before it, so this holds only what slipped past that.
+            let floor =
+                crate::authorization::writer_floor(conn, ctx.space, &writer.device_id, writer.id)
+                    .await?;
+            if floor.is_some_and(|floor| operation.header.authorization_revision < floor) {
+                return Ok(Outcome::Held);
+            }
+            let judge = Judge::load(
+                conn,
+                ctx.space,
+                &writer.device_id,
+                operation.header.authorization_revision,
+            )
+            .await?;
+            let seen = Seen::Operation {
+                writer: candidate.writer,
+                seq: candidate.seq,
+                context,
+            };
+            let bound = |change: &Change| {
+                !unknown
+                    .skipped
+                    .contains(&(change.table, change.row.as_str()))
+            };
+            let mut denial =
+                enforce::first_denial(engine, conn, &judge, changes, &[], &bound, seen).await?;
+            // A cascade the seal split across a chain may delete a parent in a later
+            // operation of it, which every replica stores before the chain applies.
+            if denial.is_some() && candidate.continues {
+                let later = later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?;
+                denial = enforce::first_denial(engine, conn, &judge, changes, &later, &bound, seen)
+                    .await?;
+            }
+            if denial.is_some() {
+                return Ok(Outcome::Held);
+            }
             // The rows it changes and the rows it names, so a reference never materializes to
             // a row whose local delete is still held.
             let touched = changes

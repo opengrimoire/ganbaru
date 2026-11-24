@@ -247,8 +247,8 @@ pub(crate) async fn record(
     .execute(&mut *conn)
     .await?;
     if let Some(row) = log::writer(conn, space, writer).await? {
-        let removal_cutoff = row.removal_cutoff;
-        log::settle_state(conn, space, &row, removal_cutoff).await?;
+        let cut = row.cut();
+        log::settle_state(conn, space, &row, cut).await?;
     }
     Ok(EvidenceOutcome::Stored)
 }

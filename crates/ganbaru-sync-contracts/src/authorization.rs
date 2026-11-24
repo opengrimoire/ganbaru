@@ -139,6 +139,7 @@ const END_ABSENT: u8 = 0;
 const END_PRESENT: u8 = 1;
 const PERSON_INHERITED: u8 = 1 << 0;
 const PERSON_REMOVAL: u8 = 1 << 1;
+const PERSON_NARROWING: u8 = 1 << 2;
 const SERVER_RELAY: u8 = 0;
 const SERVER_ANCHOR: u8 = 1;
 
@@ -1397,6 +1398,11 @@ pub enum Sequencing {
         inherited: bool,
         /// Present when the entry ends a membership: the person's last grant, or one device.
         removal: Option<PersonRemoval>,
+        /// Present when the entry takes a capability away from a person who stays: the stored
+        /// sequence of each writer of the person's live devices the anchor had not cut yet,
+        /// ascending by writer, nonzero. Every listed writer ends there, and the person's
+        /// devices continue with writers whose operations claim this revision or a later one.
+        narrowing: Option<Vec<(WriterId, Seq)>>,
     },
     /// Sequencing of an unknown entry kind, kept byte for byte.
     Opaque(Vec<u8>),
@@ -1441,6 +1447,17 @@ impl Sequencing {
         }
     }
 
+    /// The cutoffs of a person entry that narrows a person who stays.
+    pub fn narrowing(&self) -> Option<&[(WriterId, Seq)]> {
+        match self {
+            Self::Person {
+                narrowing: Some(cutoffs),
+                ..
+            } => Some(cutoffs),
+            _ => None,
+        }
+    }
+
     /// Whether the anchor mirrored the person entry from the parent space.
     pub fn inherited(&self) -> bool {
         matches!(
@@ -1478,7 +1495,11 @@ impl Sequencing {
                 }
                 None => writer.u8(ENVELOPE_ABSENT),
             },
-            Self::Person { inherited, removal } => {
+            Self::Person {
+                inherited,
+                removal,
+                narrowing,
+            } => {
                 let mut flags = 0;
                 if *inherited {
                     flags |= PERSON_INHERITED;
@@ -1486,10 +1507,16 @@ impl Sequencing {
                 if removal.is_some() {
                     flags |= PERSON_REMOVAL;
                 }
+                if narrowing.is_some() {
+                    flags |= PERSON_NARROWING;
+                }
                 writer.u8(flags);
                 if let Some(removal) = removal {
                     encode_cutoffs(&mut writer, &removal.cutoffs);
                     writer.raw(&removal.discovery_key);
+                }
+                if let Some(cutoffs) = narrowing {
+                    encode_cutoffs(&mut writer, cutoffs);
                 }
             }
             Self::Opaque(bytes) => writer.raw(bytes),
@@ -1515,7 +1542,10 @@ impl Sequencing {
             | Entry::PersonRemove(_)
             | Entry::PersonDeviceRemove(_) => {
                 let flags = reader.u8()?;
-                if flags & !(PERSON_INHERITED | PERSON_REMOVAL) != 0 {
+                if flags & !(PERSON_INHERITED | PERSON_REMOVAL | PERSON_NARROWING) != 0
+                    || flags & (PERSON_REMOVAL | PERSON_NARROWING)
+                        == PERSON_REMOVAL | PERSON_NARROWING
+                {
                     return Err(CodecError::Malformed("person sequencing flags"));
                 }
                 let removal = if flags & PERSON_REMOVAL != 0 {
@@ -1530,9 +1560,19 @@ impl Sequencing {
                 } else {
                     None
                 };
+                let narrowing = if flags & PERSON_NARROWING != 0 {
+                    Some(decode_cutoffs(
+                        &mut reader,
+                        MAX_WRITERS_PER_SPACE,
+                        "narrowing cutoffs",
+                    )?)
+                } else {
+                    None
+                };
                 Self::Person {
                     inherited: flags & PERSON_INHERITED != 0,
                     removal,
+                    narrowing,
                 }
             }
             Entry::DeviceKey(_) => match reader.u8()? {
@@ -1584,26 +1624,52 @@ impl Sequencing {
                 | Entry::SpaceClose,
                 Self::Empty,
             )
-            | (Entry::Unknown { .. }, Self::Opaque(_))
-            | (
+            | (Entry::Unknown { .. }, Self::Opaque(_)) => Ok(()),
+            // A removal and a narrowing exclude each other: a removal already ends every writer.
+            (
+                _,
+                Self::Person {
+                    removal: Some(_),
+                    narrowing: Some(_),
+                    ..
+                },
+            ) => Err(CodecError::Malformed("person removal and narrowing")),
+            (
                 Entry::PersonAdmit(_) | Entry::PersonAccess(_),
-                Self::Person { removal: None, .. },
-            ) => Ok(()),
+                Self::Person {
+                    removal: None,
+                    narrowing,
+                    ..
+                },
+            ) => validate_narrowing(narrowing.as_deref()),
             // A device removal always removes its device; a person removal leaves the person in
             // while another grant of theirs, direct or inherited, stands.
-            (Entry::PersonDeviceRemove(_), Self::Person { removal: None, .. }) => {
-                Err(CodecError::Malformed("device removal without cutoffs"))
-            }
+            (
+                Entry::PersonDeviceRemove(_),
+                Self::Person {
+                    removal: None,
+                    narrowing: None,
+                    ..
+                },
+            ) => Err(CodecError::Malformed("device removal without cutoffs")),
+            (
+                Entry::PersonDeviceRemove(_),
+                Self::Person {
+                    narrowing: Some(_), ..
+                },
+            ) => Err(CodecError::Malformed("device removal with a narrowing")),
             (
                 Entry::PersonRemove(_) | Entry::PersonDeviceRemove(_),
-                Self::Person { removal, .. },
+                Self::Person {
+                    removal, narrowing, ..
+                },
             ) => match removal {
                 Some(removal) => validate_cutoffs(
                     &removal.cutoffs,
                     person_cutoff_bound(entry),
                     "person removal cutoffs",
                 ),
-                None => Ok(()),
+                None => validate_narrowing(narrowing.as_deref()),
             },
             (Entry::DeviceKey(device_key), Self::DeviceKey { envelope }) => match envelope {
                 Some(envelope) if envelope.recipient != device_key.encryption_key.key_id() => {
@@ -1655,6 +1721,13 @@ fn decode_cutoffs(
         cutoffs.push((WriterId::from_bytes(reader.array()?), reader.u64()?));
     }
     Ok(cutoffs)
+}
+
+/// Refuses narrowing cutoffs that [`validate_cutoffs`] refuses.
+fn validate_narrowing(narrowing: Option<&[(WriterId, Seq)]>) -> Result<(), CodecError> {
+    narrowing.map_or(Ok(()), |cutoffs| {
+        validate_cutoffs(cutoffs, MAX_WRITERS_PER_SPACE, "narrowing cutoffs")
+    })
 }
 
 /// Refuses cutoffs above `bound`, not strictly ascending by writer, or with a zero sequence.

@@ -822,10 +822,21 @@ impl Engine {
                     }
                     Entry::KeyEpoch(_) => return Ok(Err(ProposalRejection::AnchorOnly)),
                     Entry::PersonDevice(_) => Sequencing::Empty,
-                    Entry::PersonAdmit(_) | Entry::PersonAccess(_) => Sequencing::Person {
-                        inherited,
-                        removal: None,
-                    },
+                    Entry::PersonAdmit(_) | Entry::PersonAccess(_) => {
+                        let narrowing = match narrowing_of(
+                            &mut tx, ctx.space, &state, entry, inherited, covered,
+                        )
+                        .await?
+                        {
+                            Ok(narrowing) => narrowing,
+                            Err(rejection) => return Ok(Err(rejection)),
+                        };
+                        Sequencing::Person {
+                            inherited,
+                            removal: None,
+                            narrowing,
+                        }
+                    }
                     // Removing a grant ends the membership only when the other one is absent;
                     // then every live device of the person leaves with it.
                     Entry::PersonRemove(remove) => {
@@ -833,8 +844,17 @@ impl Engine {
                             .people()
                             .get(&remove.person_key)
                             .is_some_and(|person| person.grant(!inherited).is_some());
-                        let removal = if remains {
-                            None
+                        // Removing one grant while the other remains narrows to that one.
+                        let (removal, narrowing) = if remains {
+                            let narrowing = match narrowing_of(
+                                &mut tx, ctx.space, &state, entry, inherited, covered,
+                            )
+                            .await?
+                            {
+                                Ok(narrowing) => narrowing,
+                                Err(rejection) => return Ok(Err(rejection)),
+                            };
+                            (None, narrowing)
                         } else {
                             let devices = state.live_devices_of(&remove.person_key);
                             let removal = person_removal(
@@ -849,9 +869,13 @@ impl Engine {
                             let Some(removal) = removal else {
                                 return Ok(Err(ProposalRejection::CatchingUp));
                             };
-                            Some(removal)
+                            (Some(removal), None)
                         };
-                        Sequencing::Person { inherited, removal }
+                        Sequencing::Person {
+                            inherited,
+                            removal,
+                            narrowing,
+                        }
                     }
                     Entry::PersonDeviceRemove(remove) => {
                         let removal = person_removal(
@@ -869,6 +893,7 @@ impl Engine {
                         Sequencing::Person {
                             inherited,
                             removal: Some(removal),
+                            narrowing: None,
                         }
                     }
                     Entry::Handover(_)
@@ -1081,6 +1106,47 @@ async fn person_removal(
     covered: &VersionVector,
     discovery_key: [u8; DISCOVERY_KEY_BYTES],
 ) -> SyncResult<Option<PersonRemoval>> {
+    let cutoffs = person_cutoffs(conn, space, device_ids, catch_up, covered).await?;
+    Ok(cutoffs.map(|cutoffs| PersonRemoval {
+        cutoffs,
+        discovery_key,
+    }))
+}
+
+/// The narrowing an anchor sequences for a person `entry`: the cutoffs of every writer of the
+/// person's live devices when the entry drops a capability the person holds, `None` when it
+/// drops none. Fails with [`ProposalRejection::CatchingUp`] while the anchor is catching up.
+async fn narrowing_of(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+    entry: &Entry,
+    inherited: bool,
+    covered: &VersionVector,
+) -> SyncResult<Result<Option<Vec<(WriterId, Seq)>>, ProposalRejection>> {
+    let Some(person) = entry.person() else {
+        return Ok(Ok(None));
+    };
+    if !state.narrows(person, inherited, entry) {
+        return Ok(Ok(None));
+    }
+    let devices = state.live_devices_of(person);
+    match person_cutoffs(conn, space, &devices, state.catch_up.as_deref(), covered).await? {
+        Some(cutoffs) => Ok(Ok(Some(cutoffs))),
+        None => Ok(Err(ProposalRejection::CatchingUp)),
+    }
+}
+
+/// The cutoffs of every writer of `device_ids`, see [`removal_cutoffs`], ascending by writer. A
+/// narrowing of a person names them all, the ones an earlier narrowing named too, so the list
+/// depends only on what the anchor stored. `None` while the anchor is still catching up.
+async fn person_cutoffs(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_ids: &[String],
+    catch_up: Option<&VersionVector>,
+    covered: &VersionVector,
+) -> SyncResult<Option<Vec<(WriterId, Seq)>>> {
     let mut cutoffs = Vec::new();
     for device_id in device_ids {
         let Some(device) = removal_cutoffs(conn, space, device_id, catch_up, covered).await? else {
@@ -1089,10 +1155,7 @@ async fn person_removal(
         cutoffs.extend(device);
     }
     cutoffs.sort_by_key(|(writer, _)| *writer);
-    Ok(Some(PersonRemoval {
-        cutoffs,
-        discovery_key,
-    }))
+    Ok(Some(cutoffs))
 }
 
 /// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch

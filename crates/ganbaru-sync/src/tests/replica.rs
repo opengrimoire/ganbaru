@@ -671,6 +671,14 @@ impl Replica {
         self.identity.id()
     }
 
+    /// Makes this installation device `device` of `holder` at this replica's index, sealing with
+    /// a writer from `seed`, so later rotations keep that device key.
+    pub(super) fn act_as(&mut self, holder: &PersonKeyPair, seed: [u8; 32], device: &str) {
+        self.device_seed = key_seed(holder, DEVICE_PURPOSE, self.index as u64);
+        self.identity = Identity::new(seed, &device_key(holder, self.index), device, None);
+        self.device_id = device.to_owned();
+    }
+
     /// Replaces the local writer with a new one, as the app does when its writer stops being
     /// active.
     pub(super) fn rotate(&mut self) {
@@ -1559,6 +1567,7 @@ const ENGINE_DUMPED: &[(&str, &[&str])] = &[
     ("sync_devices", &[]),
     ("sync_people", &[]),
     ("sync_person_access", &[]),
+    ("sync_narrowing_cutoffs", &[]),
     ("sync_late_changes", &[]),
     ("sync_row_creations", &[]),
 ];

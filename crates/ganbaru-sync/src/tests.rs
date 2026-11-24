@@ -25,6 +25,7 @@ mod holds;
 mod local;
 mod local_assets;
 mod music;
+mod narrowing;
 mod notes;
 mod notes_assets;
 mod notes_comments;
@@ -50,6 +51,7 @@ mod staged_copy;
 mod trees;
 mod trigger_policies;
 mod values;
+mod write_rules;
 mod writer_state;
 
 use sqlx::{AssertSqlSafe, SqlitePool};

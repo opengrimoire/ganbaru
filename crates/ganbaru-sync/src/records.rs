@@ -699,6 +699,10 @@ pub enum WriterRetirement {
     /// The selected chain removed the writer's device while the writer belonged to it, so a
     /// device enrolled again under the same key seals with a new writer.
     Removed,
+    /// A narrowing of the person the writer's device belongs to ended the writer, or one of its
+    /// operations claimed a revision older than its floor, so the device seals with a new writer
+    /// whose operations are judged at the narrowed level.
+    Narrowed,
 }
 
 /// What re-verifying a staged copy's authorization record store kept and dropped.
@@ -873,15 +877,23 @@ impl crate::Engine {
         if forked {
             return Ok(Some(WriterRetirement::Forked));
         }
-        let removed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sync_writers
-             WHERE space_id = ? AND writer_id = ? AND removal_cutoff_seq IS NOT NULL)",
+        // A cut writer whose device the selected chain did not remove was narrowed.
+        let cut: Option<bool> = sqlx::query_scalar(
+            "SELECT d.removed_revision IS NOT NULL FROM sync_writers w
+             LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+             WHERE w.space_id = ? AND w.writer_id = ? AND w.removal_cutoff_seq IS NOT NULL",
         )
         .bind(ctx.space.as_bytes().as_slice())
         .bind(writer.as_bytes().as_slice())
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        Ok(removed.then_some(WriterRetirement::Removed))
+        Ok(cut.map(|removed| {
+            if removed {
+                WriterRetirement::Removed
+            } else {
+                WriterRetirement::Narrowed
+            }
+        }))
     }
 }
 

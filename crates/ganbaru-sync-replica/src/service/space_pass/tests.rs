@@ -1051,6 +1051,62 @@ fn shared_spaces_start_key_epochs_every_device_opens() {
     });
 }
 
+/// The selected log of `space` on `device`.
+async fn view_of(device: &Device, space: SpaceId) -> ganbaru_sync::AuthorizationView {
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    Engine::vault()
+        .authorization(
+            &mut conn,
+            &SpaceContext {
+                space,
+                person_key: person().public_key(),
+            },
+        )
+        .await
+        .expect("read authorization")
+        .expect("selected log")
+}
+
+#[test]
+fn a_shared_space_takes_the_recovery_kit_the_personal_log_names_now() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("one", 0).await;
+        pair.settle().await;
+        // The user saved the first kit, which a regeneration needs.
+        let founded = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        let keys = pair.coordinator.host.key_store().expect("key store");
+        authority::forget_recovery_seed(keys.as_ref(), VAULT_ID, &founded)
+            .expect("forget the saved seed");
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_authority(crate::service::AuthorityAction::RegenerateRecoveryKit)
+            .expect("request a new recovery kit");
+        pair.settle().await;
+        answer
+            .await
+            .expect("regeneration answered")
+            .expect("regenerate the recovery kit");
+        pair.settle().await;
+        let personal = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        assert_ne!(personal.recovery_admin_key, personal.kit_admin_key);
+        let one = pair.share("one").await;
+        pair.settle().await;
+        assert_eq!(one.charter.recovery_admin_key, personal.kit_admin_key);
+        for device in [&pair.coordinator, &pair.member] {
+            let shared = view_of(device, one.charter.space).await;
+            assert_eq!(shared.kit_admin_key, personal.kit_admin_key);
+            assert_eq!(shared.recovery_admin_key, personal.recovery_admin_key);
+            assert_eq!(
+                shared.recovery_encryption_key,
+                personal.recovery_encryption_key
+            );
+            assert!(shared.key_epoch > 0, "the shared space opened no key epoch");
+        }
+    });
+}
+
 /// Stores `bytes` as a project icon in the vault of `device` and names it on `project`.
 async fn set_icon(device: &Device, project: &str, bytes: &[u8]) -> AssetRef {
     let sha256: String = Sha256::digest(bytes)

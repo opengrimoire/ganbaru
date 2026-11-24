@@ -8,9 +8,9 @@ use ganbaru_sync_contracts::{
     AccessLevel, AdminKeyPair, AdminPublicKey, AuthorizationRecord, Capabilities, Content,
     DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
     Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, PersonAccess, PersonAdmit,
-    PersonDevice, PersonDeviceRemove, PersonRemove, Proposal, ProposalRejection, Remove,
-    Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent, WriterKeyPair,
-    Yield, sign_device_certificate, sign_device_proposal,
+    PersonDevice, PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection,
+    Remove, Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent,
+    WriterKeyPair, Yield, sign_device_certificate, sign_device_proposal,
 };
 
 use super::block_on;
@@ -2305,15 +2305,19 @@ fn tour_spans_cover_a_chain_too_deep_to_recurse() {
     );
 }
 
-/// Every person and space entry, signed by the anchor device as a proposing device signs it.
-fn person_entry_proposals(anchor: &Replica) -> Vec<SignedProposal> {
+/// Person and space entries the fresh test log refuses, each signed by the anchor device as a
+/// proposing device signs it, with the sequencing a forged record of it carries and why the
+/// anchor refuses it.
+fn refused_person_and_space_entries(
+    anchor: &Replica,
+) -> Vec<(SignedProposal, Sequencing, ProposalRejection)> {
     let guest = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
     let certificate = sign_device_certificate(
         &DeviceCertificate {
             person_key: guest.public_key(),
             device_id: "guest.desktop".to_owned(),
             device_key: device_key(&guest, 1).public_key(),
-            tls_fingerprint: tls_fingerprint(1),
+            tls_fingerprint: tls_fingerprint(101),
             encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
             device_kind: DeviceKind::Desktop,
             issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
@@ -2321,35 +2325,83 @@ fn person_entry_proposals(anchor: &Replica) -> Vec<SignedProposal> {
         &guest,
     )
     .unwrap();
+    let direct = Sequencing::Person {
+        inherited: false,
+        removal: None,
+    };
+    let removal = Sequencing::Person {
+        inherited: false,
+        removal: Some(PersonRemoval {
+            cutoffs: Vec::new(),
+            discovery_key: [5; 32],
+        }),
+    };
     let entries = [
-        Entry::PersonAdmit(PersonAdmit {
-            person_key: guest.public_key(),
-            capabilities: AccessLevel::CanEdit.capabilities(),
-            expires_at_ms: None,
-        }),
-        Entry::PersonAccess(PersonAccess {
-            person_key: guest.public_key(),
-            capabilities: Capabilities::ALL,
-            expires_at_ms: None,
-        }),
-        Entry::PersonRemove(PersonRemove {
-            person_key: guest.public_key(),
-        }),
-        Entry::PersonDevice(PersonDevice { certificate }),
-        Entry::PersonDeviceRemove(PersonDeviceRemove {
-            person_key: guest.public_key(),
-            device_id: "guest.desktop".to_owned(),
-        }),
-        Entry::SpaceParent(SpaceParent {
-            parent: SpaceId::from_bytes([0x9b; 16]),
-            membership: SpaceMembership::Explicit,
-        }),
-        Entry::SpaceClose,
+        (
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: person().public_key(),
+                capabilities: AccessLevel::CanEdit.capabilities(),
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::NamesOwner,
+        ),
+        (
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: guest.public_key(),
+                capabilities: Capabilities::MANAGE_SPACE,
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::Malformed,
+        ),
+        (
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest.public_key(),
+                capabilities: Capabilities::ALL,
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::UnknownPerson,
+        ),
+        (
+            Entry::PersonRemove(PersonRemove {
+                person_key: guest.public_key(),
+            }),
+            direct,
+            ProposalRejection::UnknownPerson,
+        ),
+        (
+            Entry::PersonDevice(PersonDevice { certificate }),
+            Sequencing::Empty,
+            ProposalRejection::NotPermitted,
+        ),
+        (
+            Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: guest.public_key(),
+                device_id: "guest.desktop".to_owned(),
+            }),
+            removal,
+            ProposalRejection::UnknownDevice,
+        ),
+        (
+            Entry::SpaceParent(SpaceParent {
+                parent: SpaceId::from_bytes([0x9b; 16]),
+                membership: SpaceMembership::Explicit,
+            }),
+            Sequencing::Empty,
+            ProposalRejection::UnsupportedEntry,
+        ),
+        (
+            Entry::SpaceClose,
+            Sequencing::Empty,
+            ProposalRejection::UnsupportedEntry,
+        ),
     ];
     let signer = anchor_device_key(&person());
     entries
         .into_iter()
-        .map(|entry| {
+        .map(|(entry, sequencing, rejection)| {
             let proposal = Proposal {
                 space: anchor.ctx.space,
                 charter: test_charter(&person(), anchor.ctx.space).hash(),
@@ -2357,20 +2409,21 @@ fn person_entry_proposals(anchor: &Replica) -> Vec<SignedProposal> {
                 created_at_ms: i64::try_from(anchor.now_ms).unwrap(),
                 entry,
             };
-            sign_device_proposal(&proposal, &signer).unwrap()
+            let signed = sign_device_proposal(&proposal, &signer).unwrap();
+            (signed, sequencing, rejection)
         })
         .collect()
 }
 
 #[test]
-fn the_anchor_refuses_person_and_space_entries_until_membership_reads_them() {
+fn the_anchor_refuses_person_entries_the_log_does_not_admit_and_every_space_entry() {
     block_on(async {
         let mut anchor = Replica::anchor(0, 44).await;
         let before = view(&mut anchor).await.revision;
-        for signed in person_entry_proposals(&anchor) {
+        for (signed, _, rejection) in refused_person_and_space_entries(&anchor) {
             assert_eq!(
                 anchor.sequence_signed(&signed).await.unwrap(),
-                Err(ProposalRejection::UnsupportedEntry),
+                Err(rejection),
                 "entry kind {}",
                 signed.proposal.entry.kind()
             );
@@ -2380,7 +2433,7 @@ fn the_anchor_refuses_person_and_space_entries_until_membership_reads_them() {
 }
 
 #[test]
-fn a_follower_refuses_anchor_sealed_person_and_space_entries() {
+fn a_follower_refuses_anchor_sealed_person_and_space_entries_the_log_does_not_admit() {
     block_on(async {
         let mut hub = Replica::anchor(0, 46).await;
         let mut observer = Replica::new(2, 46).await;
@@ -2388,9 +2441,9 @@ fn a_follower_refuses_anchor_sealed_person_and_space_entries() {
         let hub_before = view(&mut hub).await;
         let observer_before = view(&mut observer).await;
         let next = i64::try_from(hub_before.revision + 1).unwrap();
-        for signed in person_entry_proposals(&hub) {
+        for (signed, sequencing, _) in refused_person_and_space_entries(&hub) {
             let kind = signed.proposal.entry.kind();
-            let record = next_record(&mut hub, ANCHOR_DEVICE_ID, signed, Sequencing::Empty).await;
+            let record = next_record(&mut hub, ANCHOR_DEVICE_ID, signed, sequencing).await;
             let carried = forge(
                 &mut hub,
                 Content::Authorization(Box::new(record)),

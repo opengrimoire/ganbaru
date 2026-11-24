@@ -30,6 +30,7 @@ mod notes_assets;
 mod notes_comments;
 mod op_state;
 mod owned;
+mod people;
 mod preferences;
 mod projects;
 mod provenance;

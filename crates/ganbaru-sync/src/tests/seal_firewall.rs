@@ -1,12 +1,12 @@
 //! The seal firewall: captures seal only into the space their row lives in, captures under a
 //! pending scope root wait for the bind, a row never moves across spaces by a seal, a row whose
-//! two resolutions disagree is refused, and a change that reaches a seal outside its space
-//! aborts the seal.
+//! two resolutions disagree is refused, a change that reaches a seal outside its space aborts
+//! the seal, and captures homed in a space that removed the device are discarded.
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, DeviceRole, Digest32, Envelope, Proposal, RowKey, ScopeKind,
-    ScopeRoot, SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
+    Change, ChangeAction, Content, DeviceRole, Digest32, Entry, Envelope, Proposal, Remove, RowKey,
+    ScopeKind, ScopeRoot, SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
 };
 use sqlx::Connection;
 
@@ -31,7 +31,7 @@ pub(super) struct Shared {
     pub(super) ctx: SpaceContext,
     pub(super) writer: Identity,
     /// The writer that sequences the space's authorization log.
-    anchor: Identity,
+    pub(super) anchor: Identity,
     pub(super) charter: Digest32,
 }
 
@@ -176,6 +176,37 @@ impl Shared {
             )
             .await
             .unwrap()
+    }
+
+    /// Removes `device_id` from the space as its anchor.
+    async fn remove(&mut self, replica: &mut Replica, device_id: &str) {
+        let admin = anchor_admin(&replica.person);
+        let proposal = sign_proposal(
+            &Proposal {
+                space: self.ctx.space,
+                charter: self.charter,
+                author: admin.public_key(),
+                created_at_ms: replica.now_ms as i64,
+                entry: Entry::Remove(Remove {
+                    device_id: device_id.to_owned(),
+                }),
+            },
+            &admin,
+        )
+        .unwrap();
+        replica
+            .engine
+            .sequence_proposal(
+                &mut replica.conn,
+                &self.ctx,
+                &proposal,
+                [8; 32],
+                &mut self.anchor.local(),
+                replica.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
     }
 }
 
@@ -339,6 +370,62 @@ fn seal_captures_under_a_pending_root_wait_for_the_bind() {
         assert_eq!(
             row_space(&mut replica, projects::TASKS_TABLE, "task-a").await,
             Some(shared.ctx.space)
+        );
+    });
+}
+
+#[test]
+fn seal_discards_captures_homed_in_a_space_that_removed_the_device() {
+    block_on(async {
+        let mut replica = Replica::new(0, 403).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 70).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica
+            .exec(&format!(
+                "{NOTE_SQL}{}{}",
+                project_sql(),
+                task_sql("task-a", "Write", 1)
+            ))
+            .await;
+        replica.seal().await.unwrap();
+        let sealed = shared.seal(&mut replica).await;
+        assert!(sealed.sealed_ops >= 1, "{sealed:?}");
+        assert_eq!(replica.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+
+        let device = replica.device_id.clone();
+        shared.remove(&mut replica, &device).await;
+        // The installation sequenced the removal as the space's anchor; its own writer applying
+        // the space records its device as the local one again.
+        replica
+            .engine
+            .apply(
+                &mut replica.conn,
+                &shared.ctx,
+                Some(&mut shared.writer.local()),
+                replica.now_ms,
+            )
+            .await
+            .unwrap();
+        replica
+            .exec(&format!(
+                "UPDATE project_tasks SET title = 'Late' WHERE id = 'task-a';
+                 UPDATE quick_notes SET title = 'Market' WHERE id = 'note-1';
+                 {}",
+                task_sql("task-new", "New", 2)
+            ))
+            .await;
+        let personal = replica.seal().await.unwrap();
+        assert!(personal.removed_space_rows >= 2, "{personal:?}");
+        assert!(personal.invalid_rows.is_empty(), "{personal:?}");
+        assert_eq!(personal.other_space_rows, 0, "{personal:?}");
+        assert_eq!(replica.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+        assert_eq!(
+            row_space(&mut replica, quick_notes::NOTES_TABLE, "note-1").await,
+            Some(replica.ctx.space)
+        );
+        assert_eq!(
+            row_space(&mut replica, projects::TASKS_TABLE, "task-new").await,
+            None
         );
     });
 }

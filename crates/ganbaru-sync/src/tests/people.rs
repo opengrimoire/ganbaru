@@ -1,0 +1,715 @@
+//! People in the authorization log: grants never exceed what the signer holds, the owner is never
+//! named, person devices are certified and never reuse a device identity, removing a person
+//! removes every device of theirs, an inheriting child mirrors its parent's people, and only the
+//! anchor ends a grant at its end date.
+
+use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_sync_contracts::{
+    AccessLevel, AdminPublicKey, Capabilities, ChildSpace, DeviceCertificate, DeviceKeyPair,
+    DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll, Entry, PersonAccess, PersonAdmit,
+    PersonDevice, PersonDeviceRemove, PersonRemove, Proposal, ProposalRejection, RowKey, ScopeKind,
+    ScopeRoot, SignedProposal, SpaceId, SpaceMembership, sign_device_certificate,
+    sign_device_proposal,
+};
+
+use super::authorization::view;
+use super::block_on;
+use super::projects::{PROJECT, project_sql, task_sql};
+use super::replica::{
+    ANCHOR_DEVICE_ID, Replica, START_MS, anchor_device_key, device_id, device_key, person,
+    test_charter, tls_fingerprint,
+};
+use super::seal_firewall::Shared;
+use super::space_keys::TestKeys;
+use crate::{AuthorizationView, SpaceContext};
+
+const HOUR_MS: i64 = 3_600_000;
+
+fn guest(seed: u8) -> PersonKeyPair {
+    PersonKeyPair::from_seed(&[seed; 32]).unwrap()
+}
+
+fn now(replica: &Replica) -> i64 {
+    i64::try_from(replica.now_ms).unwrap()
+}
+
+/// `entry` for the space `space` with charter `charter`, signed by `signer` as a device signs it.
+fn signed_in(
+    space: SpaceId,
+    charter: Digest32,
+    signer: &DeviceKeyPair,
+    created_at_ms: i64,
+    entry: Entry,
+) -> SignedProposal {
+    let proposal = Proposal {
+        space,
+        charter,
+        author: AdminPublicKey::from_bytes(*signer.public_key().as_bytes()),
+        created_at_ms,
+        entry,
+    };
+    sign_device_proposal(&proposal, signer).unwrap()
+}
+
+/// `entry` for the replica's own space, signed by `signer`.
+fn signed(replica: &Replica, signer: &DeviceKeyPair, entry: Entry) -> SignedProposal {
+    let space = replica.ctx.space;
+    signed_in(
+        space,
+        test_charter(&person(), space).hash(),
+        signer,
+        now(replica),
+        entry,
+    )
+}
+
+/// Sequences `entry` signed by `signer` on the anchor replica.
+async fn propose(
+    anchor: &mut Replica,
+    signer: &DeviceKeyPair,
+    entry: Entry,
+) -> Result<u64, ProposalRejection> {
+    let proposal = signed(anchor, signer, entry);
+    anchor.sequence_signed(&proposal).await.unwrap()
+}
+
+fn admit(person: &PersonPublicKey, capabilities: Capabilities, expires: Option<i64>) -> Entry {
+    Entry::PersonAdmit(PersonAdmit {
+        person_key: *person,
+        capabilities,
+        expires_at_ms: expires,
+    })
+}
+
+fn access(person: &PersonPublicKey, capabilities: Capabilities) -> Entry {
+    Entry::PersonAccess(PersonAccess {
+        person_key: *person,
+        capabilities,
+        expires_at_ms: None,
+    })
+}
+
+fn remove_person(person: &PersonPublicKey) -> Entry {
+    Entry::PersonRemove(PersonRemove {
+        person_key: *person,
+    })
+}
+
+/// The device of `holder` named `device`, with key and TLS fingerprint `index`.
+fn person_device(holder: &PersonKeyPair, device: &str, index: usize, tls: usize) -> Entry {
+    let certificate = sign_device_certificate(
+        &DeviceCertificate {
+            person_key: holder.public_key(),
+            device_id: device.to_owned(),
+            device_key: device_key(holder, index).public_key(),
+            tls_fingerprint: tls_fingerprint(tls),
+            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+            device_kind: DeviceKind::Desktop,
+            issued_at_ms: 1,
+        },
+        holder,
+    )
+    .unwrap();
+    Entry::PersonDevice(PersonDevice { certificate })
+}
+
+/// Adds the device of `holder` named `device`, signed by its own key.
+async fn join(anchor: &mut Replica, holder: &PersonKeyPair, device: &str, index: usize) -> u64 {
+    let entry = person_device(holder, device, index, 100 + index);
+    propose(anchor, &device_key(holder, index), entry)
+        .await
+        .unwrap()
+}
+
+fn removed_at(view: &AuthorizationView, device: &str) -> Option<u64> {
+    view.devices
+        .iter()
+        .find(|enrolled| enrolled.device_id == device)
+        .expect("the log names the device")
+        .removed_revision
+}
+
+/// The person row of `person` in `space`: direct and inherited capabilities and the removal.
+async fn person_row(
+    replica: &mut Replica,
+    space: SpaceId,
+    person: &PersonPublicKey,
+) -> (Option<i64>, Option<i64>, Option<i64>) {
+    sqlx::query_as(
+        "SELECT direct_capabilities, inherited_capabilities, removed_revision
+         FROM sync_people WHERE space_id = ? AND person_key = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.as_bytes().as_slice())
+    .fetch_one(&mut replica.conn)
+    .await
+    .unwrap()
+}
+
+/// The effective capabilities `person` last held in `space`.
+async fn effective(replica: &mut Replica, space: SpaceId, person: &PersonPublicKey) -> i64 {
+    sqlx::query_scalar(
+        "SELECT capabilities FROM sync_person_access WHERE space_id = ? AND person_key = ?
+         ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.as_bytes().as_slice())
+    .fetch_one(&mut replica.conn)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn a_person_grants_only_what_they_hold_until_their_own_end_date() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 601).await;
+        let owner = anchor_device_key(&person());
+        let inviter = guest(0x61);
+        let invited = guest(0x62);
+        let ends = now(&anchor) + HOUR_MS;
+        let edit_and_invite = AccessLevel::CanEdit
+            .capabilities()
+            .union(Capabilities::INVITE);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&inviter.public_key(), edit_and_invite, Some(ends)),
+        )
+        .await
+        .unwrap();
+
+        // A person device is signed by the key its certificate names.
+        let device = person_device(&inviter, "inviter.desktop", 1, 101);
+        assert_eq!(
+            propose(&mut anchor, &owner, device.clone()).await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        let joined = propose(&mut anchor, &device_key(&inviter, 1), device)
+            .await
+            .unwrap();
+        let person_key: Vec<u8> =
+            sqlx::query_scalar("SELECT person_key FROM sync_devices WHERE device_id = ?")
+                .bind("inviter.desktop")
+                .fetch_one(&mut anchor.conn)
+                .await
+                .unwrap();
+        assert_eq!(person_key, inviter.public_key().as_bytes().to_vec());
+        let enrolled = view(&mut anchor).await;
+        assert!(enrolled.devices.iter().any(|device| {
+            device.device_id == "inviter.desktop"
+                && device.enrolled_revision == joined
+                && device.removed_revision.is_none()
+        }));
+
+        let signer = device_key(&inviter, 1);
+        let target = invited.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        let refused = [
+            (
+                admit(&target, Capabilities::ALL, Some(ends)),
+                ProposalRejection::NotPermitted,
+            ),
+            (
+                admit(&target, Capabilities::MANAGE_CHANNELS, Some(ends)),
+                ProposalRejection::AboveOwnAccess,
+            ),
+            (
+                admit(&target, edit, None),
+                ProposalRejection::AboveOwnAccess,
+            ),
+            (
+                admit(&target, edit, Some(ends + 1)),
+                ProposalRejection::AboveOwnAccess,
+            ),
+            (
+                admit(&person().public_key(), edit, Some(ends)),
+                ProposalRejection::NamesOwner,
+            ),
+            (
+                admit(&inviter.public_key(), edit, Some(ends)),
+                ProposalRejection::PersonAdmitted,
+            ),
+        ];
+        for (entry, rejection) in refused {
+            assert_eq!(
+                propose(&mut anchor, &signer, entry.clone()).await,
+                Err(rejection),
+                "{entry:?}"
+            );
+        }
+        propose(&mut anchor, &signer, admit(&target, edit, Some(ends)))
+            .await
+            .unwrap();
+
+        // Changing or removing someone needs manage members, and nobody names the owner.
+        for entry in [
+            access(&target, Capabilities::COMMENT),
+            remove_person(&target),
+        ] {
+            assert_eq!(
+                propose(&mut anchor, &signer, entry).await,
+                Err(ProposalRejection::NotPermitted)
+            );
+        }
+        for entry in [
+            access(&person().public_key(), Capabilities::COMMENT),
+            remove_person(&person().public_key()),
+        ] {
+            assert_eq!(
+                propose(&mut anchor, &owner, entry).await,
+                Err(ProposalRejection::NamesOwner)
+            );
+        }
+        let manage_space = Capabilities::MANAGE_SPACE.union(Capabilities::COMMENT);
+        assert_eq!(
+            propose(&mut anchor, &owner, access(&target, manage_space)).await,
+            Err(ProposalRejection::Malformed)
+        );
+        let manage = manage_space.union(Capabilities::MANAGE_MEMBERS);
+        propose(&mut anchor, &owner, access(&target, manage))
+            .await
+            .unwrap();
+        let space = anchor.ctx.space;
+        assert_eq!(
+            effective(&mut anchor, space, &target).await,
+            i64::from(manage.bits())
+        );
+
+        // A follower derives the same people.
+        let mut follower = Replica::new(2, 601).await;
+        follower.pull(&mut anchor).await;
+        assert_eq!(view(&mut follower).await, view(&mut anchor).await);
+        assert_eq!(
+            person_row(&mut follower, space, &target).await,
+            person_row(&mut anchor, space, &target).await
+        );
+    });
+}
+
+#[test]
+fn unknown_capability_bits_grant_nothing_and_only_the_owner_passes_them_on() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 602).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x63);
+        let unknown = Capabilities::from_bits(1 << 30);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&holder.public_key(), unknown, None),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &holder, "holder.desktop", 1).await;
+        let signer = device_key(&holder, 1);
+        assert_eq!(
+            propose(
+                &mut anchor,
+                &signer,
+                admit(&guest(0x64).public_key(), Capabilities::NONE, None)
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+
+        // An inviter holding only known bits cannot pass on an unknown one.
+        let inviter = guest(0x65);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&inviter.public_key(), Capabilities::INVITE, None),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &inviter, "inviter.desktop", 2).await;
+        assert_eq!(
+            propose(
+                &mut anchor,
+                &device_key(&inviter, 2),
+                admit(&guest(0x66).public_key(), unknown, None)
+            )
+            .await,
+            Err(ProposalRejection::AboveOwnAccess)
+        );
+    });
+}
+
+#[test]
+fn a_removed_device_identity_never_returns_and_owner_devices_leave_only_by_admin_removal() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 603).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x67);
+        let holder_key = holder.public_key();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&holder_key, AccessLevel::CanEdit.capabilities(), None),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &holder, "holder.desktop", 1).await;
+        join(&mut anchor, &holder, "holder.laptop", 2).await;
+
+        // A person removes a device of their own.
+        let leave = Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: holder_key,
+            device_id: "holder.desktop".to_owned(),
+        });
+        let left = propose(&mut anchor, &device_key(&holder, 2), leave)
+            .await
+            .unwrap();
+        assert_eq!(
+            removed_at(&view(&mut anchor).await, "holder.desktop"),
+            Some(left)
+        );
+        assert_eq!(view(&mut anchor).await.discovery_key, [5; 32]);
+
+        let reuses = [
+            ("same id", person_device(&holder, "holder.desktop", 3, 103)),
+            ("same key", person_device(&holder, "holder.phone", 1, 104)),
+            ("same TLS", person_device(&holder, "holder.tablet", 4, 101)),
+        ];
+        for (case, entry) in reuses {
+            let Entry::PersonDevice(device) = &entry else {
+                unreachable!()
+            };
+            let key = device.certificate.certificate.device_key;
+            let index = (1..=4)
+                .find(|index| device_key(&holder, *index).public_key() == key)
+                .unwrap();
+            assert_eq!(
+                propose(&mut anchor, &device_key(&holder, index), entry).await,
+                Err(ProposalRejection::AlreadyEnrolled),
+                "{case}"
+            );
+        }
+        let enroll = Entry::Enroll(Enroll {
+            device_id: "owner.extra".to_owned(),
+            device_key: device_key(&holder, 1).public_key(),
+            tls_fingerprint: tls_fingerprint(200),
+            label: "Extra".to_owned(),
+            device_kind: DeviceKind::Desktop,
+            role: DeviceRole::Member,
+        });
+        assert_eq!(
+            anchor.sequence(enroll).await.unwrap(),
+            Err(ProposalRejection::AlreadyEnrolled)
+        );
+
+        // Device-signed entries never take the owner's devices away.
+        let owner_key = person().public_key();
+        for (device, rejection) in [
+            (device_id(1), ProposalRejection::NamesOwner),
+            (ANCHOR_DEVICE_ID.to_owned(), ProposalRejection::NamesAnchor),
+        ] {
+            let entry = Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: owner_key,
+                device_id: device,
+            });
+            assert_eq!(propose(&mut anchor, &owner, entry).await, Err(rejection));
+        }
+        // Another person's device needs manage members.
+        let other = Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: holder_key,
+            device_id: "holder.laptop".to_owned(),
+        });
+        let outsider = guest(0x68);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(
+                &outsider.public_key(),
+                AccessLevel::CanEdit.capabilities(),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &outsider, "outsider.desktop", 5).await;
+        assert_eq!(
+            propose(&mut anchor, &device_key(&outsider, 5), other).await,
+            Err(ProposalRejection::NotPermitted)
+        );
+    });
+}
+
+#[test]
+fn removing_a_person_removes_every_device_of_theirs_and_rotates_the_discovery_key() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 604).await;
+        let mut follower = Replica::new(2, 604).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x69);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(
+                &holder.public_key(),
+                AccessLevel::CanEdit.capabilities(),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &holder, "holder.desktop", 1).await;
+        join(&mut anchor, &holder, "holder.laptop", 2).await;
+        let before = view(&mut anchor).await;
+        assert_ne!(before.discovery_key, [5; 32]);
+
+        let removed = propose(&mut anchor, &owner, remove_person(&holder.public_key()))
+            .await
+            .unwrap();
+        let after = view(&mut anchor).await;
+        assert_eq!(after.discovery_key, [5; 32]);
+        for device in ["holder.desktop", "holder.laptop"] {
+            assert_eq!(removed_at(&after, device), Some(removed), "{device}");
+        }
+        let space = anchor.ctx.space;
+        assert_eq!(
+            person_row(&mut anchor, space, &holder.public_key()).await,
+            (None, None, Some(i64::try_from(removed).unwrap()))
+        );
+        // A removed person's devices sign nothing more.
+        assert_eq!(
+            propose(
+                &mut anchor,
+                &device_key(&holder, 1),
+                admit(&guest(0x6a).public_key(), Capabilities::NONE, None)
+            )
+            .await,
+            Err(ProposalRejection::DeviceRemoved)
+        );
+
+        follower.pull(&mut anchor).await;
+        assert_eq!(view(&mut follower).await, after);
+    });
+}
+
+/// The personal space of `anchor` with [`PROJECT`] sealed, a shared child space rooted at it
+/// that inherits the personal space's people, and the child's anchor able to sign.
+async fn inheriting_child(anchor: &mut Replica, salt: u8) -> Shared {
+    anchor
+        .exec(&format!(
+            "{}{}",
+            project_sql(),
+            task_sql("task-a", "Write", 1)
+        ))
+        .await;
+    anchor.seal().await.unwrap();
+    let mut child = Shared::found(anchor, PROJECT, salt).await;
+    anchor
+        .sequence(Entry::ChildSpace(ChildSpace {
+            charter_digest: child.charter,
+            space: child.ctx.space,
+            root: ScopeRoot {
+                kind: ScopeKind::Project,
+                key: RowKey::new(PROJECT).unwrap(),
+            },
+            membership: SpaceMembership::Inherit,
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+    child.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+    child
+}
+
+async fn mirror(anchor: &mut Replica, child: &mut Shared) -> Result<Vec<u64>, ProposalRejection> {
+    let ctx: SpaceContext = child.ctx.clone();
+    anchor
+        .engine
+        .mirror_inherited(
+            &mut anchor.conn,
+            &ctx,
+            &mut child.anchor.local(),
+            anchor.now_ms,
+            &mut || [7; 32],
+        )
+        .await
+        .unwrap()
+}
+
+#[test]
+fn an_inheriting_child_mirrors_the_parent_people_and_keeps_the_broadest_grant() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 605).await;
+        let owner = anchor_device_key(&person());
+        let mut child = inheriting_child(&mut anchor, 65).await;
+        let holder = guest(0x6b);
+        let holder_key = holder.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        propose(&mut anchor, &owner, admit(&holder_key, edit, None))
+            .await
+            .unwrap();
+
+        // Only the child's anchor mirrors, and only with its device key.
+        let ctx = child.ctx.clone();
+        let refused = anchor
+            .engine
+            .mirror_inherited(
+                &mut anchor.conn,
+                &ctx,
+                &mut child.writer.local(),
+                anchor.now_ms,
+                &mut || [7; 32],
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused, Err(ProposalRejection::NotAnchor));
+        let keys = child.anchor.keys.take();
+        assert_eq!(
+            mirror(&mut anchor, &mut child).await,
+            Err(ProposalRejection::KeyUnavailable)
+        );
+        child.anchor.keys = keys;
+
+        let space = child.ctx.space;
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (None, Some(i64::from(edit.bits())), None)
+        );
+        assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
+
+        // A direct grant in the child joins the inherited one.
+        let channels = Capabilities::COMMENT.union(Capabilities::MANAGE_CHANNELS);
+        let direct = signed_in(
+            space,
+            child.charter,
+            &owner,
+            now(&anchor),
+            admit(&holder_key, channels, None),
+        );
+        anchor
+            .engine
+            .sequence_proposal(
+                &mut anchor.conn,
+                &ctx,
+                &direct,
+                [7; 32],
+                &mut child.anchor.local(),
+                anchor.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            effective(&mut anchor, space, &holder_key).await,
+            i64::from(edit.union(channels).bits())
+        );
+
+        // A change in the parent follows; its removal leaves the direct grant standing.
+        let comment = Capabilities::COMMENT;
+        propose(&mut anchor, &owner, access(&holder_key, comment))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            effective(&mut anchor, space, &holder_key).await,
+            i64::from(channels.bits())
+        );
+        propose(&mut anchor, &owner, remove_person(&holder_key))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (Some(i64::from(channels.bits())), None, None)
+        );
+    });
+}
+
+async fn end_expired(replica: &mut Replica, now_ms: u64) -> Result<Vec<u64>, ProposalRejection> {
+    let ctx = replica.ctx.clone();
+    replica
+        .engine
+        .end_expired(
+            &mut replica.conn,
+            &ctx,
+            &mut replica.identity.local(),
+            now_ms,
+            &mut || [9; 32],
+        )
+        .await
+        .unwrap()
+}
+
+#[test]
+fn only_the_anchor_ends_a_grant_at_its_end_date() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 606).await;
+        anchor.identity.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x6c);
+        let ends = now(&anchor) + HOUR_MS;
+        propose(
+            &mut anchor,
+            &owner,
+            admit(
+                &holder.public_key(),
+                AccessLevel::CanEdit.capabilities(),
+                Some(ends),
+            ),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &holder, "holder.desktop", 1).await;
+        let mut member = Replica::new(1, 606).await;
+        member.pull(&mut anchor).await;
+        let joined = view(&mut anchor).await;
+
+        assert_eq!(end_expired(&mut anchor, START_MS).await, Ok(Vec::new()));
+        let late = u64::try_from(ends).unwrap() + 1;
+        assert_eq!(
+            end_expired(&mut member, late).await,
+            Err(ProposalRejection::NotAnchor)
+        );
+        assert_eq!(view(&mut member).await, joined);
+
+        let ended = end_expired(&mut anchor, u64::try_from(ends).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ended.len(), 1);
+        let after = view(&mut anchor).await;
+        assert_eq!(removed_at(&after, "holder.desktop"), Some(ended[0]));
+        assert_eq!(after.discovery_key, [9; 32]);
+        assert_eq!(end_expired(&mut anchor, late).await, Ok(Vec::new()));
+        member.pull(&mut anchor).await;
+        assert_eq!(view(&mut member).await, after);
+    });
+}
+
+#[test]
+fn a_signer_whose_access_never_ends_may_grant_access_that_never_ends() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 607).await;
+        let owner = anchor_device_key(&person());
+        let inviter = guest(0x6d);
+        let edit_and_invite = AccessLevel::CanEdit
+            .capabilities()
+            .union(Capabilities::INVITE);
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&inviter.public_key(), edit_and_invite, None),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &inviter, "inviter.desktop", 1).await;
+        let signer = device_key(&inviter, 1);
+        let target = guest(0x6e).public_key();
+        propose(
+            &mut anchor,
+            &signer,
+            admit(&target, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+        let space = anchor.ctx.space;
+        assert_eq!(
+            person_row(&mut anchor, space, &target).await,
+            (Some(i64::from(Capabilities::COMMENT.bits())), None, None)
+        );
+    });
+}

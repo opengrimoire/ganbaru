@@ -1557,6 +1557,8 @@ const ENGINE_DUMPED: &[(&str, &[&str])] = &[
     ("sync_tombstones", &[]),
     ("sync_auth_selected", &[]),
     ("sync_devices", &[]),
+    ("sync_people", &[]),
+    ("sync_person_access", &[]),
     ("sync_late_changes", &[]),
     ("sync_row_creations", &[]),
 ];

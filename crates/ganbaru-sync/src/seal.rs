@@ -73,6 +73,9 @@ pub struct SealReport {
     /// Captures of rows that live in another space, or that name a row whose capture is kept,
     /// kept for a seal of that space.
     pub other_space_rows: usize,
+    /// Captures of rows that live in a space whose selected chain removed the local device,
+    /// consumed without sealing: no seal of that space can carry them any more.
+    pub removed_space_rows: usize,
     /// Domain tables the call changed while materializing merges and repairs.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported while materializing.
@@ -104,6 +107,7 @@ impl SealReport {
         self.foreign_owned_rows += other.foreign_owned_rows;
         self.pending_scope_rows += other.pending_scope_rows;
         self.other_space_rows += other.other_space_rows;
+        self.removed_space_rows += other.removed_space_rows;
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);

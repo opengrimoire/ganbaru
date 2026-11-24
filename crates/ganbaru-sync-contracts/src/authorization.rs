@@ -718,6 +718,20 @@ impl Entry {
         }
     }
 
+    /// The person a person entry names: the admitted, changed, or removed person, the person a
+    /// device certificate names, or the person whose device is removed; `None` for every other
+    /// entry.
+    pub fn person(&self) -> Option<&PersonPublicKey> {
+        match self {
+            Self::PersonAdmit(admit) => Some(&admit.person_key),
+            Self::PersonAccess(access) => Some(&access.person_key),
+            Self::PersonRemove(remove) => Some(&remove.person_key),
+            Self::PersonDevice(device) => Some(&device.certificate.certificate.person_key),
+            Self::PersonDeviceRemove(remove) => Some(&remove.person_key),
+            _ => None,
+        }
+    }
+
     /// Whether a device key, rather than an admin key, signs this entry: a device key, a key
     /// epoch, and every person and space entry, which the proposing device signs. An unknown
     /// kind is admin-signed.
@@ -1354,10 +1368,13 @@ fn person_cutoff_bound(entry: &Entry) -> usize {
     }
 }
 
+/// The per-writer cutoffs and rotated discovery key of an entry that removes devices.
+type RemovalParts<'a> = (&'a [(WriterId, Seq)], &'a [u8; DISCOVERY_KEY_BYTES]);
+
 impl Sequencing {
     /// The cutoffs and rotated discovery key of an entry that removes devices: a device removal,
     /// or a person entry that ends a membership.
-    pub fn removal(&self) -> Option<(&[(WriterId, Seq)], &[u8; DISCOVERY_KEY_BYTES])> {
+    pub fn removal(&self) -> Option<RemovalParts<'_>> {
         match self {
             Self::Removal {
                 cutoffs,

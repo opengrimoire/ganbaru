@@ -67,9 +67,10 @@ fn remove_vault(paths: &DataPaths) -> Result<(), String> {
     }
 }
 
-/// Rebuilds the snapshot's authorization record store under the pinned charter, refusing a
-/// snapshot that holds another charter, and refuses a log that does not enroll this device as an
-/// admin.
+/// Rebuilds the snapshot's authorization record stores, the personal one under the pinned
+/// charter and each shared one under the charter its verified parent binds, refusing a snapshot
+/// that holds another charter or an unbound shared space, and refuses a log that does not enroll
+/// this device as an admin.
 async fn pin_and_check(host: &AnchorHost, upload: &Upload<'_>) -> Result<(), String> {
     let charter = upload.charter.verify(upload.vault_id)?;
     let pool = host.connect_for_sync().await?;
@@ -95,6 +96,11 @@ async fn pin_and_check(host: &AnchorHost, upload: &Upload<'_>) -> Result<(), Str
         .reverify_staged_authorization(&mut conn, None, &ctx, &charter, now_ms)
         .await
         .map_err(|error| format!("verify the snapshot's sync log: {error}"))?;
+    ganbaru_sync_replica::carry_forward::reverify_staged_shared(
+        &engine, &mut conn, None, ctx.space, now_ms,
+    )
+    .await
+    .map_err(|error| format!("verify the snapshot's shared spaces: {error}"))?;
     let view = selected_view(&engine, &mut conn, &ctx).await?;
     let keys = host.keys();
     let vault_id = upload.vault_id.to_string();

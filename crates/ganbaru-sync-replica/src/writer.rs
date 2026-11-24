@@ -535,6 +535,25 @@ impl SyncFiles {
     pub fn peers_path(&self) -> PathBuf {
         self.vault_directory().join("peers.json")
     }
+
+    /// Every space this installation keeps files for, in space id order. Entries whose name is
+    /// not a space id are not this installation's and are skipped.
+    pub fn stored_spaces(&self) -> Result<Vec<SpaceId>, String> {
+        let entries = match std::fs::read_dir(self.vault_directory().join("spaces")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(format!("list sync spaces: {error}")),
+        };
+        let mut spaces = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("list sync spaces: {error}"))?;
+            if let Some(space) = entry.file_name().to_str().and_then(SpaceId::from_hex) {
+                spaces.push(space);
+            }
+        }
+        spaces.sort();
+        Ok(spaces)
+    }
 }
 
 /// Device-local sync files of one space of a vault, in a directory named by the space id

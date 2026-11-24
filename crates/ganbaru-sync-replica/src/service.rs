@@ -1811,10 +1811,12 @@ impl ServiceState {
     }
 
     /// Reset sync state on the coordinator: unlinks every device linked for the vault, because
-    /// each pinned the charter the reset discards, clears the engine tables, and removes this
-    /// installation's writer state. The rest of the pass founds a new space with a new charter
-    /// and republishes every current row, and unlinked devices pair again. A pending handoff
-    /// refuses the reset before anything changes.
+    /// each pinned the charter the reset discards, clears the engine tables of every space, and
+    /// removes this installation's writer state of every space. The rest of the pass founds a new
+    /// personal space with a new charter and republishes every current row, and unlinked devices
+    /// pair again. Shared spaces are left to their other members: this device takes part in one
+    /// again once it is enrolled again. A pending handoff refuses the reset before anything
+    /// changes.
     async fn reset_sync_state<H: SyncHost>(
         &mut self,
         host: &H,
@@ -1831,9 +1833,8 @@ impl ServiceState {
             view: std::mem::take(&mut self.view),
             ..Self::default()
         };
-        let files = host
-            .sync_files(vault_id)?
-            .space(&SpaceId::personal(vault_id));
+        let vault_files = host.sync_files(vault_id)?;
+        let files = vault_files.space(&SpaceId::personal(vault_id));
         {
             let files = files.clone();
             blocking(move || reset::forget_high_water(&files)).await?;
@@ -1842,7 +1843,11 @@ impl ServiceState {
             let mut conn = acquire(pool).await?;
             reset::reset_database(&mut conn).await?;
         }
-        blocking(move || reset::remove_installation_state(&files)).await
+        blocking(move || {
+            reset::remove_installation_state(&files)?;
+            reset::remove_shared_installation_state(&vault_files)
+        })
+        .await
     }
 
     /// On the coordinator, computes stability over the devices enrolled and not removed in the
@@ -2157,7 +2162,6 @@ impl<'a, H: SyncHost> Session<'a, H> {
             carry_forward::import_pending(
                 &self.engine,
                 &mut conn,
-                &self.ctx,
                 &self.files,
                 &self.host.device_id()?,
                 now_ms()?,

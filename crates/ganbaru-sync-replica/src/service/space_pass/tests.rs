@@ -4,7 +4,9 @@
 //! never offers a space that does not show the coordinator, starts key epochs of every shared
 //! space, and moves the files each space reaches in both directions.
 
-use super::install_shared_charter;
+mod own_devices;
+
+use super::{install_shared_charter, unknown_proposal_space};
 use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
@@ -1124,4 +1126,19 @@ fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
             assert_eq!(relay.problem, None, "{}", status.space.to_hex());
         }
     });
+}
+
+#[test]
+fn only_proposals_of_spaces_no_pass_runs_are_refused_at_once() {
+    let personal = SpaceId::personal(VAULT_ID);
+    let shared = SpaceId::from_bytes([7; 16]);
+    let unknown = SpaceId::from_bytes([9; 16]);
+    let known = std::collections::BTreeSet::from([personal, shared]);
+    assert!(!unknown_proposal_space(&personal, &personal, &known));
+    assert!(!unknown_proposal_space(&shared, &personal, &known));
+    assert!(unknown_proposal_space(&unknown, &personal, &known));
+    // A pass that ends before it lists its spaces still keeps the personal proposals.
+    let none = std::collections::BTreeSet::new();
+    assert!(!unknown_proposal_space(&personal, &personal, &none));
+    assert!(unknown_proposal_space(&shared, &personal, &none));
 }

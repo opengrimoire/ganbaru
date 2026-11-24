@@ -1,15 +1,17 @@
 //! Reset sync state on the coordinator. Vaults that hold sync state the current build refuses,
 //! or a person who wants to start the space over, clear the engine tables and this
-//! installation's writer state; the next pass founds a new space with a new charter and
-//! republishes every current row. Every other device unlinks and pairs again, because it pinned
-//! the old charter.
+//! installation's writer state of every space; the next pass founds a new personal space with a
+//! new charter and republishes every current row. Every other device of the vault unlinks and
+//! pairs again, because it pinned the old charter. Shared spaces and other people's devices are
+//! untouched: this device takes part in a shared space again once a member enrolls it again.
 
 use crate::carry_forward;
 use crate::outbox::Outbox;
 use crate::peers::anchor_pin::AnchorPin;
 use crate::peers::discovery_keys::DiscoveryKeys;
-use crate::writer::{SpaceFiles, WriterRecord, read_record, write_record};
+use crate::writer::{SpaceFiles, SyncFiles, WriterRecord, read_record, write_record};
 use ganbaru_sync::local;
+use ganbaru_sync_contracts::SpaceId;
 use sqlx::SqliteConnection;
 
 /// Drops the anchor's authorization high-water from the writer record, the first step of a
@@ -74,4 +76,18 @@ pub fn remove_installation_state(files: &SpaceFiles) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("remove sync writer record: {error}")),
     }
+}
+
+/// Removes this installation's writer state of every shared space it keeps files for, see
+/// [`remove_installation_state`]. [`reset_database`] dropped those spaces with the rest of the
+/// engine tables; their other members keep them, and the device and admin keys stay so a
+/// later enrollment names this device again.
+pub fn remove_shared_installation_state(files: &SyncFiles) -> Result<(), String> {
+    let personal = SpaceId::personal(&files.vault_id);
+    for space in files.stored_spaces()? {
+        if space != personal {
+            remove_installation_state(&files.space(&space))?;
+        }
+    }
+    Ok(())
 }

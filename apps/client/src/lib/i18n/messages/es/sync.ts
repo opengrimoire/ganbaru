@@ -426,7 +426,7 @@ export const sync = {
   reset: {
     action: "Restablecer sincronización",
     title: "Restablecer sincronización",
-    message: "¿Desvincular todos los dispositivos y empezar la sincronización de nuevo con los datos de esta computadora? Habrá que volver a vincular cada dispositivo. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
+    message: "¿Desvincular todos tus dispositivos y empezar la sincronización de nuevo con los datos de esta computadora? Habrá que volver a vincular cada uno de tus dispositivos, y los proyectos que compartes con otras personas quedan aquí como copias personales; las demás personas y sus dispositivos no se ven afectados. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
     failed: "No se pudo restablecer la sincronización",
     done: "Se restableció la sincronización. Vuelve a vincular tus otros dispositivos.",
   },

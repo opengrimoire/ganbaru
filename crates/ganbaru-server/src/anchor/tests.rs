@@ -12,10 +12,11 @@ use ganbaru_handoff::protocol::{
 use ganbaru_sync::{
     AuthorizationView, Engine, LocalWriter, SequenceReservation, SpaceContext, local,
 };
-use ganbaru_sync_contracts::authorization::{Enroll, Entry, SetRole};
+use ganbaru_sync_contracts::authorization::{ChildSpace, Enroll, Entry, SetRole};
 use ganbaru_sync_contracts::{
-    AdminKeyPair, DeviceKeyPair, DeviceKind, DeviceRole, RecoverySeed, SignedCertificate,
-    SignedCharter, WriterCertificate, WriterKeyPair, sign_certificate, sign_charter,
+    AdminKeyPair, Charter, DeviceKeyPair, DeviceKind, DeviceRole, OrderKey, RecoverySeed, RowKey,
+    ScopeKind, ScopeRoot, SignedCertificate, SignedCharter, SpaceKind, SpaceMembership,
+    WriterCertificate, WriterKeyPair, sign_certificate, sign_charter,
 };
 use ganbaru_sync_replica::anchor_link::{dial_server, local_compatibility, request_on};
 use ganbaru_sync_replica::anchor_setup::{
@@ -171,10 +172,49 @@ impl Founder {
 
     /// Sequences `entry`, proposed by `signer`, as the founding anchor.
     async fn sequence(&self, signer: &AdminKeyPair, entry: Entry) {
+        self.sequence_in(&self.ctx, (&self.writer, &self.certificate), signer, entry)
+            .await;
+    }
+
+    /// Sequences `entry` in the space of `ctx`, proposed by `signer`, as its anchor writing
+    /// through `writer`.
+    async fn sequence_in(
+        &self,
+        ctx: &SpaceContext,
+        writer: (&WriterKeyPair, &SignedCertificate),
+        signer: &AdminKeyPair,
+        entry: Entry,
+    ) {
         let engine = Engine::vault();
         let mut conn = self.pool.acquire().await.unwrap();
-        let charter = charter_hash(&engine, &mut conn, &self.ctx).await.unwrap();
-        let proposal = authority::propose(self.ctx.space, charter, signer, entry, NOW_MS).unwrap();
+        let charter = charter_hash(&engine, &mut conn, ctx).await.unwrap();
+        let proposal = authority::propose(ctx.space, charter, signer, entry, NOW_MS).unwrap();
+        let mut reservation = Unreserved;
+        let mut writer = LocalWriter {
+            key: writer.0,
+            certificate: writer.1,
+            reservation: &mut reservation,
+            keys: None,
+        };
+        authority::sequence(&engine, &mut conn, ctx, &mut writer, &proposal, NOW_MS)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Adds the project `id` and seals it into the personal log.
+    async fn add_project(&self, id: &str) {
+        sqlx::query(
+            "INSERT INTO projects (id, name, created_at, updated_at, order_key)
+             VALUES (?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(OrderKey::rank(0).unwrap().into_string())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        let mut conn = self.pool.acquire().await.unwrap();
         let mut reservation = Unreserved;
         let mut writer = LocalWriter {
             key: &self.writer,
@@ -182,17 +222,81 @@ impl Founder {
             reservation: &mut reservation,
             keys: None,
         };
-        authority::sequence(
-            &engine,
-            &mut conn,
-            &self.ctx,
-            &mut writer,
-            &proposal,
-            NOW_MS,
+        Engine::vault()
+            .seal(&mut conn, &self.ctx, &mut writer, NOW_MS)
+            .await
+            .unwrap();
+    }
+
+    /// Founds a shared space rooted at the project `root` that this desktop anchors, binds it in
+    /// the personal log, and enrolls `server` in it as a member.
+    async fn share(&self, root: &str, server: &Enroll) -> SpaceContext {
+        self.add_project(root).await;
+        let root = ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(root).unwrap(),
+        };
+        let mut charter = Charter {
+            space: self.ctx.space,
+            founder: person().public_key(),
+            kind: SpaceKind::Shared {
+                parent: self.ctx.space,
+                root: root.clone(),
+            },
+            anchor_device_id: FOUNDER.to_string(),
+            anchor_device_key: self.device.public_key(),
+            anchor_tls_fingerprint: [23; 32],
+            anchor_admin_key: self.admin.public_key(),
+            recovery_admin_key: self.charter.charter.recovery_admin_key,
+            discovery_key: [26; 32],
+            created_at_ms: i64::try_from(NOW_MS).unwrap(),
+        };
+        charter.space = charter.shared_space_id().unwrap();
+        let charter = sign_charter(&charter, &person()).unwrap();
+        let ctx = SpaceContext {
+            space: charter.charter.space,
+            person_key: person().public_key(),
+        };
+        self.sequence(
+            &self.admin,
+            Entry::ChildSpace(ChildSpace {
+                charter_digest: charter.hash(),
+                space: ctx.space,
+                root,
+                membership: SpaceMembership::Explicit,
+            }),
         )
-        .await
-        .unwrap()
+        .await;
+        let mut conn = self.pool.acquire().await.unwrap();
+        Engine::vault()
+            .install_charter(&mut conn, &ctx, &charter)
+            .await
+            .unwrap();
+        drop(conn);
+        let writer = WriterKeyPair::from_seed(&[27; 32]).unwrap();
+        let certificate = sign_certificate(
+            &WriterCertificate {
+                writer_key: writer.public_key(),
+                device_id: FOUNDER.to_string(),
+                device_key: self.device.public_key(),
+                created_at_ms: i64::try_from(NOW_MS).unwrap(),
+                predecessor: None,
+            },
+            &self.device,
+        )
         .unwrap();
+        let member = Enroll {
+            role: DeviceRole::Member,
+            ..server.clone()
+        };
+        self.sequence_in(
+            &ctx,
+            (&writer, &certificate),
+            &self.admin,
+            Entry::Enroll(member),
+        )
+        .await;
+        ctx
     }
 
     fn pinned(&self) -> PinnedCharter {
@@ -293,6 +397,12 @@ async fn enroll_and_upload(founder: &Founder, code: &AnchorSetupCode) -> String 
 
 /// Enrolls the server the code leads to as an admin of the founder's log.
 async fn enroll_server(founder: &Founder, code: &AnchorSetupCode) -> String {
+    server_enrollment(founder, code).await.device_id
+}
+
+/// Enrolls the server the code leads to as an admin of the founder's log and returns its
+/// enrollment.
+async fn server_enrollment(founder: &Founder, code: &AnchorSetupCode) -> Enroll {
     let identity = open_setup(code, APP_VERSION, Some(VAULT_ID), LoopbackPolicy::Allow)
         .await
         .unwrap()
@@ -300,20 +410,18 @@ async fn enroll_server(founder: &Founder, code: &AnchorSetupCode) -> String {
         .clone();
     let server = identity.enrollment;
     assert!(identity.space.is_none());
+    let enroll = Enroll {
+        device_id: server.device_id.clone(),
+        device_key: server.device_key,
+        tls_fingerprint: server.server.certificate_fingerprint,
+        label: server.label.clone(),
+        device_kind: DeviceKind::Server,
+        role: DeviceRole::Admin(server.admin_key),
+    };
     founder
-        .sequence(
-            &founder.admin,
-            Entry::Enroll(Enroll {
-                device_id: server.device_id.clone(),
-                device_key: server.device_key,
-                tls_fingerprint: server.server.certificate_fingerprint,
-                label: server.label.clone(),
-                device_kind: DeviceKind::Server,
-                role: DeviceRole::Admin(server.admin_key),
-            }),
-        )
+        .sequence(&founder.admin, Entry::Enroll(enroll.clone()))
         .await;
-    server.device_id
+    enroll
 }
 
 /// Uploads the founder's vault to the server the code leads to.
@@ -884,6 +992,112 @@ fn an_activated_server_answers_a_sync_hello_with_its_state() {
                 "{answer:?}"
             );
             host.pools().close_all().await.unwrap();
+        })
+        .await;
+    });
+}
+
+/// A sync hello from the founder for `space`.
+fn hello(space: ganbaru_sync_contracts::SpaceId) -> protocol::ControlMessage {
+    protocol::ControlMessage::SyncHello {
+        protocol_version: protocol::PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: FOUNDER.to_string(),
+        manifest_version: Engine::vault().manifest().version,
+        stored: Vec::new(),
+        probe: None,
+        listening: Vec::new(),
+    }
+}
+
+#[test]
+fn the_server_replica_follows_the_personal_and_a_shared_space() {
+    block_on(async {
+        let founder = Founder::new().await;
+        let data = TempDir::new();
+        let root = data.path();
+        with_anchor(root, |endpoint| async move {
+            let code = printed_code(root, &endpoint);
+            let server = server_enrollment(&founder, &code).await;
+            let shared = founder.share("project-one", &server).await;
+            upload(&founder, &code).await.unwrap();
+            wait_for_anchor(root, &server.device_id).await;
+
+            let paths = DataPaths::new(root.to_path_buf());
+            let registry = DatabasePoolRegistry::default();
+            let pool = registry.connect_path(paths.database()).await.unwrap();
+            let mut conn = pool.acquire().await.unwrap();
+            let spaces: Vec<_> = local::space_contexts(&mut conn, VAULT_ID)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|ctx| ctx.space)
+                .collect();
+            assert_eq!(spaces, [founder.ctx.space, shared.space]);
+            let view = Engine::vault()
+                .authorization(&mut conn, &shared)
+                .await
+                .unwrap()
+                .expect("the shared log survives activation");
+            assert_eq!(view.anchor_device_id, FOUNDER);
+            assert!(
+                view.devices
+                    .iter()
+                    .any(|device| device.device_id == server.device_id)
+            );
+            drop(conn);
+            registry.close_all().await.unwrap();
+
+            let (device_id, pairing, _) = super::open_identity(&paths).unwrap();
+            let host =
+                super::AnchorHost::new(paths, device_id, pairing, DatabasePoolRegistry::default());
+            let hub = ganbaru_sync_replica::service::server_hub(
+                &host,
+                &ganbaru_sync_replica::service::SyncRuntime::default(),
+                host.own_device_id().to_string(),
+            );
+            for space in [founder.ctx.space, shared.space] {
+                let answer = hub.respond(hello(space)).await;
+                assert!(
+                    matches!(answer, protocol::ControlMessage::SyncState { .. }),
+                    "{answer:?}"
+                );
+            }
+            let stranger = ganbaru_sync_contracts::SpaceId::personal("vault-elsewhere");
+            let answer = hub.respond(hello(stranger)).await;
+            assert!(
+                !matches!(answer, protocol::ControlMessage::SyncState { .. }),
+                "a space the server does not hold gets no state: {answer:?}"
+            );
+            host.pools().close_all().await.unwrap();
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_snapshot_with_a_shared_log_but_no_charter_does_not_activate() {
+    block_on(async {
+        let founder = Founder::new().await;
+        let data = TempDir::new();
+        let root = data.path();
+        with_anchor(root, |endpoint| async move {
+            let code = printed_code(root, &endpoint);
+            let server = server_enrollment(&founder, &code).await;
+            let shared = founder.share("project-one", &server).await;
+            sqlx::query("UPDATE sync_spaces SET charter = NULL WHERE space_id = ?")
+                .bind(shared.space.as_bytes().as_slice())
+                .execute(&founder.pool)
+                .await
+                .unwrap();
+            let refused = upload(&founder, &code)
+                .await
+                .expect_err("a shared log no verified charter covers should not activate");
+            assert!(
+                refused.to_string().contains("no verified bind"),
+                "{refused}"
+            );
+            assert!(!DataPaths::new(root.to_path_buf()).vault().exists());
         })
         .await;
     });

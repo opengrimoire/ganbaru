@@ -1284,6 +1284,7 @@ impl ServiceState {
             }
             Some((linked_vault, device_id)) if session.coordinator_removed(&manager).await? => {
                 let ids = PeerIds {
+                    space_id: session.ctx.space.to_hex(),
                     vault_id: linked_vault,
                     device_id,
                 };
@@ -1302,6 +1303,7 @@ impl ServiceState {
                         dialer: host.dialer(),
                     },
                     ids: PeerIds {
+                        space_id: session.ctx.space.to_hex(),
                         vault_id: linked_vault,
                         device_id,
                     },
@@ -1584,7 +1586,7 @@ impl ServiceState {
                 .await;
             let stable = self.stability(host, &session, &manager, view).await?;
             #[cfg(desktop)]
-            runtime.stability.publish(&vault_id, stable.clone());
+            runtime.stability.publish(session.ctx.space, stable.clone());
             next = Self::compact(&session, &stable, next).await?;
         } else {
             #[cfg(desktop)]

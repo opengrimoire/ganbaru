@@ -19,7 +19,7 @@ use ganbaru_handoff::protocol::MemberEndpoint;
 use ganbaru_handoff::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use ganbaru_sync::local;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
-use ganbaru_sync_contracts::{DeviceKind, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DeviceKind, SpaceId, VersionVector, WriterId};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -125,8 +125,36 @@ async fn discovered_members<H: SyncHost>(
     host.discover_members(vault_id, &fingerprints).await
 }
 
-/// Admission of the active vault's member listener: the selected log and this installation's
-/// quarantine. `None` while sync does not run there.
+/// The selected authorization state of each shared space the active vault holds. A shared
+/// space without a selected log is left out, since it enrolls no device yet.
+async fn shared_authorizations<H: SyncHost>(
+    host: &H,
+    vault_id: &str,
+) -> Result<Vec<(SpaceId, AuthorizationView)>, String> {
+    let pool = host.connect_for_sync().await?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("acquire sync connection: {error}"))?;
+    let contexts = local::space_contexts(&mut conn, vault_id)
+        .await
+        .map_err(|error| format!("read sync spaces: {error}"))?;
+    let personal = SpaceId::personal(vault_id);
+    let mut views = Vec::new();
+    for ctx in contexts.iter().filter(|ctx| ctx.space != personal) {
+        let view = Engine::vault()
+            .authorization(&mut conn, ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?;
+        if let Some(view) = view {
+            views.push((ctx.space, view));
+        }
+    }
+    Ok(views)
+}
+
+/// Admission of the active vault's member listener: the selected log of each space it holds
+/// and this installation's quarantine. `None` while sync does not run there.
 pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmission>, String> {
     let Some((vault_id, view)) = selected_authorization(host).await? else {
         return Ok(None);
@@ -134,8 +162,15 @@ pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmi
     let path = host.sync_files(&vault_id)?.quarantine_path();
     let quarantined = blocking(move || Quarantine::load(&path)).await?;
     let own_device_id = host.pairing().device_id()?;
+    let admission =
+        MemberAdmission::new(&vault_id, &view, quarantined.devices()).served_by(&own_device_id);
     Ok(Some(
-        MemberAdmission::new(&vault_id, &view, quarantined.devices()).served_by(&own_device_id),
+        shared_authorizations(host, &vault_id)
+            .await?
+            .iter()
+            .fold(admission, |admission, (space, view)| {
+                admission.with_space(*space, view)
+            }),
     ))
 }
 

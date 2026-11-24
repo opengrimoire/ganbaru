@@ -1228,7 +1228,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             };
             let request = ControlMessage::SyncRecords {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 cursor: cursor_to_wire(&cursor),
                 max_bytes,
@@ -1300,7 +1300,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             let (hashes, writers) = wants_to_wire(&wants);
             let request = ControlMessage::SyncRecordGet {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 hashes,
                 writers,
@@ -1465,7 +1465,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
     ) -> Result<Option<RecordWants>, String> {
         let request = ControlMessage::SyncRecordPush {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             records: ops_to_wire(records),
         };

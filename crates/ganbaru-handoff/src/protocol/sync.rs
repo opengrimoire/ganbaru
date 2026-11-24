@@ -396,6 +396,51 @@ pub(super) fn validate_writer(writer: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Spaces one space handshake names.
+pub const MAX_SYNC_SPACES: usize = 1_024;
+/// Hex text of a space id.
+const SPACE_TEXT_LENGTH: usize = 32;
+/// Bytes of the digest of what a device stores in a space.
+pub const SPACE_DIGEST_BYTES: usize = 16;
+
+/// One space of a space handshake: its id as hex text and the digest of what the sender stores
+/// in it. A sender leaves the digest out when equal digests must not end the exchange.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSpaceHead {
+    pub space_id: String,
+    pub digest: Option<String>,
+}
+
+pub(super) fn validate_space(space_id: &str) -> Result<(), String> {
+    if space_id.len() != SPACE_TEXT_LENGTH || !is_lower_hex(space_id) {
+        return Err("sync space id is invalid".to_string());
+    }
+    Ok(())
+}
+
+/// Space ids ascend strictly, so a list names no space twice.
+pub(super) fn validate_space_heads(spaces: &[SyncSpaceHead]) -> Result<(), String> {
+    if spaces.len() > MAX_SYNC_SPACES {
+        return Err("sync space list is too long".to_string());
+    }
+    for head in spaces {
+        validate_space(&head.space_id)?;
+        if let Some(digest) = &head.digest
+            && (digest.len() != SPACE_DIGEST_BYTES * 2 || !is_lower_hex(digest))
+        {
+            return Err("sync space digest is invalid".to_string());
+        }
+    }
+    if spaces
+        .windows(2)
+        .any(|pair| pair[0].space_id >= pair[1].space_id)
+    {
+        return Err("sync space list is not in ascending order".to_string());
+    }
+    Ok(())
+}
+
 fn validate_hash(hash: &str) -> Result<(), String> {
     if hash.len() != HASH_TEXT_LENGTH || !is_lower_hex(hash) {
         return Err("sync operation hash is invalid".to_string());

@@ -3,7 +3,7 @@
 
 use super::{
     DirectTransport, HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, contact_source, done,
-    error_code, hub, open_hub_serving, phone_ids, png, received, reference, tablet_ids,
+    error_code, hub, open_hub_serving, phone_ids, png, received, reference, space_hex, tablet_ids,
     test_contact,
 };
 use crate::assets::{
@@ -14,7 +14,7 @@ use crate::assets::{
 use crate::backup::ArchiveGate;
 use crate::client::SyncTransport;
 use crate::hub::SyncHub;
-use crate::tests::{VAULT_ID, acquire, add_note, block_on};
+use crate::tests::{acquire, add_note, block_on};
 use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
 use ganbaru_handoff::protocol::{
     ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAsset,
@@ -31,7 +31,7 @@ use tokio::sync::watch;
 fn put(image: &AssetRef, offset: u32, bytes: &[u8]) -> ControlMessage {
     ControlMessage::SyncAssetPut {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: PHONE_DEVICE.to_string(),
         asset: asset_to_wire(image),
         offset,
@@ -139,7 +139,7 @@ fn the_hub_verifies_asset_uploads_and_reports_missing_assets() {
 
         let get = ControlMessage::SyncAssetGet {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: PHONE_DEVICE.to_string(),
             asset: asset_to_wire(&image),
             offset: 0,
@@ -195,7 +195,7 @@ fn the_hub_refuses_assets_outside_their_registered_class_before_staging() {
         let image = reference(&bytes);
         let put_wire = |asset: SyncAsset| ControlMessage::SyncAssetPut {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: PHONE_DEVICE.to_string(),
             asset,
             offset: 0,
@@ -292,7 +292,7 @@ fn asset_query_does_not_renew_collection_grace() {
         for _ in 0..3 {
             let query = ControlMessage::SyncAssetQuery {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: VAULT_ID.to_string(),
+                space_id: space_hex(),
                 device_id: PHONE_DEVICE.to_string(),
                 assets: vec![asset_to_wire(&image)],
             };

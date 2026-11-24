@@ -111,6 +111,7 @@ impl ServiceState {
             }
         }
         let ids = PeerIds {
+            space_id: session.ctx.space.to_hex(),
             vault_id: vault_id.to_string(),
             device_id: manager.device_id()?,
         };

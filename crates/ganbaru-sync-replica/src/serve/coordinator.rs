@@ -226,8 +226,11 @@ async fn handle_connection<R: Routes>(
         .await;
     }
 
-    if let Some((vault_id, device_id)) = request.sync_peer() {
-        manager.verify_authenticated_peer(device_id, peer_certificate.as_ref(), vault_id)?;
+    if let Some(device_id) = request.sync_device() {
+        let linked = manager.authenticated_peer(peer_certificate.as_ref())?;
+        if linked.device_id != device_id {
+            return Err("authenticated device identity does not match the request".to_string());
+        }
         let Some(hub) = hub.as_ref() else {
             return send_error(
                 &mut stream,
@@ -237,7 +240,7 @@ async fn handle_connection<R: Routes>(
             )
             .await;
         };
-        let response = hub.respond(request).await;
+        let response = hub.respond_paired(&linked.vault_id, request).await;
         return timeout_control(write_control(&mut stream, &response)).await;
     }
 
@@ -312,7 +315,7 @@ pub fn log_refusal(
             None
         }
         Err(MemberRefusal::Removed) => Some(MemberRefusal::Removed),
-        Err(refusal) if request.sync_peer().is_some() => Some(refusal),
+        Err(refusal) if request.sync_device().is_some() => Some(refusal),
         Err(_) => None,
     }
 }

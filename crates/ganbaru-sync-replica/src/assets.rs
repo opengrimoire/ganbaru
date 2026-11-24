@@ -657,7 +657,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
     async fn query(&self, batch: &[AssetRef]) -> Result<Option<HashSet<SyncAssetKey>>, String> {
         let request = ControlMessage::SyncAssetQuery {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             assets: batch.iter().map(asset_to_wire).collect(),
         };
@@ -691,7 +691,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
             };
             let request = ControlMessage::SyncAssetPut {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 asset: asset_to_wire(asset),
                 offset,
@@ -741,7 +741,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
         while !staged.is_complete() {
             let request = ControlMessage::SyncAssetGet {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 asset: asset_to_wire(asset),
                 offset: staged.received(),

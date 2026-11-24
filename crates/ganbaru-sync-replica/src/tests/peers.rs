@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_handoff::protocol::{ControlMessage, MemberEndpoint, PROTOCOL_VERSION};
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, SpaceId};
 
 use super::TestDirectory;
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};
@@ -62,7 +62,7 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
 fn sync_hello(vault_id: &str, device_id: &str) -> ControlMessage {
     ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: vault_id.to_string(),
+        space_id: SpaceId::personal(vault_id).to_hex(),
         device_id: device_id.to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -365,7 +365,7 @@ fn member_refusals_are_retryable_only_when_they_clear_on_their_own() {
 fn record_get(vault_id: &str, device_id: &str) -> ControlMessage {
     ControlMessage::SyncRecordGet {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: vault_id.to_string(),
+        space_id: SpaceId::personal(vault_id).to_hex(),
         device_id: device_id.to_string(),
         hashes: Vec::new(),
         writers: Vec::new(),
@@ -420,7 +420,7 @@ fn member_admission_refuses_requests_that_are_not_sync_or_name_another_device() 
     );
     assert_eq!(
         admission.request(&fingerprint, &sync_hello("vault-other", "device-1")),
-        Err(MemberRefusal::VaultMismatch)
+        Err(MemberRefusal::Unknown)
     );
     assert_eq!(
         admission.request(&fingerprint_hex(&[6; 32]), &sync_hello(VAULT, "device-1")),
@@ -454,13 +454,13 @@ fn member_admission_refuses_requests_that_are_not_sync_or_name_another_device() 
 fn only_the_anchor_listener_takes_proposals_and_no_member_listener_forwards() {
     let propose = ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: SpaceId::personal(VAULT).to_hex(),
         device_id: "device-2".to_string(),
         proposal: "proposal".to_string(),
     };
     let forward = ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: SpaceId::personal(VAULT).to_hex(),
         device_id: "device-2".to_string(),
         settled: Vec::new(),
     };
@@ -991,3 +991,5 @@ fn discovery_keys_refuse_damaged_files_and_follow_starts_over() {
     assert_eq!(rebuilt.current, stored.current);
     assert_eq!(rebuilt.seen_at_ms, 3_000);
 }
+
+mod spaces;

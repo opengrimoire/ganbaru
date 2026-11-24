@@ -106,6 +106,7 @@ fn new_space_keys(device_id: &str) -> Arc<SpaceKeys> {
 fn ids(device_id: &str) -> PeerIds {
     PeerIds {
         vault_id: VAULT_ID.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
         device_id: device_id.to_string(),
     }
 }

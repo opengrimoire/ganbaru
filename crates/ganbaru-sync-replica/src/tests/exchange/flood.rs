@@ -12,7 +12,7 @@
 use super::handover::{LAPTOP_DEVICE, enroll_mobile, laptop_ids, sequence_here};
 use super::{
     DirectTransport, HUB_DEVICE, PHONE_DEVICE, Replica, block_on, contact_source, device_key, done,
-    hub, hub_keys, hub_recovery_seed, open_hub, phone_ids, test_contact,
+    hub, hub_keys, hub_recovery_seed, open_hub, phone_ids, space_hex, test_contact,
 };
 use crate::authority::{self, Enrollment, ForcedHandover};
 use crate::client::{ClientSession, Exchanged, MAX_EXCHANGE_BYTES, PeerIds, SyncTransport};
@@ -22,7 +22,7 @@ use crate::records::{
     self, BackstopState, RecordBudget, RecordClock, RecordExchange, RecordLimits, RecordSession,
     RecordsExchanged,
 };
-use crate::tests::{NOW_MS, VAULT_ID, acquire};
+use crate::tests::{NOW_MS, acquire};
 use crate::wire::ops_to_wire;
 use ganbaru_handoff::protocol::{
     ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES,
@@ -873,7 +873,7 @@ fn rewraps_of_kit_records_by_a_removed_peer_never_take_kit_class() {
                 let mut conn = acquire(&phone.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(chain),
                 };
@@ -1244,7 +1244,7 @@ fn a_held_peer_pushing_full_pages_stays_within_its_budget_over_windows() {
                 let mut conn = acquire(&laptop.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(page),
                 };
@@ -1368,7 +1368,7 @@ fn rewraps_of_a_kit_removal_at_the_old_anchors_parents_never_take_kit_class() {
                 let mut conn = acquire(&phone.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(page),
                 };
@@ -1624,7 +1624,7 @@ fn self_takes_of_a_puppet_admin_spend_one_kit_slot_per_kit_proposal() {
             let mut conn = acquire(&phone.pool).await;
             let push = ControlMessage::SyncRecordPush {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: VAULT_ID.to_string(),
+                space_id: space_hex(),
                 device_id: PUPPET_DEVICE.to_string(),
                 records: ops_to_wire(&rewrap),
             };
@@ -1828,7 +1828,7 @@ impl Replica {
         let mut conn = acquire(&self.pool).await;
         let push = ControlMessage::SyncRecordPush {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: peer.to_string(),
             records: ops_to_wire(envelopes),
         };

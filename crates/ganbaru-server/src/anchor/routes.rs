@@ -490,7 +490,7 @@ impl SetupRoute {
             .hub
             .respond(ControlMessage::SyncPropose {
                 protocol_version: protocol::PROTOCOL_VERSION,
-                vault_id: vault_id.to_string(),
+                space_id: ganbaru_sync_contracts::SpaceId::personal(vault_id).to_hex(),
                 device_id: self.host.own_device_id().to_string(),
                 proposal,
             })

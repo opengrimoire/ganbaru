@@ -1328,7 +1328,7 @@ async fn sync_requests_reach_the_hub_only_from_enrolled_devices() {
     let pair = LocalPair::start_with_hub(Some(hub)).await;
     let hello = |protocol_version| ControlMessage::SyncHello {
         protocol_version,
-        vault_id: "vault-1".to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
         device_id: "device-phone".to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -1372,7 +1372,7 @@ async fn coordinator_without_a_hub_refuses_sync_requests() {
         &pair.phone,
         ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-1".to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
             device_id: "device-phone".to_string(),
             known: Vec::new(),
         },

@@ -23,6 +23,7 @@ pub(super) const LAPTOP_DEVICE: &str = "device-laptop";
 pub(super) fn laptop_ids() -> PeerIds {
     PeerIds {
         vault_id: VAULT_ID.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
         device_id: LAPTOP_DEVICE.to_string(),
     }
 }
@@ -670,6 +671,7 @@ async fn promoted_desktop(
     }
     let ids = PeerIds {
         vault_id: VAULT_ID.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
         device_id: device_id.to_string(),
     };
     desktop
@@ -923,6 +925,7 @@ fn only_the_anchor_finalizes_a_rejection() {
         // device the log does not name as anchor cannot settle one through a forward.
         let tablet_ids = PeerIds {
             vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: TABLET_DEVICE.to_string(),
         };
         assert_eq!(

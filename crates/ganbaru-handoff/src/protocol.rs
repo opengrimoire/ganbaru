@@ -20,8 +20,9 @@ pub use sync::{
     validate_member_endpoints,
 };
 pub use sync::{MAX_MEMBER_ENDPOINTS, MAX_SYNC_RECORDS, MemberEndpoint, SYNC_RECORD_CLASSES};
+pub use sync::{MAX_SYNC_SPACES, SPACE_DIGEST_BYTES, SyncSpaceHead};
 
-pub const PROTOCOL_VERSION: u16 = 20;
+pub const PROTOCOL_VERSION: u16 = 21;
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 /// Frame bound before the peer presents a linked certificate. Enrollment (with its 8 KiB
 /// certificate) and contact requests fit well inside it.
@@ -369,7 +370,7 @@ pub enum ControlMessage {
     /// reports the endpoints its own sync listener serves on, empty when it does not listen.
     SyncHello {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         manifest_version: u16,
         stored: Vec<SyncSeq>,
@@ -394,7 +395,7 @@ pub enum ControlMessage {
     /// Authenticated: operations the hub lacks, in an order that keeps chains contiguous.
     SyncPush {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         ops: Vec<String>,
     },
@@ -405,7 +406,7 @@ pub enum ControlMessage {
     /// Authenticated: a page of operations past `known`.
     SyncPull {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         known: Vec<SyncSeq>,
         max_bytes: u32,
@@ -418,14 +419,14 @@ pub enum ControlMessage {
     /// or after a bounded wait.
     SyncWait {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         known: Vec<SyncSeq>,
     },
     /// Authenticated: hashes of a writer's chain from `from_seq`, to locate a fork.
     SyncHashes {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         writer: String,
         from_seq: u64,
@@ -440,7 +441,7 @@ pub enum ControlMessage {
     /// pair the hub may lack.
     SyncForkEvidence {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         writer: String,
         evidence: Vec<String>,
@@ -454,7 +455,7 @@ pub enum ControlMessage {
     /// that sealed `writer` checks before it takes a claimed fork as proven.
     SyncWriterHead {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         writer: String,
     },
@@ -466,7 +467,7 @@ pub enum ControlMessage {
     /// Authenticated: which of these assets the hub holds.
     SyncAssetQuery {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         assets: Vec<SyncAsset>,
     },
@@ -477,7 +478,7 @@ pub enum ControlMessage {
     /// Authenticated: a chunk of an asset the hub holds, from `offset`.
     SyncAssetGet {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         asset: SyncAsset,
         offset: u32,
@@ -488,7 +489,7 @@ pub enum ControlMessage {
     /// Authenticated: a chunk of an asset the hub lacks, at `offset`.
     SyncAssetPut {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         asset: SyncAsset,
         offset: u32,
@@ -503,7 +504,7 @@ pub enum ControlMessage {
     /// sequences; any other hub answers with the `not_anchor` rejection.
     SyncPropose {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         proposal: String,
     },
@@ -517,7 +518,7 @@ pub enum ControlMessage {
     /// earlier. The hub answers only the anchor of its selected chain.
     SyncForward {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         settled: Vec<SyncSettledProposal>,
     },
@@ -530,7 +531,7 @@ pub enum ControlMessage {
     /// devices too.
     SyncRecords {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         cursor: Vec<u64>,
         max_bytes: u32,
@@ -544,7 +545,7 @@ pub enum ControlMessage {
     /// certificates of `writers`.
     SyncRecordGet {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         hashes: Vec<String>,
         writers: Vec<String>,
@@ -555,7 +556,7 @@ pub enum ControlMessage {
     /// Authenticated: authorization records, certificates, and fork evidence the hub may lack.
     SyncRecordPush {
         protocol_version: u16,
-        vault_id: String,
+        space_id: String,
         device_id: String,
         records: Vec<String>,
     },
@@ -565,6 +566,20 @@ pub enum ControlMessage {
         admitted: u32,
         missing_hashes: Vec<String>,
         missing_writers: Vec<String>,
+    },
+    /// Authenticated: the spaces the sender believes it shares with the receiver, each with
+    /// the digest of what the sender stores in it. It opens a sync session, before any request
+    /// that names a space.
+    SyncSpaces {
+        protocol_version: u16,
+        device_id: String,
+        spaces: Vec<SyncSpaceHead>,
+    },
+    /// The answer to [`ControlMessage::SyncSpaces`]: the named spaces the receiver serves to
+    /// the sender, each with the digest of what the receiver stores in it. A space the
+    /// receiver does not hold and one the sender is not enrolled in are left out alike.
+    SyncSpaceList {
+        spaces: Vec<SyncSpaceHead>,
     },
     /// Opens the setup of an always-on anchor, or asks its version. A device may send it
     /// without a client certificate. Its shape and the challenge's stay stable across protocol
@@ -655,85 +670,95 @@ impl ControlMessage {
         )
     }
 
-    /// The vault and device a sync request names, or `None` for any other message.
+    /// The space, as the hex text of its id, and the device a sync request names, or `None` for
+    /// the space handshake and any other message.
     pub fn sync_peer(&self) -> Option<(&str, &str)> {
         match self {
             Self::SyncHello {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncPush {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncPull {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncWait {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncHashes {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncForkEvidence {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncWriterHead {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncAssetQuery {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncAssetGet {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncAssetPut {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncPropose {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncForward {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncRecords {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncRecordGet {
-                vault_id,
+                space_id,
                 device_id,
                 ..
             }
             | Self::SyncRecordPush {
-                vault_id,
+                space_id,
                 device_id,
                 ..
-            } => Some((vault_id, device_id)),
+            } => Some((space_id, device_id)),
             _ => None,
+        }
+    }
+
+    /// The device a sync request names, the space handshake included, or `None` for any other
+    /// message.
+    pub fn sync_device(&self) -> Option<&str> {
+        match self {
+            Self::SyncSpaces { device_id, .. } => Some(device_id),
+            _ => self.sync_peer().map(|(_, device_id)| device_id),
         }
     }
 
@@ -971,14 +996,14 @@ impl ControlMessage {
             }
             Self::SyncHello {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 manifest_version: _,
                 stored,
                 probe,
                 listening,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_vector(stored)?;
                 if let Some(probe) = probe {
                     sync::validate_probe(probe)?;
@@ -1004,11 +1029,11 @@ impl ControlMessage {
             }
             Self::SyncPush {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 ops,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_ops(ops)?;
             }
             Self::SyncPushResult { stored, refusal } => {
@@ -1019,57 +1044,57 @@ impl ControlMessage {
             }
             Self::SyncPull {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 known,
                 max_bytes,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_vector(known)?;
                 sync::validate_page_bytes(*max_bytes)?;
             }
             Self::SyncOps { ops, more: _ } => sync::validate_ops(ops)?,
             Self::SyncWait {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 known,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_vector(known)?;
             }
             Self::SyncHashes {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 writer,
                 from_seq,
                 limit,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_writer(writer)?;
                 sync::validate_hash_range(*from_seq, *limit)?;
             }
             Self::SyncHashList { hashes } => sync::validate_hashes(hashes)?,
             Self::SyncForkEvidence {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 writer,
                 evidence,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_writer(writer)?;
                 sync::validate_evidence(evidence, false)?;
             }
             Self::SyncForkPair { evidence } => sync::validate_evidence(evidence, true)?,
             Self::SyncWriterHead {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 writer,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_writer(writer)?;
             }
             Self::SyncWriterHeadOp { op } => {
@@ -1079,45 +1104,45 @@ impl ControlMessage {
             }
             Self::SyncAssetQuery {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 assets,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_assets(assets)?;
             }
             Self::SyncAssetPresence { held } => sync::validate_asset_keys(held)?,
             Self::SyncAssetGet {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 asset,
                 offset,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_asset(asset)?;
                 sync::validate_asset_offset(asset, *offset)?;
             }
             Self::SyncAssetChunk { data } => sync::validate_asset_data(data)?,
             Self::SyncAssetPut {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 asset,
                 offset,
                 data,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_asset_chunk(asset, *offset, data)?;
             }
             Self::SyncAssetReceived { received } => sync::validate_asset_received(*received)?,
             Self::SyncPropose {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 proposal,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 decode_sync_proposal(proposal)?;
             }
             Self::SyncProposed {
@@ -1126,22 +1151,22 @@ impl ControlMessage {
             } => sync::validate_proposed(*revision, *rejection)?,
             Self::SyncForward {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 settled,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_settled(settled)?;
             }
             Self::SyncForwarded { proposals } => sync::validate_forwarded(proposals)?,
             Self::SyncRecords {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 cursor,
                 max_bytes,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_record_cursor(cursor)?;
                 sync::validate_page_bytes(*max_bytes)?;
             }
@@ -1155,22 +1180,22 @@ impl ControlMessage {
             }
             Self::SyncRecordGet {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 hashes,
                 writers,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_record_wants(hashes, writers)?;
             }
             Self::SyncRecordFound { records } => sync::validate_records(records)?,
             Self::SyncRecordPush {
                 protocol_version,
-                vault_id,
+                space_id,
                 device_id,
                 records,
             } => {
-                validate_sync_peer(*protocol_version, vault_id, device_id)?;
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_records(records)?;
             }
             Self::SyncRecordPushResult {
@@ -1183,6 +1208,16 @@ impl ControlMessage {
                     return Err("sync record admission count is invalid".to_string());
                 }
             }
+            Self::SyncSpaces {
+                protocol_version,
+                device_id,
+                spaces,
+            } => {
+                validate_protocol(*protocol_version)?;
+                validate_identifier("device id", device_id)?;
+                sync::validate_space_heads(spaces)?;
+            }
+            Self::SyncSpaceList { spaces } => sync::validate_space_heads(spaces)?,
             Self::AnchorHello {
                 compatibility,
                 client_nonce: nonce,
@@ -1726,9 +1761,9 @@ fn validate_protocol(version: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_sync_peer(version: u16, vault_id: &str, device_id: &str) -> Result<(), String> {
+fn validate_sync_peer(version: u16, space_id: &str, device_id: &str) -> Result<(), String> {
     validate_protocol(version)?;
-    validate_identifier("vault id", vault_id)?;
+    sync::validate_space(space_id)?;
     validate_identifier("device id", device_id)
 }
 

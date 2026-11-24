@@ -237,7 +237,7 @@ fn enrolling_view(fingerprint: &str, removed: bool) -> AuthorizationView {
 fn hello(device_id: &str) -> ControlMessage {
     ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
         device_id: device_id.to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -291,7 +291,7 @@ async fn a_member_listener_serves_a_device_removed_before_the_handshake_record_e
     );
     let records = ControlMessage::SyncRecordGet {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
         device_id: PHONE.to_string(),
         hashes: Vec::new(),
         writers: Vec::new(),
@@ -385,7 +385,7 @@ async fn the_coordinator_serves_nothing_to_a_device_the_log_removed() {
             &pair.phone,
             ControlMessage::SyncWait {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: VAULT.to_string(),
+                space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
                 device_id: PHONE.to_string(),
                 known: Vec::new(),
             },
@@ -567,7 +567,7 @@ async fn the_coordinator_serves_nothing_while_its_log_admission_cannot_be_read()
         &pair.phone,
         ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
             device_id: PHONE.to_string(),
             known: Vec::new(),
         },

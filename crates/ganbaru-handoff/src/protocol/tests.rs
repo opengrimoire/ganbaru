@@ -1,5 +1,10 @@
 use super::*;
 
+mod spaces;
+
+/// Hex text of a space id.
+const SPACE: &str = "000102030405060708090a0b0c0d0e0f";
+
 fn test_device_key() -> ganbaru_sync_contracts::DevicePublicKey {
     ganbaru_sync_contracts::DevicePublicKey::from_bytes([3; 32])
 }
@@ -356,7 +361,7 @@ fn asset(byte_size: u32) -> SyncAsset {
 fn put(asset: SyncAsset, offset: u32, data: String) -> ControlMessage {
     ControlMessage::SyncAssetPut {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-1".to_string(),
         asset,
         offset,
@@ -368,7 +373,7 @@ fn put(asset: SyncAsset, offset: u32, data: String) -> ControlMessage {
 fn asset_references_must_be_well_formed() {
     let query = |assets: Vec<SyncAsset>| ControlMessage::SyncAssetQuery {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-1".to_string(),
         assets,
     };
@@ -418,7 +423,7 @@ fn sync_asset_classes_must_be_relative_lowercase_paths() {
         classed.class = class.to_string();
         ControlMessage::SyncAssetQuery {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-1".to_string(),
+            space_id: SPACE.to_string(),
             device_id: "device-1".to_string(),
             assets: vec![classed],
         }
@@ -488,7 +493,7 @@ fn asset_chunks_must_lie_inside_their_asset() {
 
     let get = |offset| ControlMessage::SyncAssetGet {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-1".to_string(),
         asset: asset(6),
         offset,
@@ -623,7 +628,7 @@ fn member_endpoints_keep_their_wire_shape() {
     );
     let hello = ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-laptop".to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -632,7 +637,8 @@ fn member_endpoints_keep_their_wire_shape() {
     };
     let wire = serde_json::to_value(&hello).expect("serialize sync hello");
     assert_eq!(wire["listening"], serde_json::json!(["192.168.1.20:43821"]));
-    assert_eq!(wire["protocol_version"], serde_json::json!(20));
+    assert_eq!(wire["protocol_version"], serde_json::json!(21));
+    assert_eq!(wire["space_id"], serde_json::json!(SPACE));
     assert_eq!(frame_round_trip(&hello), Ok(hello));
 }
 
@@ -640,7 +646,7 @@ fn member_endpoints_keep_their_wire_shape() {
 fn sync_hello_refuses_too_many_or_unreportable_listening_endpoints() {
     let hello = |listening: Vec<&str>| ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-laptop".to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -766,7 +772,7 @@ fn fork_evidence_messages_round_trip_and_bound_their_operations() {
     };
     let request = |evidence: Vec<String>| ControlMessage::SyncForkEvidence {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-phone".to_string(),
         writer: "a".repeat(32),
         evidence,
@@ -774,7 +780,7 @@ fn fork_evidence_messages_round_trip_and_bound_their_operations() {
     for evidence in [Vec::new(), vec![op(1)], vec![op(1), op(2)]] {
         let message = request(evidence);
         assert_eq!(frame_round_trip(&message), Ok(message.clone()));
-        assert_eq!(message.sync_peer(), Some(("vault-1", "device-phone")));
+        assert_eq!(message.sync_peer(), Some((SPACE, "device-phone")));
     }
     assert!(request(vec![op(1), op(2), op(3)]).validate().is_err());
     assert!(request(vec!["not base64!".to_string()]).validate().is_err());
@@ -796,13 +802,13 @@ fn fork_evidence_messages_round_trip_and_bound_their_operations() {
 fn writer_head_messages_round_trip_and_validate_their_parts() {
     let request = |writer: String| ControlMessage::SyncWriterHead {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-phone".to_string(),
         writer,
     };
     let message = request("a".repeat(32));
     assert_eq!(frame_round_trip(&message), Ok(message.clone()));
-    assert_eq!(message.sync_peer(), Some(("vault-1", "device-phone")));
+    assert_eq!(message.sync_peer(), Some((SPACE, "device-phone")));
     assert!(!message.is_record_exchange());
     assert!(request("a".repeat(31)).validate().is_err());
     let mut stale = request("a".repeat(32));
@@ -910,14 +916,14 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
     .expect("sign proposal");
     let propose = |proposal: String| ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-desktop".to_string(),
         proposal,
     };
     let text = encode_sync_proposal(&proposal);
     let message = propose(text.clone());
     assert_eq!(frame_round_trip(&message), Ok(message.clone()));
-    assert_eq!(message.sync_peer(), Some(("vault-1", "device-desktop")));
+    assert_eq!(message.sync_peer(), Some((SPACE, "device-desktop")));
     assert_eq!(decode_sync_proposal(&text), Ok(proposal));
     let mut forged =
         base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &text)
@@ -949,7 +955,7 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
 
     let forward = |settled: Vec<SyncSettledProposal>| ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-laptop".to_string(),
         settled,
     };
@@ -961,7 +967,7 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
     let removed = ganbaru_sync_contracts::ProposalRejection::DeviceRemoved.as_u8();
     let request = forward(vec![rejected(hash.clone(), removed)]);
     assert_eq!(frame_round_trip(&request), Ok(request.clone()));
-    assert_eq!(request.sync_peer(), Some(("vault-1", "device-laptop")));
+    assert_eq!(request.sync_peer(), Some((SPACE, "device-laptop")));
     for invalid in [
         forward(vec![rejected("AB".repeat(32), removed)]),
         forward(vec![rejected(hash[1..].to_string(), removed)]),
@@ -988,7 +994,7 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
 fn sync_requests_of_the_previous_protocol_ask_for_an_update() {
     let hello = |protocol_version| ControlMessage::SyncHello {
         protocol_version,
-        vault_id: "vault-1".to_string(),
+        space_id: SPACE.to_string(),
         device_id: "device-phone".to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -1004,37 +1010,32 @@ fn sync_requests_of_the_previous_protocol_ask_for_an_update() {
 
 #[test]
 fn record_exchange_messages_round_trip_within_their_bounds() {
-    let peer = || {
-        (
-            "vault-abcdefghijklmnopqrstuv".to_string(),
-            "device-phone".to_string(),
-        )
-    };
+    let peer = || (SPACE.to_string(), "device-phone".to_string());
     let records = |count: usize| vec!["AAEC".to_string(); count];
-    let (vault_id, device_id) = peer();
+    let (space_id, device_id) = peer();
     let request = ControlMessage::SyncRecords {
         protocol_version: PROTOCOL_VERSION,
-        vault_id,
+        space_id,
         device_id,
         cursor: vec![0, 3, 0, 9, 12],
         max_bytes: 64 * 1024,
     };
     assert!(request.is_record_exchange());
     assert_eq!(frame_round_trip(&request), Ok(request));
-    let (vault_id, device_id) = peer();
+    let (space_id, device_id) = peer();
     let get = ControlMessage::SyncRecordGet {
         protocol_version: PROTOCOL_VERSION,
-        vault_id,
+        space_id,
         device_id,
         hashes: vec!["a".repeat(64); MAX_SYNC_RECORDS],
         writers: vec!["b".repeat(32); MAX_SYNC_RECORDS],
     };
     assert!(get.is_record_exchange());
     assert_eq!(frame_round_trip(&get), Ok(get));
-    let (vault_id, device_id) = peer();
+    let (space_id, device_id) = peer();
     let push = ControlMessage::SyncRecordPush {
         protocol_version: PROTOCOL_VERSION,
-        vault_id,
+        space_id,
         device_id,
         records: records(MAX_SYNC_RECORDS),
     };
@@ -1061,7 +1062,7 @@ fn record_exchange_messages_refuse_oversized_or_malformed_fields() {
     let malformed = [
         ControlMessage::SyncRecords {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-abcdefghijklmnopqrstuv".to_string(),
+            space_id: SPACE.to_string(),
             device_id: "device-phone".to_string(),
             cursor: vec![0; SYNC_RECORD_CLASSES - 1],
             max_bytes: 64 * 1024,
@@ -1073,14 +1074,14 @@ fn record_exchange_messages_refuse_oversized_or_malformed_fields() {
         },
         ControlMessage::SyncRecordGet {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-abcdefghijklmnopqrstuv".to_string(),
+            space_id: SPACE.to_string(),
             device_id: "device-phone".to_string(),
             hashes: vec!["a".repeat(64); MAX_SYNC_RECORDS + 1],
             writers: Vec::new(),
         },
         ControlMessage::SyncRecordGet {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-abcdefghijklmnopqrstuv".to_string(),
+            space_id: SPACE.to_string(),
             device_id: "device-phone".to_string(),
             hashes: Vec::new(),
             writers: vec!["B".repeat(32)],
@@ -1090,7 +1091,7 @@ fn record_exchange_messages_refuse_oversized_or_malformed_fields() {
         },
         ControlMessage::SyncRecordPush {
             protocol_version: PROTOCOL_VERSION - 1,
-            vault_id: "vault-abcdefghijklmnopqrstuv".to_string(),
+            space_id: SPACE.to_string(),
             device_id: "device-phone".to_string(),
             records: records(1),
         },

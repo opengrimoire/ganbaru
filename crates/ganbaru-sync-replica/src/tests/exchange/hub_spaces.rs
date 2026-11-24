@@ -9,6 +9,7 @@ use crate::assets::{ASSET_REFUSED, ASSET_UNAVAILABLE};
 use crate::authority::{self, Enrollment};
 use crate::client::SyncTransport;
 use crate::hub::{HubForwards, HubProposals, SyncHub};
+use crate::keys::SpaceKeys;
 use crate::spaces::{PeerSpace, handshake, head_digest};
 use crate::tests::{NOW_MS, VAULT_ID, acquire, add_note, block_on, person};
 use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
@@ -19,8 +20,9 @@ use ganbaru_quick_notes::images;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{Engine, LocalWriter, SpaceContext};
 use ganbaru_sync_contracts::{
-    Charter, DeviceKind, RowKey, ScopeKind, ScopeRoot, SignedCertificate, SpaceId, SpaceKind,
-    VersionVector, WriterCertificate, WriterKeyPair, sign_certificate, sign_charter,
+    Charter, DeviceKind, EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCertificate,
+    SpaceId, SpaceKind, VersionVector, WriterCertificate, WriterKeyPair, sign_certificate,
+    sign_charter,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -100,17 +102,7 @@ async fn share(replica: &Replica, root: &str, devices: &[(&str, u8)]) -> SpaceCo
         .expect("drop the bind");
     installed.expect("install shared charter");
     let key = writer_key(root);
-    let certificate: SignedCertificate = sign_certificate(
-        &WriterCertificate {
-            writer_key: key.public_key(),
-            device_id: HUB_DEVICE.to_string(),
-            device_key: anchor.device.public_key(),
-            created_at_ms: i64::try_from(NOW_MS).expect("clock"),
-            predecessor: None,
-        },
-        &anchor.device,
-    )
-    .expect("certify authority writer");
+    let certificate = authority_certificate(&key);
     let mut reservation = Unreserved;
     for (device_id, fingerprint) in devices {
         let mut writer = LocalWriter {
@@ -140,11 +132,10 @@ async fn share(replica: &Replica, root: &str, devices: &[(&str, u8)]) -> SpaceCo
     ctx
 }
 
-/// Removes `device_id` from the shared space `ctx` rooted at `root` on the hub replica.
-async fn unshare(replica: &Replica, root: &str, ctx: &SpaceContext, device_id: &str) {
+/// The certificate the hub's device key signs for the authority writer `key`.
+fn authority_certificate(key: &WriterKeyPair) -> SignedCertificate {
     let anchor = hub_keys();
-    let key = writer_key(root);
-    let certificate: SignedCertificate = sign_certificate(
+    sign_certificate(
         &WriterCertificate {
             writer_key: key.public_key(),
             device_id: HUB_DEVICE.to_string(),
@@ -154,7 +145,14 @@ async fn unshare(replica: &Replica, root: &str, ctx: &SpaceContext, device_id: &
         },
         &anchor.device,
     )
-    .expect("certify authority writer");
+    .expect("certify authority writer")
+}
+
+/// Removes `device_id` from the shared space `ctx` rooted at `root` on the hub replica.
+async fn unshare(replica: &Replica, root: &str, ctx: &SpaceContext, device_id: &str) {
+    let anchor = hub_keys();
+    let key = writer_key(root);
+    let certificate = authority_certificate(&key);
     let mut reservation = Unreserved;
     let mut writer = LocalWriter {
         key: &key,
@@ -174,6 +172,96 @@ async fn unshare(replica: &Replica, root: &str, ctx: &SpaceContext, device_id: &
     )
     .await
     .expect("remove device");
+}
+
+/// A hub replica holding the removal of `PHONE_DEVICE` from the shared space rooted at `root`
+/// without the key epoch the anchor seals after it, as a copy that received the anchor's
+/// operations up to the removal holds it, and the context of that space.
+async fn departing_phone(label: &str, root: &str) -> (Replica, SpaceContext) {
+    let anchor = Replica::new(&format!("{label}-anchor"), HUB_DEVICE).await;
+    let ctx = share(&anchor, root, &[(PHONE_DEVICE, 26), (TABLET_DEVICE, 30)]).await;
+    let keys = SpaceKeys::new(
+        device_key(HUB_DEVICE),
+        EncryptionKeyPair::generate().expect("encryption key"),
+    );
+    let key = writer_key(root);
+    let certificate = authority_certificate(&key);
+    let mut reservation = Unreserved;
+    let mut writer = LocalWriter {
+        key: &key,
+        certificate: &certificate,
+        reservation: &mut reservation,
+        keys: Some(&keys),
+    };
+    let mut conn = acquire(&anchor.pool).await;
+    let charter = authority::charter_hash(&anchor.engine, &mut conn, &ctx)
+        .await
+        .expect("charter");
+    let published = authority::device_key_proposal(ctx.space, charter, HUB_DEVICE, &keys, NOW_MS)
+        .expect("sign the anchor's device key");
+    authority::sequence(
+        &anchor.engine,
+        &mut conn,
+        &ctx,
+        &mut writer,
+        &published,
+        NOW_MS,
+    )
+    .await
+    .expect("sequence")
+    .expect("publish the anchor's device key");
+    authority::start_key_epochs(
+        &anchor.engine,
+        &mut conn,
+        &ctx,
+        &hub_keys().admin,
+        &mut writer,
+        &hub_keys().recovery,
+        NOW_MS,
+    )
+    .await
+    .expect("start the key epochs")
+    .expect("the founding kit starts them")
+    .expect("a key epoch was sealed");
+    authority::remove(
+        &anchor.engine,
+        &mut conn,
+        &ctx,
+        &hub_keys().admin,
+        &mut writer,
+        PHONE_DEVICE,
+        NOW_MS,
+    )
+    .await
+    .expect("remove the phone");
+    let mut ops = anchor
+        .engine
+        .ops_after(&mut conn, &ctx, &VersionVector::new(), usize::MAX)
+        .await
+        .expect("read operations")
+        .ops;
+    ops.pop().expect("the key epoch after the removal");
+    drop(conn);
+    anchor.close().await;
+
+    let served = Replica::new(&format!("{label}-served"), HUB_DEVICE).await;
+    assert_eq!(share(&served, root, &[]).await, ctx);
+    let mut conn = acquire(&served.pool).await;
+    served
+        .engine
+        .store_many(&mut conn, &ctx, &ops, NOW_MS)
+        .await
+        .expect("store the operations up to the removal");
+    assert_eq!(
+        served
+            .engine
+            .pending_removal_devices(&mut conn, &ctx)
+            .await
+            .expect("pending removal"),
+        vec![PHONE_DEVICE.to_string()]
+    );
+    drop(conn);
+    (served, ctx)
 }
 
 /// The head digest the hub replica holds of `ctx`.
@@ -512,6 +600,52 @@ fn the_hub_answers_a_device_a_shared_space_removed_with_records_only() {
                 }],
             },
             "a removed device gets no head digest"
+        );
+        assert_eq!(
+            error_code(transport.0.respond(hello(&open.space, PHONE_DEVICE)).await),
+            "member_removed"
+        );
+        assert!(matches!(
+            transport
+                .0
+                .respond(record_get(&open.space, PHONE_DEVICE))
+                .await,
+            ControlMessage::SyncRecordFound { .. }
+        ));
+        assert!(matches!(
+            transport.0.respond(hello(&open.space, TABLET_DEVICE)).await,
+            ControlMessage::SyncState { .. }
+        ));
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_answers_a_device_a_pending_shared_removal_names_with_records_only() {
+    block_on(async {
+        let (hub_replica, open) = departing_phone("hub-spaces-departing", "project-open").await;
+        let (transport, _changes) = hub(&hub_replica);
+
+        let response = transport
+            .request(ControlMessage::SyncSpaces {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: PHONE_DEVICE.to_string(),
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: Some(digest(&hub_replica, &open).await),
+                }],
+            })
+            .await
+            .expect("handshake");
+        assert_eq!(
+            response,
+            ControlMessage::SyncSpaceList {
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: None,
+                }],
+            },
+            "a departing device gets no head digest"
         );
         assert_eq!(
             error_code(transport.0.respond(hello(&open.space, PHONE_DEVICE)).await),

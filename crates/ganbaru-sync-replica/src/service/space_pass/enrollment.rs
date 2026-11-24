@@ -9,11 +9,15 @@
 //!   the certificate with its own device and TLS keys, and writes the signed `PersonDevice`
 //!   proposal back.
 //! - A device live in the space forwards that proposal: the anchor sequences it, and any other
-//!   device carries it to the anchor in its outbox.
+//!   device carries it to the anchor in its outbox. It forwards only a device its personal log
+//!   holds live with the certified device key and TLS fingerprint; a row for a device that log
+//!   removed or names with other keys is deleted, and its proposal leaves the outbox.
 //!
 //! The rows stay in the personal space, so only the person's own devices read them. Nothing
 //! here widens what the space admits: the anchor validates the proposal as it validates any
-//! person device entry, which needs the certified device key's signature and the TLS proof.
+//! person device entry, which needs the certified device key's signature and the TLS proof, and
+//! it sequences an entry certifying a device of the owner only while its replica of the parent
+//! holds that device live with the same keys.
 
 use super::shared_session;
 use crate::now_ms;
@@ -316,30 +320,128 @@ pub(super) async fn prove<H: SyncHost>(
     Ok(())
 }
 
+/// How the selected log of the personal space stands toward a device a request certifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Vouching {
+    /// The log holds the device live with the certified device key and TLS fingerprint.
+    Live,
+    /// The log does not name the device yet; this replica may still be catching up.
+    Unnamed,
+    /// The log removed the device or names it with other keys, which never comes back.
+    Refused,
+}
+
+/// How `personal`, the selected log of the personal space, stands toward `certificate`.
+fn vouching(personal: &AuthorizationView, certificate: &DeviceCertificate) -> Vouching {
+    let Some(device) = personal
+        .devices
+        .iter()
+        .find(|device| device.device_id == certificate.device_id)
+    else {
+        return Vouching::Unnamed;
+    };
+    if device.removed_revision.is_none()
+        && device.device_key == certificate.device_key
+        && device.tls_fingerprint == certificate.tls_fingerprint
+    {
+        Vouching::Live
+    } else {
+        Vouching::Refused
+    }
+}
+
+/// The selected log of the personal space the shared space of `session` was founded under, when
+/// this device holds it; `None` for a personal space or a parent not held here.
+async fn parent_view<H: SyncHost>(
+    session: &Session<'_, H>,
+) -> Result<Option<AuthorizationView>, String> {
+    let mut conn = acquire(&session.pool).await?;
+    let charter = session
+        .engine
+        .charter(&mut conn, &session.ctx)
+        .await
+        .map_err(|error| format!("read sync charter: {error}"))?;
+    let Some(SpaceKind::Shared { parent, .. }) = charter.map(|charter| charter.charter.kind) else {
+        return Ok(None);
+    };
+    let ctx = SpaceContext {
+        space: parent,
+        person_key: session.ctx.person_key,
+    };
+    match session.engine.authorization(&mut conn, &ctx).await {
+        Ok(view) => Ok(view),
+        Err(SyncError::UnknownSpace) => Ok(None),
+        Err(error) => Err(format!("read sync authorization: {error}")),
+    }
+}
+
 /// The forwarding step of the shared space of `session`, whose selected log is `view` and
-/// holds this device live: places every proven request for a device the space never named in
-/// the space's outbox, which keeps one copy of each.
+/// holds this device live. A request certifying a device of this person forwards only while
+/// the personal log the space was founded under holds that device live with the certified
+/// keys: a request for a device that log removed or names with other keys is deleted, and so
+/// is any proof of such a device still waiting in the outbox, so a device removed from the
+/// personal space never reaches a shared space through a request issued before its removal.
+/// Every other proven request for a device the space never named goes to the space's outbox,
+/// which keeps one copy of each.
 pub(super) async fn forward<H: SyncHost>(
     session: &Session<'_, H>,
     view: &AuthorizationView,
 ) -> Result<(), String> {
+    let Some(personal) = parent_view(session).await? else {
+        return Ok(());
+    };
+    let person = session.ctx.person_key;
+    let mut proposals = Vec::new();
     for row in read_rows(session).await? {
         let Some(issue) = row.issue() else {
             continue;
         };
-        if issue.space() != session.ctx.space
-            || issue.charter.hash() != view.charter
-            || names(view, &issue.certificate.certificate.device_id)
-        {
+        if issue.space() != session.ctx.space || issue.charter.hash() != view.charter {
             continue;
         }
-        let Some(proposal) = row.proposal_for(&issue) else {
+        let certified = &issue.certificate.certificate;
+        if certified.person_key == person {
+            match vouching(&personal, certified) {
+                Vouching::Live => {}
+                Vouching::Unnamed => continue,
+                Vouching::Refused => {
+                    delete_row(session, &row.key).await?;
+                    continue;
+                }
+            }
+        }
+        if names(view, &certified.device_id) {
             continue;
-        };
-        let path = session.space_files.outbox_path();
-        blocking(move || Outbox::load(&path)?.add(proposal).map(|_| ())).await?;
+        }
+        if let Some(proposal) = row.proposal_for(&issue) {
+            proposals.push(proposal);
+        }
     }
-    Ok(())
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        let refused: Vec<_> = outbox
+            .entries()
+            .iter()
+            .filter(|entry| entry.pending())
+            .filter(|entry| {
+                person_device(&entry.proposal).is_some_and(|device| {
+                    let certified = &device.certificate.certificate;
+                    certified.person_key == person
+                        && vouching(&personal, certified) == Vouching::Refused
+                })
+            })
+            .map(|entry| entry.proposal.hash())
+            .collect();
+        for hash in &refused {
+            outbox.withdraw(hash)?;
+        }
+        for proposal in proposals {
+            outbox.add(proposal)?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

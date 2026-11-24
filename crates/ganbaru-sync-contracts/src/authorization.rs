@@ -1868,7 +1868,8 @@ pub enum ProposalRejection {
     /// contested, so only a yield or a recovery kit handover continues the log.
     EpochFrozen,
     /// The anchor a handover installed does not yet know a writer the old anchor had stored, so
-    /// it cannot set a removal's cutoffs yet.
+    /// it cannot set a removal's cutoffs yet, or the anchor's replica of a shared space's parent
+    /// does not yet name the owner's device a person device entry certifies.
     CatchingUp,
     /// The device key entry names a device this anchor holds in quarantine.
     DeviceQuarantined,

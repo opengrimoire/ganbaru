@@ -839,9 +839,74 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         Ok(read_head(self.session).await?.records != before)
     }
 
-    /// Mirrors the parent's people into the space and ends the grants whose end dates passed,
-    /// when this device anchors the space, may sequence, and the space moves operations. Returns
-    /// whether an entry was sealed or mirrored grants remain for the next pass.
+    /// Removes from the space a device of its owner that the parent's selected log removed,
+    /// signed with this anchor's admin key, so a device removed from the personal space leaves
+    /// every shared space it joined. One removal per pass, since the key epoch it opens seals
+    /// before another entry may follow; a rejection that waits leaves it for a later pass.
+    /// Returns whether a removal was sealed.
+    #[cfg(desktop)]
+    async fn cascade_removals(&self, active: &mut ActiveWriter) -> Result<bool, String> {
+        let session = self.session;
+        let removed = {
+            let mut conn = acquire(&session.pool).await?;
+            session
+                .engine
+                .removed_in_parent(&mut conn, &session.ctx)
+                .await
+                .map_err(|error| format!("read removals of the parent space: {error}"))?
+        };
+        let Some(device_id) = removed.first() else {
+            return Ok(false);
+        };
+        let Some(view) = read_head(session).await?.view else {
+            return Ok(false);
+        };
+        let own_role = view
+            .devices
+            .iter()
+            .find(|device| device.device_id == self.own_device_id)
+            .map(|device| &device.role);
+        if !matches!(own_role, Some(ganbaru_sync_contracts::DeviceRole::Admin(_))) {
+            return Ok(false);
+        }
+        let admin = session.admin_key().await?;
+        if !crate::authority::is_admin(&view, self.own_device_id, &admin.public_key()) {
+            return Ok(false);
+        }
+        let outcome = {
+            let mut conn = acquire(&session.pool).await?;
+            let now = now_ms()?;
+            let proposal = crate::authority::propose(
+                session.ctx.space,
+                view.charter,
+                &admin,
+                crate::authority::remove_entry(device_id),
+                now,
+            )?;
+            crate::authority::sequence(
+                &session.engine,
+                &mut conn,
+                &session.ctx,
+                &mut active.local(),
+                &proposal,
+                now,
+            )
+            .await?
+        };
+        session.record_commit(active).await?;
+        match outcome {
+            Ok(_) => Ok(true),
+            Err(rejection) if !crate::outbox::is_final(rejection) => Ok(false),
+            Err(rejection) => Err(format!(
+                "remove a device the personal space removed: {rejection}"
+            )),
+        }
+    }
+
+    /// Removes the owner's devices the parent removed, mirrors the parent's people into the
+    /// space, and ends the grants whose end dates passed, when this device anchors the space,
+    /// may sequence, and the space moves operations. Returns whether an entry was sealed or
+    /// mirrored grants remain for the next pass.
     #[cfg(desktop)]
     async fn maintain_people(&self, state: &mut SpaceState) -> Result<bool, String> {
         if !self.moves_operations(state)
@@ -853,6 +918,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let Some(active) = state.writer.as_mut() else {
             return Ok(false);
         };
+        if self.cascade_removals(active).await? {
+            return Ok(true);
+        }
         let session = self.session;
         let outcome = {
             let mut conn = acquire(&session.pool).await?;

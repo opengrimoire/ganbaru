@@ -537,9 +537,17 @@ struct Pair {
 impl Pair {
     /// Links the two devices and runs passes until the member holds the personal space.
     async fn linked() -> Self {
+        Self::linked_with(true).await
+    }
+
+    /// Links the two devices, the member opening the person key when `member_holds_person_key`,
+    /// and runs passes until the member holds the personal space.
+    async fn linked_with(member_holds_person_key: bool) -> Self {
         let coordinator = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
         let link = Link::new();
-        let member = Device::new(MEMBER, link.dialer(&coordinator)).await;
+        let member =
+            Device::with_person_key(MEMBER, link.dialer(&coordinator), member_holds_person_key)
+                .await;
         link_to(&coordinator, &member, "Laptop").await;
         let pair = Self {
             coordinator,

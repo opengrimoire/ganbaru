@@ -20,6 +20,7 @@ use sqlx::{Connection, SqliteConnection};
 
 use crate::apply::{Constrained, MAX_BYTES_PER_APPLY, MAX_CHANGES_PER_APPLY, finish_sealed};
 use crate::authorization::{self, Enrollment};
+use crate::enforce::{Judge, Seen};
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::exclusion::{self, Excluding};
 use crate::hooks::ChangeNotice;
@@ -28,7 +29,7 @@ use crate::manifest::{GroupSpec, TableSpec};
 use crate::materialize::Materialized;
 use crate::merge::{self, Batch};
 use crate::visibility::RowRef;
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, sql, validate};
+use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery, sql, validate};
 
 mod capture;
 mod firewall;
@@ -76,6 +77,9 @@ pub struct SealReport {
     /// Captures of rows that live in a space whose selected chain removed the local device,
     /// consumed without sealing: no seal of that space can carry them any more.
     pub removed_space_rows: usize,
+    /// Planned changes the write rules deny the local writer at its revision, consumed without
+    /// sealing and listed by [`Engine::space_recoveries`].
+    pub denied_changes: usize,
     /// Domain tables the call changed while materializing merges and repairs.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported while materializing.
@@ -108,6 +112,7 @@ impl SealReport {
         self.pending_scope_rows += other.pending_scope_rows;
         self.other_space_rows += other.other_space_rows;
         self.removed_space_rows += other.removed_space_rows;
+        self.denied_changes += other.denied_changes;
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);
@@ -647,6 +652,43 @@ impl Sealer {
         .await
     }
 
+    /// The changes the write rules let the local writer seal at its revision, and how many of
+    /// the leading `whole` remain. A denied change would hold the writer's chain on every
+    /// receiver, so it is dropped, counted, and recorded as a recovery entry; its domain row
+    /// keeps the local edit, as a capture of a row another device owns does.
+    #[allow(clippy::too_many_arguments)]
+    async fn permitted(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &LocalWriter<'_>,
+        changes: Vec<Change>,
+        whole: usize,
+        report: &mut SealReport,
+    ) -> SyncResult<(Vec<Change>, usize)> {
+        let device = writer.certificate.certificate.device_id.as_str();
+        let judge = Judge::load(conn, ctx.space, device, self.revision).await?;
+        let mut kept = Vec::with_capacity(changes.len());
+        let mut kept_whole = 0;
+        for (index, change) in changes.iter().enumerate() {
+            match judge
+                .denies(engine, conn, change, &changes, Seen::Local, true)
+                .await?
+            {
+                None => {
+                    kept_whole += usize::from(index < whole);
+                    kept.push(change.clone());
+                }
+                Some(reason) => {
+                    report.denied_changes += 1;
+                    space_recovery::record_denied(conn, ctx.space, change, reason).await?;
+                }
+            }
+        }
+        Ok((kept, kept_whole))
+    }
+
     /// Seals changes into as few operations as their exact sizes allow and applies them. The
     /// first `whole` changes fill operations up to the wire limits and form one apply group, so
     /// a receiver applies them in one transaction within the bounds of [`ends_group`]; an
@@ -670,6 +712,9 @@ impl Sealer {
         Firewall::load(engine, conn, ctx)
             .await?
             .verify(engine, conn, &changes)
+            .await?;
+        let (changes, whole) = self
+            .permitted(engine, conn, ctx, writer, changes, whole, report)
             .await?;
         // A bind may roll the local operations back past its cutoff, see [`crate::bind`].
         let retain = exclusion::retains_local(conn, ctx.space).await?;

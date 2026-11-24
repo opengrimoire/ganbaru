@@ -526,7 +526,7 @@ async fn collisions(replica: &mut Replica) -> Vec<(u16, String)> {
         .into_iter()
         .filter_map(|entry| match entry {
             SpaceRecovery::KeyCollision { table, row_key, .. } => Some((table.0, row_key)),
-            SpaceRecovery::SupersededBind { .. } => None,
+            _ => None,
         })
         .collect()
 }

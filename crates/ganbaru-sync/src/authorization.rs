@@ -227,7 +227,7 @@ impl PersonState {
 }
 
 /// What the owner holds: every bit, unknown bits included, so no grant is above the owner.
-const OWNER_CAPABILITIES: Capabilities = Capabilities::from_bits(u32::MAX);
+pub(crate) const OWNER_CAPABILITIES: Capabilities = Capabilities::from_bits(u32::MAX);
 
 /// A scope root the chain binds to a space, from a child space or scope bind entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

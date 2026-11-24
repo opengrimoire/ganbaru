@@ -15,6 +15,7 @@ use ganbaru_sync_contracts::{
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::enforce::{self, Judge, Seen};
 use crate::error::{SyncError, SyncResult, corrupt, failpoint};
 use crate::exclusion::{Excluding, Retention};
 use crate::hooks::ChangeNotice;
@@ -892,6 +893,34 @@ async fn apply_one(
             let Some(unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
                 return Ok(Outcome::Held);
             };
+            // The write rules are judged once readiness holds, so the selected chain has reached
+            // the operation's revision and every version its context covers is applied here.
+            let writer = log::writer(conn, ctx.space, candidate.writer)
+                .await?
+                .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?;
+            let judge = Judge::load(
+                conn,
+                ctx.space,
+                &writer.device_id,
+                operation.header.authorization_revision,
+            )
+            .await?;
+            let seen = Seen::Operation {
+                writer: candidate.writer,
+                seq: candidate.seq,
+                context,
+            };
+            let bound = |change: &Change| {
+                !unknown
+                    .skipped
+                    .contains(&(change.table, change.row.as_str()))
+            };
+            if enforce::first_denial(engine, conn, &judge, changes, bound, seen)
+                .await?
+                .is_some()
+            {
+                return Ok(Outcome::Held);
+            }
             // The rows it changes and the rows it names, so a reference never materializes to
             // a row whose local delete is still held.
             let touched = changes

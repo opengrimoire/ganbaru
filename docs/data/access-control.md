@@ -1,8 +1,8 @@
-# Chat access control
+# Access control
 
-This document is the normative authorization specification for organizational Chat: who may read channel history, which resources a run may use, how authority is reduced, and what happens after restricted context has already been materialized. Product presentation belongs in the [Chat feature documents](../features/chat/README.md). Security boundaries are indexed in [Security](security/README.md).
+This document is the normative authorization specification for people in shared spaces and for organizational Chat: who may read channel history, which resources a run may use, how authority is reduced, and what happens after restricted context has already been materialized. Product presentation belongs in the [Chat feature documents](../features/chat/README.md). Security boundaries are indexed in [Security](security/README.md).
 
-**Status: Implemented** for project-owned channels (including each project's built-in general channel), agent channel membership, channel access levels inherited from the project and the app, working-folder and scratch execution, runtime approvals, internal host tools, and revocation. Cross-project groups and direct-message surfaces are planned. Product presentation of access is in [Channel-centered agent configuration](../features/chat/channel-configuration.md).
+**Status: Implemented** for project-owned channels (including each project's built-in general channel), agent channel membership, channel access levels inherited from the project and the app, working-folder and scratch execution, runtime approvals, internal host tools, and revocation. People, capabilities, and write rule enforcement in shared spaces are implemented in source with no sharing interface yet. Cross-project groups and direct-message surfaces are planned. Product presentation of access is in [Channel-centered agent configuration](../features/chat/channel-configuration.md).
 
 ## Principles
 
@@ -21,7 +21,13 @@ The portable vault owns stable identities for the local owner and one AI agent p
 
 Channel membership answers whether a participant may appear in, read, or contribute to one channel. An agent in a channel reads it the way a person who joins it does, within the bounded context package. Membership never implies access to another channel in the same project. The channel's access level answers a separate question: what an assigned run may do with a working folder, scratch generation, terminal, Git repository, attachment, preview, or internal application tool.
 
-Planned human roles (owner, administrator, member, guest, or custom) add management capabilities that agents never hold. A role granted on a group is the default for its projects, and a project role is the default for its channels; each lower level may narrow the inherited role and never widens it. An agent owned by a collaborator will act within the intersection of that collaborator's role and the channel's access.
+An agent owned by a collaborator will act within the intersection of that collaborator's access and the channel's access, and never holds management capabilities.
+
+## People in spaces
+
+A space's authorization log names its people; the founder is the owner. Each other person holds a capability set: `comment`, `edit_tasks`, `edit_notes`, `manage_channels`, `invite`, `manage_members`, and `manage_space`. The access ladder names presets over it: Can view (none), Can comment (`comment`), Can edit (`comment`, `edit_tasks`, `edit_notes`), and Full access (every capability), with any other set shown as custom. The owner holds every capability, bits a build does not know included; for anyone else an unknown bit grants nothing. A child space that inherits from its parent gives each person the union of a direct grant and the parent's, so the broadest grant wins. Who may grant what is specified in [Device linking and synchronization](sync.md#writers).
+
+Every replica enforces the write rules of the sync manifest against the capabilities the writer's person held at the operation's authorization revision, reading nothing but the log, and holds an operation that breaks one, so a modified client cannot change what its person may not. Each replicated table names the capability it needs (none means owner only); author and person columns bind a row to one person, so only that person edits their comment, reaction, or message, and append-only tables accept only creates. An honest device applies the same rules before sealing and lists what they denied for recovery. The owner is exempt in the personal space. The rule set and its limits are specified in [Device linking and synchronization](sync.md#writers).
 
 Every decision is scoped to the active vault. IDs copied from another vault authorize nothing.
 

@@ -422,7 +422,7 @@ async fn exclude_branches(
             .await?;
     }
     for (writer, keep) in &removed {
-        exclusion::restore_displaced(engine, conn, batch, *writer, *keep, None).await?;
+        exclusion::restore_displaced(engine, conn, batch, *writer, *keep).await?;
     }
     if !removed.is_empty() {
         merge::settle_kept(engine, conn, batch).await?;

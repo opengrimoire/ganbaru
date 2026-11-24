@@ -114,6 +114,8 @@ struct Candidate {
     envelope: Option<Vec<u8>>,
     /// Whether its header says the writer's next operation joins its apply group.
     continues: bool,
+    /// Whether it carries row changes, which a bind that has not applied yet keeps waiting.
+    changes: bool,
 }
 
 /// What applying one operation did.
@@ -191,7 +193,7 @@ async fn candidates(
 ) -> SyncResult<Vec<Candidate>> {
     let rows = sqlx::query(
         "SELECT o.writer_id, o.seq, o.clock, o.context, o.state, length(o.envelope), NULL,
-            o.group_continues
+            o.group_continues, o.kind
          FROM sync_writers w JOIN sync_ops o
             ON o.space_id = w.space_id AND o.writer_id = w.writer_id AND o.seq = w.applied_seq + 1
          WHERE w.space_id = ? AND o.state <> 'held' AND o.authorization_revision <= ?
@@ -224,7 +226,7 @@ async fn writer_candidate(
 ) -> SyncResult<Option<Candidate>> {
     let row = sqlx::query(
         "SELECT writer_id, seq, clock, context, state, length(envelope),
-            CASE WHEN length(envelope) <= ? THEN envelope END, group_continues
+            CASE WHEN length(envelope) <= ? THEN envelope END, group_continues, kind
          FROM sync_ops o
          WHERE space_id = ? AND writer_id = ? AND seq = ? AND state <> 'held'
             AND authorization_revision <= ?
@@ -251,7 +253,7 @@ async fn writer_candidate(
 }
 
 /// A candidate from the columns `writer_id, seq, clock, context, state, length(envelope)`, the
-/// envelope or null, and `group_continues`.
+/// envelope or null, `group_continues`, and `kind`.
 fn candidate_from_row(row: &SqliteRow) -> SyncResult<Candidate> {
     let state: String = row.try_get(4)?;
     if state != "waiting" {
@@ -272,6 +274,7 @@ fn candidate_from_row(row: &SqliteRow) -> SyncResult<Candidate> {
         bytes: usize::try_from(row.try_get::<i64, _>(5)?).unwrap_or(usize::MAX),
         envelope: row.try_get(6)?,
         continues: row.try_get(7)?,
+        changes: row.try_get::<i64, _>(8)? == i64::from(OperationKind::Changes.as_u8()),
     })
 }
 
@@ -475,6 +478,7 @@ async fn scan_group(
             bytes: length,
             envelope: None,
             continues,
+            changes: kind == Some(OperationKind::Changes),
         };
         rest.push((member, context));
         operations += 1;
@@ -755,6 +759,7 @@ async fn admitted_rows<'a>(
         writer: op.writer,
         seq,
         revision,
+        context: op.context,
         changes,
     };
     let Some(classes) =
@@ -1269,20 +1274,23 @@ pub(crate) async fn finish(
         if captured.is_empty() {
             // Rows whose capture stays keep their values: the capture may still be sealed.
             let mut elisions = plan.elisions(engine, &pending);
+            // A row a bind moved keeps the local edits it captured again until they seal into
+            // the bound space, see [`Batch::held_local`].
+            let mut kept = refusals.kept().clone();
+            kept.extend(
+                batch
+                    .held_local
+                    .iter()
+                    .filter(|row| pending.contains(*row))
+                    .cloned(),
+            );
             // A settle is a local edit, so it needs a slot that could seal it, and it waits
             // with the repairs for the state the whole chain leaves.
             let settles = !resuming && slot.may_seal(conn, ctx).await?;
             let planned: Vec<RowRef> = plan.rows(engine).collect();
-            let execution = materialize::execute(
-                engine,
-                conn,
-                &mut visibility,
-                plan,
-                refusals.kept(),
-                settles,
-                now_ms,
-            )
-            .await?;
+            let execution =
+                materialize::execute(engine, conn, &mut visibility, plan, &kept, settles, now_ms)
+                    .await?;
             let mut changed = match execution {
                 Execution::Done(changed) => changed,
                 Execution::Refused(refused) => {
@@ -1308,12 +1316,13 @@ pub(crate) async fn finish(
             // delete was refused holds what it held.
             elisions.retain(|(table, key, _, _)| {
                 let row = (*table, key.clone());
-                !changed.settled.contains(&row) && !refusals.kept().contains(&row)
+                !changed.settled.contains(&row) && !kept.contains(&row)
             });
             hydrate::elide(conn, &elisions).await?;
             failpoint!("elide.before_commit");
             batch.dirty.clear();
             batch.orphaned.clear();
+            batch.held_local.clear();
             fork::republish(engine, conn, batch, now_ms).await?;
             return Ok(Some(changed));
         }
@@ -1435,6 +1444,9 @@ impl Engine {
         } else {
             reselect(self, &mut tx, ctx, &mut batch).await?;
         }
+        // A bind applies before anything past its cutoffs, see [`bind::settle`].
+        bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
+        let mut gate = bind::Gate::load(&mut tx, ctx.space).await?;
         let mut retention = Retention::load(&mut tx, ctx.space).await?;
         let mut report = ApplyReport::default();
         // Fork evidence stored since the last call forks the local writer without an entry.
@@ -1470,6 +1482,10 @@ impl Engine {
             .take_ready(self, &mut tx, ctx, &batch, &blocked, &mut report)
             .await?
         {
+            if gate.holds(candidate.writer, candidate.seq, candidate.changes) {
+                blocked.insert(candidate.writer);
+                continue;
+            }
             if taken >= MAX_OPS_PER_APPLY
                 || report.changes >= MAX_CHANGES_PER_APPLY
                 || (taken > 0 && bytes.saturating_add(candidate.bytes) > MAX_BYTES_PER_APPLY)
@@ -1488,6 +1504,13 @@ impl Engine {
             .await?;
             let rest = match scan {
                 GroupScan::Complete { rest, opens } => {
+                    if rest
+                        .iter()
+                        .any(|(member, _)| gate.holds(member.writer, member.seq, member.changes))
+                    {
+                        blocked.insert(candidate.writer);
+                        continue;
+                    }
                     if let Some(closed_at) = opens {
                         let waits = if chain_open || stale_waiting || opened {
                             true
@@ -1666,6 +1689,7 @@ impl Engine {
                         retention.flush(&mut tx, ctx.space).await?;
                         retention = Retention::load(&mut tx, ctx.space).await?;
                         heads = Heads::load(&mut tx, ctx).await?;
+                        gate = bind::Gate::load(&mut tx, ctx.space).await?;
                         winner = None;
                         for writer in std::mem::take(&mut waiting) {
                             blocked.remove(&writer);
@@ -1681,6 +1705,7 @@ impl Engine {
                     retention.flush(&mut tx, ctx.space).await?;
                     retention = Retention::load(&mut tx, ctx.space).await?;
                     heads = Heads::load(&mut tx, ctx).await?;
+                    gate = bind::Gate::load(&mut tx, ctx.space).await?;
                     winner = None;
                     for writer in std::mem::take(&mut waiting) {
                         blocked.remove(&writer);
@@ -1706,7 +1731,10 @@ impl Engine {
         }
         flush_applied(&mut tx, ctx, &batch, &mut advanced).await?;
         retention.flush(&mut tx, ctx.space).await?;
-        bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
+        // Operations a bind kept waiting apply in the next call.
+        if bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await? {
+            report.more = true;
+        }
         let Some(changed) = finish(
             self,
             &mut tx,

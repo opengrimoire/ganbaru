@@ -570,10 +570,10 @@ impl Engine {
                     }
                     Entry::RecoveryKey(_) | Entry::ServerConfig(_) => Sequencing::Empty,
                     Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
-                        if crate::bind::space_depth(&mut tx, ctx.space).await?
-                            >= crate::bind::MAX_SPACE_DEPTH
+                        if let Some(rejection) =
+                            crate::bind::refusal(self, &mut tx, ctx.space, entry).await?
                         {
-                            return Ok(Err(ProposalRejection::ScopeTaken));
+                            return Ok(Err(rejection));
                         }
                         Sequencing::Bind {
                             cutoffs: bind_cutoffs(&mut tx, ctx.space).await?,
@@ -765,16 +765,17 @@ enum Ordering<'a> {
     },
 }
 
-/// Cutoffs of a bind: the stored sequence of every writer of `space` that stored an operation,
+/// Cutoffs of a bind: the applied sequence of every writer of `space` that applied an operation,
 /// ascending by writer. Every replica applies the same operations through these before the bind
-/// re-homes rows, so each re-homes from the same merge state.
+/// re-homes rows, so each re-homes from the same merge state; the anchor itself applied nothing
+/// past them, so it never rolls back what it released.
 async fn bind_cutoffs(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Vec<(WriterId, Seq)>> {
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT writer_id, stored_seq FROM sync_writers
-         WHERE space_id = ? AND stored_seq > 0 ORDER BY writer_id",
+        "SELECT writer_id, applied_seq FROM sync_writers
+         WHERE space_id = ? AND applied_seq > 0 ORDER BY writer_id",
     )
     .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
@@ -783,7 +784,7 @@ async fn bind_cutoffs(
         .map(|(writer, seq)| {
             Ok((
                 log::writer_id(writer)?,
-                stored_u64(*seq, "stored sequence")?,
+                stored_u64(*seq, "applied sequence")?,
             ))
         })
         .collect()

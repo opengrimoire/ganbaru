@@ -101,6 +101,9 @@ pub(crate) enum OpMove {
     /// A forked writer's branch dropped back to before its genesis, which never applies. An
     /// excluded genesis stays excluded.
     DropGenesis,
+    /// A bind rolls an applied operation past its writer's bind cutoff back, to apply again
+    /// against the settled homes in the same transaction, see [`crate::bind`].
+    Unapply,
 }
 
 /// A move the operation's current state does not allow.
@@ -135,6 +138,7 @@ impl OpMove {
             Self::Exclude { .. } => "excluded_revision IS NOT ?1",
             Self::Release(_) => "excluded_revision IS NOT NULL",
             Self::DropGenesis => "excluded_revision IS NULL",
+            Self::Unapply => "state = 'applied'",
         }
     }
 }
@@ -145,6 +149,7 @@ pub(crate) fn transition(from: OpState, attempted: OpMove) -> Result<OpState, Il
     match (from, attempted) {
         (OpState::Waiting, OpMove::Apply) => Ok(OpState::Applied),
         (OpState::Waiting, OpMove::HoldInvalid) => Ok(OpState::Held(HoldReason::Invalid)),
+        (OpState::Applied, OpMove::Unapply) => Ok(OpState::Waiting),
         (
             OpState::Held(HoldReason::NewerFormat | HoldReason::NewerManifest),
             OpMove::Reclassify(hold),

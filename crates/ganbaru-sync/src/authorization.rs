@@ -165,6 +165,8 @@ pub(crate) struct BindState {
     pub(crate) root: ScopeRoot,
     /// Membership a child space entry declares; `None` for a scope bind.
     pub(crate) membership: Option<SpaceMembership>,
+    /// Hash of the charter a child space entry names; `None` for a scope bind.
+    pub(crate) charter_digest: Option<Digest32>,
     /// The bind's cutoffs, by writer of the log's space.
     pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
     /// When the proposal was created.
@@ -801,9 +803,11 @@ impl AuthState {
             Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
                 let proposal = &record.proposal.proposal;
                 if let Some((space, root)) = proposal.entry.binding() {
-                    let membership = match &proposal.entry {
-                        Entry::ChildSpace(child) => Some(child.membership),
-                        _ => None,
+                    let (membership, charter_digest) = match &proposal.entry {
+                        Entry::ChildSpace(child) => {
+                            (Some(child.membership), Some(child.charter_digest))
+                        }
+                        _ => (None, None),
                     };
                     let cutoffs = match &record.sequencing {
                         Sequencing::Bind { cutoffs } => cutoffs.iter().copied().collect(),
@@ -815,6 +819,7 @@ impl AuthState {
                             space,
                             root: root.clone(),
                             membership,
+                            charter_digest,
                             cutoffs,
                             created_at_ms: proposal.created_at_ms,
                         },

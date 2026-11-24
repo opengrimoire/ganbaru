@@ -663,6 +663,8 @@ impl Sealer {
             .await?
             .verify(engine, conn, &changes)
             .await?;
+        // A bind may roll the local operations back past its cutoff, see [`crate::bind`].
+        let retain = exclusion::retains_local(conn, ctx.space).await?;
         let mut whole = whole.min(changes.len());
         let mut pending = changes.into_iter().peekable();
         while pending.peek().is_some() {
@@ -728,7 +730,7 @@ impl Sealer {
                     .table(change.table)
                     .ok_or_else(|| corrupt("sealed change of an unknown table"))?;
                 merge::apply_change(
-                    engine, conn, batch, self.id, seq, op_clock, &context, table, change, false,
+                    engine, conn, batch, self.id, seq, op_clock, &context, table, change, retain,
                 )
                 .await?;
             }
@@ -1507,6 +1509,9 @@ impl Engine {
         log::ensure_space(&mut tx, ctx.space).await?;
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;
+        // A bind the replica can apply moves its rows before anything seals, see
+        // [`crate::bind`].
+        crate::bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
         let mut slot = SealSlot::new(Some(writer));
         let mut report = SealReport::default();
         if let Some((sealer, writer)) = slot.open(self, &mut tx, ctx, &mut batch, now_ms).await? {

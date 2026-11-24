@@ -382,7 +382,7 @@ export const sync = {
       key_unavailable: "The anchor could not open the vault's current encryption key.",
       anchor_only: "Only the anchor makes this change.",
       rotation_pending: "The anchor was still finishing an encryption key change.",
-      scope_taken: "That item is already shared in another space.",
+      scope_taken: "That item is already shared elsewhere.",
     },
   },
   late: {

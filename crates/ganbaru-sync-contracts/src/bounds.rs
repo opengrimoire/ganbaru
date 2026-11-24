@@ -48,6 +48,9 @@ pub const DISCOVERY_KEY_BYTES: usize = 32;
 /// Largest writer certificate encoding: the longest device id and a predecessor.
 pub const MAX_CERTIFICATE_BYTES: usize =
     1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + 8 + (1 + 16) + 64;
+/// Largest device certificate encoding: the longest device id.
+pub const MAX_DEVICE_CERTIFICATE_BYTES: usize =
+    1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + TLS_FINGERPRINT_BYTES + 32 + 1 + 8 + 64;
 /// Largest space charter encoding: a shared space with the longest root key and anchor device id.
 pub const MAX_CHARTER_BYTES: usize = 1
     + 16

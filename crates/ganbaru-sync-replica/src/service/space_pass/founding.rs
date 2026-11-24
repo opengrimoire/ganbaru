@@ -3,7 +3,7 @@
 //! membership that people reach are not built here, so nothing outside tests calls this.
 
 use super::{SpaceState, Spaces, shared_session};
-use crate::authority::{self, Enrollment};
+use crate::authority::{self, Enrollment, ensure_admin_key};
 use crate::now_ms;
 use crate::records::RecordExchange;
 use crate::service::host::SyncHost;
@@ -45,8 +45,9 @@ impl Spaces {
 
     /// Founds a shared space rooted at the project `root`, anchored by this device: sequences
     /// the bind in the personal log, installs the charter, and enrolls every device the
-    /// personal log holds. The charter names the admin key of the personal space, because the
-    /// id of a shared space derives from its charter and so cannot name a key of its own.
+    /// personal log holds. The personal admin key signs the bind; the charter names an admin key
+    /// derived from the new space's id, which leaves the admin key out, so a relay cannot link
+    /// one person's spaces through a common key.
     async fn found<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -78,7 +79,7 @@ impl Spaces {
                 .ok_or_else(|| "the personal space has no selected log".to_string())?;
             (charter, view)
         };
-        let admin = personal.admin_key().await?;
+        let personal_admin = personal.admin_key().await?;
         let keys = personal.keys.clone();
         let vault_id = personal.files.vault_id.clone();
         let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
@@ -97,15 +98,21 @@ impl Spaces {
             anchor_device_id: own_device_id.clone(),
             anchor_device_key: device.public_key(),
             anchor_tls_fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
-            anchor_admin_key: admin.public_key(),
+            // Replaced below by the key of the new space, which the id does not depend on.
+            anchor_admin_key: personal_admin.public_key(),
             recovery_admin_key: parent_charter.charter.recovery_admin_key,
             discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
             created_at_ms: i64::try_from(now)
                 .map_err(|_| "the clock is out of range".to_string())?,
         };
-        charter.space = charter
+        let space = charter
             .shared_space_id()
             .ok_or_else(|| "a shared charter has a shared space id".to_string())?;
+        let keys = personal.keys.clone();
+        let vault_id = personal.files.vault_id.clone();
+        let admin = blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await?;
+        charter.space = space;
+        charter.anchor_admin_key = admin.public_key();
         let charter =
             sign_charter(&charter, &person).map_err(|error| format!("sign charter: {error}"))?;
         let ctx = SpaceContext {
@@ -117,7 +124,7 @@ impl Spaces {
             let bind = authority::propose(
                 personal.ctx.space,
                 view.charter,
-                &admin,
+                &personal_admin,
                 Entry::ChildSpace(ChildSpace {
                     charter_digest: charter.hash(),
                     space: ctx.space,

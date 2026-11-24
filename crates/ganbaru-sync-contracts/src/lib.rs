@@ -1,6 +1,6 @@
-//! Sync identifiers, clocks, version vectors, order keys, writer certificates, space charters,
-//! authorization entries, recovery keys, the encrypted backup format, and the signed operation
-//! format.
+//! Sync identifiers, clocks, version vectors, order keys, writer and device certificates, space
+//! charters, capabilities, authorization entries, recovery keys, the encrypted backup format, and
+//! the signed operation format.
 //!
 //! The crate has no database or Tauri dependency, so every replica and test decodes and verifies
 //! operations with the same code. Encodings are hand-written, bounded, and big endian, with one
@@ -9,6 +9,7 @@
 pub mod authorization;
 pub mod backup;
 pub mod bounds;
+pub mod capabilities;
 pub mod certificate;
 pub mod charter;
 pub mod chat_agents;
@@ -20,6 +21,7 @@ pub mod chat_remembered_approvals;
 pub mod chat_usage;
 pub mod codec;
 pub mod crypto;
+pub mod device_certificate;
 pub mod device_root;
 pub mod hlc;
 pub mod ids;
@@ -38,10 +40,12 @@ mod tests;
 
 pub use authorization::{
     AuthorizationError, AuthorizationRecord, ChildSpace, DeviceKey, DeviceKind, DeviceRole, Enroll,
-    Entry, Handover, KeyEpoch, LateResolution, LateRow, Proposal, ProposalRejection, RecoveryKey,
-    Remove, ResolveLate, ScopeBind, Sequencing, Server, ServerConfig, ServerMode, SetRole,
-    SignedProposal, Yield, sign_device_proposal, sign_proposal,
+    Entry, Handover, KeyEpoch, LateResolution, LateRow, PersonAccess, PersonAdmit, PersonDevice,
+    PersonDeviceRemove, PersonRemove, Proposal, ProposalRejection, RecoveryKey, Remove,
+    ResolveLate, ScopeBind, Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedProposal,
+    SpaceParent, Yield, sign_device_proposal, sign_proposal,
 };
+pub use capabilities::{AccessLevel, Capabilities};
 pub use certificate::{
     CertificateError, SignedCertificate, WriterCertificate, sign_certificate, validate_device_id,
 };
@@ -50,6 +54,9 @@ pub use codec::CodecError;
 pub use crypto::{
     ChainLink, CryptoError, EncryptionKeyPair, EncryptionPublicKey, KeyEnvelope, KeyId, SpaceKey,
     Subkey,
+};
+pub use device_certificate::{
+    DeviceCertificate, DeviceCertificateError, SignedDeviceCertificate, sign_device_certificate,
 };
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};

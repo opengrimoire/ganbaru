@@ -597,7 +597,15 @@ impl Engine {
                         Sequencing::DeviceKey { envelope }
                     }
                     Entry::KeyEpoch(_) => return Ok(Err(ProposalRejection::AnchorOnly)),
-                    Entry::Handover(_) | Entry::Unknown { .. } => {
+                    Entry::Handover(_)
+                    | Entry::PersonAdmit(_)
+                    | Entry::PersonAccess(_)
+                    | Entry::PersonRemove(_)
+                    | Entry::PersonDevice(_)
+                    | Entry::PersonDeviceRemove(_)
+                    | Entry::SpaceParent(_)
+                    | Entry::SpaceClose
+                    | Entry::Unknown { .. } => {
                         return Ok(Err(ProposalRejection::UnsupportedEntry));
                     }
                 };

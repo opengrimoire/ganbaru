@@ -9,9 +9,10 @@
 //!
 //! The founder signs the charter with their person key. A personal space's id derives from the
 //! vault id, which the charter does not carry, so a receiver checks it against the vault it
-//! pinned. A shared space's id derives from every other charter field, and decoding refuses a
-//! shared charter whose id does not match, so the id commits to the founder, the parent, the
-//! root, and the first anchor.
+//! pinned. A shared space's id derives from every other charter field but the anchor admin key,
+//! and decoding refuses a shared charter whose id does not match, so the id commits to the
+//! founder, the parent, the root, and the first anchor's device. The anchor admin key of a shared
+//! space is free to derive from its id, which gives every space an admin key of its own.
 //!
 //! The charter enrolls the first anchor as an admin desktop holding the anchor admin key, so the
 //! anchor signs its own proposals from revision 1 on. Decoding does not verify the signature,
@@ -108,14 +109,19 @@ pub struct Charter {
 }
 
 impl Charter {
-    /// The id a shared space with this charter has: a digest of every field but the space id.
-    /// `None` for a personal space, whose id derives from its vault id instead.
+    /// The id a shared space with this charter has: a digest of every field but the space id
+    /// and the anchor admin key. `None` for a personal space, whose id derives from its vault id
+    /// instead.
+    ///
+    /// The anchor admin key stays out so it can derive from the id: every space has an admin key
+    /// of its own, and a relay cannot link one person's spaces through a common key. The founder's
+    /// signature and the parent's bind still commit to the key.
     pub fn shared_space_id(&self) -> Option<SpaceId> {
         match self.kind {
             SpaceKind::Personal => None,
             SpaceKind::Shared { .. } => {
                 let mut writer = Writer::default();
-                self.encode_fields(None, &mut writer);
+                self.encode_fields(Fields::Founding, &mut writer);
                 Some(SpaceId::shared(writer.as_bytes()))
             }
         }
@@ -129,18 +135,22 @@ impl Charter {
         }
     }
 
-    /// Appends the unsigned encoding, with the space id only when `space` names it.
-    fn encode_fields(&self, space: Option<&SpaceId>, writer: &mut Writer) {
+    /// Appends the unsigned encoding, or for [`Fields::Founding`] the fields a shared space id
+    /// derives from.
+    fn encode_fields(&self, fields: Fields, writer: &mut Writer) {
+        let unsigned = matches!(fields, Fields::Unsigned);
         writer.u8(CHARTER_VERSION);
-        if let Some(space) = space {
-            writer.raw(space.as_bytes());
+        if unsigned {
+            writer.raw(self.space.as_bytes());
         }
         writer.raw(self.founder.as_bytes());
         self.kind.encode_into(writer);
         writer.bytes_u8(self.anchor_device_id.as_bytes());
         writer.raw(self.anchor_device_key.as_bytes());
         writer.raw(&self.anchor_tls_fingerprint);
-        writer.raw(self.anchor_admin_key.as_bytes());
+        if unsigned {
+            writer.raw(self.anchor_admin_key.as_bytes());
+        }
         writer.raw(self.recovery_admin_key.as_bytes());
         writer.raw(&self.discovery_key);
         writer.i64(self.created_at_ms);
@@ -148,9 +158,18 @@ impl Charter {
 
     fn signed_message(&self) -> Vec<u8> {
         let mut writer = Writer::default();
-        self.encode_fields(Some(&self.space), &mut writer);
+        self.encode_fields(Fields::Unsigned, &mut writer);
         domain_message(CHARTER_DOMAIN, writer.as_bytes())
     }
+}
+
+/// Which charter fields an encoding carries.
+#[derive(Debug, Clone, Copy)]
+enum Fields {
+    /// Every field the founder signs.
+    Unsigned,
+    /// The fields a shared space id derives from: all but the space id and the anchor admin key.
+    Founding,
 }
 
 /// A charter with its person signature.
@@ -183,8 +202,7 @@ pub fn sign_charter(
 impl SignedCharter {
     /// Appends the canonical encoding.
     pub fn encode_into(&self, writer: &mut Writer) {
-        self.charter
-            .encode_fields(Some(&self.charter.space), writer);
+        self.charter.encode_fields(Fields::Unsigned, writer);
         writer.raw(&self.signature);
     }
 

@@ -1,5 +1,10 @@
 use crate::signing::Digest32;
 use crate::{
+    AccessLevel, Capabilities, DeviceCertificate, PersonAccess, PersonAdmit, PersonDevice,
+    PersonDeviceRemove, PersonRemove, SignedDeviceCertificate, SpaceMembership, SpaceParent,
+    sign_device_certificate,
+};
+use crate::{
     AdminKeyPair, AdminPublicKey, AuthorizationRecord, Cause, ChainLink, Change, ChangeAction,
     Charter, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole, EncryptionKeyPair,
     EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue, Handover, Header,
@@ -456,6 +461,94 @@ pub fn golden_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                     },
                 ],
             }),
+            Sequencing::Empty,
+        ),
+    ]
+}
+
+pub const GUEST_PERSON_SEED: [u8; 32] = [0x12; 32];
+pub const GUEST_DEVICE_ID: &str = "device-g.desktop";
+/// End of the golden guest's access, a day after the golden creation time.
+pub const GUEST_EXPIRES_AT_MS: i64 = GOLDEN_CREATED_AT_MS + 86_400_000;
+
+/// A second person, admitted to the golden space as a guest.
+pub fn guest_person() -> PersonKeyPair {
+    PersonKeyPair::from_seed(&GUEST_PERSON_SEED).unwrap()
+}
+
+/// The unsigned certificate of the golden guest's desktop.
+pub fn guest_device_certificate() -> DeviceCertificate {
+    DeviceCertificate {
+        person_key: guest_person().public_key(),
+        device_id: GUEST_DEVICE_ID.to_string(),
+        device_key: DeviceKeyPair::from_seed(&[0x46; 32]).unwrap().public_key(),
+        tls_fingerprint: [0xc3; 32],
+        encryption_key: encryption_key(0x79),
+        device_kind: DeviceKind::Desktop,
+        issued_at_ms: GOLDEN_CREATED_AT_MS,
+    }
+}
+
+/// The golden guest's desktop certificate, signed by the guest.
+pub fn golden_device_certificate() -> SignedDeviceCertificate {
+    sign_device_certificate(&guest_device_certificate(), &guest_person()).unwrap()
+}
+
+/// One golden entry of every person and space kind, with its sequencing.
+pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
+    let guest = guest_person().public_key();
+    vec![
+        (
+            "authorization-person-admit",
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: guest,
+                capabilities: AccessLevel::CanComment.capabilities(),
+                expires_at_ms: Some(GUEST_EXPIRES_AT_MS),
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-person-access",
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest,
+                capabilities: AccessLevel::CanEdit
+                    .capabilities()
+                    .union(Capabilities::INVITE),
+                expires_at_ms: None,
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-person-remove",
+            Entry::PersonRemove(PersonRemove { person_key: guest }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-person-device",
+            Entry::PersonDevice(PersonDevice {
+                certificate: golden_device_certificate(),
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-person-device-remove",
+            Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: guest,
+                device_id: GUEST_DEVICE_ID.to_string(),
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-space-parent",
+            Entry::SpaceParent(SpaceParent {
+                parent: SpaceId::from_bytes([0x9a; 16]),
+                membership: SpaceMembership::Inherit,
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-space-close",
+            Entry::SpaceClose,
             Sequencing::Empty,
         ),
     ]

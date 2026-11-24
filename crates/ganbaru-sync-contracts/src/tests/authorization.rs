@@ -359,7 +359,7 @@ fn unknown_entry_kinds_round_trip_byte_for_byte() {
     assert_eq!(decoded.seal(&writer_key()).unwrap().bytes(), sealed.bytes());
     assert_eq!(future.hash(), entry_hash(envelope.body));
 
-    for kind in 0..=11 {
+    for kind in 0..=18 {
         let entry = Entry::Unknown {
             kind,
             bytes: Vec::new(),
@@ -762,12 +762,12 @@ fn bind_authorization_entries_take_bind_sequencing_only() {
 }
 
 #[test]
-fn authorization_kinds_above_scope_bind_decode_as_unknown() {
-    let signed = resigned(12, b"later").unwrap();
+fn authorization_kinds_above_space_close_decode_as_unknown() {
+    let signed = resigned(19, b"later").unwrap();
     assert_eq!(
         signed.proposal.entry,
         Entry::Unknown {
-            kind: 12,
+            kind: 19,
             bytes: b"later".to_vec(),
         }
     );

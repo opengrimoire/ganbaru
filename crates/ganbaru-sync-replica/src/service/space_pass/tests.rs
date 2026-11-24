@@ -519,7 +519,7 @@ impl Pair {
 
     /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
     /// and claims the space on the relay with the admin key the shared charter names, the one
-    /// of the personal space.
+    /// derived from the id of the space.
     async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
         let engine = Engine::vault();
         let ctx = SpaceContext {
@@ -527,7 +527,7 @@ impl Pair {
             person_key: person().public_key(),
         };
         let keys = self.coordinator.host.key_store().expect("key store");
-        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &SpaceId::personal(VAULT_ID))
+        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &space)
             .expect("read admin key")
             .expect("admin key");
         let now = crate::now_ms().expect("clock");
@@ -784,7 +784,7 @@ fn a_removed_space_stops() {
         };
         {
             let keys = pair.coordinator.host.key_store().expect("key store");
-            let admin = read_admin_key(keys.as_ref(), VAULT_ID, &SpaceId::personal(VAULT_ID))
+            let admin = read_admin_key(keys.as_ref(), VAULT_ID, &two.charter.space)
                 .expect("read admin key")
                 .expect("admin key");
             let mut state = pair.coordinator.state.lock().await;

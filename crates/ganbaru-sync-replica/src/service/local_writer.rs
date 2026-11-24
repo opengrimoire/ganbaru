@@ -252,7 +252,7 @@ impl<H: SyncHost> Session<'_, H> {
         if !starts_key_epochs(view, &writer.certificate.certificate.device_id, &kit) {
             return Ok(false);
         }
-        let Some(admin) = self.stored_admin_key(conn).await? else {
+        let Some(admin) = self.stored_admin_key().await? else {
             return Ok(false);
         };
         match start_key_epochs(
@@ -275,28 +275,12 @@ impl<H: SyncHost> Session<'_, H> {
     }
 
     /// The admin key this installation signs entries of the session's space with, `None` before
-    /// the vault's root secret exists. A shared space names the admin key of the personal space,
-    /// because its id derives from its charter and so cannot name a key derived from that id.
-    /// It reads the charter on `conn`, so a caller that holds a pooled connection passes it
-    /// instead of waiting for a second one.
+    /// the vault's root secret exists. Every space, shared or personal, has an admin key derived
+    /// from its own id, so it never creates one and never reads the charter.
     pub(super) async fn stored_admin_key(
         &self,
-        conn: &mut sqlx::SqliteConnection,
     ) -> Result<Option<ganbaru_sync_contracts::AdminKeyPair>, String> {
-        let personal = ganbaru_sync_contracts::SpaceId::personal(&self.files.vault_id);
-        let space = if self.ctx.space == personal {
-            personal
-        } else {
-            let charter = self
-                .engine
-                .charter(conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read sync charter: {error}"))?;
-            match charter.map(|charter| charter.charter.kind) {
-                Some(ganbaru_sync_contracts::SpaceKind::Shared { .. }) => personal,
-                _ => self.ctx.space,
-            }
-        };
+        let space = self.ctx.space;
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
         blocking(move || crate::authority::read_admin_key(keys.as_ref(), &vault_id, &space)).await

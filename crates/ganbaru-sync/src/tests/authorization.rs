@@ -3,17 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AuthorizationRecord, Content, DeviceKeyPair, DeviceKind, DeviceRole, Digest32,
-    Enroll, Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, ProposalRejection, Remove,
-    Sequencing, SetRole, SignedProposal, WriterKeyPair, Yield,
+    AccessLevel, AdminKeyPair, AdminPublicKey, AuthorizationRecord, Capabilities, Content,
+    DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
+    Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, PersonAccess, PersonAdmit,
+    PersonDevice, PersonDeviceRemove, PersonRemove, Proposal, ProposalRejection, Remove,
+    Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent, WriterKeyPair,
+    Yield, sign_device_certificate, sign_device_proposal,
 };
 
 use super::block_on;
 use super::exclusion::{edit, note};
 use super::replica::{
-    ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, device_admin, device_id, device_key,
-    enroll_entry, person, proposal, recovery_admin, tls_fingerprint,
+    ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_id,
+    device_key, enroll_entry, person, proposal, recovery_admin, test_charter, tls_fingerprint,
 };
 use crate::authorization::tour_spans;
 use crate::store::MAX_UNSELECTED_WRITERS_PER_SPACE;
@@ -2299,4 +2303,78 @@ fn tour_spans_cover_a_chain_too_deep_to_recurse() {
             .windows(2)
             .all(|pair| pair[0].0 < pair[1].0 && pair[1].1 < pair[0].1)
     );
+}
+
+/// Every person and space entry, signed by the anchor device as a proposing device signs it.
+fn person_entry_proposals(anchor: &Replica) -> Vec<SignedProposal> {
+    let guest = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+    let certificate = sign_device_certificate(
+        &DeviceCertificate {
+            person_key: guest.public_key(),
+            device_id: "guest.desktop".to_owned(),
+            device_key: device_key(&guest, 1).public_key(),
+            tls_fingerprint: tls_fingerprint(1),
+            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+            device_kind: DeviceKind::Desktop,
+            issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+        },
+        &guest,
+    )
+    .unwrap();
+    let entries = [
+        Entry::PersonAdmit(PersonAdmit {
+            person_key: guest.public_key(),
+            capabilities: AccessLevel::CanEdit.capabilities(),
+            expires_at_ms: None,
+        }),
+        Entry::PersonAccess(PersonAccess {
+            person_key: guest.public_key(),
+            capabilities: Capabilities::ALL,
+            expires_at_ms: None,
+        }),
+        Entry::PersonRemove(PersonRemove {
+            person_key: guest.public_key(),
+        }),
+        Entry::PersonDevice(PersonDevice { certificate }),
+        Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: guest.public_key(),
+            device_id: "guest.desktop".to_owned(),
+        }),
+        Entry::SpaceParent(SpaceParent {
+            parent: SpaceId::from_bytes([0x9b; 16]),
+            membership: SpaceMembership::Explicit,
+        }),
+        Entry::SpaceClose,
+    ];
+    let signer = anchor_device_key(&person());
+    entries
+        .into_iter()
+        .map(|entry| {
+            let proposal = Proposal {
+                space: anchor.ctx.space,
+                charter: test_charter(&person(), anchor.ctx.space).hash(),
+                author: AdminPublicKey::from_bytes(*signer.public_key().as_bytes()),
+                created_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+                entry,
+            };
+            sign_device_proposal(&proposal, &signer).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn the_anchor_refuses_person_and_space_entries_until_membership_reads_them() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 44).await;
+        let before = view(&mut anchor).await.revision;
+        for signed in person_entry_proposals(&anchor) {
+            assert_eq!(
+                anchor.sequence_signed(&signed).await.unwrap(),
+                Err(ProposalRejection::UnsupportedEntry),
+                "entry kind {}",
+                signed.proposal.entry.kind()
+            );
+        }
+        assert_eq!(view(&mut anchor).await.revision, before);
+    });
 }

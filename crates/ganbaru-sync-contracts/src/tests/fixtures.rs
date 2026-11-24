@@ -1,8 +1,8 @@
 use crate::signing::Digest32;
 use crate::{
     AccessLevel, Capabilities, DeviceCertificate, PersonAccess, PersonAdmit, PersonDevice,
-    PersonDeviceRemove, PersonRemove, SignedDeviceCertificate, SpaceMembership, SpaceParent,
-    sign_device_certificate,
+    PersonDeviceRemove, PersonRemoval, PersonRemove, SignedDeviceCertificate, SpaceMembership,
+    SpaceParent, sign_device_certificate,
 };
 use crate::{
     AdminKeyPair, AdminPublicKey, AuthorizationRecord, Cause, ChainLink, Change, ChangeAction,
@@ -505,7 +505,10 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                 capabilities: AccessLevel::CanComment.capabilities(),
                 expires_at_ms: Some(GUEST_EXPIRES_AT_MS),
             }),
-            Sequencing::Empty,
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+            },
         ),
         (
             "authorization-person-access",
@@ -516,12 +519,21 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                     .union(Capabilities::INVITE),
                 expires_at_ms: None,
             }),
-            Sequencing::Empty,
+            Sequencing::Person {
+                inherited: true,
+                removal: None,
+            },
         ),
         (
             "authorization-person-remove",
             Entry::PersonRemove(PersonRemove { person_key: guest }),
-            Sequencing::Empty,
+            Sequencing::Person {
+                inherited: false,
+                removal: Some(PersonRemoval {
+                    cutoffs: vec![(writer_id_for_index(3), 7), (writer_id_for_index(4), 2)],
+                    discovery_key: [0xd4; 32],
+                }),
+            },
         ),
         (
             "authorization-person-device",
@@ -536,7 +548,13 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                 person_key: guest,
                 device_id: GUEST_DEVICE_ID.to_string(),
             }),
-            Sequencing::Empty,
+            Sequencing::Person {
+                inherited: true,
+                removal: Some(PersonRemoval {
+                    cutoffs: vec![(writer_id_for_index(3), 7)],
+                    discovery_key: [0xd5; 32],
+                }),
+            },
         ),
         (
             "authorization-space-parent",

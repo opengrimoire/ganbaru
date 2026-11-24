@@ -64,7 +64,10 @@
 //! log's space, count (2) and per writer id (16) | sequence (8), ascending and nonzero; for a
 //! handover, sealed by the new anchor as the first entry of its epoch, the
 //! old anchor's stored vector when known; for a device key, flag (1) and, when `1`, the envelope
-//! of the current epoch's key sealed to the new device key (96). Other kinds have empty
+//! of the current epoch's key sealed to the new device key (96); for a person admit, access,
+//! remove, or device remove, flags (1), bit 0 when the anchor mirrored the entry from the parent
+//! space and bit 1 when the entry ends a membership, followed for bit 1 by the cutoffs of every
+//! writer of the devices it removes and a fresh discovery key (32). Other kinds have empty
 //! sequencing, and an unknown kind keeps its sequencing bytes.
 
 use crate::bounds::{
@@ -130,6 +133,8 @@ const ENVELOPE_ABSENT: u8 = 0;
 const ENVELOPE_PRESENT: u8 = 1;
 const END_ABSENT: u8 = 0;
 const END_PRESENT: u8 = 1;
+const PERSON_INHERITED: u8 = 1 << 0;
+const PERSON_REMOVAL: u8 = 1 << 1;
 const SERVER_RELAY: u8 = 0;
 const SERVER_ANCHOR: u8 = 1;
 
@@ -1318,11 +1323,65 @@ pub enum Sequencing {
         /// Envelope of the current epoch's key, sealed by the anchor.
         envelope: Option<KeyEnvelope>,
     },
+    /// A person admit, access, remove, or device remove.
+    Person {
+        /// The anchor mirrored the entry from the parent space into this inherit child, so it
+        /// changes the person's inherited grant, not the direct one.
+        inherited: bool,
+        /// Present when the entry ends a membership: the person's last grant, or one device.
+        removal: Option<PersonRemoval>,
+    },
     /// Sequencing of an unknown entry kind, kept byte for byte.
     Opaque(Vec<u8>),
 }
 
+/// What a person entry that ends a membership removes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonRemoval {
+    /// Stored sequence of each writer of every device the entry removes, ascending by writer,
+    /// nonzero. A writer the anchor has never stored is absent and keeps nothing.
+    pub cutoffs: Vec<(WriterId, Seq)>,
+    /// Discovery key that replaces the current one.
+    pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
+}
+
+/// Most cutoffs the sequencing of `entry` lists when it ends a membership: every writer of the
+/// space for a person, the writers of one device for a device.
+fn person_cutoff_bound(entry: &Entry) -> usize {
+    match entry {
+        Entry::PersonDeviceRemove(_) => MAX_REMOVAL_CUTOFFS,
+        _ => MAX_WRITERS_PER_SPACE,
+    }
+}
+
 impl Sequencing {
+    /// The cutoffs and rotated discovery key of an entry that removes devices: a device removal,
+    /// or a person entry that ends a membership.
+    pub fn removal(&self) -> Option<(&[(WriterId, Seq)], &[u8; DISCOVERY_KEY_BYTES])> {
+        match self {
+            Self::Removal {
+                cutoffs,
+                discovery_key,
+            } => Some((cutoffs, discovery_key)),
+            Self::Person {
+                removal: Some(removal),
+                ..
+            } => Some((&removal.cutoffs, &removal.discovery_key)),
+            _ => None,
+        }
+    }
+
+    /// Whether the anchor mirrored the person entry from the parent space.
+    pub fn inherited(&self) -> bool {
+        matches!(
+            self,
+            Self::Person {
+                inherited: true,
+                ..
+            }
+        )
+    }
+
     fn encode(&self) -> Vec<u8> {
         let mut writer = Writer::default();
         match self {
@@ -1349,6 +1408,20 @@ impl Sequencing {
                 }
                 None => writer.u8(ENVELOPE_ABSENT),
             },
+            Self::Person { inherited, removal } => {
+                let mut flags = 0;
+                if *inherited {
+                    flags |= PERSON_INHERITED;
+                }
+                if removal.is_some() {
+                    flags |= PERSON_REMOVAL;
+                }
+                writer.u8(flags);
+                if let Some(removal) = removal {
+                    encode_cutoffs(&mut writer, &removal.cutoffs);
+                    writer.raw(&removal.discovery_key);
+                }
+            }
             Self::Opaque(bytes) => writer.raw(bytes),
         }
         writer.into_bytes()
@@ -1364,13 +1437,34 @@ impl Sequencing {
             | Entry::KeyEpoch(_)
             | Entry::RecoveryKey(_)
             | Entry::ServerConfig(_)
-            | Entry::PersonAdmit(_)
-            | Entry::PersonAccess(_)
-            | Entry::PersonRemove(_)
             | Entry::PersonDevice(_)
-            | Entry::PersonDeviceRemove(_)
             | Entry::SpaceParent(_)
             | Entry::SpaceClose => Self::Empty,
+            Entry::PersonAdmit(_)
+            | Entry::PersonAccess(_)
+            | Entry::PersonRemove(_)
+            | Entry::PersonDeviceRemove(_) => {
+                let flags = reader.u8()?;
+                if flags & !(PERSON_INHERITED | PERSON_REMOVAL) != 0 {
+                    return Err(CodecError::Malformed("person sequencing flags"));
+                }
+                let removal = if flags & PERSON_REMOVAL != 0 {
+                    Some(PersonRemoval {
+                        cutoffs: decode_cutoffs(
+                            &mut reader,
+                            person_cutoff_bound(entry),
+                            "person removal cutoffs",
+                        )?,
+                        discovery_key: reader.array()?,
+                    })
+                } else {
+                    None
+                };
+                Self::Person {
+                    inherited: flags & PERSON_INHERITED != 0,
+                    removal,
+                }
+            }
             Entry::DeviceKey(_) => match reader.u8()? {
                 ENVELOPE_ABSENT => Self::DeviceKey { envelope: None },
                 ENVELOPE_PRESENT => Self::DeviceKey {
@@ -1415,16 +1509,32 @@ impl Sequencing {
                 | Entry::KeyEpoch(_)
                 | Entry::RecoveryKey(_)
                 | Entry::ServerConfig(_)
-                | Entry::PersonAdmit(_)
-                | Entry::PersonAccess(_)
-                | Entry::PersonRemove(_)
                 | Entry::PersonDevice(_)
-                | Entry::PersonDeviceRemove(_)
                 | Entry::SpaceParent(_)
                 | Entry::SpaceClose,
                 Self::Empty,
             )
-            | (Entry::Unknown { .. }, Self::Opaque(_)) => Ok(()),
+            | (Entry::Unknown { .. }, Self::Opaque(_))
+            | (
+                Entry::PersonAdmit(_) | Entry::PersonAccess(_),
+                Self::Person { removal: None, .. },
+            ) => Ok(()),
+            // A device removal always removes its device; a person removal leaves the person in
+            // while another grant of theirs, direct or inherited, stands.
+            (Entry::PersonDeviceRemove(_), Self::Person { removal: None, .. }) => {
+                Err(CodecError::Malformed("device removal without cutoffs"))
+            }
+            (
+                Entry::PersonRemove(_) | Entry::PersonDeviceRemove(_),
+                Self::Person { removal, .. },
+            ) => match removal {
+                Some(removal) => validate_cutoffs(
+                    &removal.cutoffs,
+                    person_cutoff_bound(entry),
+                    "person removal cutoffs",
+                ),
+                None => Ok(()),
+            },
             (Entry::DeviceKey(device_key), Self::DeviceKey { envelope }) => match envelope {
                 Some(envelope) if envelope.recipient != device_key.encryption_key.key_id() => {
                     Err(CodecError::Malformed("device key envelope"))
@@ -1630,11 +1740,23 @@ pub enum ProposalRejection {
     /// The bind names the log's own space, a root another bind already took, or a space that
     /// already has a root.
     ScopeTaken,
+    /// The proposing device belongs to no admitted person, or the entry names a person or a
+    /// device of a person who is not admitted.
+    UnknownPerson,
+    /// The admitted person already holds the grant the entry would add.
+    PersonAdmitted,
+    /// The proposing device's person lacks the capability the entry needs.
+    NotPermitted,
+    /// The entry grants a capability the proposing device's person does not hold, or grants
+    /// managing the space without managing members.
+    AboveOwnAccess,
+    /// The entry would change or remove the owner.
+    NamesOwner,
 }
 
 impl ProposalRejection {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 25] = [
         Self::NotAnchor,
         Self::WrongSpace,
         Self::NotAdmin,
@@ -1655,6 +1777,11 @@ impl ProposalRejection {
         Self::AnchorOnly,
         Self::RotationPending,
         Self::ScopeTaken,
+        Self::UnknownPerson,
+        Self::PersonAdmitted,
+        Self::NotPermitted,
+        Self::AboveOwnAccess,
+        Self::NamesOwner,
     ];
 
     /// Wire value.
@@ -1680,6 +1807,11 @@ impl ProposalRejection {
             Self::AnchorOnly => 17,
             Self::RotationPending => 18,
             Self::ScopeTaken => 19,
+            Self::UnknownPerson => 20,
+            Self::PersonAdmitted => 21,
+            Self::NotPermitted => 22,
+            Self::AboveOwnAccess => 23,
+            Self::NamesOwner => 24,
         }
     }
 
@@ -1711,6 +1843,11 @@ impl ProposalRejection {
             Self::AnchorOnly => "anchor_only",
             Self::RotationPending => "rotation_pending",
             Self::ScopeTaken => "scope_taken",
+            Self::UnknownPerson => "unknown_person",
+            Self::PersonAdmitted => "person_admitted",
+            Self::NotPermitted => "not_permitted",
+            Self::AboveOwnAccess => "above_own_access",
+            Self::NamesOwner => "names_owner",
         }
     }
 }

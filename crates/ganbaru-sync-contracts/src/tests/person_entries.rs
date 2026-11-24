@@ -1,17 +1,17 @@
 use super::fixtures::{
     GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, GUEST_DEVICE_ID, admin_key, device_key, golden_charter,
     golden_device_certificate, golden_person_entries, guest_device_certificate, guest_person,
-    person, proposal, space,
+    person, proposal, space, writer_id_for_index,
 };
 use super::golden::assert_vector;
-use crate::bounds::{MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES};
+use crate::bounds::{MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES, MAX_REMOVAL_CUTOFFS};
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
 use crate::signing::DEVICE_PROPOSAL_DOMAIN;
 use crate::{
     AccessLevel, AdminPublicKey, AuthorizationError, AuthorizationRecord, Capabilities,
     DeviceCertificateError, Entry, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove,
-    PersonRemove, Proposal, Sequencing, SignedDeviceCertificate, SignedProposal,
+    PersonRemoval, PersonRemove, Proposal, Sequencing, SignedDeviceCertificate, SignedProposal,
     sign_device_certificate, sign_device_proposal, sign_proposal,
 };
 use ganbaru_contacts::PersonPublicKey;
@@ -398,23 +398,195 @@ fn malformed_person_entries_are_refused() {
     );
 }
 
+fn sequenced(entry: Entry, sequencing: Sequencing) -> AuthorizationRecord {
+    AuthorizationRecord {
+        epoch: 0,
+        revision: 5,
+        previous_entry_hash: [0x0d; 32],
+        anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
+        proposal: proposal(entry, 0),
+        sequencing,
+    }
+}
+
+/// The wire form of person sequencing, written out independently of the codec: a flags byte,
+/// then for a removal the cutoff count, each writer and sequence, and the discovery key.
+fn person_sequencing_bytes(sequencing: &Sequencing) -> Vec<u8> {
+    let Sequencing::Person { inherited, removal } = sequencing else {
+        panic!("person sequencing");
+    };
+    let mut writer = Writer::default();
+    writer.u8(u8::from(*inherited) | if removal.is_some() { 2 } else { 0 });
+    if let Some(removal) = removal {
+        writer.u16(removal.cutoffs.len() as u16);
+        for (writer_id, seq) in &removal.cutoffs {
+            writer.raw(writer_id.as_bytes());
+            writer.u64(*seq);
+        }
+        writer.raw(&removal.discovery_key);
+    }
+    writer.into_bytes()
+}
+
+/// Replaces the sequencing bytes of an encoded record, its last field, with `sequencing`.
+fn with_sequencing_bytes(record: &AuthorizationRecord, sequencing: &[u8]) -> Vec<u8> {
+    let encoded = record.encode();
+    let old = person_sequencing_bytes(&record.sequencing).len();
+    let mut writer = Writer::default();
+    writer.raw(&encoded[..encoded.len() - old - 4]);
+    writer.bytes_u32(sequencing);
+    writer.into_bytes()
+}
+
+fn person_removal(cutoffs: usize) -> Sequencing {
+    Sequencing::Person {
+        inherited: false,
+        removal: Some(PersonRemoval {
+            cutoffs: (1..=cutoffs)
+                .map(|index| (writer_id_for_index(index as u16), 1))
+                .collect(),
+            discovery_key: [0xd3; 32],
+        }),
+    }
+}
+
+fn golden(name: &str) -> AuthorizationRecord {
+    let (_, entry, sequencing) = golden_person_entries()
+        .into_iter()
+        .find(|(golden, ..)| *golden == name)
+        .expect("golden person entry");
+    sequenced(entry, sequencing)
+}
+
 #[test]
-fn person_entries_take_empty_sequencing_only() {
-    for (name, entry, _) in golden_person_entries() {
-        let record = AuthorizationRecord {
-            epoch: 0,
-            revision: 5,
-            previous_entry_hash: [0x0d; 32],
-            anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
-            proposal: proposal(entry, 0),
-            sequencing: Sequencing::Removal {
+fn person_entries_take_their_own_sequencing_shape_only() {
+    for (name, entry, sequencing) in golden_person_entries() {
+        let record = sequenced(entry.clone(), sequencing);
+        assert_eq!(
+            AuthorizationRecord::decode(&record.encode()).as_ref(),
+            Ok(&record),
+            "{name}"
+        );
+        let foreign = sequenced(
+            entry,
+            Sequencing::Removal {
                 cutoffs: Vec::new(),
                 discovery_key: [0xd3; 32],
             },
-        };
+        );
+        assert!(
+            AuthorizationRecord::decode(&foreign.encode()).is_err(),
+            "{name}"
+        );
+    }
+
+    let guest = guest_person().public_key();
+    let admit = Entry::PersonAdmit(PersonAdmit {
+        person_key: guest,
+        capabilities: Capabilities::COMMENT,
+        expires_at_ms: None,
+    });
+    let device_remove = Entry::PersonDeviceRemove(PersonDeviceRemove {
+        person_key: guest,
+        device_id: GUEST_DEVICE_ID.to_string(),
+    });
+    let device = Entry::PersonDevice(PersonDevice {
+        certificate: golden_device_certificate(),
+    });
+    let refused = [
+        ("admit with a removal", admit.clone(), person_removal(1)),
+        (
+            "device removal without cutoffs",
+            device_remove.clone(),
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+            },
+        ),
+        (
+            "device removal over the device bound",
+            device_remove,
+            person_removal(MAX_REMOVAL_CUTOFFS + 1),
+        ),
+        (
+            "person sequencing on a device",
+            device,
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+            },
+        ),
+        ("admit with empty sequencing", admit, Sequencing::Empty),
+    ];
+    for (name, entry, sequencing) in refused {
+        let record = sequenced(entry, sequencing);
+        assert!(record.validate().is_err(), "{name}");
         assert!(
             AuthorizationRecord::decode(&record.encode()).is_err(),
             "{name}"
         );
     }
+
+    let remove = sequenced(
+        Entry::PersonRemove(PersonRemove { person_key: guest }),
+        person_removal(MAX_REMOVAL_CUTOFFS + 1),
+    );
+    assert_eq!(
+        AuthorizationRecord::decode(&remove.encode()).as_ref(),
+        Ok(&remove),
+        "a person removal lists every writer of the space"
+    );
+}
+
+#[test]
+fn person_sequencing_refuses_unknown_flags_and_trailing_bytes() {
+    let admit = golden("authorization-person-admit");
+    assert_eq!(person_sequencing_bytes(&admit.sequencing), [0]);
+    for flags in [1 << 2, 1 << 7] {
+        assert!(
+            AuthorizationRecord::decode(&with_sequencing_bytes(&admit, &[flags])).is_err(),
+            "{flags:#x}"
+        );
+    }
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&admit, &[])).is_err());
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&admit, &[0, 0])).is_err());
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing_bytes(&admit, &[0])).as_ref(),
+        Ok(&admit)
+    );
+
+    let remove = golden("authorization-person-remove");
+    let bytes = person_sequencing_bytes(&remove.sequencing);
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing_bytes(&remove, &bytes)).as_ref(),
+        Ok(&remove),
+        "the independent wire form matches the codec"
+    );
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&remove, &trailing)).is_err());
+    let mut truncated = bytes;
+    truncated.pop();
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&remove, &truncated)).is_err());
+}
+
+#[test]
+fn sequencing_reports_removals_and_inheritance() {
+    let removal = person_removal(2);
+    let (cutoffs, key) = removal.removal().expect("person removal");
+    assert_eq!(cutoffs.len(), 2);
+    assert_eq!(key, &[0xd3; 32]);
+    assert!(!removal.inherited());
+    let mirrored = Sequencing::Person {
+        inherited: true,
+        removal: None,
+    };
+    assert!(mirrored.inherited());
+    assert!(mirrored.removal().is_none());
+    let device = Sequencing::Removal {
+        cutoffs: Vec::new(),
+        discovery_key: [0xd6; 32],
+    };
+    assert_eq!(device.removal().map(|(_, key)| *key), Some([0xd6; 32]));
+    assert!(Sequencing::Empty.removal().is_none());
 }

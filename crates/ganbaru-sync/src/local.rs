@@ -216,6 +216,22 @@ pub async fn forget_staged_local_devices(conn: &mut SqliteConnection) -> SyncRes
     Ok(())
 }
 
+/// Deletes the derived binds a staged snapshot copy holds for the log of `space` and their
+/// cutoffs. A space kept without a charter has no log to derive them from, so only the
+/// sender wrote them and they must not vouch for any child.
+pub async fn forget_staged_binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<()> {
+    for statement in [
+        "DELETE FROM sync_bind_cutoffs WHERE space_id = ?",
+        "DELETE FROM sync_binds WHERE space_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(space.as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Whether local captures wait to be sealed.
 pub async fn has_pending_captures(conn: &mut SqliteConnection) -> SyncResult<bool> {
     let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_capture)")

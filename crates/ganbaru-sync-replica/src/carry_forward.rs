@@ -177,9 +177,11 @@ async fn reverify_all(
 ///
 /// An active shared space is trusted when its verified parent binds its charter, or when `live`
 /// already holds that same charter, whose records are then merged. One without a charter is
-/// kept only while a verified bind names it and it stores no records. Any other active shared
-/// space refuses the copy, because nothing the receiver trusts vouches for its founder. A
-/// closed space neither seals nor serves, so it is kept as the copy holds it.
+/// kept only while a verified bind names it and it stores no records, loses the binds the copy
+/// holds for it, and verifies no child. Any other active shared space refuses the copy,
+/// because nothing the receiver trusts vouches for its founder. A closed space neither seals
+/// nor serves, so it is kept as the copy holds it, unless `live` holds it active under the
+/// same charter.
 pub async fn reverify_staged_shared(
     engine: &Engine,
     staged: &mut SqliteConnection,
@@ -190,9 +192,13 @@ pub async fn reverify_staged_shared(
     local::forget_staged_local_devices(staged)
         .await
         .map_err(|error| format!("clear the copy's local devices: {error}"))?;
-    let mut pending: Vec<StagedSharedSpace> = local::staged_shared_spaces(staged)
+    let staged_spaces = local::staged_shared_spaces(staged)
         .await
-        .map_err(|error| format!("read the copy's shared spaces: {error}"))?
+        .map_err(|error| format!("read the copy's shared spaces: {error}"))?;
+    if let Some(live) = live.as_deref_mut() {
+        refuse_closed_live_spaces(&staged_spaces, live).await?;
+    }
+    let mut pending: Vec<StagedSharedSpace> = staged_spaces
         .into_iter()
         .filter(|space| space.active)
         .collect();
@@ -209,10 +215,12 @@ pub async fn reverify_staged_shared(
             break;
         }
         for space in ready {
+            // Only a space rebuilt under its charter vouches for its children: the binds of a
+            // charterless one come from the sender alone.
             if reverify_shared(engine, staged, live.as_deref_mut(), &space, now_ms).await? {
                 rebuilt += 1;
+                verified.insert(space.space);
             }
-            verified.insert(space.space);
         }
     }
     if pending.is_empty() {
@@ -220,6 +228,32 @@ pub async fn reverify_staged_shared(
     } else {
         Err(UNTRUSTED_SHARED_SPACE.to_string())
     }
+}
+
+/// Refuses a copy that marks closed a shared space the live vault holds active under the same
+/// charter. Closing follows a bind the live log does not show dropped, so the sender would
+/// otherwise stop this device taking part in a space it still belongs to.
+async fn refuse_closed_live_spaces(
+    staged: &[StagedSharedSpace],
+    live: &mut SqliteConnection,
+) -> Result<(), String> {
+    let live_spaces = local::staged_shared_spaces(live)
+        .await
+        .map_err(|error| format!("read the live shared spaces: {error}"))?;
+    for space in staged.iter().filter(|space| !space.active) {
+        let held = live_spaces.iter().any(|held| {
+            held.space == space.space
+                && held.active
+                && held.charter.is_some()
+                && held.charter == space.charter
+        });
+        if held {
+            return Err(
+                "the copy closes a shared space this device still takes part in".to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Error for a staged active shared space nothing the receiver trusts vouches for.
@@ -244,6 +278,9 @@ async fn reverify_shared(
         if bound.is_empty() || space.has_records {
             return Err(UNTRUSTED_SHARED_SPACE.to_string());
         }
+        local::forget_staged_binds(staged, space.space)
+            .await
+            .map_err(|error| format!("clear the copy's unverified binds: {error}"))?;
         return Ok(false);
     };
     if charter.charter.space != space.space || charter.charter.shared_space_id().is_none() {

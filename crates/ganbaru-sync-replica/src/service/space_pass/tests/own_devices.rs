@@ -5,6 +5,7 @@
 use super::*;
 use crate::{backup, carry_forward};
 use ganbaru_sync::local;
+use ganbaru_sync_contracts::SpaceKind;
 use sqlx::Connection as _;
 
 /// The personal space of `device` and its charter.
@@ -41,17 +42,54 @@ async fn edit_copy(
     charter: &SignedCharter,
     space: SpaceId,
 ) {
+    run_on_copy(
+        path,
+        statement,
+        &[charter.encode(), space.as_bytes().to_vec()],
+    )
+    .await;
+}
+
+/// Runs `statement` with `binds` bound in order on the database at `path`.
+async fn run_on_copy(path: &std::path::Path, statement: &str, binds: &[Vec<u8>]) {
     let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
     let mut conn = sqlx::SqliteConnection::connect_with(&options)
         .await
         .expect("open copy");
-    sqlx::query(sqlx::AssertSqlSafe(statement))
-        .bind(charter.encode())
-        .bind(space.as_bytes().as_slice())
-        .execute(&mut conn)
-        .await
-        .expect("edit copy");
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(statement));
+    for bind in binds {
+        query = query.bind(bind.clone());
+    }
+    query.execute(&mut conn).await.expect("edit copy");
     conn.close().await.expect("close copy");
+}
+
+/// How many derived binds the database at `path` holds for the log of `space`.
+async fn copy_binds(path: &std::path::Path, space: SpaceId) -> i64 {
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
+    let mut conn = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .expect("open copy");
+    let count = sqlx::query_scalar("SELECT COUNT(*) FROM sync_binds WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(&mut conn)
+        .await
+        .expect("count binds");
+    conn.close().await.expect("close copy");
+    count
+}
+
+/// A shared charter under `parent` signed by a key no device of the pair holds.
+fn stranger_charter(template: &SignedCharter, parent: SpaceId) -> SignedCharter {
+    let stranger = PersonKeyPair::from_seed(&[9; 32]).expect("stranger seed");
+    let mut forged = template.charter.clone();
+    forged.founder = stranger.public_key();
+    forged.anchor_device_id = "device-stranger".to_string();
+    if let SpaceKind::Shared { parent: named, .. } = &mut forged.kind {
+        *named = parent;
+    }
+    forged.space = forged.shared_space_id().expect("shared space id");
+    sign_charter(&forged, &stranger).expect("sign charter")
 }
 
 /// Verifies the copy at `path` on the member, as a device receiving its own vault does.
@@ -185,12 +223,7 @@ fn a_snapshot_with_a_shared_space_its_parent_does_not_bind_is_refused() {
         assert!(error.contains("no verified bind"), "{error}");
 
         // An active space no bind names, with a charter signed by someone else.
-        let stranger = PersonKeyPair::from_seed(&[9; 32]).expect("stranger seed");
-        let mut unbound = one.charter.clone();
-        unbound.founder = stranger.public_key();
-        unbound.anchor_device_id = "device-stranger".to_string();
-        unbound.space = unbound.shared_space_id().expect("shared space id");
-        let unbound = sign_charter(&unbound, &stranger).expect("sign charter");
+        let unbound = stranger_charter(&one, SpaceId::personal(VAULT_ID));
         let copy = snapshot(&pair.coordinator, "unbound.sqlite").await;
         edit_copy(
             &copy,
@@ -218,6 +251,98 @@ fn a_snapshot_with_a_shared_space_its_parent_does_not_bind_is_refused() {
         verify_on_member(&pair, &copy)
             .await
             .expect("a closed space is inert");
+    });
+}
+
+/// Strips the copy at `path` of the charter and records of `space` and plants a bind of its
+/// log naming `child` under `digest`, as a sender forging a nested space would.
+async fn strip_and_plant_bind(
+    path: &std::path::Path,
+    space: SpaceId,
+    child: SpaceId,
+    digest: [u8; 32],
+) {
+    run_on_copy(
+        path,
+        "DELETE FROM sync_auth_envelopes WHERE space_id = ?1",
+        &[space.as_bytes().to_vec()],
+    )
+    .await;
+    run_on_copy(
+        path,
+        "UPDATE sync_spaces SET charter = NULL WHERE space_id = ?1",
+        &[space.as_bytes().to_vec()],
+    )
+    .await;
+    run_on_copy(
+        path,
+        "INSERT INTO sync_binds
+             (space_id, revision, child_space_id, scope_kind, root_key, charter_digest, outcome)
+         VALUES (?1, 99, ?2, 'project', 'three', ?3, 'applied')",
+        &[
+            space.as_bytes().to_vec(),
+            child.as_bytes().to_vec(),
+            digest.to_vec(),
+        ],
+    )
+    .await;
+}
+
+#[test]
+fn a_charterless_space_vouches_for_no_child() {
+    block_on(|| async {
+        let (pair, one, _two) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        let forged = stranger_charter(&one, space);
+
+        // A bound space kept without a charter or records loses the binds the sender wrote.
+        let copy = snapshot(&pair.coordinator, "charterless-binds.sqlite").await;
+        strip_and_plant_bind(&copy, space, forged.charter.space, forged.hash()).await;
+        assert_eq!(copy_binds(&copy, space).await, 1);
+        verify_on_member(&pair, &copy)
+            .await
+            .expect("a bound space without a charter or records is kept");
+        assert_eq!(copy_binds(&copy, space).await, 0);
+
+        // The same planted bind does not vouch for a forged grandchild under that space.
+        let copy = snapshot(&pair.coordinator, "forged-grandchild.sqlite").await;
+        strip_and_plant_bind(&copy, space, forged.charter.space, forged.hash()).await;
+        run_on_copy(
+            &copy,
+            "INSERT INTO sync_spaces
+                 (space_id, vault_id, kind, parent_space_id, created_at_ms, charter)
+             SELECT ?2, vault_id, 'shared', ?3, 0, ?1 FROM sync_spaces
+             WHERE kind = 'personal'",
+            &[
+                forged.encode(),
+                forged.charter.space.as_bytes().to_vec(),
+                space.as_bytes().to_vec(),
+            ],
+        )
+        .await;
+        let error = verify_on_member(&pair, &copy)
+            .await
+            .expect_err("a forged grandchild under a charterless space is refused");
+        assert!(error.contains("no verified bind"), "{error}");
+    });
+}
+
+#[test]
+fn a_copy_closing_a_space_this_device_takes_part_in_is_refused() {
+    block_on(|| async {
+        let (pair, one, _two) = pair_with_three_spaces().await;
+        let copy = snapshot(&pair.coordinator, "closed-live.sqlite").await;
+        edit_copy(
+            &copy,
+            "UPDATE sync_spaces SET state = 'closed' WHERE ?1 IS NOT NULL AND space_id = ?2",
+            &one,
+            one.charter.space,
+        )
+        .await;
+        let error = verify_on_member(&pair, &copy)
+            .await
+            .expect_err("closing a space the member holds active is refused");
+        assert!(error.contains("still takes part in"), "{error}");
     });
 }
 

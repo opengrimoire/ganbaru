@@ -26,6 +26,7 @@ pub mod relay;
 pub mod reset;
 pub mod serve;
 pub mod service;
+pub mod spaces;
 mod wire;
 pub mod writer;
 

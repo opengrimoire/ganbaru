@@ -772,7 +772,10 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     phone_registry.close_all().await.expect("close phone pools");
     let mut hub_stable = VersionVector::new();
     hub_stable.set(hub_space.writer.id(), 1);
-    stability.publish(VAULT_ID, hub_stable);
+    stability.publish(
+        ganbaru_sync_contracts::SpaceId::personal(VAULT_ID),
+        hub_stable,
+    );
     let hub_envelopes = count_rows(&hub_pool, "SELECT COUNT(*) FROM sync_auth_envelopes").await;
 
     let host = open_host();
@@ -846,7 +849,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let answer = removed_hub
         .respond(ganbaru_handoff::protocol::ControlMessage::SyncHello {
             protocol_version: ganbaru_handoff::protocol::PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: PHONE_DEVICE.to_string(),
             manifest_version: engine.manifest().version,
             stored: Vec::new(),

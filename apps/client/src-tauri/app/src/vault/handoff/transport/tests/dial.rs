@@ -189,7 +189,7 @@ async fn a_coordinator_dial_passes_foreign_and_silent_endpoints_and_remembers_th
         &mut stream,
         &ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-1".to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
             device_id: "device-phone".to_string(),
             known: Vec::new(),
         },
@@ -277,7 +277,7 @@ async fn discovery_reaches_a_coordinator_that_moved_after_every_known_endpoint_f
         &mut stream,
         &ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: "vault-1".to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
             device_id: "device-phone".to_string(),
             known: Vec::new(),
         },

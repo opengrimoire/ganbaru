@@ -4,12 +4,12 @@
 use super::{
     DirectTransport, Exchange, ForkedVault, HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE,
     block_on, contact_source, done, hub, member_hub, open_hub, phone_ids, png, reference,
-    tablet_ids, test_contact,
+    space_hex, tablet_ids, test_contact,
 };
 use crate::assets::{AssetMemory, AssetTransfer, MAX_ASSET_PASS_BYTES};
 use crate::client::SyncTransport;
 use crate::hub::{BOOTSTRAP_REQUIRED, HubStability, SyncHub};
-use crate::tests::{VAULT_ID, acquire, add_note};
+use crate::tests::{acquire, add_note};
 use crate::wire::{
     DEVICE_HELD, asset_key, asset_to_wire, forked_from_wire, hash_to_wire, ops_to_wire,
     vector_from_wire, vector_to_wire,
@@ -72,7 +72,7 @@ fn hello(
 ) -> ControlMessage {
     ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         manifest_version: Engine::vault().manifest().version,
         stored: vector_to_wire(stored),
@@ -88,7 +88,7 @@ fn hello(
 fn hashes(device_id: &str, writer: WriterId) -> ControlMessage {
     ControlMessage::SyncHashes {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         writer: writer.to_hex(),
         from_seq: 1,
@@ -106,7 +106,7 @@ fn hash_list(response: ControlMessage) -> Vec<String> {
 fn evidence_request(device_id: &str, writer: WriterId, evidence: &[Vec<u8>]) -> ControlMessage {
     ControlMessage::SyncForkEvidence {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         writer: writer.to_hex(),
         evidence: ops_to_wire(evidence),
@@ -136,7 +136,7 @@ fn held_device_sees_only_its_own_writers() {
             .expect("authority writer");
         assert!(real.get(&vault.writer) > 1);
         let stability = HubStability::default();
-        stability.publish(VAULT_ID, real.clone());
+        stability.publish(super::personal_space(), real.clone());
         let transport = DirectTransport(
             SyncHub::new(open_hub(&vault.hub), watch::Sender::new(0))
                 .with_contact(contact_source(test_contact()))
@@ -147,7 +147,7 @@ fn held_device_sees_only_its_own_writers() {
         // A wait from nothing returns at once, since the authorization chain is servable.
         let wait = ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: TABLET_DEVICE.to_string(),
             known: Vec::new(),
         };
@@ -382,7 +382,7 @@ fn held_device_does_not_resend_foreign_operations() {
             .expect("phone operation");
         let push = ControlMessage::SyncPush {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: TABLET_DEVICE.to_string(),
             ops: ops_to_wire(&[next]),
         };
@@ -496,7 +496,7 @@ fn held_device_records_no_anchor_marks() {
 fn push(device_id: &str, ops: &[Vec<u8>]) -> ControlMessage {
     ControlMessage::SyncPush {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         ops: ops_to_wire(ops),
     }
@@ -514,7 +514,7 @@ fn push_result(response: ControlMessage) -> (VersionVector, Option<SyncRefusal>)
 fn pull(device_id: &str, known: &VersionVector) -> ControlMessage {
     ControlMessage::SyncPull {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         known: vector_to_wire(known),
         max_bytes: u32::try_from(SYNC_PAGE_BYTES).expect("page size fits"),
@@ -677,7 +677,7 @@ fn held_device_pull_hides_the_compacted_vector() {
 fn asset_query(device_id: &str, assets: &[AssetRef]) -> ControlMessage {
     ControlMessage::SyncAssetQuery {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT_ID.to_string(),
+        space_id: space_hex(),
         device_id: device_id.to_string(),
         assets: assets.iter().map(asset_to_wire).collect(),
     }

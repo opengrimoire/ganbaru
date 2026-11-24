@@ -1,0 +1,700 @@
+//! The hub per space: the space handshake, and the enrollment check each request of a shared
+//! space passes before the hub answers it.
+
+use super::{
+    HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, Unreserved, device_key, error_code, hub,
+    hub_keys, personal_space, png, reference,
+};
+use crate::assets::ASSET_UNAVAILABLE;
+use crate::authority::{self, Enrollment};
+use crate::client::SyncTransport;
+use crate::spaces::{PeerSpace, handshake, head_digest};
+use crate::tests::{NOW_MS, VAULT_ID, acquire, block_on, person};
+use crate::wire::{asset_to_wire, bytes_to_wire};
+use ganbaru_handoff::protocol::{
+    ControlMessage, PROTOCOL_VERSION, SyncSpaceHead, encode_sync_proposal,
+};
+use ganbaru_sync::{Engine, LocalWriter, SpaceContext};
+use ganbaru_sync_contracts::{
+    Charter, DeviceKind, RowKey, ScopeKind, ScopeRoot, SignedCertificate, SpaceId, SpaceKind,
+    VersionVector, WriterCertificate, WriterKeyPair, sign_certificate, sign_charter,
+};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+
+/// The key of the writer the hub sequences the shared space rooted at `root` with. A writer
+/// key belongs to one space.
+fn writer_key(root: &str) -> WriterKeyPair {
+    WriterKeyPair::from_seed(&Sha256::digest(root.as_bytes()).into()).expect("writer seed")
+}
+
+/// Founds a shared space rooted at the project `root` on the hub replica, anchored by the hub,
+/// and enrolls `devices` in it.
+async fn share(replica: &Replica, root: &str, devices: &[(&str, u8)]) -> SpaceContext {
+    let anchor = hub_keys();
+    let founder = person();
+    let mut charter = Charter {
+        space: replica.ctx.space,
+        founder: founder.public_key(),
+        kind: SpaceKind::Shared {
+            parent: replica.ctx.space,
+            root: ScopeRoot {
+                kind: ScopeKind::Project,
+                key: RowKey::new(root).expect("root key"),
+            },
+        },
+        anchor_device_id: HUB_DEVICE.to_string(),
+        anchor_device_key: anchor.device.public_key(),
+        anchor_tls_fingerprint: [23; 32],
+        anchor_admin_key: anchor.admin.public_key(),
+        recovery_admin_key: anchor.recovery.admin,
+        discovery_key: [24; 32],
+        created_at_ms: i64::try_from(NOW_MS).expect("clock"),
+    };
+    charter.space = charter.shared_space_id().expect("shared space id");
+    let charter = sign_charter(&charter, &founder).expect("sign charter");
+    let ctx = SpaceContext {
+        space: charter.charter.space,
+        person_key: founder.public_key(),
+    };
+    let mut conn = acquire(&replica.pool).await;
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, state, created_at_ms)
+         VALUES (?, ?, 'shared', ?, 'active', 1)",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(VAULT_ID)
+    .bind(replica.ctx.space.as_bytes().as_slice())
+    .execute(&mut *conn)
+    .await
+    .expect("record shared space");
+    replica
+        .engine
+        .install_charter(&mut conn, &ctx, &charter)
+        .await
+        .expect("install shared charter");
+    let key = writer_key(root);
+    let certificate: SignedCertificate = sign_certificate(
+        &WriterCertificate {
+            writer_key: key.public_key(),
+            device_id: HUB_DEVICE.to_string(),
+            device_key: anchor.device.public_key(),
+            created_at_ms: i64::try_from(NOW_MS).expect("clock"),
+            predecessor: None,
+        },
+        &anchor.device,
+    )
+    .expect("certify authority writer");
+    let mut reservation = Unreserved;
+    for (device_id, fingerprint) in devices {
+        let mut writer = LocalWriter {
+            key: &key,
+            certificate: &certificate,
+            reservation: &mut reservation,
+            keys: None,
+        };
+        authority::enroll(
+            &replica.engine,
+            &mut conn,
+            &ctx,
+            &anchor.admin,
+            &mut writer,
+            Enrollment {
+                device_id: (*device_id).to_string(),
+                device_key: device_key(device_id).public_key(),
+                tls_fingerprint: [*fingerprint; 32],
+                label: (*device_id).to_string(),
+                device_kind: DeviceKind::Mobile,
+            },
+            NOW_MS,
+        )
+        .await
+        .expect("enroll device");
+    }
+    ctx
+}
+
+/// Removes `device_id` from the shared space `ctx` rooted at `root` on the hub replica.
+async fn unshare(replica: &Replica, root: &str, ctx: &SpaceContext, device_id: &str) {
+    let anchor = hub_keys();
+    let key = writer_key(root);
+    let certificate: SignedCertificate = sign_certificate(
+        &WriterCertificate {
+            writer_key: key.public_key(),
+            device_id: HUB_DEVICE.to_string(),
+            device_key: anchor.device.public_key(),
+            created_at_ms: i64::try_from(NOW_MS).expect("clock"),
+            predecessor: None,
+        },
+        &anchor.device,
+    )
+    .expect("certify authority writer");
+    let mut reservation = Unreserved;
+    let mut writer = LocalWriter {
+        key: &key,
+        certificate: &certificate,
+        reservation: &mut reservation,
+        keys: None,
+    };
+    let mut conn = acquire(&replica.pool).await;
+    authority::remove(
+        &replica.engine,
+        &mut conn,
+        ctx,
+        &anchor.admin,
+        &mut writer,
+        device_id,
+        NOW_MS,
+    )
+    .await
+    .expect("remove device");
+}
+
+/// The head digest the hub replica holds of `ctx`.
+async fn digest(replica: &Replica, ctx: &SpaceContext) -> String {
+    let mut conn = acquire(&replica.pool).await;
+    let view = replica
+        .engine
+        .authorization(&mut conn, ctx)
+        .await
+        .expect("authorization");
+    let stored = replica
+        .engine
+        .stored_vector(&mut conn, ctx)
+        .await
+        .expect("stored vector");
+    head_digest(&ctx.space, view.as_ref(), &stored)
+}
+
+fn hello(space: &SpaceId, device_id: &str) -> ControlMessage {
+    ControlMessage::SyncHello {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: device_id.to_string(),
+        manifest_version: Engine::vault().manifest().version,
+        stored: Vec::new(),
+        probe: None,
+        listening: Vec::new(),
+    }
+}
+
+fn record_get(space: &SpaceId, device_id: &str) -> ControlMessage {
+    ControlMessage::SyncRecordGet {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: device_id.to_string(),
+        hashes: Vec::new(),
+        writers: Vec::new(),
+    }
+}
+
+/// Every request a device can name a space in, from `device_id` for `space`.
+fn every_request(space: &SpaceId, device_id: &str, replica: &Replica) -> Vec<ControlMessage> {
+    let space_id = space.to_hex();
+    let device_id = device_id.to_string();
+    let writer = replica.writer.id().to_hex();
+    let image = png(64, 7);
+    let asset = asset_to_wire(&reference(&image));
+    vec![
+        hello(space, &device_id),
+        ControlMessage::SyncPush {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            ops: Vec::new(),
+        },
+        ControlMessage::SyncPull {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            known: Vec::new(),
+            max_bytes: 1_024,
+        },
+        ControlMessage::SyncWait {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            known: Vec::new(),
+        },
+        ControlMessage::SyncHashes {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            writer: writer.clone(),
+            from_seq: 1,
+            limit: 16,
+        },
+        ControlMessage::SyncForkEvidence {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            writer: writer.clone(),
+            evidence: Vec::new(),
+        },
+        ControlMessage::SyncWriterHead {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            writer,
+        },
+        ControlMessage::SyncAssetQuery {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            assets: vec![asset.clone()],
+        },
+        ControlMessage::SyncAssetGet {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            asset: asset.clone(),
+            offset: 0,
+        },
+        ControlMessage::SyncAssetPut {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            asset,
+            offset: 0,
+            data: bytes_to_wire(&image),
+        },
+        ControlMessage::SyncPropose {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            proposal: encode_sync_proposal(
+                &authority::propose(
+                    *space,
+                    [0; 32],
+                    &hub_keys().admin,
+                    authority::remove_entry(TABLET_DEVICE),
+                    NOW_MS,
+                )
+                .expect("sign proposal"),
+            ),
+        },
+        ControlMessage::SyncForward {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            settled: Vec::new(),
+        },
+        ControlMessage::SyncRecords {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_id.clone(),
+            device_id: device_id.clone(),
+            cursor: Vec::new(),
+            max_bytes: 1_024,
+        },
+        record_get(space, &device_id),
+        ControlMessage::SyncRecordPush {
+            protocol_version: PROTOCOL_VERSION,
+            space_id,
+            device_id,
+            records: Vec::new(),
+        },
+    ]
+}
+
+fn offer(spaces: &[(SpaceId, Option<String>)]) -> BTreeMap<SpaceId, Option<String>> {
+    spaces.iter().cloned().collect()
+}
+
+#[test]
+fn a_device_enrolled_in_one_space_is_refused_every_request_of_another() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-refuse", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let closed = share(&hub_replica, "project-closed", &[(TABLET_DEVICE, 30)]).await;
+        let (transport, _changes) = hub(&hub_replica);
+
+        for request in every_request(&closed.space, PHONE_DEVICE, &hub_replica) {
+            let name = format!("{request:?}");
+            assert_eq!(
+                error_code(transport.0.respond(request).await),
+                "member_unknown",
+                "{name}"
+            );
+        }
+
+        // A valid handshake for the space that enrolls the phone opens no other space.
+        let answered = handshake(
+            &transport,
+            PHONE_DEVICE,
+            &offer(&[(open.space, None), (closed.space, None)]),
+        )
+        .await
+        .expect("handshake");
+        assert_eq!(
+            answered,
+            vec![PeerSpace {
+                space: open.space,
+                in_step: false
+            }]
+        );
+        assert!(matches!(
+            transport.0.respond(hello(&open.space, PHONE_DEVICE)).await,
+            ControlMessage::SyncState { .. }
+        ));
+        for request in every_request(&closed.space, PHONE_DEVICE, &hub_replica) {
+            let name = format!("{request:?}");
+            assert_eq!(
+                error_code(transport.0.respond(request).await),
+                "member_unknown",
+                "{name}"
+            );
+        }
+
+        // A space the hub does not hold is answered like one that does not enroll the device.
+        let absent = SpaceId::personal("vault-absent");
+        for request in every_request(&absent, PHONE_DEVICE, &hub_replica) {
+            assert_eq!(
+                error_code(transport.0.respond(request).await),
+                "member_unknown"
+            );
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_names_only_offered_spaces_that_enroll_the_device() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-handshake", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let closed = share(&hub_replica, "project-closed", &[(TABLET_DEVICE, 30)]).await;
+        let (transport, _changes) = hub(&hub_replica);
+        let personal = personal_space();
+
+        // Only the offered space comes back, though the hub also enrolls the phone in another.
+        let answered = handshake(&transport, PHONE_DEVICE, &offer(&[(personal, None)]))
+            .await
+            .expect("handshake");
+        assert_eq!(
+            answered.iter().map(|peer| peer.space).collect::<Vec<_>>(),
+            vec![personal]
+        );
+
+        // A device no offered space enrolls learns nothing, not even that the spaces exist.
+        for device in ["device-stranger", PHONE_DEVICE] {
+            let answered = handshake(
+                &transport,
+                device,
+                &offer(&[
+                    (closed.space, None),
+                    (SpaceId::personal("vault-absent"), None),
+                ]),
+            )
+            .await
+            .expect("handshake");
+            assert!(answered.is_empty(), "{device}");
+        }
+        let stranger = handshake(
+            &transport,
+            "device-stranger",
+            &offer(&[(personal, None), (open.space, None)]),
+        )
+        .await
+        .expect("handshake");
+        assert!(stranger.is_empty());
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_handshake_reports_a_space_in_step_only_on_equal_head_digests() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-digest", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let (transport, _changes) = hub(&hub_replica);
+        let personal = personal_space();
+        let own = digest(&hub_replica, &open).await;
+        let stale = head_digest(&open.space, None, &VersionVector::default());
+        assert_ne!(own, stale);
+
+        let answered = handshake(
+            &transport,
+            PHONE_DEVICE,
+            &offer(&[
+                (personal, Some(stale.clone())),
+                (open.space, Some(own.clone())),
+            ]),
+        )
+        .await
+        .expect("handshake");
+        assert_eq!(
+            answered,
+            vec![
+                PeerSpace {
+                    space: personal.min(open.space),
+                    in_step: personal > open.space
+                },
+                PeerSpace {
+                    space: personal.max(open.space),
+                    in_step: personal < open.space
+                },
+            ]
+        );
+        let answered = handshake(
+            &transport,
+            PHONE_DEVICE,
+            &offer(&[(open.space, Some(stale))]),
+        )
+        .await
+        .expect("handshake");
+        assert_eq!(
+            answered,
+            vec![PeerSpace {
+                space: open.space,
+                in_step: false
+            }]
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_answers_a_device_a_shared_space_removed_with_records_only() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-removed", HUB_DEVICE).await;
+        let open = share(
+            &hub_replica,
+            "project-open",
+            &[(PHONE_DEVICE, 26), (TABLET_DEVICE, 30)],
+        )
+        .await;
+        unshare(&hub_replica, "project-open", &open, PHONE_DEVICE).await;
+        let (transport, _changes) = hub(&hub_replica);
+
+        let response = transport
+            .request(ControlMessage::SyncSpaces {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: PHONE_DEVICE.to_string(),
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: Some(digest(&hub_replica, &open).await),
+                }],
+            })
+            .await
+            .expect("handshake");
+        assert_eq!(
+            response,
+            ControlMessage::SyncSpaceList {
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: None,
+                }],
+            },
+            "a removed device gets no head digest"
+        );
+        assert_eq!(
+            error_code(transport.0.respond(hello(&open.space, PHONE_DEVICE)).await),
+            "member_removed"
+        );
+        assert!(matches!(
+            transport
+                .0
+                .respond(record_get(&open.space, PHONE_DEVICE))
+                .await,
+            ControlMessage::SyncRecordFound { .. }
+        ));
+        assert!(matches!(
+            transport.0.respond(hello(&open.space, TABLET_DEVICE)).await,
+            ControlMessage::SyncState { .. }
+        ));
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn a_hub_its_shared_space_removed_hides_the_space_from_a_device_it_never_enrolled() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-hub-removed", TABLET_DEVICE).await;
+        let open = share(
+            &hub_replica,
+            "project-open",
+            &[(TABLET_DEVICE, 30), (PHONE_DEVICE, 26)],
+        )
+        .await;
+        unshare(&hub_replica, "project-open", &open, TABLET_DEVICE).await;
+        let (transport, _changes) = hub(&hub_replica);
+        const STRANGER: &str = "device-stranger";
+        let absent = SpaceId::personal("vault-absent");
+
+        // The enrolled device learns that the hub was removed.
+        assert_eq!(
+            error_code(transport.0.respond(hello(&open.space, PHONE_DEVICE)).await),
+            crate::hub::HUB_REMOVED
+        );
+        // A device the space never enrolled gets the answer of a space the hub does not hold.
+        let refused = transport.0.respond(hello(&open.space, STRANGER)).await;
+        assert_eq!(error_code(refused.clone()), "member_unknown");
+        assert_eq!(refused, transport.0.respond(hello(&absent, STRANGER)).await);
+        let response = transport
+            .request(ControlMessage::SyncSpaces {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: STRANGER.to_string(),
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: None,
+                }],
+            })
+            .await
+            .expect("handshake");
+        assert_eq!(
+            response,
+            ControlMessage::SyncSpaceList { spaces: Vec::new() }
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_serves_no_assets_proposals_or_forwards_of_a_shared_space() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let (transport, _changes) = hub(&hub_replica);
+        for request in every_request(&open.space, PHONE_DEVICE, &hub_replica) {
+            match request {
+                ControlMessage::SyncAssetQuery { .. }
+                | ControlMessage::SyncAssetGet { .. }
+                | ControlMessage::SyncAssetPut { .. } => assert_eq!(
+                    error_code(transport.0.respond(request).await),
+                    ASSET_UNAVAILABLE
+                ),
+                ControlMessage::SyncPropose { .. } => assert_eq!(
+                    transport.0.respond(request).await,
+                    crate::wire::proposed_to_wire(Err(
+                        ganbaru_sync_contracts::ProposalRejection::NotAnchor
+                    ))
+                ),
+                ControlMessage::SyncForward { .. } => assert_eq!(
+                    transport.0.respond(request).await,
+                    ControlMessage::SyncForwarded {
+                        proposals: Vec::new()
+                    }
+                ),
+                _ => {}
+            }
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_refuses_a_device_linked_to_another_vault() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-linked", HUB_DEVICE).await;
+        let (transport, _changes) = hub(&hub_replica);
+        let personal = personal_space();
+        let handshake = || ControlMessage::SyncSpaces {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: PHONE_DEVICE.to_string(),
+            spaces: vec![SyncSpaceHead {
+                space_id: personal.to_hex(),
+                digest: None,
+            }],
+        };
+        for request in [hello(&personal, PHONE_DEVICE), handshake()] {
+            assert_eq!(
+                error_code(transport.0.respond_paired("vault-other", request).await),
+                "vault_mismatch"
+            );
+        }
+        assert!(matches!(
+            transport
+                .0
+                .respond_paired(VAULT_ID, hello(&personal, PHONE_DEVICE))
+                .await,
+            ControlMessage::SyncState { .. }
+        ));
+        // A linked device the log does not name yet is still answered for record exchange.
+        assert_eq!(
+            transport
+                .0
+                .respond_paired(
+                    VAULT_ID,
+                    ControlMessage::SyncSpaces {
+                        protocol_version: PROTOCOL_VERSION,
+                        device_id: "device-linked".to_string(),
+                        spaces: vec![SyncSpaceHead {
+                            space_id: personal.to_hex(),
+                            digest: None,
+                        }],
+                    }
+                )
+                .await,
+            ControlMessage::SyncSpaceList {
+                spaces: vec![SyncSpaceHead {
+                    space_id: personal.to_hex(),
+                    digest: None,
+                }],
+            }
+        );
+        hub_replica.close().await;
+    });
+}
+
+/// Answers every request with one fixed message.
+struct Fixed(ControlMessage);
+
+impl SyncTransport for Fixed {
+    async fn request(&self, _message: ControlMessage) -> Result<ControlMessage, String> {
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn a_hub_answer_naming_a_space_the_device_did_not_offer_is_refused() {
+    block_on(async {
+        let offered = SpaceId::personal("vault-offered");
+        let other = SpaceId::personal("vault-unoffered");
+        for space_id in [other.to_hex(), "not-a-space".to_string()] {
+            let peer = Fixed(ControlMessage::SyncSpaceList {
+                spaces: vec![SyncSpaceHead {
+                    space_id,
+                    digest: None,
+                }],
+            });
+            assert!(
+                handshake(&peer, PHONE_DEVICE, &offer(&[(offered, None)]))
+                    .await
+                    .is_err()
+            );
+        }
+        let peer = Fixed(ControlMessage::SyncOps {
+            ops: Vec::new(),
+            more: false,
+        });
+        assert!(
+            handshake(&peer, PHONE_DEVICE, &offer(&[(offered, None)]))
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn hub_head_digests_separate_spaces_logs_and_stored_operations() {
+    let space = SpaceId::personal("vault-digest");
+    let empty = VersionVector::default();
+    let stored: VersionVector = [(
+        ganbaru_sync_contracts::WriterId::from_bytes([9; ganbaru_sync_contracts::ids::ID_BYTES]),
+        3,
+    )]
+    .into_iter()
+    .collect();
+    let base = head_digest(&space, None, &empty);
+    assert_eq!(base, head_digest(&space, None, &empty));
+    assert_eq!(
+        base.len(),
+        ganbaru_handoff::protocol::SPACE_DIGEST_BYTES * 2
+    );
+    assert_ne!(
+        base,
+        head_digest(&SpaceId::personal("vault-other"), None, &empty)
+    );
+    assert_ne!(base, head_digest(&space, None, &stored));
+}

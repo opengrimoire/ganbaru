@@ -489,9 +489,20 @@ impl Replica {
     }
 }
 
+/// The personal space of the test vault.
+fn personal_space() -> ganbaru_sync_contracts::SpaceId {
+    ganbaru_sync_contracts::SpaceId::personal(VAULT_ID)
+}
+
+/// Hex of the personal space of the test vault, as sync requests name it.
+fn space_hex() -> String {
+    personal_space().to_hex()
+}
+
 fn phone_ids() -> PeerIds {
     PeerIds {
         vault_id: VAULT_ID.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
         device_id: PHONE_DEVICE.to_string(),
     }
 }
@@ -658,6 +669,7 @@ fn a_client_pulls_a_quarantined_backlog_once_until_the_quarantine_changes() {
         };
         let tablet_ids = PeerIds {
             vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: TABLET_DEVICE.to_string(),
         };
         let quarantined = BTreeSet::from([PHONE_DEVICE.to_string()]);
@@ -825,7 +837,7 @@ fn sync_states_carry_the_coordinator_contact_from_its_source() {
         let (transport, _changes) = hub(&hub_replica);
         let hello = ControlMessage::SyncHello {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: PHONE_DEVICE.to_string(),
             manifest_version: Engine::vault().manifest().version,
             stored: Vec::new(),
@@ -834,7 +846,7 @@ fn sync_states_carry_the_coordinator_contact_from_its_source() {
         };
         let wait = ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: PHONE_DEVICE.to_string(),
             known: Vec::new(),
         };
@@ -924,7 +936,7 @@ fn sync_states_report_the_published_stability_within_what_the_hub_stores() {
         let hub_writer = hub_replica.writer.id();
         let unknown = WriterId::from_bytes([9; ganbaru_sync_contracts::ids::ID_BYTES]);
         stability.publish(
-            VAULT_ID,
+            personal_space(),
             [(hub_writer, sealed + 5), (unknown, 3)]
                 .into_iter()
                 .collect(),
@@ -941,11 +953,14 @@ fn sync_states_report_the_published_stability_within_what_the_hub_stores() {
             "stability never exceeds what the hub stores"
         );
 
-        stability.publish("other-vault", expected.clone());
-        assert!(stability.stable(VAULT_ID).is_empty());
-        stability.publish(VAULT_ID, expected);
+        // Each space keeps its own stability.
+        let other = ganbaru_sync_contracts::SpaceId::personal("other-vault");
+        stability.publish(other, expected.clone());
+        assert_eq!(stability.stable(&other), expected);
+        assert_eq!(stability.stable(&personal_space()).get(&unknown), 3);
+        stability.publish(personal_space(), expected);
         stability.clear();
-        assert!(stability.stable(VAULT_ID).is_empty());
+        assert!(stability.stable(&personal_space()).is_empty());
         hub_replica.close().await;
         phone.close().await;
     });
@@ -1024,7 +1039,7 @@ fn a_device_behind_compacted_operations_bootstraps_and_keeps_pushing() {
         // A pull that ignores the signal is refused with the bootstrap code.
         let pull = ControlMessage::SyncPull {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: PHONE_DEVICE.to_string(),
             known: crate::wire::vector_to_wire(&phone.stored().await),
             max_bytes: u32::try_from(SYNC_PAGE_BYTES).expect("page size fits"),
@@ -1046,7 +1061,7 @@ fn a_device_behind_compacted_operations_bootstraps_and_keeps_pushing() {
         ] {
             let request = ControlMessage::SyncWait {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: VAULT_ID.to_string(),
+                space_id: space_hex(),
                 device_id: ids.device_id.clone(),
                 known: crate::wire::vector_to_wire(&known),
             };
@@ -1090,16 +1105,18 @@ fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
 
         let other_vault = PeerIds {
             vault_id: "vault-other".to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal("vault-other").to_hex(),
             device_id: PHONE_DEVICE.to_string(),
         };
         let error = phone
             .exchange(&transport, &other_vault)
             .await
-            .expect_err("another vault is refused");
-        assert!(error.contains("vault_mismatch"), "{error}");
+            .expect_err("the space of another vault is refused");
+        assert!(error.contains("member_unknown"), "{error}");
 
         let impostor = PeerIds {
             vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: "device-other".to_string(),
         };
         let error = phone
@@ -1953,6 +1970,7 @@ fn a_member_hub_relays_the_genesis_of_another_member() {
         hub_replica.seal_note("note-hub-relayed").await;
         let hub_ids = PeerIds {
             vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: HUB_DEVICE.to_string(),
         };
 
@@ -2113,6 +2131,7 @@ async fn music_texts(replica: &Replica, sql: String) -> Vec<String> {
 fn tablet_ids() -> PeerIds {
     PeerIds {
         vault_id: VAULT_ID.to_string(),
+        space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
         device_id: TABLET_DEVICE.to_string(),
     }
 }
@@ -2563,6 +2582,7 @@ mod flood;
 mod forged_forks;
 mod handover;
 mod held;
+mod hub_spaces;
 mod notes_conflicts;
 mod notes_recovery;
 mod projects_conflicts;

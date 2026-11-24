@@ -1,5 +1,7 @@
 //! Containment at apply: an operation of a shared space that writes, deletes, or creates a row
-//! outside that space is held, a `ReferencedBy` parent keeps one referrer its writer saw, a
+//! outside that space is held, a creation of a key another space holds is skipped and recorded
+//! as a key collision together with the changes it covers, a `ReferencedBy` parent keeps one
+//! referrer its writer saw, a
 //! concurrent second referrer converges in either order, rows whose parents resolve in the space
 //! and roots with outward references apply, versions written outside the batch's space are base
 //! versions any home version displaces, and unique classes are per space.
@@ -16,7 +18,7 @@ use super::replica::{Identity, Replica, VAULT_ID, converge, quoted};
 use super::seal_firewall::{NOTE_SQL, Shared, project_b_sql, row_space, sealed_create};
 use crate::manifest::MergeKind;
 use crate::manifest::vault::{chat, projects, quick_notes};
-use crate::{ApplyReport, SpaceContext, StoreOutcome};
+use crate::{ApplyReport, SpaceContext, SpaceRecovery, StoreOutcome};
 
 const CONVERSATION: &str = "conversation-1";
 const CHANNEL: &str = "channel-1";
@@ -480,7 +482,6 @@ fn apply_holds_shared_space_changes_to_rows_outside_the_space() {
                 "tombstone of a personal row",
                 acting(&replica, note.clone(), ChangeAction::Tombstone),
             ),
-            ("create of a key the personal space holds", note),
             ("create under a personal parent", renamed(task_b, "task-x")),
             (
                 "second referrer of a conversation",
@@ -510,6 +511,134 @@ fn apply_holds_shared_space_changes_to_rows_outside_the_space() {
                 row_space(&mut receiver, quick_notes::NOTES_TABLE, "note-1").await,
                 Some(personal.space),
                 "{case}"
+            );
+        }
+    });
+}
+
+/// The key collisions `replica` records, as `(table, key)` pairs in order.
+async fn collisions(replica: &mut Replica) -> Vec<(u16, String)> {
+    replica
+        .engine
+        .space_recoveries(&mut replica.conn)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            SpaceRecovery::KeyCollision { table, row_key, .. } => Some((table.0, row_key)),
+            SpaceRecovery::SupersededBind { .. } => None,
+        })
+        .collect()
+}
+
+fn sequence(bytes: &[u8]) -> Seq {
+    Envelope::decode(bytes).unwrap().operation().unwrap().seq
+}
+
+#[test]
+fn apply_skips_a_shared_space_create_of_a_personal_key_and_the_changes_it_covers() {
+    block_on(async {
+        let (mut replica, shared) = shared_vault(86).await;
+        let personal = replica.ctx.clone();
+        let note = sealed_create(&mut replica, &personal, quick_notes::NOTES_TABLE, "note-1").await;
+        let project_b = sealed_create(
+            &mut replica,
+            &personal,
+            projects::PROJECTS_TABLE,
+            "project-b",
+        )
+        .await;
+        let task_b = sealed_create(&mut replica, &personal, projects::TASKS_TABLE, "task-b").await;
+        let first = next_op(
+            &mut replica,
+            &shared.ctx,
+            &shared.writer,
+            vec![note.clone(), project_b, renamed(task_b, "task-x")],
+            Vec::new(),
+        )
+        .await;
+        let mut receiver = replica.clone_installation(1).await;
+        let report = receive(&mut receiver, &shared.ctx, std::slice::from_ref(&first)).await;
+        assert_eq!((report.applied, report.held), (1, 0), "{report:?}");
+        assert_eq!(
+            row_space(&mut receiver, quick_notes::NOTES_TABLE, "note-1").await,
+            Some(personal.space)
+        );
+        assert_eq!(
+            row_space(&mut receiver, projects::PROJECTS_TABLE, "project-b").await,
+            Some(personal.space)
+        );
+        assert_eq!(
+            receiver
+                .count("SELECT COUNT(*) FROM project_tasks WHERE id = 'task-x'")
+                .await,
+            0
+        );
+        let mut expected = vec![
+            (quick_notes::NOTES_TABLE.0, "note-1".to_string()),
+            (projects::PROJECTS_TABLE.0, "project-b".to_string()),
+            (projects::TASKS_TABLE.0, "task-x".to_string()),
+        ];
+        expected.sort();
+        assert_eq!(collisions(&mut receiver).await, expected);
+
+        // The colliding writer's later write of the key is skipped too.
+        let change = acting(&receiver, note, ChangeAction::Write);
+        let write = next_op(
+            &mut receiver,
+            &shared.ctx,
+            &shared.writer,
+            vec![change],
+            Vec::new(),
+        )
+        .await;
+        let report = receive(&mut receiver, &shared.ctx, &[write]).await;
+        assert_eq!((report.applied, report.held), (1, 0), "{report:?}");
+        assert_eq!(
+            row_space(&mut receiver, quick_notes::NOTES_TABLE, "note-1").await,
+            Some(personal.space)
+        );
+        assert_eq!(collisions(&mut receiver).await, expected);
+    });
+}
+
+#[test]
+fn apply_holds_a_write_of_a_collided_key_whose_writer_did_not_see_the_collision() {
+    block_on(async {
+        let (mut replica, mut shared) = shared_vault(87).await;
+        let personal = replica.ctx.clone();
+        let note = sealed_create(&mut replica, &personal, quick_notes::NOTES_TABLE, "note-1").await;
+        let (mut device, member) = member(&mut replica, &mut shared, 7, 97).await;
+        let first = next_op(
+            &mut replica,
+            &shared.ctx,
+            &shared.writer,
+            vec![note.clone()],
+            Vec::new(),
+        )
+        .await;
+        let mut ops = vec![first.clone()];
+        ops.extend(ops_of(&mut device, &shared.ctx, member.id()).await);
+        let seen = vec![(shared.writer.id(), sequence(&first))];
+        for (saw, dependencies) in [(false, Vec::new()), (true, seen)] {
+            let change = acting(&device, note.clone(), ChangeAction::Write);
+            let write = next_op(
+                &mut device,
+                &shared.ctx,
+                &member,
+                vec![change],
+                dependencies,
+            )
+            .await;
+            let mut receiver = replica.clone_installation(if saw { 2 } else { 1 }).await;
+            let mut received = ops.clone();
+            received.push(write);
+            let report = receive(&mut receiver, &shared.ctx, &received).await;
+            assert_eq!(report.held, usize::from(!saw), "saw {saw}: {report:?}");
+            assert_eq!(
+                row_space(&mut receiver, quick_notes::NOTES_TABLE, "note-1").await,
+                Some(personal.space),
+                "saw {saw}"
             );
         }
     });

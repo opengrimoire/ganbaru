@@ -695,7 +695,7 @@ pub(crate) async fn settle_kept(
                     .clone()
                     .ok_or_else(|| corrupt("a held Create has no value"))?;
                 forget(conn, table, &key, entry).await?;
-                restore_version(conn, spec, &key, &entry.stored, value).await?;
+                restore_version(engine, conn, spec, &key, &entry.stored, value).await?;
             } else if !enters && !entry.held {
                 hold(engine, conn, spec, &key, &entry.stored).await?;
                 forget(conn, table, &key, entry).await?;
@@ -733,6 +733,7 @@ pub(crate) async fn forget_held_past(
 
 /// Puts back a version a removal exclusion restored, with its reference targets.
 pub(crate) async fn restore_version(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     table: &TableSpec,
     key: &str,
@@ -765,7 +766,17 @@ pub(crate) async fn restore_version(
         hash: stored.hash,
         value,
     };
-    replace_version_refs(conn, table.id, key, stored.writer, &[(&group, spec)], false).await
+    replace_version_refs(conn, table.id, key, stored.writer, &[(&group, spec)], false).await?;
+    engine
+        .index_version_assets(
+            conn,
+            table,
+            key,
+            stored.writer,
+            &[(group.group, &group.value)],
+            false,
+        )
+        .await
 }
 
 /// Whether a Create leaves the group `spec` as it is when the row holds a version the Create saw
@@ -923,15 +934,21 @@ pub(crate) async fn apply_change(
             upserts.push((group, spec));
         }
     }
-    upsert_versions(conn, change, writer, seq, clock, &upserts, created).await?;
+    upsert_versions(
+        engine, conn, table, change, writer, seq, clock, &upserts, created,
+    )
+    .await?;
     batch.dirty.insert((change.table, key.to_string()));
     Ok(())
 }
 
 /// Records the versions a change writes in one statement, then replaces their reference
-/// targets. A `fresh` row got its merge state from this change.
+/// targets and indexed assets. A `fresh` row got its merge state from this change.
+#[allow(clippy::too_many_arguments)]
 async fn upsert_versions(
+    engine: &Engine,
     conn: &mut SqliteConnection,
+    table: &TableSpec,
     change: &Change,
     writer: WriterId,
     seq: Seq,
@@ -976,7 +993,14 @@ async fn upsert_versions(
         upserts,
         fresh,
     )
-    .await
+    .await?;
+    let values: Vec<(GroupId, &Value)> = upserts
+        .iter()
+        .map(|(group, _)| (group.group, &group.value))
+        .collect();
+    engine
+        .index_version_assets(conn, table, change.row.as_str(), writer, &values, fresh)
+        .await
 }
 
 /// Replaces the reference targets of the versions a change wrote: one row per reference column

@@ -651,3 +651,72 @@ fn bind_settle_voids_a_bind_of_a_taken_root_or_a_root_outside_the_log_space() {
         assert_eq!(replica.count(active).await, 1);
     });
 }
+
+async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
+    replica
+        .engine
+        .space_suspended(&mut replica.conn, space)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn bind_superseded_after_it_applied_closes_the_bound_space_and_its_descendants() {
+    block_on(async {
+        let mut replica = Replica::new(0, 212).await;
+        let personal = replica.ctx.clone();
+        let mut shared = Shared::found(&mut replica, PROJECT, 212).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica
+            .exec(&format!("{}{}", project_sql(), task_sql(TASK, "Write", 1)))
+            .await;
+        replica.seal().await.unwrap();
+        let nested = SpaceId::from_bytes([0x51; 16]);
+        replica
+            .exec(&format!(
+                "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+                 SELECT X'{}', vault_id, 'shared', space_id, 1 FROM sync_spaces
+                 WHERE hex(space_id) = '{}'",
+                hex(nested.as_bytes()),
+                hex(shared.ctx.space.as_bytes())
+            ))
+            .await;
+        // An applied bind the personal chain does not order, as a dropped chain leaves it.
+        replica
+            .exec(&format!(
+                "INSERT INTO sync_binds
+                     (space_id, revision, child_space_id, scope_kind, root_key, outcome)
+                 VALUES (X'{}', 7, X'{}', 'project', '{PROJECT}', 'applied')",
+                hex(personal.space.as_bytes()),
+                hex(shared.ctx.space.as_bytes())
+            ))
+            .await;
+        assert!(!suspended(&mut replica, shared.ctx.space).await);
+        crate::authorization::rederive(&mut replica.conn, personal.space)
+            .await
+            .unwrap();
+
+        assert!(suspended(&mut replica, shared.ctx.space).await);
+        assert!(suspended(&mut replica, nested).await);
+        assert!(!suspended(&mut replica, personal.space).await);
+        assert_eq!(
+            replica
+                .engine
+                .space_recoveries(&mut replica.conn)
+                .await
+                .unwrap(),
+            [crate::SpaceRecovery::SupersededBind {
+                space: personal.space,
+                revision: 7,
+                child: shared.ctx.space,
+                root: root(PROJECT),
+            }]
+        );
+        replica.exec(&task_sql("task-late", "Late", 2)).await;
+        let sealed = shared.seal(&mut replica).await;
+        assert!(sealed.suspended, "{sealed:?}");
+        assert_eq!(sealed.sealed_ops, 0, "{sealed:?}");
+        let personal_seal = replica.seal().await.unwrap();
+        assert!(!personal_seal.suspended, "{personal_seal:?}");
+    });
+}

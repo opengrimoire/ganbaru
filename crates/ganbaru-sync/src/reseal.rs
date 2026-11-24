@@ -115,11 +115,11 @@ fn remap(
     Ok(remapped)
 }
 
-/// Removes the versions, held Creates, tombstones, and row creations of a writer's operations
-/// past `keep_through`, revives rows left without tombstones, and marks every touched row dirty;
-/// the caller settles the groups those held Creates kept with [`merge::settle_kept`]. A
-/// re-seal replaces what it removes; a removal cutoff leaves rows its excluded operations
-/// created without merge state, which late changes keep hidden.
+/// Removes the versions, held Creates, tombstones, row creations, and recorded key collisions
+/// of a writer's operations past `keep_through`, revives rows left without tombstones, and marks
+/// every touched row dirty; the caller settles the groups those held Creates kept with
+/// [`merge::settle_kept`]. A re-seal replaces what it removes; a removal cutoff leaves rows its
+/// excluded operations created without merge state, which late changes keep hidden.
 pub(crate) async fn remove_effects(
     conn: &mut SqliteConnection,
     batch: &mut Batch,
@@ -141,6 +141,7 @@ pub(crate) async fn remove_effects(
         "sync_register_versions",
         "sync_tombstones",
         "sync_row_creations",
+        "sync_key_collisions",
     ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE writer_id = ? AND seq > ?"

@@ -42,6 +42,7 @@ mod scopes;
 mod seal_firewall;
 mod settle;
 mod sim;
+mod space_assets;
 mod space_keys;
 mod stability;
 mod staged_copy;

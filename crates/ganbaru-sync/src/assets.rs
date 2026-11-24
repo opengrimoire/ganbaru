@@ -26,6 +26,8 @@ use crate::merge::group_id;
 use crate::seal::read_group_value;
 use crate::sql::ident;
 
+mod reach;
+
 /// Vault-relative directory holding every asset class.
 pub const ASSETS_DIR: &str = "assets";
 

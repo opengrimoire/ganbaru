@@ -51,6 +51,11 @@ pub const MAX_CERTIFICATE_BYTES: usize =
 /// Largest device certificate encoding: the longest device id.
 pub const MAX_DEVICE_CERTIFICATE_BYTES: usize =
     1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + TLS_FINGERPRINT_BYTES + 32 + 1 + 8 + 64;
+/// Largest DER TLS certificate a person device entry carries, matching the handoff certificate
+/// bound.
+pub const MAX_TLS_CERTIFICATE_BYTES: usize = 16 * 1024;
+/// Largest ASN.1 ECDSA P-256 signature: a sequence of two 33-byte integers.
+pub const MAX_TLS_PROOF_SIGNATURE_BYTES: usize = 72;
 /// Largest space charter encoding: a shared space with the longest root key and anchor device id.
 pub const MAX_CHARTER_BYTES: usize = 1
     + 16

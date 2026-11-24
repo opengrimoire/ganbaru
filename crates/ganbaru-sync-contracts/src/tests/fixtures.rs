@@ -2,7 +2,7 @@ use crate::signing::Digest32;
 use crate::{
     AccessLevel, Capabilities, DeviceCertificate, PersonAccess, PersonAdmit, PersonDevice,
     PersonDeviceRemove, PersonRemoval, PersonRemove, SignedDeviceCertificate, SpaceMembership,
-    SpaceParent, sign_device_certificate,
+    SpaceParent, sign_device_certificate, tls_fingerprint,
 };
 use crate::{
     AdminKeyPair, AdminPublicKey, AuthorizationRecord, Cause, ChainLink, Change, ChangeAction,
@@ -482,7 +482,7 @@ pub fn guest_device_certificate() -> DeviceCertificate {
         person_key: guest_person().public_key(),
         device_id: GUEST_DEVICE_ID.to_string(),
         device_key: DeviceKeyPair::from_seed(&[0x46; 32]).unwrap().public_key(),
-        tls_fingerprint: [0xc3; 32],
+        tls_fingerprint: tls_fingerprint(&golden_tls_certificate()),
         encryption_key: encryption_key(0x79),
         device_kind: DeviceKind::Desktop,
         issued_at_ms: GOLDEN_CREATED_AT_MS,
@@ -492,6 +492,42 @@ pub fn guest_device_certificate() -> DeviceCertificate {
 /// The golden guest's desktop certificate, signed by the guest.
 pub fn golden_device_certificate() -> SignedDeviceCertificate {
     sign_device_certificate(&guest_device_certificate(), &guest_person()).unwrap()
+}
+
+/// Reads a hex fixture from the vectors folder.
+fn vector_bytes(name: &str) -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/vectors")
+        .join(format!("{name}.hex"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.trim();
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+/// The golden guest desktop's DER TLS certificate, an ECDSA P-256 self-signed certificate. ECDSA
+/// signatures are randomized, so the certificate and its proof are frozen as vectors.
+pub fn golden_tls_certificate() -> Vec<u8> {
+    vector_bytes("tls-certificate")
+}
+
+/// The golden guest desktop's person device entry with its frozen TLS proof.
+pub fn golden_person_device() -> PersonDevice {
+    PersonDevice {
+        certificate: golden_device_certificate(),
+        tls_certificate: golden_tls_certificate(),
+        tls_signature: vector_bytes("tls-proof-signature"),
+    }
+}
+
+/// A fresh ECDSA P-256 TLS identity: the DER self-signed certificate and its PKCS #8 key.
+pub fn tls_identity() -> (Vec<u8>, Vec<u8>) {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let params = rcgen::CertificateParams::new(vec!["ganbaru-device.local".to_string()]).unwrap();
+    let certificate = params.self_signed(&key).unwrap().der().to_vec();
+    (certificate, key.serialize_der())
 }
 
 /// One golden entry of every person and space kind, with its sequencing.
@@ -537,9 +573,7 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
         ),
         (
             "authorization-person-device",
-            Entry::PersonDevice(PersonDevice {
-                certificate: golden_device_certificate(),
-            }),
+            Entry::PersonDevice(golden_person_device()),
             Sequencing::Empty,
         ),
         (

@@ -28,6 +28,9 @@ use super::{
     write_space_keys,
 };
 
+/// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
+pub const MAX_MIRRORED_PER_PASS: usize = 32;
+
 /// Opens the key of `state`'s key epoch with `holder` from any envelope of that epoch in
 /// `key_epochs`, the chain `state` heads: `None` before the first key epoch, and
 /// [`ProposalRejection::KeyUnavailable`] when the holder opens none, as for an anchor that a
@@ -262,6 +265,21 @@ impl Engine {
             .map(|selection| selection.view()))
     }
 
+    /// Every device the removal at the selected head names, which leave once the anchor's key
+    /// epoch follows it: one for a device removal, every device of the person for a person
+    /// removal. Empty without a pending removal or a charter.
+    pub async fn pending_removal_devices(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Vec<String>> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space)
+            .await?
+            .map(|selection| selection.state.pending_removal_devices().to_vec())
+            .unwrap_or_default())
+    }
+
     /// The key epochs of the selected chain for the local device, in epoch order, after
     /// rebuilding `sync_space_keys` from the stored record set, so a snapshot copy, which
     /// carries none, gets them back at service start. The service opens the newest envelope it
@@ -428,8 +446,11 @@ impl Engine {
     /// person the parent no longer names, or of a child the parent no longer binds with
     /// inherited membership, is removed. The child's owner is never mirrored. Each change is a
     /// person entry the anchor's device signs and sequences; a removal that ends a membership
-    /// takes the next of `discovery_keys`. Returns the revisions sequenced, none when the space
-    /// is not an inheriting child or nothing changed, or why the anchor cannot sequence them.
+    /// takes the next of `discovery_keys`. One pass sequences at most [`MAX_MIRRORED_PER_PASS`]
+    /// entries, removals first, so a large parent never holds the anchor's write transaction
+    /// for long; a pass that returns that many revisions leaves more for the next one. Returns
+    /// the revisions sequenced, none when the space is not an inheriting child or nothing
+    /// changed, or why the anchor cannot sequence them.
     pub async fn mirror_inherited(
         &self,
         conn: &mut SqliteConnection,
@@ -467,7 +488,16 @@ impl Engine {
             }
         }
         desired.remove(child.state.owner());
+        // Removals go first, so a pass the bound cuts short still takes access away before it
+        // adds any.
         let mut entries = Vec::new();
+        for (person, held) in child.state.people() {
+            if held.inherited.is_some() && !desired.contains_key(person) {
+                entries.push(Entry::PersonRemove(PersonRemove {
+                    person_key: *person,
+                }));
+            }
+        }
         for (person, capabilities) in &desired {
             let current = child
                 .state
@@ -492,13 +522,7 @@ impl Engine {
                 Some(_) => {}
             }
         }
-        for (person, held) in child.state.people() {
-            if held.inherited.is_some() && !desired.contains_key(person) {
-                entries.push(Entry::PersonRemove(PersonRemove {
-                    person_key: *person,
-                }));
-            }
-        }
+        entries.truncate(MAX_MIRRORED_PER_PASS);
         let charter = child.state.charter;
         self.sequence_own(
             conn,
@@ -1046,15 +1070,6 @@ async fn bind_cutoffs(
         .collect()
 }
 
-/// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch
-/// a handover opened with the old anchor's stored vector, a writer's cutoff is at least what the
-/// old anchor stored, because those operations are final, and it is at least what `covered`
-/// holds, which other replicas already store. `None` while a writer of the old anchor vector is
-/// unknown here: it may belong to the removed device, whose cutoff could not be set. A writer
-/// `covered` names but this replica never stored has no row and gets no cutoff. `covered` comes
-/// from the coordinator, so it raises a cutoff at most [`MAX_COVERED_AHEAD`] past what this
-/// replica stored or the old anchor finalized: a coordinator cannot keep a removal from
-/// excluding anything by reporting an unbounded vector.
 /// What a person entry that ends the membership of `device_ids` removes: the removal cutoffs of
 /// every writer of those devices, ascending by writer, and the rotated `discovery_key`. `None`
 /// while the anchor is still catching up, see [`removal_cutoffs`].
@@ -1080,6 +1095,15 @@ async fn person_removal(
     }))
 }
 
+/// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch
+/// a handover opened with the old anchor's stored vector, a writer's cutoff is at least what the
+/// old anchor stored, because those operations are final, and it is at least what `covered`
+/// holds, which other replicas already store. `None` while a writer of the old anchor vector is
+/// unknown here: it may belong to the removed device, whose cutoff could not be set. A writer
+/// `covered` names but this replica never stored has no row and gets no cutoff. `covered` comes
+/// from the coordinator, so it raises a cutoff at most [`MAX_COVERED_AHEAD`] past what this
+/// replica stored or the old anchor finalized: a coordinator cannot keep a removal from
+/// excluding anything by reporting an unbounded vector.
 pub(super) async fn removal_cutoffs(
     conn: &mut SqliteConnection,
     space: SpaceId,

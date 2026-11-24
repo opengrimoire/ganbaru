@@ -53,7 +53,9 @@
 //!   flag (1) and, when `1`, end time in Unix milliseconds (8), above zero. Capability bits this
 //!   build does not know are kept and grant nothing.
 //! - Person remove (14): person public key (32).
-//! - Person device (15): a device certificate, see [`crate::device_certificate`].
+//! - Person device (15): a device certificate, see [`crate::device_certificate`] | TLS certificate
+//!   length (4) and DER certificate | TLS proof signature length (1) and signature, see
+//!   [`crate::tls_proof`].
 //! - Person device remove (16): person public key (32) | device id length (1) and id.
 //! - Space parent (17): parent space id (16) | membership (1).
 //! - Space close (18): empty.
@@ -73,7 +75,8 @@
 use crate::bounds::{
     DISCOVERY_KEY_BYTES, MAX_DEVICE_LABEL_BYTES, MAX_KEY_RECIPIENTS, MAX_LATE_RESOLUTIONS,
     MAX_LOG_POSITION, MAX_OPERATION_BYTES, MAX_REMOVAL_CUTOFFS, MAX_ROW_KEY_BYTES,
-    MAX_SERVER_ENDPOINT_BYTES, MAX_SERVER_ENDPOINTS, MAX_WRITERS_PER_SPACE, TLS_FINGERPRINT_BYTES,
+    MAX_SERVER_ENDPOINT_BYTES, MAX_SERVER_ENDPOINTS, MAX_TLS_CERTIFICATE_BYTES,
+    MAX_TLS_PROOF_SIGNATURE_BYTES, MAX_WRITERS_PER_SPACE, TLS_FINGERPRINT_BYTES,
 };
 use crate::capabilities::Capabilities;
 use crate::certificate::{CertificateError, read_device_id, validate_device_id};
@@ -93,6 +96,7 @@ use crate::signing::{
     PROPOSAL_HASH_DOMAIN, domain_digest,
 };
 use crate::space::{ScopeRoot, SpaceMembership};
+use crate::tls_proof::{TlsProofError, sign_tls_proof, verify_tls_proof};
 use crate::vector::VersionVector;
 use ganbaru_contacts::{PersonPublicKey, is_small_order_public_key, validate_display_text};
 use std::fmt;
@@ -162,6 +166,9 @@ pub enum AuthorizationError {
     EndDate,
     /// A person device entry carries a device certificate that does not decode or verify.
     DeviceCertificate(DeviceCertificateError),
+    /// A person device entry's TLS proof does not show that the device holds the certified TLS
+    /// identity.
+    TlsProof(TlsProofError),
 }
 
 impl fmt::Display for AuthorizationError {
@@ -181,6 +188,7 @@ impl fmt::Display for AuthorizationError {
             Self::PersonKey => formatter.write_str("authorization entry person key is invalid"),
             Self::EndDate => formatter.write_str("authorization entry end date is invalid"),
             Self::DeviceCertificate(error) => write!(formatter, "authorization entry: {error}"),
+            Self::TlsProof(error) => write!(formatter, "authorization entry: {error}"),
         }
     }
 }
@@ -561,11 +569,47 @@ pub struct PersonRemove {
     pub person_key: PersonPublicKey,
 }
 
-/// Enrolls a device of an admitted person by the certificate that person's key signed.
+/// Enrolls a device of an admitted person by the certificate that person's key signed, with
+/// proof that the device holds the TLS identity the certificate names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonDevice {
     /// The device certificate.
     pub certificate: SignedDeviceCertificate,
+    /// The DER TLS certificate whose SHA-256 is the certified TLS fingerprint.
+    pub tls_certificate: Vec<u8>,
+    /// Signature by the TLS certificate's key over the TLS proof domain and the signed device
+    /// certificate.
+    pub tls_signature: Vec<u8>,
+}
+
+impl PersonDevice {
+    /// Builds the entry for `certificate`, signing its TLS proof with the device's PKCS #8 TLS
+    /// private key.
+    pub fn prove(
+        certificate: SignedDeviceCertificate,
+        tls_certificate: Vec<u8>,
+        tls_private_key_pkcs8: &[u8],
+    ) -> Result<Self, AuthorizationError> {
+        let tls_signature = sign_tls_proof(&certificate, &tls_certificate, tls_private_key_pkcs8)
+            .map_err(AuthorizationError::TlsProof)?;
+        Ok(Self {
+            certificate,
+            tls_certificate,
+            tls_signature,
+        })
+    }
+
+    /// Verifies the device certificate and its TLS proof.
+    pub fn verify(&self) -> Result<(), AuthorizationError> {
+        SignedDeviceCertificate::decode(&self.certificate.encode())
+            .map_err(AuthorizationError::DeviceCertificate)?;
+        verify_tls_proof(
+            &self.certificate,
+            &self.tls_certificate,
+            &self.tls_signature,
+        )
+        .map_err(AuthorizationError::TlsProof)
+    }
 }
 
 /// Removes one device of a person from the space.
@@ -831,8 +875,7 @@ impl Entry {
             Self::PersonRemove(remove) => validate_person_key(&remove.person_key)?,
             Self::PersonDevice(device) => {
                 validate_person_key(&device.certificate.certificate.person_key)?;
-                SignedDeviceCertificate::decode(&device.certificate.encode())
-                    .map_err(AuthorizationError::DeviceCertificate)?;
+                device.verify()?;
             }
             Self::PersonDeviceRemove(remove) => {
                 validate_person_key(&remove.person_key)?;
@@ -940,7 +983,11 @@ impl Entry {
                 write_end(&mut writer, *expires_at_ms);
             }
             Self::PersonRemove(remove) => writer.raw(remove.person_key.as_bytes()),
-            Self::PersonDevice(device) => device.certificate.encode_into(&mut writer),
+            Self::PersonDevice(device) => {
+                device.certificate.encode_into(&mut writer);
+                writer.bytes_u32(&device.tls_certificate);
+                writer.bytes_u8(&device.tls_signature);
+            }
             Self::PersonDeviceRemove(remove) => {
                 writer.raw(remove.person_key.as_bytes());
                 writer.bytes_u8(remove.device_id.as_bytes());
@@ -1122,6 +1169,12 @@ impl Entry {
             ENTRY_PERSON_DEVICE => Self::PersonDevice(PersonDevice {
                 certificate: SignedDeviceCertificate::decode_from(&mut reader)
                     .map_err(AuthorizationError::DeviceCertificate)?,
+                tls_certificate: reader
+                    .bytes_u32(MAX_TLS_CERTIFICATE_BYTES, "TLS certificate")?
+                    .to_vec(),
+                tls_signature: reader
+                    .bytes_u8(MAX_TLS_PROOF_SIGNATURE_BYTES, "TLS proof signature")?
+                    .to_vec(),
             }),
             ENTRY_PERSON_DEVICE_REMOVE => Self::PersonDeviceRemove(PersonDeviceRemove {
                 person_key: read_person_key(&mut reader)?,

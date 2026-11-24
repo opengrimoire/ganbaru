@@ -8,13 +8,14 @@ use ganbaru_sync_contracts::{
     AccessLevel, AdminKeyPair, AdminPublicKey, AuthorizationRecord, Capabilities, Content,
     DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
     Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, PersonAccess, PersonAdmit,
-    PersonDevice, PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection,
-    Remove, Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent,
-    WriterKeyPair, Yield, sign_device_certificate, sign_device_proposal,
+    PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection, Remove,
+    Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent, WriterKeyPair,
+    Yield, sign_device_proposal,
 };
 
 use super::block_on;
 use super::exclusion::{edit, note};
+use super::people::{proven_device, tls_identity};
 use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_id,
     device_key, enroll_entry, person, proposal, recovery_admin, test_charter, tls_fingerprint,
@@ -2312,19 +2313,19 @@ fn refused_person_and_space_entries(
     anchor: &Replica,
 ) -> Vec<(SignedProposal, Sequencing, ProposalRejection)> {
     let guest = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
-    let certificate = sign_device_certificate(
-        &DeviceCertificate {
+    let device = proven_device(
+        DeviceCertificate {
             person_key: guest.public_key(),
             device_id: "guest.desktop".to_owned(),
             device_key: device_key(&guest, 1).public_key(),
-            tls_fingerprint: tls_fingerprint(101),
+            tls_fingerprint: [0; 32],
             encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
             device_kind: DeviceKind::Desktop,
             issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
         },
         &guest,
-    )
-    .unwrap();
+        &tls_identity(),
+    );
     let direct = Sequencing::Person {
         inherited: false,
         removal: None,
@@ -2372,7 +2373,7 @@ fn refused_person_and_space_entries(
             ProposalRejection::UnknownPerson,
         ),
         (
-            Entry::PersonDevice(PersonDevice { certificate }),
+            Entry::PersonDevice(device),
             Sequencing::Empty,
             ProposalRejection::NotPermitted,
         ),

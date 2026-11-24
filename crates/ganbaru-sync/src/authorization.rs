@@ -44,6 +44,7 @@ mod engine;
 mod exchange;
 mod key_epoch;
 mod selection;
+pub use engine::MAX_MIRRORED_PER_PASS;
 
 pub use contest::ContestRejection;
 pub use contest_view::{
@@ -134,8 +135,9 @@ pub struct AuthorizationView {
     pub key_epoch: u32,
     /// The encryption key of the recovery kit the latest recovery key entry published.
     pub recovery_encryption_key: Option<EncryptionPublicKey>,
-    /// Device a removal at the head names that takes effect once the anchor's key epoch
-    /// follows it.
+    /// First device a removal at the head names, which leaves once the anchor's key epoch
+    /// follows it. A person removal names every device of the person, which
+    /// [`Engine::pending_removal_devices`](crate::Engine::pending_removal_devices) lists.
     pub pending_removal: Option<String>,
     /// The sync server the latest server configuration names.
     pub server: Option<Server>,
@@ -825,9 +827,11 @@ impl AuthState {
 
     /// Whether `record`, a person entry, follows from what its signing device's person holds.
     ///
-    /// A direct entry is signed by a live device of a live person. Admitting needs `invite`,
-    /// changing or removing another person and removing another person's device need
-    /// `manage_members`, and a person may always remove a device of their own. A grant is never
+    /// A direct entry is signed by a live device of a live person. Admitting needs `invite`;
+    /// admitting a person the log already names, changing or removing another person, and
+    /// removing another person's device need `manage_members`, and a person may always remove a
+    /// device of their own. Nobody admits themselves or changes their own access, so an
+    /// inherited or ending grant never becomes a lasting direct one. A grant is never
     /// above the signer's own capabilities or end date, never grants `manage_members` or
     /// `manage_space` without the signer holding `manage_members`, and names `manage_space` only
     /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
@@ -842,6 +846,11 @@ impl AuthState {
             let certificate = &device.certificate.certificate;
             if proposal.device_author() != Some(certificate.device_key) {
                 return Err(ProposalRejection::NotPermitted);
+            }
+            // Decoding verified the TLS proof already; an entry built in memory is held to it
+            // the same way, so a fingerprint enters the log only together with its key.
+            if device.verify().is_err() {
+                return Err(ProposalRejection::Malformed);
             }
             if !self.person_live(&certificate.person_key) {
                 return Err(ProposalRejection::UnknownPerson);
@@ -867,28 +876,44 @@ impl AuthState {
         let current = state.and_then(|person| person.grant(inherited));
         // Changing someone who holds more than the signer would hand the signer their authority.
         let above_signer = !self.capabilities_of(target).within(held);
+        // Granting to oneself would turn an inherited or ending grant into a lasting direct one.
+        let grants_self = !inherited && *target == signer.person;
         match &proposal.entry {
             Entry::PersonAdmit(admit) => {
                 if *target == self.owner {
                     return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
                 }
                 if current.is_some() {
                     return Err(ProposalRejection::PersonAdmitted);
                 }
                 check_grant_shape(admit.capabilities)?;
                 if !inherited {
+                    // Inviting adds someone new. Admitting a person the log already names, one a
+                    // removal took away or one holding only an inherited grant, undoes or
+                    // outlasts a membership decision, which is managing members.
+                    let required = if state.is_some() {
+                        Capabilities::MANAGE_MEMBERS
+                    } else {
+                        Capabilities::INVITE
+                    };
                     check_grant(
                         held,
                         held_end,
                         admit.capabilities,
                         admit.expires_at_ms,
-                        Capabilities::INVITE,
+                        required,
                     )?;
                 }
             }
             Entry::PersonAccess(access) => {
                 if *target == self.owner {
                     return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
                 }
                 if current.is_none() {
                     return Err(ProposalRejection::UnknownPerson);
@@ -1344,13 +1369,18 @@ impl AuthState {
             previous_discovery_key: self.previous_discovery_key,
             key_epoch: self.key_epoch,
             recovery_encryption_key: self.recovery_encryption_key,
-            pending_removal: self
-                .pending
-                .as_ref()
-                .and_then(|pending| pending.removal.as_ref())
-                .and_then(|removal| removal.device_ids.first().cloned()),
+            pending_removal: self.pending_removal_devices().first().cloned(),
             server: self.server.clone(),
         }
+    }
+
+    /// Every device the removal at the head names, all devices of a removed person included;
+    /// empty when no removal is pending.
+    pub(crate) fn pending_removal_devices(&self) -> &[String] {
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.removal.as_ref())
+            .map_or(&[], |removal| removal.device_ids.as_slice())
     }
 }
 

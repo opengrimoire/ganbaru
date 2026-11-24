@@ -1,18 +1,19 @@
 use super::fixtures::{
     GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, GUEST_DEVICE_ID, admin_key, device_key, golden_charter,
-    golden_device_certificate, golden_person_entries, guest_device_certificate, guest_person,
-    person, proposal, space, writer_id_for_index,
+    golden_device_certificate, golden_person_device, golden_person_entries,
+    guest_device_certificate, guest_person, person, proposal, space, tls_identity,
+    writer_id_for_index,
 };
 use super::golden::assert_vector;
 use crate::bounds::{MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES, MAX_REMOVAL_CUTOFFS};
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
-use crate::signing::DEVICE_PROPOSAL_DOMAIN;
+use crate::signing::{DEVICE_PROPOSAL_DOMAIN, TLS_PROOF_DOMAIN, domain_message};
 use crate::{
     AccessLevel, AdminPublicKey, AuthorizationError, AuthorizationRecord, Capabilities,
     DeviceCertificateError, Entry, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove,
     PersonRemoval, PersonRemove, Proposal, Sequencing, SignedDeviceCertificate, SignedProposal,
-    sign_device_certificate, sign_device_proposal, sign_proposal,
+    TlsProofError, sign_device_certificate, sign_device_proposal, sign_proposal,
 };
 use ganbaru_contacts::PersonPublicKey;
 
@@ -378,23 +379,141 @@ fn malformed_person_entries_are_refused() {
         )))
     );
 
-    let (kind, mut device) = entry_bytes("authorization-person-device");
-    let last = device.len() - 1;
-    device[last] ^= 1;
+    let (kind, device) = entry_bytes("authorization-person-device");
+    let mut certificate_signature = device.clone();
+    certificate_signature[golden_device_certificate().encode().len() - 1] ^= 1;
     assert_eq!(
-        device_signed_raw(kind, &device),
+        device_signed_raw(kind, &certificate_signature),
         Err(AuthorizationError::DeviceCertificate(
             DeviceCertificateError::Signature
         ))
     );
-
-    let mut forged = golden_device_certificate();
-    forged.signature[0] ^= 1;
+    let mut tls_signature = device.clone();
+    let last = tls_signature.len() - 1;
+    tls_signature[last] ^= 1;
     assert_eq!(
-        sign_error(Entry::PersonDevice(PersonDevice {
-            certificate: forged
-        })),
+        device_signed_raw(kind, &tls_signature),
+        Err(AuthorizationError::TlsProof(TlsProofError::Signature))
+    );
+
+    let mut forged = golden_person_device();
+    forged.certificate.signature[0] ^= 1;
+    assert_eq!(
+        sign_error(Entry::PersonDevice(forged)),
         AuthorizationError::DeviceCertificate(DeviceCertificateError::Signature)
+    );
+}
+
+/// A certificate for the golden guest's desktop key and id that names `tls_fingerprint`.
+fn certificate_naming(tls_fingerprint: [u8; 32]) -> SignedDeviceCertificate {
+    let mut certificate = guest_device_certificate();
+    certificate.tls_fingerprint = tls_fingerprint;
+    sign_device_certificate(&certificate, &guest_person()).unwrap()
+}
+
+#[test]
+fn a_person_device_entry_proves_the_tls_identity_its_certificate_names() {
+    let (tls_certificate, tls_key) = tls_identity();
+    let certificate = certificate_naming(crate::tls_fingerprint(&tls_certificate));
+    let device =
+        PersonDevice::prove(certificate.clone(), tls_certificate.clone(), &tls_key).unwrap();
+    assert_eq!(device.verify(), Ok(()));
+    let (kind, bytes) = encoded(Entry::PersonDevice(device.clone()));
+    assert_eq!(
+        device_signed_raw(kind, &bytes).unwrap().proposal.entry,
+        Entry::PersonDevice(device)
+    );
+
+    // The key of another TLS identity cannot prove this one.
+    let (_, other_key) = tls_identity();
+    assert_eq!(
+        PersonDevice::prove(certificate.clone(), tls_certificate.clone(), &other_key),
+        Err(AuthorizationError::TlsProof(TlsProofError::PrivateKey))
+    );
+    // A certificate whose fingerprint names another TLS certificate is refused.
+    let (other_certificate, _) = tls_identity();
+    assert_eq!(
+        PersonDevice::prove(certificate.clone(), other_certificate, &tls_key),
+        Err(AuthorizationError::TlsProof(TlsProofError::Fingerprint))
+    );
+    // Only ECDSA P-256 TLS identities are read.
+    let ed25519 = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+    let ed25519_certificate = rcgen::CertificateParams::new(vec!["device".to_string()])
+        .unwrap()
+        .self_signed(&ed25519)
+        .unwrap()
+        .der()
+        .to_vec();
+    assert_eq!(
+        PersonDevice::prove(
+            certificate_naming(crate::tls_fingerprint(&ed25519_certificate)),
+            ed25519_certificate,
+            &ed25519.serialize_der(),
+        ),
+        Err(AuthorizationError::TlsProof(TlsProofError::KeyType))
+    );
+    // Bytes that are not a certificate are refused.
+    let garbage = vec![0x30, 0x82, 0xff];
+    assert_eq!(
+        PersonDevice::prove(
+            certificate_naming(crate::tls_fingerprint(&garbage)),
+            garbage,
+            &tls_key
+        ),
+        Err(AuthorizationError::TlsProof(TlsProofError::Certificate))
+    );
+}
+
+#[test]
+fn a_member_cannot_squat_another_device_tls_identity() {
+    // The victim's entry is public to every member of a space it joined.
+    let victim = golden_person_device();
+    assert_eq!(victim.verify(), Ok(()));
+
+    // Naming the victim's fingerprint with the squatter's own TLS certificate does not match.
+    let (squatter_certificate, squatter_key) = tls_identity();
+    let claimed = certificate_naming(victim.certificate.certificate.tls_fingerprint);
+    assert_eq!(
+        PersonDevice::prove(claimed.clone(), squatter_certificate, &squatter_key),
+        Err(AuthorizationError::TlsProof(TlsProofError::Fingerprint))
+    );
+
+    // Replaying the victim's certificate and proof under another device certificate fails,
+    // because the proof covers the whole signed device certificate.
+    let mut other = guest_device_certificate();
+    other.device_id = "device-squat.desktop".to_string();
+    let replayed = PersonDevice {
+        certificate: sign_device_certificate(&other, &guest_person()).unwrap(),
+        tls_certificate: victim.tls_certificate.clone(),
+        tls_signature: victim.tls_signature.clone(),
+    };
+    assert_eq!(
+        replayed.verify(),
+        Err(AuthorizationError::TlsProof(TlsProofError::Signature))
+    );
+    assert_eq!(
+        sign_error(Entry::PersonDevice(replayed)),
+        AuthorizationError::TlsProof(TlsProofError::Signature)
+    );
+
+    // A squatter's own key signing the proof message over the victim's certificate does not
+    // verify either.
+    let random = ring::rand::SystemRandom::new();
+    let key = ring::signature::EcdsaKeyPair::from_pkcs8(
+        &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING,
+        &squatter_key,
+        &random,
+    )
+    .unwrap();
+    let message = domain_message(TLS_PROOF_DOMAIN, &claimed.encode());
+    let forged = PersonDevice {
+        certificate: claimed,
+        tls_certificate: victim.tls_certificate.clone(),
+        tls_signature: key.sign(&random, &message).unwrap().as_ref().to_vec(),
+    };
+    assert_eq!(
+        forged.verify(),
+        Err(AuthorizationError::TlsProof(TlsProofError::Signature))
     );
 }
 
@@ -490,9 +609,7 @@ fn person_entries_take_their_own_sequencing_shape_only() {
         person_key: guest,
         device_id: GUEST_DEVICE_ID.to_string(),
     });
-    let device = Entry::PersonDevice(PersonDevice {
-        certificate: golden_device_certificate(),
-    });
+    let device = Entry::PersonDevice(golden_person_device());
     let refused = [
         ("admit with a removal", admit.clone(), person_removal(1)),
         (

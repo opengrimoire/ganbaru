@@ -19,6 +19,9 @@ pub const VALUE_HASH_DOMAIN: &[u8] = b"ganbaru-sync/value/v1";
 pub const CERTIFICATE_DOMAIN: &[u8] = b"ganbaru-sync/writer-certificate/v2";
 /// Person signature over a device certificate.
 pub const DEVICE_CERTIFICATE_DOMAIN: &[u8] = b"ganbaru-sync/device-certificate/v1";
+/// TLS identity signature over a signed device certificate, proving the device holds the TLS key
+/// the certificate's fingerprint names.
+pub const TLS_PROOF_DOMAIN: &[u8] = b"ganbaru-sync/tls-proof/v1";
 /// Person signature over a space charter.
 pub const CHARTER_DOMAIN: &[u8] = b"ganbaru-sync/charter/v2";
 /// Charter hash: the previous entry hash of authorization revision 1.

@@ -1,6 +1,6 @@
 //! Sync identifiers, clocks, version vectors, order keys, writer and device certificates, space
-//! charters, capabilities, authorization entries, recovery keys, the encrypted backup format, and
-//! the signed operation format.
+//! charters, TLS identity proofs, capabilities, authorization entries, recovery keys, the
+//! encrypted backup format, and the signed operation format.
 //!
 //! The crate has no database or Tauri dependency, so every replica and test decodes and verifies
 //! operations with the same code. Encodings are hand-written, bounded, and big endian, with one
@@ -33,6 +33,7 @@ pub mod recovery;
 pub mod relay;
 pub mod signing;
 pub mod space;
+pub mod tls_proof;
 pub mod vector;
 
 #[cfg(test)]
@@ -81,4 +82,5 @@ pub use relay::{
 };
 pub use signing::{Digest32, WriterKeyError, WriterKeyPair, WriterPublicKey};
 pub use space::{ScopeKind, ScopeRoot, SpaceKind, SpaceMembership};
+pub use tls_proof::{TlsProofError, sign_tls_proof, tls_fingerprint, verify_tls_proof};
 pub use vector::VersionVector;

@@ -279,7 +279,7 @@ impl<H: SyncHost> Session<'_, H> {
     }
 
     /// Places a signed proposal in the outbox.
-    pub(super) async fn place_proposal(&self, proposal: SignedProposal) -> Result<(), String> {
+    async fn place_proposal(&self, proposal: SignedProposal) -> Result<(), String> {
         let path = self.space_files.outbox_path();
         blocking(move || {
             let mut outbox = Outbox::load(&path)?;

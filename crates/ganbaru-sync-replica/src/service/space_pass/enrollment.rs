@@ -17,6 +17,7 @@
 
 use super::shared_session;
 use crate::now_ms;
+use crate::outbox::Outbox;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking};
 use crate::writer::ensure_device_key;
@@ -335,7 +336,8 @@ pub(super) async fn forward<H: SyncHost>(
         let Some(proposal) = row.proposal_for(&issue) else {
             continue;
         };
-        session.place_proposal(proposal).await?;
+        let path = session.space_files.outbox_path();
+        blocking(move || Outbox::load(&path)?.add(proposal).map(|_| ())).await?;
     }
     Ok(())
 }

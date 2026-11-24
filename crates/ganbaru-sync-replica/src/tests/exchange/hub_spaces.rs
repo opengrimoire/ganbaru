@@ -2,12 +2,13 @@
 //! space passes before the hub answers it, and asset reach.
 
 use super::{
-    HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, Unreserved, device_key, error_code, hub,
-    hub_keys, personal_space, png, reference,
+    DirectTransport, HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, Unreserved, contact_source,
+    device_key, error_code, hub, hub_keys, open_hub, personal_space, png, reference, test_contact,
 };
 use crate::assets::{ASSET_REFUSED, ASSET_UNAVAILABLE};
 use crate::authority::{self, Enrollment};
 use crate::client::SyncTransport;
+use crate::hub::{HubForwards, HubProposals, SyncHub};
 use crate::spaces::{PeerSpace, handshake, head_digest};
 use crate::tests::{NOW_MS, VAULT_ID, acquire, add_note, block_on, person};
 use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
@@ -23,6 +24,7 @@ use ganbaru_sync_contracts::{
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The key of the writer the hub sequences the shared space rooted at `root` with. A writer
 /// key belongs to one space.
@@ -783,18 +785,48 @@ fn the_hub_refuses_a_proposal_that_names_another_space_than_the_request() {
 }
 
 #[test]
-fn the_hub_serves_no_proposals_or_forwards_of_a_shared_space() {
+fn the_hub_hands_shared_proposals_to_the_pass_and_forwards_none() {
     block_on(async {
         let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;
         let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
-        let (transport, _changes) = hub(&hub_replica);
+        let handed: Arc<std::sync::Mutex<Vec<SpaceId>>> = Arc::default();
+        let record = handed.clone();
+        let proposals: HubProposals = Arc::new(move |proposal| {
+            let record = record.clone();
+            Box::pin(async move {
+                record
+                    .lock()
+                    .expect("proposal record")
+                    .push(proposal.proposal.space);
+                Ok(Ok(7))
+            })
+        });
+        // The forwards would hand this proposal, so an empty answer shows the hub never asks
+        // for the forwards of a shared space.
+        let held = authority::propose(
+            open.space,
+            [0; 32],
+            &hub_keys().admin,
+            authority::remove_entry(TABLET_DEVICE),
+            NOW_MS,
+        )
+        .expect("sign proposal");
+        let forwards: HubForwards = Arc::new(move |_, _| {
+            let held = held.clone();
+            Box::pin(async move { Ok(vec![held]) })
+        });
+        let transport = DirectTransport(
+            SyncHub::new(open_hub(&hub_replica), tokio::sync::watch::Sender::new(0))
+                .with_contact(contact_source(test_contact()))
+                .with_proposals(proposals)
+                .with_forwards(forwards),
+        );
         for request in every_request(&open.space, PHONE_DEVICE, &hub_replica) {
             match request {
+                // The pass of the shared space sequences the proposal or refuses it.
                 ControlMessage::SyncPropose { .. } => assert_eq!(
                     transport.0.respond(request).await,
-                    crate::wire::proposed_to_wire(Err(
-                        ganbaru_sync_contracts::ProposalRejection::NotAnchor
-                    ))
+                    crate::wire::proposed_to_wire(Ok(7))
                 ),
                 ControlMessage::SyncForward { .. } => assert_eq!(
                     transport.0.respond(request).await,
@@ -805,6 +837,7 @@ fn the_hub_serves_no_proposals_or_forwards_of_a_shared_space() {
                 _ => {}
             }
         }
+        assert_eq!(*handed.lock().expect("proposal record"), vec![open.space]);
         hub_replica.close().await;
     });
 }

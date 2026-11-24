@@ -112,6 +112,110 @@ pub async fn space_contexts(
     Ok(contexts)
 }
 
+/// A shared space as a staged snapshot copy stores it, before anything in it is trusted.
+#[derive(Debug, Clone)]
+pub struct StagedSharedSpace {
+    /// The shared space.
+    pub space: SpaceId,
+    /// The space the copy names as its parent.
+    pub parent: Option<SpaceId>,
+    /// Whether the space is active rather than closed by a dropped bind.
+    pub active: bool,
+    /// The charter the copy holds for the space, decoded but not verified.
+    pub charter: Option<SignedCharter>,
+    /// Whether the copy stores authorization records of the space.
+    pub has_records: bool,
+}
+
+/// Every shared space a staged snapshot copy holds, in space id order. A charter
+/// that does not decode is corruption, so the copy is refused.
+pub async fn staged_shared_spaces(
+    conn: &mut SqliteConnection,
+) -> SyncResult<Vec<StagedSharedSpace>> {
+    let rows = sqlx::query(
+        "SELECT s.space_id, s.parent_space_id, s.state = 'active', s.charter,
+                EXISTS (SELECT 1 FROM sync_auth_envelopes e WHERE e.space_id = s.space_id)
+         FROM sync_spaces s WHERE s.kind = 'shared' ORDER BY s.space_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut spaces = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let space = SpaceId::from_slice(&row.try_get::<Vec<u8>, _>(0)?)
+            .ok_or_else(|| corrupt("space id length"))?;
+        let parent = row
+            .try_get::<Option<Vec<u8>>, _>(1)?
+            .map(|parent| SpaceId::from_slice(&parent).ok_or_else(|| corrupt("parent id length")))
+            .transpose()?;
+        let charter = row
+            .try_get::<Option<Vec<u8>>, _>(3)?
+            .map(|bytes| {
+                SignedCharter::decode(&bytes)
+                    .map_err(|_| corrupt("stored shared space charter does not decode"))
+            })
+            .transpose()?;
+        spaces.push(StagedSharedSpace {
+            space,
+            parent,
+            active: row.try_get(2)?,
+            charter,
+            has_records: row.try_get(4)?,
+        });
+    }
+    Ok(spaces)
+}
+
+/// The charter digests the binds of `parent` name for `child`, as the derived bind rows hold
+/// them. Read after the parent's log is verified, these are the charters it vouches for.
+pub async fn bound_charter_digests(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+    child: SpaceId,
+) -> SyncResult<BTreeSet<Digest32>> {
+    let digests: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT charter_digest FROM sync_binds
+         WHERE space_id = ? AND child_space_id = ? AND charter_digest IS NOT NULL",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .bind(child.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    digests
+        .into_iter()
+        .map(|digest| {
+            Digest32::try_from(digest.as_slice()).map_err(|_| corrupt("bind charter digest length"))
+        })
+        .collect()
+}
+
+/// The charter `conn` stores for `space`, or `None` when the space or its charter is absent.
+pub async fn installed_charter(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<SignedCharter>> {
+    let charter: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT charter FROM sync_spaces WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(&mut *conn)
+            .await?;
+    charter
+        .flatten()
+        .map(|bytes| {
+            SignedCharter::decode(&bytes)
+                .map_err(|_| corrupt("stored space charter does not decode"))
+        })
+        .transpose()
+}
+
+/// Clears the device of the local writer in every space of a staged snapshot copy, because the
+/// copy names the sender's device there; the receiver records its own on its first seal.
+pub async fn forget_staged_local_devices(conn: &mut SqliteConnection) -> SyncResult<()> {
+    sqlx::query("UPDATE sync_spaces SET local_device_id = NULL")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Whether local captures wait to be sealed.
 pub async fn has_pending_captures(conn: &mut SqliteConnection) -> SyncResult<bool> {
     let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_capture)")

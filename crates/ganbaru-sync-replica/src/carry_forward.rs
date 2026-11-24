@@ -14,11 +14,12 @@ use ganbaru_atomic_files::{FileAccess, StagedFile, create_directories_within};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::assets::{AssetClass, CONTENT_TYPE_EXTENSIONS, UNKNOWN_EXTENSION, is_sha256_hex};
 use ganbaru_sync::local::{
-    self, MAX_BUNDLE_BYTES, decode_bundle, encode_bundle, verified_replacement_vector,
+    self, MAX_BUNDLE_BYTES, StagedSharedSpace, decode_bundle, encode_bundle,
+    verified_replacement_vector,
 };
 use ganbaru_sync::manifest::Manifest;
 use ganbaru_sync::{CarryReport, Engine, LocalRestoreReport, ReverifyReport, SpaceContext};
-use ganbaru_sync_contracts::{SignedCharter, WriterId};
+use ganbaru_sync_contracts::{SignedCharter, SpaceId, WriterId};
 use sha2::{Digest as _, Sha256};
 use sqlx::{Connection as _, SqliteConnection};
 use std::collections::BTreeSet;
@@ -30,9 +31,10 @@ const BUNDLE_TOO_LARGE: &str = "carry-forward bundle is not a file within the si
 /// Bytes read at a time while an asset file is carried into a replacement.
 const CARRY_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Exports the operations of `current` that `replacement` lacks into the carry bundle of the
-/// vault, after any bundle an interrupted replacement left. Returns how many operations the
-/// bundle holds. Pending captures refuse the export, because they would be lost.
+/// Exports the operations of `current` that `replacement` lacks into one carry bundle per
+/// space, after any bundle an interrupted replacement left. Returns how many operations the
+/// bundles hold. Pending captures refuse the export, because they would be lost, and so does a
+/// shared space with operations to carry that `replacement` does not hold.
 pub async fn export(
     engine: &Engine,
     current: &Path,
@@ -41,13 +43,15 @@ pub async fn export(
     own_device_id: &str,
 ) -> Result<usize, String> {
     Ok(
-        export_space(engine, current, replacement, files, own_device_id)
+        export_spaces(engine, current, replacement, files, own_device_id)
             .await?
-            .map_or(0, |exported| exported.count),
+            .iter()
+            .map(|exported| exported.count)
+            .sum(),
     )
 }
 
-/// A carry bundle written for a replacement.
+/// The carry bundle of one space written for a replacement.
 struct Exported {
     /// The sync space of the current database.
     ctx: SpaceContext,
@@ -59,9 +63,9 @@ struct Exported {
 }
 
 /// Carries the operations of `current` that the staged `replacement` lacks into it: exports
-/// them into the carry bundle, stores and applies the bundle in the replacement, and deletes
-/// the bundle. Returns `None` when `current` has no sync space, `replacement` holds another
-/// charter, or nothing was pending.
+/// them into one carry bundle per space, stores and applies each bundle in the replacement,
+/// personal space first, and deletes it. Returns the reports added together, or `None` when
+/// `current` has no sync space, `replacement` holds other charters, or nothing was pending.
 pub async fn carry_into_replacement(
     engine: &Engine,
     current: &Path,
@@ -70,22 +74,53 @@ pub async fn carry_into_replacement(
     own_device_id: &str,
     now_ms: u64,
 ) -> Result<Option<CarryReport>, String> {
-    let Some(exported) = export_space(engine, current, replacement, files, own_device_id).await?
-    else {
+    let exported = export_spaces(engine, current, replacement, files, own_device_id).await?;
+    if exported.is_empty() {
         return Ok(None);
-    };
+    }
     let mut conn = open_staged(replacement).await?;
-    let imported = import_bundle(
-        engine,
-        &mut conn,
-        &exported.ctx,
-        files,
-        own_device_id,
-        &exported.own_writers,
-        now_ms,
-    )
-    .await;
+    let imported =
+        import_exported(engine, &mut conn, &exported, files, own_device_id, now_ms).await;
     close_staged(conn, imported).await
+}
+
+/// Imports the bundle of every exported space into `conn` in order.
+async fn import_exported(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    exported: &[Exported],
+    files: &SyncFiles,
+    own_device_id: &str,
+    now_ms: u64,
+) -> Result<Option<CarryReport>, String> {
+    let mut total = None;
+    for space in exported {
+        let report = import_bundle(
+            engine,
+            conn,
+            &space.ctx,
+            files,
+            own_device_id,
+            &space.own_writers,
+            now_ms,
+        )
+        .await?;
+        total = add_reports(total, report);
+    }
+    Ok(total)
+}
+
+/// Adds two optional carry reports, `None` only when both are.
+fn add_reports(total: Option<CarryReport>, report: Option<CarryReport>) -> Option<CarryReport> {
+    match (total, report) {
+        (Some(total), Some(report)) => Some(CarryReport {
+            stored: total.stored + report.stored,
+            refused_foreign: total.refused_foreign + report.refused_foreign,
+            applied: total.applied + report.applied,
+            pending_captures: total.pending_captures || report.pending_captures,
+        }),
+        (total, report) => total.or(report),
+    }
 }
 
 /// Copies the `Local` rows and columns of `current` into the staged `replacement` and resolves
@@ -114,11 +149,127 @@ pub async fn reverify_replacement(
     now_ms: u64,
 ) -> Result<ReverifyReport, String> {
     let mut conn = open_staged(replacement).await?;
-    let report = engine
-        .reverify_staged_authorization(&mut conn, live, ctx, charter, now_ms)
-        .await
-        .map_err(|error| format!("verify the copy's sync log: {error}"));
+    let report = reverify_all(engine, &mut conn, live, ctx, charter, now_ms).await;
     close_staged(conn, report).await
+}
+
+/// Rebuilds the personal space's record store of `staged` under `charter`, then every shared
+/// space the copy holds. See [`reverify_staged_shared`].
+async fn reverify_all(
+    engine: &Engine,
+    staged: &mut SqliteConnection,
+    mut live: Option<&mut SqliteConnection>,
+    ctx: &SpaceContext,
+    charter: &SignedCharter,
+    now_ms: u64,
+) -> Result<ReverifyReport, String> {
+    let report = engine
+        .reverify_staged_authorization(staged, live.as_deref_mut(), ctx, charter, now_ms)
+        .await
+        .map_err(|error| format!("verify the copy's sync log: {error}"))?;
+    reverify_staged_shared(engine, staged, live, ctx.space, now_ms).await?;
+    Ok(report)
+}
+
+/// Rebuilds the record store of every active shared space of a staged copy whose personal space
+/// `personal` was already rebuilt, parent first, and clears the device the copy names for the
+/// local writer of each space. Returns how many shared spaces were rebuilt.
+///
+/// An active shared space is trusted when its verified parent binds its charter, or when `live`
+/// already holds that same charter, whose records are then merged. One without a charter is
+/// kept only while a verified bind names it and it stores no records. Any other active shared
+/// space refuses the copy, because nothing the receiver trusts vouches for its founder. A
+/// closed space neither seals nor serves, so it is kept as the copy holds it.
+pub async fn reverify_staged_shared(
+    engine: &Engine,
+    staged: &mut SqliteConnection,
+    mut live: Option<&mut SqliteConnection>,
+    personal: SpaceId,
+    now_ms: u64,
+) -> Result<usize, String> {
+    local::forget_staged_local_devices(staged)
+        .await
+        .map_err(|error| format!("clear the copy's local devices: {error}"))?;
+    let mut pending: Vec<StagedSharedSpace> = local::staged_shared_spaces(staged)
+        .await
+        .map_err(|error| format!("read the copy's shared spaces: {error}"))?
+        .into_iter()
+        .filter(|space| space.active)
+        .collect();
+    let mut verified = BTreeSet::from([personal]);
+    let mut rebuilt = 0;
+    loop {
+        let (ready, waiting): (Vec<_>, Vec<_>) = pending.into_iter().partition(|space| {
+            space
+                .parent
+                .is_some_and(|parent| verified.contains(&parent))
+        });
+        pending = waiting;
+        if ready.is_empty() {
+            break;
+        }
+        for space in ready {
+            if reverify_shared(engine, staged, live.as_deref_mut(), &space, now_ms).await? {
+                rebuilt += 1;
+            }
+            verified.insert(space.space);
+        }
+    }
+    if pending.is_empty() {
+        Ok(rebuilt)
+    } else {
+        Err(UNTRUSTED_SHARED_SPACE.to_string())
+    }
+}
+
+/// Error for a staged active shared space nothing the receiver trusts vouches for.
+const UNTRUSTED_SHARED_SPACE: &str = "the copy holds a shared space no verified bind names";
+
+/// Rebuilds one staged shared space whose parent is verified. Returns whether it had a charter
+/// to rebuild under, and refuses a space its parent does not vouch for.
+async fn reverify_shared(
+    engine: &Engine,
+    staged: &mut SqliteConnection,
+    live: Option<&mut SqliteConnection>,
+    space: &StagedSharedSpace,
+    now_ms: u64,
+) -> Result<bool, String> {
+    let Some(parent) = space.parent else {
+        return Err(UNTRUSTED_SHARED_SPACE.to_string());
+    };
+    let bound = local::bound_charter_digests(staged, parent, space.space)
+        .await
+        .map_err(|error| format!("read the copy's binds: {error}"))?;
+    let Some(charter) = &space.charter else {
+        if bound.is_empty() || space.has_records {
+            return Err(UNTRUSTED_SHARED_SPACE.to_string());
+        }
+        return Ok(false);
+    };
+    if charter.charter.space != space.space || charter.charter.shared_space_id().is_none() {
+        return Err("the copy holds a shared space charter of another space".to_string());
+    }
+    let live = match live {
+        Some(live) => {
+            let installed = local::installed_charter(live, space.space)
+                .await
+                .map_err(|error| format!("read the live shared space charter: {error}"))?;
+            (installed.as_ref() == Some(charter)).then_some(live)
+        }
+        None => None,
+    };
+    if live.is_none() && !bound.contains(&charter.hash()) {
+        return Err(UNTRUSTED_SHARED_SPACE.to_string());
+    }
+    let ctx = SpaceContext {
+        space: space.space,
+        person_key: charter.charter.founder,
+    };
+    engine
+        .reverify_staged_authorization(staged, live, &ctx, charter, now_ms)
+        .await
+        .map_err(|error| format!("verify the copy's shared space log: {error}"))?;
+    Ok(true)
 }
 
 /// Opens a staged replacement database outside any pool registry, so it never shares a pool
@@ -143,15 +294,15 @@ async fn close_staged<T>(conn: SqliteConnection, result: Result<T, String>) -> R
     Ok(value)
 }
 
-/// Exports the carry bundle, or returns `None` when `current` has no sync space or
-/// `replacement` holds another charter.
-async fn export_space(
+/// Exports the carry bundle of every space `current` takes part in, personal space first, or
+/// none when `current` has no sync space or `replacement` holds another personal charter.
+async fn export_spaces(
     engine: &Engine,
     current: &Path,
     replacement: &Path,
     files: &SyncFiles,
     own_device_id: &str,
-) -> Result<Option<Exported>, String> {
+) -> Result<Vec<Exported>, String> {
     let registry = DatabasePoolRegistry::default();
     let result = export_with(
         engine,
@@ -175,91 +326,139 @@ async fn export_with(
     replacement: &Path,
     files: &SyncFiles,
     own_device_id: &str,
-) -> Result<Option<Exported>, String> {
+) -> Result<Vec<Exported>, String> {
     let current_pool = registry.connect_path_read_only(current).await?;
     let mut current_conn = acquire(&current_pool).await?;
-    let Some(ctx) = local::space_context(&mut current_conn, &files.vault_id)
+    let contexts = local::space_contexts(&mut current_conn, &files.vault_id)
         .await
-        .map_err(|error| format!("read sync space: {error}"))?
-    else {
-        return Ok(None);
-    };
+        .map_err(|error| format!("read sync spaces: {error}"))?;
+    if contexts.is_empty() {
+        return Ok(Vec::new());
+    }
     if local::has_pending_captures(&mut current_conn)
         .await
         .map_err(|error| format!("read pending sync changes: {error}"))?
     {
         return Err("local synced changes are not sealed yet".to_string());
     }
-    let own_writers = engine
-        .device_writers(&mut current_conn, &ctx, own_device_id)
-        .await
-        .map_err(|error| format!("read this device's sync writers: {error}"))?;
     let replacement_pool = registry.connect_path_read_only(replacement).await?;
     let mut replacement_conn = acquire(&replacement_pool).await?;
-    if !local::same_log(&mut current_conn, &mut replacement_conn, ctx.space)
-        .await
-        .map_err(|error| format!("read replacement charter: {error}"))?
-    {
-        // Operations of another log cannot apply under this charter, so nothing carries and a
-        // bundle left from the old log is dropped.
-        remove_bundle(&files.space(&ctx.space))?;
-        return Ok(None);
+    let mut exported = Vec::with_capacity(contexts.len());
+    for (index, ctx) in contexts.iter().enumerate() {
+        if !local::same_log(&mut current_conn, &mut replacement_conn, ctx.space)
+            .await
+            .map_err(|error| format!("read replacement charter: {error}"))?
+        {
+            // Operations of another log cannot apply under this charter, so nothing of the space
+            // carries and a bundle left from the old log is dropped. Another personal log is
+            // another vault, whose shared spaces this device's binds do not vouch for.
+            if index == 0 {
+                for ctx in &contexts {
+                    remove_bundle(&files.space(&ctx.space))?;
+                }
+                return Ok(Vec::new());
+            }
+            remove_bundle(&files.space(&ctx.space))?;
+            continue;
+        }
+        // The personal space is created by the import; a shared space the replacement lacks has
+        // no charter to store its operations under.
+        let lacks_space = index > 0
+            && local::installed_charter(&mut replacement_conn, ctx.space)
+                .await
+                .map_err(|error| format!("read replacement charter: {error}"))?
+                .is_none();
+        exported.push(
+            export_one(
+                engine,
+                &mut current_conn,
+                &mut replacement_conn,
+                ctx,
+                lacks_space,
+                files,
+                own_device_id,
+            )
+            .await?,
+        );
     }
-    let staged = verified_replacement_vector(
-        &mut current_conn,
-        &mut replacement_conn,
-        ctx.space,
-        own_device_id,
-    )
-    .await
-    .map_err(|error| format!("read replacement sync state: {error}"))?;
-    drop(replacement_conn);
-    let mut ops = read_bundle(files, &ctx)?.unwrap_or_default();
+    Ok(exported)
+}
+
+/// Writes the carry bundle of the space of `ctx`, which `replacement` holds under the same
+/// charter or not at all. Operations to carry into a shared space the replacement lacks refuse
+/// the replacement, because nothing would store them.
+async fn export_one(
+    engine: &Engine,
+    current: &mut SqliteConnection,
+    replacement: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    lacks_space: bool,
+    files: &SyncFiles,
+    own_device_id: &str,
+) -> Result<Exported, String> {
+    let own_writers = engine
+        .device_writers(current, ctx, own_device_id)
+        .await
+        .map_err(|error| format!("read this device's sync writers: {error}"))?;
+    let staged = verified_replacement_vector(current, replacement, ctx.space, own_device_id)
+        .await
+        .map_err(|error| format!("read replacement sync state: {error}"))?;
+    let mut ops = read_bundle(files, ctx)?.unwrap_or_default();
     ops.extend(
         engine
-            .carry_forward_ops(&mut current_conn, &ctx, &staged)
+            .carry_forward_ops(current, ctx, &staged)
             .await
             .map_err(|error| format!("collect local sync operations: {error}"))?,
     );
-    let count = ops.len();
     let exported = Exported {
-        ctx,
-        count,
+        ctx: ctx.clone(),
+        count: ops.len(),
         own_writers,
     };
     if ops.is_empty() {
-        return Ok(Some(exported));
+        return Ok(exported);
     }
-    let bytes = encode_bundle(exported.ctx.space, &ops);
+    if lacks_space {
+        return Err("the replacement lacks a shared space with local synced changes".to_string());
+    }
+    let bytes = encode_bundle(ctx.space, &ops);
     if bytes.len() > MAX_BUNDLE_BYTES {
         return Err("local sync operations exceed the carry-forward limit".to_string());
     }
-    let space_files = files.space(&exported.ctx.space);
+    let space_files = files.space(&ctx.space);
     space_files.create_directory()?;
     ganbaru_handoff::pairing::write_private_file_atomically(&space_files.carry_path(), &bytes)?;
-    Ok(Some(exported))
+    Ok(exported)
 }
 
-/// Imports a pending carry bundle into the open vault database and deletes it. Returns `None`
-/// when no bundle is pending.
+/// Imports the pending carry bundle of every space the open vault database takes part in,
+/// personal space first, and deletes each. Returns the reports added together, or `None` when
+/// no bundle is pending. A bundle of a space the vault no longer takes part in stays on disk.
 pub async fn import_pending(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    ctx: &SpaceContext,
     files: &SyncFiles,
     own_device_id: &str,
     now_ms: u64,
 ) -> Result<Option<CarryReport>, String> {
-    import_bundle(
-        engine,
-        conn,
-        ctx,
-        files,
-        own_device_id,
-        &BTreeSet::new(),
-        now_ms,
-    )
-    .await
+    let contexts = local::space_contexts(conn, &files.vault_id)
+        .await
+        .map_err(|error| format!("read sync spaces: {error}"))?;
+    let mut total = None;
+    for ctx in &contexts {
+        let report = import_bundle(
+            engine,
+            conn,
+            ctx,
+            files,
+            own_device_id,
+            &BTreeSet::new(),
+            now_ms,
+        )
+        .await?;
+        total = add_reports(total, report);
+    }
+    Ok(total)
 }
 
 /// Imports a pending carry bundle into `conn` and deletes it, treating `own_writers` as this

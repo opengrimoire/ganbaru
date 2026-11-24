@@ -360,7 +360,12 @@ async fn verify_recovered_log(
     if view.charter != binding.charter.hash() || !binding.proof.holds(&view) {
         return Err(RecoveredCopyError::Mismatch);
     }
-    Ok(())
+    ganbaru_sync_replica::carry_forward::reverify_staged_shared(
+        &engine, conn, None, ctx.space, now_ms,
+    )
+    .await
+    .map(drop)
+    .map_err(|error| RecoveredCopyError::Failed(format!("verify the recovered copy: {error}")))
 }
 
 /// The installed charter of the live vault `vault_id` with its owner's person key.

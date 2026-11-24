@@ -403,7 +403,7 @@ impl Spaces {
             .contexts(&personal.pool, &personal.files.vault_id, options.records)
             .await?;
         if contexts.is_empty() {
-            refuse_unknown_proposals(personal, runtime);
+            refuse_unknown_proposals(personal, runtime, &BTreeSet::new());
             runtime.set_space_statuses(Vec::new());
             return Ok(false);
         }
@@ -421,6 +421,7 @@ impl Spaces {
             }
             answered.push(handshake(offer.spaces, link).await);
         }
+        let known: BTreeSet<SpaceId> = contexts.iter().map(|ctx| ctx.space).collect();
         let turn = self.turn % contexts.len();
         self.turn = turn + 1;
         let mut more = false;
@@ -459,7 +460,7 @@ impl Spaces {
                 }
             }
         }
-        refuse_unknown_proposals(personal, runtime);
+        refuse_unknown_proposals(personal, runtime, &known);
         if applied {
             personal.repair_notes().await;
         }
@@ -540,15 +541,29 @@ async fn handshake(
     answered
 }
 
-/// Answers the queued proposals no shared space of this pass sequenced, and leaves the
-/// proposals of the personal space for its own pass.
-fn refuse_unknown_proposals<H: SyncHost>(personal: &Session<'_, H>, runtime: &RuntimeState) {
+/// Answers the queued proposals of a space that is neither the personal space nor one of the
+/// `known` shared spaces of this pass. A proposal of a known space that arrived after its turn
+/// waits for the next pass, and the personal space sequences its own.
+fn refuse_unknown_proposals<H: SyncHost>(
+    personal: &Session<'_, H>,
+    runtime: &RuntimeState,
+    known: &BTreeSet<SpaceId>,
+) {
     #[cfg(desktop)]
-    for request in runtime.take_proposal_requests(|space| *space != personal.ctx.space) {
+    for request in runtime
+        .take_proposal_requests(|space| unknown_proposal_space(space, &personal.ctx.space, known))
+    {
         let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
     }
     #[cfg(mobile)]
-    let _ = (personal, runtime);
+    let _ = (personal, runtime, known);
+}
+
+/// Whether a proposal naming `space` has no pass to sequence it: it names neither `personal`
+/// nor one of the `known` shared spaces.
+#[cfg(desktop)]
+fn unknown_proposal_space(space: &SpaceId, personal: &SpaceId, known: &BTreeSet<SpaceId>) -> bool {
+    space != personal && !known.contains(space)
 }
 
 /// Adds the counts of the shared spaces to the summary the status surface shows, and reports
@@ -669,23 +684,25 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         outcome.applied = self.apply_if_due(state).await?;
         if self.moves_operations(state) {
+            // The exchange and the apply may have moved the anchor, so the outbox goes to the
+            // anchor the log names now.
+            let head = read_head(session).await?;
+            let anchor = head
+                .view
+                .as_ref()
+                .map(|view| view.anchor_device_id.as_str());
             for (link, _) in self.answered() {
                 outcome.more |= self.download(state, link).await;
-                if head
-                    .view
-                    .as_ref()
-                    .map(|view| view.anchor_device_id.as_str())
-                    == Some(link.device_id.as_str())
-                {
+                if anchor == Some(link.device_id.as_str()) {
                     session
                         .replay_outbox(&link.transport, &self.ids(link), &link.device_id)
                         .await;
                 }
             }
-            #[cfg(desktop)]
-            {
-                outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
-            }
+        }
+        #[cfg(desktop)]
+        {
+            outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
         }
         if !state.status.removed {
             let acknowledged = session.acknowledge(&mut state.writer).await?;
@@ -768,8 +785,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         transfer.more
     }
 
-    /// Sequences the queued proposals of the space when this device anchors it and may
-    /// sequence, and refuses them otherwise. Returns whether an entry was sealed.
+    /// Sequences the queued proposals of the space when this device anchors it, may sequence,
+    /// and the space moves operations, and refuses them otherwise. Returns whether an entry was
+    /// sealed.
     #[cfg(desktop)]
     async fn sequence_proposals(&self, state: &mut SpaceState) -> Result<bool, String> {
         let space = self.session.ctx.space;
@@ -779,7 +797,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         if requests.is_empty() {
             return Ok(false);
         }
-        if !self.may_sequence || !self.session.anchors_here(self.manager).await? {
+        if !self.moves_operations(state)
+            || !self.may_sequence
+            || !self.session.anchors_here(self.manager).await?
+        {
             for request in requests {
                 let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
             }

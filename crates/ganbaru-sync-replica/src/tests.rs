@@ -464,17 +464,11 @@ fn carried_operations_reach_the_replacement_once() {
             .expect("open replacement");
         let mut conn = acquire(&replacement).await;
         context(&mut conn).await;
-        let report = carry_forward::import_pending(
-            &engine,
-            &mut conn,
-            &ctx,
-            files.vault(),
-            DEVICE_ID,
-            NOW_MS,
-        )
-        .await
-        .expect("import")
-        .expect("a pending bundle");
+        let report =
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
+                .await
+                .expect("import")
+                .expect("a pending bundle");
         assert_eq!(report.stored, exported);
         assert_eq!(report.refused_foreign, 0);
         assert!(!files.carry_path().exists());
@@ -496,17 +490,10 @@ fn carried_operations_reach_the_replacement_once() {
             }
         );
         assert!(
-            carry_forward::import_pending(
-                &engine,
-                &mut conn,
-                &ctx,
-                files.vault(),
-                DEVICE_ID,
-                NOW_MS
-            )
-            .await
-            .expect("second import")
-            .is_none()
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
+                .await
+                .expect("second import")
+                .is_none()
         );
         drop(conn);
         drop(replacement);
@@ -601,7 +588,7 @@ fn oversized_carry_bundles_are_refused_before_reading() {
         let files = directory.files();
         let pool = create_vault(&registry, &directory.path().join("vault.sqlite")).await;
         let mut conn = acquire(&pool).await;
-        let ctx = context(&mut conn).await;
+        context(&mut conn).await;
         files.create_directory().expect("create sync directory");
         let bundle = std::fs::File::create(files.carry_path()).expect("create bundle");
         bundle
@@ -609,16 +596,10 @@ fn oversized_carry_bundles_are_refused_before_reading() {
             .expect("size bundle");
         drop(bundle);
 
-        let error = carry_forward::import_pending(
-            &engine,
-            &mut conn,
-            &ctx,
-            files.vault(),
-            DEVICE_ID,
-            NOW_MS,
-        )
-        .await
-        .expect_err("an oversized bundle is refused");
+        let error =
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
+                .await
+                .expect_err("an oversized bundle is refused");
         assert_eq!(
             error,
             "carry-forward bundle is not a file within the size limit"
@@ -669,7 +650,7 @@ fn own_refusal_keeps_the_carry_bundle_and_fails() {
         let files = directory.files();
         let current_path = directory.path().join("current.sqlite");
         let replacement_path = directory.path().join("replacement.sqlite");
-        let ctx = sealed_vault(&registry, &directory, &current_path).await;
+        sealed_vault(&registry, &directory, &current_path).await;
         create_vault(&registry, &replacement_path).await;
         carry_forward::export(
             &engine,
@@ -694,16 +675,10 @@ fn own_refusal_keeps_the_carry_bundle_and_fails() {
             .execute(&mut *conn)
             .await
             .expect("replace the device key");
-        let error = carry_forward::import_pending(
-            &engine,
-            &mut conn,
-            &ctx,
-            files.vault(),
-            DEVICE_ID,
-            NOW_MS,
-        )
-        .await
-        .expect_err("a refused own operation fails the import");
+        let error =
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
+                .await
+                .expect_err("a refused own operation fails the import");
         assert!(error.contains("refused this device's operation"), "{error}");
         assert_eq!(
             std::fs::read(files.carry_path()).expect("the bundle stays"),

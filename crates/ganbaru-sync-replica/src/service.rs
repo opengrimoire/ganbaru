@@ -23,6 +23,7 @@ mod membership;
 pub mod peers;
 mod relay_pass;
 mod server;
+mod space_pass;
 pub mod status;
 pub mod transport;
 
@@ -35,6 +36,9 @@ pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
 pub use hubs::{member_admission_source, member_hub};
+pub use space_pass::SpaceStatus;
+#[cfg(all(desktop, any(test, feature = "test-support")))]
+pub use space_pass::install_shared_charter;
 use status::{DegradedReasons, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;
 
@@ -175,6 +179,11 @@ pub struct RuntimeState {
     /// Authority actions a person asked this desktop for, waiting for the next pass.
     #[cfg(desktop)]
     authority: Mutex<Vec<AuthorityRequest>>,
+    /// Requests of tests to found a shared space, waiting for the anchor pass.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
+    /// What the last pass found of each shared space.
+    space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
@@ -215,6 +224,9 @@ impl Default for RuntimeState {
             forwards: Mutex::default(),
             #[cfg(desktop)]
             authority: Mutex::default(),
+            #[cfg(all(desktop, any(test, feature = "test-support")))]
+            shared_spaces: Mutex::default(),
+            space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
             recovery: Mutex::default(),
@@ -322,6 +334,48 @@ impl RuntimeState {
             .lock()
             .map(|charter| charter.clone())
             .map_err(|_| "sync pairing charter lock is unavailable".to_string())
+    }
+
+    /// What the last pass found of each shared space of the active vault, in space id order.
+    /// The status view summarizes these counts with the personal space's.
+    pub fn space_statuses(&self) -> Vec<SpaceStatus> {
+        self.space_statuses
+            .lock()
+            .map(|statuses| statuses.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_space_statuses(&self, statuses: Vec<SpaceStatus>) {
+        if let Ok(mut stored) = self.space_statuses.lock() {
+            *stored = statuses;
+        }
+    }
+
+    /// Asks the anchor pass of the coordinator to found a shared space rooted at the project
+    /// row `root`, anchored by this device, with every linked device enrolled, and wakes the
+    /// service. The answer is the charter of the space, which each linked device installs
+    /// with [`install_shared_charter`] once its personal log holds the bind.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    pub fn request_shared_space(
+        &self,
+        root: String,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
+        let (reply, receiver) = oneshot::channel();
+        self.shared_spaces
+            .lock()
+            .map_err(|_| "sync shared space lock is unavailable".to_string())?
+            .push(space_pass::SharedSpaceRequest { root, reply });
+        self.now.notify_one();
+        Ok(receiver)
+    }
+
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    fn take_shared_space_requests(&self) -> Vec<space_pass::SharedSpaceRequest> {
+        self.shared_spaces
+            .lock()
+            .map(|mut requests| std::mem::take(&mut *requests))
+            .unwrap_or_default()
     }
 
     /// Queues a proposal a linked device sent for the anchor pass and wakes the service.
@@ -830,6 +884,12 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
             }
             Next::Online(wait) => {
                 failures = 0;
+                // The long poll watches the personal space alone, so shared spaces bound it.
+                let hold = if state.spaces.any() {
+                    Some(capped(FALLBACK_INTERVAL, hold))
+                } else {
+                    hold
+                };
                 signals.online(&wait, hold).await
             }
             Next::Continue => {
@@ -927,6 +987,8 @@ struct ServiceState {
     view: SyncStatusView,
     /// Record exchange state shared with this device's hubs.
     records: RecordExchange,
+    /// The shared spaces of the vault, which the pass runs after the personal space.
+    spaces: space_pass::Spaces,
 }
 
 impl ServiceState {
@@ -1176,6 +1238,12 @@ impl ServiceState {
             for request in runtime.take_authority_requests() {
                 request.answer(Err("sync is not ready on this device".to_string()));
             }
+            #[cfg(any(test, feature = "test-support"))]
+            for request in runtime.take_shared_space_requests() {
+                let _ = request
+                    .reply
+                    .send(Err("sync is not ready on this device".to_string()));
+            }
         }
         self.publish(host, runtime, view);
         runtime
@@ -1262,6 +1330,7 @@ impl ServiceState {
         session
             .seal_pending(&mut self.writer, &mut self.stalled_captures)
             .await?;
+        self.spaces.seal(&session, &self.records).await?;
         self.hold_expiry = session.next_hold_expiry().await?;
         view.set_phase(SyncPhase::Idle);
         if !session.ensure_writer(&mut self.writer).await? {
@@ -1571,6 +1640,16 @@ impl ServiceState {
                         &VersionVector::new(),
                     )
                     .await;
+                #[cfg(all(desktop, any(test, feature = "test-support")))]
+                self.spaces
+                    .found_requested(
+                        &session,
+                        &manager,
+                        &mut self.writer,
+                        &self.records,
+                        runtime.take_shared_space_requests(),
+                    )
+                    .await;
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -1679,6 +1758,28 @@ impl ServiceState {
             let names = devices::read_with(host.device_id()?, &manager);
             view.set_clock_ahead(&status, &clock_warnings, &names);
         }
+        let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
+        let link = match (linked_ids.as_ref(), coordinator) {
+            (Some(ids), Some(device_id)) if coordinator_answered && !view.paused => {
+                Some(space_pass::CoordinatorLink {
+                    transport: PairedTransport {
+                        manager: manager.clone(),
+                        dialer: host.dialer(),
+                    },
+                    ids,
+                    device_id,
+                })
+            }
+            _ => None,
+        };
+        let sooner = self
+            .spaces
+            .run(&session, &manager, link, &self.records, runtime, view)
+            .await?;
+        let next = match sooner {
+            Some(sooner) if matches!(next, Next::Idle | Next::Online(_)) => sooner,
+            _ => next,
+        };
         apply_failure.map_or(Ok(next), Err)
     }
 

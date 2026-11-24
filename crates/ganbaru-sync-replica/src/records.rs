@@ -446,6 +446,23 @@ impl RecordExchange {
         self
     }
 
+    /// Fresh state with the same free space reading, limits, clock, and low budget preference,
+    /// for the sessions of another space. Cursors, wanted retry timing, and the backstop are
+    /// counted per peer device, so each space a device exchanges with one peer keeps its own.
+    #[must_use]
+    pub fn for_space(&self) -> Self {
+        let low = self.lock().low;
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                low,
+                ..Inner::default()
+            })),
+            free_space: self.free_space.clone(),
+            limits: self.limits,
+            clock: self.clock.clone(),
+        }
+    }
+
     /// The bounds this exchange applies.
     pub fn limits(&self) -> &RecordLimits {
         &self.limits

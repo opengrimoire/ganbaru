@@ -15,7 +15,7 @@ use super::calendar::{calendar_sql, event_sql};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
-    device_key, enroll_entry, quoted, rank, test_charter,
+    device_key, enroll_entry, install_bound_charter, quoted, rank, test_charter,
 };
 use crate::manifest::vault::calendar::EVENTS_TABLE;
 use crate::manifest::vault::{projects, quick_notes};
@@ -63,11 +63,7 @@ impl Shared {
         .execute(&mut replica.conn)
         .await
         .unwrap();
-        replica
-            .engine
-            .install_charter(&mut replica.conn, &ctx, &charter)
-            .await
-            .unwrap();
+        install_bound_charter(&replica.engine, &mut replica.conn, &ctx, &charter).await;
         let admin = anchor_admin(person);
         let proposal = sign_proposal(
             &Proposal {

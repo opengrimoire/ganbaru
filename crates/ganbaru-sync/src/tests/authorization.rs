@@ -2378,3 +2378,50 @@ fn the_anchor_refuses_person_and_space_entries_until_membership_reads_them() {
         assert_eq!(view(&mut anchor).await.revision, before);
     });
 }
+
+#[test]
+fn a_follower_refuses_anchor_sealed_person_and_space_entries() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 46).await;
+        let mut observer = Replica::new(2, 46).await;
+        observer.pull(&mut hub).await;
+        let hub_before = view(&mut hub).await;
+        let observer_before = view(&mut observer).await;
+        let next = i64::try_from(hub_before.revision + 1).unwrap();
+        for signed in person_entry_proposals(&hub) {
+            let kind = signed.proposal.entry.kind();
+            let record = next_record(&mut hub, ANCHOR_DEVICE_ID, signed, Sequencing::Empty).await;
+            let carried = forge(
+                &mut hub,
+                Content::Authorization(Box::new(record)),
+                hub_before.revision,
+            )
+            .await;
+            assert_eq!(hub.receive(&[carried]).await, vec![STORED], "kind {kind}");
+            hub.apply_all().await.unwrap();
+            observer.pull(&mut hub).await;
+            assert_eq!(view(&mut hub).await, hub_before, "kind {kind}");
+            assert_eq!(view(&mut observer).await, observer_before, "kind {kind}");
+            for replica in [&mut hub, &mut observer] {
+                let selected: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM sync_auth_selected WHERE revision = ?",
+                )
+                .bind(next)
+                .fetch_one(&mut replica.conn)
+                .await
+                .unwrap();
+                assert_eq!(selected, 0, "kind {kind}");
+            }
+        }
+
+        // The chain goes on past the refused records.
+        let revision = hub
+            .sequence(enroll_entry(&person(), 20, DeviceRole::Member))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(revision, hub_before.revision + 1);
+        observer.pull(&mut hub).await;
+        assert_eq!(view(&mut observer).await.revision, revision);
+    });
+}

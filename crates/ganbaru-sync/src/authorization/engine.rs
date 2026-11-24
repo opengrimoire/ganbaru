@@ -6,7 +6,7 @@ use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, Digest32, Entry, KeyEnvelope, KeyEpoch,
     Proposal, ProposalRejection, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey,
-    VersionVector, WriterId, sign_device_proposal,
+    SpaceKind, VersionVector, WriterId, sign_device_proposal,
 };
 use sqlx::{Connection, SqliteConnection};
 
@@ -15,7 +15,7 @@ use crate::error::{SyncError, SyncResult, corrupt, failpoint};
 use crate::log::{self, stored_u64};
 use crate::merge::Batch;
 use crate::seal::{SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, sql};
+use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, local, sql};
 
 #[cfg(doc)]
 use super::ContestAction;
@@ -200,7 +200,9 @@ async fn selected_proposal_position(
 impl Engine {
     /// Installs the space charter, revision 0 of the authorization log, after verifying it with
     /// the context's person key. Installing the same charter again does nothing; a different one
-    /// is refused.
+    /// is refused. A shared space charter installs only when its parent's log binds its digest,
+    /// because the space id leaves out the anchor admin key: any holder of the person key can
+    /// sign another charter with the same id, and only the bind tells the founded one apart.
     pub async fn install_charter(
         &self,
         conn: &mut SqliteConnection,
@@ -216,6 +218,13 @@ impl Engine {
             Some(existing) if existing == *charter => return Ok(()),
             Some(_) => return Err(SyncError::InvalidCharter),
             None => {}
+        }
+        if let SpaceKind::Shared { parent, .. } = &charter.charter.kind
+            && !local::bound_charter_digests(&mut tx, *parent, ctx.space)
+                .await?
+                .contains(&charter.hash())
+        {
+            return Err(SyncError::InvalidCharter);
         }
         sqlx::query("UPDATE sync_spaces SET charter = ? WHERE space_id = ?")
             .bind(charter.encode())

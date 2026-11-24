@@ -73,11 +73,32 @@ async fn share(replica: &Replica, root: &str, devices: &[(&str, u8)]) -> SpaceCo
     .execute(&mut *conn)
     .await
     .expect("record shared space");
-    replica
+    // A bind row naming the charter stands in for the personal log's child space entry while
+    // the charter installs.
+    sqlx::query(
+        "INSERT INTO sync_binds
+            (space_id, revision, child_space_id, scope_kind, root_key, charter_digest)
+         SELECT ?1, COALESCE(MAX(revision), 0) + 1, ?2, 'project', ?3, ?4
+         FROM sync_binds WHERE space_id = ?1",
+    )
+    .bind(replica.ctx.space.as_bytes().as_slice())
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(root)
+    .bind(charter.hash().as_slice())
+    .execute(&mut *conn)
+    .await
+    .expect("record the bind");
+    let installed = replica
         .engine
         .install_charter(&mut conn, &ctx, &charter)
+        .await;
+    sqlx::query("DELETE FROM sync_binds WHERE space_id = ? AND child_space_id = ?")
+        .bind(replica.ctx.space.as_bytes().as_slice())
+        .bind(ctx.space.as_bytes().as_slice())
+        .execute(&mut *conn)
         .await
-        .expect("install shared charter");
+        .expect("drop the bind");
+    installed.expect("install shared charter");
     let key = writer_key(root);
     let certificate: SignedCertificate = sign_certificate(
         &WriterCertificate {

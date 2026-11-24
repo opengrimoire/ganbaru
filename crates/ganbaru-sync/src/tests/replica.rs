@@ -171,6 +171,49 @@ pub(super) fn test_charter(person: &PersonKeyPair, space: SpaceId) -> SignedChar
     .expect("test charter should sign")
 }
 
+/// Installs the shared space `charter` as if its parent's log bound it: a bind row naming the
+/// charter digest stands in for the parent's child space entry while the install runs, and is
+/// gone afterwards so no later rewrite of the parent's binds sees it.
+pub(super) async fn install_bound_charter(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    charter: &SignedCharter,
+) {
+    let ganbaru_sync_contracts::SpaceKind::Shared { parent, root } = &charter.charter.kind else {
+        panic!("a bound charter founds a shared space");
+    };
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(revision), 0) + 1 FROM sync_binds WHERE space_id = ?",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_binds
+            (space_id, revision, child_space_id, scope_kind, root_key, charter_digest)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .bind(revision)
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(root.kind.as_str())
+    .bind(root.key.as_str())
+    .bind(charter.hash().as_slice())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let installed = engine.install_charter(conn, ctx, charter).await;
+    sqlx::query("DELETE FROM sync_binds WHERE space_id = ? AND revision = ?")
+        .bind(parent.as_bytes().as_slice())
+        .bind(revision)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    installed.unwrap();
+}
+
 /// A proposal of `entry` for `space` under the test charter, signed by `admin`.
 pub(super) fn proposal(
     space: SpaceId,

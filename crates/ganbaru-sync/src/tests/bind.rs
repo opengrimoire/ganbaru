@@ -6,16 +6,18 @@
 //! binds settle the same way on every replica.
 
 use ganbaru_sync_contracts::{
-    ChangeAction, ChildSpace, Entry, Envelope, Header, HlcClock, Operation, ProposalRejection,
-    RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceMembership, VersionVector,
+    AdminKeyPair, ChangeAction, ChildSpace, Entry, Envelope, Header, HlcClock, Operation,
+    ProposalRejection, RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceKind,
+    SpaceMembership, VersionVector, sign_charter,
 };
 
 use super::block_on;
 use super::containment::{acting, receive};
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::Replica;
+use super::replica::{Replica, person, test_charter};
 use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
 use crate::manifest::vault::{notes, projects};
+use crate::{SpaceContext, SyncError};
 
 const TASK: &str = "task-a";
 
@@ -791,5 +793,64 @@ fn reseal_of_a_closed_space_is_refused_before_it_seals_anything() {
                 .await
                 .unwrap();
         assert_eq!(name, "Pending");
+    });
+}
+
+#[test]
+fn a_shared_charter_installs_only_as_the_parent_binds_it() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(214, 1).await;
+        let member = &mut members[0];
+        let person = person();
+        let mut charter = test_charter(&person, anchor.ctx.space).charter;
+        charter.kind = SpaceKind::Shared {
+            parent: anchor.ctx.space,
+            root: root(PROJECT),
+        };
+        charter.space = charter.shared_space_id().unwrap();
+        let founded = sign_charter(&charter, &person).unwrap();
+        // Another holder of the person key signs the same space with its own admin key.
+        charter.anchor_admin_key = AdminKeyPair::from_seed(&[0x6c; 32]).unwrap().public_key();
+        assert_eq!(charter.shared_space_id(), Some(founded.charter.space));
+        let swapped = sign_charter(&charter, &person).unwrap();
+        let ctx = SpaceContext {
+            space: founded.charter.space,
+            person_key: person.public_key(),
+        };
+
+        anchor
+            .sequence(Entry::ChildSpace(ChildSpace {
+                charter_digest: founded.hash(),
+                space: ctx.space,
+                root: root(PROJECT),
+                membership: SpaceMembership::Explicit,
+            }))
+            .await
+            .unwrap()
+            .unwrap();
+        member.pull(&mut anchor).await;
+        for replica in [&mut anchor, member] {
+            let refused = replica
+                .engine
+                .install_charter(&mut replica.conn, &ctx, &swapped)
+                .await;
+            assert!(
+                matches!(refused, Err(SyncError::InvalidCharter)),
+                "{refused:?}"
+            );
+            replica
+                .engine
+                .install_charter(&mut replica.conn, &ctx, &founded)
+                .await
+                .unwrap();
+            assert_eq!(
+                replica
+                    .engine
+                    .charter(&mut replica.conn, &ctx)
+                    .await
+                    .unwrap(),
+                Some(founded.clone())
+            );
+        }
     });
 }

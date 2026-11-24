@@ -393,11 +393,18 @@ impl RuntimeState {
         Ok(receiver)
     }
 
+    /// Takes the queued proposals whose space `wanted` accepts and leaves the others queued.
     #[cfg(desktop)]
-    fn take_proposal_requests(&self) -> Vec<ProposalRequest> {
+    fn take_proposal_requests(&self, wanted: impl Fn(&SpaceId) -> bool) -> Vec<ProposalRequest> {
         self.proposals
             .lock()
-            .map(|mut requests| std::mem::take(&mut *requests))
+            .map(|mut requests| {
+                let (taken, kept) = std::mem::take(&mut *requests)
+                    .into_iter()
+                    .partition(|request| wanted(&request.proposal.proposal.space));
+                *requests = kept;
+                taken
+            })
             .unwrap_or_default()
     }
 
@@ -1225,7 +1232,7 @@ impl ServiceState {
         // its outbox.
         #[cfg(desktop)]
         {
-            for request in runtime.take_proposal_requests() {
+            for request in runtime.take_proposal_requests(|_| true) {
                 let _ = request
                     .reply
                     .send(Err("sync is not ready on this device".to_string()));
@@ -1585,6 +1592,7 @@ impl ServiceState {
                 .download_assets(&session, &assets, &mut transfer, next, view)
                 .await;
         }
+        let server_space_link = server_link.as_ref().map(server::ServerLink::space_link);
         if let Some(link) = server_link {
             match self.settle_server(&session, &manager, link).await {
                 Ok(true) if matches!(next, Next::Idle | Next::Online(_)) => next = Next::Continue,
@@ -1613,6 +1621,9 @@ impl ServiceState {
             host.emit_applied(restored.into_iter().collect());
         }
         let acknowledged = session.acknowledge(&mut self.writer).await?;
+        // The shared spaces this device anchors sequence only on the hub, and only while the
+        // personal space finds the anchor ready.
+        let mut spaces_may_sequence = false;
         if is_hub {
             #[cfg(desktop)]
             session.unlink_removed_devices(&manager, &vault_id).await?;
@@ -1625,6 +1636,7 @@ impl ServiceState {
             };
             #[cfg(mobile)]
             let anchor_ready = true;
+            spaces_may_sequence = anchor_ready;
             if anchor_ready {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, true).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -1637,7 +1649,7 @@ impl ServiceState {
                     .sequence_proposals(
                         &manager,
                         &mut self.writer,
-                        runtime.take_proposal_requests(),
+                        runtime.take_proposal_requests(|space| *space == session.ctx.space),
                         &VersionVector::new(),
                     )
                     .await;
@@ -1656,7 +1668,7 @@ impl ServiceState {
                     eprintln!("sync: maintain space keys: {error}");
                 }
                 #[cfg(desktop)]
-                for request in runtime.take_proposal_requests() {
+                for request in runtime.take_proposal_requests(|_| true) {
                     let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
                 }
             }
@@ -1681,7 +1693,7 @@ impl ServiceState {
                             && self.anchor_ready(&session, &manager, true).await?
                     }
                 };
-                let requests = runtime.take_proposal_requests();
+                let requests = runtime.take_proposal_requests(|space| *space == session.ctx.space);
                 if !requests.is_empty() {
                     if ready {
                         session
@@ -1760,22 +1772,35 @@ impl ServiceState {
             view.set_clock_ahead(&status, &clock_warnings, &names);
         }
         let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
-        let link = match (linked_ids.as_ref(), coordinator) {
-            (Some(ids), Some(device_id)) if coordinator_answered && !view.paused => {
-                Some(space_pass::CoordinatorLink {
-                    transport: PairedTransport {
-                        manager: manager.clone(),
-                        dialer: host.dialer(),
-                    },
-                    ids,
-                    device_id,
-                })
-            }
-            _ => None,
-        };
+        let mut links = Vec::new();
+        if let (Some(ids), Some(device_id)) = (linked_ids, coordinator)
+            && coordinator_answered
+            && !view.paused
+        {
+            links.push(space_pass::SpaceLink {
+                transport: space_pass::LinkTransport::Coordinator(PairedTransport {
+                    manager: manager.clone(),
+                    dialer: host.dialer(),
+                }),
+                ids,
+                device_id,
+            });
+        }
+        links.extend(server_space_link);
         let more = self
             .spaces
-            .run(&session, &manager, link, &self.records, runtime, view)
+            .run(
+                &session,
+                &manager,
+                &links,
+                space_pass::RunOptions {
+                    may_sequence: spaces_may_sequence,
+                    relay: !view.paused,
+                    records: &self.records,
+                },
+                runtime,
+                view,
+            )
             .await?;
         let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
             Next::Continue

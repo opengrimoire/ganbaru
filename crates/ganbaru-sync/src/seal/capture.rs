@@ -783,6 +783,27 @@ pub(crate) async fn force_delete_capture(
     Ok(())
 }
 
+/// Records a delete capture for a local row its domain table no longer holds, as the delete
+/// trigger does, so the next seal tombstones the row.
+pub(crate) async fn delete_capture(
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+    now_ms: u64,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
+         VALUES (?, ?, 0, 0, 1, ?)
+         ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .bind(clamp_ms(now_ms))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Captures deleted per statement after a seal.
 const CAPTURE_DELETE_CHUNK: usize = 64;
 

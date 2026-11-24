@@ -1,0 +1,653 @@
+//! Scope binds: the anchor sequences a child space or scope bind with cutoffs, a taken scope is
+//! rejected, every replica re-homes the rows under the root at the cutoffs whatever order it met
+//! the bind and later operations in, a local edit past its cutoff is captured again for the
+//! bound space, an operation whose writer knew the bind is held while an honest one applies, the
+//! bound space's operations wait until the bind applies, and conflicting, superseded, or invalid
+//! binds settle the same way on every replica.
+
+use ganbaru_sync_contracts::{
+    ChangeAction, ChildSpace, Entry, Envelope, Header, HlcClock, Operation, ProposalRejection,
+    RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceMembership, VersionVector,
+};
+
+use super::block_on;
+use super::containment::{acting, receive};
+use super::projects::{PROJECT, project_sql, task_sql};
+use super::replica::Replica;
+use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
+use crate::manifest::vault::{notes, projects};
+
+const TASK: &str = "task-a";
+
+fn root(key: &str) -> ScopeRoot {
+    ScopeRoot {
+        kind: ScopeKind::Project,
+        key: RowKey::new(key).unwrap(),
+    }
+}
+
+/// The child space entry that binds [`PROJECT`] to `shared`.
+fn child_entry(shared: &Shared) -> Entry {
+    Entry::ChildSpace(ChildSpace {
+        charter_digest: shared.charter,
+        space: shared.ctx.space,
+        root: root(PROJECT),
+        membership: SpaceMembership::Explicit,
+    })
+}
+
+/// `bytes` as SQLite's `hex()` spells them.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+async fn title(replica: &mut Replica) -> Option<String> {
+    replica
+        .scalar_text(&format!(
+            "SELECT title FROM project_tasks WHERE id = '{TASK}'"
+        ))
+        .await
+}
+
+async fn rename(replica: &mut Replica, title: &str) {
+    replica
+        .exec(&format!(
+            "UPDATE project_tasks SET title = '{title}' WHERE id = '{TASK}'"
+        ))
+        .await;
+    let report = replica.seal().await.unwrap();
+    assert!(report.invalid_rows.is_empty(), "{report:?}");
+}
+
+/// An anchor that sealed [`PROJECT`] with [`TASK`] into the personal space, and members that
+/// pulled it.
+async fn vault(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
+    let mut anchor = Replica::anchor(0, salt).await;
+    anchor
+        .exec(&format!("{}{}", project_sql(), task_sql(TASK, "Write", 1)))
+        .await;
+    anchor.seal().await.unwrap();
+    let mut replicas = Vec::with_capacity(members);
+    for index in 1..=members {
+        let mut member = Replica::new(index, salt).await;
+        member.pull(&mut anchor).await;
+        assert_eq!(title(&mut member).await.as_deref(), Some("Write"));
+        replicas.push(member);
+    }
+    (anchor, replicas)
+}
+
+#[test]
+fn bind_rejects_a_taken_root_a_bound_space_and_the_log_space() {
+    block_on(async {
+        let (mut anchor, _) = vault(201, 0).await;
+        anchor.exec(&project_b_sql()).await;
+        anchor.seal().await.unwrap();
+        let shared = Shared::found(&mut anchor, PROJECT, 201).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        let other = SpaceId::from_bytes([9; 16]);
+        let personal = anchor.ctx.space;
+        let cases = [
+            ("bound root", other, PROJECT),
+            ("bound space", shared.ctx.space, "project-b"),
+            ("own space", personal, "project-b"),
+        ];
+        for (case, space, key) in cases {
+            let entry = Entry::ScopeBind(ScopeBind {
+                space,
+                root: root(key),
+            });
+            assert_eq!(
+                anchor.sequence(entry).await.unwrap(),
+                Err(ProposalRejection::ScopeTaken),
+                "{case}"
+            );
+        }
+        let other_root = Entry::ScopeBind(ScopeBind {
+            space: other,
+            root: root("project-b"),
+        });
+        anchor.sequence(other_root).await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn bind_rehomes_rows_at_their_cutoffs_in_either_order_and_recaptures_late_local_edits() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(202, 2).await;
+        let [mut editor, mut late] = <[Replica; 2]>::try_from(members.split_off(0)).ok().unwrap();
+        let mut child = Shared::found(&mut editor, PROJECT, 202).await;
+        rename(&mut editor, "Early").await;
+        anchor.pull(&mut editor).await;
+        let shared = Shared::found(&mut anchor, PROJECT, 202).await;
+        assert_eq!(shared.ctx.space, child.ctx.space);
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        assert_eq!(
+            row_space(&mut anchor, projects::TASKS_TABLE, TASK).await,
+            Some(shared.ctx.space)
+        );
+
+        // The editor renames again before it meets the bind: past its cutoff.
+        rename(&mut editor, "Late").await;
+        late.pull(&mut editor).await;
+        assert_eq!(title(&mut late).await.as_deref(), Some("Late"));
+        anchor.pull(&mut editor).await;
+        late.pull(&mut anchor).await;
+        editor.pull(&mut anchor).await;
+
+        for replica in [&mut anchor, &mut late] {
+            assert_eq!(title(replica).await.as_deref(), Some("Early"));
+        }
+        for replica in [&mut anchor, &mut late, &mut editor] {
+            for (table, key) in [
+                (projects::TASKS_TABLE, TASK),
+                (projects::PROJECTS_TABLE, PROJECT),
+            ] {
+                assert_eq!(
+                    row_space(replica, table, key).await,
+                    Some(shared.ctx.space),
+                    "replica {} {key}",
+                    replica.index
+                );
+            }
+        }
+        assert_eq!(anchor.full_derivation().await, late.full_derivation().await);
+
+        // The editor keeps its late edit and publishes it into the bound space.
+        assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
+        let captured = format!("SELECT COUNT(*) FROM sync_capture WHERE row_key = '{TASK}'");
+        assert_eq!(editor.count(&captured).await, 1);
+        let sealed = child.seal(&mut editor).await;
+        assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+        assert!(sealed.changes >= 1, "{sealed:?}");
+        assert_eq!(editor.count(&captured).await, 0);
+        assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
+    });
+}
+
+#[test]
+fn bind_holds_an_operation_whose_writer_knew_the_bind() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(203, 1).await;
+        let mut member = members.remove(0);
+        rename(&mut member, "Early").await;
+        anchor.pull(&mut member).await;
+        let shared = Shared::found(&mut anchor, PROJECT, 203).await;
+        let revision = anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        member.pull(&mut anchor).await;
+        let personal = anchor.ctx.clone();
+        let task = sealed_create(&mut anchor, &personal, projects::TASKS_TABLE, TASK).await;
+        let change = acting(&anchor, task, ChangeAction::Tombstone);
+        let last = member.own_ops().await.pop();
+        let bytes = match last {
+            Some(last) => {
+                let envelope = Envelope::decode(&last).unwrap();
+                let previous = envelope.operation().unwrap();
+                Operation {
+                    space: previous.space,
+                    writer: previous.writer,
+                    seq: previous.seq + 1,
+                    previous_hash: envelope.hash(),
+                    header: Header {
+                        clock: HlcClock::new(previous.header.clock).tick(member.now_ms + 1),
+                        manifest_version: previous.header.manifest_version,
+                        authorization_revision: revision,
+                        key_epoch: 0,
+                        group_continues: false,
+                        dependencies: Vec::new(),
+                    },
+                    content: ganbaru_sync_contracts::Content::Changes(vec![change]),
+                }
+                .seal(&member.identity.key)
+                .unwrap()
+                .into_bytes()
+            }
+            None => panic!("the member sealed its first operation"),
+        };
+        let report = receive(&mut anchor, &personal, &[bytes]).await;
+        assert_eq!(report.applied, 0, "{report:?}");
+        assert!(report.held >= 1, "{report:?}");
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Early"));
+    });
+}
+
+#[test]
+fn bind_space_operations_wait_until_the_bind_applies() {
+    block_on(async {
+        let (mut anchor, _) = vault(204, 0).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 204).await;
+        let mut receiver = anchor.clone_device().await;
+        shared.enroll(&mut anchor, 1, 7).await;
+        let ops = anchor
+            .engine
+            .ops_after(
+                &mut anchor.conn,
+                &shared.ctx,
+                &VersionVector::new(),
+                1024 * 1024,
+            )
+            .await
+            .unwrap()
+            .ops;
+        let report = receive(&mut receiver, &shared.ctx, &ops).await;
+        assert_eq!(report.applied, 0, "{report:?}");
+        let mut anchor = receiver;
+        let waiting = |space: SpaceId| {
+            format!(
+                "SELECT COUNT(*) FROM sync_ops WHERE hex(space_id) = '{}' AND state = 'waiting'",
+                hex(space.as_bytes())
+            )
+        };
+        let scope = format!("SELECT state FROM sync_scopes WHERE root_key = '{PROJECT}'");
+        let stored = anchor.count(&waiting(shared.ctx.space)).await;
+        assert!(stored > 0, "the space's log holds operations to apply");
+        let report = anchor
+            .engine
+            .apply(&mut anchor.conn, &shared.ctx, None, anchor.now_ms)
+            .await
+            .unwrap();
+        assert_eq!(report.applied, 0, "{report:?}");
+        assert_eq!(anchor.count(&waiting(shared.ctx.space)).await, stored);
+
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(anchor.scalar_text(&scope).await.as_deref(), Some("pending"));
+        let report = anchor
+            .engine
+            .apply(&mut anchor.conn, &shared.ctx, None, anchor.now_ms)
+            .await
+            .unwrap();
+        assert_eq!(report.applied, 0, "{report:?}");
+
+        anchor.apply_all().await.unwrap();
+        assert_eq!(anchor.scalar_text(&scope).await.as_deref(), Some("active"));
+        let report = anchor
+            .engine
+            .apply(&mut anchor.conn, &shared.ctx, None, anchor.now_ms)
+            .await
+            .unwrap();
+        assert!(report.applied > 0, "{report:?}");
+        assert_eq!(anchor.count(&waiting(shared.ctx.space)).await, 0);
+    });
+}
+
+/// [`vault`] with `project-b` and its task `task-b` sealed into the personal space too.
+async fn vault_with_second_project(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
+    let (mut anchor, mut replicas) = vault(salt, members).await;
+    anchor.exec(&project_b_sql()).await;
+    anchor.seal().await.unwrap();
+    for member in &mut replicas {
+        member.pull(&mut anchor).await;
+    }
+    (anchor, replicas)
+}
+
+async fn folder_parent(replica: &mut Replica, folder: &str) -> Option<String> {
+    replica
+        .scalar_text(&format!(
+            "SELECT parent_folder_id FROM notes_folders WHERE id = '{folder}'"
+        ))
+        .await
+}
+
+#[test]
+fn bind_judges_a_concurrent_move_into_the_subtree_alike_in_either_arrival_order() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(205, 2).await;
+        anchor
+            .exec(&format!(
+                "INSERT INTO notes_folders (id, project_id, name) VALUES
+                    ('folder-root', '{PROJECT}', 'Bound'), ('folder-b', '{PROJECT}', 'Moved')"
+            ))
+            .await;
+        anchor.seal().await.unwrap();
+        let bound = 0x55;
+        let mut other = None;
+        for replica in std::iter::once(&mut anchor).chain(members.iter_mut()) {
+            other = Some(shared_space(replica, bound).await);
+        }
+        let other = other.unwrap();
+        let [mut mover, mut early] = <[Replica; 2]>::try_from(members.split_off(0)).ok().unwrap();
+        mover.pull(&mut anchor).await;
+        early.pull(&mut anchor).await;
+        let entry = Entry::ScopeBind(ScopeBind {
+            space: other,
+            root: ScopeRoot {
+                kind: ScopeKind::NotesFolder,
+                key: RowKey::new("folder-root").unwrap(),
+            },
+        });
+        anchor.sequence(entry).await.unwrap().unwrap();
+        anchor.apply_all().await.unwrap();
+        assert_eq!(
+            row_space(&mut anchor, notes::FOLDERS_TABLE, "folder-root").await,
+            Some(other)
+        );
+
+        // The mover moves `folder-b` under the bound root before it meets the bind.
+        mover
+            .exec("UPDATE notes_folders SET parent_folder_id = 'folder-root' WHERE id = 'folder-b'")
+            .await;
+        let report = mover.seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{report:?}");
+        // `early` meets the move before the bind, the anchor after it.
+        early.pull(&mut mover).await;
+        assert_eq!(
+            folder_parent(&mut early, "folder-b").await.as_deref(),
+            Some("folder-root")
+        );
+        anchor.pull(&mut mover).await;
+        early.pull(&mut anchor).await;
+
+        assert_eq!(
+            anchor.full_derivation().await,
+            early.full_derivation().await
+        );
+        let anchored = row_space(&mut anchor, notes::FOLDERS_TABLE, "folder-b").await;
+        assert_eq!(
+            row_space(&mut early, notes::FOLDERS_TABLE, "folder-b").await,
+            anchored
+        );
+        assert_eq!(
+            folder_parent(&mut anchor, "folder-b").await,
+            folder_parent(&mut early, "folder-b").await
+        );
+        // The folder lived outside the root at the cutoffs, so the bind leaves it where it was.
+        assert_eq!(anchored, Some(anchor.ctx.space));
+    });
+}
+
+#[test]
+fn bind_applies_an_honest_operation_of_a_writer_that_knew_the_bind() {
+    block_on(async {
+        let (mut anchor, mut members) = vault_with_second_project(206, 1).await;
+        let mut member = members.remove(0);
+        let shared = Shared::found(&mut anchor, PROJECT, 206).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        member.pull(&mut anchor).await;
+
+        member
+            .exec("UPDATE project_tasks SET title = 'Planned' WHERE id = 'task-b'")
+            .await;
+        let report = member.seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{report:?}");
+        anchor.pull(&mut member).await;
+        let held = "SELECT COUNT(*) FROM sync_ops WHERE state = 'held'";
+        assert_eq!(anchor.count(held).await, 0);
+        assert_eq!(
+            anchor
+                .scalar_text("SELECT title FROM project_tasks WHERE id = 'task-b'")
+                .await
+                .as_deref(),
+            Some("Planned")
+        );
+        assert_eq!(
+            anchor.full_derivation().await,
+            member.full_derivation().await
+        );
+    });
+}
+
+#[test]
+fn bind_refuses_a_root_outside_the_log_space_and_a_charter_that_does_not_match() {
+    block_on(async {
+        let (mut anchor, _) = vault_with_second_project(207, 0).await;
+        let shared = Shared::found(&mut anchor, PROJECT, 207).await;
+        let other = SpaceId::from_bytes([9; 16]);
+        let missing = Entry::ScopeBind(ScopeBind {
+            space: other,
+            root: root("missing"),
+        });
+        assert_eq!(
+            anchor.sequence(missing).await.unwrap(),
+            Err(ProposalRejection::WrongSpace)
+        );
+        let forged = Entry::ChildSpace(ChildSpace {
+            charter_digest: [7; 32],
+            space: shared.ctx.space,
+            root: root(PROJECT),
+            membership: SpaceMembership::Explicit,
+        });
+        assert_eq!(
+            anchor.sequence(forged).await.unwrap(),
+            Err(ProposalRejection::Malformed)
+        );
+        let moved_root = Entry::ChildSpace(ChildSpace {
+            charter_digest: shared.charter,
+            space: shared.ctx.space,
+            root: root("project-b"),
+            membership: SpaceMembership::Explicit,
+        });
+        assert_eq!(
+            anchor.sequence(moved_root).await.unwrap(),
+            Err(ProposalRejection::Malformed)
+        );
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
+fn bind_scope_bind_records_no_parent_for_the_space_it_names() {
+    block_on(async {
+        let (mut anchor, _) = vault_with_second_project(208, 0).await;
+        let other = SpaceId::from_bytes([9; 16]);
+        let entry = Entry::ScopeBind(ScopeBind {
+            space: other,
+            root: root("project-b"),
+        });
+        anchor.sequence(entry).await.unwrap().unwrap();
+        let recorded = format!(
+            "SELECT COUNT(*) FROM sync_spaces WHERE hex(space_id) = '{}'",
+            hex(other.as_bytes())
+        );
+        assert_eq!(anchor.count(&recorded).await, 0);
+        let bound = "SELECT COUNT(*) FROM sync_binds WHERE charter_digest IS NULL";
+        assert_eq!(anchor.count(bound).await, 1);
+    });
+}
+
+#[test]
+fn bind_waits_for_a_held_operation_through_its_cutoffs_that_may_still_apply() {
+    block_on(async {
+        let (mut anchor, _) = vault(209, 0).await;
+        let shared = Shared::found(&mut anchor, PROJECT, 209).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        let scope = format!("SELECT state FROM sync_scopes WHERE root_key = '{PROJECT}'");
+        let first = format!(
+            "hex(space_id) = '{}' AND seq = 1
+                AND writer_id IN (SELECT writer_id FROM sync_bind_cutoffs)",
+            hex(anchor.ctx.space.as_bytes())
+        );
+        for reason in ["newer_format", "newer_manifest"] {
+            anchor
+                .exec(&format!(
+                    "UPDATE sync_ops SET state = 'held', hold_reason = '{reason}' WHERE {first}"
+                ))
+                .await;
+            anchor.apply_all().await.unwrap();
+            assert_eq!(
+                anchor.scalar_text(&scope).await.as_deref(),
+                Some("pending"),
+                "{reason}"
+            );
+            assert_eq!(
+                anchor
+                    .scalar_text("SELECT outcome FROM sync_binds")
+                    .await
+                    .as_deref(),
+                Some("pending"),
+                "{reason}"
+            );
+            anchor
+                .exec(&format!(
+                    "UPDATE sync_ops SET state = 'applied', hold_reason = NULL WHERE {first}"
+                ))
+                .await;
+        }
+        anchor.apply_all().await.unwrap();
+        assert_eq!(anchor.scalar_text(&scope).await.as_deref(), Some("active"));
+    });
+}
+
+/// Records a shared space under the personal space of `replica`.
+async fn shared_space(replica: &mut Replica, byte: u8) -> SpaceId {
+    let space = SpaceId::from_bytes([byte; 16]);
+    replica
+        .exec(&format!(
+            "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+             SELECT X'{}', vault_id, 'shared', space_id, 1 FROM sync_spaces
+             WHERE hex(space_id) = '{}'",
+            hex(space.as_bytes()),
+            hex(replica.ctx.space.as_bytes())
+        ))
+        .await;
+    space
+}
+
+/// Records a pending bind of `log` that binds project `key` to `child`.
+async fn pending_bind(
+    replica: &mut Replica,
+    log: SpaceId,
+    revision: u64,
+    child: SpaceId,
+    key: &str,
+) {
+    replica
+        .exec(&format!(
+            "INSERT INTO sync_binds (space_id, revision, child_space_id, scope_kind, root_key)
+             VALUES (X'{}', {revision}, X'{}', 'project', '{key}')",
+            hex(log.as_bytes()),
+            hex(child.as_bytes())
+        ))
+        .await;
+}
+
+/// The pending scopes as `root:space` pairs in root order, or `None` when there are none.
+async fn pending_scopes(replica: &mut Replica) -> Option<String> {
+    replica
+        .scalar_text(
+            "SELECT group_concat(root_key || ':' || hex(space_id), ' ') FROM (
+                SELECT root_key, space_id FROM sync_scopes WHERE state = 'pending'
+                ORDER BY root_key)",
+        )
+        .await
+        .filter(|scopes| !scopes.is_empty())
+}
+
+#[test]
+fn bind_pending_scopes_go_to_the_lowest_log_and_revision_and_leave_with_superseded_binds() {
+    block_on(async {
+        let (mut replica, _) = vault(210, 0).await;
+        let low = shared_space(&mut replica, 0x10).await;
+        let high = shared_space(&mut replica, 0x20).await;
+        let first = shared_space(&mut replica, 0x30).await;
+        let second = shared_space(&mut replica, 0x40).await;
+        // One root named by two logs, and one bound space named by two roots of one log.
+        pending_bind(&mut replica, high, 1, first, "root-x").await;
+        pending_bind(&mut replica, low, 2, second, "root-x").await;
+        pending_bind(&mut replica, high, 2, second, "root-y").await;
+        pending_bind(&mut replica, high, 3, second, "root-z").await;
+        crate::bind::refresh_scopes(&mut replica.conn)
+            .await
+            .unwrap();
+        let expected = format!("root-x:{}", hex(second.as_bytes()));
+        assert_eq!(pending_scopes(&mut replica).await, Some(expected));
+
+        // A superseded chain drops the holder, and its pending scope goes with it.
+        replica
+            .exec(&format!(
+                "DELETE FROM sync_binds WHERE hex(space_id) = '{}'",
+                hex(low.as_bytes())
+            ))
+            .await;
+        crate::bind::refresh_scopes(&mut replica.conn)
+            .await
+            .unwrap();
+        let expected = format!(
+            "root-x:{} root-y:{}",
+            hex(first.as_bytes()),
+            hex(second.as_bytes())
+        );
+        assert_eq!(pending_scopes(&mut replica).await, Some(expected));
+        replica.exec("DELETE FROM sync_binds").await;
+        crate::bind::refresh_scopes(&mut replica.conn)
+            .await
+            .unwrap();
+        assert_eq!(pending_scopes(&mut replica).await, None);
+    });
+}
+
+#[test]
+fn bind_settle_voids_a_bind_of_a_taken_root_or_a_root_outside_the_log_space() {
+    block_on(async {
+        let (mut replica, _) = vault_with_second_project(211, 0).await;
+        let personal = replica.ctx.clone();
+        let taken = shared_space(&mut replica, 0x10).await;
+        let elsewhere = shared_space(&mut replica, 0x20).await;
+        let fresh = shared_space(&mut replica, 0x30).await;
+        replica
+            .exec(&format!(
+                "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+                 VALUES ('project', 'project-b', X'{}', 'active', 1)",
+                hex(taken.as_bytes())
+            ))
+            .await;
+        pending_bind(&mut replica, personal.space, 1, elsewhere, "project-b").await;
+        pending_bind(&mut replica, personal.space, 2, fresh, "missing").await;
+        crate::bind::refresh_scopes(&mut replica.conn)
+            .await
+            .unwrap();
+
+        let mut batch = crate::merge::Batch::load(&mut replica.conn, personal.space)
+            .await
+            .unwrap();
+        let settled = crate::bind::settle(
+            &replica.engine,
+            &mut replica.conn,
+            &personal,
+            &mut batch,
+            replica.now_ms,
+        )
+        .await
+        .unwrap();
+        assert!(settled);
+        let outcomes = "SELECT group_concat(outcome, ' ') FROM (SELECT outcome FROM sync_binds ORDER BY revision)";
+        assert_eq!(
+            replica.scalar_text(outcomes).await.as_deref(),
+            Some("void void")
+        );
+        assert_eq!(pending_scopes(&mut replica).await, None);
+        let active = "SELECT COUNT(*) FROM sync_scopes WHERE state = 'active'";
+        assert_eq!(replica.count(active).await, 1);
+    });
+}

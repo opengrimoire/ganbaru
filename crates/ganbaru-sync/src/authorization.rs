@@ -27,8 +27,8 @@ use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, Content, DeviceKind, DevicePublicKey,
     DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId,
-    Proposal, ProposalRejection, Seq, Sequencing, Server, SetRole, SignedCharter, SpaceId,
-    VersionVector, WriterId,
+    Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter,
+    SpaceId, SpaceMembership, VersionVector, WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -156,6 +156,23 @@ struct DeviceState {
     encryption_key: Option<EncryptionPublicKey>,
 }
 
+/// A scope root the chain binds to a space, from a child space or scope bind entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindState {
+    /// The space the root moves into.
+    pub(crate) space: SpaceId,
+    /// The root row.
+    pub(crate) root: ScopeRoot,
+    /// Membership a child space entry declares; `None` for a scope bind.
+    pub(crate) membership: Option<SpaceMembership>,
+    /// Hash of the charter a child space entry names; `None` for a scope bind.
+    pub(crate) charter_digest: Option<Digest32>,
+    /// The bind's cutoffs, by writer of the log's space.
+    pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
+    /// When the proposal was created.
+    pub(crate) created_at_ms: i64,
+}
+
 /// A space key rotation the anchor seals as the entry right after the one that needs it: a
 /// removal, or a recovery change, in a space with a key epoch, and the first recovery key.
 #[derive(Debug, Clone)]
@@ -263,6 +280,8 @@ pub(crate) struct AuthState {
     pending: Option<PendingRotation>,
     /// The sync server the latest server configuration names.
     server: Option<Server>,
+    /// Scope roots the chain binds, by the revision of the entry that binds each.
+    binds: Arc<BTreeMap<u64, BindState>>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -350,7 +369,13 @@ impl AuthState {
             recovery_encryption_key: None,
             pending: None,
             server: None,
+            binds: Arc::default(),
         }
+    }
+
+    /// Scope roots the chain binds, by the revision of the entry that binds each.
+    pub(crate) fn binds(&self) -> &BTreeMap<u64, BindState> {
+        &self.binds
     }
 
     /// The encryption keys a key epoch that completes `pending` seals envelopes to, by key id:
@@ -622,6 +647,21 @@ impl AuthState {
                 }
             }
             Entry::ServerConfig(_) => {}
+            // A space hangs from one root, a root belongs to one space, and a log never binds a
+            // root of its own space to itself.
+            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                let Some((space, root)) = proposal.entry.binding() else {
+                    return Err(ProposalRejection::Malformed);
+                };
+                if space == self.space
+                    || self
+                        .binds
+                        .values()
+                        .any(|bind| bind.space == space || bind.root == *root)
+                {
+                    return Err(ProposalRejection::ScopeTaken);
+                }
+            }
         }
         Ok(())
     }
@@ -760,6 +800,32 @@ impl AuthState {
                 }
             }
             Entry::ServerConfig(config) => self.server = config.server.clone(),
+            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                let proposal = &record.proposal.proposal;
+                if let Some((space, root)) = proposal.entry.binding() {
+                    let (membership, charter_digest) = match &proposal.entry {
+                        Entry::ChildSpace(child) => {
+                            (Some(child.membership), Some(child.charter_digest))
+                        }
+                        _ => (None, None),
+                    };
+                    let cutoffs = match &record.sequencing {
+                        Sequencing::Bind { cutoffs } => cutoffs.iter().copied().collect(),
+                        _ => BTreeMap::new(),
+                    };
+                    Arc::make_mut(&mut self.binds).insert(
+                        record.revision,
+                        BindState {
+                            space,
+                            root: root.clone(),
+                            membership,
+                            charter_digest,
+                            cutoffs,
+                            created_at_ms: proposal.created_at_ms,
+                        },
+                    );
+                }
+            }
             Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
         }
     }
@@ -1093,6 +1159,7 @@ pub(crate) async fn rederive(
         .execute(&mut *conn)
         .await?;
     }
+    crate::bind::write_binds(conn, space, &selection.state).await?;
     write_space_keys(conn, space, &selection).await?;
     for writer in log::writers(conn, space).await? {
         let removal_cutoff = selection

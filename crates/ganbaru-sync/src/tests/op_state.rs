@@ -24,7 +24,12 @@ fn holds() -> [Option<HoldReason>; 4] {
 }
 
 fn moves() -> Vec<OpMove> {
-    let mut moves = vec![OpMove::Apply, OpMove::HoldInvalid, OpMove::DropGenesis];
+    let mut moves = vec![
+        OpMove::Apply,
+        OpMove::HoldInvalid,
+        OpMove::DropGenesis,
+        OpMove::Unapply,
+    ];
     moves.extend(holds().map(OpMove::Reclassify));
     moves.extend(holds().map(OpMove::Release));
     moves.extend([1, 2].map(|revision| OpMove::Exclude { revision }));
@@ -41,6 +46,7 @@ fn legal_moves() -> Vec<(OpState, OpMove, OpState)> {
             OpMove::HoldInvalid,
             OpState::Held(HoldReason::Invalid),
         ),
+        (OpState::Applied, OpMove::Unapply, OpState::Waiting),
     ];
     for from in [
         OpState::Held(HoldReason::NewerFormat),
@@ -87,7 +93,7 @@ fn legal_moves() -> Vec<(OpState, OpMove, OpState)> {
 #[test]
 fn every_state_takes_exactly_its_legal_moves() {
     let legal = legal_moves();
-    assert_eq!(legal.len(), 35);
+    assert_eq!(legal.len(), 36);
     for from in states() {
         for attempted in moves() {
             let expected = legal

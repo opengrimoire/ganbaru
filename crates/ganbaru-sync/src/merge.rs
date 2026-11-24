@@ -93,6 +93,10 @@ pub(crate) struct Batch {
     /// it applied as anchor, which released what they displaced. They are captured before the
     /// call materializes, while the domain rows still hold the values those operations wrote.
     pub(crate) released: BTreeMap<(TableId, String), GroupMask>,
+    /// Rows a bind moved while they held local edits past its cutoffs, captured again for the
+    /// bound space. The call leaves their domain rows unwritten, so the edits survive until they
+    /// seal there, see [`crate::bind::settle`].
+    pub(crate) held_local: BTreeSet<(TableId, String)>,
     /// Writers known to write in `space`. Writers are never removed from a space, so only
     /// membership is remembered.
     members: BTreeSet<WriterId>,
@@ -108,6 +112,7 @@ impl Batch {
             orphaned: BTreeSet::new(),
             republish: BTreeMap::new(),
             released: BTreeMap::new(),
+            held_local: BTreeSet::new(),
             members: BTreeSet::new(),
         })
     }

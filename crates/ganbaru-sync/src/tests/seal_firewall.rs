@@ -32,7 +32,7 @@ pub(super) struct Shared {
     pub(super) writer: Identity,
     /// The writer that sequences the space's authorization log.
     anchor: Identity,
-    charter: Digest32,
+    pub(super) charter: Digest32,
 }
 
 impl Shared {

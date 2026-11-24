@@ -569,6 +569,16 @@ impl Engine {
                         }
                     }
                     Entry::RecoveryKey(_) | Entry::ServerConfig(_) => Sequencing::Empty,
+                    Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                        if let Some(rejection) =
+                            crate::bind::refusal(self, &mut tx, ctx.space, entry).await?
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Bind {
+                            cutoffs: bind_cutoffs(&mut tx, ctx.space).await?,
+                        }
+                    }
                     // The anchor seals the current key to a device's new encryption key.
                     Entry::DeviceKey(device_key) => {
                         if current.is_none() {
@@ -753,6 +763,31 @@ enum Ordering<'a> {
     Handover {
         old_anchor_vector: Option<VersionVector>,
     },
+}
+
+/// Cutoffs of a bind: the applied sequence of every writer of `space` that applied an operation,
+/// ascending by writer. Every replica applies the same operations through these before the bind
+/// re-homes rows, so each re-homes from the same merge state; the anchor itself applied nothing
+/// past them, so it never rolls back what it released.
+async fn bind_cutoffs(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Vec<(WriterId, Seq)>> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT writer_id, applied_seq FROM sync_writers
+         WHERE space_id = ? AND applied_seq > 0 ORDER BY writer_id",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|(writer, seq)| {
+            Ok((
+                log::writer_id(writer)?,
+                stored_u64(*seq, "applied sequence")?,
+            ))
+        })
+        .collect()
 }
 
 /// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch

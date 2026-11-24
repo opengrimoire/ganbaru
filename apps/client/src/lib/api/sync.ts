@@ -304,6 +304,7 @@ export const SYNC_PROPOSAL_REJECTIONS = [
   "key_unavailable",
   "anchor_only",
   "rotation_pending",
+  "scope_taken",
 ] as const;
 export type SyncProposalRejection = (typeof SYNC_PROPOSAL_REJECTIONS)[number];
 

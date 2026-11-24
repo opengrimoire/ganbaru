@@ -158,6 +158,18 @@ pub(crate) async fn local_device(
     Ok(device.flatten())
 }
 
+/// Whether a local seal retains what its operations supersede: on a member that knows the anchor
+/// and its own device, a bind the anchor sequences may roll them back, see [`Retention`].
+pub(crate) async fn retains_local(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let devices: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT anchor_device_id, local_device_id FROM sync_spaces WHERE space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(matches!(devices, Some((Some(anchor), Some(local))) if anchor != local))
+}
+
 /// Records the device of the local writer. Returns whether it changed, which changes what this
 /// replica excludes.
 pub(crate) async fn record_local_device(
@@ -614,9 +626,10 @@ async fn group_versions(
 }
 
 /// Restores the versions the operations of `writer` past `cutoff` superseded, unless the
-/// superseded version's own operation is excluded or gone, its writer has a later version of the
-/// group, or a remaining version of the group saw it. Displaced rows of those operations, and
-/// those of versions the operations wrote, are dropped. Creates held back from a group
+/// superseded version's own operation is excluded, rolled back by a bind, or gone, its writer has
+/// a later version of the group, or a remaining version of the group saw it. Displaced rows of
+/// those operations, and those of versions the operations wrote, are dropped. Creates held back
+/// from a group
 /// [`merge::keeps_immutable`] are settled by [`merge::settle_kept`] once every removal is.
 pub(crate) async fn restore_displaced(
     engine: &Engine,
@@ -627,7 +640,7 @@ pub(crate) async fn restore_displaced(
 ) -> SyncResult<()> {
     let rows = sqlx::query(
         "SELECT d.table_id, d.row_key, d.group_id, d.writer_id, d.seq, d.clock, d.value_hash,
-            d.value, o.seq IS NULL OR o.excluded_revision IS NOT NULL
+            d.value, o.seq IS NULL OR o.excluded_revision IS NOT NULL OR o.state = 'waiting'
          FROM sync_displaced_versions d
          LEFT JOIN sync_ops o ON o.space_id = ?1 AND o.writer_id = d.writer_id AND o.seq = d.seq
          WHERE d.displaced_by_writer = ?2 AND d.displaced_by_seq > ?3
@@ -704,15 +717,16 @@ pub(crate) async fn restore_displaced(
 /// Versions retained for removal exclusion and the anchor marks that release them, for one
 /// engine write.
 ///
-/// A member retains what an operation supersedes while the operation's writer belongs to
-/// neither the anchor nor the local device and the anchor has not confirmed storing it: only
-/// such an operation can still fall past a removal cutoff. The anchor and a replica that does
+/// A member retains what an operation supersedes while the operation's writer does not belong to
+/// the anchor and the anchor has not confirmed storing it: an operation of another device can
+/// still fall past a removal cutoff, and one of the local device past a bind cutoff the anchor
+/// sequences, see [`crate::bind`]. The anchor and a replica that does
 /// not know its own device retain nothing; the anchor instead records, per writer of another
 /// device, the highest sequence it applied, so it seals the groups those operations wrote again
 /// if they are excluded later.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Retention {
-    /// Writers of devices other than the anchor and the local one.
+    /// Writers of devices other than the anchor.
     retained: BTreeSet<WriterId>,
     /// Writers of the anchor, whose operation contexts confirm what the anchor stored.
     anchor_writers: BTreeSet<WriterId>,
@@ -746,6 +760,10 @@ impl Retention {
         for (writer, device) in writers {
             let writer = log::writer_id(&writer)?;
             if device == local {
+                // A bind may roll local operations back past its cutoff, see [`crate::bind`].
+                if anchor != local {
+                    retention.retained.insert(writer);
+                }
                 continue;
             }
             if anchor == local {

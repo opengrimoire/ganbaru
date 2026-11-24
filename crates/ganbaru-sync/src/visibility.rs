@@ -860,6 +860,21 @@ impl Visibility {
                 None => {}
             }
         }
+        // A cascade stops at the space boundary: a row never hides because a row of another
+        // space is deleted, since members of one space may not see the other.
+        if let Some(home) = merge::row_home(conn, table.id, key).await? {
+            let mut kept = Vec::with_capacity(targets.len());
+            for target in targets {
+                let (target_table, target_key) = &target.row;
+                let foreign = merge::row_home(conn, *target_table, target_key)
+                    .await?
+                    .is_some_and(|other| other != home);
+                if !foreign {
+                    kept.push(target);
+                }
+            }
+            targets = kept;
+        }
         Ok(targets)
     }
 

@@ -1,5 +1,6 @@
 mod acknowledgements;
 mod authorization;
+mod bind;
 mod budgets;
 mod calendar;
 mod capture;

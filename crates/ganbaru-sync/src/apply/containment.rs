@@ -55,7 +55,7 @@ impl Operation<'_> {
 }
 
 /// Whether every change of `op` stays in the operation's space. Rows `unknown` lists are left to
-/// the exclusion rules that admitted them.
+/// the exclusion and bind rules that admitted them.
 pub(super) async fn contained(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -76,7 +76,10 @@ pub(super) async fn contained(
     let mut resolver = Resolver::new();
     for change in op.changes {
         let (table, key) = (change.table, change.row.as_str());
-        if unknown.skipped.contains(&(table, key)) || unknown.deferred.contains(&(table, key)) {
+        if unknown.skipped.contains(&(table, key))
+            || unknown.deferred.contains(&(table, key))
+            || unknown.based.contains(&(table, key))
+        {
             continue;
         }
         if merge::row_home(conn, table, key)

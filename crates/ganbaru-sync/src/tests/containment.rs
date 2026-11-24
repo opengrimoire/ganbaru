@@ -98,7 +98,7 @@ async fn ops_of(source: &mut Replica, ctx: &SpaceContext, writer: WriterId) -> V
 
 /// The next operation of `writer` after its last on `source`, carrying `changes` and depending
 /// on `dependencies`.
-async fn next_op(
+pub(super) async fn next_op(
     source: &mut Replica,
     ctx: &SpaceContext,
     writer: &Identity,
@@ -129,7 +129,11 @@ async fn next_op(
 }
 
 /// Stores `ops` on `receiver` and applies them.
-async fn receive(receiver: &mut Replica, ctx: &SpaceContext, ops: &[Vec<u8>]) -> ApplyReport {
+pub(super) async fn receive(
+    receiver: &mut Replica,
+    ctx: &SpaceContext,
+    ops: &[Vec<u8>],
+) -> ApplyReport {
     let outcomes = receiver
         .engine
         .store_many(&mut receiver.conn, ctx, ops, receiver.now_ms + 1)
@@ -441,7 +445,7 @@ fn apply_converges_concurrent_referrers_of_one_conversation_in_either_order() {
 }
 
 /// `change` as a tombstone, or as a write of its groups that are not immutable.
-fn acting(replica: &Replica, mut change: Change, action: ChangeAction) -> Change {
+pub(super) fn acting(replica: &Replica, mut change: Change, action: ChangeAction) -> Change {
     change.action = action;
     match action {
         ChangeAction::Tombstone => change.groups.clear(),

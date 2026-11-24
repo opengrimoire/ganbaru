@@ -34,8 +34,9 @@ use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::calendar::TASK_EVENT_LINKS;
 use ganbaru_sync::manifest::vault::projects::{
-    DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE,
-    STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
+    ASSIGNEES_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, PRIORITIES_TABLE, PROJECTS_TABLE,
+    SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE,
+    VIEW_PREFERENCES_TABLE,
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
@@ -466,6 +467,10 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
         TAG_LINKS_TABLE => Some(keys::task_tag_key(
             &row.required_text("task_id")?,
             &row.required_text("tag_id")?,
+        )?),
+        ASSIGNEES_TABLE => Some(keys::task_assignee_key(
+            &row.required_text("task_id")?,
+            &row.required_text("person_id")?,
         )?),
         VALUES_TABLE => Some(keys::custom_field_value_key(
             &row.required_text("task_id")?,

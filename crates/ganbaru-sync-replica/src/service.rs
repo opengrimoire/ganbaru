@@ -1621,9 +1621,9 @@ impl ServiceState {
             host.emit_applied(restored.into_iter().collect());
         }
         let acknowledged = session.acknowledge(&mut self.writer).await?;
-        // The shared spaces this device anchors sequence only on the hub, and only while the
-        // personal space finds the anchor ready.
-        let mut spaces_may_sequence = false;
+        // The shared spaces this device anchors sequence only while the personal space finds
+        // this anchor ready, on the hub and on a linked desktop alike.
+        let spaces_may_sequence;
         if is_hub {
             #[cfg(desktop)]
             session.unlink_removed_devices(&manager, &vault_id).await?;
@@ -1729,6 +1729,9 @@ impl ServiceState {
                         Err(error) => eprintln!("sync: sequence own proposals: {error}"),
                     }
                 }
+                // The shared spaces this desktop anchors sequence here too, unless the personal
+                // space holds this anchor back while a restored database catches up.
+                spaces_may_sequence = ready || !session.anchors_here(&manager).await?;
                 let may_sequence = linked_anchor_ready.is_none() && ready;
                 match session
                     .maintain_space_keys(&mut self.writer, may_sequence)
@@ -1740,8 +1743,11 @@ impl ServiceState {
                 }
             }
             #[cfg(mobile)]
-            if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
-                eprintln!("sync: maintain space keys: {error}");
+            {
+                spaces_may_sequence = false;
+                if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
+                    eprintln!("sync: maintain space keys: {error}");
+                }
             }
             if acknowledged.sealed_ops > 0 && matches!(next, Next::Online(_)) {
                 // The hub learns of the acknowledgement on the next exchange, which runs now.

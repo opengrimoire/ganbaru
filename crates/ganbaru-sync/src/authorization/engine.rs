@@ -457,7 +457,7 @@ impl Engine {
         ctx: &SpaceContext,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         log::ensure_space(conn, ctx.space).await?;
         let Some(charter) = load_charter(conn, ctx.space).await? else {
@@ -548,7 +548,7 @@ impl Engine {
         ctx: &SpaceContext,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         log::ensure_space(conn, ctx.space).await?;
         let Some(selection) = select(conn, ctx.space).await? else {
@@ -599,7 +599,7 @@ impl Engine {
         inherited: bool,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         let mut revisions = Vec::new();
         for entry in entries {

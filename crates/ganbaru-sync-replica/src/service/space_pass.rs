@@ -703,6 +703,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         #[cfg(desktop)]
         {
             outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            match self.maintain_people(state).await {
+                Ok(sealed) => outcome.more |= sealed,
+                Err(error) => state.status.report(error),
+            }
         }
         if !state.status.removed {
             let acknowledged = session.acknowledge(&mut state.writer).await?;
@@ -816,6 +820,40 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             )
             .await;
         Ok(read_head(self.session).await?.records != before)
+    }
+
+    /// Mirrors the parent's people into the space and ends the grants whose end dates passed,
+    /// when this device anchors the space, may sequence, and the space moves operations. Returns
+    /// whether an entry was sealed or mirrored grants remain for the next pass.
+    #[cfg(desktop)]
+    async fn maintain_people(&self, state: &mut SpaceState) -> Result<bool, String> {
+        if !self.moves_operations(state)
+            || !self.may_sequence
+            || !self.session.anchors_here(self.manager).await?
+        {
+            return Ok(false);
+        }
+        let Some(active) = state.writer.as_mut() else {
+            return Ok(false);
+        };
+        let session = self.session;
+        let outcome = {
+            let mut conn = acquire(&session.pool).await?;
+            crate::authority::maintain_people(
+                &session.engine,
+                &mut conn,
+                &session.ctx,
+                &mut active.local(),
+                now_ms()?,
+            )
+            .await?
+        };
+        // The record must name what the step sealed, also when a rejection stopped it.
+        session.record_commit(active).await?;
+        match outcome {
+            Ok(done) => Ok(!done.revisions.is_empty() || done.more),
+            Err(rejection) => Err(format!("maintain the people of the space: {rejection}")),
+        }
     }
 
     /// Whether the selected log at `head` removed this device.

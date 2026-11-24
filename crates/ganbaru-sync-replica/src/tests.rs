@@ -27,6 +27,7 @@ mod founding;
 mod keys;
 mod outbox;
 mod peers;
+mod people;
 mod quarantine;
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

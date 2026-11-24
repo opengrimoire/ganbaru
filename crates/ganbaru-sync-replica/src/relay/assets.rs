@@ -21,10 +21,12 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 impl RelaySession<'_> {
+    /// Every asset the pass's space reaches. Relay asset ids and envelopes belong to the space,
+    /// so the relay of a space holds only the files its members may read.
     async fn referenced(&self) -> Result<Vec<AssetRef>, RelayError> {
         let mut conn = acquire(self.pool).await?;
         self.engine
-            .referenced_assets(&mut conn)
+            .space_assets(&mut conn, self.ctx.space)
             .await
             .map_err(|error| format!("load asset references: {error}").into())
     }

@@ -406,6 +406,13 @@ impl Replica {
     async fn add_image(&self, note_id: &str, sort_order: i64, bytes: &[u8]) -> AssetRef {
         images::import_image(self.directory.path(), bytes).expect("import image");
         let image = reference(bytes);
+        self.name_image(note_id, sort_order, &image).await;
+        image
+    }
+
+    /// Adds an image to a note without storing its file or sealing, so the replica references
+    /// a file it may not hold.
+    async fn name_image(&self, note_id: &str, sort_order: i64, image: &AssetRef) {
         sqlx::query(
             "INSERT INTO quick_note_images
                 (note_id, sort_order, sha256, content_type, byte_size, width, height)
@@ -419,7 +426,6 @@ impl Replica {
         .execute(&self.pool)
         .await
         .expect("add image");
-        image
     }
 
     fn asset_bytes(&self, asset: &AssetRef) -> Option<Vec<u8>> {

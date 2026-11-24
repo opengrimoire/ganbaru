@@ -1,19 +1,21 @@
-//! The hub per space: the space handshake, and the enrollment check each request of a shared
-//! space passes before the hub answers it.
+//! The hub per space: the space handshake, the enrollment check each request of a shared
+//! space passes before the hub answers it, and asset reach.
 
 use super::{
     HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, Unreserved, device_key, error_code, hub,
     hub_keys, personal_space, png, reference,
 };
-use crate::assets::ASSET_UNAVAILABLE;
+use crate::assets::{ASSET_REFUSED, ASSET_UNAVAILABLE};
 use crate::authority::{self, Enrollment};
 use crate::client::SyncTransport;
 use crate::spaces::{PeerSpace, handshake, head_digest};
-use crate::tests::{NOW_MS, VAULT_ID, acquire, block_on, person};
-use crate::wire::{asset_to_wire, bytes_to_wire};
+use crate::tests::{NOW_MS, VAULT_ID, acquire, add_note, block_on, person};
+use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
 use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SyncSpaceHead, encode_sync_proposal,
+    ControlMessage, PROTOCOL_VERSION, SyncAssetKey, SyncSpaceHead, encode_sync_proposal,
 };
+use ganbaru_quick_notes::images;
+use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{Engine, LocalWriter, SpaceContext};
 use ganbaru_sync_contracts::{
     Charter, DeviceKind, RowKey, ScopeKind, ScopeRoot, SignedCertificate, SpaceId, SpaceKind,
@@ -550,20 +552,148 @@ fn a_hub_its_shared_space_removed_hides_the_space_from_a_device_it_never_enrolle
     });
 }
 
+fn asset_query(space: &SpaceId, image: &AssetRef) -> ControlMessage {
+    ControlMessage::SyncAssetQuery {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: PHONE_DEVICE.to_string(),
+        assets: vec![asset_to_wire(image)],
+    }
+}
+
+fn asset_get(space: &SpaceId, image: &AssetRef) -> ControlMessage {
+    ControlMessage::SyncAssetGet {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: PHONE_DEVICE.to_string(),
+        asset: asset_to_wire(image),
+        offset: 0,
+    }
+}
+
+fn presence(response: ControlMessage) -> Vec<SyncAssetKey> {
+    match response {
+        ControlMessage::SyncAssetPresence { held } => held,
+        other => panic!("expected the presence answer, got {other:?}"),
+    }
+}
+
 #[test]
-fn the_hub_serves_no_assets_proposals_or_forwards_of_a_shared_space() {
+fn the_hub_serves_an_asset_only_in_a_space_that_reaches_it() {
+    block_on(async {
+        let mut hub_replica = Replica::new("hub-spaces-reach", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let bytes = png(64, 11);
+        images::import_image(hub_replica.directory.path(), &bytes).expect("store image");
+        let image = reference(&bytes);
+        add_note(&mut *acquire(&hub_replica.pool).await, "note-reach").await;
+        hub_replica.name_image("note-reach", 0, &image).await;
+        hub_replica.seal().await;
+        let (transport, _changes) = hub(&hub_replica);
+        let personal = personal_space();
+
+        // The personal note reaches the image, so only the personal space serves it, and the
+        // shared space answers as if the hub lacked it.
+        assert_eq!(
+            presence(transport.0.respond(asset_query(&personal, &image)).await),
+            vec![asset_key(&image)]
+        );
+        assert!(matches!(
+            transport.0.respond(asset_get(&personal, &image)).await,
+            ControlMessage::SyncAssetChunk { .. }
+        ));
+        assert_eq!(
+            presence(transport.0.respond(asset_query(&open.space, &image)).await),
+            Vec::new()
+        );
+        assert_eq!(
+            error_code(transport.0.respond(asset_get(&open.space, &image)).await),
+            ASSET_UNAVAILABLE
+        );
+
+        // A deleted note stops reaching the image, though the file stays until collection.
+        sqlx::query("DELETE FROM quick_notes WHERE id = 'note-reach'")
+            .execute(&hub_replica.pool)
+            .await
+            .expect("delete note");
+        hub_replica.seal().await;
+        assert_eq!(hub_replica.asset_bytes(&image), Some(bytes));
+        assert_eq!(
+            presence(transport.0.respond(asset_query(&personal, &image)).await),
+            Vec::new()
+        );
+        assert_eq!(
+            error_code(transport.0.respond(asset_get(&personal, &image)).await),
+            ASSET_UNAVAILABLE
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_takes_shared_space_uploads_only_from_its_writers_without_revealing_held_files() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-uploads", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        let bytes = png(64, 12);
+        images::import_image(hub_replica.directory.path(), &bytes).expect("store image");
+        let image = reference(&bytes);
+        let (transport, _changes) = hub(&hub_replica);
+        let put = |space: &SpaceId, data: &[u8]| ControlMessage::SyncAssetPut {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space.to_hex(),
+            device_id: PHONE_DEVICE.to_string(),
+            asset: asset_to_wire(&image),
+            offset: 0,
+            data: bytes_to_wire(data),
+        };
+
+        // An enrolled device without a writer of the space uploads nothing to it.
+        assert_eq!(
+            error_code(transport.0.respond(put(&open.space, &bytes)).await),
+            ASSET_REFUSED
+        );
+
+        // The hub holds the file, but no row reaches it, so an upload of its first half learns
+        // nothing: it gets the answer of an absent file.
+        let personal = personal_space();
+        let half = bytes.len() / 2;
+        assert_eq!(
+            transport.0.respond(put(&personal, &bytes[..half])).await,
+            ControlMessage::SyncAssetReceived {
+                received: u32::try_from(half).expect("half size")
+            }
+        );
+        assert_eq!(
+            transport.0.respond(put(&personal, &bytes)).await,
+            ControlMessage::SyncAssetReceived {
+                received: image.byte_size()
+            }
+        );
+        // Once the device delivered the file, it learns the hub holds it, though no row of the
+        // space names it yet.
+        assert_eq!(
+            presence(transport.0.respond(asset_query(&personal, &image)).await),
+            vec![asset_key(&image)]
+        );
+        assert_eq!(
+            transport.0.respond(put(&personal, &bytes[..half])).await,
+            ControlMessage::SyncAssetReceived {
+                received: image.byte_size()
+            }
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn the_hub_serves_no_proposals_or_forwards_of_a_shared_space() {
     block_on(async {
         let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;
         let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
         let (transport, _changes) = hub(&hub_replica);
         for request in every_request(&open.space, PHONE_DEVICE, &hub_replica) {
             match request {
-                ControlMessage::SyncAssetQuery { .. }
-                | ControlMessage::SyncAssetGet { .. }
-                | ControlMessage::SyncAssetPut { .. } => assert_eq!(
-                    error_code(transport.0.respond(request).await),
-                    ASSET_UNAVAILABLE
-                ),
                 ControlMessage::SyncPropose { .. } => assert_eq!(
                     transport.0.respond(request).await,
                     crate::wire::proposed_to_wire(Err(

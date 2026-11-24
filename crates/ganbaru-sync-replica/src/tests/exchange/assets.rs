@@ -15,7 +15,7 @@ use crate::backup::ArchiveGate;
 use crate::client::SyncTransport;
 use crate::hub::SyncHub;
 use crate::tests::{acquire, add_note, block_on};
-use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
+use crate::wire::{asset_to_wire, bytes_to_wire};
 use ganbaru_handoff::protocol::{
     ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAsset,
 };
@@ -42,7 +42,7 @@ fn put(image: &AssetRef, offset: u32, bytes: &[u8]) -> ControlMessage {
 #[test]
 fn assets_travel_through_the_hub_ahead_of_the_rows_that_reference_them() {
     block_on(async {
-        let hub_replica = Replica::new("images-hub", HUB_DEVICE).await;
+        let mut hub_replica = Replica::new("images-hub", HUB_DEVICE).await;
         let mut phone = Replica::new("images-phone", PHONE_DEVICE).await;
         let mut tablet = Replica::new("images-tablet", TABLET_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
@@ -82,6 +82,8 @@ fn assets_travel_through_the_hub_ahead_of_the_rows_that_reference_them() {
             )
             .await;
         assert_eq!(again, AssetTransfer::default());
+        // The hub serves a file once a row it applied references it.
+        hub_replica.apply().await;
 
         done(
             tablet
@@ -113,11 +115,12 @@ fn assets_travel_through_the_hub_ahead_of_the_rows_that_reference_them() {
 fn assets_stop_transferring_at_the_pass_byte_bound_and_resume() {
     block_on(async {
         let hub_replica = Replica::new("bound-hub", HUB_DEVICE).await;
-        let phone = Replica::new("bound-phone", PHONE_DEVICE).await;
+        let mut phone = Replica::new("bound-phone", PHONE_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
         add_note(&mut *acquire(&phone.pool).await, "note-images").await;
         phone.add_image("note-images", 0, &png(100, 1)).await;
         phone.add_image("note-images", 1, &png(100, 2)).await;
+        phone.seal().await;
 
         let mut memory = AssetMemory::default();
         let first = phone.upload(&transport, &phone_ids(), &mut memory, 1).await;
@@ -132,10 +135,13 @@ fn assets_stop_transferring_at_the_pass_byte_bound_and_resume() {
 #[test]
 fn the_hub_verifies_asset_uploads_and_reports_missing_assets() {
     block_on(async {
-        let hub_replica = Replica::new("verify-hub", HUB_DEVICE).await;
+        let mut hub_replica = Replica::new("verify-hub", HUB_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
         let bytes = png(SYNC_ASSET_CHUNK_BYTES + 10, 3);
         let image = reference(&bytes);
+        add_note(&mut *acquire(&hub_replica.pool).await, "note-images").await;
+        hub_replica.name_image("note-images", 0, &image).await;
+        hub_replica.seal().await;
 
         let get = ControlMessage::SyncAssetGet {
             protocol_version: PROTOCOL_VERSION,
@@ -288,7 +294,8 @@ fn asset_query_does_not_renew_collection_grace() {
             .with_contact(contact_source(test_contact())),
         );
 
-        // A peer keeps asking about an unreferenced file to keep it on disk.
+        // A peer keeps asking about an unreferenced file to keep it on disk. No row reaches the
+        // file, so the hub does not even report it.
         for _ in 0..3 {
             let query = ControlMessage::SyncAssetQuery {
                 protocol_version: PROTOCOL_VERSION,
@@ -298,7 +305,7 @@ fn asset_query_does_not_renew_collection_grace() {
             };
             match transport.request(query).await.expect("query") {
                 ControlMessage::SyncAssetPresence { held } => {
-                    assert_eq!(held, vec![asset_key(&image)]);
+                    assert_eq!(held, Vec::new());
                 }
                 other => panic!("expected the presence answer, got {other:?}"),
             }

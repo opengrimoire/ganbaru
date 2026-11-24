@@ -2,8 +2,8 @@
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
 use super::assets::{
-    ASSET_UNAVAILABLE, AssetStore, AssetStoreError, INVALID_ASSET, STALE_STAGING_AGE, StagedAsset,
-    blocking, partition_present, write_staged,
+    ASSET_REFUSED, ASSET_UNAVAILABLE, AssetStore, AssetStoreError, INVALID_ASSET,
+    STALE_STAGING_AGE, StagedAsset, blocking, partition_present, write_staged,
 };
 use super::records::{self, RecordExchange};
 use super::wire::{
@@ -12,12 +12,11 @@ use super::wire::{
     writer_from_wire,
 };
 use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, SYNC_ASSET_CHUNK_BYTES, SyncAsset, SyncAssetKey, SyncRefusal,
+    ControlMessage, MemberEndpoint, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
     SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
     validate_member_endpoints,
 };
 use ganbaru_sync::assets::AssetRef;
-use ganbaru_sync::manifest::Manifest;
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
     local,
@@ -26,7 +25,7 @@ use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
 };
 use sqlx::SqlitePool;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -40,6 +39,9 @@ pub const WAIT_TIMEOUT: Duration = Duration::from_secs(12);
 /// restarts from the beginning, and its temporary file is removed with the next upload request
 /// any peer makes.
 const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How many delivered assets the hub remembers per peer and space. A forgotten one costs the
+/// peer one more upload, whose bytes the hub verifies and keeps as they are.
+const MAX_DELIVERED_ASSETS: usize = 1_024;
 const _: () = assert!(
     STALE_STAGING_AGE.as_secs() > UPLOAD_IDLE_TIMEOUT.as_secs(),
     "a sweep of stale staged assets must spare uploads the hub still waits for"
@@ -200,6 +202,10 @@ pub fn log_refusal(
 /// selected log removed the hub's own device.
 pub const HUB_REMOVED: &str = "hub_removed";
 
+/// The error code of every sync request but record exchange for a space the hub holds closed,
+/// see [`Engine::space_suspended`].
+pub const SPACE_CLOSED: &str = "space_closed";
+
 /// Whether the selected log `view` removed `device_id`. A device the log never enrolled is not
 /// removed.
 pub fn removes_device(view: &ganbaru_sync::AuthorizationView, device_id: &str) -> bool {
@@ -222,6 +228,9 @@ fn not_enrolled() -> HubError {
     HubError::rejected(refusal.code(), refusal.describe())
 }
 
+/// The assets each peer delivered in each space, newest last.
+type DeliveredAssets = HashMap<(SpaceId, String), VecDeque<SyncAssetKey>>;
+
 /// The hub handle the coordinator listener routes sync requests to.
 #[derive(Clone)]
 pub struct SyncHub {
@@ -230,8 +239,12 @@ pub struct SyncHub {
     changes: watch::Sender<u64>,
     /// The current wait of each peer in each space; a newer wait ends the older one.
     waits: Arc<Mutex<HashMap<(SpaceId, String), u64>>>,
-    /// The asset each peer is uploading; a peer uploads one at a time.
-    uploads: Arc<Mutex<HashMap<String, PendingUpload>>>,
+    /// The asset each peer is uploading in each space; a peer uploads one at a time per space.
+    uploads: Arc<Mutex<HashMap<(SpaceId, String), PendingUpload>>>,
+    /// The assets each peer delivered in each space, newest last, so the hub can tell the peer
+    /// it holds them before a row of the space names them without telling it about anyone
+    /// else's files.
+    delivered: Arc<Mutex<DeliveredAssets>>,
     /// The contact every sync state carries; without it the hub answers no state.
     contact: Option<HubContactSource>,
     /// Where member listener endpoints from sync hellos go; without it they are ignored.
@@ -265,6 +278,7 @@ impl SyncHub {
             changes,
             waits: Arc::default(),
             uploads: Arc::default(),
+            delivered: Arc::default(),
             contact: None,
             peer_hints: None,
             stability: HubStability::default(),
@@ -511,6 +525,18 @@ impl SyncHub {
             let read =
                 |error: SyncError| HubError::failed(format!("read sync authorization: {error}"));
             let engine = Engine::vault();
+            // A closed space keeps rows no selected entry orders, so it serves nothing but
+            // record exchange until an admin resolves it.
+            if engine
+                .space_suspended(&mut conn, ctx.space)
+                .await
+                .map_err(read)?
+            {
+                return Err(HubError::rejected(
+                    SPACE_CLOSED,
+                    "the space is closed until an admin resolves a dropped bind",
+                ));
+            }
             if engine
                 .device_held(&mut conn, &ctx, &device_id)
                 .await
@@ -536,14 +562,6 @@ impl SyncHub {
             let held = super::peers::admission::MemberRefusal::Held;
             return Err(HubError::rejected(held.code(), held.describe()));
         }
-        // Managed assets are stored by vault, and nothing here tells which of them a shared
-        // space reaches, so a shared space serves and takes none.
-        if shared && asset_request {
-            return Err(HubError::rejected(
-                ASSET_UNAVAILABLE,
-                "the hub serves no assets of this space",
-            ));
-        }
         let space = ctx.space;
         let assets = vault.assets;
         let hub = HubSession {
@@ -557,9 +575,21 @@ impl SyncHub {
         match request {
             ControlMessage::SyncAssetQuery {
                 assets: queried, ..
-            } => asset_presence(&assets, manifest, &queried).await,
+            } => {
+                let references = queried
+                    .iter()
+                    .map(|asset| asset_from_wire(asset, manifest))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(invalid)?;
+                let visible = self.visible(&hub, &(space, device_id), references).await?;
+                asset_presence(&assets, visible).await
+            }
             ControlMessage::SyncAssetGet { asset, offset, .. } => {
-                asset_chunk(&assets, manifest, &asset, offset).await
+                let asset = asset_from_wire(&asset, manifest).map_err(invalid)?;
+                if hub.reachable(vec![asset.clone()]).await?.is_empty() {
+                    return Err(unavailable_asset());
+                }
+                asset_chunk(&assets, asset, offset).await
             }
             ControlMessage::SyncAssetPut {
                 asset,
@@ -569,7 +599,18 @@ impl SyncHub {
             } => {
                 let asset = asset_from_wire(&asset, manifest).map_err(invalid)?;
                 let data = bytes_from_wire(&data).map_err(invalid)?;
-                self.receive(&assets, &device_id, &asset, offset, data)
+                if shared && !hub.writes(&device_id).await? {
+                    return Err(HubError::rejected(
+                        ASSET_REFUSED,
+                        "only a writer of the space uploads its assets",
+                    ));
+                }
+                let peer = (space, device_id);
+                let known = !self
+                    .visible(&hub, &peer, vec![asset.clone()])
+                    .await?
+                    .is_empty();
+                self.receive(&assets, &peer, &asset, known, offset, data)
                     .await
             }
             ControlMessage::SyncHello {
@@ -791,29 +832,35 @@ impl SyncHub {
         result
     }
 
-    /// Adds an upload chunk of a peer. A chunk at offset 0 starts the upload over; a chunk
-    /// that does not continue the pending upload is answered with where it does continue. The
-    /// complete asset is verified against its reference before it is stored.
+    /// Adds an upload chunk of a peer in a space. A chunk at offset 0 starts the upload over; a
+    /// chunk that does not continue the pending upload is answered with where it does continue.
+    /// The complete asset is verified against its reference before it is stored, and stays
+    /// collectable like any unreferenced file until a row names it.
     async fn receive(
         &self,
         store: &Arc<dyn AssetStore>,
-        device_id: &str,
+        peer: &(SpaceId, String),
         asset: &AssetRef,
+        known: bool,
         offset: u32,
         data: Vec<u8>,
     ) -> Result<ControlMessage, HubError> {
         let size = asset.byte_size();
         let key = asset_key(asset);
-        let pending = self.take_upload(device_id)?;
+        let pending = self.take_upload(peer)?;
         let pending = if offset == 0 {
             drop(pending);
-            let held = {
-                let asset = asset.clone();
-                blocking(store, move |store| store.holds(&asset)).await
-            }
-            .map_err(store_failure)?;
-            if held {
-                return Ok(ControlMessage::SyncAssetReceived { received: size });
+            // A held file the peer may not know of is received again like an absent one, so
+            // an upload cannot probe the files of other spaces.
+            if known {
+                let held = {
+                    let asset = asset.clone();
+                    blocking(store, move |store| store.holds(&asset)).await
+                }
+                .map_err(store_failure)?;
+                if held {
+                    return Ok(ControlMessage::SyncAssetReceived { received: size });
+                }
             }
             let staged = {
                 let asset = asset.clone();
@@ -836,7 +883,7 @@ impl SyncHub {
                     } else {
                         0
                     };
-                    self.keep_upload(device_id, pending)?;
+                    self.keep_upload(peer, pending)?;
                     return Ok(ControlMessage::SyncAssetReceived { received });
                 }
                 None => return Ok(ControlMessage::SyncAssetReceived { received: 0 }),
@@ -850,7 +897,7 @@ impl SyncHub {
         if !staged.is_complete() {
             let received = staged.received();
             self.keep_upload(
-                device_id,
+                peer,
                 PendingUpload {
                     key: pending.key,
                     staged,
@@ -860,7 +907,10 @@ impl SyncHub {
             return Ok(ControlMessage::SyncAssetReceived { received });
         }
         match blocking(store, move |store| store.commit(staged)).await {
-            Ok(()) => Ok(ControlMessage::SyncAssetReceived { received: size }),
+            Ok(()) => {
+                self.remember_delivered(peer, pending.key)?;
+                Ok(ControlMessage::SyncAssetReceived { received: size })
+            }
             Err(AssetStoreError::Mismatch(message)) => {
                 Err(HubError::rejected(INVALID_ASSET, message))
             }
@@ -868,16 +918,59 @@ impl SyncHub {
         }
     }
 
-    /// Removes and returns the pending upload of a peer, and removes uploads that went idle.
-    /// Their temporary files are removed outside the lock.
-    fn take_upload(&self, device_id: &str) -> Result<Option<PendingUpload>, HubError> {
+    /// The assets of `references` the hub may tell `peer` about: those its space reaches and
+    /// those the peer delivered there itself.
+    async fn visible(
+        &self,
+        hub: &HubSession,
+        peer: &(SpaceId, String),
+        references: Vec<AssetRef>,
+    ) -> Result<Vec<AssetRef>, HubError> {
+        let (delivered, unknown): (Vec<_>, Vec<_>) = {
+            let remembered = self
+                .delivered
+                .lock()
+                .map_err(|_| HubError::failed("sync delivered asset lock is unavailable"))?;
+            let keys = remembered.get(peer);
+            references
+                .into_iter()
+                .partition(|asset| keys.is_some_and(|keys| keys.contains(&asset_key(asset))))
+        };
+        let mut visible = delivered;
+        visible.extend(hub.reachable(unknown).await?);
+        Ok(visible)
+    }
+
+    /// Remembers that `peer` delivered the asset of `key` in its space, forgetting the oldest
+    /// one past [`MAX_DELIVERED_ASSETS`].
+    fn remember_delivered(
+        &self,
+        peer: &(SpaceId, String),
+        key: SyncAssetKey,
+    ) -> Result<(), HubError> {
+        let mut remembered = self
+            .delivered
+            .lock()
+            .map_err(|_| HubError::failed("sync delivered asset lock is unavailable"))?;
+        let keys = remembered.entry(peer.clone()).or_default();
+        keys.retain(|held| *held != key);
+        keys.push_back(key);
+        while keys.len() > MAX_DELIVERED_ASSETS {
+            keys.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Removes and returns the pending upload of a peer in a space, and removes uploads that
+    /// went idle. Their temporary files are removed outside the lock.
+    fn take_upload(&self, peer: &(SpaceId, String)) -> Result<Option<PendingUpload>, HubError> {
         let now = Instant::now();
         let (pending, idle) = {
             let mut uploads = self
                 .uploads
                 .lock()
                 .map_err(|_| HubError::failed("sync upload lock is unavailable"))?;
-            let idle_peers: Vec<String> = uploads
+            let idle_peers: Vec<(SpaceId, String)> = uploads
                 .iter()
                 .filter(|(_, pending)| now.duration_since(pending.touched) >= UPLOAD_IDLE_TIMEOUT)
                 .map(|(peer, _)| peer.clone())
@@ -886,24 +979,28 @@ impl SyncHub {
                 .iter()
                 .filter_map(|peer| uploads.remove(peer))
                 .collect();
-            (uploads.remove(device_id), idle)
+            (uploads.remove(peer), idle)
         };
         drop(idle);
         Ok(pending)
     }
 
-    /// Keeps the pending upload of a peer for its next chunk. A newer upload the peer started
-    /// meanwhile wins, and this one is removed.
-    fn keep_upload(&self, device_id: &str, pending: PendingUpload) -> Result<(), HubError> {
+    /// Keeps the pending upload of a peer in a space for its next chunk. A newer upload the
+    /// peer started there meanwhile wins, and this one is removed.
+    fn keep_upload(
+        &self,
+        peer: &(SpaceId, String),
+        pending: PendingUpload,
+    ) -> Result<(), HubError> {
         let replaced = {
             let mut uploads = self
                 .uploads
                 .lock()
                 .map_err(|_| HubError::failed("sync upload lock is unavailable"))?;
-            if uploads.contains_key(device_id) {
+            if uploads.contains_key(peer) {
                 Some(pending)
             } else {
-                uploads.insert(device_id.to_string(), pending);
+                uploads.insert(peer.clone(), pending);
                 None
             }
         };
@@ -912,18 +1009,13 @@ impl SyncHub {
     }
 }
 
-/// The queried assets the hub holds. Answering records no transfer, so a query never renews
-/// the collection grace of a file nothing references.
+/// Which of `references`, all reachable in the requested space, the hub holds. Answering
+/// records no transfer, so a query never renews the collection grace of a file nothing
+/// references.
 async fn asset_presence(
     store: &Arc<dyn AssetStore>,
-    manifest: &Manifest,
-    assets: &[SyncAsset],
+    references: Vec<AssetRef>,
 ) -> Result<ControlMessage, HubError> {
-    let references = assets
-        .iter()
-        .map(|asset| asset_from_wire(asset, manifest))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(invalid)?;
     let held = partition_present(store, references)
         .await
         .map_err(store_failure)?;
@@ -932,14 +1024,13 @@ async fn asset_presence(
     })
 }
 
-/// A chunk of an asset the hub holds. The receiver verifies the assembled bytes.
+/// A chunk of an asset the hub holds and the requested space reaches. The receiver verifies
+/// the assembled bytes.
 async fn asset_chunk(
     store: &Arc<dyn AssetStore>,
-    manifest: &Manifest,
-    asset: &SyncAsset,
+    asset: AssetRef,
     offset: u32,
 ) -> Result<ControlMessage, HubError> {
-    let asset = asset_from_wire(asset, manifest).map_err(invalid)?;
     let chunk = blocking(store, move |store| {
         store.read_chunk(&asset, offset, SYNC_ASSET_CHUNK_BYTES)
     })
@@ -948,12 +1039,15 @@ async fn asset_chunk(
         Ok(chunk) => Ok(ControlMessage::SyncAssetChunk {
             data: bytes_to_wire(&chunk),
         }),
-        Err(AssetStoreError::Unavailable) => Err(HubError::rejected(
-            ASSET_UNAVAILABLE,
-            "the hub does not hold this asset",
-        )),
+        Err(AssetStoreError::Unavailable) => Err(unavailable_asset()),
         Err(error) => Err(store_failure(error)),
     }
+}
+
+/// The answer to an asset the hub does not hold or the requested space does not reach; the two
+/// are not told apart, so a request cannot probe what other spaces reference.
+fn unavailable_asset() -> HubError {
+    HubError::rejected(ASSET_UNAVAILABLE, "the hub does not hold this asset")
 }
 
 fn store_failure(error: AssetStoreError) -> HubError {
@@ -973,6 +1067,33 @@ struct HubSession {
 }
 
 impl HubSession {
+    /// The assets of `references` the session's space reaches, see [`Engine::asset_reachable`].
+    /// Assets are stored by vault, so this is what keeps one space from serving another's.
+    async fn reachable(&self, references: Vec<AssetRef>) -> Result<Vec<AssetRef>, HubError> {
+        let mut conn = acquire(&self.pool).await?;
+        let mut reachable = Vec::with_capacity(references.len());
+        for asset in references {
+            if self
+                .engine
+                .asset_reachable(&mut conn, self.ctx.space, &asset)
+                .await
+                .map_err(|error| HubError::failed(format!("read asset reach: {error}")))?
+            {
+                reachable.push(asset);
+            }
+        }
+        Ok(reachable)
+    }
+
+    /// Whether `device_id` holds an active writer of the session's space.
+    async fn writes(&self, device_id: &str) -> Result<bool, HubError> {
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .device_writes(&mut conn, &self.ctx, device_id)
+            .await
+            .map_err(|error| HubError::failed(format!("read sync writers: {error}")))
+    }
+
     /// Whether the peer is held and `writer` is not one of its own.
     fn hidden(&self, writer: &WriterId) -> bool {
         self.held.as_ref().is_some_and(|own| !own.contains(writer))

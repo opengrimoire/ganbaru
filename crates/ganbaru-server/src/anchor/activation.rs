@@ -101,7 +101,7 @@ async fn pin_and_check(host: &AnchorHost, upload: &Upload<'_>) -> Result<(), Str
     let own_keys = blocking(move || {
         Ok((
             read_device_key(&keys, &vault_id)?,
-            read_admin_key(&keys, &vault_id)?,
+            read_admin_key(&keys, &vault_id, &ctx.space)?,
         ))
     })
     .await?;

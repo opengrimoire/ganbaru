@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use ganbaru_sync::{
     AuthorizationView, DeviceNames, DeviceRef, Engine, LateChange, LateKind, local,
 };
-use ganbaru_sync_contracts::{DeviceKind, DeviceRole, Entry, LateRow, SetRole};
+use ganbaru_sync_contracts::{DeviceKind, DeviceRole, Entry, LateRow, SetRole, SpaceId};
 use ganbaru_sync_replica::outbox::{MAX_OUTBOX_PROPOSALS, Outbox, OutboxEntry, OutboxState};
 use ganbaru_sync_replica::quarantine::Quarantine;
 use serde::Serialize;
@@ -235,7 +235,10 @@ pub(super) async fn authorization<R: Runtime>(
 
 async fn load_outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Outbox, String> {
     let vault_id = AppHost::of(app).active_vault_id()?;
-    let path = AppHost::of(app).sync_files(&vault_id)?.outbox_path();
+    let path = AppHost::of(app)
+        .sync_files(&vault_id)?
+        .space(&SpaceId::personal(&vault_id))
+        .outbox_path();
     blocking(move || Outbox::load(&path)).await
 }
 

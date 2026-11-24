@@ -12,7 +12,7 @@ use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::writer::{
     ActiveWriter, SuccessorPlan, WriterCheck, check_writer, create_writer,
-    ensure_device_key as ensure_stored_device_key, read_stored_writer, remove_retired_keys,
+    ensure_device_key as ensure_stored_device_key, read_stored_writer,
 };
 use ganbaru_sync::{ChangeNotice, SealReport, SyncError, hold, local};
 use std::collections::BTreeSet;
@@ -86,10 +86,10 @@ impl<H: SyncHost> Session<'_, H> {
             self.attach_space_keys(writer).await?;
             return Ok(true);
         }
-        let files = self.files.clone();
+        let files = self.space_files.clone();
         let keys = self.keys.clone();
         let (device_key, stored) = blocking(move || {
-            let device = ensure_stored_device_key(keys.as_ref(), &files.vault_id)?;
+            let device = ensure_stored_device_key(keys.as_ref(), files.vault_id())?;
             let stored = read_stored_writer(&files, keys.as_ref())?;
             Ok((device.public_key(), stored))
         })
@@ -100,25 +100,14 @@ impl<H: SyncHost> Session<'_, H> {
                 &self.engine,
                 &mut conn,
                 &self.ctx,
-                &self.files,
+                &self.space_files,
                 &device_key,
                 stored,
             )
             .await?
         };
         *writer = match check {
-            WriterCheck::Ready(ready) => {
-                let files = self.files.clone();
-                let keys = self.keys.clone();
-                Some(
-                    blocking(move || {
-                        let mut ready = *ready;
-                        remove_retired_keys(&mut ready, &files, keys.as_ref())?;
-                        Ok(ready)
-                    })
-                    .await?,
-                )
-            }
+            WriterCheck::Ready(ready) => Some(*ready),
             WriterCheck::Successor(plan) => self.create_successor(plan).await?,
         };
         if let Some(active) = writer.as_mut() {
@@ -185,7 +174,7 @@ impl<H: SyncHost> Session<'_, H> {
         if anchors && !may_sequence {
             return Ok(false);
         }
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         let mut sealed = false;
         match publish_device_key(
@@ -267,7 +256,9 @@ impl<H: SyncHost> Session<'_, H> {
         }
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
-        let Some(admin) = blocking(move || read_stored_admin_key(keys.as_ref(), &vault_id)).await?
+        let space = self.ctx.space;
+        let Some(admin) =
+            blocking(move || read_stored_admin_key(keys.as_ref(), &vault_id, &space)).await?
         else {
             return Ok(false);
         };
@@ -299,11 +290,11 @@ impl<H: SyncHost> Session<'_, H> {
             self.host.request_person_key();
         }
         let device_id = self.host.device_id()?;
-        let files = self.files.clone();
+        let files = self.space_files.clone();
         let keys = self.keys.clone();
         let now = now_ms()?;
         blocking(move || {
-            let device = ensure_stored_device_key(keys.as_ref(), &files.vault_id)?;
+            let device = ensure_stored_device_key(keys.as_ref(), files.vault_id())?;
             create_writer(&files, keys.as_ref(), plan, &device, &device_id, now).map(Some)
         })
         .await

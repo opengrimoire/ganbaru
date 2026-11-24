@@ -17,7 +17,7 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, Content, DeviceKind, EncryptionKeyPair, EncryptionPublicKey, Entry, Envelope,
     KeyEpoch, ProposalRejection, SignedProposal, VersionVector,
 };
-use ganbaru_sync_contracts::{KitCode, RecoverySeed};
+use ganbaru_sync_contracts::{KitCode, RecoverySeed, SpaceId};
 use std::sync::Arc;
 
 /// The code of the recovery kit waiting in `keys`, which tests compare because seeds have no
@@ -222,7 +222,9 @@ fn the_key_store_forgets_a_saved_recovery_kit_until_the_next_charter() {
             hub_recovery_seed().as_bytes(),
         )
         .expect("store the founding seed");
-        let founding = authority::ensure_anchor_keys(&keys, VAULT_ID, None).expect("anchor keys");
+        let founding =
+            authority::ensure_anchor_keys(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID), None)
+                .expect("anchor keys");
         assert_eq!(
             pending_code(&keys),
             Some(hub_recovery_seed().kit_code()),
@@ -235,20 +237,28 @@ fn the_key_store_forgets_a_saved_recovery_kit_until_the_next_charter() {
         authority::forget_recovery_seed(&keys, VAULT_ID, &view_of(&replica).await)
             .expect("forget seed");
         assert_eq!(pending_code(&keys), None);
-        authority::ensure_admin_key(&keys, VAULT_ID).expect("admin key");
+        authority::ensure_admin_key(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID))
+            .expect("admin key");
         assert_eq!(
             pending_code(&keys),
             None,
             "signing as an admin never recreates the seed"
         );
-        let kept = authority::ensure_anchor_keys(&keys, VAULT_ID, Some(founding.recovery))
-            .expect("anchor keys");
+        let kept = authority::ensure_anchor_keys(
+            &keys,
+            VAULT_ID,
+            &SpaceId::personal(VAULT_ID),
+            Some(founding.recovery),
+        )
+        .expect("anchor keys");
         assert_eq!(
             kept.recovery, founding.recovery,
             "the kit the vault database keeps founds the next charter as it is"
         );
         assert_eq!(pending_code(&keys), None, "a saved kit is never recreated");
-        let next = authority::ensure_anchor_keys(&keys, VAULT_ID, None).expect("anchor keys");
+        let next =
+            authority::ensure_anchor_keys(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID), None)
+                .expect("anchor keys");
         assert_ne!(
             next.recovery, founding.recovery,
             "without a kept kit, a later charter founds with a fresh kit"
@@ -290,7 +300,8 @@ fn an_unlinked_vault_forgets_only_the_recovery_kit_it_keeps() {
     authority::forget_unlinked_recovery_seed(&keys, VAULT_ID, Some(public)).expect("forget");
     assert_eq!(pending_code(&keys), None);
     let founding =
-        authority::ensure_anchor_keys(&keys, VAULT_ID, Some(public)).expect("anchor keys");
+        authority::ensure_anchor_keys(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID), Some(public))
+            .expect("anchor keys");
     assert_eq!(founding.recovery, public, "the kept kit founds the charter");
     assert_eq!(
         pending_code(&keys),

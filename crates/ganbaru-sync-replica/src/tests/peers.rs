@@ -508,7 +508,7 @@ fn endpoint(last: u8) -> String {
 #[test]
 fn peer_book_round_trips_and_keeps_the_newest_observation() {
     let directory = TestDirectory::new("peer-book");
-    let path = directory.files().peers_path();
+    let path = directory.vault_files().peers_path();
     let mut book = PeerBook::load(&path).expect("missing file is empty");
     assert!(book.endpoints().is_empty());
 
@@ -683,7 +683,7 @@ fn peer_book_bounds_endpoints_per_member_and_in_total() {
 #[test]
 fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
     let directory = TestDirectory::new("peer-book-corrupt");
-    let path = directory.files().peers_path();
+    let path = directory.vault_files().peers_path();
     std::fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
 
     std::fs::write(&path, b"{not json").expect("write corrupt");

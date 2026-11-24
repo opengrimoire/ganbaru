@@ -232,24 +232,18 @@ fn key_store_is_healthy(wrapper: &dyn KeyWrapper) -> bool {
     healthy
 }
 
-/// Whether the key file stem `stem` holds a key of `vault_id`, sealed with its vault alias. A
-/// writer key stem is `writer-key-{vault}-{writer}` with a hexadecimal writer ID, so the part
-/// after the vault ID must be hexadecimal alone: the key of a vault whose ID extends `vault_id`
-/// with `-...` never matches. A vault ID the identifier rules refuse matches nothing.
+/// Whether the key file stem `stem` holds a key of `vault_id`, sealed with its vault alias. A stem
+/// is `{kind}-{vault}` and must match whole, so the key of a vault whose ID extends `vault_id`
+/// with `-...` never matches. Writer and admin keys have no files: they derive from the device
+/// root. A vault ID the identifier rules refuse matches nothing.
 #[cfg(any(mobile, test))]
 fn is_vault_key_file(stem: &str, vault_id: &str) -> bool {
     if ganbaru_handoff::protocol::validate_identifier("vault id", vault_id).is_err() {
         return false;
     }
-    let is_writer_key = stem
-        .strip_prefix(&format!("writer-key-{vault_id}-"))
-        .is_some_and(|writer| {
-            !writer.is_empty() && writer.bytes().all(|byte| byte.is_ascii_hexdigit())
-        });
-    is_writer_key
-        || ["device-key", "admin-key", "recovery-seed", "person-key"]
-            .iter()
-            .any(|kind| stem == format!("{kind}-{vault_id}"))
+    ["device-root", "device-key", "recovery-seed", "person-key"]
+        .iter()
+        .any(|kind| stem == format!("{kind}-{vault_id}"))
 }
 
 /// Whether a lost alias in `lost` held keys the device's links depend on: its own linking key,
@@ -628,9 +622,9 @@ mod tests {
             path
         };
         let person = seal("contacts", "vault-1", "person-key:vault-1");
-        let writer = seal("sync", "vault-1", "writer-key:vault-1:0a1b");
+        let root = seal("sync", "vault-1", "device-root:vault-1");
         let other = seal("sync", "vault-12", "device-key:vault-12");
-        let extended = seal("sync", "vault-1-2", "writer-key:vault-1-2:0a1b");
+        let extended = seal("sync", "vault-1-2", "device-root:vault-1-2");
         let lost = vec![
             key_wrap::vault_keys_alias("vault-1"),
             key_wrap::linking_key_alias("device-phone"),
@@ -639,7 +633,7 @@ mod tests {
         recover_after_key_loss(&config.0, managers.pairing(), wrapper.as_ref(), &lost)
             .expect("recover");
         assert_eq!(managers.pairing().unlink_reason().expect("reason"), None);
-        assert!(!person.exists() && !writer.exists());
+        assert!(!person.exists() && !root.exists());
         assert!(other.exists());
         assert!(
             extended.exists(),
@@ -750,9 +744,9 @@ mod tests {
 
     #[test]
     fn vault_key_files_match_only_their_own_vault() {
-        assert!(is_vault_key_file("writer-key-vault-1-0a1b", "vault-1"));
-        assert!(!is_vault_key_file("writer-key-vault-1-2-0a1b", "vault-1"));
-        assert!(!is_vault_key_file("writer-key-vault-1-", "vault-1"));
+        assert!(is_vault_key_file("device-root-vault-1", "vault-1"));
+        assert!(!is_vault_key_file("device-root-vault-1-2", "vault-1"));
+        assert!(!is_vault_key_file("device-root-vault-1-", "vault-1"));
         assert!(!is_vault_key_file("device-key-vault/1", "vault/1"));
     }
 }

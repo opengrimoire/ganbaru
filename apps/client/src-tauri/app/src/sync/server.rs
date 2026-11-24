@@ -254,10 +254,10 @@ pub(super) async fn admin_context<R: Runtime>(
     }
     let keys = AppHost::of(app).key_store()?;
     let admin_vault = vault_id.clone();
-    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault))
+    let space = space_id(app).await?;
+    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault, &space))
         .await?
         .ok_or(SyncServerError::NotAdmin)?;
-    let space = space_id(app).await?;
     Ok((view, AdminContext { space, admin }))
 }
 

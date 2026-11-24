@@ -15,7 +15,7 @@ use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::protocol::anchor::{AnchorSetupCode, AnchorSpace};
 use ganbaru_handoff::protocol::decode_sync_admin_key;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, DeviceKind, KitCode, RecoveryPublicKeys, SignedCharter,
+    AdminPublicKey, DeviceKind, KitCode, RecoveryPublicKeys, SignedCharter, SpaceId,
 };
 use ganbaru_sync_replica::anchor_setup::{
     AnchorSetupError, JoinOutcome, JoinRequest, SetupConnection, open_setup, setup_target,
@@ -97,7 +97,11 @@ async fn own_enrollment<R: Runtime>(
     let (device, admin) = blocking(move || {
         Ok((
             ensure_device_key(store.as_ref(), &owned_vault_id)?,
-            ensure_admin_key(store.as_ref(), &owned_vault_id)?,
+            ensure_admin_key(
+                store.as_ref(),
+                &owned_vault_id,
+                &SpaceId::personal(&owned_vault_id),
+            )?,
         ))
     })
     .await?;

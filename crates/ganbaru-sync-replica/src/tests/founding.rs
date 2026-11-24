@@ -26,7 +26,7 @@ struct PausingKeyStore {
 }
 
 impl SyncKeyStore for PausingKeyStore {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         let pauses = matches!(key, SyncKey::RecoverySeed);
         let secret = self.inner.read(vault_id, key)?;
         if pauses {
@@ -39,11 +39,11 @@ impl SyncKeyStore for PausingKeyStore {
         Ok(secret)
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         self.inner.write(vault_id, key, secret)
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         self.inner.remove(vault_id, key)
     }
 }

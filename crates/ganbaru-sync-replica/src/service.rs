@@ -52,7 +52,8 @@ use crate::records::{FreeSpace, RecordExchange};
 use crate::recovery::RecoveryChoice;
 use crate::reset;
 use crate::writer::{
-    ActiveWriter, SyncFiles, SyncKeyStore, ensure_device_key as ensure_stored_device_key,
+    ActiveWriter, SpaceFiles, SyncFiles, SyncKeyStore,
+    ensure_device_key as ensure_stored_device_key,
 };
 #[cfg(desktop)]
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
@@ -61,7 +62,7 @@ use ganbaru_handoff::pairing::PairingManager;
 #[cfg(desktop)]
 use ganbaru_handoff::pairing::PinnedCharter;
 use ganbaru_sync::{ChangeNotice, Engine, SealReport, SpaceContext, compaction_limit, hold, local};
-use ganbaru_sync_contracts::{DevicePublicKey, Seq, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, WriterId};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
 use sqlx::SqlitePool;
@@ -1700,7 +1701,9 @@ impl ServiceState {
             view: std::mem::take(&mut self.view),
             ..Self::default()
         };
-        let files = host.sync_files(vault_id)?;
+        let files = host
+            .sync_files(vault_id)?
+            .space(&SpaceId::personal(vault_id));
         {
             let files = files.clone();
             blocking(move || reset::forget_high_water(&files)).await?;
@@ -1709,8 +1712,7 @@ impl ServiceState {
             let mut conn = acquire(pool).await?;
             reset::reset_database(&mut conn).await?;
         }
-        let keys = host.key_store()?;
-        blocking(move || reset::remove_installation_state(&files, keys.as_ref())).await
+        blocking(move || reset::remove_installation_state(&files)).await
     }
 
     /// On the coordinator, computes stability over the devices enrolled and not removed in the
@@ -1946,6 +1948,7 @@ struct Session<'a, H: SyncHost> {
     pool: SqlitePool,
     engine: Engine,
     files: SyncFiles,
+    space_files: SpaceFiles,
     keys: Arc<dyn SyncKeyStore>,
     ctx: SpaceContext,
     key_release: KeyRelease,
@@ -1973,6 +1976,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
             pool,
             engine: host.engine()?,
             files: host.sync_files(vault_id)?,
+            space_files: host.sync_files(vault_id)?.space(&ctx.space),
             keys: host.key_store()?,
             ctx,
             key_release,
@@ -2074,7 +2078,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
         ids: &PeerIds,
         answering: &str,
     ) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         crate::client::prune_and_replay_outbox(
             &self.engine,
@@ -2157,7 +2161,8 @@ pub async fn ensure_admin_key<H: SyncHost>(
     let keys = host.key_store()?;
     let vault_id = vault_id.to_string();
     blocking(move || {
-        ensure_stored_admin_key(keys.as_ref(), &vault_id).map(|admin| admin.public_key())
+        ensure_stored_admin_key(keys.as_ref(), &vault_id, &SpaceId::personal(&vault_id))
+            .map(|admin| admin.public_key())
     })
     .await
 }
@@ -2172,7 +2177,8 @@ pub async fn stored_admin_key<H: SyncHost>(
     let keys = host.key_store()?;
     let vault_id = vault_id.to_string();
     blocking(move || {
-        read_admin_key(keys.as_ref(), &vault_id).map(|admin| admin.map(|admin| admin.public_key()))
+        read_admin_key(keys.as_ref(), &vault_id, &SpaceId::personal(&vault_id))
+            .map(|admin| admin.map(|admin| admin.public_key()))
     })
     .await
 }

@@ -268,7 +268,7 @@ pub async fn exchange_with_members<H: SyncHost>(
             .map_err(|error| format!("read sync authorization: {error}"))?
     };
     let anchor_pin = {
-        let path = pass.files.anchor_path();
+        let path = pass.files.space(&pass.ctx.space).anchor_path();
         let vault_id = pass.ids.vault_id.clone();
         let view = view.clone();
         blocking(move || AnchorPin::follow(&path, &vault_id, view.as_ref())).await?

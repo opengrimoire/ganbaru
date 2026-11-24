@@ -56,10 +56,11 @@ pub static RECOVERY_KIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const
 pub fn ensure_anchor_keys(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
+    space: &SpaceId,
     stored_kit: Option<RecoveryPublicKeys>,
 ) -> Result<AnchorKeys, String> {
     let device = ensure_device_key(keys, vault_id)?;
-    let admin = ensure_admin_key(keys, vault_id)?;
+    let admin = ensure_admin_key(keys, vault_id, space)?;
     let recovery = match stored_kit {
         Some(kit) => kit,
         None => match pending_recovery_seed(keys, vault_id)? {
@@ -93,33 +94,28 @@ pub fn recovery_public_keys(seed: &RecoverySeed) -> Result<RecoveryPublicKeys, S
         .map_err(|error| format!("derive the recovery keys: {error}"))
 }
 
-/// Reads the admin key of a vault, creating it once. A desktop that links to a coordinator
-/// sends its public half at pairing, so an admin can later promote it without another link.
-/// Key stores may block, so callers run this off the async runtime.
-pub fn ensure_admin_key(keys: &dyn SyncKeyStore, vault_id: &str) -> Result<AdminKeyPair, String> {
-    match read_admin_key(keys, vault_id)? {
-        Some(admin) => Ok(admin),
-        None => {
-            let (pkcs8, admin) = AdminKeyPair::generate()
-                .map_err(|error| format!("create sync admin key: {error}"))?;
-            keys.write(vault_id, SyncKey::Admin, &pkcs8)?;
-            Ok(admin)
-        }
-    }
+/// The admin key this installation signs proposals of `space` with, derived from the vault's
+/// root secret, which is created once when it is missing. The key is the same after a Reset of
+/// the space. A desktop that links to a coordinator sends its public half at pairing, so an
+/// admin can later promote it without another link. Key stores may block, so callers run this
+/// off the async runtime.
+pub fn ensure_admin_key(
+    keys: &dyn SyncKeyStore,
+    vault_id: &str,
+    space: &SpaceId,
+) -> Result<AdminKeyPair, String> {
+    keys.ensure_admin_key(vault_id, space)
 }
 
-/// Reads the admin key of a vault without creating one, `None` when this installation has none.
-/// Key stores may block, so callers run this off the async runtime.
+/// The admin key of `space` without creating the root secret, `None` when this installation
+/// has none. Holding the key grants nothing: the log names the admin keys it accepts. Key
+/// stores may block, so callers run this off the async runtime.
 pub fn read_admin_key(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
+    space: &SpaceId,
 ) -> Result<Option<AdminKeyPair>, String> {
-    keys.read(vault_id, SyncKey::Admin)?
-        .map(|pkcs8| {
-            AdminKeyPair::from_pkcs8(&pkcs8)
-                .map_err(|error| format!("decode sync admin key: {error}"))
-        })
-        .transpose()
+    keys.admin_key(vault_id, space)
 }
 
 /// What the first anchor founds a space with besides its keys.
@@ -200,7 +196,9 @@ pub async fn found_with_recovery_kit(
             .map_err(|error| format!("read the sync recovery kit: {error}"))?
     };
     let vault = vault_id.to_string();
-    let mut anchor = blocking(move || ensure_anchor_keys(keys.as_ref(), &vault, stored)).await?;
+    let space = ctx.space;
+    let mut anchor =
+        blocking(move || ensure_anchor_keys(keys.as_ref(), &vault, &space, stored)).await?;
     let mut conn = acquire(pool).await?;
     if stored.is_none() {
         // The lock already keeps the kit commands out; the vault database still keeps a kit

@@ -1012,18 +1012,19 @@ fn a_writer_record_is_read_only_from_a_bounded_regular_file() {
 fn reading_the_admin_key_never_creates_one() {
     let keys = MemoryKeyStore::default();
     assert!(
-        authority::read_admin_key(&keys, VAULT_ID)
+        authority::read_admin_key(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID))
             .expect("read")
             .is_none()
     );
     assert!(
-        authority::read_admin_key(&keys, VAULT_ID)
+        authority::read_admin_key(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID))
             .expect("read again")
             .is_none(),
         "a read leaves no key behind"
     );
-    let created = authority::ensure_admin_key(&keys, VAULT_ID).expect("create");
-    let read = authority::read_admin_key(&keys, VAULT_ID)
+    let created =
+        authority::ensure_admin_key(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID)).expect("create");
+    let read = authority::read_admin_key(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID))
         .expect("read created")
         .expect("created key");
     assert_eq!(read.public_key(), created.public_key());

@@ -16,7 +16,7 @@ use ganbaru_handoff::protocol::{
     read_control_limited, relay, validate_identifier, write_control,
 };
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId};
 use ganbaru_sync_replica::anchor_link::local_compatibility;
 use ganbaru_sync_replica::authority::{Enrollment, admin_enroll_entry, ensure_admin_key, propose};
 use ganbaru_sync_replica::hub::SyncHub;
@@ -277,7 +277,8 @@ impl SetupRoute {
         let owned_vault_id = vault_id.to_string();
         let (device_key, admin_key) = blocking(move || {
             let device = ensure_device_key(&keys, &owned_vault_id)?;
-            let admin = ensure_admin_key(&keys, &owned_vault_id)?;
+            let admin =
+                ensure_admin_key(&keys, &owned_vault_id, &SpaceId::personal(&owned_vault_id))?;
             Ok((device.public_key(), admin.public_key()))
         })
         .await?;
@@ -543,7 +544,10 @@ impl SetupRoute {
         }
         let keys = self.host.keys();
         let owned_vault_id = vault_id.to_string();
-        let admin = blocking(move || ensure_admin_key(&keys, &owned_vault_id)).await?;
+        let admin = blocking(move || {
+            ensure_admin_key(&keys, &owned_vault_id, &SpaceId::personal(&owned_vault_id))
+        })
+        .await?;
         let now_ms = u64::try_from(unix_time_ms())
             .map_err(|_| "the system clock is before the Unix epoch".to_string())?;
         let proposal = propose(

@@ -5,9 +5,12 @@ use super::fixtures::{
     writer_id_for_index,
 };
 use super::golden::assert_vector;
-use crate::bounds::{MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES, MAX_REMOVAL_CUTOFFS};
+use crate::bounds::{
+    MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES, MAX_REMOVAL_CUTOFFS, MAX_WRITERS_PER_SPACE,
+};
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
+use crate::ids::{Seq, WriterId};
 use crate::signing::{DEVICE_PROPOSAL_DOMAIN, TLS_PROOF_DOMAIN, domain_message};
 use crate::{
     AccessLevel, AdminPublicKey, AuthorizationError, AuthorizationRecord, Capabilities,
@@ -529,22 +532,48 @@ fn sequenced(entry: Entry, sequencing: Sequencing) -> AuthorizationRecord {
 }
 
 /// The wire form of person sequencing, written out independently of the codec: a flags byte,
-/// then for a removal the cutoff count, each writer and sequence, and the discovery key.
+/// then for a removal the cutoff count, each writer and sequence, and the discovery key, and for
+/// a narrowing the cutoff count, each writer and sequence.
 fn person_sequencing_bytes(sequencing: &Sequencing) -> Vec<u8> {
-    let Sequencing::Person { inherited, removal } = sequencing else {
+    let Sequencing::Person {
+        inherited,
+        removal,
+        narrowing,
+    } = sequencing
+    else {
         panic!("person sequencing");
     };
     let mut writer = Writer::default();
-    writer.u8(u8::from(*inherited) | if removal.is_some() { 2 } else { 0 });
-    if let Some(removal) = removal {
-        writer.u16(removal.cutoffs.len() as u16);
-        for (writer_id, seq) in &removal.cutoffs {
+    writer.u8(u8::from(*inherited)
+        | if removal.is_some() { 2 } else { 0 }
+        | if narrowing.is_some() { 4 } else { 0 });
+    let write_cutoffs = |writer: &mut Writer, cutoffs: &[(WriterId, Seq)]| {
+        writer.u16(cutoffs.len() as u16);
+        for (writer_id, seq) in cutoffs {
             writer.raw(writer_id.as_bytes());
             writer.u64(*seq);
         }
+    };
+    if let Some(removal) = removal {
+        write_cutoffs(&mut writer, &removal.cutoffs);
         writer.raw(&removal.discovery_key);
     }
+    if let Some(cutoffs) = narrowing {
+        write_cutoffs(&mut writer, cutoffs);
+    }
     writer.into_bytes()
+}
+
+fn narrowing(cutoffs: usize) -> Sequencing {
+    Sequencing::Person {
+        inherited: false,
+        removal: None,
+        narrowing: Some(
+            (1..=cutoffs)
+                .map(|index| (writer_id_for_index(index as u16), 1))
+                .collect(),
+        ),
+    }
 }
 
 /// Replaces the sequencing bytes of an encoded record, its last field, with `sequencing`.
@@ -566,6 +595,7 @@ fn person_removal(cutoffs: usize) -> Sequencing {
                 .collect(),
             discovery_key: [0xd3; 32],
         }),
+        narrowing: None,
     }
 }
 
@@ -618,6 +648,7 @@ fn person_entries_take_their_own_sequencing_shape_only() {
             Sequencing::Person {
                 inherited: false,
                 removal: None,
+                narrowing: None,
             },
         ),
         (
@@ -631,6 +662,7 @@ fn person_entries_take_their_own_sequencing_shape_only() {
             Sequencing::Person {
                 inherited: false,
                 removal: None,
+                narrowing: None,
             },
         ),
         ("admit with empty sequencing", admit, Sequencing::Empty),
@@ -659,7 +691,7 @@ fn person_entries_take_their_own_sequencing_shape_only() {
 fn person_sequencing_refuses_unknown_flags_and_trailing_bytes() {
     let admit = golden("authorization-person-admit");
     assert_eq!(person_sequencing_bytes(&admit.sequencing), [0]);
-    for flags in [1 << 2, 1 << 7] {
+    for flags in [1 << 3, 1 << 7, 2 | 4] {
         assert!(
             AuthorizationRecord::decode(&with_sequencing_bytes(&admit, &[flags])).is_err(),
             "{flags:#x}"
@@ -688,6 +720,101 @@ fn person_sequencing_refuses_unknown_flags_and_trailing_bytes() {
 }
 
 #[test]
+fn a_narrowing_round_trips_on_grant_entries_and_refuses_bad_cutoffs() {
+    let narrowed = golden("authorization-person-narrowing");
+    let bytes = person_sequencing_bytes(&narrowed.sequencing);
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing_bytes(&narrowed, &bytes)).as_ref(),
+        Ok(&narrowed),
+        "the independent wire form matches the codec"
+    );
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&narrowed, &trailing)).is_err());
+    let mut truncated = bytes;
+    truncated.pop();
+    assert!(AuthorizationRecord::decode(&with_sequencing_bytes(&narrowed, &truncated)).is_err());
+    let mut over = Writer::default();
+    over.u8(4);
+    over.u16((MAX_WRITERS_PER_SPACE + 1) as u16);
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing_bytes(&narrowed, over.as_bytes())),
+        Err(AuthorizationError::Codec(CodecError::Bounds(
+            "narrowing cutoffs"
+        ))),
+        "the count is refused before any cutoff is read"
+    );
+
+    let guest = guest_person().public_key();
+    let access = Entry::PersonAccess(PersonAccess {
+        person_key: guest,
+        capabilities: Capabilities::COMMENT,
+        expires_at_ms: None,
+    });
+    let remove = Entry::PersonRemove(PersonRemove { person_key: guest });
+    let admit = Entry::PersonAdmit(PersonAdmit {
+        person_key: guest,
+        capabilities: Capabilities::COMMENT,
+        expires_at_ms: None,
+    });
+    for entry in [access.clone(), remove.clone(), admit] {
+        let record = sequenced(entry, narrowing(MAX_WRITERS_PER_SPACE));
+        assert_eq!(
+            AuthorizationRecord::decode(&record.encode()).as_ref(),
+            Ok(&record)
+        );
+    }
+    let device_remove = Entry::PersonDeviceRemove(PersonDeviceRemove {
+        person_key: guest,
+        device_id: GUEST_DEVICE_ID.to_string(),
+    });
+    let Sequencing::Person {
+        removal: Some(removal),
+        ..
+    } = person_removal(1)
+    else {
+        panic!("person removal");
+    };
+    let zero = Sequencing::Person {
+        inherited: false,
+        removal: None,
+        narrowing: Some(vec![(writer_id_for_index(1), 0)]),
+    };
+    let descending = Sequencing::Person {
+        inherited: false,
+        removal: None,
+        narrowing: Some(vec![
+            (writer_id_for_index(2), 1),
+            (writer_id_for_index(1), 1),
+        ]),
+    };
+    let both = Sequencing::Person {
+        inherited: false,
+        removal: Some(removal),
+        narrowing: Some(vec![(writer_id_for_index(1), 1)]),
+    };
+    let refused = [
+        ("a zero cutoff", access.clone(), zero),
+        ("descending cutoffs", access.clone(), descending),
+        (
+            "over the space bound",
+            access,
+            narrowing(MAX_WRITERS_PER_SPACE + 1),
+        ),
+        ("a removal and a narrowing", remove, both),
+        ("a device removal narrowing", device_remove, narrowing(1)),
+    ];
+    for (name, entry, sequencing) in refused {
+        let record = sequenced(entry, sequencing);
+        assert!(record.validate().is_err(), "{name}");
+        assert!(
+            AuthorizationRecord::decode(&record.encode()).is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn sequencing_reports_removals_and_inheritance() {
     let removal = person_removal(2);
     let (cutoffs, key) = removal.removal().expect("person removal");
@@ -697,9 +824,14 @@ fn sequencing_reports_removals_and_inheritance() {
     let mirrored = Sequencing::Person {
         inherited: true,
         removal: None,
+        narrowing: None,
     };
     assert!(mirrored.inherited());
     assert!(mirrored.removal().is_none());
+    assert!(mirrored.narrowing().is_none());
+    assert!(removal.narrowing().is_none());
+    assert_eq!(narrowing(3).narrowing().map(<[_]>::len), Some(3));
+    assert!(narrowing(3).removal().is_none());
     let device = Sequencing::Removal {
         cutoffs: Vec::new(),
         discovery_key: [0xd6; 32],

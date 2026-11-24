@@ -146,9 +146,33 @@ pub(crate) struct WriterRow {
     pub(crate) head_clock: u64,
     /// Highest sequence whose body compaction may have dropped.
     pub(crate) compacted: Seq,
-    /// Cutoff the selected removal of the writer's device lists for it; later operations are
-    /// excluded.
+    /// Where the selected chain ends the writer, see [`Cut`]; later operations are excluded.
     pub(crate) removal_cutoff: Option<Seq>,
+    /// Revision of the entry that fixed `removal_cutoff`.
+    pub(crate) removal_revision: Option<u64>,
+}
+
+impl WriterRow {
+    /// Where the selected chain ends the writer, when it does.
+    pub(crate) fn cut(&self) -> Option<Cut> {
+        Some(Cut {
+            seq: self.removal_cutoff?,
+            revision: self.removal_revision?,
+        })
+    }
+}
+
+/// Where the selected chain ends a writer: operations past `seq` are excluded with `revision`.
+/// A removal of its device ends it at the cutoff the removal lists, a narrowing of its person's
+/// access at the cutoff the narrowing lists, and the first operation of a person device's writer
+/// that claims a revision older than its floor just before that operation. The lowest cutoff
+/// wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Cut {
+    /// Last sequence of the writer that stays.
+    pub(crate) seq: Seq,
+    /// Revision of the entry the exclusion comes from.
+    pub(crate) revision: u64,
 }
 
 /// Operations a peer does not have, in an order that keeps every writer's chain contiguous.
@@ -238,7 +262,7 @@ pub(crate) async fn ensure_space(conn: &mut SqliteConnection, space: SpaceId) ->
 }
 
 const WRITER_COLUMNS: &str = "writer_id, public_key, device_id, state, cutoff_seq, stored_seq, \
-     applied_seq, head_hash, head_clock, compacted_seq, removal_cutoff_seq";
+     applied_seq, head_hash, head_clock, compacted_seq, removal_cutoff_seq, removal_revision";
 
 fn writer_row(row: &sqlx::sqlite::SqliteRow) -> SyncResult<WriterRow> {
     let id: Vec<u8> = row.try_get(0)?;
@@ -251,6 +275,10 @@ fn writer_row(row: &sqlx::sqlite::SqliteRow) -> SyncResult<WriterRow> {
     let removal_cutoff = row
         .try_get::<Option<i64>, _>(10)?
         .map(|seq| stored_u64(seq, "removal cutoff"))
+        .transpose()?;
+    let removal_revision = row
+        .try_get::<Option<i64>, _>(11)?
+        .map(|revision| stored_u64(revision, "removal revision"))
         .transpose()?;
     let head_hash: Vec<u8> = row.try_get(7)?;
     Ok(WriterRow {
@@ -265,6 +293,7 @@ fn writer_row(row: &sqlx::sqlite::SqliteRow) -> SyncResult<WriterRow> {
         head_clock: stored_u64(row.try_get(8)?, "head clock")?,
         compacted: stored_u64(row.try_get(9)?, "compacted sequence")?,
         removal_cutoff,
+        removal_revision,
     })
 }
 
@@ -314,32 +343,35 @@ pub(crate) async fn fork_cutoff(
         .transpose()
 }
 
-/// Writes the state the fork evidence of `writer` and `removal_cutoff` derive, see
-/// [`WriterState::derive`], with the removal cutoff, in one update guarded on the state read.
-/// This is the only change of a stored writer's state. Returns the state.
+/// Writes the state the fork evidence of `writer` and `cut` derive, see
+/// [`WriterState::derive`], with the cut, in one update guarded on the state read. This is the
+/// only change of a stored writer's state. Returns the state.
 pub(crate) async fn settle_state(
     conn: &mut SqliteConnection,
     space: SpaceId,
     writer: &WriterRow,
-    removal_cutoff: Option<Seq>,
+    cut: Option<Cut>,
 ) -> SyncResult<WriterState> {
     let fork = fork_cutoff(conn, space, writer.id).await?;
+    let removal_cutoff = cut.map(|cut| cut.seq);
     let next = writer
         .state
         .transition(WriterState::derive(fork, removal_cutoff))
         .map_err(|illegal| corrupt(format!("writer state change refused: {illegal:?}")))?;
-    if next == writer.state && removal_cutoff == writer.removal_cutoff {
+    if next == writer.state && cut == writer.cut() {
         return Ok(next);
     }
     let (state, cutoff) = next.columns()?;
     let (from_state, from_cutoff) = writer.state.columns()?;
     let affected = sqlx::query(
-        "UPDATE sync_writers SET state = ?, cutoff_seq = ?, removal_cutoff_seq = ?
+        "UPDATE sync_writers
+         SET state = ?, cutoff_seq = ?, removal_cutoff_seq = ?, removal_revision = ?
          WHERE space_id = ? AND writer_id = ? AND state = ? AND cutoff_seq IS ?",
     )
     .bind(state)
     .bind(cutoff)
     .bind(removal_cutoff.map(seq_i64).transpose()?)
+    .bind(cut.map(|cut| seq_i64(cut.revision)).transpose()?)
     .bind(space.as_bytes().as_slice())
     .bind(writer.id.as_bytes().as_slice())
     .bind(from_state)

@@ -544,6 +544,7 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Sequencing::Person {
                 inherited: false,
                 removal: None,
+                narrowing: None,
             },
         ),
         (
@@ -558,6 +559,7 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Sequencing::Person {
                 inherited: true,
                 removal: None,
+                narrowing: None,
             },
         ),
         (
@@ -569,6 +571,7 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                     cutoffs: vec![(writer_id_for_index(3), 7), (writer_id_for_index(4), 2)],
                     discovery_key: [0xd4; 32],
                 }),
+                narrowing: None,
             },
         ),
         (
@@ -588,6 +591,23 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                     cutoffs: vec![(writer_id_for_index(3), 7)],
                     discovery_key: [0xd5; 32],
                 }),
+                narrowing: None,
+            },
+        ),
+        (
+            "authorization-person-narrowing",
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest,
+                capabilities: AccessLevel::CanComment.capabilities(),
+                expires_at_ms: None,
+            }),
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+                narrowing: Some(vec![
+                    (writer_id_for_index(3), 9),
+                    (writer_id_for_index(4), 1),
+                ]),
             },
         ),
         (

@@ -367,11 +367,10 @@ async fn store_genesis(
     let removal = match enrollment {
         Enrollment::Enrolled => None,
         Enrollment::WrongKey => return Ok(StoreOutcome::Refused(StoreRefusal::Untrusted)),
-        Enrollment::Removed => Some((
-            exclusion::removal_revision(conn, ctx.space, &cert.device_id).await?,
+        Enrollment::Removed => Some(
             authorization::removal_cutoff(conn, ctx.space, &cert.device_id, envelope.writer)
                 .await?,
-        )),
+        ),
         // A chain this replica did not select may enroll the device, and its entries can be the
         // evidence that vetoes the selected one. The writer's operations still apply only once
         // the selected chain enrolls the device, and until then they are bounded as excluded
@@ -398,7 +397,7 @@ async fn store_genesis(
         // A removed device's writers all count toward the space's named writers, so displacing
         // one of them frees a slot under both bounds.
         let displaced = match removal {
-            Some((_, cutoff)) => {
+            Some(cutoff) => {
                 displace_unnamed(conn, ctx, &cert.device_id, envelope.writer, cutoff).await?
             }
             None => false,
@@ -407,15 +406,21 @@ async fn store_genesis(
             return Ok(StoreOutcome::Refused(StoreRefusal::WriterLimit));
         }
     }
-    let removal_cutoff = removal.map(|(_, cutoff)| cutoff);
+    // A narrowing that named the writer ends it as a removal does.
+    let cut = if selected {
+        authorization::genesis_cut(conn, ctx.space, &cert.device_id, envelope.writer).await?
+    } else {
+        None
+    };
+    let removal_cutoff = cut.map(|cut| cut.seq);
     let fork_cutoff = log::fork_cutoff(conn, ctx.space, envelope.writer).await?;
     let (state, cutoff) = WriterState::derive(fork_cutoff, removal_cutoff).columns()?;
     sqlx::query(
         "INSERT INTO sync_writers
             (space_id, writer_id, public_key, device_id, certificate, state, predecessor,
              cutoff_seq, stored_seq, applied_seq, head_hash, head_clock, created_at_ms,
-             removal_cutoff_seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)",
+             removal_cutoff_seq, removal_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)",
     )
     .bind(ctx.space.as_bytes().as_slice())
     .bind(envelope.writer.as_bytes().as_slice())
@@ -432,15 +437,16 @@ async fn store_genesis(
     .bind(clamp_ms(clock.as_u64()))
     .bind(cert.created_at_ms.max(0))
     .bind(removal_cutoff.map(seq_i64).transpose()?)
+    .bind(cut.map(|cut| seq_i64(cut.revision)).transpose()?)
     .execute(&mut *conn)
     .await?;
     // The genesis is past only a cutoff of 0, and the removed device never excludes its own.
-    let excluded = match removal {
-        Some((revision, 0))
+    let excluded = match (removal, cut) {
+        (Some(0), Some(cut))
             if exclusion::local_device(conn, ctx.space).await?.as_deref()
                 != Some(cert.device_id.as_str()) =>
         {
-            Some(revision)
+            Some(cut.revision)
         }
         _ => None,
     };
@@ -461,6 +467,40 @@ async fn store_genesis(
     )
     .await?;
     Ok(StoreOutcome::Stored { held })
+}
+
+/// The cut of `writer` once `envelope`, the next operation it stores, is classified: an
+/// operation that changes rows and claims a revision older than the writer's floor ends the
+/// writer just before it, unless the writer already ends there or earlier. The cut is settled
+/// here, so every replica that stores the operation excludes it and what follows with the floor's
+/// revision, as rederiving the chain over the same operations does.
+async fn floor_cut(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &WriterRow,
+    envelope: &Envelope<'_>,
+    classified: &Classified,
+) -> SyncResult<Option<log::Cut>> {
+    let cut = writer.cut();
+    if envelope.kind != OperationKind::Changes.as_u8()
+        || cut.is_some_and(|cut| cut.seq < envelope.seq)
+    {
+        return Ok(cut);
+    }
+    let Some(floor) =
+        authorization::writer_floor(conn, ctx.space, &writer.device_id, writer.id).await?
+    else {
+        return Ok(cut);
+    };
+    if classified.revision() >= floor {
+        return Ok(cut);
+    }
+    let below = Some(log::Cut {
+        seq: envelope.seq - 1,
+        revision: floor,
+    });
+    log::settle_state(conn, ctx.space, writer, below).await?;
+    Ok(below)
 }
 
 async fn store_next(
@@ -584,14 +624,14 @@ async fn store_next(
     .await?;
     let clock = header.map_or(Hlc::ZERO, |(clock, _)| clock);
     let mut held = classified.hold();
+    let cut = floor_cut(conn, ctx, writer, envelope, &classified).await?;
     // The removed device itself never excludes its own operations.
-    let excluded = match writer.removal_cutoff {
-        Some(cutoff)
-            if envelope.seq > cutoff
-                && exclusion::local_device(conn, ctx.space).await?.as_deref()
-                    != Some(writer.device_id.as_str()) =>
+    let excluded = match cut {
+        Some(cut)
+            if envelope.seq > cut.seq
+                && !exclusion::keeps_own(conn, ctx.space, &writer.device_id).await? =>
         {
-            let removal = exclusion::removal_revision(conn, ctx.space, &writer.device_id).await?;
+            let removal = cut.revision;
             if let Ok(operation) = envelope.operation() {
                 if held != Some(HoldReason::Invalid) {
                     exclusion::fold(

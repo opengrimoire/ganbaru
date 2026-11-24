@@ -662,12 +662,12 @@ impl Sealer {
         engine: &Engine,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
-        writer: &LocalWriter<'_>,
+        certificate: &SignedCertificate,
         changes: Vec<Change>,
         whole: usize,
         report: &mut SealReport,
     ) -> SyncResult<(Vec<Change>, usize)> {
-        let device = writer.certificate.certificate.device_id.as_str();
+        let device = certificate.certificate.device_id.as_str();
         let judge = Judge::load(conn, ctx.space, device, self.revision).await?;
         let mut kept = Vec::with_capacity(changes.len());
         let mut kept_whole = 0;
@@ -714,7 +714,15 @@ impl Sealer {
             .verify(engine, conn, &changes)
             .await?;
         let (changes, whole) = self
-            .permitted(engine, conn, ctx, writer, changes, whole, report)
+            .permitted(
+                engine,
+                conn,
+                ctx,
+                writer.certificate,
+                changes,
+                whole,
+                report,
+            )
             .await?;
         // A bind may roll the local operations back past its cutoff, see [`crate::bind`].
         let retain = exclusion::retains_local(conn, ctx.space).await?;

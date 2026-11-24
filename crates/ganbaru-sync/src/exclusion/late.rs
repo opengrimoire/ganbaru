@@ -637,13 +637,13 @@ pub(crate) async fn records(
         .collect()
 }
 
-/// A row a removed device changed after its removal cutoff, waiting for an admin to restore or
-/// discard the change.
+/// A row a removed or narrowed writer changed after its cutoff, waiting for an admin to restore
+/// or discard the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LateChange {
-    /// Revision of the removal that excluded the change.
+    /// Revision of the removal or narrowing that excluded the change.
     pub removal_revision: u64,
-    /// Device the removal removed.
+    /// Device the removal removed, or the first device the narrowing cut.
     pub device_id: String,
     /// Table of the row.
     pub table: TableId,
@@ -801,13 +801,27 @@ impl Engine {
         if pending.is_empty() {
             return Ok(Vec::new());
         }
-        let removed: BTreeMap<u64, String> = authorization::select(conn, ctx.space)
+        let mut removed: BTreeMap<u64, String> = authorization::select(conn, ctx.space)
             .await?
             .map(|selection| selection.state.view().devices)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|device| Some((device.removed_revision?, device.device_id)))
             .collect();
+        // A narrowing removes no device: its revision names the first device it cut.
+        let cut: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT removal_revision, device_id FROM sync_writers
+             WHERE space_id = ? AND removal_revision IS NOT NULL
+             ORDER BY removal_revision, device_id",
+        )
+        .bind(ctx.space.as_bytes().as_slice())
+        .fetch_all(&mut *conn)
+        .await?;
+        for (revision, device) in cut {
+            removed
+                .entry(stored_u64(revision, "cut revision")?)
+                .or_insert(device);
+        }
         let mut changes = Vec::with_capacity(pending.len());
         for record in pending {
             let Some(spec) = self.manifest().table(record.table) else {

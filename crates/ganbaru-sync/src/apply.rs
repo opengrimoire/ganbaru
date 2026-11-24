@@ -898,6 +898,15 @@ async fn apply_one(
             let writer = log::writer(conn, ctx.space, candidate.writer)
                 .await?
                 .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?;
+            // A writer never applies changes under a revision older than its floor: the
+            // capabilities held there may be ones a narrowing since took away. Storing such an
+            // operation cuts the writer before it, so this holds only what slipped past that.
+            let floor =
+                crate::authorization::writer_floor(conn, ctx.space, &writer.device_id, writer.id)
+                    .await?;
+            if floor.is_some_and(|floor| operation.header.authorization_revision < floor) {
+                return Ok(Outcome::Held);
+            }
             let judge = Judge::load(
                 conn,
                 ctx.space,

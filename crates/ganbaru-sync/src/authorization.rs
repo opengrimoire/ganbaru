@@ -155,11 +155,57 @@ struct DeviceState {
     removed: Option<u64>,
     /// Cutoffs of the removal, by writer.
     cutoffs: BTreeMap<WriterId, Seq>,
+    /// The revision no operation of a writer of the device that no narrowing names may claim to
+    /// be older than: its enrollment, or the latest narrowing of its person.
+    floor: u64,
+    /// What the first narrowing of the device's person that named a writer fixed for it, by
+    /// writer.
+    narrowed: BTreeMap<WriterId, Narrowed>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
     /// The person the device belongs to: the owner for the charter anchor and enrolled devices,
     /// the certified person for a person device.
     person: PersonPublicKey,
+}
+
+impl DeviceState {
+    /// A live device enrolled at `enrolled`, with no removal or narrowing.
+    fn enrolled(
+        device_key: DevicePublicKey,
+        tls_fingerprint: [u8; 32],
+        label: Option<String>,
+        kind: DeviceKind,
+        role: DeviceRole,
+        enrolled: u64,
+        person: PersonPublicKey,
+    ) -> Self {
+        Self {
+            device_key,
+            tls_fingerprint,
+            label,
+            kind,
+            role,
+            enrolled,
+            removed: None,
+            cutoffs: BTreeMap::new(),
+            floor: enrolled,
+            narrowed: BTreeMap::new(),
+            encryption_key: None,
+            person,
+        }
+    }
+}
+
+/// What a narrowing fixed for one writer it named: operations past `cutoff` are excluded with
+/// `revision`, and those up to it may claim no revision older than `floor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Narrowed {
+    /// Revision of the narrowing.
+    pub(crate) revision: u64,
+    /// The writer's last sequence the narrowing keeps.
+    pub(crate) cutoff: Seq,
+    /// The device's floor before the narrowing.
+    pub(crate) floor: u64,
 }
 
 /// Capabilities granted to a person, and when they end.
@@ -362,6 +408,8 @@ pub(crate) struct AuthState {
     server: Option<Server>,
     /// Scope roots the chain binds, by the revision of the entry that binds each.
     binds: Arc<BTreeMap<u64, BindState>>,
+    /// Revisions of the person entries that narrowed a person's access.
+    narrowings: Arc<BTreeSet<u64>>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -413,18 +461,15 @@ impl AuthState {
     fn from_charter(charter: &SignedCharter, vetoes: Arc<Vetoes>) -> Self {
         let body = &charter.charter;
         let hash = charter.hash();
-        let anchor = DeviceState {
-            device_key: body.anchor_device_key,
-            tls_fingerprint: body.anchor_tls_fingerprint,
-            label: None,
-            kind: DeviceKind::Desktop,
-            role: DeviceRole::Admin(body.anchor_admin_key),
-            enrolled: 0,
-            removed: None,
-            cutoffs: BTreeMap::new(),
-            encryption_key: None,
-            person: body.founder,
-        };
+        let anchor = DeviceState::enrolled(
+            body.anchor_device_key,
+            body.anchor_tls_fingerprint,
+            None,
+            DeviceKind::Desktop,
+            DeviceRole::Admin(body.anchor_admin_key),
+            0,
+            body.founder,
+        );
         Self {
             space: body.space,
             epoch: 0,
@@ -453,6 +498,7 @@ impl AuthState {
             pending: None,
             server: None,
             binds: Arc::default(),
+            narrowings: Arc::default(),
         }
     }
 
@@ -714,11 +760,7 @@ impl AuthState {
                 return Err(ProposalRejection::UnsupportedEntry);
             }
             Entry::ResolveLate(resolve) => {
-                let known = self
-                    .devices
-                    .values()
-                    .any(|device| device.removed == Some(resolve.removal_revision));
-                if !known {
+                if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
                 }
             }
@@ -839,7 +881,8 @@ impl AuthState {
     /// live anchor device signs it, and it changes only the inherited grant. A person device
     /// entry is signed by the device key its certificate names, for a live person, with a
     /// device id, key, and TLS fingerprint the log never held. A removal carries cutoffs exactly
-    /// when it takes the person's last grant away.
+    /// when it takes the person's last grant away, and any other grant entry carries narrowing
+    /// cutoffs exactly when it drops a capability the person holds.
     fn check_person(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
         let proposal = &record.proposal.proposal;
         if let Entry::PersonDevice(device) = &proposal.entry {
@@ -976,6 +1019,14 @@ impl AuthState {
             }
             _ => return Err(ProposalRejection::Malformed),
         }
+        // A narrowing ends the person's current writers, so the anchor fixes their cutoffs
+        // exactly when the entry drops a capability and no removal ends them already.
+        let narrows = self.narrows(target, inherited, &proposal.entry);
+        if record.sequencing.narrowing().is_some()
+            != (narrows && record.sequencing.removal().is_none())
+        {
+            return Err(ProposalRejection::Malformed);
+        }
         Ok(())
     }
 
@@ -1008,6 +1059,68 @@ impl AuthState {
         let capabilities = state.capabilities();
         state.history.push((revision, capabilities));
         ended
+    }
+
+    /// Whether `entry`, a grant entry with this inheritance, drops any capability `target`
+    /// holds: their effective capabilities after it are not a superset of those before. A
+    /// grant only added, or an end date alone, narrows nothing; the end passing is a removal of
+    /// its own.
+    fn narrows(&self, target: &PersonPublicKey, inherited: bool, entry: &Entry) -> bool {
+        let grant = match entry {
+            Entry::PersonAdmit(admit) => Some(Grant {
+                capabilities: admit.capabilities,
+                expires_at_ms: admit.expires_at_ms,
+            }),
+            Entry::PersonAccess(access) => Some(Grant {
+                capabilities: access.capabilities,
+                expires_at_ms: access.expires_at_ms,
+            }),
+            Entry::PersonRemove(_) => None,
+            _ => return false,
+        };
+        let mut state = self.people.get(target).cloned().unwrap_or_default();
+        let before = state.capabilities();
+        if inherited {
+            state.inherited = grant;
+        } else {
+            state.direct = grant;
+        }
+        !before.within(state.capabilities())
+    }
+
+    /// Applies the narrowing `record` carries, if any, to every live device of `person`: each
+    /// writer it names that no earlier narrowing named keeps its operations through its cutoff,
+    /// held to the device's floor before the narrowing, and the device's floor rises to the
+    /// narrowing, so every writer it does not name seals at the narrowed level.
+    fn narrow(&mut self, person: &PersonPublicKey, record: &AuthorizationRecord) {
+        let Some(cutoffs) = record.sequencing.narrowing() else {
+            return;
+        };
+        Arc::make_mut(&mut self.narrowings).insert(record.revision);
+        for device in self
+            .devices
+            .values_mut()
+            .filter(|device| device.removed.is_none() && device.person == *person)
+        {
+            for (writer, cutoff) in cutoffs {
+                device.narrowed.entry(*writer).or_insert(Narrowed {
+                    revision: record.revision,
+                    cutoff: *cutoff,
+                    floor: device.floor,
+                });
+            }
+            device.floor = record.revision;
+        }
+    }
+
+    /// Whether operations excluded with `revision` come from an entry of the chain: a removal, a
+    /// narrowing, or the enrollment of a person device whose writer claimed an older revision.
+    fn excludes_with(&self, revision: u64) -> bool {
+        self.narrowings.contains(&revision)
+            || self.devices.values().any(|device| {
+                device.removed == Some(revision)
+                    || (device.person != self.owner && device.enrolled == revision)
+            })
     }
 
     /// The live devices of `person`.
@@ -1103,18 +1216,15 @@ impl AuthState {
             Entry::Enroll(enroll) => {
                 self.devices.insert(
                     enroll.device_id.clone(),
-                    DeviceState {
-                        device_key: enroll.device_key,
-                        tls_fingerprint: enroll.tls_fingerprint,
-                        label: Some(enroll.label.clone()),
-                        kind: enroll.device_kind,
-                        role: enroll.role,
-                        enrolled: record.revision,
-                        removed: None,
-                        cutoffs: BTreeMap::new(),
-                        encryption_key: None,
-                        person: self.owner,
-                    },
+                    DeviceState::enrolled(
+                        enroll.device_key,
+                        enroll.tls_fingerprint,
+                        Some(enroll.label.clone()),
+                        enroll.device_kind,
+                        enroll.role,
+                        record.revision,
+                        self.owner,
+                    ),
                 );
             }
             // In a space with a key epoch a removal takes effect only with the key epoch the
@@ -1131,6 +1241,7 @@ impl AuthState {
                     expires_at_ms: admit.expires_at_ms,
                 };
                 let inherited = record.sequencing.inherited();
+                self.narrow(&admit.person_key, record);
                 self.set_grant(&admit.person_key, inherited, Some(grant), record.revision);
             }
             Entry::PersonAccess(access) => {
@@ -1139,12 +1250,14 @@ impl AuthState {
                     expires_at_ms: access.expires_at_ms,
                 };
                 let inherited = record.sequencing.inherited();
+                self.narrow(&access.person_key, record);
                 self.set_grant(&access.person_key, inherited, Some(grant), record.revision);
             }
             // A person who loses their last grant loses every device with it, and the space
             // key rotates past all of them at once.
             Entry::PersonRemove(remove) => {
                 let inherited = record.sequencing.inherited();
+                self.narrow(&remove.person_key, record);
                 if self.set_grant(&remove.person_key, inherited, None, record.revision) {
                     let devices = self.live_devices_of(&remove.person_key);
                     self.rotate(Some(PendingRemoval::of(devices, record)), false);
@@ -1154,18 +1267,15 @@ impl AuthState {
                 let certificate = &device.certificate.certificate;
                 self.devices.insert(
                     certificate.device_id.clone(),
-                    DeviceState {
-                        device_key: certificate.device_key,
-                        tls_fingerprint: certificate.tls_fingerprint,
-                        label: None,
-                        kind: certificate.device_kind,
-                        role: DeviceRole::Member,
-                        enrolled: record.revision,
-                        removed: None,
-                        cutoffs: BTreeMap::new(),
-                        encryption_key: None,
-                        person: certificate.person_key,
-                    },
+                    DeviceState::enrolled(
+                        certificate.device_key,
+                        certificate.tls_fingerprint,
+                        None,
+                        certificate.device_kind,
+                        DeviceRole::Member,
+                        record.revision,
+                        certificate.person_key,
+                    ),
                 );
             }
             Entry::PersonDeviceRemove(remove) => {
@@ -1603,6 +1713,10 @@ pub(crate) async fn rederive(
     if let Some(charter) = load_charter(conn, space).await? {
         records::walked(conn, space, &charter.hash()).await?;
     }
+    sqlx::query("DELETE FROM sync_narrowing_cutoffs WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("DELETE FROM sync_devices WHERE space_id = ?")
         .bind(space.as_bytes().as_slice())
         .execute(&mut *conn)
@@ -1615,8 +1729,8 @@ pub(crate) async fn rederive(
         sqlx::query(
             "INSERT INTO sync_devices
                 (space_id, device_id, device_key, tls_fingerprint, label, kind, role, admin_key,
-                 enrolled_revision, removed_revision, held, person_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 enrolled_revision, removed_revision, held, person_key, floor_revision)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
         .bind(device_id.as_str())
@@ -1630,24 +1744,109 @@ pub(crate) async fn rederive(
         .bind(device.removed.map(seq_i64).transpose()?)
         .bind(i64::from(selection.held.contains(device_id)))
         .bind(device.person.as_bytes().as_slice())
+        .bind(seq_i64(device.writer_floor(&selection.state.owner, None))?)
         .execute(&mut *conn)
         .await?;
+        for (writer, narrowed) in &device.narrowed {
+            sqlx::query(
+                "INSERT INTO sync_narrowing_cutoffs
+                    (space_id, device_id, writer_id, revision, cutoff_seq, floor_revision)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(device_id.as_str())
+            .bind(writer.as_bytes().as_slice())
+            .bind(seq_i64(narrowed.revision)?)
+            .bind(seq_i64(narrowed.cutoff)?)
+            .bind(seq_i64(narrowed.floor)?)
+            .execute(&mut *conn)
+            .await?;
+        }
     }
     write_people(conn, space, &selection.state).await?;
     crate::bind::write_binds(conn, space, &selection.state).await?;
     write_space_keys(conn, space, &selection).await?;
     for writer in log::writers(conn, space).await? {
-        let removal_cutoff = selection
-            .state
-            .devices
-            .get(&writer.device_id)
-            .filter(|device| device.removed.is_some())
-            .map(|device| device.cutoffs.get(&writer.id).copied().unwrap_or(0));
-        // A device the selected chain does not name has no removal cutoff, so its writer is
-        // active as a replica storing it fresh holds it, and the unnamed-writer bound applies.
-        log::settle_state(conn, space, &writer, removal_cutoff).await?;
+        // A device the selected chain does not name has no cut, so its writer is active as a
+        // replica storing it fresh holds it, and the unnamed-writer bound applies.
+        let cut = match selection.state.devices.get(&writer.device_id) {
+            Some(device) => {
+                let narrowed = device.narrowed.get(&writer.id).copied();
+                let floor = device.writer_floor(&selection.state.owner, narrowed);
+                let below = below_floor(conn, space, writer.id, floor).await?;
+                device.cut(writer.id, narrowed, below)
+            }
+            None => None,
+        };
+        log::settle_state(conn, space, &writer, cut).await?;
     }
     Ok(Some(selection))
+}
+
+/// The cut of the first operation of `writer` that changes rows and claims a revision older
+/// than `floor`: it ends the writer just before that operation, with the floor's revision.
+async fn below_floor(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    floor: u64,
+) -> SyncResult<Option<log::Cut>> {
+    if floor == 0 {
+        return Ok(None);
+    }
+    let first: Option<i64> = sqlx::query_scalar(
+        "SELECT min(seq) FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND kind = ? AND authorization_revision < ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(i64::from(
+        ganbaru_sync_contracts::OperationKind::Changes.as_u8(),
+    ))
+    .bind(seq_i64(floor)?)
+    .fetch_one(&mut *conn)
+    .await?;
+    first
+        .map(|seq| {
+            Ok(log::Cut {
+                seq: stored_u64(seq, "operation sequence")?.saturating_sub(1),
+                revision: floor,
+            })
+        })
+        .transpose()
+}
+
+impl DeviceState {
+    /// The floor of a writer of the device that `narrowed` names, or of one no narrowing names
+    /// when `None`: the revision no operation of it that changes rows may claim to be older
+    /// than. The owner holds every capability at every revision, so the owner's devices have
+    /// none (0).
+    fn writer_floor(&self, owner: &PersonPublicKey, narrowed: Option<Narrowed>) -> u64 {
+        if self.person == *owner {
+            return 0;
+        }
+        narrowed.map_or(self.floor, |narrowed| narrowed.floor)
+    }
+
+    /// Where the selected chain ends `writer` of the device, see [`log::Cut`]: the lowest of the
+    /// removal's cutoff, 0 when the removal does not name it, the first narrowing's that named
+    /// it, and `below`, the cut of its first operation below its floor.
+    fn cut(
+        &self,
+        writer: WriterId,
+        narrowed: Option<Narrowed>,
+        below: Option<log::Cut>,
+    ) -> Option<log::Cut> {
+        let removal = self.removed.map(|revision| log::Cut {
+            seq: self.cutoffs.get(&writer).copied().unwrap_or(0),
+            revision,
+        });
+        let narrowing = narrowed.map(|narrowed| log::Cut {
+            seq: narrowed.cutoff,
+            revision: narrowed.revision,
+        });
+        [removal, narrowing, below].into_iter().flatten().min()
+    }
 }
 
 /// Rewrites `sync_people` and `sync_person_access` from `state`: the owner, then every other
@@ -1852,6 +2051,75 @@ pub(crate) async fn removal_cutoff(
         })
         .unwrap_or(0);
     Ok(cutoff)
+}
+
+/// Where the selected chain ends `writer` of `device_id` for a genesis stored now: the lowest of
+/// the removal's cutoff and the cutoff of the first narrowing that named the writer. A genesis
+/// changes no rows, so a floor cuts only at later operations.
+pub(crate) async fn genesis_cut(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_id: &str,
+    writer: WriterId,
+) -> SyncResult<Option<log::Cut>> {
+    let removed: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT removed_revision FROM sync_devices WHERE space_id = ? AND device_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let removal = match removed.flatten() {
+        Some(revision) => Some(log::Cut {
+            seq: removal_cutoff(conn, space, device_id, writer).await?,
+            revision: stored_u64(revision, "removal revision")?,
+        }),
+        None => None,
+    };
+    let narrowed: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT revision, cutoff_seq FROM sync_narrowing_cutoffs
+         WHERE space_id = ? AND device_id = ? AND writer_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .bind(writer.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let narrowing = narrowed
+        .map(|(revision, cutoff)| {
+            Ok::<_, SyncError>(log::Cut {
+                seq: stored_u64(cutoff, "narrowing cutoff")?,
+                revision: stored_u64(revision, "narrowing revision")?,
+            })
+        })
+        .transpose()?;
+    Ok([removal, narrowing].into_iter().flatten().min())
+}
+
+/// The floor of `writer` of `device_id` the selected chain derives: no operation of it that
+/// changes rows may claim an older revision. `None` when the chain does not name the device; 0
+/// for the owner's devices.
+pub(crate) async fn writer_floor(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_id: &str,
+    writer: WriterId,
+) -> SyncResult<Option<u64>> {
+    let floor: Option<i64> = sqlx::query_scalar(
+        "SELECT coalesce(
+            (SELECT n.floor_revision FROM sync_narrowing_cutoffs n
+             WHERE n.space_id = d.space_id AND n.device_id = d.device_id AND n.writer_id = ?3),
+            d.floor_revision)
+         FROM sync_devices d WHERE d.space_id = ?1 AND d.device_id = ?2",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .bind(writer.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    floor
+        .map(|floor| stored_u64(floor, "writer floor"))
+        .transpose()
 }
 
 /// Fails with [`SyncError::ResetRequired`] when the space holds writers but no charter, or a

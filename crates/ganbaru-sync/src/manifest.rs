@@ -79,6 +79,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_devices",
     "sync_people",
     "sync_person_access",
+    "sync_narrowing_cutoffs",
     "sync_displaced_versions",
     "sync_late_changes",
     "sync_fork_evidence",

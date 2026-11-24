@@ -976,3 +976,9 @@ table 402 chat_provider_device_status replicated key id rule any never_deleted
   group 2 register catalog_data:text(..=32768) catalog_changed_at:timestamp
   group 3 register limits_data:optional_text(..=16384) limits_observed_at:optional_timestamp
   scope personal
+table 448 device_enrollments replicated key key rule exact_chars(64)
+  derived key exists 2 inputs 
+  group 0 register charter:text(..=1178) certificate:text(..=726)
+  group 1 register proposal:optional_text(..=33970)
+  group 2 register
+  scope personal

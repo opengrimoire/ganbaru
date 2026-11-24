@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod chat;
 pub mod contacts;
 pub mod distractions;
+pub mod enrollment;
 pub mod focus;
 pub mod music;
 pub mod notes;
@@ -30,6 +31,7 @@ pub fn vault_adapters() -> Adapters {
         .with(Box::new(distractions::DistractionsAdapter))
         .with(Box::new(notes::NotesAdapter))
         .with(Box::new(chat::ChatAdapter))
+        .with(Box::new(enrollment::EnrollmentAdapter))
 }
 
 /// The hooks of the vault manifest's tables, one line per hooked table or domain.

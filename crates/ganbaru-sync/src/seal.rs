@@ -20,7 +20,7 @@ use sqlx::{Connection, SqliteConnection};
 
 use crate::apply::{Constrained, MAX_BYTES_PER_APPLY, MAX_CHANGES_PER_APPLY, finish_sealed};
 use crate::authorization::{self, Enrollment};
-use crate::enforce::{Judge, Seen};
+use crate::enforce::{Judge, Seen, Siblings};
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::exclusion::{self, Excluding};
 use crate::hooks::ChangeNotice;
@@ -44,6 +44,9 @@ pub(crate) use capture::{
     force_delete_capture,
 };
 use firewall::Firewall;
+
+/// Why a change the write rules allow is not sealed: it needs a create or deletion they deny.
+const DEPENDS_ON_DENIED: &str = "depends on a denied change";
 
 /// A captured local row that could not be sealed. Its capture is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -655,7 +658,10 @@ impl Sealer {
     /// The changes the write rules let the local writer seal at its revision, and how many of
     /// the leading `whole` remain. A denied change would hold the writer's chain on every
     /// receiver, so it is dropped, counted, and recorded as a recovery entry; its domain row
-    /// keeps the local edit, as a capture of a row another device owns does.
+    /// keeps the local edit, as a capture of a row another device owns does. A kept change
+    /// that names a row whose dropped create or tombstone it needs is dropped with it, and
+    /// the rest is judged again against what remains, as a cascade may have followed a
+    /// dropped deletion, until nothing more drops.
     #[allow(clippy::too_many_arguments)]
     async fn permitted(
         &self,
@@ -669,23 +675,57 @@ impl Sealer {
     ) -> SyncResult<(Vec<Change>, usize)> {
         let device = certificate.certificate.device_id.as_str();
         let judge = Judge::load(conn, ctx.space, device, self.revision).await?;
-        let mut kept = Vec::with_capacity(changes.len());
-        let mut kept_whole = 0;
-        for (index, change) in changes.iter().enumerate() {
-            match judge
-                .denies(engine, conn, change, &changes, Seen::Local, true)
-                .await?
-            {
-                None => {
-                    kept_whole += usize::from(index < whole);
-                    kept.push(change.clone());
-                }
-                Some(reason) => {
-                    report.denied_changes += 1;
-                    space_recovery::record_denied(conn, ctx.space, change, reason).await?;
+        let mut positions: Vec<usize> = (0..changes.len()).collect();
+        let mut kept = changes;
+        loop {
+            let mut dropped: BTreeMap<usize, &str> = BTreeMap::new();
+            for (index, change) in kept.iter().enumerate() {
+                if let Some(reason) = judge
+                    .denies(engine, conn, change, Siblings::of(&kept), Seen::Local, true)
+                    .await?
+                {
+                    dropped.insert(index, reason);
                 }
             }
+            if dropped.is_empty() {
+                break;
+            }
+            loop {
+                let gone: BTreeSet<RowRef> = dropped
+                    .keys()
+                    .map(|index| &kept[*index])
+                    .filter(|change| change.action != ChangeAction::Write)
+                    .map(|change| (change.table, change.row.as_str().to_string()))
+                    .collect();
+                let dependents: Vec<usize> = kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, change)| {
+                        !dropped.contains_key(index)
+                            && change_dependencies(engine, change)
+                                .iter()
+                                .any(|row| gone.contains(row))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                if dependents.is_empty() {
+                    break;
+                }
+                for index in dependents {
+                    dropped.insert(index, DEPENDS_ON_DENIED);
+                }
+            }
+            for (index, reason) in dropped.iter().rev() {
+                let change = kept.remove(*index);
+                positions.remove(*index);
+                report.denied_changes += 1;
+                space_recovery::record_denied(conn, ctx.space, &change, reason).await?;
+            }
         }
+        let kept_whole = positions
+            .iter()
+            .filter(|position| **position < whole)
+            .count();
         Ok((kept, kept_whole))
     }
 
@@ -709,10 +749,6 @@ impl Sealer {
         now_ms: u64,
         report: &mut SealReport,
     ) -> SyncResult<()> {
-        Firewall::load(engine, conn, ctx)
-            .await?
-            .verify(engine, conn, &changes)
-            .await?;
         let (changes, whole) = self
             .permitted(
                 engine,
@@ -723,6 +759,11 @@ impl Sealer {
                 whole,
                 report,
             )
+            .await?;
+        // Containment holds for what is sealed, after the write rules dropped what they deny.
+        Firewall::load(engine, conn, ctx)
+            .await?
+            .verify(engine, conn, &changes)
             .await?;
         // A bind may roll the local operations back past its cutoff, see [`crate::bind`].
         let retain = exclusion::retains_local(conn, ctx.space).await?;

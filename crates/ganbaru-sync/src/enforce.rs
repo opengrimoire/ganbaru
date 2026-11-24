@@ -2,16 +2,19 @@
 //!
 //! Every change of an operation is judged against the write rule of its table and the
 //! capabilities its writer's person held at the operation's authorization revision
-//! (invariant 3). A column that names an author equals the writer's person and never changes
-//! after the create, and a person column names the writer's person or no person (invariant 4).
-//! Nothing is granted by default: a writer whose device the selected chain does not name, a
-//! person without a grant at the revision, a table without a write rule written by anyone but
-//! the owner, and a requirement no known capability meets are all denied (invariant 13).
+//! (invariant 3). An author column names the writer's person at the create, and only the
+//! row's creator changes the row afterwards; an editor column names the writer's person or no
+//! one (invariant 4). A column names a person only by the person's contact id, so a row in an
+//! agent's name is denied in a shared space. Nothing is granted by default: a writer whose
+//! device the selected chain does not name, a person without a grant at the revision, a table
+//! without a write rule written by anyone but the owner, and a requirement no known capability
+//! meets are all denied (invariant 13).
 //!
-//! A decision reads only the operation, the people the selected chain derives up to the
-//! operation's revision, the scope roots the log binds, and the versions the operation saw:
-//! versions of groups fixed at creation that its own context covers, which every replica that
-//! applies the operation holds (invariant 15). The seal runs the same judge over planned
+//! A decision reads only the operation, the later operations of the chain it continues, the
+//! people the selected chain derives up to the operation's revision, the scope roots the log
+//! binds, the writers the log records, and what the operation saw: versions of groups fixed at
+//! creation and tombstones that its own context covers, which every replica that applies the
+//! operation holds and never prunes (invariant 15). The seal runs the same judge over planned
 //! changes with the local merge state, which the sealed context covers, so an honest writer
 //! never seals a change its receivers hold.
 
@@ -22,8 +25,8 @@ use ganbaru_sync_contracts::{
 use sqlx::SqliteConnection;
 
 use crate::error::{SyncResult, corrupt};
-use crate::manifest::TableSpec;
-use crate::manifest::scopes::{Capability, ScopeRule, WriteRule};
+use crate::manifest::scopes::{Capability, MAX_SCOPE_DEPTH, ScopeRule, WriteRule};
+use crate::manifest::{MergeKind, OnDelete, TableSpec};
 use crate::merge::{self, Version};
 use crate::scope::column_position;
 use crate::{Engine, authorization};
@@ -39,10 +42,10 @@ const CAPABILITY: Denial = "capability not held";
 const OWNER_ONLY: Denial = "only the owner writes this table";
 /// A change or deletion of a row of an append-only table.
 const APPEND_ONLY: Denial = "append-only row changed";
-/// An author column that does not name the writer's person.
-const AUTHOR: Denial = "author column names another person";
-/// A person column that names another person.
-const PERSON: Denial = "person column names another person";
+/// An author column naming someone else, or a change of a row someone else created.
+const AUTHOR: Denial = "row of another person";
+/// An editor column that names someone else.
+const EDITOR: Denial = "editor column names another person";
 
 /// The capability bit of a manifest capability.
 pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
@@ -155,6 +158,30 @@ impl Seen<'_> {
     }
 }
 
+/// The changes a judged change may follow by cascade: those of its own operation, and the
+/// tombstones of the later operations of the chain it continues, which every replica stores
+/// before the chain applies.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Siblings<'a> {
+    pub(crate) own: &'a [Change],
+    pub(crate) later: &'a [Change],
+}
+
+impl<'a> Siblings<'a> {
+    /// Changes of one operation, with no later operations.
+    pub(crate) fn of(own: &'a [Change]) -> Self {
+        Self { own, later: &[] }
+    }
+
+    fn tombstone(&self, table: TableId, key: &str) -> Option<&'a Change> {
+        self.own.iter().chain(self.later).find(|change| {
+            change.action == ChangeAction::Tombstone
+                && change.table == table
+                && change.row.as_str() == key
+        })
+    }
+}
+
 /// What one writer may change in one space at one revision.
 #[derive(Debug, Clone)]
 pub(crate) struct Judge {
@@ -195,12 +222,16 @@ impl Judge {
     /// Why `change` is denied, or `None` when its table's write rule allows it. With `bound`
     /// false only the rule's capability and the values the change writes are judged, not the
     /// versions it saw: a change containment skipped lives in another space here.
+    ///
+    /// The capability always decides. A tombstone that follows a deletion, see
+    /// [`Self::follows_deletion`], is exempt only from the append-only rule and the author
+    /// binding, as the row goes with its parent on every replica anyway.
     pub(crate) async fn denies(
         &self,
         engine: &Engine,
         conn: &mut SqliteConnection,
         change: &Change,
-        siblings: &[Change],
+        siblings: Siblings<'_>,
         seen: Seen<'_>,
         bound: bool,
     ) -> SyncResult<Option<Denial>> {
@@ -211,17 +242,46 @@ impl Judge {
         if person.owner && self.personal {
             return Ok(None);
         }
-        // A cascade follows a deletion the rules already judged.
-        if cascades(conn, change, siblings, seen).await? {
+        let (table, rule) = match self.rule(engine, conn, change).await? {
+            Ok(found) => found,
+            Err(denial) => return Ok(Some(denial)),
+        };
+        let Some(denial) = self
+            .bindings(engine, conn, table, rule, change, seen, bound)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if denial != EDITOR
+            && self
+                .follows_deletion(engine, conn, change, siblings, seen, bound)
+                .await?
+        {
             return Ok(None);
         }
+        Ok(Some(denial))
+    }
+
+    /// The table and write rule of `change` when the writer holds the capability the rule asks
+    /// for, otherwise why not.
+    async fn rule(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        change: &Change,
+    ) -> SyncResult<Result<(&'static TableSpec, WriteRule), Denial>> {
+        let owner = self.person.as_ref().is_some_and(|person| person.owner);
         let table = engine
             .manifest()
             .table(change.table)
             .ok_or_else(|| corrupt("judged change of an unknown table"))?;
         let scope = engine.manifest().scope(change.table);
         let Some(rule) = scope.and_then(|scope| scope.write) else {
-            return Ok((!person.owner).then_some(OWNER_ONLY));
+            return Ok(if owner {
+                Ok((table, WriteRule::needs(Capability::ManageSpace)))
+            } else {
+                Err(OWNER_ONLY)
+            });
         };
         let required = match rule.at_root {
             Some(at_root)
@@ -232,22 +292,14 @@ impl Judge {
             _ => rule.capability,
         };
         if !self.held.grants(capability_bits(required)) {
-            return Ok(Some(CAPABILITY));
+            return Ok(Err(CAPABILITY));
         }
-        if rule.append_only && change.action != ChangeAction::Create {
-            return Ok(Some(APPEND_ONLY));
-        }
-        if let Some(denial) = self
-            .bound_columns(engine, conn, table, rule, change, seen, bound)
-            .await?
-        {
-            return Ok(Some(denial));
-        }
-        Ok(None)
+        Ok(Ok((table, rule)))
     }
 
+    /// Why the rule's append-only flag, author, or editor column denies `change`.
     #[allow(clippy::too_many_arguments)]
-    async fn bound_columns(
+    async fn bindings(
         &self,
         engine: &Engine,
         conn: &mut SqliteConnection,
@@ -260,67 +312,208 @@ impl Judge {
         let Some(person) = &self.person else {
             return Ok(Some(NO_PERSON));
         };
+        if rule.append_only && change.action != ChangeAction::Create {
+            return Ok(Some(APPEND_ONLY));
+        }
         if let Some(column) = rule.author {
-            // Written, the author is the writer; seen, it was the writer all along, unless a
-            // holder of manage_space deletes the row.
-            if written(table, change, column).is_some_and(|value| !names(value, &person.id)) {
-                return Ok(Some(AUTHOR));
-            }
+            let value = written(table, change, column);
             if change.action == ChangeAction::Create {
-                if written(table, change, column).is_none() {
+                let named = if column == table.key_column {
+                    change.row.as_str() == person.id
+                } else {
+                    value.is_some_and(|value| names(value, &person.id))
+                };
+                if !named {
                     return Ok(Some(AUTHOR));
                 }
-            } else if bound {
+            } else {
+                // A later write keeps the creator or clears the column, as removing the
+                // creator's participant does.
+                if value.is_some_and(|value| *value != Field::Null && !names(value, &person.id)) {
+                    return Ok(Some(AUTHOR));
+                }
                 let moderates = change.action == ChangeAction::Tombstone
                     && self.held.grants(Capabilities::MANAGE_SPACE);
-                let author = seen_value(engine, conn, table, change, column, seen).await?;
-                if !moderates && !author.is_some_and(|value| names(&value, &person.id)) {
-                    return Ok(Some(AUTHOR));
+                if bound && !moderates {
+                    let creator = self
+                        .creator(engine, conn, table, change, column, seen)
+                        .await?;
+                    if creator.as_deref() != Some(person.id.as_str()) {
+                        return Ok(Some(AUTHOR));
+                    }
                 }
             }
         }
-        if let Some(column) = rule.person {
-            let value = written(table, change, column);
-            if value.is_some_and(|value| names_person(value) && !names(value, &person.id)) {
-                return Ok(Some(PERSON));
-            }
-            // A change that leaves the person column as it is changes a row bound to the person
-            // the column names, so only that person makes it. A create writes every group, so
-            // an honest writer has seen a version of the column.
-            if value.is_none() && bound && change.action != ChangeAction::Create {
-                let value = seen_value(engine, conn, table, change, column, seen).await?;
-                if value.is_none_or(|value| names_person(&value) && !names(&value, &person.id)) {
-                    return Ok(Some(PERSON));
-                }
-            }
+        if let Some(column) = rule.editor
+            && written(table, change, column)
+                .is_some_and(|value| *value != Field::Null && !names(value, &person.id))
+        {
+            return Ok(Some(EDITOR));
         }
         Ok(None)
     }
+
+    /// The person who created the row of `change`, as every replica that applies the change
+    /// derives it: the author column's value when its group is fixed at creation, otherwise
+    /// the person behind the writer of the winning version of the row's first group fixed at
+    /// creation, both among the versions `seen` covers. Versions of those groups are never
+    /// pruned, unlike register versions a later write supersedes.
+    async fn creator(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: &TableSpec,
+        change: &Change,
+        column: &str,
+        seen: Seen<'_>,
+    ) -> SyncResult<Option<String>> {
+        if column == table.key_column {
+            return Ok(Some(change.row.as_str().to_string()));
+        }
+        let Some((group, index)) = column_position(table, column) else {
+            return Ok(None);
+        };
+        let versions = merge::versions(engine, conn, table.id, change.row.as_str()).await?;
+        let created = |group| {
+            merge::winner(
+                engine,
+                table,
+                group,
+                versions
+                    .iter()
+                    .filter(|version| version.group == group.id && seen.covers(version)),
+            )
+        };
+        if group.kind == MergeKind::Immutable {
+            return Ok(created(group).and_then(|version| {
+                match version.value.fields().get(index) {
+                    Some(Field::Text(text)) => Some(text.clone()),
+                    _ => None,
+                }
+            }));
+        }
+        let Some(writer) = table
+            .groups
+            .iter()
+            .find(|group| group.kind == MergeKind::Immutable)
+            .and_then(created)
+            .map(|version| version.writer)
+        else {
+            return Ok(None);
+        };
+        let Some(writer) = crate::log::writer(conn, self.space, writer).await? else {
+            return Ok(None);
+        };
+        Ok(device_person(conn, self.space, &writer.device_id)
+            .await?
+            .map(|person| person.id))
+    }
+
+    /// Whether `change` is a tombstone that follows the deletion of its parent. It names a
+    /// cause other than its own row, and one of its parents through a key parent or a
+    /// cascading reference fixed at creation is deleted: by a tombstone `seen` covers, which
+    /// is final, or by a tombstone among `siblings` that the rules allow this writer, itself
+    /// directly or by following its own parent's deletion, at most [`MAX_SCOPE_DEPTH`] rows
+    /// up. A cause alone proves nothing, since the writer chooses it.
+    async fn follows_deletion(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        change: &Change,
+        siblings: Siblings<'_>,
+        seen: Seen<'_>,
+        bound: bool,
+    ) -> SyncResult<bool> {
+        let (ChangeAction::Tombstone, Some(cause)) = (change.action, &change.cause) else {
+            return Ok(false);
+        };
+        if cause.table == change.table && cause.row == change.row {
+            return Ok(false);
+        }
+        let mut current = change;
+        for _ in 0..MAX_SCOPE_DEPTH {
+            let parents = fixed_parents(engine, conn, current, seen).await?;
+            for parent in &parents {
+                if tombstoned(conn, parent, seen).await? {
+                    return Ok(true);
+                }
+            }
+            let Some(next) = parents
+                .iter()
+                .find_map(|(table, key)| siblings.tombstone(*table, key))
+            else {
+                return Ok(false);
+            };
+            let (table, rule) = match self.rule(engine, conn, next).await? {
+                Ok(found) => found,
+                Err(_) => return Ok(false),
+            };
+            if self
+                .bindings(engine, conn, table, rule, next, seen, bound)
+                .await?
+                .is_none()
+            {
+                return Ok(true);
+            }
+            current = next;
+        }
+        Ok(false)
+    }
 }
 
-/// Whether `change` is a tombstone that follows the deletion of its cause: the same operation
-/// tombstones the cause row, or a tombstone of it among the versions `seen` covers exists.
-async fn cascades(
+/// The parents of the row of `change` that are fixed at creation and delete it with them:
+/// its key parent, and the targets of cascading references in groups fixed at creation, read
+/// from the versions `seen` covers.
+async fn fixed_parents(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     change: &Change,
-    siblings: &[Change],
+    seen: Seen<'_>,
+) -> SyncResult<Vec<(TableId, String)>> {
+    let table = engine
+        .manifest()
+        .table(change.table)
+        .ok_or_else(|| corrupt("judged change of an unknown table"))?;
+    let key = change.row.as_str();
+    let mut parents: Vec<(TableId, String)> = table
+        .key_parent
+        .map(|parent| (parent, key.to_string()))
+        .into_iter()
+        .collect();
+    let references: Vec<_> = table
+        .references()
+        .filter(|(group, _, reference)| {
+            group.kind == MergeKind::Immutable && reference.on_delete == OnDelete::Cascade
+        })
+        .collect();
+    if references.is_empty() {
+        return Ok(parents);
+    }
+    let versions = merge::versions(engine, conn, table.id, key).await?;
+    for (group, field, reference) in references {
+        let candidates = versions
+            .iter()
+            .filter(|version| version.group == group.id && seen.covers(version));
+        if let Some(Field::Text(target)) = merge::winner(engine, table, group, candidates)
+            .and_then(|version| version.value.fields().get(field))
+        {
+            parents.push((reference.table, target.clone()));
+        }
+    }
+    Ok(parents)
+}
+
+/// Whether a tombstone `seen` covers deletes the row.
+async fn tombstoned(
+    conn: &mut SqliteConnection,
+    (table, key): &(TableId, String),
     seen: Seen<'_>,
 ) -> SyncResult<bool> {
-    let (ChangeAction::Tombstone, Some(cause)) = (change.action, &change.cause) else {
-        return Ok(false);
-    };
-    if siblings.iter().any(|sibling| {
-        sibling.action == ChangeAction::Tombstone
-            && sibling.table == cause.table
-            && sibling.row == cause.row
-    }) {
-        return Ok(true);
-    }
     let tombstones: Vec<(Vec<u8>, i64)> = sqlx::query_as(
         "SELECT writer_id, seq FROM sync_tombstones WHERE table_id = ? AND row_key = ?",
     )
-    .bind(i64::from(cause.table.0))
-    .bind(cause.row.as_str())
+    .bind(i64::from(table.0))
+    .bind(key.as_str())
     .fetch_all(&mut *conn)
     .await?;
     for (writer, seq) in tombstones {
@@ -354,8 +547,8 @@ async fn roots_space(
     Ok(rooted.is_some())
 }
 
-/// The field `change` writes for `column`: the row key for the key column, `None` when the
-/// change does not write the column's group.
+/// The field `change` writes for `column`: `None` for the key column and when the change does
+/// not write the column's group.
 fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'c Field> {
     if column == table.key_column {
         return None;
@@ -368,52 +561,31 @@ fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'
         .and_then(|value| value.value.fields().get(index))
 }
 
-/// The value of `column` in the winning version, among those `seen` covers, of the column's
-/// group, or the row key for the key column.
-async fn seen_value(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    table: &TableSpec,
-    change: &Change,
-    column: &str,
-    seen: Seen<'_>,
-) -> SyncResult<Option<Field>> {
-    if column == table.key_column {
-        return Ok(Some(Field::Text(change.row.as_str().to_string())));
-    }
-    let Some((group, index)) = column_position(table, column) else {
-        return Ok(None);
-    };
-    let versions = merge::versions(engine, conn, table.id, change.row.as_str()).await?;
-    let candidates = versions
-        .iter()
-        .filter(|version| version.group == group.id && seen.covers(version));
-    Ok(merge::winner(engine, table, group, candidates)
-        .and_then(|version| version.value.fields().get(index).cloned()))
-}
-
+/// Whether a field names the person with contact id `person_id`. An agent's participant id is
+/// never a contact id, so no field names an agent's owner.
 fn names(field: &Field, person_id: &str) -> bool {
     matches!(field, Field::Text(text) if text == person_id)
 }
 
-/// Whether a field names a person, rather than an agent or nobody.
-fn names_person(field: &Field) -> bool {
-    matches!(field, Field::Text(text) if ganbaru_contacts::is_contact_id(text))
-}
-
 /// The first change of one operation `judge` denies, with why. `bound` tells whether a change's
-/// row lives in the judged space here, see [`Judge::denies`].
+/// row lives in the judged space here, see [`Judge::denies`]; `later` holds the tombstones of
+/// the later operations of the chain the operation continues.
 pub(crate) async fn first_denial(
     engine: &Engine,
     conn: &mut SqliteConnection,
     judge: &Judge,
     changes: &[Change],
+    later: &[Change],
     bound: impl Fn(&Change) -> bool,
     seen: Seen<'_>,
 ) -> SyncResult<Option<(TableId, Denial)>> {
+    let siblings = Siblings {
+        own: changes,
+        later,
+    };
     for change in changes {
         if let Some(denial) = judge
-            .denies(engine, conn, change, changes, seen, bound(change))
+            .denies(engine, conn, change, siblings, seen, bound(change))
             .await?
         {
             return Ok(Some((change.table, denial)));

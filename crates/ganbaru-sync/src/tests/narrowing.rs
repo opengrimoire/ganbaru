@@ -2,24 +2,28 @@
 //! so a demoted writer that keeps stamping revisions before the narrowing applies nothing past
 //! its cutoff on any replica, which list the same late changes; the device continues with a
 //! fresh writer judged at the new level, a fresh writer stamping a revision before its floor is
-//! cut too, a widening cuts nothing, and resolving the late changes clears them.
+//! cut too unless only a newer build can read it, a widening cuts nothing, and resolving the
+//! late changes clears them. The narrowed device keeps every own edit past the cutoff, and an
+//! end date ends the writer like a removal.
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    AccessLevel, Capabilities, ChangeAction, Content, Entry, LateResolution, LateRow, ResolveLate,
-    RowKey, WriterId,
+    AccessLevel, Capabilities, ChangeAction, Content, Entry, Envelope, LateResolution, LateRow,
+    ResolveLate, RowKey, WriterId,
 };
 
 use super::authorization::{forge, view};
 use super::block_on;
 use super::exclusion::late_changes;
-use super::people::{access, admit, guest, join, propose};
+use super::people::{access, admit, end_expired, guest, join, propose};
 use super::projects::{project_sql, task_sql};
 use super::replica::{Replica, anchor_device_key, person, sealed_change};
-use crate::WriterRetirement;
+use super::space_keys::TestKeys;
 use crate::manifest::vault::projects::TASKS_TABLE;
+use crate::{MAX_EXCLUDED_PER_WRITER, WriterRetirement};
 
 const SALT: u64 = 641;
+const HOUR_MS: u64 = 3_600_000;
 const TITLES: &str = "SELECT id || ':' || title FROM project_tasks ORDER BY id";
 const CUTOFFS: &str = "SELECT count(*) FROM sync_narrowing_cutoffs";
 
@@ -232,6 +236,151 @@ fn a_fresh_writer_stamping_a_revision_before_its_floor_is_cut_on_every_replica()
             late_changes(&mut anchor).await,
             late_changes(&mut follower).await
         );
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+fn an_operation_held_for_a_newer_manifest_is_never_cut_by_the_floor() {
+    block_on(async {
+        let (mut anchor, holder, mut editor, mut follower) = edited().await;
+        let owner = anchor_device_key(&person());
+        let before = view(&mut anchor).await.revision;
+        let commenting = AccessLevel::CanComment.capabilities();
+        propose(
+            &mut anchor,
+            &owner,
+            access(&holder.public_key(), commenting),
+        )
+        .await
+        .unwrap();
+        follower.pull(&mut anchor).await;
+        editor.pull(&mut anchor).await;
+        editor
+            .exec("UPDATE project_tasks SET title = 'Denied' WHERE id = 'task-a'")
+            .await;
+        editor.seal_rotating().await.unwrap();
+        let fresh = editor.writer();
+        anchor.pull(&mut editor).await;
+        follower.pull(&mut anchor).await;
+
+        // An update this build cannot read claims a revision before the fresh writer's floor;
+        // only a build that reads it may judge it, so storing it cuts nothing.
+        let mut source = Replica::new(4, SALT).await;
+        source.pull(&mut anchor).await;
+        source
+            .exec("UPDATE project_tasks SET title = 'Newer' WHERE id = 'task-a'")
+            .await;
+        source.seal().await.unwrap();
+        let rename = sealed_change(&mut source, TASKS_TABLE, "task-a", ChangeAction::Write).await;
+        let sealed = forge(&mut editor, Content::Changes(vec![rename]), before).await;
+        let mut operation = Envelope::decode(&sealed).unwrap().operation().unwrap();
+        operation.header.manifest_version += 1;
+        let newer = operation.seal(&editor.identity.key).unwrap().into_bytes();
+        for replica in [&mut anchor, &mut follower] {
+            replica.receive(std::slice::from_ref(&newer)).await;
+            replica.apply_all().await.unwrap();
+            assert_eq!(titles(replica).await, vec!["task-a:Edited"]);
+            assert_eq!(retirement(replica, fresh).await, None);
+            assert!(late_changes(replica).await.is_empty());
+        }
+    });
+}
+
+/// The operations `replica` stores for `writer`.
+async fn stored(replica: &mut Replica, writer: WriterId) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sync_ops WHERE writer_id = ?")
+        .bind(writer.as_bytes().as_slice())
+        .fetch_one(&mut replica.conn)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_narrowed_device_keeps_every_own_edit_past_the_excluded_bound() {
+    block_on(async {
+        let (mut anchor, holder, mut editor, _) = edited().await;
+        let owner = anchor_device_key(&person());
+        let demoted = editor.writer();
+        let viewing = AccessLevel::CanView.capabilities();
+        propose(&mut anchor, &owner, access(&holder.public_key(), viewing))
+            .await
+            .unwrap();
+
+        // The editor seals past the bound other replicas keep before it learns the narrowing.
+        for write in 0..=MAX_EXCLUDED_PER_WRITER {
+            editor
+                .exec(&format!(
+                    "UPDATE project_tasks SET title = 'Late {write}' WHERE id = 'task-a'"
+                ))
+                .await;
+            assert_eq!(editor.seal().await.unwrap().sealed_ops, 1);
+        }
+        let sealed = stored(&mut editor, demoted).await;
+        assert!(sealed > i64::try_from(MAX_EXCLUDED_PER_WRITER).unwrap());
+        editor.pull(&mut anchor).await;
+        assert_eq!(
+            retirement(&mut editor, demoted).await,
+            Some(WriterRetirement::Narrowed)
+        );
+        assert_eq!(stored(&mut editor, demoted).await, sealed);
+        let listed = late_changes(&mut editor).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].row_key, "task-a");
+    });
+}
+
+#[test]
+fn an_end_date_ends_the_writer_and_nothing_it_seals_later_applies() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        anchor.identity.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        anchor
+            .exec(&format!(
+                "{}{}",
+                project_sql(),
+                task_sql("task-a", "First", 1)
+            ))
+            .await;
+        anchor.seal().await.unwrap();
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x82);
+        let ends = anchor.now_ms + HOUR_MS;
+        propose(
+            &mut anchor,
+            &owner,
+            admit(
+                &holder.public_key(),
+                AccessLevel::CanEdit.capabilities(),
+                Some(i64::try_from(ends).unwrap()),
+            ),
+        )
+        .await
+        .unwrap();
+        let device = "guest-ends.desktop";
+        join(&mut anchor, &holder, device, 1).await;
+        let mut editor = Replica::new(1, SALT).await;
+        editor.act_as(&holder, [0x82; 32], device);
+        editor.pull(&mut anchor).await;
+        let writer = editor.writer();
+        assert_eq!(end_expired(&mut anchor, ends).await.unwrap().len(), 1);
+        let mut follower = Replica::new(2, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        // The editor never learns its access ended and keeps editing.
+        editor
+            .exec("UPDATE project_tasks SET title = 'Ended' WHERE id = 'task-a'")
+            .await;
+        assert_eq!(editor.seal().await.unwrap().changes, 1);
+        anchor.pull(&mut editor).await;
+        follower.pull(&mut editor).await;
+        for replica in [&mut anchor, &mut follower] {
+            assert_eq!(titles(replica).await, vec!["task-a:First"]);
+            assert_eq!(
+                retirement(replica, writer).await,
+                Some(WriterRetirement::Removed)
+            );
+        }
         assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
     });
 }

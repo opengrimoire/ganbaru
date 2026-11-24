@@ -520,6 +520,56 @@ async fn envelope_bytes(
     Ok(bytes)
 }
 
+/// The tombstones of the operations of `writer` after `seq` up to the end of the chain `seq`
+/// continues, at most [`MAX_OPERATIONS_PER_CHAIN`] operations. A body that does not decode
+/// ends the list, as apply holds that operation anyway.
+async fn later_tombstones(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Vec<Change>> {
+    let rows = sqlx::query(
+        "SELECT seq, group_continues, envelope FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .bind(i64::try_from(MAX_OPERATIONS_PER_CHAIN).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tombstones = Vec::new();
+    let mut expected = seq;
+    for row in &rows {
+        let at = stored_u64(row.try_get(0)?, "sequence")?;
+        expected += 1;
+        if at != expected {
+            break;
+        }
+        let bytes: Option<Vec<u8>> = row.try_get(2)?;
+        let Some(operation) = bytes
+            .as_deref()
+            .and_then(|bytes| Envelope::decode(bytes).ok())
+            .and_then(|envelope| envelope.operation().ok())
+        else {
+            break;
+        };
+        if let Content::Changes(changes) = operation.content {
+            tombstones.extend(
+                changes
+                    .into_iter()
+                    .filter(|change| change.action == ChangeAction::Tombstone),
+            );
+        }
+        let continues: bool = row.try_get(1)?;
+        if !continues {
+            break;
+        }
+    }
+    Ok(tombstones)
+}
+
 async fn hold_invalid(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
@@ -924,10 +974,16 @@ async fn apply_one(
                     .skipped
                     .contains(&(change.table, change.row.as_str()))
             };
-            if enforce::first_denial(engine, conn, &judge, changes, bound, seen)
-                .await?
-                .is_some()
-            {
+            let mut denial =
+                enforce::first_denial(engine, conn, &judge, changes, &[], &bound, seen).await?;
+            // A cascade the seal split across a chain may delete a parent in a later
+            // operation of it, which every replica stores before the chain applies.
+            if denial.is_some() && candidate.continues {
+                let later = later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?;
+                denial = enforce::first_denial(engine, conn, &judge, changes, &later, &bound, seen)
+                    .await?;
+            }
+            if denial.is_some() {
                 return Ok(Outcome::Held);
             }
             // The rows it changes and the rows it names, so a reference never materializes to

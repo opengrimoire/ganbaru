@@ -482,7 +482,16 @@ async fn floor_cut(
     classified: &Classified,
 ) -> SyncResult<Option<log::Cut>> {
     let cut = writer.cut();
+    // An operation this build cannot read is held for an update, which reads its revision.
+    let unreadable = matches!(
+        classified,
+        Classified::Held {
+            reason: HoldReason::NewerFormat | HoldReason::NewerManifest,
+            ..
+        }
+    );
     if envelope.kind != OperationKind::Changes.as_u8()
+        || unreadable
         || cut.is_some_and(|cut| cut.seq < envelope.seq)
     {
         return Ok(cut);

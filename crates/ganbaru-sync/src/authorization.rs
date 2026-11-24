@@ -1784,7 +1784,9 @@ pub(crate) async fn rederive(
 }
 
 /// The cut of the first operation of `writer` that changes rows and claims a revision older
-/// than `floor`: it ends the writer just before that operation, with the floor's revision.
+/// than `floor`: it ends the writer just before that operation, with the floor's revision. An
+/// operation held for a newer format or manifest is never cut, as this build cannot read the
+/// revision it claims.
 async fn below_floor(
     conn: &mut SqliteConnection,
     space: SpaceId,
@@ -1796,7 +1798,8 @@ async fn below_floor(
     }
     let first: Option<i64> = sqlx::query_scalar(
         "SELECT min(seq) FROM sync_ops
-         WHERE space_id = ? AND writer_id = ? AND kind = ? AND authorization_revision < ?",
+         WHERE space_id = ? AND writer_id = ? AND kind = ? AND authorization_revision < ?
+            AND NOT (state = 'held' AND hold_reason IN ('newer_format', 'newer_manifest'))",
     )
     .bind(space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())

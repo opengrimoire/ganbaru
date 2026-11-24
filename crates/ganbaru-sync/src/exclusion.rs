@@ -6,8 +6,9 @@
 //! below its floor (its admission, raised to the latest narrowing of its person) is cut before
 //! that operation. Operations past a cutoff are excluded on every replica but a removed device
 //! itself; a narrowed device excludes its own too, so every replica converges. They are still
-//! stored, up to [`excluded_limit`] per
-//! writer, and forwarded, but held as invalid, and the merge effects of those already applied
+//! stored, up to [`excluded_limit`] per writer on other replicas and all of them on the device
+//! that wrote them, so a narrowed device keeps every own edit as a late change, and forwarded,
+//! but held as invalid, and the merge effects of those already applied
 //! are removed. The versions such an operation superseded come back from
 //! `sync_displaced_versions`, which a member fills while the anchor has not confirmed storing
 //! the superseding operation; the anchor never applies an operation past a cutoff, so it keeps
@@ -895,7 +896,8 @@ pub(crate) async fn settle(
 /// state only when no kept operation created it, honest changes included, since a replica that
 /// never stored the creation skips those changes (see [`beyond_bound`]). A row a kept operation
 /// also created keeps its merge state, and excluding the dropped operations' applied effects
-/// removes what they wrote to it. The local device keeps its own operations. Returns whether a
+/// removes what they wrote to it. The local device keeps all of its own operations, so a narrowed
+/// device loses none of its edits past the cutoff, which stay late changes. Returns whether a
 /// dropped operation carried an entry.
 async fn drop_beyond_bound(
     engine: &Engine,
@@ -910,9 +912,8 @@ async fn drop_beyond_bound(
         4,
         " AS surplus
             FROM sync_writers w
-            LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
             WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-                AND (?2 IS NULL OR w.device_id <> ?2 OR d.removed_revision IS NULL)
+                AND (?2 IS NULL OR w.device_id <> ?2)
          )
          WHERE stored_seq > removal_cutoff_seq + ?3 OR (stored_seq > ?5 AND surplus)"
     ))

@@ -678,7 +678,10 @@ fn an_inheriting_child_mirrors_the_parent_people_and_keeps_the_broadest_grant() 
     });
 }
 
-async fn end_expired(replica: &mut Replica, now_ms: u64) -> Result<Vec<u64>, ProposalRejection> {
+pub(super) async fn end_expired(
+    replica: &mut Replica,
+    now_ms: u64,
+) -> Result<Vec<u64>, ProposalRejection> {
     let ctx = replica.ctx.clone();
     replica
         .engine

@@ -169,18 +169,32 @@ pub(super) async fn covers_collision(
     {
         return Ok(true);
     }
+    saw_collision(conn, op.space, op.writer, op.context, table, key).await
+}
+
+/// Whether an operation of `space` by `writer` with causal `context` saw a recorded creation
+/// of row `key` of `table` that the space collided on: one its own writer made, or one the
+/// context covers.
+pub(crate) async fn saw_collision(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    context: &VersionVector,
+    table: TableId,
+    key: &str,
+) -> SyncResult<bool> {
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
         "SELECT writer_id, seq FROM sync_key_collisions
          WHERE table_id = ? AND row_key = ? AND space_id = ?",
     )
     .bind(table_param(table))
     .bind(key)
-    .bind(op.space.as_bytes().as_slice())
+    .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
-    for (writer, seq) in rows {
-        let (writer, seq) = (writer_id(&writer)?, seq_param(seq)?);
-        if writer == op.writer || op.saw(writer, seq) {
+    for (collider, seq) in rows {
+        let (collider, seq) = (writer_id(&collider)?, seq_param(seq)?);
+        if collider == writer || context.covers(&collider, seq) {
             return Ok(true);
         }
     }

@@ -33,6 +33,8 @@ use crate::{
 
 mod containment;
 
+pub(crate) use containment::saw_collision;
+
 /// Most operations one apply transaction takes, so a batch of single-change operations stays
 /// within the 50 ms desktop apply budget.
 ///

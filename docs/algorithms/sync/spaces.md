@@ -29,7 +29,7 @@ A replica applies an operation of a space only when every change stays in that s
 
 An operation that breaks containment is held as invalid, and its writer's later operations wait behind it.
 
-A create of a key whose recorded home is another space is a key collision, not a containment failure: the first applied creation keeps the row, and the losing creation is recorded and skipped while the rest of the operation applies. Later changes of that space to the key, or to rows whose planned walk passes it, are skipped when their writer made the recorded creation or their context covers it. A write with no such recorded creation stays invalid. Replicas that met the creations in different orders keep the row in different spaces, so each recorded collision is a recovery entry an admin resolves. A reseal past a removal cutoff drops the collisions of the removed operations with their other effects.
+A create of a key whose recorded home is another space is a key collision, not a containment failure: the first applied creation keeps the row, and the losing creation is recorded and skipped while the rest of the operation applies. Later changes of that space to the key, or to rows whose planned walk passes it, are skipped when their writer made the recorded creation or their context covers it. A write with no such recorded creation stays invalid. The same holds when a bind moved the key's home under the operation's space: a key collision past the bind's cutoff is recorded and skipped, never held, so a creation cannot stop a writer of that space. Replicas that met the creations in different orders keep the row in different spaces, so each recorded collision is a recovery entry an admin resolves. A reseal past a removal cutoff drops the collisions of the removed operations with their other effects.
 
 ## Assets
 
@@ -37,7 +37,7 @@ A space reaches an asset while a row homed in the space, live or offered for rec
 
 ## Superseded binds
 
-When a chain reselection drops a bind that had already applied, the rows it moved stay in the bound space and the replica records the dropped bind as a recovery entry. The bound space, and every space carved out of it, is then closed: it seals nothing, applies operations without a local writer, refuses row restores and late change decisions, and is not served to other devices. Authorization records still exchange, so admins can resolve it.
+When a chain reselection drops a bind that had already applied, the rows it moved stay in the bound space and the replica records the dropped bind as a recovery entry. The bound space, and every space carved out of it, is then closed: it seals nothing, applies operations without a local writer, refuses row restores, late change decisions, and fork re-seals, and is not served to other devices. Authorization records still exchange, so admins can resolve it.
 
 ## Binds
 

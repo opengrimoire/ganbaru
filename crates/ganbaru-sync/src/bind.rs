@@ -40,7 +40,7 @@ use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{Engine, SpaceContext, exclusion, reseal, seal, sql};
+use crate::{Engine, SpaceContext, apply, exclusion, reseal, seal, sql};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -483,7 +483,9 @@ pub(crate) struct Classes<'a> {
 /// settled bind although its writer had settled that bind too: it knew the bind's revision and
 /// had applied every operation through the cutoffs, so its own seal would have written the row
 /// into the bound space. That holds the operation as invalid, on every replica alike, since the
-/// verdict reads only the operation.
+/// verdict reads only the operation. A key collision past the cutoff (a create of a key another
+/// space holds, or a change of it whose writer saw that collision) is left to containment,
+/// which records and skips it.
 pub(crate) async fn classify<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -503,6 +505,7 @@ pub(crate) async fn classify<'a>(
     let overlay = Overlay::from_changes(op.changes);
     let mut resolver = Resolver::new();
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
+    let mut collided: BTreeSet<(TableId, &str)> = BTreeSet::new();
     for change in op.changes {
         let key = (change.table, change.row.as_str());
         let recorded = merge::row_home(conn, change.table, key.1).await?;
@@ -533,7 +536,21 @@ pub(crate) async fn classify<'a>(
                     && op.revision >= bound.revision
                     && bound.covered_by(op.writer, op.context) =>
             {
-                return Ok(None);
+                // A writer that saw the bind and creates a key the bound space holds makes a
+                // key collision, as does its later change of that key once it saw the
+                // collision. Containment records and skips them, so a creation can never stop
+                // a writer of the operation's space.
+                let collides = recorded.is_some_and(|home| home != op.space)
+                    && (change.action == ChangeAction::Create
+                        || collided.contains(&key)
+                        || apply::saw_collision(
+                            conn, op.space, op.writer, op.context, key.0, key.1,
+                        )
+                        .await?);
+                if !collides {
+                    return Ok(None);
+                }
+                collided.insert(key);
             }
             Some(_) => {
                 classes.skipped.insert(key);

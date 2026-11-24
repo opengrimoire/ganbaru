@@ -18,7 +18,9 @@ use crate::error::{SyncResult, corrupt, failpoint};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::merge::{self, Batch, table_param};
 use crate::seal::{Advance, Replay, SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, authorization, exclusion, fork, sql};
+use crate::{
+    Engine, LocalWriter, SpaceContext, SyncError, authorization, bind, exclusion, fork, sql,
+};
 
 /// Result of a re-seal.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,6 +192,11 @@ async fn reseal_bounds(
     old: WriterId,
     keep_through: Seq,
 ) -> SyncResult<ResealBounds> {
+    // A closed space seals nothing, and a re-seal seals the replayed operations, the repairs
+    // they cause, and pending captures, so it waits until an admin resolves the dropped bind.
+    if bind::suspended(conn, ctx.space).await? {
+        return Err(SyncError::InvalidReseal(bind::SUSPENDED));
+    }
     let Some(row) = log::writer(conn, ctx.space, old).await? else {
         return Err(SyncError::InvalidReseal("the old writer is unknown"));
     };
@@ -230,7 +237,8 @@ impl Engine {
 
     /// Replaces the old local writer's operations past `keep_through`, the last sequence another
     /// copy of the chain shares with this one, with operations of a new writer that merge the same
-    /// way, then seals pending captures with it. The new writer must not have sealed anything but
+    /// way, then seals pending captures with it. A space closed by a dropped bind refuses it, see
+    /// [`Engine::space_suspended`]. The new writer must not have sealed anything but
     /// its genesis.
     ///
     /// `keep_through` comes from stored fork evidence, see [`Engine::own_forks`], or from a

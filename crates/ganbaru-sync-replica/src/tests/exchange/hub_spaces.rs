@@ -687,6 +687,70 @@ fn the_hub_takes_shared_space_uploads_only_from_its_writers_without_revealing_he
 }
 
 #[test]
+fn a_space_closed_by_a_superseded_bind_answers_record_exchange_only() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-closed", HUB_DEVICE).await;
+        let open = share(&hub_replica, "project-open", &[(PHONE_DEVICE, 26)]).await;
+        // An applied bind of the personal space that a later chain selection dropped.
+        let mut conn = acquire(&hub_replica.pool).await;
+        sqlx::query(
+            "INSERT INTO sync_superseded_binds
+                (space_id, revision, child_space_id, scope_kind, root_key)
+             VALUES (?, 3, ?, 'project', 'project-open')",
+        )
+        .bind(hub_replica.ctx.space.as_bytes().as_slice())
+        .bind(open.space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await
+        .expect("supersede bind");
+        assert!(
+            Engine::vault()
+                .space_suspended(&mut conn, open.space)
+                .await
+                .expect("suspended")
+        );
+        drop(conn);
+        let (transport, _changes) = hub(&hub_replica);
+
+        for request in every_request(&open.space, PHONE_DEVICE, &hub_replica) {
+            let name = format!("{request:?}");
+            let records = request.is_record_exchange();
+            let response = transport.0.respond(request).await;
+            if records {
+                // Record exchange reaches its own handler, which may still refuse the request
+                // itself, such as an empty cursor.
+                assert!(
+                    !matches!(
+                        &response,
+                        ControlMessage::Error { code, .. } if code == crate::hub::SPACE_CLOSED
+                    ),
+                    "{name}: {response:?}"
+                );
+            } else {
+                assert_eq!(error_code(response), crate::hub::SPACE_CLOSED, "{name}");
+            }
+        }
+        let fetched = transport
+            .0
+            .respond(record_get(&open.space, PHONE_DEVICE))
+            .await;
+        assert!(
+            !matches!(fetched, ControlMessage::Error { .. }),
+            "{fetched:?}"
+        );
+        // The personal space stays open.
+        assert!(!matches!(
+            transport
+                .0
+                .respond(hello(&hub_replica.ctx.space, PHONE_DEVICE))
+                .await,
+            ControlMessage::Error { .. }
+        ));
+        hub_replica.close().await;
+    });
+}
+
+#[test]
 fn the_hub_serves_no_proposals_or_forwards_of_a_shared_space() {
     block_on(async {
         let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;

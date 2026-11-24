@@ -507,10 +507,10 @@ fn spaces_converge_under_random_binds_and_edits() {
 }
 
 /// A key created in two spaces at once stays, on each replica, in the space whose creation the
-/// replica applied first. A later shared creation of a personal key is skipped as a key
-/// collision, and a later personal creation of a shared key is held as invalid. The row never spans two
-/// spaces, and replicas that met the creations in the same order agree. Replicas that met them
-/// in different orders do not, which `docs/algorithms/sync/spaces.md` lists as a known gap.
+/// replica applied first, and the later creation is recorded and skipped as a key collision in
+/// either direction, so no operation is held. The row never spans two spaces, and replicas that
+/// met the creations in the same order agree. Replicas that met them in different orders do not,
+/// which `docs/algorithms/sync/spaces.md` lists as a known gap.
 #[test]
 fn spaces_keep_a_key_created_in_two_spaces_in_the_space_each_replica_met_first() {
     block_on(async {
@@ -548,15 +548,14 @@ fn spaces_keep_a_key_created_in_two_spaces_in_the_space_each_replica_met_first()
             }
         }
 
-        // A replica that kept the personal row skips the shared creation as a key collision, and
-        // one that kept the shared row holds the personal creation as invalid.
+        // Every replica records the creation it met second as a key collision and holds nothing.
         let kept = [
-            (personal, 1, 0, 1),
-            (shared.ctx.space, 0, 1, 0),
-            (personal, 1, 0, 1),
-            (shared.ctx.space, 0, 1, 0),
+            (personal, 1),
+            (shared.ctx.space, 0),
+            (personal, 1),
+            (shared.ctx.space, 0),
         ];
-        for (replica, (space, number, held, collided)) in replicas.iter_mut().zip(kept) {
+        for (replica, (space, number)) in replicas.iter_mut().zip(kept) {
             let index = replica.index;
             assert_eq!(
                 home(replica, projects::TASKS_TABLE, "task-x").await,
@@ -582,14 +581,14 @@ fn spaces_keep_a_key_created_in_two_spaces_in_the_space_each_replica_met_first()
                          WHERE state = 'held' AND hold_reason = 'invalid'"
                     )
                     .await,
-                held,
+                0,
                 "replica {index}"
             );
             assert_eq!(
                 replica
                     .count("SELECT COUNT(*) FROM sync_key_collisions")
                     .await,
-                collided,
+                1,
                 "replica {index}"
             );
             replica.check_invariants().await;

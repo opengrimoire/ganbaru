@@ -720,3 +720,76 @@ fn bind_superseded_after_it_applied_closes_the_bound_space_and_its_descendants()
         assert!(!personal_seal.suspended, "{personal_seal:?}");
     });
 }
+
+#[test]
+fn reseal_of_a_closed_space_is_refused_before_it_seals_anything() {
+    block_on(async {
+        let mut replica = Replica::new(0, 213).await;
+        replica
+            .exec(
+                "INSERT INTO quick_note_tags (id, name, order_key) VALUES ('tag-1', 'Work', 'a0')",
+            )
+            .await;
+        replica.seal().await.unwrap();
+        replica
+            .exec("UPDATE quick_note_tags SET name = 'Pending' WHERE id = 'tag-1'")
+            .await;
+        let space = replica.ctx.space;
+        let parent = SpaceId::from_bytes([0x52; 16]);
+        // A dropped applied bind that moved this space's rows, as a chain selection records it.
+        replica
+            .exec(&format!(
+                "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+                 SELECT X'{parent}', vault_id, 'shared', space_id, 1 FROM sync_spaces
+                 WHERE hex(space_id) = '{space}';
+                 INSERT INTO sync_superseded_binds
+                     (space_id, revision, child_space_id, scope_kind, root_key)
+                 VALUES (X'{parent}', 3, X'{space}', 'project', '{PROJECT}')",
+                parent = hex(parent.as_bytes()),
+                space = hex(space.as_bytes()),
+            ))
+            .await;
+        assert!(suspended(&mut replica, space).await);
+        let captured = replica.count("SELECT COUNT(*) FROM sync_capture").await;
+        assert!(captured > 0);
+        let ops = replica.count("SELECT COUNT(*) FROM sync_ops").await;
+
+        let old = replica.writer();
+        let checked = replica
+            .engine
+            .check_reseal_fork(&mut replica.conn, &replica.ctx, old, 1)
+            .await;
+        assert!(
+            matches!(checked, Err(crate::SyncError::InvalidReseal(_))),
+            "{checked:?}"
+        );
+        replica.rotate();
+        let resealed = replica
+            .engine
+            .reseal_fork(
+                &mut replica.conn,
+                &replica.ctx,
+                old,
+                1,
+                &mut replica.identity.local(),
+                replica.now_ms,
+            )
+            .await;
+        assert!(
+            matches!(resealed, Err(crate::SyncError::InvalidReseal(_))),
+            "{resealed:?}"
+        );
+
+        assert_eq!(replica.count("SELECT COUNT(*) FROM sync_ops").await, ops);
+        assert_eq!(
+            replica.count("SELECT COUNT(*) FROM sync_capture").await,
+            captured
+        );
+        let name: String =
+            sqlx::query_scalar("SELECT name FROM quick_note_tags WHERE id = 'tag-1'")
+                .fetch_one(&mut replica.conn)
+                .await
+                .unwrap();
+        assert_eq!(name, "Pending");
+    });
+}

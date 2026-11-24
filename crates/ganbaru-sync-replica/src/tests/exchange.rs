@@ -2218,14 +2218,13 @@ fn first_seal_of_the_dense_music_library_is_recorded() {
 #[test]
 fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
     use crate::reset;
-    use crate::writer::{SyncKey, SyncKeyStore, read_record};
+    use crate::writer::read_record;
     block_on(async {
         let mut hub = Replica::new("reset-sync-state", HUB_DEVICE).await;
         hub.seal_note("note-before-reset").await;
         let files = hub.directory.files();
         let keys = hub.directory.keys();
-        let old_writer = hub.writer.record().writer_id.clone();
-        std::fs::create_dir_all(files.vault_directory()).expect("vault sync directory");
+        files.create_directory().expect("space sync directory");
         std::fs::write(files.outbox_path(), b"[]").expect("write outbox");
         std::fs::write(files.carry_path(), b"carry").expect("write carry bundle");
         let old_charter = hub
@@ -2260,7 +2259,7 @@ fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
         reset::reset_database(&mut *acquire(&hub.pool).await)
             .await
             .expect("reset database");
-        reset::remove_installation_state(&files, &keys).expect("remove installation state");
+        reset::remove_installation_state(&files).expect("remove installation state");
 
         assert!(
             read_record(&files.record_path())
@@ -2268,11 +2267,6 @@ fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
                 .is_none()
         );
         assert!(!files.outbox_path().exists() && !files.carry_path().exists());
-        assert!(
-            keys.read(VAULT_ID, SyncKey::Writer(&old_writer))
-                .expect("read writer key")
-                .is_none()
-        );
 
         let mut conn = acquire(&hub.pool).await;
         hub.engine

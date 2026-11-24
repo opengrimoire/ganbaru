@@ -1,5 +1,5 @@
-//! The local writer: its signing key, its device-local record, and the high-water check that
-//! detects a restored or copied database.
+//! The local writer of a space: its signing key, derived from the device root secret, its
+//! device-local record, and the high-water check that detects a restored or copied database.
 
 use super::keys::SpaceKeys;
 use base64::Engine as _;
@@ -10,26 +10,30 @@ use ganbaru_sync::{
     Engine, LocalWriter, SequenceReservation, SpaceContext, SpaceKeyHolder, WriterState,
 };
 use ganbaru_sync_contracts::{
-    DeviceKeyPair, DevicePublicKey, Digest32, SignedCertificate, WriterCertificate, WriterId,
-    WriterKeyPair, sign_certificate,
+    AdminKeyPair, DeviceKeyPair, DevicePublicKey, DeviceRootSecret, Digest32, SignedCertificate,
+    SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index, sign_certificate,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use zeroize::Zeroizing;
 
-const RECORD_SCHEMA_VERSION: u32 = 1;
+const RECORD_SCHEMA_VERSION: u32 = 2;
 /// Sequences one reservation write makes durable ahead of sealing.
 pub(super) const RESERVATION_BLOCK: u64 = 256;
 
-/// Device-local state of the writer this installation seals with.
+/// Device-local state of the writer this installation seals one space with.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WriterRecord {
     pub schema_version: u32,
     /// Hex writer id.
     pub writer_id: String,
+    /// Index the writer key derives at from the device root secret, chosen at random when the
+    /// writer is created.
+    pub key_index: u64,
     /// Encoded certificate of the writer, base64url without padding.
     pub certificate: String,
     /// Highest sequence made durable before signing.
@@ -38,8 +42,6 @@ pub struct WriterRecord {
     pub last_committed_seq: u64,
     /// Exchanges are paused on this device; sealing continues.
     pub paused: bool,
-    /// Retired writers whose keys still wait to be removed.
-    pub retired_keys: Vec<String>,
     /// The last authorization entry this installation reserved as the anchor, kept across
     /// successor writers of the same charter, so a database restored behind it can be detected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,13 +201,12 @@ pub fn restore_phase(
 
 /// A secret the sync key store holds for one vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncKey<'a> {
-    /// A writer signing key, by hex writer id.
-    Writer(&'a str),
+pub enum SyncKey {
+    /// The device root secret, which the writer and admin keys of every space derive from.
+    /// Only the derived accessors of [`SyncKeyStore`] read it.
+    DeviceRoot,
     /// The installation's device signing key, which certifies its writers.
     Device,
-    /// The anchor's admin signing key, which signs its authorization proposals.
-    Admin,
     /// The recovery seed, kept until the user saves the recovery kit.
     RecoverySeed,
     /// The installation's static X25519 device encryption key, which space key envelopes
@@ -213,19 +214,108 @@ pub enum SyncKey<'a> {
     DeviceEncryption,
 }
 
-/// Storage of sync secrets outside the vault.
+/// Storage of sync secrets outside the vault. The stored-key methods keep the device identity
+/// and the root secret; the derived accessors hand out the writer and admin keys of a space,
+/// so the root itself stays behind the store.
 pub trait SyncKeyStore: Send + Sync {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String>;
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String>;
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String>;
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String>;
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String>;
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String>;
+
+    /// The writer key of `space` at `index`, or `None` when the vault has no root secret.
+    fn writer_key(
+        &self,
+        vault_id: &str,
+        space: &SpaceId,
+        index: u64,
+    ) -> Result<Option<WriterKeyPair>, String> {
+        read_root(self, vault_id)?
+            .map(|root| derive_writer_key(&root, space, index))
+            .transpose()
+    }
+
+    /// The writer key of `space` at `index`, creating the vault's root secret when it is
+    /// missing.
+    fn ensure_writer_key(
+        &self,
+        vault_id: &str,
+        space: &SpaceId,
+        index: u64,
+    ) -> Result<WriterKeyPair, String> {
+        derive_writer_key(&ensure_root(self, vault_id)?, space, index)
+    }
+
+    /// The admin key this installation signs proposals of `space` with, or `None` when the
+    /// vault has no root secret.
+    fn admin_key(&self, vault_id: &str, space: &SpaceId) -> Result<Option<AdminKeyPair>, String> {
+        read_root(self, vault_id)?
+            .map(|root| derive_admin_key(&root, space))
+            .transpose()
+    }
+
+    /// The admin key this installation signs proposals of `space` with, creating the vault's
+    /// root secret when it is missing.
+    fn ensure_admin_key(&self, vault_id: &str, space: &SpaceId) -> Result<AdminKeyPair, String> {
+        derive_admin_key(&ensure_root(self, vault_id)?, space)
+    }
+}
+
+/// Serializes the creation of root secrets in this process, so two tasks that find none store
+/// one root between them. The vault lock keeps other processes out.
+static ROOT_CREATION: Mutex<()> = Mutex::new(());
+
+fn read_root<S: SyncKeyStore + ?Sized>(
+    keys: &S,
+    vault_id: &str,
+) -> Result<Option<DeviceRootSecret>, String> {
+    let Some(stored) = keys
+        .read(vault_id, SyncKey::DeviceRoot)?
+        .map(Zeroizing::new)
+    else {
+        return Ok(None);
+    };
+    let bytes = Zeroizing::new(
+        <[u8; 32]>::try_from(stored.as_slice())
+            .map_err(|_| "stored sync root secret has the wrong length".to_string())?,
+    );
+    Ok(Some(DeviceRootSecret::from_bytes(*bytes)))
+}
+
+fn ensure_root<S: SyncKeyStore + ?Sized>(
+    keys: &S,
+    vault_id: &str,
+) -> Result<DeviceRootSecret, String> {
+    let _creation = ROOT_CREATION
+        .lock()
+        .map_err(|_| "sync root secret creation is poisoned".to_string())?;
+    if let Some(root) = read_root(keys, vault_id)? {
+        return Ok(root);
+    }
+    let root = DeviceRootSecret::generate()
+        .map_err(|error| format!("create sync root secret: {error}"))?;
+    keys.write(vault_id, SyncKey::DeviceRoot, root.as_bytes())?;
+    Ok(root)
+}
+
+fn derive_writer_key(
+    root: &DeviceRootSecret,
+    space: &SpaceId,
+    index: u64,
+) -> Result<WriterKeyPair, String> {
+    root.writer_key(space, index)
+        .map_err(|error| format!("derive sync writer key: {error}"))
+}
+
+fn derive_admin_key(root: &DeviceRootSecret, space: &SpaceId) -> Result<AdminKeyPair, String> {
+    root.admin_key(space)
+        .map_err(|error| format!("derive sync admin key: {error}"))
 }
 
 /// The name a sync secret is stored under.
-pub fn key_reference(vault_id: &str, key: SyncKey<'_>) -> String {
+pub fn key_reference(vault_id: &str, key: SyncKey) -> String {
     match key {
-        SyncKey::Writer(writer_id) => format!("writer-key:{vault_id}:{writer_id}"),
+        SyncKey::DeviceRoot => format!("device-root:{vault_id}"),
         SyncKey::Device => format!("device-key:{vault_id}"),
-        SyncKey::Admin => format!("admin-key:{vault_id}"),
         SyncKey::RecoverySeed => format!("recovery-seed:{vault_id}"),
         SyncKey::DeviceEncryption => format!("device-encryption-key:{vault_id}"),
     }
@@ -239,7 +329,7 @@ pub struct KeyringStore;
 impl KeyringStore {
     const SERVICE: &'static str = "com.ganbaru.sync";
 
-    fn entry(vault_id: &str, key: SyncKey<'_>) -> Result<keyring::Entry, String> {
+    fn entry(vault_id: &str, key: SyncKey) -> Result<keyring::Entry, String> {
         keyring::Entry::new(Self::SERVICE, &key_reference(vault_id, key))
             .map_err(|error| format!("open sync key store: {error}"))
     }
@@ -247,7 +337,7 @@ impl KeyringStore {
 
 #[cfg(desktop)]
 impl SyncKeyStore for KeyringStore {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         match Self::entry(vault_id, key)?.get_password() {
             Ok(encoded) => URL_SAFE_NO_PAD
                 .decode(encoded)
@@ -258,13 +348,13 @@ impl SyncKeyStore for KeyringStore {
         }
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         Self::entry(vault_id, key)?
             .set_password(&URL_SAFE_NO_PAD.encode(secret))
             .map_err(|error| format!("store sync key: {error}"))
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         match Self::entry(vault_id, key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(format!("remove sync key: {error}")),
@@ -285,7 +375,7 @@ impl FileKeyStore {
         Self { directory, wrapper }
     }
 
-    fn path(&self, vault_id: &str, key: SyncKey<'_>) -> PathBuf {
+    fn path(&self, vault_id: &str, key: SyncKey) -> PathBuf {
         self.directory.join(format!(
             "{}.{}",
             key_reference(vault_id, key).replace(':', "-"),
@@ -295,7 +385,7 @@ impl FileKeyStore {
 }
 
 impl SyncKeyStore for FileKeyStore {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         key_wrap::read_protected_file(
             self.wrapper.as_ref(),
             &key_wrap::vault_keys_alias(vault_id),
@@ -305,7 +395,7 @@ impl SyncKeyStore for FileKeyStore {
         .map_err(|error| format!("read sync key: {error}"))
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         key_wrap::write_protected_file(
             self.wrapper.as_ref(),
             &key_wrap::vault_keys_alias(vault_id),
@@ -316,7 +406,7 @@ impl SyncKeyStore for FileKeyStore {
         .map_err(|error| format!("store sync key: {error}"))
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         key_wrap::remove_key_file(&self.path(vault_id, key))
             .map_err(|error| format!("remove sync key: {error}"))
     }
@@ -337,17 +427,17 @@ impl MemoryKeyStore {
 }
 
 impl SyncKeyStore for MemoryKeyStore {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         Ok(self.secrets()?.get(&key_reference(vault_id, key)).cloned())
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         self.secrets()?
             .insert(key_reference(vault_id, key), secret.to_vec());
         Ok(())
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         self.secrets()?.remove(&key_reference(vault_id, key));
         Ok(())
     }
@@ -403,15 +493,15 @@ impl SyncFiles {
         })
     }
 
-    pub fn record_path(&self) -> PathBuf {
-        self.directory.join(format!("{}.json", self.vault_id))
+    /// The files this installation keeps for `space` of the vault.
+    pub fn space(&self, space: &SpaceId) -> SpaceFiles {
+        SpaceFiles {
+            vault: self.clone(),
+            space: *space,
+        }
     }
 
-    pub fn carry_path(&self) -> PathBuf {
-        self.directory.join(format!("{}.carry", self.vault_id))
-    }
-
-    /// Directory of the vault's other device-local sync files.
+    /// Directory of the vault's device-local sync files.
     pub fn vault_directory(&self) -> PathBuf {
         self.directory.join(&self.vault_id)
     }
@@ -436,11 +526,6 @@ impl SyncFiles {
         .map_err(|error| format!("record server sync: {error}"))
     }
 
-    /// The proposal outbox of this installation.
-    pub fn outbox_path(&self) -> PathBuf {
-        self.vault_directory().join("outbox.json")
-    }
-
     /// The devices this installation quarantined.
     pub fn quarantine_path(&self) -> PathBuf {
         self.vault_directory().join("quarantine.json")
@@ -450,20 +535,74 @@ impl SyncFiles {
     pub fn peers_path(&self) -> PathBuf {
         self.vault_directory().join("peers.json")
     }
+}
 
-    /// Which device anchors the vault and the certificate its enrollment recorded.
+/// Device-local sync files of one space of a vault, in a directory named by the space id
+/// under the vault's sync directory.
+#[derive(Clone, Debug)]
+pub struct SpaceFiles {
+    vault: SyncFiles,
+    space: SpaceId,
+}
+
+impl SpaceFiles {
+    /// The vault-wide files beside the space's own.
+    pub fn vault(&self) -> &SyncFiles {
+        &self.vault
+    }
+
+    /// The vault the space is kept in.
+    pub fn vault_id(&self) -> &str {
+        &self.vault.vault_id
+    }
+
+    /// The space these files belong to.
+    pub fn space_id(&self) -> &SpaceId {
+        &self.space
+    }
+
+    /// Directory of the space's files.
+    pub fn space_directory(&self) -> PathBuf {
+        self.vault
+            .vault_directory()
+            .join("spaces")
+            .join(self.space.to_hex())
+    }
+
+    /// The record of the writer this installation seals the space with.
+    pub fn record_path(&self) -> PathBuf {
+        self.space_directory().join("writer.json")
+    }
+
+    /// Local operations carried forward into a replacement database.
+    pub fn carry_path(&self) -> PathBuf {
+        self.space_directory().join("carry")
+    }
+
+    /// The proposal outbox of this installation.
+    pub fn outbox_path(&self) -> PathBuf {
+        self.space_directory().join("outbox.json")
+    }
+
+    /// Which device anchors the space and the certificate its enrollment recorded.
     pub fn anchor_path(&self) -> PathBuf {
-        self.vault_directory().join("anchor.json")
+        self.space_directory().join("anchor.json")
     }
 
     /// The discovery keys the log names and when this device first saw the current one.
     pub fn discovery_keys_path(&self) -> PathBuf {
-        self.vault_directory().join("discovery.json")
+        self.space_directory().join("discovery.json")
+    }
+
+    /// Creates the space's directory owner-only when it is missing.
+    pub fn create_directory(&self) -> Result<(), String> {
+        ganbaru_atomic_files::create_private_directories(&self.space_directory())
+            .map_err(|error| format!("create the space sync directory: {error}"))
     }
 }
 
-/// Largest writer record read. A record holds one certificate, a few counters, and the ids of
-/// retired writers whose keys wait to be removed, far below this.
+/// Largest writer record read. A record holds one certificate and a few counters, far below
+/// this.
 const MAX_WRITER_RECORD_BYTES: u64 = 1024 * 1024;
 
 /// Reads the writer record at `path`, `None` when the file does not exist. Refuses a symbolic
@@ -484,21 +623,26 @@ pub fn read_record(path: &Path) -> Result<Option<WriterRecord>, String> {
     if record.schema_version != RECORD_SCHEMA_VERSION {
         return Err("sync writer record has an unsupported schema version".to_string());
     }
-    if !names_writer(&record.writer_id) || !record.retired_keys.iter().all(|id| names_writer(id)) {
+    if !names_writer(&record.writer_id) {
         return Err("sync writer record names an invalid writer id".to_string());
     }
     Ok(Some(record))
 }
 
-/// Whether `id` is the canonical lowercase hex form of a writer id. Record ids name key store
-/// entries and Android key files, so only the form this installation writes is accepted.
+/// Whether `id` is the canonical lowercase hex form of a writer id, the only form this
+/// installation writes.
 fn names_writer(id: &str) -> bool {
     WriterId::from_hex(id).is_some_and(|writer| writer.to_hex() == id)
 }
 
+/// Writes the writer record at `path`, creating its directory owner-only when it is missing.
 pub(crate) fn write_record(path: &Path, record: &WriterRecord) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(record)
         .map_err(|error| format!("encode sync writer record: {error}"))?;
+    if let Some(parent) = path.parent() {
+        ganbaru_atomic_files::create_private_directories(parent)
+            .map_err(|error| format!("create the space sync directory: {error}"))?;
+    }
     ganbaru_handoff::pairing::write_private_file_atomically(path, &bytes)
 }
 
@@ -597,18 +741,9 @@ impl ActiveWriter {
         self.reservation.replace(next)
     }
 
-    /// Every writer this installation sealed with: the active one and the retired ones whose
-    /// keys it still lists.
+    /// The writers this installation seals the space with: the active one.
     pub fn own_writers(&self) -> std::collections::BTreeSet<WriterId> {
-        let record = self.record();
-        std::iter::once(self.id())
-            .chain(
-                record
-                    .retired_keys
-                    .iter()
-                    .filter_map(|writer| WriterId::from_hex(writer)),
-            )
-            .collect()
+        std::iter::once(self.id()).collect()
     }
 }
 
@@ -671,22 +806,23 @@ impl SequenceReservation for RecordReservation {
     }
 }
 
-/// The recorded writer with the key copy it names, read before the database check.
+/// The recorded writer of a space with the key its record names, read before the database
+/// check.
 pub struct StoredWriter {
     record: WriterRecord,
-    key: Option<Vec<u8>>,
+    key: Option<WriterKeyPair>,
 }
 
-/// Reads the writer record and its key. Key stores may block, so callers run this off the
-/// async runtime.
+/// Reads the writer record of a space and derives its key, which is missing when the vault has
+/// no root secret. Key stores may block, so callers run this off the async runtime.
 pub fn read_stored_writer(
-    files: &SyncFiles,
+    files: &SpaceFiles,
     keys: &dyn SyncKeyStore,
 ) -> Result<Option<StoredWriter>, String> {
     let Some(record) = read_record(&files.record_path())? else {
         return Ok(None);
     };
-    let key = keys.read(&files.vault_id, SyncKey::Writer(&record.writer_id))?;
+    let key = keys.writer_key(files.vault_id(), files.space_id(), record.key_index)?;
     Ok(Some(StoredWriter { record, key }))
 }
 
@@ -695,21 +831,15 @@ pub fn read_stored_writer(
 pub struct SuccessorPlan {
     predecessor: Option<WriterId>,
     paused: bool,
-    retired_keys: Vec<String>,
     sequenced: Option<SequencedEntry>,
 }
 
 impl SuccessorPlan {
     /// The plan that retires `record`.
     fn retiring(record: &WriterRecord) -> Self {
-        let mut retired_keys = record.retired_keys.clone();
-        if !retired_keys.contains(&record.writer_id) {
-            retired_keys.push(record.writer_id.clone());
-        }
         Self {
             predecessor: WriterId::from_hex(&record.writer_id),
             paused: record.paused,
-            retired_keys,
             sequenced: record.sequenced.clone(),
         }
     }
@@ -751,20 +881,22 @@ pub enum WriterCheck {
 }
 
 /// Keeps the recorded writer when the database still holds its chain. A copied or restored
-/// database, a lost key, a writer certified by another device key, or a writer the space no
-/// longer accepts needs a successor.
+/// database, a lost root secret, a record of another space, a writer certified by another
+/// device key, or a writer the space no longer accepts needs a successor.
 pub async fn check_writer(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
-    files: &SyncFiles,
+    files: &SpaceFiles,
     device_key: &DevicePublicKey,
     stored: Option<StoredWriter>,
 ) -> Result<WriterCheck, String> {
+    if *files.space_id() != ctx.space {
+        return Err("sync writer files belong to another space".to_string());
+    }
     let Some(StoredWriter { record, key }) = stored else {
         return Ok(WriterCheck::Successor(SuccessorPlan::default()));
     };
-    let key = key.and_then(|pkcs8| WriterKeyPair::from_pkcs8(&pkcs8).ok());
     let certificate = URL_SAFE_NO_PAD
         .decode(&record.certificate)
         .ok()
@@ -840,18 +972,21 @@ pub async fn check_writer(
     })))
 }
 
-/// Creates a writer certified by the device key and makes its key and record durable, then
-/// removes the keys it retires. Key stores may block, so callers run this off the async runtime.
+/// Creates a writer of the space certified by the device key and makes its record durable. Its
+/// key derives from the vault's root secret, created here when it is missing, at a fresh random
+/// index, so a successor never reuses the key of a writer it retires. Key stores may block, so
+/// callers run this off the async runtime.
 pub fn create_writer(
-    files: &SyncFiles,
+    files: &SpaceFiles,
     keys: &dyn SyncKeyStore,
     plan: SuccessorPlan,
     device: &DeviceKeyPair,
     device_id: &str,
     now_ms: u64,
 ) -> Result<ActiveWriter, String> {
-    let (pkcs8, key) =
-        WriterKeyPair::generate().map_err(|error| format!("create writer key: {error}"))?;
+    let key_index =
+        generate_writer_index().map_err(|error| format!("create writer key index: {error}"))?;
+    let key = keys.ensure_writer_key(files.vault_id(), files.space_id(), key_index)?;
     let created_at_ms = i64::try_from(now_ms).map_err(|_| "clock is out of range".to_string())?;
     let certificate = sign_certificate(
         &WriterCertificate {
@@ -864,45 +999,22 @@ pub fn create_writer(
         device,
     )
     .map_err(|error| format!("certify writer: {error}"))?;
-    let writer_id = certificate.certificate.writer_id().to_hex();
-    keys.write(&files.vault_id, SyncKey::Writer(&writer_id), &pkcs8)?;
     let record = WriterRecord {
         schema_version: RECORD_SCHEMA_VERSION,
-        writer_id,
+        writer_id: certificate.certificate.writer_id().to_hex(),
+        key_index,
         certificate: URL_SAFE_NO_PAD.encode(certificate.encode()),
         reserved_through: 0,
         last_committed_seq: 0,
         paused: plan.paused,
-        retired_keys: plan.retired_keys,
         sequenced: plan.sequenced,
     };
     let path = files.record_path();
     write_record(&path, &record)?;
-    let mut writer = ActiveWriter {
+    Ok(ActiveWriter {
         key,
         certificate,
         reservation: RecordReservation { path, record },
         keys: None,
-    };
-    remove_retired_keys(&mut writer, files, keys)?;
-    Ok(writer)
-}
-
-/// Removes keys of retired writers once the record of their successor is durable.
-pub fn remove_retired_keys(
-    writer: &mut ActiveWriter,
-    files: &SyncFiles,
-    keys: &dyn SyncKeyStore,
-) -> Result<(), String> {
-    if writer.record().retired_keys.is_empty() {
-        return Ok(());
-    }
-    for retired in &writer.record().retired_keys {
-        if *retired != writer.record().writer_id {
-            keys.remove(&files.vault_id, SyncKey::Writer(retired))?;
-        }
-    }
-    let mut next = writer.record().clone();
-    next.retired_keys.clear();
-    writer.reservation.replace(next)
+    })
 }

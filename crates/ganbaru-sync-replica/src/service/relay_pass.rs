@@ -110,7 +110,8 @@ impl ServiceState {
         let keys = session.keys.clone();
         let vault_id = session.host.active_vault_id()?;
         let admin_vault = vault_id.clone();
-        let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault)).await?;
+        let space = session.ctx.space;
+        let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault, &space)).await?;
         let path = session.files.quarantine_path();
         let quarantine = blocking(move || Quarantine::load(&path)).await?;
         let assets: Arc<dyn AssetStore> = session.host.asset_store(&vault_id)?;

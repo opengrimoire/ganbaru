@@ -8,6 +8,12 @@ Space encryption uses XChaCha20-Poly1305 from RustCrypto `chacha20poly1305` and 
 
 Each crate is pinned exactly with default features off. The chosen `hpke` features exclude ML-KEM, NIST curves, and AES. The review on 2026-10-28 found sources matching upstream commits, no open RustSec advisories, and twelve new lock entries, of which two are RustCrypto duplicates (`cipher`, `inout`). `inout` is held at 0.2.2 because later 0.2 releases only change code behind a feature this tree does not enable.
 
+## Derived space keys
+
+Each installation keeps one 32-byte device root secret per vault in its key store and derives the Ed25519 writer key and admin key of every space from it with HKDF-SHA256: no salt, and an info string made of a label (`ganbaru-sync/device-writer/v1` or `ganbaru-sync/device-admin/v1`), a zero byte, the 16 space ID bytes, and a key index as 8 big-endian bytes. Derived keys are never stored. Reason: a device in several spaces protects one secret instead of a key per space and writer, while the space ID in the derivation gives every space unrelated keys, so nothing ties a device's writer or admin keys together across spaces and a key made for one space never signs for another.
+
+The admin key uses index 0, so it is the same after Reset sync state. A writer key uses a random index chosen when the writer is created and kept in the device-local writer record, not a counter: a lost record or a Reset would restart a counter and derive an earlier writer key again, whose chain the space may already hold.
+
 ## Relay formats
 
 A relay record (`GBSR`) carries one stored operation and its writer certificate, sealed under the space key epoch named in its clear header (space, writer, sequence, epoch) with a random nonce; the header is authenticated as associated data after a purpose label, and an opened record whose operation disagrees with its header is refused. A relay asset chunk (`GBSA`) seals one fixed-size chunk of a file under its own subkey with its header (space, asset id, epoch, index, count) as associated data, and the asset id is an HMAC of the plaintext digest under a per-space subkey of epoch 1, so the relay cannot match files across spaces or against known content. A device opens a record or chunk only with an epoch key it opened from its own envelope, so a removed device opens nothing sealed after its removal. The epoch field of the operation header stays zero; the record header carries it.

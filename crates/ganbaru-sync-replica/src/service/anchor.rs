@@ -245,7 +245,8 @@ impl<H: SyncHost> Session<'_, H> {
     pub async fn admin_key(&self) -> Result<AdminKeyPair, String> {
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
-        blocking(move || ensure_admin_key(keys.as_ref(), &vault_id)).await
+        let space = self.ctx.space;
+        blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await
     }
 
     async fn admin_context(&self, manager: &PairingManager) -> Result<AdminContext, String> {
@@ -279,7 +280,7 @@ impl<H: SyncHost> Session<'_, H> {
 
     /// Places a signed proposal in the outbox.
     async fn place_proposal(&self, proposal: SignedProposal) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         blocking(move || {
             let mut outbox = Outbox::load(&path)?;
             outbox.add(proposal).map(|_| ())
@@ -484,7 +485,7 @@ impl<H: SyncHost> Session<'_, H> {
             AuthorityAction::RegenerateRecoveryKit => {
                 let keys = self.keys.clone();
                 let vault_id = self.files.vault_id.clone();
-                let path = self.files.outbox_path();
+                let path = self.space_files.outbox_path();
                 let space = self.ctx.space;
                 let now = now_ms()?;
                 // The service loop takes the kit lock here, not the command that waits for this
@@ -574,7 +575,7 @@ impl<H: SyncHost> Session<'_, H> {
         let old_kit = authority::kit_admin(code)?;
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let space = self.ctx.space;
         let now = now_ms()?;
         // Taken on the service loop, not by the waiting command, so founding on the same loop
@@ -722,7 +723,7 @@ impl<H: SyncHost> Session<'_, H> {
             removals: request.removals.clone(),
             recovery: kit_keys.as_ref(),
         };
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         let quarantined = self.quarantined().await?;
         let mut conn = acquire(&self.pool).await?;
@@ -847,7 +848,7 @@ impl<H: SyncHost> Session<'_, H> {
         admin: &AdminContext,
         server: &ServerEnrollment,
     ) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let outbox = blocking(move || Outbox::load(&path)).await?;
         let waiting = |matches: &dyn Fn(&Entry) -> bool| {
             outbox
@@ -919,7 +920,7 @@ impl<H: SyncHost> Session<'_, H> {
         active: &mut ActiveWriter,
         covered: &VersionVector,
     ) -> Result<bool, String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         if !outbox
             .entries()
@@ -954,7 +955,7 @@ impl<H: SyncHost> Session<'_, H> {
         if requests.is_empty() {
             return;
         }
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await;
         for request in requests {
             let outcome = match outbox.as_mut() {

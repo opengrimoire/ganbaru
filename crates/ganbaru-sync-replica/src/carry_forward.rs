@@ -9,7 +9,7 @@
 //! that a failure leaves behind is prepended to the next replacement's bundle, and a service
 //! start imports it into the open vault, where its operations are already stored.
 
-use super::writer::SyncFiles;
+use super::writer::{SpaceFiles, SyncFiles};
 use ganbaru_atomic_files::{FileAccess, StagedFile, create_directories_within};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::assets::{AssetClass, CONTENT_TYPE_EXTENSIONS, UNKNOWN_EXTENSION, is_sha256_hex};
@@ -202,7 +202,7 @@ async fn export_with(
     {
         // Operations of another log cannot apply under this charter, so nothing carries and a
         // bundle left from the old log is dropped.
-        remove_bundle(files)?;
+        remove_bundle(&files.space(&ctx.space))?;
         return Ok(None);
     }
     let staged = verified_replacement_vector(
@@ -234,9 +234,9 @@ async fn export_with(
     if bytes.len() > MAX_BUNDLE_BYTES {
         return Err("local sync operations exceed the carry-forward limit".to_string());
     }
-    std::fs::create_dir_all(&files.directory)
-        .map_err(|error| format!("create sync directory: {error}"))?;
-    ganbaru_handoff::pairing::write_private_file_atomically(&files.carry_path(), &bytes)?;
+    let space_files = files.space(&exported.ctx.space);
+    space_files.create_directory()?;
+    ganbaru_handoff::pairing::write_private_file_atomically(&space_files.carry_path(), &bytes)?;
     Ok(Some(exported))
 }
 
@@ -295,7 +295,7 @@ async fn import_bundle(
             report.refused_foreign
         );
     }
-    remove_bundle(files)?;
+    remove_bundle(&files.space(&ctx.space))?;
     Ok(Some(report))
 }
 
@@ -303,7 +303,7 @@ async fn import_bundle(
 /// The size is checked on the opened file before reading, and the read stops one byte past the
 /// limit, so an oversized or growing file is refused without loading it.
 fn read_bundle(files: &SyncFiles, ctx: &SpaceContext) -> Result<Option<Vec<Vec<u8>>>, String> {
-    let file = match std::fs::File::open(files.carry_path()) {
+    let file = match std::fs::File::open(files.space(&ctx.space).carry_path()) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("read carry-forward bundle: {error}")),
@@ -432,7 +432,7 @@ fn copy_verified(
     Ok(true)
 }
 
-pub(crate) fn remove_bundle(files: &SyncFiles) -> Result<(), String> {
+pub(crate) fn remove_bundle(files: &SpaceFiles) -> Result<(), String> {
     match std::fs::remove_file(files.carry_path()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

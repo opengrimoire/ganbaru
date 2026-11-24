@@ -20,6 +20,7 @@ pub mod chat_remembered_approvals;
 pub mod chat_usage;
 pub mod codec;
 pub mod crypto;
+pub mod device_root;
 pub mod hlc;
 pub mod ids;
 pub mod keys;
@@ -50,6 +51,7 @@ pub use crypto::{
     ChainLink, CryptoError, EncryptionKeyPair, EncryptionPublicKey, KeyEnvelope, KeyId, SpaceKey,
     Subkey,
 };
+pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{
     DEVICE_OWNER_TAG_HEX_CHARS, DerivedKeyError, GroupId, GroupMask, OpId, PENDING_KEY_PREFIX,

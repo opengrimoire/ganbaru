@@ -8,7 +8,7 @@ use crate::carry_forward;
 use crate::outbox::Outbox;
 use crate::peers::anchor_pin::AnchorPin;
 use crate::peers::discovery_keys::DiscoveryKeys;
-use crate::writer::{SyncFiles, SyncKey, SyncKeyStore, WriterRecord, read_record, write_record};
+use crate::writer::{SpaceFiles, WriterRecord, read_record, write_record};
 use ganbaru_sync::local;
 use sqlx::SqliteConnection;
 
@@ -17,7 +17,7 @@ use sqlx::SqliteConnection;
 /// because that database was restored from before the space was founded; a Reset that crashes
 /// after clearing the database must still found anew on the next pass. A crash before the
 /// database is cleared leaves the old log without a high-water until the anchor sequences again.
-pub fn forget_high_water(files: &SyncFiles) -> Result<(), String> {
+pub fn forget_high_water(files: &SpaceFiles) -> Result<(), String> {
     let path = files.record_path();
     match read_record(&path) {
         Ok(Some(record)) if record.sequenced.is_some() => write_record(
@@ -55,31 +55,20 @@ pub async fn reset_database(conn: &mut SqliteConnection) -> Result<(), String> {
         .map_err(|error| format!("reset sync state: {error}"))
 }
 
-/// Removes this installation's writer state of a vault: the proposal outbox, a carry-forward
-/// bundle, the writer keys its record names, and the record, which all belong to the cleared
-/// chain. The outbox goes first so a crash part way never leaves proposals for the old charter
-/// beside a fresh record; the anchor refuses such proposals anyway because they name the old
-/// charter. The device key and the anchor keys stay, so the new charter names the same device and
-/// admin keys. Run it after [`reset_database`]: a crash between the two leaves a record whose
-/// writer the space lacks, which the next pass replaces with a successor. Key stores may block,
-/// so callers run this off the async runtime.
-pub fn remove_installation_state(files: &SyncFiles, keys: &dyn SyncKeyStore) -> Result<(), String> {
+/// Removes this installation's writer state of a space: the proposal outbox, the anchor pin,
+/// the discovery keys, a carry-forward bundle, and the writer record, which all belong to the
+/// cleared chain. The outbox goes first so a crash part way never leaves proposals for the old
+/// charter beside a fresh record; the anchor refuses such proposals anyway because they name
+/// the old charter. The device key and the root secret stay, so the new charter names the same
+/// device and admin keys, and the next writer derives at a fresh index. Run it after
+/// [`reset_database`]: a crash between the two leaves a record whose writer the space lacks,
+/// which the next pass replaces with a successor.
+pub fn remove_installation_state(files: &SpaceFiles) -> Result<(), String> {
     Outbox::remove(&files.outbox_path())?;
     AnchorPin::remove(&files.anchor_path())?;
     DiscoveryKeys::remove(&files.discovery_keys_path())?;
     carry_forward::remove_bundle(files)?;
     let record_path = files.record_path();
-    // An unreadable record names no key this installation can still find, and the reset
-    // removes it either way.
-    if let Ok(Some(record)) = read_record(&record_path) {
-        for writer_id in record
-            .retired_keys
-            .iter()
-            .chain(std::iter::once(&record.writer_id))
-        {
-            keys.remove(&files.vault_id, SyncKey::Writer(writer_id))?;
-        }
-    }
     match std::fs::remove_file(&record_path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

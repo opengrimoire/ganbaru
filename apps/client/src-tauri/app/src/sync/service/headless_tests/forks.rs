@@ -12,7 +12,7 @@ use crate::vault::process_managers::ProcessManagers;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{Engine, SpaceContext, local};
-use ganbaru_sync_contracts::Seq;
+use ganbaru_sync_contracts::{Seq, SpaceId};
 use ganbaru_sync_replica::now_ms;
 use ganbaru_sync_replica::service::{
     HeadlessPass, ensure_device_key, headless_pass_with, sync_files,
@@ -98,7 +98,9 @@ async fn try_pass(config_dir: &Path, label: &str) -> Result<HeadlessPass, String
 
 /// The writer id the phone's writer record names.
 fn recorded_writer(config_dir: &Path) -> String {
-    let files = sync_files(&open_host(config_dir), VAULT_ID).expect("phone sync files");
+    let files = sync_files(&open_host(config_dir), VAULT_ID)
+        .expect("phone sync files")
+        .space(&SpaceId::personal(VAULT_ID));
     read_record(&files.record_path())
         .expect("read writer record")
         .expect("writer record")
@@ -135,7 +137,9 @@ impl LinkedPhone {
 /// The phone's active writer, as its next pass loads it.
 async fn phone_writer(config_dir: &Path, pool: &SqlitePool, ctx: &SpaceContext) -> ActiveWriter {
     let host = open_host(config_dir);
-    let files = sync_files(&host, VAULT_ID).expect("phone sync files");
+    let files = sync_files(&host, VAULT_ID)
+        .expect("phone sync files")
+        .space(&SpaceId::personal(VAULT_ID));
     let keys = host.key_store().expect("phone key store");
     let device_key = ensure_device_key(&host, VAULT_ID)
         .await

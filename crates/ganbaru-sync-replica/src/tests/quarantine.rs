@@ -6,7 +6,7 @@ use crate::quarantine::{MAX_QUARANTINE_BYTES, Quarantine};
 #[test]
 fn quarantine_persists_devices_until_lifted_and_refuses_malformed_files() {
     let directory = TestDirectory::new("quarantine");
-    let path = directory.files().quarantine_path();
+    let path = directory.vault_files().quarantine_path();
     let mut quarantine = Quarantine::load(&path).expect("missing file is empty");
     assert!(quarantine.devices().is_empty());
 

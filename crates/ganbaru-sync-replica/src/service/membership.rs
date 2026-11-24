@@ -48,7 +48,7 @@ impl<H: SyncHost> Session<'_, H> {
             if let Some(charter) = installed {
                 return Ok(Some(self.pinned_charter(&charter)));
             }
-            let record_path = self.files.record_path();
+            let record_path = self.space_files.record_path();
             let record = blocking(move || crate::writer::read_record(&record_path)).await?;
             reset::refuse_refounding(record.as_ref())?;
             let Some(person) = self.host.person_key(&self.ctx.person_key).await? else {
@@ -188,7 +188,7 @@ impl<H: SyncHost> Session<'_, H> {
                 .await
                 .map_err(|error| format!("read sync authorization: {error}"))?
         };
-        let path = self.files.discovery_keys_path();
+        let path = self.space_files.discovery_keys_path();
         let vault_id = self.files.vault_id.clone();
         let now = now_ms()?;
         let keys =
@@ -291,7 +291,7 @@ impl<H: SyncHost> Session<'_, H> {
                     }
                 }
             }
-            let path = self.files.outbox_path();
+            let path = self.space_files.outbox_path();
             let mut outbox = blocking(move || Outbox::load(&path)).await?;
             if !changes.enroll.is_empty() || !changes.remove.is_empty() {
                 authority::queue_reconciliation(
@@ -356,7 +356,7 @@ impl<H: SyncHost> Session<'_, H> {
         };
         let mut outbox = None;
         if matches!(anchor, Ok(false)) {
-            let path = self.files.outbox_path();
+            let path = self.space_files.outbox_path();
             outbox = Some(blocking(move || Outbox::load(&path)).await);
         }
         for request in requests {

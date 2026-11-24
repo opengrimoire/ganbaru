@@ -7,7 +7,7 @@ use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::local::{self, LocalWriterHead};
 use ganbaru_sync::{Engine, SpaceContext, WriterState};
 use ganbaru_sync_contracts::{
-    AdminKeyPair, DeviceKeyPair, DeviceKind, RecoverySeed, WriterPublicKey,
+    AdminKeyPair, DeviceKeyPair, DeviceKind, RecoverySeed, SpaceId, WriterPublicKey,
 };
 use ganbaru_sync_replica::authority::{self, AnchorKeys, Enrollment, Founding, ensure_charter};
 use ganbaru_sync_replica::writer::{
@@ -25,13 +25,13 @@ const RECEIVING_DEVICE: &str = "receiver";
 struct MemoryKeys(Mutex<HashMap<String, Vec<u8>>>);
 
 impl MemoryKeys {
-    fn reference(vault_id: &str, key: SyncKey<'_>) -> String {
+    fn reference(vault_id: &str, key: SyncKey) -> String {
         format!("{vault_id}:{key:?}")
     }
 }
 
 impl SyncKeyStore for MemoryKeys {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         Ok(self
             .0
             .lock()
@@ -40,7 +40,7 @@ impl SyncKeyStore for MemoryKeys {
             .cloned())
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         self.0
             .lock()
             .unwrap()
@@ -48,7 +48,7 @@ impl SyncKeyStore for MemoryKeys {
         Ok(())
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         self.0
             .lock()
             .unwrap()
@@ -212,7 +212,7 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
     let mut conn = pool.acquire().await.unwrap();
     let ctx = sync_context(&mut conn, &vault_id, now).await;
     let mut owner = create_writer(
-        &owner_files,
+        &owner_files.space(&SpaceId::personal(&vault_id)),
         &keys,
         SuccessorPlan::default(),
         &anchor_keys().device,
@@ -242,7 +242,7 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
     let mut conn = pool.acquire().await.unwrap();
     sync_context(&mut conn, &vault_id, now).await;
     let mut receiver = create_writer(
-        &files,
+        &files.space(&SpaceId::personal(&vault_id)),
         &keys,
         SuccessorPlan::default(),
         &receiver_device(),
@@ -298,7 +298,12 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
         .await
         .unwrap_err();
     assert_eq!(error, "failpoint replace.before_restore");
-    assert!(!files.carry_path().exists());
+    assert!(
+        !files
+            .space(&SpaceId::personal(&vault_id))
+            .carry_path()
+            .exists()
+    );
     assert_eq!(
         notes(&staging).await,
         [
@@ -349,7 +354,12 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
             state: WriterState::Active
         }
     );
-    assert!(!files.carry_path().exists());
+    assert!(
+        !files
+            .space(&SpaceId::personal(&vault_id))
+            .carry_path()
+            .exists()
+    );
     fs::remove_dir_all(parent).unwrap();
 }
 
@@ -386,7 +396,7 @@ async fn replacement_carries_the_anchors_unsent_authorization_entries() {
         .await
         .unwrap();
     let mut owner = create_writer(
-        &owner_files,
+        &owner_files.space(&SpaceId::personal(&vault_id)),
         &keys,
         SuccessorPlan::default(),
         &anchor.device,
@@ -452,7 +462,12 @@ async fn replacement_carries_the_anchors_unsent_authorization_entries() {
     );
     drop(conn);
     registry.close_all().await.unwrap();
-    assert!(!owner_files.carry_path().exists());
+    assert!(
+        !owner_files
+            .space(&SpaceId::personal(&vault_id))
+            .carry_path()
+            .exists()
+    );
     fs::remove_dir_all(parent).unwrap();
 }
 
@@ -478,7 +493,7 @@ async fn failed_carry_keeps_the_live_vault() {
     let mut conn = pool.acquire().await.unwrap();
     let ctx = sync_context(&mut conn, &vault_id, now).await;
     let mut owner = create_writer(
-        &owner_files,
+        &owner_files.space(&SpaceId::personal(&vault_id)),
         &keys,
         SuccessorPlan::default(),
         &anchor_keys().device,
@@ -503,7 +518,7 @@ async fn failed_carry_keeps_the_live_vault() {
     let mut conn = pool.acquire().await.unwrap();
     sync_context(&mut conn, &vault_id, now).await;
     let mut receiver = create_writer(
-        &files,
+        &files.space(&SpaceId::personal(&vault_id)),
         &keys,
         SuccessorPlan::default(),
         &receiver_device(),
@@ -537,7 +552,7 @@ async fn failed_carry_keeps_the_live_vault() {
     )
     .await
     .unwrap();
-    let bundle = fs::read(files.carry_path()).unwrap();
+    let bundle = fs::read(files.space(&SpaceId::personal(&vault_id)).carry_path()).unwrap();
 
     // The copy claims the receiver's head with a hash its log never held.
     let pool = registry
@@ -573,6 +588,9 @@ async fn failed_carry_keeps_the_live_vault() {
             state: WriterState::Active
         }
     );
-    assert_eq!(fs::read(files.carry_path()).unwrap(), bundle);
+    assert_eq!(
+        fs::read(files.space(&SpaceId::personal(&vault_id)).carry_path()).unwrap(),
+        bundle
+    );
     fs::remove_dir_all(parent).unwrap();
 }

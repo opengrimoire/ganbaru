@@ -322,7 +322,7 @@ impl KeyFiles {
         Self { directory }
     }
 
-    fn path(&self, vault_id: &str, key: SyncKey<'_>) -> PathBuf {
+    fn path(&self, vault_id: &str, key: SyncKey) -> PathBuf {
         let digest = Sha256::digest(key_reference(vault_id, key).as_bytes());
         let mut name = String::with_capacity(digest.len() * 2);
         for byte in digest {
@@ -333,17 +333,17 @@ impl KeyFiles {
 }
 
 impl SyncKeyStore for KeyFiles {
-    fn read(&self, vault_id: &str, key: SyncKey<'_>) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
         read_small(&self.path(vault_id, key))
     }
 
-    fn write(&self, vault_id: &str, key: SyncKey<'_>, secret: &[u8]) -> Result<(), String> {
+    fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
         ganbaru_atomic_files::create_private_directories(&self.directory)
             .map_err(|error| format!("create key directory: {error}"))?;
         write_private(&self.path(vault_id, key), secret)
     }
 
-    fn remove(&self, vault_id: &str, key: SyncKey<'_>) -> Result<(), String> {
+    fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
         remove_if_present(&self.path(vault_id, key))
     }
 }

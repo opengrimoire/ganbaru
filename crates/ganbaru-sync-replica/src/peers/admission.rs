@@ -122,8 +122,12 @@ pub struct MemberAdmission {
     by_fingerprint: BTreeMap<String, Enrolled>,
     /// The devices each shared space enrolled.
     shared: BTreeMap<SpaceId, BTreeMap<String, Enrolled>>,
+    /// The anchor device each shared space's selected log names.
+    shared_anchors: BTreeMap<SpaceId, String>,
     quarantined: BTreeSet<String>,
     anchor_device_id: String,
+    /// The device whose listener this admission serves, once [`Self::served_by`] names it.
+    own_device_id: Option<String>,
     takes_proposals: bool,
     answers_forwards: bool,
 }
@@ -138,8 +142,10 @@ impl MemberAdmission {
             space: SpaceId::personal(vault_id),
             by_fingerprint: enrollments(view),
             shared: BTreeMap::new(),
+            shared_anchors: BTreeMap::new(),
             quarantined: quarantined.clone(),
             anchor_device_id: view.anchor_device_id.clone(),
+            own_device_id: None,
             takes_proposals: false,
             answers_forwards: false,
         }
@@ -152,16 +158,45 @@ impl MemberAdmission {
     pub fn with_space(mut self, space: SpaceId, view: &AuthorizationView) -> Self {
         if space != self.space {
             self.shared.insert(space, enrollments(view));
+            self.shared_anchors
+                .insert(space, view.anchor_device_id.clone());
+        }
+        self
+    }
+
+    /// Marks `departing` as removed in the shared space `space`: the devices a pending removal
+    /// at its selected head names, every device of a removed person among them. They keep
+    /// record exchange, which is how they learn the removal, and get nothing else, although the
+    /// removal completes only once the anchor's key epoch follows it.
+    #[must_use]
+    pub fn with_departing(mut self, space: SpaceId, departing: &[String]) -> Self {
+        if let Some(devices) = self.shared.get_mut(&space) {
+            for enrolled in devices.values_mut() {
+                if departing.contains(&enrolled.device_id) {
+                    enrolled.removed = true;
+                }
+            }
         }
         self
     }
 
     /// The admission of the listener of `own_device_id`, which takes authorization proposals
-    /// exactly when the selected log names it as the anchor.
+    /// for each space whose selected log names it as the anchor.
     #[must_use]
     pub fn served_by(mut self, own_device_id: &str) -> Self {
         self.takes_proposals = self.anchor_device_id == own_device_id;
+        self.own_device_id = Some(own_device_id.to_string());
         self
+    }
+
+    /// Whether the listener answers proposals for `space`, because it anchors that space's log.
+    fn anchors(&self, space: &SpaceId) -> bool {
+        if *space == self.space {
+            return self.takes_proposals;
+        }
+        self.own_device_id
+            .as_ref()
+            .is_some_and(|own| self.shared_anchors.get(space) == Some(own))
     }
 
     /// The admission of a server listener, which hands the proposals it holds to the anchor
@@ -251,10 +286,10 @@ impl MemberAdmission {
     /// enrolled in that space, and only record exchange when the space's selected log removed
     /// that device. A space the listener does not hold is answered like one that never
     /// enrolled the device. The space handshake names no space and is answered for a device
-    /// any space enrolled. A proposal is answered only by the anchor's listener, and a forward
-    /// request never, since the coordinator holds proposals for an anchor that is not
-    /// reachable directly; both are of the personal space. A phone runs a member listener
-    /// only while the app is in the foreground.
+    /// any space enrolled. A proposal is answered only by the listener of the anchor of the
+    /// space it names, and a forward request never, since the coordinator holds proposals for
+    /// an anchor that is not reachable directly. A phone runs a member listener only while the
+    /// app is in the foreground.
     pub fn request(
         &self,
         fingerprint: &str,
@@ -273,7 +308,7 @@ impl MemberAdmission {
         };
         let enrolled = self.enrolled_in(devices, fingerprint, request.is_record_exchange())?;
         match request {
-            ControlMessage::SyncPropose { .. } if !(personal && self.takes_proposals) => {
+            ControlMessage::SyncPropose { .. } if !self.anchors(&space) => {
                 return Err(MemberRefusal::Proposal);
             }
             ControlMessage::SyncForward { .. } if !(personal && self.answers_forwards) => {

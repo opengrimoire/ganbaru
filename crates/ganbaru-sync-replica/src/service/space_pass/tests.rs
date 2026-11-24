@@ -4,6 +4,7 @@
 //! never offers a space that does not show the coordinator, starts key epochs of every shared
 //! space, and moves the files each space reaches in both directions.
 
+mod enrollment;
 mod own_devices;
 
 use super::{install_shared_charter, unknown_proposal_space};
@@ -178,6 +179,8 @@ struct HostParts {
     pools: DatabasePoolRegistry,
     keys: Arc<MemoryKeyStore>,
     dialer: Arc<dyn SyncDialer>,
+    /// Whether the host opens the person key, as a desktop does and a server never does.
+    holds_person_key: bool,
 }
 
 impl Drop for HostParts {
@@ -231,7 +234,7 @@ impl SyncHost for TestHost {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         let person = person();
-        Ok((person.public_key() == *public_key).then_some(person))
+        Ok((self.0.holds_person_key && person.public_key() == *public_key).then_some(person))
     }
 
     async fn create_identity(&self, _pool: &SqlitePool) -> Result<bool, String> {
@@ -293,6 +296,16 @@ struct Device {
 impl Device {
     /// A device with a migrated vault that holds the test person identity.
     async fn new(device_id: &str, dialer: Arc<dyn SyncDialer>) -> Self {
+        Self::with_person_key(device_id, dialer, true).await
+    }
+
+    /// A device with a migrated vault that holds the test person identity, and opens the
+    /// person key when `holds_person_key`.
+    async fn with_person_key(
+        device_id: &str,
+        dialer: Arc<dyn SyncDialer>,
+        holds_person_key: bool,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
             "ganbaru-space-pass-{device_id}-{}-{}",
@@ -313,6 +326,7 @@ impl Device {
             pools: DatabasePoolRegistry::default(),
             keys: Arc::default(),
             dialer,
+            holds_person_key,
         }));
         let database = host.active_database_path().expect("database path");
         ganbaru_db::test_support::write_migrated_database(&database)
@@ -426,6 +440,91 @@ impl Device {
     }
 }
 
+/// What a device linked to the coordinator dials through, so a test can watch or cut it.
+struct Link {
+    dialed: Arc<Mutex<Vec<Dialed>>>,
+    unreachable: Arc<Mutex<Option<String>>>,
+    offline: Arc<AtomicBool>,
+}
+
+impl Link {
+    fn new() -> Self {
+        Self {
+            dialed: Arc::default(),
+            unreachable: Arc::default(),
+            offline: Arc::default(),
+        }
+    }
+
+    fn dialer(&self, coordinator: &Device) -> Arc<dyn SyncDialer> {
+        Arc::new(HubDialer {
+            device: coordinator.clone(),
+            dialed: self.dialed.clone(),
+            unreachable: self.unreachable.clone(),
+            offline: self.offline.clone(),
+        })
+    }
+}
+
+/// Pairs `device` with `coordinator` as a computer named `label`, the way the linking flow
+/// does: the coordinator enrolls it in the personal space and the device pins the coordinator.
+async fn link_to(coordinator: &Device, device: &Device, label: &str) {
+    let now = i64::try_from(crate::now_ms().expect("clock")).expect("clock range");
+    let invitation = coordinator
+        .host
+        .pairing()
+        .create_invitation(
+            "127.0.0.1:9".parse().expect("endpoint"),
+            VAULT_ID.to_string(),
+            protocol::test_compatibility(),
+            now,
+        )
+        .expect("create invitation");
+    let certificate = device.host.pairing().certificate().expect("certificate");
+    let device_key = ensure_device_key(&device.host, VAULT_ID)
+        .await
+        .expect("device key");
+    coordinator
+        .host
+        .pairing()
+        .enroll_peer(
+            Enrollment {
+                invitation_id: &invitation.invitation_id,
+                secret: &invitation.secret,
+                vault_id: VAULT_ID,
+                device_id: &device.host.0.device_id,
+                device_label: label,
+                device_kind: DeviceKind::Computer,
+                certificate_b64: &encode_certificate(&certificate),
+                sync_device_key: &protocol::encode_sync_device_key(&device_key),
+                sync_admin_key: None,
+            },
+            now,
+        )
+        .expect("enroll device");
+    coordinator.pass().await;
+    let charter = coordinator
+        .runtime
+        .pairing_charter()
+        .expect("pairing charter")
+        .expect("the coordinator founded the personal space");
+    device
+        .host
+        .pairing()
+        .record_enrolled(
+            &invitation,
+            coordinator
+                .host
+                .pairing()
+                .certificate()
+                .expect("coordinator certificate")
+                .as_ref(),
+            None,
+            Some(charter),
+        )
+        .expect("pin coordinator");
+}
+
 /// A coordinator and a computer linked to it, with what the computer dialed.
 struct Pair {
     coordinator: Device,
@@ -438,80 +537,24 @@ struct Pair {
 impl Pair {
     /// Links the two devices and runs passes until the member holds the personal space.
     async fn linked() -> Self {
+        Self::linked_with(true).await
+    }
+
+    /// Links the two devices, the member opening the person key when `member_holds_person_key`,
+    /// and runs passes until the member holds the personal space.
+    async fn linked_with(member_holds_person_key: bool) -> Self {
         let coordinator = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
-        let dialed: Arc<Mutex<Vec<Dialed>>> = Arc::default();
-        let unreachable: Arc<Mutex<Option<String>>> = Arc::default();
-        let offline: Arc<AtomicBool> = Arc::default();
-        let member = Device::new(
-            MEMBER,
-            Arc::new(HubDialer {
-                device: coordinator.clone(),
-                dialed: dialed.clone(),
-                unreachable: unreachable.clone(),
-                offline: offline.clone(),
-            }),
-        )
-        .await;
-        let now = i64::try_from(crate::now_ms().expect("clock")).expect("clock range");
-        let invitation = coordinator
-            .host
-            .pairing()
-            .create_invitation(
-                "127.0.0.1:9".parse().expect("endpoint"),
-                VAULT_ID.to_string(),
-                protocol::test_compatibility(),
-                now,
-            )
-            .expect("create invitation");
-        let certificate = member.host.pairing().certificate().expect("certificate");
-        let device_key = ensure_device_key(&member.host, VAULT_ID)
-            .await
-            .expect("member device key");
-        coordinator
-            .host
-            .pairing()
-            .enroll_peer(
-                Enrollment {
-                    invitation_id: &invitation.invitation_id,
-                    secret: &invitation.secret,
-                    vault_id: VAULT_ID,
-                    device_id: MEMBER,
-                    device_label: "Laptop",
-                    device_kind: DeviceKind::Computer,
-                    certificate_b64: &encode_certificate(&certificate),
-                    sync_device_key: &protocol::encode_sync_device_key(&device_key),
-                    sync_admin_key: None,
-                },
-                now,
-            )
-            .expect("enroll member");
-        coordinator.pass().await;
-        let charter = coordinator
-            .runtime
-            .pairing_charter()
-            .expect("pairing charter")
-            .expect("the coordinator founded the personal space");
-        member
-            .host
-            .pairing()
-            .record_enrolled(
-                &invitation,
-                coordinator
-                    .host
-                    .pairing()
-                    .certificate()
-                    .expect("coordinator certificate")
-                    .as_ref(),
-                None,
-                Some(charter),
-            )
-            .expect("pin coordinator");
+        let link = Link::new();
+        let member =
+            Device::with_person_key(MEMBER, link.dialer(&coordinator), member_holds_person_key)
+                .await;
+        link_to(&coordinator, &member, "Laptop").await;
         let pair = Self {
             coordinator,
             member,
-            dialed,
-            unreachable,
-            offline,
+            dialed: link.dialed,
+            unreachable: link.unreachable,
+            offline: link.offline,
         };
         pair.settle().await;
         pair

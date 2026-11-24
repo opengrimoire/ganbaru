@@ -9,6 +9,7 @@ pub mod calendar;
 pub mod chat;
 pub mod contacts;
 pub mod distractions;
+pub mod enrollment;
 pub mod focus;
 pub mod music;
 pub mod notes;
@@ -33,6 +34,7 @@ pub const VAULT_DOMAINS: &[&DomainManifest] = &[
     &distractions::DOMAIN,
     &notes::DOMAIN,
     &chat::DOMAIN,
+    &enrollment::DOMAIN,
 ];
 
 /// The vault manifest with the scope rules of its domains.

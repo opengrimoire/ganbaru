@@ -492,6 +492,79 @@ fn a_removed_device_identity_never_returns_and_owner_devices_leave_only_by_admin
     });
 }
 
+/// Handoff device ids are not derived from device keys, so a person who learns another
+/// person's device id can claim it first. The claim only ever holds the claimer's own keys:
+/// the real device is refused rather than merged into it, cannot be taken over, and enrolls
+/// under any other id.
+#[test]
+fn a_squatted_device_id_stays_bound_to_the_squatters_keys() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 612).await;
+        let owner = anchor_device_key(&person());
+        let edit = AccessLevel::CanEdit.capabilities();
+        let squatter = guest(0x77);
+        let victim = guest(0x78);
+        for holder in [&squatter, &victim] {
+            propose(&mut anchor, &owner, admit(&holder.public_key(), edit, None))
+                .await
+                .unwrap();
+        }
+        join(&mut anchor, &squatter, "victim.laptop", 1).await;
+        let squatted = view(&mut anchor)
+            .await
+            .devices
+            .into_iter()
+            .find(|device| device.device_id == "victim.laptop")
+            .unwrap();
+        assert_eq!(squatted.device_key, device_key(&squatter, 1).public_key());
+        assert_eq!(
+            squatted.tls_fingerprint,
+            tls_digest(&tls_identity_at(101).0)
+        );
+
+        // The victim's device under the same id is refused, owner devices included.
+        let claim = person_device(&victim, "victim.laptop", 2, 102);
+        assert_eq!(
+            propose(&mut anchor, &device_key(&victim, 2), claim).await,
+            Err(ProposalRejection::AlreadyEnrolled)
+        );
+        let owner_squat = person_device(&squatter, &device_id(1), 3, 103);
+        assert_eq!(
+            propose(&mut anchor, &device_key(&squatter, 3), owner_squat).await,
+            Err(ProposalRejection::AlreadyEnrolled)
+        );
+
+        // The victim cannot remove the squatted device as its own.
+        join(&mut anchor, &victim, "victim.desktop", 4).await;
+        let takeover = Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: victim.public_key(),
+            device_id: "victim.laptop".to_owned(),
+        });
+        assert!(
+            propose(&mut anchor, &device_key(&victim, 4), takeover)
+                .await
+                .is_err()
+        );
+
+        // Removing the squatter burns the id: it never returns, even to the victim.
+        propose(&mut anchor, &owner, remove_person(&squatter.public_key()))
+            .await
+            .unwrap();
+        assert!(removed_at(&view(&mut anchor).await, "victim.laptop").is_some());
+        let retry = person_device(&victim, "victim.laptop", 5, 105);
+        assert_eq!(
+            propose(&mut anchor, &device_key(&victim, 5), retry).await,
+            Err(ProposalRejection::AlreadyEnrolled)
+        );
+        let fresh = person_device(&victim, "victim.laptop-2", 5, 105);
+        assert!(
+            propose(&mut anchor, &device_key(&victim, 5), fresh)
+                .await
+                .is_ok()
+        );
+    });
+}
+
 #[test]
 fn removing_a_person_removes_every_device_of_theirs_and_rotates_the_discovery_key() {
     block_on(async {

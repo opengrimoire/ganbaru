@@ -125,12 +125,20 @@ async fn discovered_members<H: SyncHost>(
     host.discover_members(vault_id, &fingerprints).await
 }
 
+/// The selected authorization state of a shared space, with the devices a pending removal at
+/// its head names.
+struct SharedAuthorization {
+    space: SpaceId,
+    view: AuthorizationView,
+    departing: Vec<String>,
+}
+
 /// The selected authorization state of each shared space the active vault holds. A shared
 /// space without a selected log is left out, since it enrolls no device yet.
 async fn shared_authorizations<H: SyncHost>(
     host: &H,
     vault_id: &str,
-) -> Result<Vec<(SpaceId, AuthorizationView)>, String> {
+) -> Result<Vec<SharedAuthorization>, String> {
     let pool = host.connect_for_sync().await?;
     let mut conn = pool
         .acquire()
@@ -140,21 +148,31 @@ async fn shared_authorizations<H: SyncHost>(
         .await
         .map_err(|error| format!("read sync spaces: {error}"))?;
     let personal = SpaceId::personal(vault_id);
+    let engine = Engine::vault();
     let mut views = Vec::new();
     for ctx in contexts.iter().filter(|ctx| ctx.space != personal) {
-        let view = Engine::vault()
+        let view = engine
             .authorization(&mut conn, ctx)
             .await
             .map_err(|error| format!("read sync authorization: {error}"))?;
         if let Some(view) = view {
-            views.push((ctx.space, view));
+            let departing = engine
+                .pending_removal_devices(&mut conn, ctx)
+                .await
+                .map_err(|error| format!("read the pending sync removal: {error}"))?;
+            views.push(SharedAuthorization {
+                space: ctx.space,
+                view,
+                departing,
+            });
         }
     }
     Ok(views)
 }
 
 /// Admission of the active vault's member listener: the selected log of each space it holds
-/// and this installation's quarantine. `None` while sync does not run there.
+/// and this installation's quarantine. A shared space serves a device only while neither the
+/// device nor its person is removed or leaving. `None` while sync does not run there.
 pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmission>, String> {
     let Some((vault_id, view)) = selected_authorization(host).await? else {
         return Ok(None);
@@ -165,12 +183,14 @@ pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmi
     let admission =
         MemberAdmission::new(&vault_id, &view, quarantined.devices()).served_by(&own_device_id);
     Ok(Some(
-        shared_authorizations(host, &vault_id)
-            .await?
-            .iter()
-            .fold(admission, |admission, (space, view)| {
-                admission.with_space(*space, view)
-            }),
+        shared_authorizations(host, &vault_id).await?.iter().fold(
+            admission,
+            |admission, shared| {
+                admission
+                    .with_space(shared.space, &shared.view)
+                    .with_departing(shared.space, &shared.departing)
+            },
+        ),
     ))
 }
 

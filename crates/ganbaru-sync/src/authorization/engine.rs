@@ -4,10 +4,10 @@
 
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, ChainLink, Digest32, Entry, KeyEnvelope, KeyEpoch,
-    PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal, ProposalRejection, Seq,
-    Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey, SpaceKind, SpaceMembership,
-    VersionVector, WriterId, sign_device_proposal,
+    AdminPublicKey, AuthorizationRecord, ChainLink, DeviceCertificate, Digest32, Entry,
+    KeyEnvelope, KeyEpoch, PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal,
+    ProposalRejection, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey,
+    SpaceKind, SpaceMembership, VersionVector, WriterId, sign_device_proposal,
 };
 use sqlx::{Connection, SqliteConnection};
 use std::collections::BTreeMap;
@@ -440,6 +440,30 @@ impl Engine {
         Ok(Ok(Some(revision)))
     }
 
+    /// The owner's live devices in this shared space, other than its anchor, that the selected
+    /// log of the parent space removed; empty for a personal space or while the parent is not
+    /// held here. The anchor removes each with an admin removal entry, the only way an owner's
+    /// device leaves, so a device the owner removed from the parent leaves the child too.
+    pub async fn removed_in_parent(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Vec<String>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(charter) = load_charter(conn, ctx.space).await? else {
+            return Ok(Vec::new());
+        };
+        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+            return Ok(Vec::new());
+        };
+        let (Some(child), Some(parent)) =
+            (select(conn, ctx.space).await?, select(conn, parent).await?)
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(child.state.removed_in(&parent.state, child.state.owner()))
+    }
+
     /// Mirrors the members of the parent space into this inheriting child space, on its anchor:
     /// each person live in the parent, its owner with every capability, holds an inherited grant
     /// here of what they hold there, with no end date of its own, and an inherited grant of a
@@ -457,7 +481,7 @@ impl Engine {
         ctx: &SpaceContext,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         log::ensure_space(conn, ctx.space).await?;
         let Some(charter) = load_charter(conn, ctx.space).await? else {
@@ -548,7 +572,7 @@ impl Engine {
         ctx: &SpaceContext,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         log::ensure_space(conn, ctx.space).await?;
         let Some(selection) = select(conn, ctx.space).await? else {
@@ -599,7 +623,7 @@ impl Engine {
         inherited: bool,
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
-        discovery_keys: &mut dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES],
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
     ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
         let mut revisions = Vec::new();
         for entry in entries {
@@ -821,7 +845,15 @@ impl Engine {
                         Sequencing::DeviceKey { envelope }
                     }
                     Entry::KeyEpoch(_) => return Ok(Err(ProposalRejection::AnchorOnly)),
-                    Entry::PersonDevice(_) => Sequencing::Empty,
+                    Entry::PersonDevice(device) => {
+                        let certificate = &device.certificate.certificate;
+                        if let Err(rejection) =
+                            parent_vouches(&mut tx, ctx.space, &state, certificate).await?
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Empty
+                    }
                     Entry::PersonAdmit(_) | Entry::PersonAccess(_) => {
                         let narrowing = match narrowing_of(
                             &mut tx, ctx.space, &state, entry, inherited, covered,
@@ -1093,6 +1125,34 @@ async fn bind_cutoffs(
             ))
         })
         .collect()
+}
+
+/// On the anchor, whether a person device entry of the owner of `space`, whose selected state
+/// is `state`, follows from the parent space: a shared space admits the owner's device only
+/// while the parent's selected log holds it live with the certified key and TLS fingerprint,
+/// see [`AuthState::vouches_for`], and holds it back while the parent is not held here. The check
+/// runs only where the anchor sequences, since replicas validate the log without the parent's
+/// state; a person device of anyone but the owner, or in a personal space, is left to the
+/// entry's own checks.
+async fn parent_vouches(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+    certificate: &DeviceCertificate,
+) -> SyncResult<Result<(), ProposalRejection>> {
+    if certificate.person_key != *state.owner() {
+        return Ok(Ok(()));
+    }
+    let Some(charter) = load_charter(conn, space).await? else {
+        return Err(SyncError::ResetRequired("the space has no charter"));
+    };
+    let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+        return Ok(Ok(()));
+    };
+    let Some(parent) = select(conn, parent).await? else {
+        return Ok(Err(ProposalRejection::CatchingUp));
+    };
+    Ok(parent.state.vouches_for(certificate))
 }
 
 /// What a person entry that ends the membership of `device_ids` removes: the removal cutoffs of

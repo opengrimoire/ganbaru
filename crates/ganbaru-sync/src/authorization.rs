@@ -26,10 +26,10 @@ use std::sync::Arc;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceKind,
-    DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope, KeyEnvelope,
-    KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server, SetRole,
-    SignedCharter, SpaceId, SpaceMembership, VersionVector, WriterId,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
+    DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
+    KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
+    SetRole, SignedCharter, SpaceId, SpaceMembership, VersionVector, WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -819,6 +819,50 @@ impl AuthState {
         self.devices.values().any(|device| {
             device.device_key == *device_key || device.tls_fingerprint == *tls_fingerprint
         })
+    }
+
+    /// Whether this chain, as the parent of a shared space, vouches for `certificate`: it names
+    /// the certified device live, of the certified person, with the certified device key and
+    /// TLS fingerprint. A device the chain removed is refused with
+    /// [`ProposalRejection::DeviceRemoved`], one it names with other keys or of another person
+    /// with [`ProposalRejection::UnknownDevice`], and one it does not name yet waits with
+    /// [`ProposalRejection::CatchingUp`] until this replica of the parent catches up.
+    pub(crate) fn vouches_for(
+        &self,
+        certificate: &DeviceCertificate,
+    ) -> Result<(), ProposalRejection> {
+        let device = self
+            .devices
+            .get(&certificate.device_id)
+            .ok_or(ProposalRejection::CatchingUp)?;
+        if device.removed.is_some() {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        if device.person != certificate.person_key
+            || device.device_key != certificate.device_key
+            || device.tls_fingerprint != certificate.tls_fingerprint
+        {
+            return Err(ProposalRejection::UnknownDevice);
+        }
+        Ok(())
+    }
+
+    /// The ids of the live devices of `person` here, other than the anchor, that `parent`
+    /// removed. The anchor removes them so a removal in the parent reaches this space too.
+    pub(crate) fn removed_in(&self, parent: &AuthState, person: &PersonPublicKey) -> Vec<String> {
+        self.devices
+            .iter()
+            .filter(|(device_id, device)| {
+                device.removed.is_none()
+                    && device.person == *person
+                    && **device_id != self.anchor_device_id
+                    && parent
+                        .devices
+                        .get(*device_id)
+                        .is_some_and(|held| held.removed.is_some() && held.person == *person)
+            })
+            .map(|(device_id, _)| device_id.clone())
+            .collect()
     }
 
     /// What `person` holds: every bit for the owner, the union of their grants for anyone else,

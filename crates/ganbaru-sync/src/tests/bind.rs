@@ -854,3 +854,120 @@ fn a_shared_charter_installs_only_as_the_parent_binds_it() {
         }
     });
 }
+
+/// Reset sync state leaves the rows of a shared space as personal copies. Binding the space
+/// again in the new personal log re-homes them, so the space's operations apply to them again
+/// instead of meeting key collisions.
+#[test]
+fn a_rebind_after_reset_rehomes_the_personal_copy_and_the_space_applies_again() {
+    block_on(async {
+        let (mut anchor, _) = vault(215, 0).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 215).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        anchor
+            .exec(&format!(
+                "UPDATE project_tasks SET title = 'Shared' WHERE id = '{TASK}'"
+            ))
+            .await;
+        let sealed = shared.seal(&mut anchor).await;
+        assert!(sealed.changes >= 1, "{sealed:?}");
+        let charter = anchor
+            .engine
+            .charter(&mut anchor.conn, &shared.ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        let space_ops = anchor
+            .engine
+            .ops_after(
+                &mut anchor.conn,
+                &shared.ctx,
+                &VersionVector::new(),
+                1024 * 1024,
+            )
+            .await
+            .unwrap()
+            .ops;
+
+        crate::local::reset_sync_state(&mut anchor.conn)
+            .await
+            .unwrap();
+        let personal = anchor.ctx.clone();
+        anchor
+            .engine
+            .init_space(&mut anchor.conn, super::replica::VAULT_ID, anchor.now_ms)
+            .await
+            .unwrap();
+        anchor
+            .engine
+            .refuse_legacy_state(&mut anchor.conn, &personal)
+            .await
+            .unwrap();
+        anchor
+            .engine
+            .seed_captures(&mut anchor.conn, anchor.now_ms)
+            .await
+            .unwrap();
+        anchor
+            .engine
+            .install_charter(
+                &mut anchor.conn,
+                &personal,
+                &test_charter(&anchor.person, personal.space),
+            )
+            .await
+            .unwrap();
+        anchor.rotate();
+        anchor.seal().await.unwrap();
+        assert_eq!(
+            row_space(&mut anchor, projects::TASKS_TABLE, TASK).await,
+            Some(personal.space),
+            "the reset republishes the shared rows as a personal copy"
+        );
+        let refused = anchor
+            .engine
+            .install_charter(&mut anchor.conn, &shared.ctx, &charter)
+            .await;
+        assert!(
+            matches!(refused, Err(SyncError::UnknownSpace)),
+            "the new personal log does not bind the space yet: {refused:?}"
+        );
+
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor
+            .engine
+            .install_charter(&mut anchor.conn, &shared.ctx, &charter)
+            .await
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        for (table, key) in [
+            (projects::TASKS_TABLE, TASK),
+            (projects::PROJECTS_TABLE, PROJECT),
+        ] {
+            assert_eq!(
+                row_space(&mut anchor, table, key).await,
+                Some(shared.ctx.space),
+                "{key}"
+            );
+        }
+
+        let report = receive(&mut anchor, &shared.ctx, &space_ops).await;
+        assert!(report.applied > 0, "{report:?}");
+        assert_eq!(
+            anchor
+                .count("SELECT COUNT(*) FROM sync_key_collisions")
+                .await,
+            0
+        );
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Shared"));
+    });
+}

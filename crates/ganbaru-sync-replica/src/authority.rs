@@ -965,6 +965,100 @@ async fn current_discovery_key(
         .ok_or_else(|| "the sync space has no charter".to_string())
 }
 
+/// Domain tag of the discovery keys an anchor pass derives for its own person entries.
+const ROTATED_DISCOVERY_KEY_DOMAIN: &[u8] = b"ganbaru-sync-rotated-discovery-key-v1";
+
+/// Fresh discovery keys for the person entries one anchor pass sequences. Each key is SHA-256
+/// over a domain tag, a random seed drawn once, and the key's index, so drawing a key cannot
+/// fail while every key stays unpredictable to the devices a removal leaves behind.
+pub struct RotatedDiscoveryKeys {
+    seed: [u8; DISCOVERY_KEY_BYTES],
+    next: u64,
+}
+
+impl RotatedDiscoveryKeys {
+    /// Draws the seed from the system random source.
+    pub fn generate() -> Result<Self, String> {
+        Ok(Self {
+            seed: *DiscoveryKey::generate()?.as_bytes(),
+            next: 0,
+        })
+    }
+
+    /// The next key, never one this source returned before.
+    pub fn next_key(&mut self) -> [u8; DISCOVERY_KEY_BYTES] {
+        use sha2::{Digest as _, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(ROTATED_DISCOVERY_KEY_DOMAIN);
+        hasher.update(self.seed);
+        hasher.update(self.next.to_be_bytes());
+        self.next += 1;
+        hasher.finalize().into()
+    }
+}
+
+/// Most mirror rounds one call of [`maintain_people`] runs. Each round sequences at most
+/// [`ganbaru_sync::MAX_MIRRORED_PER_PASS`] entries, so a parent with more changed people than
+/// this covers is finished by the next pass.
+pub const MAX_MIRROR_ROUNDS: usize = 16;
+
+/// What one call of [`maintain_people`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PeopleMaintenance {
+    /// Revisions the anchor sequenced, mirrored grants first, then ended ones.
+    pub revisions: Vec<u64>,
+    /// Whether mirrored grants remain for the next pass because the round bound cut it short.
+    pub more: bool,
+}
+
+/// On the anchor of a space, mirrors the people of its parent into an inheriting space, round
+/// after round while a round fills [`ganbaru_sync::MAX_MIRRORED_PER_PASS`], and then removes the
+/// direct grants whose end dates passed at `now_ms`. A space that does not inherit mirrors
+/// nothing. A rejection, such as [`ProposalRejection::NotAnchor`] on a device that does not
+/// anchor the space, stops the step and is returned; entries sequenced before it stay sealed.
+pub async fn maintain_people(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &mut LocalWriter<'_>,
+    now_ms: u64,
+) -> Result<Result<PeopleMaintenance, ProposalRejection>, String> {
+    let mut keys = RotatedDiscoveryKeys::generate()?;
+    let mut done = PeopleMaintenance::default();
+    let mut rounds = 0;
+    loop {
+        let mirrored = engine
+            .mirror_inherited(conn, ctx, writer, now_ms, &mut || keys.next_key())
+            .await
+            .map_err(|error| format!("mirror inherited access: {error}"))?;
+        let revisions = match mirrored {
+            Ok(revisions) => revisions,
+            Err(rejection) => return Ok(Err(rejection)),
+        };
+        let full = revisions.len() >= ganbaru_sync::MAX_MIRRORED_PER_PASS;
+        done.revisions.extend(revisions);
+        rounds += 1;
+        if !full {
+            break;
+        }
+        if rounds >= MAX_MIRROR_ROUNDS {
+            done.more = true;
+            break;
+        }
+    }
+    let ended = engine
+        .end_expired(conn, ctx, writer, now_ms, &mut || keys.next_key())
+        .await
+        .map_err(|error| format!("end expired access: {error}"))?;
+    match ended {
+        Ok(revisions) => {
+            done.revisions.extend(revisions);
+            Ok(Ok(done))
+        }
+        Err(rejection) => Ok(Err(rejection)),
+    }
+}
+
 /// Compares the anchor high-water `record` names with the selected head of the space. A space
 /// without a charter, or a record without a high-water, is current.
 pub async fn restore_check(

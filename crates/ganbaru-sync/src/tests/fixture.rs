@@ -23,8 +23,8 @@ use crate::domains::{vault_adapters, vault_hooks};
 use crate::hooks::{ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, SettleFuture};
 use crate::manifest::scopes::{TableScope, VAULT_SCOPES, personal};
 use crate::manifest::vault::{
-    VAULT_MANIFEST_VERSION, calendar, chat, contacts, distractions, focus, music, notes,
-    preferences, projects, quick_notes, themes,
+    VAULT_MANIFEST_VERSION, calendar, chat, contacts, distractions, enrollment, focus, music,
+    notes, preferences, projects, quick_notes, themes,
 };
 use crate::manifest::{
     AcyclicSpec, Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable,
@@ -1676,6 +1676,7 @@ pub(super) const TEST_DOMAINS: &[&DomainManifest] = &[
     &distractions::DOMAIN,
     &notes::DOMAIN,
     &chat::DOMAIN,
+    &enrollment::DOMAIN,
     &FIXTURE_DOMAIN,
 ];
 

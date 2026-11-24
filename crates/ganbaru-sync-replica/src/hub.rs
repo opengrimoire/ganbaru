@@ -483,22 +483,30 @@ impl SyncHub {
                 .authorization(&mut conn, &ctx)
                 .await
                 .map_err(|error| HubError::failed(format!("read sync authorization: {error}")))?;
-            if view
+            let hub_removed = view
                 .as_ref()
-                .is_some_and(|view| removes_device(view, &vault.device_id))
-            {
+                .is_some_and(|view| removes_device(view, &vault.device_id));
+            let refusal = view.as_ref().and_then(|view| log_refusal(view, &device_id));
+            // The personal space serves its paired devices before a charter exists. A shared
+            // space starts from its charter, so one without a selected log enrolls no device.
+            // A shared space checks the requester first, so a device it never enrolled gets the
+            // answer an absent space gives and cannot tell that the hub holds the space.
+            if shared {
+                if let Some(refusal) = refusal {
+                    return Err(HubError::rejected(refusal.code(), refusal.describe()));
+                }
+                if view.is_none() {
+                    return Err(not_enrolled());
+                }
+            }
+            if hub_removed {
                 return Err(HubError::rejected(
                     HUB_REMOVED,
                     "the selected log removed this device, so it answers record exchange only",
                 ));
             }
-            if let Some(refusal) = view.as_ref().and_then(|view| log_refusal(view, &device_id)) {
+            if let Some(refusal) = refusal {
                 return Err(HubError::rejected(refusal.code(), refusal.describe()));
-            }
-            // The personal space serves its paired devices before a charter exists. A shared
-            // space starts from its charter, so one without a selected log enrolls no device.
-            if shared && view.is_none() {
-                return Err(not_enrolled());
             }
             let read =
                 |error: SyncError| HubError::failed(format!("read sync authorization: {error}"));

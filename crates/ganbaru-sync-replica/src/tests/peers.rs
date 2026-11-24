@@ -282,6 +282,64 @@ fn coordinator_refuses_held_device_vault_material() {
     }
 }
 
+#[test]
+fn coordinator_passes_the_space_handshake_of_removed_and_unsequenced_devices() {
+    use crate::serve::coordinator::log_refusal;
+
+    // The personal log removed device 2 and has not sequenced device 3 yet; both stay paired.
+    let (_, live) = certified_device(1, false);
+    let (removed_certificate, removed) = certified_device(2, false);
+    let removed = EnrolledDevice {
+        removed_revision: Some(20),
+        ..removed
+    };
+    let (unknown_certificate, _) = certified_device(3, false);
+    let admission = MemberAdmission::new(VAULT, &view(vec![live, removed]), &BTreeSet::new());
+    let handshake = |device_id: &str| ControlMessage::SyncSpaces {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: device_id.to_string(),
+        spaces: vec![ganbaru_handoff::protocol::SyncSpaceHead {
+            space_id: SpaceId::personal(VAULT).to_hex(),
+            digest: None,
+        }],
+    };
+
+    for (certificate, device_id, refusal) in [
+        (&removed_certificate, "device-2", MemberRefusal::Removed),
+        (&unknown_certificate, "device-3", MemberRefusal::Unknown),
+    ] {
+        // The handshake reaches the hub, which names the spaces that take record exchange.
+        assert_eq!(
+            log_refusal(
+                Ok(Some(admission.clone())),
+                certificate,
+                &handshake(device_id)
+            ),
+            None,
+            "{device_id}"
+        );
+        // Every other sync request of the same device is still turned away.
+        assert_eq!(
+            log_refusal(
+                Ok(Some(admission.clone())),
+                certificate,
+                &sync_hello(VAULT, device_id)
+            ),
+            Some(refusal),
+            "{device_id}"
+        );
+    }
+    // A log that cannot be read refuses the handshake like any other request.
+    assert_eq!(
+        log_refusal(
+            Err("database is locked".to_string()),
+            &removed_certificate,
+            &handshake("device-2")
+        ),
+        Some(MemberRefusal::Unavailable)
+    );
+}
+
 #[tokio::test]
 async fn recheck_turns_a_removed_member_into_a_refusal() {
     use crate::serve::MemberAdmissionSource;

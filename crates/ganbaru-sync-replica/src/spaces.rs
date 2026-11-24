@@ -15,7 +15,9 @@ const HEAD_DIGEST_DOMAIN: &[u8] = b"ganbaru sync space head";
 
 /// The head digest of `space`: a truncated hash of the selected authorization head and the
 /// stored vector. Two devices with the same digest hold the same operations and select the same
-/// log, so neither has anything to send the other.
+/// log head, so the operation lanes of the space need no exchange. The digest covers nothing
+/// else: unselected branches, objections, yields, fork evidence, kit records, and asset bytes
+/// can still differ, so record exchange and asset collection run whatever the digests say.
 pub fn head_digest(
     space: &SpaceId,
     view: Option<&AuthorizationView>,
@@ -44,7 +46,7 @@ pub fn head_digest(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerSpace {
     pub space: SpaceId,
-    /// Whether both head digests are known and equal, so an exchange would move nothing.
+    /// Whether both head digests are known and equal, so the operation lanes need no exchange.
     pub in_step: bool,
 }
 

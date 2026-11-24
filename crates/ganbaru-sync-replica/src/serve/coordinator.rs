@@ -288,7 +288,8 @@ fn server_config(
 /// A device a frozen anchor handover contest holds gets no copy and no person key until the
 /// contest resolves, and keeps sync, since record exchange is how the contest reaches it.
 /// Record exchange is served to every paired device, so an authorization branch the local log
-/// does not select still reaches it. A request from a certificate
+/// does not select still reaches it, and so is the space handshake, which the hub answers such
+/// a device with the spaces that take record exchange only. A request from a certificate
 /// the log does not know, such as a device linked before its enrollment was sequenced, keeps
 /// every other service. Without a log pairing alone decides, and a log that cannot be read
 /// refuses every request until it can be, since it may hold the removal.
@@ -311,7 +312,10 @@ pub fn log_refusal(
     }
     match admission.certificate(&fingerprint) {
         Ok(_) | Err(MemberRefusal::Quarantined) => None,
-        Err(MemberRefusal::Removed | MemberRefusal::Unknown) if request.is_record_exchange() => {
+        Err(MemberRefusal::Removed | MemberRefusal::Unknown)
+            if request.is_record_exchange()
+                || matches!(request, ControlMessage::SyncSpaces { .. }) =>
+        {
             None
         }
         Err(MemberRefusal::Removed) => Some(MemberRefusal::Removed),

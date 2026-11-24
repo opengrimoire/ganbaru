@@ -508,6 +508,49 @@ fn the_hub_answers_a_device_a_shared_space_removed_with_records_only() {
 }
 
 #[test]
+fn a_hub_its_shared_space_removed_hides_the_space_from_a_device_it_never_enrolled() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-spaces-hub-removed", TABLET_DEVICE).await;
+        let open = share(
+            &hub_replica,
+            "project-open",
+            &[(TABLET_DEVICE, 30), (PHONE_DEVICE, 26)],
+        )
+        .await;
+        unshare(&hub_replica, "project-open", &open, TABLET_DEVICE).await;
+        let (transport, _changes) = hub(&hub_replica);
+        const STRANGER: &str = "device-stranger";
+        let absent = SpaceId::personal("vault-absent");
+
+        // The enrolled device learns that the hub was removed.
+        assert_eq!(
+            error_code(transport.0.respond(hello(&open.space, PHONE_DEVICE)).await),
+            crate::hub::HUB_REMOVED
+        );
+        // A device the space never enrolled gets the answer of a space the hub does not hold.
+        let refused = transport.0.respond(hello(&open.space, STRANGER)).await;
+        assert_eq!(error_code(refused.clone()), "member_unknown");
+        assert_eq!(refused, transport.0.respond(hello(&absent, STRANGER)).await);
+        let response = transport
+            .request(ControlMessage::SyncSpaces {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: STRANGER.to_string(),
+                spaces: vec![SyncSpaceHead {
+                    space_id: open.space.to_hex(),
+                    digest: None,
+                }],
+            })
+            .await
+            .expect("handshake");
+        assert_eq!(
+            response,
+            ControlMessage::SyncSpaceList { spaces: Vec::new() }
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
 fn the_hub_serves_no_assets_proposals_or_forwards_of_a_shared_space() {
     block_on(async {
         let hub_replica = Replica::new("hub-spaces-assets", HUB_DEVICE).await;

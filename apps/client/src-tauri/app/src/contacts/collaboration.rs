@@ -8,7 +8,7 @@
 //! save its record in the transaction that clears the space's join gate.
 
 #[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "the mailbox poll calls them")
+    mobile,
+    expect(unused_imports, reason = "only the desktop mailbox pass calls them")
 )]
 pub(crate) use ganbaru_sync_replica::service::join::{load_records as load, save_records as save};

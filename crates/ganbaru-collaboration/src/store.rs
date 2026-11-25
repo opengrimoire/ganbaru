@@ -234,16 +234,20 @@ impl CollaborationRecords {
 
 /// The row of an issued invitation.
 pub fn issued_row(record: &IssuedInvitation) -> StoredRecord {
-    let mut state = Writer::with_capacity(10);
+    let mut state = Writer::with_capacity(42);
     match record.state {
         IssuedState::Pending => {
             state.u8(0);
             state.u8(0);
         }
-        IssuedState::Accepted { accepted_at_ms } => {
+        IssuedState::Accepted {
+            accepted_at_ms,
+            enrollment,
+        } => {
             state.u8(1);
             state.u8(1);
             state.i64(accepted_at_ms);
+            state.raw(&enrollment);
         }
         IssuedState::Revoked { revoked_at_ms } => {
             state.u8(1);
@@ -380,6 +384,7 @@ fn decode_issued(row: &StoredRecord) -> Result<IssuedInvitation, CollaborationEr
         (0, 0) => IssuedState::Pending,
         (1, 1) => IssuedState::Accepted {
             accepted_at_ms: reader.i64()?,
+            enrollment: reader.array()?,
         },
         (1, 2) => IssuedState::Revoked {
             revoked_at_ms: reader.i64()?,

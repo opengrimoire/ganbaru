@@ -267,6 +267,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(vault::handoff::receiver::ReceiverLifecycle::default())
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
+        .manage(crate::collaboration::CollaborationPass::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
@@ -1025,6 +1026,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::server::sync_remove_server,
             crate::sync::server::sync_server_status,
             crate::sync::commands::sync_remove_device,
+            crate::collaboration::collaboration_create_mailbox,
+            crate::collaboration::commands::collaboration_mailbox,
+            crate::collaboration::commands::collaboration_invitations,
+            crate::collaboration::commands::collaboration_accept,
+            crate::collaboration::commands::collaboration_decline,
+            crate::collaboration::commands::collaboration_leave,
             contacts::contacts_list,
             contacts::contacts_local_card,
             contacts::contacts_regenerate_card,
@@ -1090,6 +1097,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             crate::sync::setup(app.handle());
+            crate::collaboration::setup(app.handle());
             if let Err(error) = vault::handoff::start_desktop(app.handle()) {
                 eprintln!("vault handoff coordinator is unavailable: {error}");
             }

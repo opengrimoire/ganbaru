@@ -24,6 +24,7 @@ mod local_writer;
 mod membership;
 pub mod peers;
 mod relay_pass;
+pub mod resends;
 mod server;
 mod space_pass;
 pub mod status;
@@ -483,9 +484,11 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Queues a proposal a linked device sent for the anchor pass and wakes the service.
+    /// Queues a proposal for the anchor pass and wakes the service: one a linked device sent
+    /// through the hub, or the enrollment an invitee's acceptance carries. A device that does
+    /// not anchor the proposal's space answers [`ProposalRejection::NotAnchor`].
     #[cfg(desktop)]
-    fn request_proposal(
+    pub fn request_proposal(
         &self,
         proposal: SignedProposal,
     ) -> Result<oneshot::Receiver<ProposalOutcome>, String> {
@@ -633,7 +636,7 @@ impl RuntimeState {
 /// The anchor's answer to a proposal: the revision that holds it or why it was rejected, or why
 /// the pass could not answer.
 #[cfg(desktop)]
-type ProposalOutcome = Result<Result<u64, ProposalRejection>, String>;
+pub type ProposalOutcome = Result<Result<u64, ProposalRejection>, String>;
 
 /// A proposal a linked device sent through the hub, with where its answer goes.
 #[cfg(desktop)]

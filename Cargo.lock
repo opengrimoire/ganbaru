@@ -2302,6 +2302,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-web-kit",
  "portable-pty",
+ "rcgen",
  "reqwest",
  "rmcp",
  "rodio",

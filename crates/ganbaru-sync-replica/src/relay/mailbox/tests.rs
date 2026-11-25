@@ -234,3 +234,55 @@ fn poll_pages_keep_undecodable_entries_and_refuse_disorder_and_overflow() {
     assert_eq!(error.problem, RelayProblem::Refused);
     assert_eq!(page_of(4, Vec::new(), false).unwrap().last_seq(), None);
 }
+
+#[test]
+fn a_message_sealed_to_a_card_opens_with_the_person_key_alone() {
+    let sender = person(1);
+    let recipient = person(2);
+    let mailbox = MailboxId::from_bytes([4; 16]);
+    let message = request("card").message(&sender, NOW_MS).unwrap();
+    let card_key = recipient.encryption_key_pair().public_key();
+    let sealed = seal_for_contact(&message, &sender, &mailbox, &card_key).unwrap();
+    let mut inbox = MailboxInbox::new(mailbox);
+    let opened = inbox
+        .admit(
+            &sealed,
+            &person_inbox_key(&recipient).unwrap(),
+            NOW_MS,
+            nobody_known,
+        )
+        .unwrap();
+    assert_eq!(opened, message);
+    assert!(
+        matches!(
+            MailboxInbox::new(mailbox).admit(
+                &sealed,
+                &person_inbox_key(&sender).unwrap(),
+                NOW_MS,
+                nobody_known
+            ),
+            Err(InboxRefusal::Unreadable(_))
+        ),
+        "only the person the card names opens it"
+    );
+}
+
+#[test]
+fn the_owner_key_is_the_same_on_every_device_and_differs_per_mailbox() {
+    let owner = person(1);
+    let first = MailboxId::from_bytes([4; 16]);
+    let second = MailboxId::from_bytes([5; 16]);
+    let again = PersonKeyPair::from_seed(&[1; 32]).unwrap();
+    assert_eq!(
+        person_owner_key(&owner, &first).unwrap().public_key(),
+        person_owner_key(&again, &first).unwrap().public_key()
+    );
+    assert_ne!(
+        person_owner_key(&owner, &first).unwrap().public_key(),
+        person_owner_key(&owner, &second).unwrap().public_key()
+    );
+    assert_ne!(
+        person_owner_key(&owner, &first).unwrap().public_key(),
+        person_owner_key(&person(2), &first).unwrap().public_key()
+    );
+}

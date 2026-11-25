@@ -10,12 +10,14 @@ use crate::error::CollaborationError;
 use crate::invitation::{
     AnchorAddress, Invitation, InvitationId, SignedInvitation, sign_invitation, validate_grant,
 };
-use crate::limits::{MAX_INVITATION_LIFETIME_MS, MAX_PENDING_PER_INVITEE, MAX_PENDING_PER_SPACE};
+use crate::limits::{
+    MAX_INVITATION_LIFETIME_MS, MAX_PENDING_PER_INVITEE, MAX_PENDING_PER_SPACE, REGRANT_WINDOW_MS,
+};
 use crate::scopes::ShareableScopes;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, Capabilities, DeviceKeyPair, Entry, PersonAdmit, PersonRemove, Proposal,
-    Server, SignedCharter, SignedDeviceCertificate, SignedProposal, sign_device_proposal,
+    AdminPublicKey, Capabilities, DeviceKeyPair, Digest32, Entry, PersonAdmit, PersonRemove,
+    Proposal, Server, SignedCharter, SignedDeviceCertificate, SignedProposal, sign_device_proposal,
 };
 use std::collections::BTreeMap;
 
@@ -87,6 +89,26 @@ pub struct Revocation {
     pub remove: SignedProposal,
 }
 
+/// How the ledger honored an acceptance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Honored {
+    /// The first acceptance of the invitation; its enrollment goes to the anchor.
+    First(SignedProposal),
+    /// The same acceptance arrived again, as when the invitee resends it after a lost grant.
+    /// The enrollment is the one already honored, which the caller forwards again when the log
+    /// lacks the device and answers with a checkpoint grant only within the regrant limits.
+    Again(SignedProposal),
+}
+
+impl Honored {
+    /// The enrollment proposal to forward to the anchor.
+    pub fn enrollment(&self) -> &SignedProposal {
+        match self {
+            Self::First(enrollment) | Self::Again(enrollment) => enrollment,
+        }
+    }
+}
+
 /// What became of one issued invitation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssuedState {
@@ -96,6 +118,8 @@ pub enum IssuedState {
     Accepted {
         /// Acceptance time in Unix milliseconds by the inviter's clock.
         accepted_at_ms: i64,
+        /// Hash of the honored enrollment proposal, which only the same acceptance matches.
+        enrollment: Digest32,
     },
     /// The inviter revoked it at the given instant.
     Revoked {
@@ -223,12 +247,14 @@ impl InvitationLedger {
     ///
     /// The acceptance must answer an open invitation of this ledger, be signed by the invitee
     /// that invitation names, and enroll a device of that invitee in the invitation's space.
-    /// Each invitation is accepted at most once; a second acceptance is a replay.
+    /// Each invitation is accepted at most once. The same acceptance arriving again within
+    /// [`REGRANT_WINDOW_MS`] of the first is [`Honored::Again`]; any other acceptance of an
+    /// accepted invitation, such as one from a second device of the invitee, is a replay.
     pub fn accept(
         &mut self,
         acceptance: &SignedAcceptance,
         now_ms: i64,
-    ) -> Result<SignedProposal, CollaborationError> {
+    ) -> Result<Honored, CollaborationError> {
         let answer = &acceptance.acceptance;
         let record = self
             .records
@@ -236,7 +262,18 @@ impl InvitationLedger {
             .ok_or(CollaborationError::Unknown)?;
         match record.state {
             IssuedState::Pending => {}
-            IssuedState::Accepted { .. } => return Err(CollaborationError::Replayed),
+            IssuedState::Accepted {
+                accepted_at_ms,
+                enrollment,
+            } => {
+                let same = answer.enrollment.hash() == enrollment
+                    && now_ms < accepted_at_ms.saturating_add(REGRANT_WINDOW_MS);
+                return if same {
+                    Ok(Honored::Again(answer.enrollment.clone()))
+                } else {
+                    Err(CollaborationError::Replayed)
+                };
+            }
             IssuedState::Revoked { .. } => return Err(CollaborationError::Revoked),
         }
         let offered = &record.invitation.invitation;
@@ -256,8 +293,9 @@ impl InvitationLedger {
         answer.validate()?;
         record.state = IssuedState::Accepted {
             accepted_at_ms: now_ms,
+            enrollment: answer.enrollment.hash(),
         };
-        Ok(answer.enrollment.clone())
+        Ok(Honored::First(answer.enrollment.clone()))
     }
 
     /// Revokes the pending invitation `id` at `now_ms` and returns the `PersonRemove` proposal

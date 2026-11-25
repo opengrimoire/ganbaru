@@ -28,3 +28,14 @@ pub const MAX_RECEIVED: usize = 64;
 pub const MAX_RECEIVED_FROM_UNKNOWN: usize = 16;
 /// Most invitation codes one device keeps open at once, issued or awaiting approval.
 pub const MAX_OPEN_CODES: usize = 16;
+/// How long after honoring an acceptance the inviter still answers the same acceptance again
+/// with a checkpoint grant, covering a grant lost to a crash or an offline invitee.
+pub const REGRANT_WINDOW_MS: i64 = 7 * DAY_MS;
+/// Most checkpoint grants the inviter sends again for one accepted invitation.
+pub const MAX_REGRANTS: u32 = 5;
+/// Shortest spacing between two grants for one accepted invitation.
+pub const MIN_REGRANT_SPACING_MS: i64 = 10 * 60 * 1000;
+/// First wait before the invitee resends an acceptance that no grant answered.
+pub const FIRST_ACCEPTANCE_RESEND_MS: i64 = 5 * 60 * 1000;
+/// Longest wait between two resends of one acceptance.
+pub const MAX_ACCEPTANCE_RESEND_MS: i64 = 6 * 60 * 60 * 1000;

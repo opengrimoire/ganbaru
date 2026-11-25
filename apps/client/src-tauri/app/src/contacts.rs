@@ -13,7 +13,7 @@ pub(crate) mod mailbox;
 pub(crate) mod requests;
 pub(crate) mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::vault::handoff::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;

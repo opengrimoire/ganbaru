@@ -1,8 +1,7 @@
 //! Contact messages that travel through a relay mailbox: admitting a received contact request
 //! under the same rules as a LAN one, and the address messages to a contact are sealed to.
 //!
-//! The mailbox transport that polls the relay belongs to the collaboration join step; these are
-//! the contacts store entry points it calls.
+//! The collaboration mailbox pass polls the relay and calls these contacts store entry points.
 
 use super::ContactsError;
 use super::identity::LocalIdentity;
@@ -27,10 +26,6 @@ pub(crate) enum MailboxRequestOutcome {
 /// Admits the contact request an opened mailbox `message` carries for `identity`, checked at
 /// `now`. The body must verify, come from the requester's own key, and echo this person's
 /// current card nonce; admission then follows the LAN rules, and no trust is granted.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the mailbox poll of the join step calls it")
-)]
 pub(crate) async fn receive_mailbox_request(
     pool: &SqlitePool,
     identity: &LocalIdentity,
@@ -52,10 +47,6 @@ pub(crate) async fn receive_mailbox_request(
 
 /// The relay mailbox and encryption key of an active contact, read from the verified card
 /// stored with the contact.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "sending invitations to contacts calls it")
-)]
 pub(crate) async fn contact_address(
     pool: &SqlitePool,
     public_key: &PersonPublicKey,

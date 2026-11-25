@@ -1,0 +1,639 @@
+//! Person mailbox row, sender standing, mailbox routing, and invitation command checks
+//! against a migrated vault database.
+
+use super::CollaborationError;
+use super::commands::{
+    capability_names, invitation_id_text, invitation_views, join_view, parse_invitation_id,
+    time_text,
+};
+use super::mailbox::{self, PersonMailbox};
+use super::pass::{PassContext, resend_acceptances, route, sender_standing};
+use crate::contacts::collaboration as records_store;
+use crate::contacts::identity::LocalIdentity;
+use crate::contacts::store as contact_store;
+use crate::contacts::tests::migrated_memory_pool;
+use chrono::{TimeZone, Utc};
+use ganbaru_collaboration::{
+    AcceptingDevice, AnchorAddress, CollaborationRecords, InvitationDraft, InvitationId,
+    InviteeStanding, InviterDevice, InviterStanding, Join, JoinEnd, JoinStatus, Regrants,
+    SenderStanding, ShareableScopes, SignedAcceptance, SignedInvitation, accept_invitation,
+    acceptance_message, invitation_message,
+};
+use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
+use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage};
+use ganbaru_sync_contracts::{
+    AdminKeyPair, Capabilities, Charter, DeviceCertificate, DeviceKeyPair, DeviceKind,
+    EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCharter, SignedDeviceCertificate,
+    SpaceId, SpaceKind, sign_charter, sign_device_certificate, tls_fingerprint,
+};
+use ganbaru_sync_replica::service::{SyncRuntime, resends};
+use sqlx::SqlitePool;
+
+fn person_mailbox(id: u8) -> PersonMailbox {
+    PersonMailbox {
+        relay: RelayAddress::parse("relay.example.org:7443").unwrap(),
+        relay_pin: [9; 32],
+        id: MailboxId::from_bytes([id; 16]),
+        read_through: 0,
+    }
+}
+
+async fn read_through(pool: &SqlitePool) -> u64 {
+    mailbox::load(pool).await.unwrap().unwrap().read_through
+}
+
+#[tokio::test]
+async fn a_device_keeps_one_mailbox_and_its_sequence_only_rises() {
+    let pool = migrated_memory_pool().await;
+    assert_eq!(mailbox::load(&pool).await.unwrap(), None);
+    let first = person_mailbox(1);
+    assert!(mailbox::insert(&pool, &first).await.unwrap());
+    assert!(
+        !mailbox::insert(&pool, &person_mailbox(2)).await.unwrap(),
+        "a second mailbox never replaces the one cards already name"
+    );
+    assert_eq!(mailbox::load(&pool).await.unwrap(), Some(first.clone()));
+
+    mailbox::acknowledged(&pool, &first.id, 7).await.unwrap();
+    assert_eq!(read_through(&pool).await, 7);
+    mailbox::acknowledged(&pool, &first.id, 3).await.unwrap();
+    assert_eq!(read_through(&pool).await, 7, "a late page never moves back");
+    mailbox::acknowledged(&pool, &MailboxId::from_bytes([2; 16]), 40)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_through(&pool).await,
+        7,
+        "another mailbox is left alone"
+    );
+
+    let card = first.card_mailbox();
+    assert_eq!(card.relay_address.as_str(), "relay.example.org:7443");
+    assert_eq!(card.relay_pin, [9; 32]);
+    assert_eq!(card.mailbox_id, [1; 16]);
+}
+
+#[tokio::test]
+async fn a_stored_relay_a_card_cannot_carry_is_refused() {
+    let pool = migrated_memory_pool().await;
+    sqlx::query(
+        "INSERT INTO collaboration_mailbox
+           (singleton, relay_address, relay_pin, mailbox_id, read_through)
+         VALUES (1, 'localhost:7443', ?, ?, 0)",
+    )
+    .bind([9u8; 32].as_slice())
+    .bind([1u8; 16].as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(mailbox::load(&pool).await.is_err());
+}
+
+#[tokio::test]
+async fn the_mailbox_row_rejects_malformed_values() {
+    let pool = migrated_memory_pool().await;
+    for (relay, pin, id, read_through) in [
+        ("relay.example.org:7443", vec![9u8; 31], vec![1u8; 16], 0i64),
+        ("relay.example.org:7443", vec![9u8; 32], vec![1u8; 17], 0),
+        ("relay.example.org:7443", vec![9u8; 32], vec![1u8; 16], -1),
+        ("", vec![9u8; 32], vec![1u8; 16], 0),
+    ] {
+        let inserted = sqlx::query(
+            "INSERT INTO collaboration_mailbox
+               (singleton, relay_address, relay_pin, mailbox_id, read_through)
+             VALUES (1, ?, ?, ?, ?)",
+        )
+        .bind(relay)
+        .bind(pin)
+        .bind(id)
+        .bind(read_through)
+        .execute(&pool)
+        .await;
+        assert!(inserted.is_err(), "{relay:?} {read_through} was stored");
+    }
+}
+
+async fn insert_contact(
+    pool: &SqlitePool,
+    person: &PersonKeyPair,
+    state: &str,
+    invite_trust: &str,
+    expires_at: Option<&str>,
+) {
+    sqlx::query(
+        "INSERT INTO contacts
+           (id, public_key, display_name, state, invite_trust, invite_trust_expires_at,
+            created_at, updated_at)
+         VALUES ('contact-' || ?1, ?1, 'Ada', ?2, ?3, ?4,
+                 '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')",
+    )
+    .bind(person.public_key().to_text())
+    .bind(state)
+    .bind(invite_trust)
+    .bind(expires_at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_sender_standing_follows_the_contacts_store() {
+    let pool = migrated_memory_pool().await;
+    let stranger = PersonKeyPair::from_seed(&[1; 32]).unwrap();
+    let blocked = PersonKeyPair::from_seed(&[2; 32]).unwrap();
+    let trusted = PersonKeyPair::from_seed(&[3; 32]).unwrap();
+    let removed = PersonKeyPair::from_seed(&[4; 32]).unwrap();
+    let garbled = PersonKeyPair::from_seed(&[5; 32]).unwrap();
+    insert_contact(&pool, &blocked, "blocked", "until_revoked", None).await;
+    insert_contact(
+        &pool,
+        &trusted,
+        "active",
+        "seven_days",
+        Some("2026-12-01T10:00:00.000Z"),
+    )
+    .await;
+    insert_contact(&pool, &removed, "removed", "until_revoked", None).await;
+    insert_contact(
+        &pool,
+        &garbled,
+        "active",
+        "until_revoked",
+        Some("not a stored time at all"),
+    )
+    .await;
+
+    let standing = |person: &PersonKeyPair| {
+        let pool = pool.clone();
+        let key = person.public_key();
+        async move { sender_standing(&pool, &key).await.unwrap() }
+    };
+    assert_eq!(standing(&stranger).await, SenderStanding::Unknown);
+    assert_eq!(standing(&blocked).await, SenderStanding::Blocked);
+    assert_eq!(standing(&removed).await, SenderStanding::Unknown);
+    assert_eq!(
+        standing(&garbled).await,
+        SenderStanding::Unknown,
+        "an unreadable expiry never widens trust"
+    );
+    assert_eq!(
+        standing(&trusted).await,
+        SenderStanding::Contact {
+            invite_trust: TrustKind::SevenDays,
+            trust_expires_at: Some(Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap()),
+        }
+    );
+}
+
+/// The routing tests' clock.
+const NOW_MS: i64 = 1_790_000_000_000;
+const DAY_MS: i64 = 86_400_000;
+
+/// A device of a person with its certificate and TLS identity.
+struct Device {
+    key: DeviceKeyPair,
+    certificate: SignedDeviceCertificate,
+    tls_certificate: Vec<u8>,
+    tls_key: Vec<u8>,
+}
+
+impl Device {
+    fn of(owner: &PersonKeyPair, id: &str) -> Self {
+        let key = DeviceKeyPair::generate().unwrap().1;
+        let tls = rcgen::KeyPair::generate().unwrap();
+        let tls_certificate = rcgen::CertificateParams::new(vec!["ganbaru-device.local".into()])
+            .unwrap()
+            .self_signed(&tls)
+            .unwrap()
+            .der()
+            .to_vec();
+        let certificate = sign_device_certificate(
+            &DeviceCertificate {
+                person_key: owner.public_key(),
+                device_id: id.to_string(),
+                device_key: key.public_key(),
+                tls_fingerprint: tls_fingerprint(&tls_certificate),
+                encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+                device_kind: DeviceKind::Desktop,
+                issued_at_ms: NOW_MS - DAY_MS,
+            },
+            owner,
+        )
+        .unwrap();
+        Self {
+            key,
+            certificate,
+            tls_certificate,
+            tls_key: tls.serialize_der(),
+        }
+    }
+}
+
+/// An owner who shares a Notes page from `owner-desktop`, and a guest on `guest-desktop`.
+struct World {
+    owner: PersonKeyPair,
+    owner_device: Device,
+    guest: PersonKeyPair,
+    guest_device: Device,
+}
+
+impl World {
+    fn new() -> Self {
+        let owner = PersonKeyPair::generate().unwrap().1;
+        let guest = PersonKeyPair::generate().unwrap().1;
+        Self {
+            owner_device: Device::of(&owner, "owner-desktop"),
+            guest_device: Device::of(&guest, "guest-desktop"),
+            owner,
+            guest,
+        }
+    }
+
+    fn charter(&self) -> SignedCharter {
+        let parent = SpaceId::personal("vault-owner");
+        let anchor = &self.owner_device;
+        let mut charter = Charter {
+            space: parent,
+            founder: self.owner.public_key(),
+            kind: SpaceKind::Shared {
+                parent,
+                root: ScopeRoot {
+                    kind: ScopeKind::NotesPage,
+                    key: RowKey::new("page-1").unwrap(),
+                },
+            },
+            anchor_device_id: anchor.certificate.certificate.device_id.clone(),
+            anchor_device_key: anchor.key.public_key(),
+            anchor_tls_fingerprint: anchor.certificate.certificate.tls_fingerprint,
+            anchor_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
+            recovery_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
+            discovery_key: [0xd1; 32],
+            created_at_ms: NOW_MS - 2 * DAY_MS,
+        };
+        charter.space = charter.shared_space_id().unwrap();
+        sign_charter(&charter, &self.owner).unwrap()
+    }
+
+    /// Issues an invitation for the guest into `records`, from the owner's device.
+    fn issue(&self, records: &mut CollaborationRecords) -> SignedInvitation {
+        self.issue_ending(records, None)
+    }
+
+    /// Issues an invitation whose access ends at `access_end_ms`.
+    fn issue_ending(
+        &self,
+        records: &mut CollaborationRecords,
+        access_end_ms: Option<i64>,
+    ) -> SignedInvitation {
+        let certificate = &self.owner_device.certificate.certificate;
+        let draft = InvitationDraft {
+            charter: self.charter(),
+            title: "Trip plans".to_string(),
+            anchor: AnchorAddress {
+                device_id: certificate.device_id.clone(),
+                device_key: certificate.device_key,
+                tls_fingerprint: certificate.tls_fingerprint,
+                endpoints: vec!["192.168.1.20:43821".to_string()],
+            },
+            relay: None,
+            capabilities: Capabilities::COMMENT,
+            access_end_ms,
+            invitee: self.guest.public_key(),
+            lifetime_ms: 7 * DAY_MS,
+        };
+        records
+            .ledger
+            .issue(
+                draft,
+                InviterStanding {
+                    capabilities: Capabilities::ALL,
+                    access_end_ms: None,
+                },
+                InviteeStanding::New,
+                InviterDevice {
+                    device: &self.owner_device.key,
+                    certificate: self.owner_device.certificate.clone(),
+                },
+                &scopes(),
+                NOW_MS,
+            )
+            .unwrap()
+            .invitation
+    }
+
+    fn accept(&self, invitation: &SignedInvitation) -> SignedAcceptance {
+        accept_invitation(
+            invitation,
+            &self.guest,
+            AcceptingDevice {
+                device: &self.guest_device.key,
+                certificate: self.guest_device.certificate.clone(),
+                tls_certificate: self.guest_device.tls_certificate.clone(),
+                tls_private_key_pkcs8: &self.guest_device.tls_key,
+            },
+            NOW_MS + DAY_MS / 24,
+        )
+        .unwrap()
+    }
+}
+
+fn scopes() -> ShareableScopes {
+    ShareableScopes::for_tests(&[ScopeKind::NotesPage])
+}
+
+fn identity_of(person: &PersonKeyPair) -> LocalIdentity {
+    LocalIdentity {
+        public_key: person.public_key(),
+        card_nonce: Some([7; 16]),
+        card_revision: 1,
+        key: None,
+    }
+}
+
+/// Routes `message` as the pass on `device_id` of `person` would, an hour after acceptance.
+async fn route_as(
+    pool: &SqlitePool,
+    person: &PersonKeyPair,
+    device_id: &str,
+    message: &MailboxMessage,
+) -> bool {
+    let identity = identity_of(person);
+    let runtime = SyncRuntime::default();
+    let scopes = scopes();
+    let context = PassContext {
+        pool,
+        identity: &identity,
+        key: person,
+        runtime: &runtime,
+        device_id,
+        scopes: &scopes,
+        now: Utc
+            .timestamp_millis_opt(NOW_MS + DAY_MS / 12)
+            .single()
+            .unwrap(),
+    };
+    route(&context, message).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_acceptance_is_answered_only_by_the_issuing_device_of_its_inviter() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    records_store::save(&pool, &records).await.unwrap();
+    let message = acceptance_message(&world.accept(&invitation), NOW_MS + DAY_MS / 24).unwrap();
+
+    let stranger = PersonKeyPair::generate().unwrap().1;
+    assert!(
+        !route_as(&pool, &stranger, "owner-desktop", &message).await,
+        "an acceptance naming another inviter is dropped"
+    );
+    assert!(
+        !route_as(&pool, &world.owner, "owner-laptop", &message).await,
+        "an invitation issued on another device is not answered here"
+    );
+    assert_eq!(records_store::load(&pool).await.unwrap(), records);
+    let regrants = resends::load_regrants(&pool, &invitation.invitation.id)
+        .await
+        .unwrap();
+    assert_eq!(regrants, Regrants::default(), "no regrant budget was spent");
+}
+
+#[tokio::test]
+async fn an_invitation_from_a_blocked_sender_is_dropped() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "blocked", "until_revoked", None).await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+
+    assert!(!route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    assert_eq!(
+        records_store::load(&pool)
+            .await
+            .unwrap()
+            .inbox
+            .entries()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_one_time_invitation_grant_is_spent_by_the_invitation_it_presents() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "once", None).await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+
+    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    let received = records_store::load(&pool).await.unwrap();
+    assert!(received.inbox.get(&invitation.invitation.id).is_some());
+    let contact = contact_store::contact_by_key(&pool, &world.owner.public_key().to_text())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        TrustKind::parse(&contact.invite_trust),
+        Some(TrustKind::NotAllowed)
+    );
+}
+
+#[tokio::test]
+async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let acceptance = world.accept(&invitation);
+    resends::queue_acceptance(&pool, &world.owner.public_key(), &acceptance, NOW_MS)
+        .await
+        .unwrap();
+    let mut join = Join::accepted(&invitation, "guest-desktop").record();
+    join.status = JoinStatus::Ended(JoinEnd::Left);
+    let mut records = CollaborationRecords::default();
+    records.joins.insert(join.invitation, join);
+    records_store::save(&pool, &records).await.unwrap();
+
+    let identity = identity_of(&world.guest);
+    let runtime = SyncRuntime::default();
+    let scopes = scopes();
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &world.guest,
+        runtime: &runtime,
+        device_id: "guest-desktop",
+        scopes: &scopes,
+        now: Utc.timestamp_millis_opt(NOW_MS + DAY_MS).single().unwrap(),
+    };
+    assert!(resend_acceptances(&context).await.unwrap());
+    assert!(
+        resends::due_acceptances(&pool, i64::MAX)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_invitation_id_is_read_only_as_32_lowercase_hex_digits() {
+    let id = InvitationId::from_bytes([0xab; 16]);
+    let text = invitation_id_text(&id);
+    assert_eq!(text, "ab".repeat(16));
+    assert_eq!(parse_invitation_id(&text).unwrap(), id);
+    for malformed in [
+        "AB".repeat(16),
+        "ab".repeat(15),
+        format!("{}a", "ab".repeat(16)),
+        format!("{}zz", "ab".repeat(15)),
+        format!("{}é", "a".repeat(30)),
+        format!(" {}", &"ab".repeat(16)[1..]),
+        String::new(),
+    ] {
+        assert!(
+            matches!(
+                parse_invitation_id(&malformed),
+                Err(CollaborationError::InvalidRequest(_))
+            ),
+            "{malformed:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn capability_names_leave_out_unknown_bits() {
+    let mask =
+        Capabilities::from_bits(Capabilities::COMMENT.bits() | 1 << 31).union(Capabilities::INVITE);
+    assert_eq!(capability_names(mask), ["comment", "invite"]);
+    assert!(capability_names(Capabilities::from_bits(1 << 30)).is_empty());
+}
+
+#[tokio::test]
+async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+
+    let records = records_store::load(&pool).await.unwrap();
+    let views = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    assert_eq!(views.len(), 1);
+    let view = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(view["id"], invitation_id_text(&invitation.invitation.id));
+    assert_eq!(view["title"], "Trip plans");
+    assert_eq!(view["inviterName"], "Ada");
+    assert_eq!(view["scopeKind"], "notes_page");
+    assert_eq!(view["capabilities"], serde_json::json!(["comment"]));
+    assert_eq!(view["state"], "pending");
+    assert_eq!(view["held"], false);
+    assert!(view["join"].is_null());
+    assert!(view["accessEndsAt"].is_null());
+    let expires = view["expiresAt"].as_str().unwrap();
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(expires)
+            .unwrap()
+            .timestamp_millis(),
+        invitation.invitation.expires_at_ms
+    );
+    assert!(expires.ends_with('Z'));
+
+    let mut records = records;
+    records
+        .accept_received(
+            &invitation.invitation.id,
+            &world.guest,
+            AcceptingDevice {
+                device: &world.guest_device.key,
+                certificate: world.guest_device.certificate.clone(),
+                tls_certificate: world.guest_device.tls_certificate.clone(),
+                tls_private_key_pkcs8: &world.guest_device.tls_key,
+            },
+            NOW_MS + DAY_MS / 24,
+        )
+        .unwrap();
+    let here = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    let here = serde_json::to_value(&here[0]).unwrap();
+    assert_eq!(here["state"], "accepted");
+    assert_eq!(
+        here["join"],
+        serde_json::json!({ "status": "waiting", "end": null, "onThisDevice": true })
+    );
+    let elsewhere = invitation_views(&pool, &records, "guest-laptop")
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&elsewhere[0]).unwrap()["join"]["onThisDevice"],
+        false
+    );
+
+    sqlx::query("UPDATE contacts SET state = 'blocked'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let blocked = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    assert!(
+        serde_json::to_value(&blocked[0]).unwrap()["inviterName"].is_null(),
+        "a blocked sender shows no contact name"
+    );
+}
+
+#[test]
+fn an_ended_join_names_how_it_ended() {
+    let view = join_view(&JoinStatus::Ended(JoinEnd::Removed), false);
+    assert_eq!(
+        serde_json::to_value(&view).unwrap(),
+        serde_json::json!({ "status": "ended", "end": "removed", "onThisDevice": false })
+    );
+}
+
+#[test]
+fn invitation_times_are_shown_only_with_a_four_digit_year() {
+    assert_eq!(time_text(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+    assert_eq!(
+        time_text(253_402_300_799_999).as_deref(),
+        Some("9999-12-31T23:59:59.999Z")
+    );
+    assert_eq!(time_text(253_402_300_800_000), None);
+    assert_eq!(time_text(-1), None);
+    assert_eq!(time_text(i64::MAX), None);
+}
+
+#[tokio::test]
+async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let mut issued = CollaborationRecords::default();
+    let readable = world.issue(&mut issued);
+    let unreadable = world.issue_ending(&mut issued, Some(i64::MAX));
+    for invitation in [&readable, &unreadable] {
+        let message = invitation_message(invitation, NOW_MS).unwrap();
+        assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    }
+
+    let records = records_store::load(&pool).await.unwrap();
+    assert_eq!(records.inbox.entries().count(), 2);
+    let views = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    let ids: Vec<_> = views
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap()["id"].clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [serde_json::json!(invitation_id_text(
+            &readable.invitation.id
+        ))]
+    );
+}

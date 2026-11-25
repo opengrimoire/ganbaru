@@ -5,9 +5,9 @@ use super::{CardView, ContactsError, LocalCardView};
 use crate::vault::handoff::pairing::PairingManager;
 use crate::vault::handoff::protocol::{decode_qr_bytes_luma, qr_matrix_for_bytes, unix_time_ms};
 use ganbaru_contacts::{
-    CARD_MAGIC, CARD_NONCE_BYTES, ContactCard, MAX_DISPLAY_NAME_BYTES, MAX_ENDPOINT_HINT_BYTES,
-    SignedCard, decode_card, decode_nonce, encode_nonce, is_disallowed_display_character,
-    random_bytes, sign_card,
+    CARD_MAGIC, CARD_NONCE_BYTES, CardMailbox, ContactCard, MAX_DISPLAY_NAME_BYTES,
+    MAX_ENDPOINT_HINT_BYTES, SignedCard, decode_card, decode_nonce, encode_nonce,
+    is_disallowed_display_character, random_bytes, sign_card,
 };
 use ganbaru_sync::domains::contacts::MAX_CONTACT_CARD_REVISION;
 use sqlx::SqlitePool;
@@ -130,6 +130,25 @@ fn bounded_hint(endpoint: String, fingerprint_hex: &str) -> DeliveryHint {
     }
 }
 
+/// The relay mailbox this device polls, as the card publishes it. A card without one still
+/// works over the LAN, so a mailbox row that cannot be read is logged and left out.
+async fn published_mailbox<R: Runtime>(app: &AppHandle<R>) -> Option<CardMailbox> {
+    let pool = match super::contacts_pool(app).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            eprintln!("contacts: open the vault for the card mailbox: {error}");
+            return None;
+        }
+    };
+    match crate::collaboration::mailbox::load(&pool).await {
+        Ok(mailbox) => mailbox.map(|mailbox| mailbox.card_mailbox()),
+        Err(error) => {
+            eprintln!("contacts: read the card mailbox: {error}");
+            None
+        }
+    }
+}
+
 /// Signs the current card for this identity with the profile and hint as they are right now.
 pub(crate) async fn sign_local_card<R: Runtime>(
     app: &AppHandle<R>,
@@ -139,6 +158,7 @@ pub(crate) async fn sign_local_card<R: Runtime>(
     let profile = read_profile(app).await?;
     let key = identity.signing_key()?;
     let hint = resolve_delivery_hint(app);
+    let mailbox = published_mailbox(app).await;
     let card = ContactCard {
         public_key: identity.public_key,
         display_name: profile.display_name,
@@ -147,7 +167,7 @@ pub(crate) async fn sign_local_card<R: Runtime>(
         endpoint_hint: hint.endpoint,
         coordinator_fingerprint: hint.coordinator_fingerprint,
         encryption_key: key.encryption_key_pair().public_key(),
-        mailbox: None,
+        mailbox,
         issued_at_ms: unix_time_ms(),
     };
     sign_card(&card, key)

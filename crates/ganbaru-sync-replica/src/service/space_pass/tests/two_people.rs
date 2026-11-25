@@ -9,8 +9,13 @@
 //! driven from here, since no service step runs it yet.
 
 use super::*;
+use crate::checkpoint::joiner_checkpoint;
+use crate::client::MAX_EXCHANGE_BYTES;
 use crate::keys::ensure_encryption_key;
 use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
+use crate::relay::{
+    RelayCheckpoint, RelayLimits, RelaySession, UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
+};
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
@@ -18,8 +23,8 @@ use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::{
     AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, InvitationDraft,
     InvitationId, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
-    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, invitation_message,
-    read_acceptance,
+    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, checkpoint_grant_message,
+    invitation_message, read_acceptance,
 };
 use ganbaru_contacts::TrustKind;
 use ganbaru_handoff::pairing::certificate_fingerprint;
@@ -28,6 +33,7 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, Capabilities, DeviceCertificate, DeviceKind, EncryptionKeyPair, PersonRemove,
     Proposal, ScopeKind, SignedProposal, sign_device_certificate, sign_device_proposal,
 };
+use std::collections::BTreeSet;
 
 const ALICE: &str = "device-alice";
 const BOB: &str = "device-bob";
@@ -47,13 +53,26 @@ fn now_ms() -> i64 {
 #[derive(Default)]
 struct Network {
     devices: Arc<Mutex<Vec<Device>>>,
+    /// Devices whose listener answers no dial.
+    offline: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Network {
     fn dialer(&self) -> Arc<dyn SyncDialer> {
         Arc::new(NetworkDialer {
             devices: self.devices.clone(),
+            offline: self.offline.clone(),
         })
+    }
+
+    /// Makes the listener of `device_id` answer no dial, or answer again.
+    fn set_offline(&self, device_id: &str, offline: bool) {
+        let mut set = self.offline.lock().expect("network");
+        if offline {
+            set.insert(device_id.to_string());
+        } else {
+            set.remove(device_id);
+        }
     }
 
     fn attach(&self, device: &Device) {
@@ -76,6 +95,7 @@ impl Drop for Network {
 /// certificate, and is answered by its member hub, which runs a pass whenever it asks for one.
 struct NetworkDialer {
     devices: Arc<Mutex<Vec<Device>>>,
+    offline: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl NetworkDialer {
@@ -117,6 +137,14 @@ impl SyncDialer for NetworkDialer {
             let target = self
                 .presenting(fingerprint)
                 .ok_or_else(|| "no listener presents the pinned certificate".to_string())?;
+            if self
+                .offline
+                .lock()
+                .expect("network")
+                .contains(&target.host.0.device_id)
+            {
+                return Err("the listener is offline".to_string());
+            }
             let caller = certificate_fingerprint(manager.certificate()?.as_ref());
             let admission = member_admission(&target.host)
                 .await?
@@ -350,6 +378,8 @@ struct Inviter {
     alice: Person,
     charter: SignedCharter,
     scopes: ShareableScopes,
+    /// The relay the invitations name, which carries checkpoint grants.
+    relay: Option<Server>,
 }
 
 impl Inviter {
@@ -372,6 +402,7 @@ impl Inviter {
             alice,
             charter,
             scopes: ShareableScopes::for_tests(&[ScopeKind::Project]),
+            relay: None,
         }
     }
 
@@ -456,7 +487,7 @@ impl Inviter {
                 charter: self.charter.clone(),
                 title: "Shared".to_string(),
                 anchor: self.anchor(issuer).await,
-                relay: None,
+                relay: self.relay.clone(),
                 capabilities,
                 access_end_ms: None,
                 invitee: *invitee,
@@ -561,9 +592,8 @@ where
 
 /// Alice invites Bob with `capabilities` against her live log and sends the invitation
 /// through Bob's mailbox; Bob accepts with his real keys and answers through Alice's mailbox;
-/// Alice honors the acceptance once and sequences the enrollment it carries; and Bob's join
-/// pass fetches the checkpoint from the invited anchor, imports it, and confirms.
-async fn join(
+/// and Alice honors the acceptance once and sequences the enrollment it carries.
+async fn enroll(
     inviter: &Inviter,
     bob: &mut Person,
     relay: &TestRelay,
@@ -618,8 +648,20 @@ async fn join(
         alice.access(space, &bob_key).await.devices,
         vec![BOB.to_string()]
     );
+    issued
+}
 
-    settle_until(alice, bob, "the join", || async {
+/// Bob joins as [`enroll`] leaves him, and his join pass fetches the checkpoint from the
+/// invited anchor, imports it, and confirms.
+async fn join(
+    inviter: &Inviter,
+    bob: &mut Person,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> Issued {
+    let issued = enroll(inviter, bob, relay, capabilities).await;
+    let id = issued.invitation.invitation.id;
+    settle_until(&inviter.alice, bob, "the join", || async {
         matches!(join_status(bob, &id).await, JoinStatus::Joined { .. })
     })
     .await;
@@ -771,5 +813,137 @@ fn invitation_issue_checks_hold_against_the_real_authorization_log() {
         let admitted = alice.access(space, &carol).await;
         assert!(admitted.member);
         assert_eq!(admitted.capabilities, Capabilities::COMMENT);
+    });
+}
+
+/// Builds the checkpoint of `space` for the device `joiner` on Alice's device and uploads it
+/// to `relay` under a fresh one-time grant, as the inviting admin device does when the joiner
+/// cannot reach the anchor.
+async fn upload_checkpoint(
+    alice: &Person,
+    relay: &TestRelay,
+    space: SpaceId,
+    joiner: &str,
+) -> RelayCheckpoint {
+    let engine = Engine::vault();
+    let ctx = alice.ctx(space);
+    let device = alice.device_key();
+    let bytes = {
+        let mut conn = acquire(&alice.device.pool).await.expect("connection");
+        joiner_checkpoint(
+            &engine,
+            &mut conn,
+            &ctx,
+            alice.vault_id,
+            &alice.device.host.0.device_id,
+            &device,
+            joiner,
+        )
+        .await
+        .expect("build the joiner's checkpoint")
+    };
+    let state = alice.device.state.lock().await;
+    let writer = state
+        .spaces
+        .states
+        .get(&space)
+        .and_then(|space| space.writer.as_ref())
+        .expect("shared writer");
+    let holder = writer.space_keys().expect("shared space keys").clone();
+    let own_writers = writer.own_writers();
+    let quarantined = BTreeSet::new();
+    RelaySession {
+        engine: &engine,
+        pool: &alice.device.pool,
+        ctx: &ctx,
+        holder: holder.as_ref(),
+        admin: None,
+        own_writers: &own_writers,
+        quarantined: &quarantined,
+        assets: None,
+        limits: RelayLimits {
+            max_bytes: MAX_EXCHANGE_BYTES,
+            max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,
+            loopback: LoopbackPolicy::Allow,
+        },
+    }
+    .upload_checkpoint(&relay.target, &bytes)
+    .await
+    .expect("upload the checkpoint")
+}
+
+/// Bob cannot reach Alice's anchor when he joins: the invitation names the relay of the
+/// space, Alice uploads Bob's checkpoint under a one-time grant and sends the grant through
+/// his mailbox, and his join pass imports it from the relay, spending the grant. The space
+/// stays unusable until a confirming exchange with the anchor itself, once it answers again.
+#[test]
+fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirms_later() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let mut inviter = Inviter::new(&network, &relay).await;
+        let space = inviter.space();
+        name_relay_on(
+            &inviter.alice.device,
+            ALICE_VAULT,
+            inviter.alice.key().public_key(),
+            &relay,
+            space,
+        )
+        .await;
+        inviter.alice.device.pass().await;
+        inviter.relay = Some(Server {
+            mode: ServerMode::Relay,
+            endpoints: relay.target.endpoints.clone(),
+            certificate_fingerprint: relay.target.certificate_fingerprint,
+        });
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        network.set_offline(ALICE, true);
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = enroll(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let id = issued.invitation.invitation.id;
+
+        // Without a grant the join waits on the unreachable anchor.
+        for _ in 0..2 {
+            bob.device.pass().await;
+        }
+        assert_eq!(join_status(&bob, &id).await, JoinStatus::Waiting);
+        assert!(!holds(&bob, space).await);
+
+        let granted = upload_checkpoint(alice, &relay, space, BOB).await;
+        let grant = granted.grant(id, space, bob.device_key().public_key());
+        let message = checkpoint_grant_message(&grant, &issued.invitation.invitation, now_ms())
+            .expect("grant message");
+        bob.mailbox.deliver(&relay, &alice.key(), &message).await;
+        for delivered in bob.mailbox.collect(&relay).await {
+            bob.device
+                .runtime
+                .deliver_checkpoint_grant(delivered)
+                .expect("deliver the grant");
+        }
+        bob.device.pass().await;
+        assert!(holds(&bob, space).await, "the relay checkpoint is imported");
+        assert_eq!(bob.device.count("projects", "shared").await, 1);
+        assert!(
+            fetch_relay_checkpoint(&relay.target, LoopbackPolicy::Allow, &granted)
+                .await
+                .is_err(),
+            "the grant is spent"
+        );
+        // The imported space is not usable before the anchor confirms it.
+        bob.device.pass().await;
+        assert_eq!(join_status(&bob, &id).await, JoinStatus::Waiting);
+
+        network.set_offline(ALICE, false);
+        settle_until(alice, &bob, "the confirmed join", || async {
+            matches!(join_status(&bob, &id).await, JoinStatus::Joined { .. })
+        })
+        .await;
+        alice.device.add_task("shared", "task-alice", 0).await;
+        settle_until(alice, &bob, "Alice's task reaching Bob", || async {
+            bob.device.count("project_tasks", "task-alice").await == 1
+        })
+        .await;
     });
 }

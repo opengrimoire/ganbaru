@@ -5,6 +5,8 @@
 //! device-local mailbox row, regrant budget, and kept acceptances. The authority over shared
 //! spaces stays in the sync service, which these commands only ask.
 
+#[cfg(desktop)]
+pub(crate) mod commands;
 pub(crate) mod mailbox;
 #[cfg(desktop)]
 mod pass;
@@ -34,12 +36,19 @@ const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub enum CollaborationError {
     /// The pasted relay setup code does not decode.
     InvalidCode(String),
+    /// The request is malformed, for example an invitation id that is not 32 lowercase hex
+    /// digits.
+    InvalidRequest(String),
     /// This device holds no copy of the person key.
     KeyUnavailable(String),
     /// This device already polls a mailbox.
     MailboxExists(String),
     /// The relay could not be reached or refused the request.
     RelayUnavailable(String),
+    /// The records refuse the request, for example an unknown, answered, or expired
+    /// invitation, or a join another device drives.
+    Refused(String),
+    /// Any other failure, with its context.
     Failed(String),
 }
 

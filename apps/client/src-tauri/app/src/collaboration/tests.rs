@@ -1,6 +1,10 @@
-//! Person mailbox row, sender standing, and mailbox routing checks against a migrated vault
-//! database.
+//! Person mailbox row, sender standing, mailbox routing, and invitation command checks
+//! against a migrated vault database.
 
+use super::CollaborationError;
+use super::commands::{
+    capability_names, invitation_id_text, invitation_views, join_view, parse_invitation_id,
+};
 use super::mailbox::{self, PersonMailbox};
 use super::pass::{PassContext, resend_acceptances, route, sender_standing};
 use crate::contacts::collaboration as records_store;
@@ -9,10 +13,10 @@ use crate::contacts::store as contact_store;
 use crate::contacts::tests::migrated_memory_pool;
 use chrono::{TimeZone, Utc};
 use ganbaru_collaboration::{
-    AcceptingDevice, AnchorAddress, CollaborationRecords, InvitationDraft, InviteeStanding,
-    InviterDevice, InviterStanding, Join, JoinEnd, JoinStatus, Regrants, SenderStanding,
-    ShareableScopes, SignedAcceptance, SignedInvitation, accept_invitation, acceptance_message,
-    invitation_message,
+    AcceptingDevice, AnchorAddress, CollaborationRecords, InvitationDraft, InvitationId,
+    InviteeStanding, InviterDevice, InviterStanding, Join, JoinEnd, JoinStatus, Regrants,
+    SenderStanding, ShareableScopes, SignedAcceptance, SignedInvitation, accept_invitation,
+    acceptance_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage};
@@ -460,5 +464,124 @@ async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
             .await
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn an_invitation_id_is_read_only_as_32_lowercase_hex_digits() {
+    let id = InvitationId::from_bytes([0xab; 16]);
+    let text = invitation_id_text(&id);
+    assert_eq!(text, "ab".repeat(16));
+    assert_eq!(parse_invitation_id(&text).unwrap(), id);
+    for malformed in [
+        "AB".repeat(16),
+        "ab".repeat(15),
+        format!("{}a", "ab".repeat(16)),
+        format!("{}zz", "ab".repeat(15)),
+        format!("{}é", "a".repeat(30)),
+        format!(" {}", &"ab".repeat(16)[1..]),
+        String::new(),
+    ] {
+        assert!(
+            matches!(
+                parse_invitation_id(&malformed),
+                Err(CollaborationError::InvalidRequest(_))
+            ),
+            "{malformed:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn capability_names_leave_out_unknown_bits() {
+    let mask =
+        Capabilities::from_bits(Capabilities::COMMENT.bits() | 1 << 31).union(Capabilities::INVITE);
+    assert_eq!(capability_names(mask), ["comment", "invite"]);
+    assert!(capability_names(Capabilities::from_bits(1 << 30)).is_empty());
+}
+
+#[tokio::test]
+async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+
+    let records = records_store::load(&pool).await.unwrap();
+    let views = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    assert_eq!(views.len(), 1);
+    let view = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(view["id"], invitation_id_text(&invitation.invitation.id));
+    assert_eq!(view["title"], "Trip plans");
+    assert_eq!(view["inviterName"], "Ada");
+    assert_eq!(view["scopeKind"], "notes_page");
+    assert_eq!(view["capabilities"], serde_json::json!(["comment"]));
+    assert_eq!(view["state"], "pending");
+    assert_eq!(view["held"], false);
+    assert!(view["join"].is_null());
+    assert!(view["accessEndsAt"].is_null());
+    let expires = view["expiresAt"].as_str().unwrap();
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(expires)
+            .unwrap()
+            .timestamp_millis(),
+        invitation.invitation.expires_at_ms
+    );
+    assert!(expires.ends_with('Z'));
+
+    let mut records = records;
+    records
+        .accept_received(
+            &invitation.invitation.id,
+            &world.guest,
+            AcceptingDevice {
+                device: &world.guest_device.key,
+                certificate: world.guest_device.certificate.clone(),
+                tls_certificate: world.guest_device.tls_certificate.clone(),
+                tls_private_key_pkcs8: &world.guest_device.tls_key,
+            },
+            NOW_MS + DAY_MS / 24,
+        )
+        .unwrap();
+    let here = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    let here = serde_json::to_value(&here[0]).unwrap();
+    assert_eq!(here["state"], "accepted");
+    assert_eq!(
+        here["join"],
+        serde_json::json!({ "status": "waiting", "end": null, "onThisDevice": true })
+    );
+    let elsewhere = invitation_views(&pool, &records, "guest-laptop")
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&elsewhere[0]).unwrap()["join"]["onThisDevice"],
+        false
+    );
+
+    sqlx::query("UPDATE contacts SET state = 'blocked'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let blocked = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    assert!(
+        serde_json::to_value(&blocked[0]).unwrap()["inviterName"].is_null(),
+        "a blocked sender shows no contact name"
+    );
+}
+
+#[test]
+fn an_ended_join_names_how_it_ended() {
+    let view = join_view(&JoinStatus::Ended(JoinEnd::Removed), false);
+    assert_eq!(
+        serde_json::to_value(&view).unwrap(),
+        serde_json::json!({ "status": "ended", "end": "removed", "onThisDevice": false })
     );
 }

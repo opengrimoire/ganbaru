@@ -23,6 +23,9 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }
+sqlx = { workspace = true }
 
 [dev-dependencies]
+ganbaru-db = { workspace = true, features = ["test-support"] }
 rcgen = { workspace = true }
+tokio = { workspace = true }

@@ -56,6 +56,7 @@ mod materialize;
 mod merge;
 mod op_state;
 mod publication;
+mod purge;
 mod records;
 mod recovery;
 mod refused;
@@ -98,6 +99,7 @@ pub use exclusion::{
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
+pub use purge::{PurgeRefusal, PurgeReport};
 pub use records::{ReverifyReport, WriterRetirement};
 pub use recovery::{MAX_UNSEEN_PRESENTATIONS, RecoveryDescendant, RecoveryEntry};
 pub use relay::{RelayKeys, open_space_keys};

@@ -44,6 +44,7 @@ mod contest_view;
 mod engine;
 mod exchange;
 mod key_epoch;
+mod recipient;
 mod selection;
 pub use engine::{MAX_MIRRORED_PER_PASS, StopSharing};
 
@@ -175,6 +176,9 @@ struct DeviceState {
     narrowed: BTreeMap<WriterId, Narrowed>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
+    /// The encryption key the person certificate of a person device names, which a checkpoint
+    /// for the device is sealed to before the device publishes a device key entry.
+    certified_encryption_key: Option<EncryptionPublicKey>,
     /// The person the device belongs to: the owner for the charter anchor and enrolled devices,
     /// the certified person for a person device.
     person: PersonPublicKey,
@@ -208,6 +212,7 @@ impl DeviceState {
             by_owner,
             narrowed: BTreeMap::new(),
             encryption_key: None,
+            certified_encryption_key: None,
             person,
         }
     }
@@ -970,16 +975,33 @@ impl AuthState {
             .map_or(Capabilities::NONE, PersonState::capabilities)
     }
 
-    /// The device key and person of `device_id` when the state enrolls it and has not removed
-    /// it.
+    /// The device key and person of `device_id` when the state enrolls it, has not removed it,
+    /// and no removal pending at the head names it, as a person removal names every device of
+    /// the person before the anchor's key epoch completes it.
     pub(crate) fn enrolled_device(
         &self,
         device_id: &str,
     ) -> Option<(DevicePublicKey, PersonPublicKey)> {
+        if self
+            .pending_removal_devices()
+            .iter()
+            .any(|pending| pending == device_id)
+        {
+            return None;
+        }
         self.devices
             .get(device_id)
             .filter(|device| device.removed.is_none())
             .map(|device| (device.device_key, device.person))
+    }
+
+    /// The encryption key a checkpoint for `device_id` is sealed to: the key of its latest
+    /// device key entry, else the key its person certificate names, while
+    /// [`Self::enrolled_device`] admits it.
+    pub(crate) fn checkpoint_recipient(&self, device_id: &str) -> Option<EncryptionPublicKey> {
+        self.enrolled_device(device_id)?;
+        let device = self.devices.get(device_id)?;
+        device.encryption_key.or(device.certified_encryption_key)
     }
 
     /// Whether `person` is a member: the owner, or a person holding a grant.
@@ -1493,19 +1515,18 @@ impl AuthState {
             }
             Entry::PersonDevice(device) => {
                 let certificate = &device.certificate.certificate;
-                self.devices.insert(
-                    certificate.device_id.clone(),
-                    DeviceState::enrolled(
-                        certificate.device_key,
-                        certificate.tls_fingerprint,
-                        None,
-                        certificate.device_kind,
-                        DeviceRole::Member,
-                        record.revision,
-                        certificate.person_key,
-                        &self.owner,
-                    ),
+                let mut enrolled = DeviceState::enrolled(
+                    certificate.device_key,
+                    certificate.tls_fingerprint,
+                    None,
+                    certificate.device_kind,
+                    DeviceRole::Member,
+                    record.revision,
+                    certificate.person_key,
+                    &self.owner,
                 );
+                enrolled.certified_encryption_key = Some(certificate.encryption_key);
+                self.devices.insert(certificate.device_id.clone(), enrolled);
             }
             Entry::PersonDeviceRemove(remove) => {
                 self.rotate(

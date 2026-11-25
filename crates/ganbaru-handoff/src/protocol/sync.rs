@@ -585,6 +585,30 @@ pub(super) fn validate_asset_data(data: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Largest sealed checkpoint the exchange moves, in [`SYNC_ASSET_CHUNK_BYTES`] chunks.
+pub const MAX_SYNC_CHECKPOINT_BYTES: u64 =
+    ganbaru_sync_contracts::checkpoint::MAX_SEALED_CHECKPOINT_BYTES as u64;
+
+pub(super) fn validate_checkpoint_offset(offset: u64) -> Result<(), String> {
+    if offset >= MAX_SYNC_CHECKPOINT_BYTES {
+        return Err("sync checkpoint offset is invalid".to_string());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_checkpoint_chunk(size: u64, digest: &str, data: &str) -> Result<(), String> {
+    if size == 0 || size > MAX_SYNC_CHECKPOINT_BYTES {
+        return Err("sync checkpoint size is invalid".to_string());
+    }
+    if digest.len() != HASH_TEXT_LENGTH || !is_lower_hex(digest) {
+        return Err("sync checkpoint digest is invalid".to_string());
+    }
+    if data.is_empty() || data.len() > MAX_ASSET_CHUNK_TEXT_BYTES || !is_base64url(data) {
+        return Err("sync checkpoint chunk is invalid".to_string());
+    }
+    Ok(())
+}
+
 pub(super) fn validate_asset_received(received: u32) -> Result<(), String> {
     if received > MAX_SYNC_ASSET_BYTES {
         return Err("sync asset progress is invalid".to_string());

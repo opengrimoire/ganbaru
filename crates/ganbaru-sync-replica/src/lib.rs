@@ -14,6 +14,7 @@ pub mod assets;
 pub mod authority;
 pub mod backup;
 pub mod carry_forward;
+pub mod checkpoint;
 pub mod client;
 pub mod hub;
 pub mod keys;

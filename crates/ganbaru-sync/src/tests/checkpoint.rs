@@ -817,3 +817,80 @@ fn a_source_that_compacted_the_space_builds_no_checkpoint() {
         assert!(matches!(error, SyncError::Compacted { .. }), "{error:?}");
     });
 }
+
+#[test]
+fn a_failpoint_partway_through_an_import_leaves_nothing_and_a_retry_imports() {
+    block_on(async {
+        let mut source = source(0x7c, 2).await;
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x7c).await;
+        let before = joiner.snapshot().await;
+        crate::error::failpoints::arm("apply.before_commit");
+        let result = import(&mut joiner, &bytes, &source, GUEST_DEVICE).await;
+        crate::error::failpoints::clear();
+        match result {
+            Err(SyncError::Failpoint(hit)) => assert_eq!(hit, "apply.before_commit"),
+            other => panic!("the import did not reach the failpoint: {other:?}"),
+        }
+        assert!(
+            joiner.snapshot().await == before,
+            "an interrupted import left state"
+        );
+        joiner.check_invariants().await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
+fn the_recipient_comes_from_the_log_and_a_departing_device_neither_gets_one_nor_imports() {
+    block_on(async {
+        let mut source = source(0x7d, 1).await;
+        let recipient = source
+            .founder
+            .engine
+            .checkpoint_recipient(&mut source.founder.conn, &source.shared.ctx, GUEST_DEVICE)
+            .await
+            .unwrap();
+        assert_eq!(recipient, Some(source.encryption.public_key()));
+        let unknown = source
+            .founder
+            .engine
+            .checkpoint_recipient(&mut source.founder.conn, &source.shared.ctx, "guest-phone")
+            .await
+            .unwrap();
+        assert_eq!(unknown, None);
+        // A checkpoint built while the guest was a member, then one whose log names every
+        // device of the guest in a removal.
+        let bytes = source.build().await;
+        let owner = anchor_device_key(&person());
+        propose_in_child(
+            &mut source.founder,
+            &mut source.shared,
+            &owner,
+            super::people::remove_person(&source.guest.public_key()),
+        )
+        .await
+        .unwrap();
+        let recipient = source
+            .founder
+            .engine
+            .checkpoint_recipient(&mut source.founder.conn, &source.shared.ctx, GUEST_DEVICE)
+            .await
+            .unwrap();
+        assert_eq!(recipient, None);
+        let (charter, ops) = source.parts().await;
+        let forged = source.forge(&charter, &ops, ANCHOR_DEVICE_ID, &owner);
+        let mut joiner = source.joiner(0x7d).await;
+        refused(&mut joiner, &forged, &source, |refusal| {
+            *refusal == CheckpointRefusal::NotAdmitted
+        })
+        .await;
+        // The older checkpoint still imports: its log predates the removal, which is why a
+        // joiner exchanges with the anchor before the space is usable.
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+    });
+}

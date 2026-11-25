@@ -6,6 +6,7 @@
 use super::DELEGATED_PASS_TIMEOUT;
 use super::host::SyncHost;
 use super::{SyncRuntime, blocking, peers};
+use crate::checkpoint::HubCheckpoints;
 #[cfg(desktop)]
 use crate::hub::{HubContact, HubContactSource, HubForwards, HubProposals};
 use crate::hub::{HubVault, OpenHubVault, SyncHub};
@@ -72,7 +73,8 @@ fn hub_proposals(runtime: &SyncRuntime) -> HubProposals {
 /// anchor, so a member reaches the anchor directly after a handover; it forwards none, since
 /// the coordinator holds proposals for an anchor members cannot reach. It relays geneses of
 /// other members, which the engine admits only for enrolled devices. A phone never anchors, so
-/// its hub takes no proposals and reports no stability.
+/// its hub takes no proposals and reports no stability. It builds checkpoints for the joining
+/// devices the selected log of a shared space enrolls.
 pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     let opener = host.clone();
     let open: OpenHubVault = Arc::new(move || {
@@ -82,7 +84,8 @@ pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     with_anchor_services(
         SyncHub::new(open, runtime.changes.clone())
             .with_relayed_geneses()
-            .with_records(runtime.records.clone()),
+            .with_records(runtime.records.clone())
+            .with_checkpoints(hub_checkpoints(host)),
         runtime,
     )
 }
@@ -121,6 +124,19 @@ fn with_anchor_services(hub: SyncHub, runtime: &SyncRuntime) -> SyncHub {
 #[cfg(mobile)]
 fn with_anchor_services(hub: SyncHub, _runtime: &SyncRuntime) -> SyncHub {
     hub
+}
+
+/// The checkpoints a member hub builds for joining devices, signed with this installation's
+/// device key for the vault.
+fn hub_checkpoints<H: SyncHost>(host: &H) -> HubCheckpoints {
+    let host = host.clone();
+    HubCheckpoints::new(Arc::new(move |vault_id: String| {
+        let host = host.clone();
+        Box::pin(async move {
+            let keys = host.key_store()?;
+            blocking(move || crate::writer::ensure_device_key(keys.as_ref(), &vault_id)).await
+        })
+    }))
 }
 
 /// Admission of the active vault's member listener, read from the selected log and the

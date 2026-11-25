@@ -5,6 +5,9 @@ use super::assets::{
     ASSET_REFUSED, ASSET_UNAVAILABLE, AssetStore, AssetStoreError, INVALID_ASSET,
     STALE_STAGING_AGE, StagedAsset, blocking, partition_present, write_staged,
 };
+use super::checkpoint::{
+    BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, HubCheckpoints,
+};
 use super::records::{self, RecordExchange};
 use super::wire::{
     asset_from_wire, asset_key, bytes_from_wire, bytes_to_wire, forked_to_wire, hash_from_wire,
@@ -18,8 +21,8 @@ use ganbaru_handoff::protocol::{
 };
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
-    Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
-    local,
+    Engine, EvidenceOutcome, EvidenceRefusal, HistoryBoundary, SpaceContext, StoreOutcome,
+    StoreRefusal, SyncError, local,
 };
 use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
@@ -280,6 +283,8 @@ pub struct SyncHub {
     relay_geneses: bool,
     /// Device-local record exchange state, shared with this device's sessions.
     records: RecordExchange,
+    /// The checkpoints the hub builds for joining devices; without it the hub builds none.
+    checkpoints: Option<HubCheckpoints>,
 }
 
 /// The received prefix of an upload, staged in a temporary file beside its final path.
@@ -305,7 +310,15 @@ impl SyncHub {
             forwards: None,
             relay_geneses: false,
             records: RecordExchange::default(),
+            checkpoints: None,
         }
+    }
+
+    /// Lets the hub build checkpoints for the devices its selected logs enroll, signed with
+    /// the device key `checkpoints` reads.
+    pub fn with_checkpoints(mut self, checkpoints: HubCheckpoints) -> Self {
+        self.checkpoints = Some(checkpoints);
+        self
     }
 
     /// Sets the record exchange state this device's sessions share, for one set of windows and
@@ -351,6 +364,81 @@ impl SyncHub {
     pub fn with_stability(mut self, stability: HubStability) -> Self {
         self.stability = stability;
         self
+    }
+
+    /// The chunk at `offset` of the checkpoint of `ctx`'s space for `device_id`. A fetch from
+    /// the first byte reuses a fresh checkpoint or builds one, sealed to the encryption key the
+    /// selected log certifies for the device, never a key the request names. A later offset is
+    /// served only from the checkpoint the fetch started on.
+    async fn checkpoint(
+        &self,
+        vault: &HubVault,
+        ctx: &SpaceContext,
+        device_id: &str,
+        offset: u64,
+    ) -> Result<ControlMessage, HubError> {
+        let Some(checkpoints) = &self.checkpoints else {
+            return Err(HubError::rejected(
+                CHECKPOINT_UNAVAILABLE,
+                "this device does not build checkpoints",
+            ));
+        };
+        let cached = checkpoints.cached(ctx.space, device_id);
+        let built = match cached {
+            Some(built) => built,
+            None if offset > 0 => {
+                return Err(HubError::rejected(
+                    CHECKPOINT_RESTART,
+                    "the checkpoint this fetch continues is gone",
+                ));
+            }
+            None => {
+                let engine = Engine::vault();
+                let mut conn = acquire(&vault.pool).await?;
+                let read = |error: SyncError| {
+                    HubError::failed(format!("read sync authorization: {error}"))
+                };
+                let Some(recipient) = engine
+                    .checkpoint_recipient(&mut conn, ctx, device_id)
+                    .await
+                    .map_err(read)?
+                else {
+                    return Err(not_enrolled());
+                };
+                let key = checkpoints
+                    .device_key(&vault.vault_id)
+                    .await
+                    .map_err(HubError::failed)?;
+                let bytes = engine
+                    .build_checkpoint(
+                        &mut conn,
+                        ctx,
+                        HistoryBoundary::Full,
+                        &vault.device_id,
+                        &key,
+                        &recipient,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        SyncError::Checkpoint(refusal) => HubError::rejected(
+                            CHECKPOINT_UNAVAILABLE,
+                            format!("build checkpoint: {refusal}"),
+                        ),
+                        error => HubError::failed(format!("build checkpoint: {error}")),
+                    })?;
+                checkpoints.hold(BuiltCheckpoint::new(
+                    ctx.space,
+                    device_id.to_string(),
+                    bytes,
+                ))
+            }
+        };
+        built.chunk(offset).ok_or_else(|| {
+            HubError::rejected(
+                "invalid_sync_request",
+                "the offset is past the end of the checkpoint",
+            )
+        })
     }
 
     /// The contact and stable vector a sync state of `space` reports. The member contact lists
@@ -580,9 +668,19 @@ impl SyncHub {
                 | ControlMessage::SyncAssetGet { .. }
                 | ControlMessage::SyncAssetPut { .. }
         );
-        if held.is_some() && asset_request {
+        let checkpoint_request = matches!(request, ControlMessage::SyncCheckpointGet { .. });
+        if held.is_some() && (asset_request || checkpoint_request) {
             let held = super::peers::admission::MemberRefusal::Held;
             return Err(HubError::rejected(held.code(), held.describe()));
+        }
+        if let ControlMessage::SyncCheckpointGet { offset, .. } = request {
+            if !shared {
+                return Err(HubError::rejected(
+                    CHECKPOINT_UNAVAILABLE,
+                    "the personal space has no checkpoint",
+                ));
+            }
+            return self.checkpoint(&vault, &ctx, &device_id, offset).await;
         }
         let space = ctx.space;
         let assets = vault.assets;

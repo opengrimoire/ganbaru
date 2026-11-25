@@ -1429,7 +1429,12 @@ fn a_captured_delete_does_not_make_the_baseline_due() {
                     WHERE c.table_id = r.table_id AND c.row_key = r.row_key)",
             hex(space.as_bytes())
         );
-        assert!(member.count(&format!("SELECT count(*) FROM ({owed})")).await >= 2);
+        assert!(
+            member
+                .count(&format!("SELECT count(*) FROM ({owed})"))
+                .await
+                >= 2
+        );
         let first = format!("{owed} ORDER BY r.table_id, r.row_key LIMIT 1");
         // Every owed row but one carries a captured delete: the sibling keeps it due.
         member

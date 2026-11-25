@@ -321,7 +321,10 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 1);
         confirm(&mut joiner, space).await;
         let sealed = joiner.seal().await.unwrap();
-        assert!(!sealed.joining && sealed.invalid_rows.is_empty(), "{sealed:?}");
+        assert!(
+            !sealed.joining && sealed.invalid_rows.is_empty(),
+            "{sealed:?}"
+        );
         assert_eq!(sealed.changes, 1, "{sealed:?}");
         assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 0);
         let Shared { ctx, anchor, .. } = source.shared;
@@ -714,7 +717,7 @@ fn a_root_the_joiner_already_holds_aborts_the_import() {
 /// Confirms the join of `space` at the head its import recorded.
 async fn confirm(joiner: &mut Replica, space: SpaceId) {
     let head = joiner
-            .engine
+        .engine
         .joining_head(&mut joiner.conn, space)
         .await
         .unwrap()

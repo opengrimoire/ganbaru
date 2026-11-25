@@ -227,6 +227,9 @@ pub enum MailboxMessageKind {
     ApprovalNotice,
     /// The redemption of an invitation code. Its body format belongs to the collaboration crate.
     CodeRedemption,
+    /// Where the joiner of a shared space fetches its checkpoint from a relay, sent in answer
+    /// to an acceptance. Its body format belongs to the collaboration crate.
+    CheckpointGrant,
 }
 
 impl MailboxMessageKind {
@@ -240,6 +243,7 @@ impl MailboxMessageKind {
             Self::EnrollmentRequest => 5,
             Self::ApprovalNotice => 6,
             Self::CodeRedemption => 7,
+            Self::CheckpointGrant => 8,
         }
     }
 
@@ -253,6 +257,7 @@ impl MailboxMessageKind {
             5 => Some(Self::EnrollmentRequest),
             6 => Some(Self::ApprovalNotice),
             7 => Some(Self::CodeRedemption),
+            8 => Some(Self::CheckpointGrant),
             _ => None,
         }
     }
@@ -267,6 +272,7 @@ impl MailboxMessageKind {
                 | Self::Invitation
                 | Self::Acceptance
                 | Self::CodeRedemption
+                | Self::CheckpointGrant
         )
     }
 }

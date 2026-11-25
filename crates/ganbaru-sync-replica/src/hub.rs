@@ -7,6 +7,7 @@ use super::assets::{
 };
 use super::checkpoint::{
     BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, HubCheckpoints,
+    JoinerCheckpointRefusal, joiner_checkpoint,
 };
 use super::records::{self, RecordExchange};
 use super::wire::{
@@ -21,8 +22,8 @@ use ganbaru_handoff::protocol::{
 };
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
-    Engine, EvidenceOutcome, EvidenceRefusal, HistoryBoundary, SpaceContext, StoreOutcome,
-    StoreRefusal, SyncError, local,
+    Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
+    local,
 };
 use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
@@ -399,37 +400,28 @@ impl SyncHub {
             None => {
                 let engine = Engine::vault();
                 let mut conn = acquire(&vault.pool).await?;
-                let read = |error: SyncError| {
-                    HubError::failed(format!("read sync authorization: {error}"))
-                };
-                let Some(recipient) = engine
-                    .checkpoint_recipient(&mut conn, ctx, device_id)
-                    .await
-                    .map_err(read)?
-                else {
-                    return Err(not_enrolled());
-                };
                 let key = checkpoints
                     .device_key(&vault.vault_id)
                     .await
                     .map_err(HubError::failed)?;
-                let bytes = engine
-                    .build_checkpoint(
-                        &mut conn,
-                        ctx,
-                        HistoryBoundary::Full,
-                        &vault.device_id,
-                        &key,
-                        &recipient,
-                    )
-                    .await
-                    .map_err(|error| match error {
-                        SyncError::Checkpoint(refusal) => HubError::rejected(
-                            CHECKPOINT_UNAVAILABLE,
-                            format!("build checkpoint: {refusal}"),
-                        ),
-                        error => HubError::failed(format!("build checkpoint: {error}")),
-                    })?;
+                let bytes = joiner_checkpoint(
+                    &engine,
+                    &mut conn,
+                    ctx,
+                    &vault.vault_id,
+                    &vault.device_id,
+                    &key,
+                    device_id,
+                )
+                .await
+                .map_err(|refusal| match refusal {
+                    JoinerCheckpointRefusal::NotEnrolled => not_enrolled(),
+                    JoinerCheckpointRefusal::Unavailable(message)
+                    | JoinerCheckpointRefusal::Refused(message) => {
+                        HubError::rejected(CHECKPOINT_UNAVAILABLE, message)
+                    }
+                    JoinerCheckpointRefusal::Failed(message) => HubError::failed(message),
+                })?;
                 checkpoints.hold(BuiltCheckpoint::new(
                     ctx.space,
                     device_id.to_string(),

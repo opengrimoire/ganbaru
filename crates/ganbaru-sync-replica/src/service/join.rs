@@ -8,7 +8,9 @@
 //! - Waiting for enrollment, the device fetches its checkpoint from the anchor the invitation
 //!   names, pinned to that anchor's certificate. The listener admits only devices a selected log
 //!   enrolls, so any failure before the fetch succeeds means the enrollment is not sequenced yet,
-//!   and the join lapses once the invitation expires.
+//!   and the join lapses once the invitation expires. When the anchor is unreachable and the
+//!   inviter sent a relay grant, the device reads the checkpoint once through the relay instead;
+//!   any relay failure spends the grant and counts as unreachable, never as a refusal.
 //! - The import commits the space joining (see [`Engine::joining_head`]) and the anchor comes
 //!   from the imported selected log, never from the checkpoint server or the invitation.
 //! - Confirming, the device exchanges authorization records with the anchor the log it holds
@@ -309,6 +311,17 @@ pub struct LinkSteps<'a> {
     /// Endpoints of anchors the log names later.
     pub endpoints: &'a dyn AnchorEndpoints,
     pub records: &'a RecordExchange,
+    /// A checkpoint grant the inviter sent for this join, spent by the first fetch through it.
+    pub relay_grant: &'a std::sync::Mutex<Option<RelayGrantSource>>,
+    /// Whether loopback relay addresses are dialed; release builds refuse them.
+    pub loopback: ganbaru_handoff::dial::LoopbackPolicy,
+}
+
+/// Where a granted checkpoint waits: the relay and the grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayGrantSource {
+    pub target: crate::relay::RelayTarget,
+    pub checkpoint: crate::relay::RelayCheckpoint,
 }
 
 impl LinkSteps<'_> {
@@ -380,12 +393,32 @@ impl JoinSteps for LinkSteps<'_> {
             device_id: self.invited_anchor.device_id.clone(),
             tls_fingerprint: self.invited_anchor.tls_fingerprint,
         };
-        crate::checkpoint::fetch_checkpoint(&self.transport(&anchor), &self.ids(join.space()))
+        let direct =
+            crate::checkpoint::fetch_checkpoint(&self.transport(&anchor), &self.ids(join.space()))
+                .await
+                .map_err(|refusal| match refusal {
+                    crate::checkpoint::FetchRefusal::Invalid(message) => {
+                        FetchFailure::Invalid(message)
+                    }
+                    other => FetchFailure::Unreachable(format!("{other:?}")),
+                });
+        let failure = match direct {
+            Ok(bytes) => return Ok(bytes),
+            Err(failure) => failure,
+        };
+        // A grant is single use, so it leaves the join whatever the fetch does. Every relay
+        // failure is transient: a relay cannot end a join, and the inviter grants again.
+        let grant = self
+            .relay_grant
+            .lock()
+            .map_err(|_| FetchFailure::Unreachable("checkpoint grant lock poisoned".to_string()))?
+            .take();
+        let Some(grant) = grant else {
+            return Err(failure);
+        };
+        crate::relay::fetch_relay_checkpoint(&grant.target, self.loopback, &grant.checkpoint)
             .await
-            .map_err(|refusal| match refusal {
-                crate::checkpoint::FetchRefusal::Invalid(message) => FetchFailure::Invalid(message),
-                other => FetchFailure::Unreachable(format!("{other:?}")),
-            })
+            .map_err(|error| FetchFailure::Unreachable(format!("relay checkpoint: {error}")))
     }
 
     async fn import(&self, join: &Join, bytes: &[u8]) -> Result<SpaceId, StepFailure> {

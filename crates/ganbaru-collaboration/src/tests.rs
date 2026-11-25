@@ -1,5 +1,6 @@
 //! Tests of invitations, acceptances, codes, and their ledgers.
 
+mod checkpoint_grant;
 mod codes;
 mod contact_mail;
 mod fixtures;

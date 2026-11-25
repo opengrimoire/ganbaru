@@ -2,8 +2,10 @@
 //! sealed to the encryption key the selected log certifies for the joining device, and the
 //! joiner fetches it in chunks over its pinned connection, then imports it.
 //!
-//! The relay does not carry checkpoints: a joiner holds no space key before its import, so it
-//! cannot authenticate to the relay, and the relay would learn who joins which space.
+//! When no direct link reaches the joiner, the same sealed bytes travel through the relay under a
+//! one-time grant (see [`crate::relay::RelayCheckpoint`]): the joiner holds no space key before
+//! its import, so it reads by a fetch secret that only the sealed mailbox answer carries, and the
+//! relay never learns which person joins.
 
 use super::client::{PeerIds, SyncTransport, answer};
 use super::wire::{bytes_from_wire, bytes_to_wire, hash_to_wire};
@@ -276,3 +278,81 @@ pub async fn fetch_and_import<T: SyncTransport>(
 
 #[cfg(test)]
 mod tests;
+
+/// Why this device built no checkpoint for a joining device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinerCheckpointRefusal {
+    /// The space is personal, closed, or this device's own join of it is unconfirmed.
+    Unavailable(String),
+    /// The selected log does not enroll the device, removed it, or a contest holds it.
+    NotEnrolled,
+    /// The selected log does not let this device build checkpoints, or the history cannot be
+    /// built.
+    Refused(String),
+    /// A local fault.
+    Failed(String),
+}
+
+/// Builds the checkpoint of `ctx`'s space for `joiner`, signed by this device, `device_id`,
+/// with `device_key`, under the rules every path that serves one shares: a shared space that is
+/// not closed and whose join this device confirmed, sealed to the key the selected log
+/// certifies for an enrolled device no contest holds. The engine adds the rule that only the
+/// anchor or a member manager's live device builds.
+pub async fn joiner_checkpoint(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &ganbaru_sync::SpaceContext,
+    vault_id: &str,
+    device_id: &str,
+    device_key: &DeviceKeyPair,
+    joiner: &str,
+) -> Result<Vec<u8>, JoinerCheckpointRefusal> {
+    let read = |error: ganbaru_sync::SyncError| {
+        JoinerCheckpointRefusal::Failed(format!("read sync authorization: {error}"))
+    };
+    if ctx.space == SpaceId::personal(vault_id) {
+        return Err(JoinerCheckpointRefusal::Unavailable(
+            "the personal space has no checkpoint".to_string(),
+        ));
+    }
+    if engine
+        .space_suspended(conn, ctx.space)
+        .await
+        .map_err(read)?
+    {
+        return Err(JoinerCheckpointRefusal::Unavailable(
+            "the space is closed".to_string(),
+        ));
+    }
+    if engine
+        .joining_head(conn, ctx.space)
+        .await
+        .map_err(read)?
+        .is_some()
+    {
+        return Err(JoinerCheckpointRefusal::Unavailable(
+            "this device has not confirmed its join of the space".to_string(),
+        ));
+    }
+    let recipient = engine
+        .checkpoint_recipient(conn, ctx, joiner)
+        .await
+        .map_err(read)?
+        .ok_or(JoinerCheckpointRefusal::NotEnrolled)?;
+    engine
+        .build_checkpoint(
+            conn,
+            ctx,
+            ganbaru_sync::HistoryBoundary::Full,
+            device_id,
+            device_key,
+            &recipient,
+        )
+        .await
+        .map_err(|error| match error {
+            ganbaru_sync::SyncError::Checkpoint(refusal) => {
+                JoinerCheckpointRefusal::Refused(format!("build checkpoint: {refusal}"))
+            }
+            error => JoinerCheckpointRefusal::Failed(format!("build checkpoint: {error}")),
+        })
+}

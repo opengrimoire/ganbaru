@@ -3,7 +3,7 @@
 use super::fixtures::{NOW, World, person, shared_charter};
 use crate::error::CollaborationError;
 use crate::inbox::{InvitationInbox, Receipt, ReceivedState, SenderStanding};
-use crate::limits::MAX_RECEIVED_PER_SENDER;
+use crate::limits::{MAX_RECEIVED_FROM_UNKNOWN, MAX_RECEIVED_PER_SENDER};
 use crate::message::invitation_message;
 use chrono::{DateTime, Duration};
 use ganbaru_contacts::TrustKind;
@@ -23,6 +23,7 @@ fn message(world: &mut World) -> MailboxMessage {
 }
 
 #[test]
+/// Invariant 9: receipt accepts nothing.
 fn a_trusted_contacts_invitation_is_presented_and_others_are_held() {
     let mut world = World::new();
     let message = message(&mut world);
@@ -55,6 +56,7 @@ fn a_trusted_contacts_invitation_is_presented_and_others_are_held() {
 }
 
 #[test]
+/// Invariant 11.
 fn a_blocked_senders_message_is_dropped_before_it_is_read() {
     let world = World::new();
     let garbage = MailboxMessage::new(
@@ -90,6 +92,7 @@ fn a_blocked_senders_message_is_dropped_before_it_is_read() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_invitation_is_filed_once_and_answered_once() {
     let mut world = World::new();
     let message = message(&mut world);
@@ -135,6 +138,7 @@ fn an_invitation_is_filed_once_and_answered_once() {
 }
 
 #[test]
+/// Invariants 9 and 13.
 fn an_invitation_for_someone_else_or_a_released_scope_is_refused() {
     let mut world = World::new();
     let message = message(&mut world);
@@ -162,6 +166,7 @@ fn an_invitation_for_someone_else_or_a_released_scope_is_refused() {
 }
 
 #[test]
+/// Invariant 11.
 fn one_sender_cannot_fill_the_inbox() {
     let mut world = World::new();
     let guest = world.guest.public_key();
@@ -190,4 +195,48 @@ fn one_sender_cannot_fill_the_inbox() {
             assert_eq!(received, Err(CollaborationError::Limit));
         }
     }
+}
+
+#[test]
+/// Invariant 11.
+fn strangers_cannot_take_the_room_contacts_need() {
+    let guest = World::new().guest;
+    let own = guest.public_key();
+    let mut inbox = InvitationInbox::new();
+    let from_new_inviter = || {
+        let mut world = World::new();
+        let issued = world.issue_draft(world.draft_for(own)).unwrap();
+        (
+            invitation_message(&issued.invitation, NOW).unwrap(),
+            world.scopes,
+        )
+    };
+    for _ in 0..MAX_RECEIVED_FROM_UNKNOWN {
+        let (message, scopes) = from_new_inviter();
+        inbox
+            .receive(&message, &own, SenderStanding::Unknown, &scopes, NOW)
+            .unwrap();
+    }
+    let (message, scopes) = from_new_inviter();
+    assert_eq!(
+        inbox.receive(&message, &own, SenderStanding::Unknown, &scopes, NOW),
+        Err(CollaborationError::Limit)
+    );
+    assert_eq!(
+        inbox.receive(
+            &message,
+            &own,
+            contact(TrustKind::UntilRevoked),
+            &scopes,
+            NOW
+        ),
+        Ok(Receipt::Presented {
+            consumes_once: false
+        })
+    );
+    let (message, scopes) = from_new_inviter();
+    assert_eq!(
+        inbox.receive(&message, &own, contact(TrustKind::NotAllowed), &scopes, NOW),
+        Ok(Receipt::Held)
+    );
 }

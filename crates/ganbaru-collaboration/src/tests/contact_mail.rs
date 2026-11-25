@@ -42,6 +42,7 @@ fn response(sender: &PersonKeyPair, outcome: ContactResponseOutcome) -> MailboxM
 }
 
 #[test]
+/// Invariant 11: a relayed or forwarded request is refused.
 fn a_mailbox_contact_request_must_come_from_its_requester() {
     let recipient = person();
     let requester = person();
@@ -64,6 +65,7 @@ fn a_mailbox_contact_request_must_come_from_its_requester() {
 }
 
 #[test]
+/// Invariant 11.
 fn a_mailbox_contact_request_passes_the_lan_checks() {
     let recipient = person();
     let requester = person();
@@ -97,6 +99,7 @@ fn a_mailbox_contact_request_passes_the_lan_checks() {
 }
 
 #[test]
+/// Invariant 11.
 fn a_mailbox_contact_response_must_come_from_the_requested_person() {
     let recipient = person();
     let accepted = response(

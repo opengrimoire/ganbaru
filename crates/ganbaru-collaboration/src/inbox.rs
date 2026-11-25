@@ -2,12 +2,13 @@
 //!
 //! A blocked sender's invitation is dropped before it is decoded. A contact with an active
 //! invitation trust scope has the invitation presented to the person; an unknown sender, a
-//! removed contact, and a contact without that scope have it held for review instead. Either
+//! removed contact, and a contact without that scope have it held for review instead. Senders
+//! that are not contacts share a pool smaller than the inbox, so contacts always have room. Either
 //! way the person decides: nothing is accepted on receipt.
 
 use crate::error::CollaborationError;
 use crate::invitation::{InvitationId, SignedInvitation};
-use crate::limits::{MAX_RECEIVED, MAX_RECEIVED_PER_SENDER};
+use crate::limits::{MAX_RECEIVED, MAX_RECEIVED_FROM_UNKNOWN, MAX_RECEIVED_PER_SENDER};
 use crate::message::read_invitation;
 use crate::scopes::ShareableScopes;
 use chrono::{DateTime, Utc};
@@ -64,6 +65,9 @@ pub struct ReceivedInvitation {
     pub invitation: SignedInvitation,
     /// Whether it was presented or held on receipt.
     pub receipt: Receipt,
+    /// Whether the sender was not a contact on receipt, which counts against
+    /// [`MAX_RECEIVED_FROM_UNKNOWN`].
+    pub from_unknown: bool,
     /// What the person did with it.
     pub state: ReceivedState,
 }
@@ -126,13 +130,15 @@ impl InvitationInbox {
         if self.entries.contains_key(&id) {
             return Err(CollaborationError::Duplicate);
         }
-        self.check_limits(&invitation.invitation.inviter(), now_ms)?;
+        let from_unknown = standing == SenderStanding::Unknown;
+        self.check_limits(&invitation.invitation.inviter(), from_unknown, now_ms)?;
         let receipt = file(standing, now_ms);
         self.entries.insert(
             id,
             ReceivedInvitation {
                 invitation,
                 receipt,
+                from_unknown,
                 state: ReceivedState::Pending,
             },
         );
@@ -184,6 +190,7 @@ impl InvitationInbox {
     fn check_limits(
         &self,
         sender: &PersonPublicKey,
+        from_unknown: bool,
         now_ms: i64,
     ) -> Result<(), CollaborationError> {
         let open = || {
@@ -196,6 +203,11 @@ impl InvitationInbox {
             .filter(|entry| entry.invitation.invitation.inviter() == *sender)
             .count();
         if from_sender >= MAX_RECEIVED_PER_SENDER || open().count() >= MAX_RECEIVED {
+            return Err(CollaborationError::Limit);
+        }
+        if from_unknown
+            && open().filter(|entry| entry.from_unknown).count() >= MAX_RECEIVED_FROM_UNKNOWN
+        {
             return Err(CollaborationError::Limit);
         }
         Ok(())

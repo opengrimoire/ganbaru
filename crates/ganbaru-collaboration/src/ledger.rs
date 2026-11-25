@@ -54,9 +54,13 @@ pub struct InviterStanding {
 pub enum InviteeStanding {
     /// The log has never named the person.
     New,
-    /// The log names the person, as admitted or removed; admitting them again changes an
-    /// existing grant and needs `manage_members`.
-    Named,
+    /// The log names the person without a current grant, after a removal; admitting them again
+    /// undoes a membership decision and needs `manage_members`.
+    Removed,
+    /// The person holds a current grant, for example from an earlier invitation that lapsed
+    /// with its admission still in the log. The log refuses a second `PersonAdmit`, so an
+    /// invitation would enroll the invitee under the earlier grant.
+    Admitted,
 }
 
 /// The inviting device: its key and the certificate the inviter's person key signed for it.
@@ -329,9 +333,10 @@ impl InvitationLedger {
 }
 
 /// Mirrors the space log's grant rule for a `PersonAdmit`: the inviter holds `invite`, or
-/// `manage_members` for a person the log already names; a grant of `manage_members` or
-/// `manage_space` needs `manage_members`; the grant stays within the inviter's own bits and ends
-/// no later than the inviter's access.
+/// `manage_members` for a person the log removed; a person already admitted is refused, since
+/// the log refuses a second admission; a grant of `manage_members` or `manage_space` needs
+/// `manage_members`; the grant stays within the inviter's own bits and ends no later than the
+/// inviter's access.
 fn check_grant(
     standing: InviterStanding,
     invitee: InviteeStanding,
@@ -341,7 +346,8 @@ fn check_grant(
     let held = standing.capabilities;
     let required = match invitee {
         InviteeStanding::New => Capabilities::INVITE,
-        InviteeStanding::Named => Capabilities::MANAGE_MEMBERS,
+        InviteeStanding::Removed => Capabilities::MANAGE_MEMBERS,
+        InviteeStanding::Admitted => return Err(CollaborationError::AlreadyAdmitted),
     };
     if !held.grants(required) {
         return Err(CollaborationError::NotPermitted);

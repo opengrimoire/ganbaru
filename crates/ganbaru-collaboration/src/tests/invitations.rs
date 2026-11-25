@@ -21,6 +21,7 @@ fn decode_proposal(proposal: &SignedProposal) -> SignedProposal {
 }
 
 #[test]
+/// Invariants 7 and 9: the admission is a proposal for the anchor, naming the invitee.
 fn an_issued_invitation_round_trips_and_comes_with_the_matching_admission() {
     let mut world = World::new();
     let issued = world.issue();
@@ -61,6 +62,7 @@ fn an_issued_invitation_round_trips_and_comes_with_the_matching_admission() {
 }
 
 #[test]
+/// Invariant 11.
 fn an_invitation_with_a_relay_claim_round_trips() {
     let mut world = World::new();
     let mut draft = world.draft();
@@ -86,6 +88,7 @@ fn an_invitation_with_a_relay_claim_round_trips() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_acceptance_enrolls_a_device_of_the_invitee_once() {
     let mut world = World::new();
     let issued = world.issue();
@@ -128,6 +131,7 @@ fn an_acceptance_enrolls_a_device_of_the_invitee_once() {
 }
 
 #[test]
+/// Invariant 9.
 fn only_the_named_invitee_can_accept() {
     let mut world = World::new();
     let issued = world.issue();
@@ -190,6 +194,7 @@ fn only_the_named_invitee_can_accept() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_acceptance_signed_by_another_person_key_is_refused() {
     let mut world = World::new();
     let issued = world.issue();
@@ -202,6 +207,7 @@ fn an_acceptance_signed_by_another_person_key_is_refused() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_acceptance_for_another_space_or_invitation_is_refused() {
     let mut world = World::new();
     let issued = world.issue();
@@ -237,6 +243,7 @@ fn an_acceptance_for_another_space_or_invitation_is_refused() {
 }
 
 #[test]
+/// Invariant 9.
 fn expired_invitations_cannot_be_received_or_accepted() {
     let mut world = World::new();
     let issued = world.issue();
@@ -266,6 +273,7 @@ fn expired_invitations_cannot_be_received_or_accepted() {
 }
 
 #[test]
+/// Invariant 11.
 fn an_acceptance_from_the_far_future_is_refused() {
     let mut world = World::new();
     let issued = world.issue();
@@ -283,6 +291,7 @@ fn an_acceptance_from_the_far_future_is_refused() {
 }
 
 #[test]
+/// Invariants 7 and 9.
 fn a_revoked_invitation_cannot_be_accepted_and_withdraws_the_admission() {
     let mut world = World::new();
     let issued = world.issue();
@@ -312,6 +321,7 @@ fn a_revoked_invitation_cannot_be_accepted_and_withdraws_the_admission() {
 }
 
 #[test]
+/// Invariant 7.
 fn an_accepted_invitation_cannot_be_revoked() {
     let mut world = World::new();
     let issued = world.issue();
@@ -331,6 +341,7 @@ fn an_accepted_invitation_cannot_be_revoked() {
 }
 
 #[test]
+/// Invariants 7 and 9: the issue check mirrors the log, which refuses a second admission.
 fn the_grant_stays_within_the_inviters_authority() {
     let mut world = World::new();
     let invite = |capabilities: Capabilities, access_end_ms: Option<i64>| InviterStanding {
@@ -374,7 +385,7 @@ fn the_grant_stays_within_the_inviters_authority() {
     assert_eq!(
         issue(
             invite(commenter, None),
-            InviteeStanding::Named,
+            InviteeStanding::Removed,
             Capabilities::COMMENT,
             None
         ),
@@ -413,12 +424,25 @@ fn the_grant_stays_within_the_inviters_authority() {
     assert_eq!(
         issue(
             invite(Capabilities::ALL, None),
-            InviteeStanding::Named,
+            InviteeStanding::Removed,
             Capabilities::MANAGE_MEMBERS,
             None
         ),
         None
     );
+    // A lapsed invitation leaves its admission in the log, which refuses a second admit, so a
+    // narrower invitation would enroll the invitee under the earlier, wider grant.
+    for held in [commenter, Capabilities::ALL] {
+        assert_eq!(
+            issue(
+                invite(held, None),
+                InviteeStanding::Admitted,
+                Capabilities::COMMENT,
+                None
+            ),
+            Some(CollaborationError::AlreadyAdmitted)
+        );
+    }
     assert_eq!(
         issue(
             invite(commenter, Some(NOW + DAY)),
@@ -467,6 +491,7 @@ fn the_grant_stays_within_the_inviters_authority() {
 }
 
 #[test]
+/// Invariant 9.
 fn invitations_to_the_owner_or_into_a_personal_space_are_refused() {
     let mut world = World::new();
     assert_eq!(
@@ -484,6 +509,7 @@ fn invitations_to_the_owner_or_into_a_personal_space_are_refused() {
 }
 
 #[test]
+/// Invariant 11.
 fn the_lifetime_is_bounded() {
     let mut world = World::new();
     for lifetime_ms in [0, -1, crate::limits::MAX_INVITATION_LIFETIME_MS + 1] {
@@ -500,6 +526,7 @@ fn the_lifetime_is_bounded() {
 }
 
 #[test]
+/// Invariant 13.
 fn no_scope_kind_is_shareable_until_its_release() {
     let mut world = World::new();
     let released = ShareableScopes::released();
@@ -533,6 +560,7 @@ fn no_scope_kind_is_shareable_until_its_release() {
 }
 
 #[test]
+/// Invariant 11.
 fn pending_invitations_are_limited_per_pair_space_and_invitee() {
     let mut world = World::new();
     world.issue();
@@ -577,6 +605,7 @@ fn pending_invitations_are_limited_per_pair_space_and_invitee() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_invitation_signed_by_another_device_is_refused() {
     let mut world = World::new();
     let other = Device::of(&world.owner, "owner-laptop");
@@ -595,6 +624,7 @@ fn an_invitation_signed_by_another_device_is_refused() {
 }
 
 #[test]
+/// Invariant 11.
 fn tampered_invitations_fail_their_signature() {
     let mut world = World::new();
     let issued = world.issue();
@@ -620,6 +650,7 @@ fn tampered_invitations_fail_their_signature() {
 }
 
 #[test]
+/// Invariant 11.
 fn malformed_invitations_and_acceptances_are_refused() {
     let mut world = World::new();
     let issued = world.issue();

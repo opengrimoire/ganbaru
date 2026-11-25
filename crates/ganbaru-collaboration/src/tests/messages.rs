@@ -7,6 +7,7 @@ use crate::message::{acceptance_message, invitation_message, read_acceptance, re
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
 
 #[test]
+/// Invariant 9.
 fn invitations_and_acceptances_travel_in_mailbox_messages_from_their_signer() {
     let mut world = World::new();
     let issued = world.issue();
@@ -22,6 +23,7 @@ fn invitations_and_acceptances_travel_in_mailbox_messages_from_their_signer() {
 }
 
 #[test]
+/// Invariants 9 and 11.
 fn a_forwarded_or_mislabeled_message_is_refused() {
     let mut world = World::new();
     let issued = world.issue();
@@ -51,6 +53,7 @@ fn a_forwarded_or_mislabeled_message_is_refused() {
 }
 
 #[test]
+/// Invariant 11.
 fn an_expired_mailbox_message_is_refused() {
     let mut world = World::new();
     let issued = world.issue();
@@ -62,6 +65,7 @@ fn an_expired_mailbox_message_is_refused() {
 }
 
 #[test]
+/// Invariant 11.
 fn a_contact_address_needs_the_expected_person_a_mailbox_and_the_pinned_key() {
     let contact = person();
     let with_mailbox = card(&contact, true);

@@ -23,5 +23,8 @@ pub const MAX_PENDING_PER_INVITEE: usize = 8;
 pub const MAX_RECEIVED_PER_SENDER: usize = 8;
 /// Most pending invitations one device holds in all.
 pub const MAX_RECEIVED: usize = 64;
+/// Most pending invitations one device holds from senders that are not contacts, so person keys
+/// anyone can mint cannot take the room contacts' invitations need.
+pub const MAX_RECEIVED_FROM_UNKNOWN: usize = 16;
 /// Most invitation codes one device keeps open at once, issued or awaiting approval.
 pub const MAX_OPEN_CODES: usize = 16;

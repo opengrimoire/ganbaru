@@ -319,14 +319,20 @@ pub struct IssuedCode {
 
 impl IssuedCode {
     /// Whether the code counts toward the open limit at `now_ms`: issued and unexpired, or
-    /// redeemed and waiting for approval.
+    /// redeemed and still approvable.
     pub fn is_open(&self, now_ms: i64) -> bool {
         match self.state {
             CodeState::Issued => now_ms < self.code.expires_at_ms,
-            CodeState::Redeemed { .. } => true,
+            CodeState::Redeemed { redeemed_at_ms, .. } => !approval_lapsed(redeemed_at_ms, now_ms),
             CodeState::Approved { .. } | CodeState::Declined | CodeState::Revoked => false,
         }
     }
+}
+
+/// Whether a redemption made at `redeemed_at_ms` was left unanswered for longer than an
+/// invitation's lifetime at `now_ms`.
+fn approval_lapsed(redeemed_at_ms: i64, now_ms: i64) -> bool {
+    now_ms >= redeemed_at_ms.saturating_add(MAX_INVITATION_LIFETIME_MS)
 }
 
 /// A redemption waiting for the inviter's decision.
@@ -470,7 +476,7 @@ impl CodeBook {
         else {
             return Err(CollaborationError::NotPending);
         };
-        if now_ms >= redeemed_at_ms.saturating_add(MAX_INVITATION_LIFETIME_MS) {
+        if approval_lapsed(*redeemed_at_ms, now_ms) {
             return Err(CollaborationError::Expired);
         }
         let redeemer = SignedCard::clone(redeemer);

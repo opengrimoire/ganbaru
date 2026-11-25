@@ -83,6 +83,8 @@ pub enum CollaborationError {
     NoMailbox,
     /// The request echoes the nonce of a card this person no longer publishes.
     StaleCard,
+    /// The space log already grants the invitee access, which a second admission cannot change.
+    AlreadyAdmitted,
     /// The secure random source failed.
     Random,
 }
@@ -127,6 +129,7 @@ impl fmt::Display for CollaborationError {
             Self::CardMismatch => "contact card does not match the contact",
             Self::NoMailbox => "contact card names no mailbox",
             Self::StaleCard => "request names an outdated contact card",
+            Self::AlreadyAdmitted => "invitee is already admitted to the space",
             Self::Random => "secure random source failed",
         };
         formatter.write_str(text)

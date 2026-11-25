@@ -59,6 +59,7 @@ fn a_code_round_trips_and_carries_the_inviters_card() {
 }
 
 #[test]
+/// Invariant 9: a code admits nobody until the inviter approves.
 fn a_redemption_waits_for_approval_and_yields_only_the_redeemers_card() {
     let mut parties = parties();
     let redemption = redemption(&parties, &parties.code);
@@ -91,6 +92,7 @@ fn a_redemption_waits_for_approval_and_yields_only_the_redeemers_card() {
 }
 
 #[test]
+/// Invariant 9: a code is single use.
 fn a_code_is_redeemed_at_most_once() {
     let mut parties = parties();
     let first = redemption(&parties, &parties.code);
@@ -117,6 +119,7 @@ fn a_code_is_redeemed_at_most_once() {
 }
 
 #[test]
+/// Invariants 9 and 11: a guessed token neither redeems nor burns the code.
 fn a_wrong_token_leaves_the_code_redeemable() {
     let mut parties = parties();
     let mut guessed = parties.code.clone();
@@ -135,6 +138,7 @@ fn a_wrong_token_leaves_the_code_redeemable() {
 }
 
 #[test]
+/// Invariant 9.
 fn a_redemption_must_name_the_codes_inviter() {
     let mut parties = parties();
     let mut redemption = redemption(&parties, &parties.code);
@@ -146,6 +150,7 @@ fn a_redemption_must_name_the_codes_inviter() {
 }
 
 #[test]
+/// Invariant 9.
 fn expired_revoked_and_unknown_codes_cannot_be_redeemed() {
     let mut parties = parties();
     let redemption = redemption(&parties, &parties.code);
@@ -169,6 +174,7 @@ fn expired_revoked_and_unknown_codes_cannot_be_redeemed() {
 }
 
 #[test]
+/// Invariant 9.
 fn an_unanswered_redemption_lapses() {
     let mut parties = parties();
     let redemption = redemption(&parties, &parties.code);
@@ -183,6 +189,25 @@ fn an_unanswered_redemption_lapses() {
 }
 
 #[test]
+/// Invariant 11: the open code cap cannot be held forever.
+fn ignored_redemptions_stop_counting_as_open_once_they_lapse() {
+    let parties = parties();
+    let own = card(&parties.inviter, false);
+    let mut book = CodeBook::new();
+    for _ in 0..MAX_OPEN_CODES {
+        let code = book.issue(&own, &parties.inviter, DAY, NOW).unwrap();
+        book.redeem(&redemption(&parties, &code), NOW + 1).unwrap();
+    }
+    let later = NOW + 1 + MAX_INVITATION_LIFETIME_MS;
+    assert_eq!(
+        book.issue(&own, &parties.inviter, DAY, later - 1).err(),
+        Some(CollaborationError::Limit)
+    );
+    book.issue(&own, &parties.inviter, DAY, later).unwrap();
+}
+
+#[test]
+/// Invariant 9.
 fn the_inviter_cannot_redeem_their_own_code() {
     let parties = parties();
     assert_eq!(
@@ -208,6 +233,7 @@ fn the_inviter_cannot_redeem_their_own_code() {
 }
 
 #[test]
+/// Invariant 11.
 fn codes_are_issued_with_the_own_card_a_bounded_lifetime_and_a_limit() {
     let inviter = person();
     let own = card(&inviter, false);
@@ -244,6 +270,7 @@ fn codes_are_issued_with_the_own_card_a_bounded_lifetime_and_a_limit() {
 }
 
 #[test]
+/// Invariant 11.
 fn tampered_or_malformed_codes_and_redemptions_are_refused() {
     let parties = parties();
     let mut code = parties.code.clone();

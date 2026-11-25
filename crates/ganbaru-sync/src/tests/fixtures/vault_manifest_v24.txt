@@ -982,3 +982,7 @@ table 448 device_enrollments replicated key key rule exact_chars(64)
   group 1 register proposal:optional_text(..=33970)
   group 2 register
   scope personal
+table 449 collaboration_records replicated key key rule max_chars(41)
+  group 0 immutable kind:text(..=8) record:text(..=16332)
+  group 1 coupled state:text(..=4096)
+  scope personal

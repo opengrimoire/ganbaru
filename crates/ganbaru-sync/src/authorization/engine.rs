@@ -2,6 +2,7 @@
 //! selected state, and the anchor sequencing proposals, handovers, and the key epochs that
 //! removals and recovery changes wait for.
 
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, DeviceCertificate, Digest32, Entry,
@@ -24,8 +25,8 @@ use super::ContestAction;
 use super::selection::{handover_point, kit_point, select_for_sequencing};
 use super::{
     AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, OWNER_CAPABILITIES,
-    Signer, StoredSpaceKey, load_charter, rederive, refuse_legacy, select, stored_space_keys,
-    write_space_keys,
+    PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter, rederive,
+    refuse_legacy, select, stored_space_keys, write_space_keys,
 };
 
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
@@ -283,6 +284,20 @@ impl Engine {
         Ok(select(conn, ctx.space)
             .await?
             .map(|selection| selection.view()))
+    }
+
+    /// What `person` holds in the space and which of their devices are enrolled, as the
+    /// selected chain leaves it, or `None` without a charter.
+    pub async fn person_access(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        person: &PersonPublicKey,
+    ) -> SyncResult<Option<PersonAccessView>> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space)
+            .await?
+            .map(|selection| selection.state.person_access(person)))
     }
 
     /// Every device the removal at the selected head names, which leave once the anchor's key
@@ -642,6 +657,71 @@ impl Engine {
             })
             .collect();
         let charter = selection.state.charter;
+        self.sequence_own(
+            conn,
+            ctx,
+            charter,
+            entries,
+            false,
+            writer,
+            now_ms,
+            discovery_keys,
+        )
+        .await
+    }
+
+    /// Removes the people admitted directly who enrolled no device by their deadline, on the
+    /// anchor of the space. Each live person `deadlines` names becomes a direct person removal
+    /// the anchor's device signs and sequences when `now_ms` reached the deadline, the direct
+    /// grant still comes from the admission the deadline names, and no device of the person was
+    /// enrolled since that admission; one that ends a membership takes the next of
+    /// `discovery_keys`. The deadlines come from the anchor's own records of what it issued,
+    /// and only the anchor reads the clock, as for [`Self::end_expired`]. A person who enrolled
+    /// a device under the admission stays even after removing it, as does a person with only an
+    /// inherited grant or one admitted again, whose earlier deadline no longer applies. Returns
+    /// the revisions sequenced, or why the anchor cannot sequence them.
+    pub async fn end_unenrolled(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        deadlines: &BTreeMap<PersonPublicKey, UnenrolledDeadline>,
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(selection) = select(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        let state = &selection.state;
+        if state.closed().is_some() {
+            return Ok(Ok(Vec::new()));
+        }
+        if writer.certificate.certificate.device_id != state.anchor_device_id {
+            return Ok(Err(ProposalRejection::NotAnchor));
+        }
+        let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        let entries = deadlines
+            .iter()
+            .filter(|(person, deadline)| {
+                deadline.deadline_ms <= now
+                    && state.people().get(*person).is_some_and(|held| {
+                        held.direct.is_some()
+                            && held.direct_admitted == Some(deadline.admitted_revision)
+                            && held
+                                .last_device_enrolled
+                                .is_none_or(|enrolled| enrolled < deadline.admitted_revision)
+                    })
+                    && state.person_access(person).devices.is_empty()
+            })
+            .take(MAX_MIRRORED_PER_PASS)
+            .map(|(person, _)| {
+                Entry::PersonRemove(PersonRemove {
+                    person_key: *person,
+                })
+            })
+            .collect();
+        let charter = state.charter;
         self.sequence_own(
             conn,
             ctx,

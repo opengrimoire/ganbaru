@@ -170,26 +170,67 @@ fn growth_alerts_name_heavy_devices_a_heavy_store_and_forked_writers() {
 #[test]
 fn a_session_with_a_new_peer_lets_every_wanted_entry_be_asked_of_it_again() {
     let state = RecordExchange::default();
+    let space = SpaceId::personal("vault");
+    let (hub, laptop) = (peer_key(space, "hub"), peer_key(space, "laptop"));
     let waiting = Backoff {
         next: 100,
         wait: 64,
     };
-    for peer in ["hub", "laptop"] {
+    for peer in [&hub, &laptop] {
         state
             .lock()
             .backoff
-            .insert(peer.to_string(), BTreeMap::from([(vec![1], waiting)]));
+            .insert(peer.clone(), BTreeMap::from([(vec![1], waiting)]));
     }
     state
         .lock()
         .pulled
-        .insert("hub".to_string(), RecordCursor::default());
-    state.start_session("hub");
-    assert_eq!(state.backed_off("hub"), BTreeSet::from([vec![1]]));
-    state.start_session("laptop");
-    assert!(state.backed_off("laptop").is_empty());
-    assert_eq!(state.backed_off("hub"), BTreeSet::from([vec![1]]));
-    state.disconnected("hub");
-    state.start_session("hub");
-    assert!(state.backed_off("hub").is_empty());
+        .insert(hub.clone(), RecordCursor::default());
+    state.start_session(&hub);
+    assert_eq!(state.backed_off(&hub), BTreeSet::from([vec![1]]));
+    state.start_session(&laptop);
+    assert!(state.backed_off(&laptop).is_empty());
+    assert_eq!(state.backed_off(&hub), BTreeSet::from([vec![1]]));
+    state.disconnected(space, "hub");
+    state.start_session(&hub);
+    assert!(state.backed_off(&hub).is_empty());
+}
+
+/// A person of another space may enroll a device id this device already exchanges with, so
+/// the squatter's sessions never spend, reset, or move the real device's state.
+#[test]
+fn a_device_id_taken_in_another_space_shares_no_window_cursor_or_retry() {
+    let state = RecordExchange::default();
+    let real = peer_key(SpaceId::personal("vault"), "laptop");
+    let squatted = SpaceId::personal("another-vault");
+    let squatter = peer_key(squatted, "laptop");
+    let normal = state.limits().normal;
+    let waiting = Backoff {
+        next: 100,
+        wait: 64,
+    };
+    {
+        let mut inner = state.lock();
+        inner.pulled.insert(real.clone(), RecordCursor::default());
+        inner
+            .backoff
+            .insert(real.clone(), BTreeMap::from([(vec![1], waiting)]));
+    }
+
+    state.served(&squatter, normal.bytes, normal.envelopes);
+    state.received(
+        &squatter,
+        PeerClass::Normal,
+        (normal.bytes, normal.envelopes),
+        (normal.bytes, normal.envelopes),
+    );
+    assert_eq!(state.serve_budget(&squatter).envelopes, 0);
+    assert_eq!(state.serve_budget(&real), normal);
+    assert_eq!(state.receive_budget(&real, PeerClass::Normal).0, normal);
+
+    state.disconnected(squatted, "laptop");
+    state.connected(squatted, "laptop");
+    state.start_session(&real);
+    assert!(state.lock().pulled.contains_key(&real));
+    assert_eq!(state.backed_off(&real), BTreeSet::from([vec![1]]));
 }

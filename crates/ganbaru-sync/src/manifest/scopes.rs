@@ -17,8 +17,8 @@ use ganbaru_sync_contracts::{ScopeKind, TableId};
 
 use super::vault::notes::{MAX_BLOCK_DEPTH, MAX_FOLDER_DEPTH, MAX_PAGE_DEPTH};
 use super::vault::{
-    calendar, chat, contacts, distractions, enrollment, focus, music, notes, preferences, projects,
-    quick_notes, themes,
+    calendar, chat, collaboration, contacts, distractions, enrollment, focus, music, notes,
+    preferences, projects, quick_notes, themes,
 };
 use super::{Manifest, MergeKind, TableSpec};
 
@@ -582,6 +582,9 @@ pub const CHAT: &[TableScope] = &[
 /// Device enrollment requests stay personal.
 pub const ENROLLMENT: &[TableScope] = &[personal(enrollment::ENROLLMENTS_TABLE)];
 
+/// A person's invitations, codes, received invitations, and joins stay personal.
+pub const COLLABORATION: &[TableScope] = &[personal(collaboration::RECORDS_TABLE)];
+
 /// Scope rules of the vault domains, one list per domain.
 pub const VAULT_SCOPES: &[&[TableScope]] = &[
     QUICK_NOTES,
@@ -596,6 +599,7 @@ pub const VAULT_SCOPES: &[&[TableScope]] = &[
     NOTES,
     CHAT,
     ENROLLMENT,
+    COLLABORATION,
 ];
 
 impl Manifest {

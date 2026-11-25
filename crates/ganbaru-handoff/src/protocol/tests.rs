@@ -506,6 +506,54 @@ fn asset_chunks_must_lie_inside_their_asset() {
 }
 
 #[test]
+fn checkpoint_messages_round_trip_and_bound_their_parts() {
+    let get = |offset| ControlMessage::SyncCheckpointGet {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: SPACE.to_string(),
+        device_id: "device-phone".to_string(),
+        offset,
+    };
+    let request = get(0);
+    assert_eq!(frame_round_trip(&request), Ok(request.clone()));
+    assert_eq!(request.sync_peer(), Some((SPACE, "device-phone")));
+    assert!(!request.is_record_exchange());
+    get(MAX_SYNC_CHECKPOINT_BYTES - 1).validate().unwrap();
+    assert!(get(MAX_SYNC_CHECKPOINT_BYTES).validate().is_err());
+    let mut stale = get(0);
+    if let ControlMessage::SyncCheckpointGet {
+        protocol_version, ..
+    } = &mut stale
+    {
+        *protocol_version += 1;
+    }
+    assert!(stale.validate().is_err());
+
+    let chunk = |size, digest: String, data: String| ControlMessage::SyncCheckpointChunk {
+        size,
+        digest,
+        data,
+    };
+    let largest = "A".repeat((SYNC_ASSET_CHUNK_BYTES * 4).div_ceil(3));
+    let answer = chunk(MAX_SYNC_CHECKPOINT_BYTES, "a".repeat(64), largest.clone());
+    assert_eq!(frame_round_trip(&answer), Ok(answer.clone()));
+    for invalid in [
+        chunk(0, "a".repeat(64), "AAAA".to_string()),
+        chunk(
+            MAX_SYNC_CHECKPOINT_BYTES + 1,
+            "a".repeat(64),
+            "AAAA".to_string(),
+        ),
+        chunk(4, "a".repeat(63), "AAAA".to_string()),
+        chunk(4, "A".repeat(64), "AAAA".to_string()),
+        chunk(4, "a".repeat(64), String::new()),
+        chunk(4, "a".repeat(64), "AA+/".to_string()),
+        chunk(4, "a".repeat(64), format!("{largest}AAAA")),
+    ] {
+        assert!(invalid.validate().is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
 fn compatibility_requires_the_same_database_migration_set() {
     let local = test_compatibility();
     let mut remote = local.clone();

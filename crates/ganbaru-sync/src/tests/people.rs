@@ -2,7 +2,8 @@
 //! themselves or names the owner, readmitting a removed person needs `manage_members`, person
 //! devices are certified, prove their TLS identity, and never reuse a device identity, removing
 //! a person removes every device of theirs, an inheriting child mirrors its parent's people in
-//! bounded passes, and only the anchor ends a grant at its end date.
+//! bounded passes, only the anchor ends a grant at its end date or removes a person who enrolled
+//! no device by the deadline of their current admission, and a person may always leave.
 
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync_contracts::{
@@ -25,7 +26,9 @@ use super::replica::{
 };
 use super::seal_firewall::Shared;
 use super::space_keys::{TestKeys, keyed_anchor, start_epochs};
-use crate::{AuthorizationView, MAX_MIRRORED_PER_PASS, SpaceContext};
+use crate::{
+    AuthorizationView, MAX_MIRRORED_PER_PASS, PersonAccessView, SpaceContext, UnenrolledDeadline,
+};
 
 const HOUR_MS: i64 = 3_600_000;
 
@@ -1522,5 +1525,302 @@ fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
             person_row(&mut anchor, space, &visitor_key).await,
             (Some(i64::from(comment.bits())), None, None)
         );
+    });
+}
+
+#[test]
+fn a_person_may_always_leave_and_the_owner_never_leaves_by_removal() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 650).await;
+        let owner = anchor_device_key(&person());
+        let leaver = guest(0x90);
+        let other = guest(0x91);
+        for holder in [&leaver, &other] {
+            propose(
+                &mut anchor,
+                &owner,
+                admit(
+                    &holder.public_key(),
+                    AccessLevel::CanEdit.capabilities(),
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+        }
+        join(&mut anchor, &leaver, "leaver.desktop", 1).await;
+        join(&mut anchor, &other, "other.desktop", 2).await;
+        let leaver_device = device_key(&leaver, 1);
+
+        // Without manage members a person removes nobody else, and nobody removes the owner.
+        assert_eq!(
+            propose(
+                &mut anchor,
+                &leaver_device,
+                remove_person(&other.public_key())
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose(&mut anchor, &owner, remove_person(&person().public_key())).await,
+            Err(ProposalRejection::NamesOwner)
+        );
+
+        let left = propose(
+            &mut anchor,
+            &leaver_device,
+            remove_person(&leaver.public_key()),
+        )
+        .await
+        .unwrap();
+        let after = view(&mut anchor).await;
+        assert_eq!(removed_at(&after, "leaver.desktop"), Some(left));
+        assert_eq!(removed_at(&after, "other.desktop"), None);
+        let space = anchor.ctx.space;
+        assert_eq!(
+            person_row(&mut anchor, space, &leaver.public_key()).await,
+            (None, None, Some(i64::try_from(left).unwrap()))
+        );
+    });
+}
+
+async fn person_access(replica: &mut Replica, person: &PersonPublicKey) -> PersonAccessView {
+    let ctx = replica.ctx.clone();
+    replica
+        .engine
+        .person_access(&mut replica.conn, &ctx, person)
+        .await
+        .unwrap()
+        .expect("the space has a charter")
+}
+
+#[test]
+fn the_access_of_a_person_lists_their_grant_and_enrolled_devices() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 651).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x92);
+        let holder_key = holder.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        let ends = now(&anchor) + HOUR_MS;
+        let outsider = PersonAccessView {
+            member: false,
+            capabilities: Capabilities::NONE,
+            expires_at_ms: None,
+            admitted_revision: None,
+            devices: Vec::new(),
+        };
+        assert_eq!(person_access(&mut anchor, &holder_key).await, outsider);
+        let owner_access = person_access(&mut anchor, &person().public_key()).await;
+        assert!(owner_access.member);
+        assert_eq!(owner_access.expires_at_ms, None);
+        assert!(owner_access.devices.contains(&ANCHOR_DEVICE_ID.to_owned()));
+
+        let admitted = propose(&mut anchor, &owner, admit(&holder_key, edit, Some(ends)))
+            .await
+            .unwrap();
+        assert_eq!(
+            person_access(&mut anchor, &holder_key).await,
+            PersonAccessView {
+                member: true,
+                capabilities: edit,
+                expires_at_ms: Some(ends),
+                admitted_revision: Some(admitted),
+                devices: Vec::new(),
+            }
+        );
+        join(&mut anchor, &holder, "holder.desktop", 1).await;
+        assert_eq!(
+            person_access(&mut anchor, &holder_key).await.devices,
+            vec!["holder.desktop".to_owned()]
+        );
+
+        propose(&mut anchor, &owner, remove_person(&holder_key))
+            .await
+            .unwrap();
+        assert_eq!(person_access(&mut anchor, &holder_key).await, outsider);
+    });
+}
+
+async fn end_unenrolled(
+    replica: &mut Replica,
+    now_ms: u64,
+    deadlines: &BTreeMap<PersonPublicKey, UnenrolledDeadline>,
+) -> Result<Vec<u64>, ProposalRejection> {
+    let ctx = replica.ctx.clone();
+    replica
+        .engine
+        .end_unenrolled(
+            &mut replica.conn,
+            &ctx,
+            &mut replica.identity.local(),
+            now_ms,
+            deadlines,
+            &mut || [9; 32],
+        )
+        .await
+        .unwrap()
+}
+
+#[test]
+fn only_the_anchor_removes_a_person_who_enrolled_no_device_by_the_deadline() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 652).await;
+        anchor.identity.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let owner = anchor_device_key(&person());
+        let enrolled = guest(0x93);
+        let absent = guest(0x94);
+        let unknown = guest(0x95).public_key();
+        let mut admitted = Vec::new();
+        for holder in [&enrolled, &absent] {
+            let revision = propose(
+                &mut anchor,
+                &owner,
+                admit(
+                    &holder.public_key(),
+                    AccessLevel::CanEdit.capabilities(),
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            admitted.push(revision);
+        }
+        join(&mut anchor, &enrolled, "enrolled.desktop", 1).await;
+        let deadline = now(&anchor) + HOUR_MS;
+        let at = |admitted_revision| UnenrolledDeadline {
+            admitted_revision,
+            deadline_ms: deadline,
+        };
+        let deadlines: BTreeMap<PersonPublicKey, UnenrolledDeadline> = [
+            (enrolled.public_key(), at(admitted[0])),
+            (absent.public_key(), at(admitted[1])),
+            (unknown, at(1)),
+        ]
+        .into_iter()
+        .collect();
+        let mut member = Replica::new(1, 652).await;
+        member.pull(&mut anchor).await;
+
+        let early = u64::try_from(deadline - 1).unwrap();
+        assert_eq!(
+            end_unenrolled(&mut anchor, early, &deadlines).await,
+            Ok(Vec::new())
+        );
+        let late = u64::try_from(deadline).unwrap();
+        assert_eq!(
+            end_unenrolled(&mut member, late, &deadlines).await,
+            Err(ProposalRejection::NotAnchor)
+        );
+
+        let ended = end_unenrolled(&mut anchor, late, &deadlines).await.unwrap();
+        assert_eq!(ended.len(), 1);
+        assert!(
+            !person_access(&mut anchor, &absent.public_key())
+                .await
+                .member
+        );
+        assert!(
+            person_access(&mut anchor, &enrolled.public_key())
+                .await
+                .member
+        );
+        assert_eq!(
+            end_unenrolled(&mut anchor, late, &deadlines).await,
+            Ok(Vec::new())
+        );
+    });
+}
+
+#[test]
+fn an_unenrolled_deadline_ends_only_the_admission_it_belongs_to() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 653).await;
+        anchor.identity.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let owner = anchor_device_key(&person());
+        let edit = AccessLevel::CanEdit.capabilities();
+        let departed = guest(0x96);
+        let returning = guest(0x97).public_key();
+
+        // A person who enrolled a device under the admission and later removed their only one.
+        let departed_admit = propose(
+            &mut anchor,
+            &owner,
+            admit(&departed.public_key(), edit, None),
+        )
+        .await
+        .unwrap();
+        join(&mut anchor, &departed, "departed.desktop", 1).await;
+        let leave_device = Entry::PersonDeviceRemove(PersonDeviceRemove {
+            person_key: departed.public_key(),
+            device_id: "departed.desktop".to_owned(),
+        });
+        propose(&mut anchor, &device_key(&departed, 1), leave_device)
+            .await
+            .unwrap();
+        assert!(
+            person_access(&mut anchor, &departed.public_key())
+                .await
+                .devices
+                .is_empty()
+        );
+
+        // A person removed and admitted again, whose first deadline is stale. The second admit
+        // differs from the first, so it is a fresh proposal rather than a replay.
+        let first_admit = propose(&mut anchor, &owner, admit(&returning, edit, None))
+            .await
+            .unwrap();
+        propose(&mut anchor, &owner, remove_person(&returning))
+            .await
+            .unwrap();
+        let second_admit = propose(
+            &mut anchor,
+            &owner,
+            admit(&returning, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            person_access(&mut anchor, &returning)
+                .await
+                .admitted_revision,
+            Some(second_admit)
+        );
+
+        let deadline = now(&anchor) + HOUR_MS;
+        let late = u64::try_from(deadline).unwrap();
+        let at = |admitted_revision| UnenrolledDeadline {
+            admitted_revision,
+            deadline_ms: deadline,
+        };
+        let stale: BTreeMap<PersonPublicKey, UnenrolledDeadline> = [
+            (departed.public_key(), at(departed_admit)),
+            (returning, at(first_admit)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            end_unenrolled(&mut anchor, late, &stale).await,
+            Ok(Vec::new()),
+            "neither a past enrollment nor an earlier admission's deadline removes anyone"
+        );
+        assert!(
+            person_access(&mut anchor, &departed.public_key())
+                .await
+                .member
+        );
+        assert!(person_access(&mut anchor, &returning).await.member);
+
+        let current: BTreeMap<PersonPublicKey, UnenrolledDeadline> =
+            [(returning, at(second_admit))].into_iter().collect();
+        assert_eq!(
+            end_unenrolled(&mut anchor, late, &current)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(!person_access(&mut anchor, &returning).await.member);
     });
 }

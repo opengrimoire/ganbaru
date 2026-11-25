@@ -37,6 +37,7 @@ mod preferences;
 mod projects;
 mod provenance;
 mod publication;
+mod purge;
 mod record_exchange;
 mod recovery;
 mod refusal;

@@ -20,7 +20,7 @@ pub use sync::{
     validate_member_endpoints,
 };
 pub use sync::{MAX_MEMBER_ENDPOINTS, MAX_SYNC_RECORDS, MemberEndpoint, SYNC_RECORD_CLASSES};
-pub use sync::{MAX_SYNC_SPACES, SPACE_DIGEST_BYTES, SyncSpaceHead};
+pub use sync::{MAX_SYNC_CHECKPOINT_BYTES, MAX_SYNC_SPACES, SPACE_DIGEST_BYTES, SyncSpaceHead};
 
 pub const PROTOCOL_VERSION: u16 = 21;
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
@@ -500,6 +500,22 @@ pub enum ControlMessage {
     SyncAssetReceived {
         received: u32,
     },
+    /// Authenticated: a chunk, from `offset`, of a checkpoint of the shared space for the
+    /// requesting device, sealed to the encryption key the hub's selected log holds for it.
+    SyncCheckpointGet {
+        protocol_version: u16,
+        space_id: String,
+        device_id: String,
+        offset: u64,
+    },
+    /// A chunk of the checkpoint whose sealed bytes are `size` long and hash to the lowercase
+    /// hex SHA-256 `digest`, so the joiner can tell a rebuilt checkpoint from the one it is
+    /// reading.
+    SyncCheckpointChunk {
+        size: u64,
+        digest: String,
+        data: String,
+    },
     /// Authenticated: an admin-signed proposal for the anchor to sequence. Only the anchor
     /// sequences; any other hub answers with the `not_anchor` rejection.
     SyncPropose {
@@ -720,6 +736,11 @@ impl ControlMessage {
                 ..
             }
             | Self::SyncAssetPut {
+                space_id,
+                device_id,
+                ..
+            }
+            | Self::SyncCheckpointGet {
                 space_id,
                 device_id,
                 ..
@@ -1136,6 +1157,18 @@ impl ControlMessage {
                 sync::validate_asset_chunk(asset, *offset, data)?;
             }
             Self::SyncAssetReceived { received } => sync::validate_asset_received(*received)?,
+            Self::SyncCheckpointGet {
+                protocol_version,
+                space_id,
+                device_id,
+                offset,
+            } => {
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
+                sync::validate_checkpoint_offset(*offset)?;
+            }
+            Self::SyncCheckpointChunk { size, digest, data } => {
+                sync::validate_checkpoint_chunk(*size, digest, data)?;
+            }
             Self::SyncPropose {
                 protocol_version,
                 space_id,

@@ -117,12 +117,12 @@ pub const ENROLLMENTS: TableSpec = TableSpec {
     retained: None,
 };
 
-/// The device enrollment domain. It takes the collaboration range 448 to 479.
+/// The device enrollment domain. It takes table 448, the first of the collaboration range.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange {
         first: 448,
-        last: 479,
+        last: 448,
     },
     tables: &[ENROLLMENTS],
     derived: &[],

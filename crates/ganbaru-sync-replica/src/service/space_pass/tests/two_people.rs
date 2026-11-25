@@ -50,12 +50,40 @@ fn now_ms() -> i64 {
     i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
 }
 
+/// One dial a device made over the network: who dialed, the endpoints and certificate it
+/// asked for, what it sent, and the answer it got, when one came.
+#[derive(Clone, Debug)]
+struct Dial {
+    caller: String,
+    endpoints: Vec<String>,
+    fingerprint: String,
+    request: ControlMessage,
+    answer: Option<ControlMessage>,
+}
+
+impl Dial {
+    /// Whether the dial asked for the certificate `target` at `endpoint`.
+    fn reached(&self, target: &str, endpoint: &str) -> bool {
+        self.fingerprint == target && self.endpoints.iter().any(|named| named == endpoint)
+    }
+
+    /// The operations the answer carried to the caller.
+    fn ops(&self) -> usize {
+        match &self.answer {
+            Some(ControlMessage::SyncOps { ops, .. }) => ops.len(),
+            _ => 0,
+        }
+    }
+}
+
 /// Every device of a test, reachable by the certificate fingerprint a dial pins.
 #[derive(Default)]
 struct Network {
     devices: Arc<Mutex<Vec<Device>>>,
     /// Devices whose listener answers no dial.
     offline: Arc<Mutex<BTreeSet<String>>>,
+    /// Every dial made, in order.
+    dials: Arc<Mutex<Vec<Dial>>>,
 }
 
 impl Network {
@@ -63,7 +91,23 @@ impl Network {
         Arc::new(NetworkDialer {
             devices: self.devices.clone(),
             offline: self.offline.clone(),
+            dials: self.dials.clone(),
         })
+    }
+
+    /// The dials made so far.
+    fn dials(&self) -> Vec<Dial> {
+        self.dials.lock().expect("network").clone()
+    }
+
+    /// The dials `caller` made from the `from`th dial of the log on.
+    fn dials_by(&self, caller: &Device, from: usize) -> Vec<Dial> {
+        let caller = fingerprint_of(caller);
+        self.dials()
+            .into_iter()
+            .skip(from)
+            .filter(|dial| dial.caller == caller)
+            .collect()
     }
 
     /// Makes the listener of `device_id` answer no dial, or answer again.
@@ -91,12 +135,26 @@ impl Drop for Network {
     }
 }
 
+/// The certificate fingerprint `device` presents to a dial.
+fn fingerprint_of(device: &Device) -> String {
+    certificate_fingerprint(
+        device
+            .host
+            .pairing()
+            .certificate()
+            .expect("certificate")
+            .as_ref(),
+    )
+}
+
 /// The member listener of each device: a dial reaches the device whose certificate it pins,
 /// is admitted against that device's selected logs as the listener admits the dialer's
 /// certificate, and is answered by its member hub, which runs a pass whenever it asks for one.
+/// Each dial is logged with the endpoints and certificate it asked for.
 struct NetworkDialer {
     devices: Arc<Mutex<Vec<Device>>>,
     offline: Arc<Mutex<BTreeSet<String>>>,
+    dials: Arc<Mutex<Vec<Dial>>>,
 }
 
 impl NetworkDialer {
@@ -105,16 +163,46 @@ impl NetworkDialer {
             .lock()
             .expect("network")
             .iter()
-            .find(|device| {
-                device
-                    .host
-                    .pairing()
-                    .certificate()
-                    .is_ok_and(|certificate| {
-                        certificate_fingerprint(certificate.as_ref()) == fingerprint
-                    })
-            })
+            .find(|device| fingerprint_of(device) == fingerprint)
             .cloned()
+    }
+
+    async fn route(
+        &self,
+        caller: &str,
+        fingerprint: &str,
+        message: ControlMessage,
+    ) -> Result<ControlMessage, String> {
+        let target = self
+            .presenting(fingerprint)
+            .ok_or_else(|| "no listener presents the pinned certificate".to_string())?;
+        if self
+            .offline
+            .lock()
+            .expect("network")
+            .contains(&target.host.0.device_id)
+        {
+            return Err("the listener is offline".to_string());
+        }
+        let admission = member_admission(&target.host)
+            .await?
+            .ok_or_else(|| "sync does not run on the listener".to_string())?;
+        if let Err(refusal) = admission.request(caller, &message) {
+            return Ok(ControlMessage::Error {
+                code: refusal.code().to_string(),
+                message: refusal.describe().to_string(),
+                retryable: refusal.retryable(),
+            });
+        }
+        let hub = member_hub(&target.host, &target.runtime);
+        let response = hub.respond(message);
+        tokio::pin!(response);
+        loop {
+            tokio::select! {
+                answer = &mut response => return Ok(answer),
+                () = target.runtime.now.notified() => target.pass().await,
+            }
+        }
     }
 }
 
@@ -130,42 +218,21 @@ impl SyncDialer for NetworkDialer {
     fn member<'a>(
         &'a self,
         manager: &'a PairingManager,
-        _endpoints: &'a [String],
+        endpoints: &'a [String],
         fingerprint: &'a str,
         message: ControlMessage,
     ) -> DialFuture<'a> {
         Box::pin(async move {
-            let target = self
-                .presenting(fingerprint)
-                .ok_or_else(|| "no listener presents the pinned certificate".to_string())?;
-            if self
-                .offline
-                .lock()
-                .expect("network")
-                .contains(&target.host.0.device_id)
-            {
-                return Err("the listener is offline".to_string());
-            }
             let caller = certificate_fingerprint(manager.certificate()?.as_ref());
-            let admission = member_admission(&target.host)
-                .await?
-                .ok_or_else(|| "sync does not run on the listener".to_string())?;
-            if let Err(refusal) = admission.request(&caller, &message) {
-                return Ok(ControlMessage::Error {
-                    code: refusal.code().to_string(),
-                    message: refusal.describe().to_string(),
-                    retryable: refusal.retryable(),
-                });
-            }
-            let hub = member_hub(&target.host, &target.runtime);
-            let response = hub.respond(message);
-            tokio::pin!(response);
-            loop {
-                tokio::select! {
-                    answer = &mut response => return Ok(answer),
-                    () = target.runtime.now.notified() => target.pass().await,
-                }
-            }
+            let result = self.route(&caller, fingerprint, message.clone()).await;
+            self.dials.lock().expect("network").push(Dial {
+                caller,
+                endpoints: endpoints.to_vec(),
+                fingerprint: fingerprint.to_string(),
+                request: message,
+                answer: result.as_ref().ok().cloned(),
+            });
+            result
         })
     }
 }
@@ -670,6 +737,49 @@ async fn join(
     issued
 }
 
+/// Runs passes until Bob, whose removal from `space` the anchor already sequenced, ends the
+/// join `id` as removed and purges the space. At every round he still holds the space,
+/// `task`, which Alice added after the removal, is absent from his rows, and no answer Alice's
+/// listener gave him from the removal on carried an operation.
+async fn purge_without_new_operations(
+    network: &Network,
+    alice: &Person,
+    bob: &Person,
+    (space, id): (SpaceId, &InvitationId),
+    task: &str,
+) {
+    alice.device.pass().await;
+    let removed_at = network.dials().len();
+    let alice_fingerprint = fingerprint_of(&alice.device);
+    let mut purged = false;
+    for _ in 0..SETTLE_ROUNDS {
+        bob.device.pass().await;
+        alice.device.pass().await;
+        let dials = network.dials_by(&bob.device, removed_at);
+        assert_eq!(
+            dials.iter().map(Dial::ops).sum::<usize>(),
+            0,
+            "Alice's listener sent the removed person operations"
+        );
+        if !holds(bob, space).await {
+            assert!(
+                dials
+                    .iter()
+                    .any(|dial| dial.fingerprint == alice_fingerprint),
+                "Bob never dialed Alice after the removal"
+            );
+            purged = true;
+            break;
+        }
+        assert_eq!(bob.device.count("project_tasks", task).await, 0);
+    }
+    assert!(purged, "Bob never purged the space");
+    assert_eq!(
+        join_status(bob, id).await,
+        JoinStatus::Ended(JoinEnd::Removed)
+    );
+}
+
 fn capabilities(granted: &[Capabilities]) -> Capabilities {
     Capabilities::from_bits(granted.iter().fold(0, |bits, held| bits | held.bits()))
 }
@@ -719,11 +829,7 @@ fn two_people_join_edit_both_ways_and_a_removed_person_gets_nothing_new_and_purg
         alice.sequence(remove).await;
         assert!(!alice.access(space, &bob_key).await.member);
         alice.device.add_task("shared", "task-after", 2).await;
-        settle_until(alice, &bob, "Bob's purge", || async {
-            join_status(&bob, &id).await == JoinStatus::Ended(JoinEnd::Removed)
-                && !holds(&bob, space).await
-        })
-        .await;
+        purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
         for _ in 0..2 {
             bob.device.pass().await;
             alice.device.pass().await;
@@ -980,11 +1086,12 @@ async fn propose_to(alice: &Person, proposal: SignedProposal) -> Result<u64, Pro
         .expect("the proposal reached the anchor")
 }
 
-/// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's
-/// device publishes as final, so its outbox drops it, and an edit Bob makes in the closed space
-/// stays on his device, since neither side moves operations of it, while both keep their rows.
+/// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's device
+/// proposes as final, and Bob's own pass ends his join of the closed space and purges it with
+/// the outbox that held the same proposal, so the proposal is never sent and the shared rows
+/// leave his device while Alice keeps hers.
 #[test]
-fn after_a_space_close_device_keys_are_refused_and_edits_stay_local() {
+fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -1020,18 +1127,54 @@ fn after_a_space_close_device_keys_are_refused_and_edits_stay_local() {
                 encryption_key: encryption.public_key(),
             }),
         );
+        // The anchor answers the proposal with the final rejection a closed log gives.
         assert_eq!(
-            propose_to(alice, device_key).await,
+            propose_to(alice, device_key.clone()).await,
             Err(ProposalRejection::SpaceClosed)
         );
+        let path = crate::service::sync_files(&bob.device.host, BOB_VAULT)
+            .expect("sync files")
+            .space(&space)
+            .outbox_path();
+        let outbox = {
+            let path = path.clone();
+            move || crate::outbox::Outbox::load(&path).expect("Bob's outbox")
+        };
+        assert!(outbox().add(device_key).expect("queue the device key"));
+        assert_eq!(outbox().pending().len(), 1);
 
-        bob.device.add_task("shared", "task-late", 1).await;
+        // Bob's own pass ends his join of the closed space and purges it with its outbox, so
+        // the proposal is never sent.
+        let from = network.dials().len();
+        bob.device.pass().await;
+        alice.device.pass().await;
+        let proposed = |from| {
+            network
+                .dials_by(&bob.device, from)
+                .into_iter()
+                .filter(|dial| matches!(dial.request, ControlMessage::SyncPropose { .. }))
+                .collect::<Vec<_>>()
+        };
+        assert!(proposed(from).is_empty());
+        assert!(
+            crate::service::join::load_ended_spaces(&bob.device.pool, BOB)
+                .await
+                .expect("ended spaces")
+                .contains(&space)
+        );
+        assert!(!path.exists());
+        assert!(outbox().entries().is_empty());
+
+        let from = network.dials().len();
         for _ in 0..3 {
             bob.device.pass().await;
             alice.device.pass().await;
         }
-        assert_eq!(alice.device.count("project_tasks", "task-late").await, 0);
-        assert_eq!(bob.device.count("project_tasks", "task-alice").await, 1);
+        // The purged proposal is never sent later.
+        assert!(proposed(from).is_empty());
+        assert!(outbox().pending().is_empty());
+        // The purge took the shared rows from Bob's device, while Alice keeps hers.
+        assert_eq!(bob.device.count("project_tasks", "task-alice").await, 0);
         assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
     });
 }
@@ -1065,18 +1208,168 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
             .expect("the anchor sequences the device removal");
         assert!(alice.access(space, &bob_key).await.devices.is_empty());
 
+        // The removed device was the only one of Bob's in the space, so it ends the join as
+        // removed and purges what it held, receiving nothing new while the purge is pending.
         alice.device.add_task("shared", "task-after", 0).await;
-        for _ in 0..4 {
+        let id = issued.invitation.invitation.id;
+        purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
+    });
+}
+
+/// Whether `caller` dialed the invited anchor endpoint pinning `fingerprint` from the `from`th
+/// dial of the log on.
+fn dialed_invited_anchor(
+    network: &Network,
+    caller: &Device,
+    from: usize,
+    fingerprint: &str,
+) -> bool {
+    network
+        .dials_by(caller, from)
+        .iter()
+        .any(|dial| dial.reached(fingerprint, ANCHOR_ENDPOINT))
+}
+
+/// Bob reaches Alice's anchor at the endpoint his joined invitation names only while the
+/// invitation pins the device and certificate the log names. Once the stored invitation pins
+/// another certificate, Bob dials neither, receives nothing new, and reports the anchor as
+/// unreachable.
+#[test]
+fn an_invitation_anchor_the_log_does_not_name_is_never_dialed() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let id = issued.invitation.invitation.id;
+        let alice_fingerprint = fingerprint_of(&alice.device);
+        assert!(dialed_invited_anchor(
+            &network,
+            &bob.device,
+            0,
+            &alice_fingerprint
+        ));
+        assert!(!space_status(&bob.device, space).anchor_unreachable);
+
+        // The stored invitation now pins a certificate the log's anchor does not present.
+        let pinned = [0x5a; 32];
+        let mut records = bob.records().await;
+        let mut received = records.inbox.get(&id).expect("received invitation").clone();
+        received.invitation.invitation.anchor.tls_fingerprint = pinned;
+        // Alice's device signs the changed invitation, so it is one she could have issued.
+        let bytes = received.invitation.encode();
+        let unsigned = &bytes[..bytes.len() - received.invitation.signature.len()];
+        received.invitation.signature = alice
+            .device_key()
+            .sign(ganbaru_collaboration::INVITATION_SIGNATURE_DOMAIN, unsigned);
+        let row = ganbaru_collaboration::received_row(&received);
+        // A signed record is immutable in the store, so the test lifts that guard to tamper.
+        sqlx::query("DROP TRIGGER sync_immutable_collaboration_records")
+            .execute(&bob.device.pool)
+            .await
+            .expect("lift the record guard");
+        sqlx::query("UPDATE collaboration_records SET record = ? WHERE key = ?")
+            .bind(&row.record)
+            .bind(&row.key)
+            .execute(&bob.device.pool)
+            .await
+            .expect("pin another certificate");
+        records = bob.records().await;
+        let stored = &records
+            .inbox
+            .get(&id)
+            .expect("received invitation")
+            .invitation;
+        assert_eq!(stored.invitation.anchor.tls_fingerprint, pinned);
+        assert!(matches!(
+            join_status(&bob, &id).await,
+            JoinStatus::Joined { .. }
+        ));
+
+        let from = network.dials().len();
+        alice.device.add_task("shared", "task-after", 0).await;
+        for _ in 0..3 {
             bob.device.pass().await;
             alice.device.pass().await;
         }
-        assert_eq!(bob.device.count("project_tasks", "task-after").await, 0);
-        // The removed device was the only one of Bob's in the space, so it ends the join as
-        // removed and purges what it held.
-        assert_eq!(
-            join_status(&bob, &issued.invitation.invitation.id).await,
-            JoinStatus::Ended(JoinEnd::Removed)
+        let pinned_hex = pinned
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let dials = network.dials_by(&bob.device, from);
+        assert!(
+            dials
+                .iter()
+                .all(|dial| dial.fingerprint != alice_fingerprint && dial.fingerprint != pinned_hex),
+            "Bob dialed an anchor his invitation does not pin as the log names it: {dials:?}"
         );
-        assert!(!holds(&bob, space).await);
+        assert_eq!(bob.device.count("project_tasks", "task-after").await, 0);
+        assert!(space_status(&bob.device, space).anchor_unreachable);
+    });
+}
+
+/// A join that ended names no endpoint for its anchor, so a device whose join of a space it
+/// still holds ended, before the purge runs, dials no anchor of it.
+#[test]
+fn a_left_join_names_no_anchor_endpoint_to_dial() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let id = issued.invitation.invitation.id;
+        let alice_fingerprint = fingerprint_of(&alice.device);
+        assert!(dialed_invited_anchor(
+            &network,
+            &bob.device,
+            0,
+            &alice_fingerprint
+        ));
+        let invited = super::super::invited_anchor_endpoints(&bob.device.pool)
+            .await
+            .expect("invited endpoints");
+        assert_eq!(
+            invited.values().cloned().collect::<Vec<_>>(),
+            vec![vec![ANCHOR_ENDPOINT.to_string()]]
+        );
+
+        let mut records = bob.records().await;
+        records.joins.get_mut(&id).expect("the join").status = JoinStatus::Ended(JoinEnd::Left);
+        bob.save(&records).await;
+        assert_eq!(
+            join_status(&bob, &id).await,
+            JoinStatus::Ended(JoinEnd::Left)
+        );
+        assert!(holds(&bob, space).await);
+        assert!(
+            super::super::invited_anchor_endpoints(&bob.device.pool)
+                .await
+                .expect("invited endpoints")
+                .is_empty()
+        );
+
+        let from = network.dials().len();
+        bob.device.pass().await;
+        alice.device.pass().await;
+        assert!(!dialed_invited_anchor(
+            &network,
+            &bob.device,
+            from,
+            &alice_fingerprint
+        ));
+        assert!(
+            network
+                .dials_by(&bob.device, from)
+                .iter()
+                .all(|dial| dial.fingerprint != alice_fingerprint)
+        );
     });
 }

@@ -80,13 +80,15 @@ One access ladder applies everywhere:
 - **Full access:** every capability, management included.
 - **Owner:** every capability, held by the founder of the space, who cannot be removed and can transfer ownership explicitly.
 
+Deleting a comment thread, a comment, or a Chat message or reply thread needs Full access, because other people's replies go with it; a person deletes their own work only by deleting what it hangs from.
+
 A guest is not a level: it is a person whose access covers only the pages or channels they were added to, because each shared item is its own space. Every device enforces the level, so a modified client cannot exceed it; [Access control](../../data/access-control.md#people-in-spaces) owns the rule.
 
 Every member row shows the role name and a one-line summary of what differs from the default, for example the history boundary or a custom restriction. Choosing Custom shows the matrix with the preset's values filled in, so a custom role is always an edit of a preset rather than a blank form.
 
 Access inherits downward, and the broadest grant wins:
 
-- A person keeps at least their group access in every project of the group that inherits from it, and a project can raise it. A project that should be narrower does not inherit, and lists its own people.
+- A person keeps at least their group access in every project of the group that inherits from it, and a project can raise it. A project that should be narrower does not inherit, and lists its own people. A project inherits only while its group keeps the same owner and stays open.
 - A project's access is the default for its channels. A channel membership can further restrict history or participation.
 - An agent acts within the intersection of its owner's access and the channel's access level, and never holds management capabilities.
 

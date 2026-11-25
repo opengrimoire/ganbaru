@@ -101,6 +101,10 @@ impl Session {
             Ok(parsed) => parsed,
             Err(error) => return bad_request(&error),
         };
+        // The slot comes first: opening spends the grant, so a busy relay must refuse before it.
+        let Some(permit) = self.shared.authenticated.try_acquire(self.source) else {
+            return refused(RelayRefusalCode::Busy, "relay is at its connection limit");
+        };
         let opened = match self
             .shared
             .store
@@ -110,9 +114,6 @@ impl Session {
             Ok(opened) => opened,
             // The connection learned nothing it may try again on.
             Err(error) => return (store_failure(error).0, Next::Close),
-        };
-        let Some(permit) = self.shared.authenticated.try_acquire(self.source) else {
-            return refused(RelayRefusalCode::Busy, "relay is at its connection limit");
         };
         // Replacing the pending permit releases its slot.
         self.permit = permit;

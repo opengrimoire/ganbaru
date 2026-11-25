@@ -171,3 +171,69 @@ async fn checkpoint_openings_are_charged_to_the_source_rate() {
     );
     assert!(closed(&mut client).await);
 }
+
+#[tokio::test]
+async fn a_busy_relay_refuses_an_opening_without_spending_the_grant() {
+    let relay = start_relay(ConnectionLimits {
+        authenticated: 1,
+        ..ConnectionLimits::default()
+    })
+    .await;
+    let space = space_id(1);
+    let key = access(&space, 1);
+    let token = issue_token(&relay).await;
+    let mut holder = Client::connect(&relay).await;
+    holder.hello(space).await;
+    holder.claim(space, &token, &key, &admin()).await;
+    holder.auth(space, 1, &key).await;
+    let locator = RelayCheckpointLocator::generate().unwrap();
+    let secret = RelayCheckpointSecret::generate().unwrap();
+    let bytes = vec![5u8; 64];
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    assert_eq!(
+        holder
+            .send(&RelayRequest::CheckpointOffer {
+                locator: locator.to_text(),
+                secret_digest: encode_relay_bytes(&secret.digest()),
+                size: 64,
+                digest: encode_relay_bytes(&digest),
+            })
+            .await,
+        RelayResponse::CheckpointOffered
+    );
+    assert_eq!(
+        holder
+            .send(&RelayRequest::CheckpointPut {
+                locator: locator.to_text(),
+                offset: 0,
+                data: encode_relay_bytes(&bytes),
+            })
+            .await,
+        RelayResponse::CheckpointStored { complete: true }
+    );
+    // The holder takes the only authenticated slot, so the opening is refused as busy.
+    let mut joiner = Client::connect(&relay).await;
+    assert_eq!(
+        refusal(&joiner.send(&hello(&locator, &secret)).await),
+        Some(RelayRefusalCode::Busy)
+    );
+    drop(holder);
+    // Once the slot is free the same grant still opens.
+    let mut opened = None;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let mut retry = Client::connect(&relay).await;
+        let response = retry.send(&hello(&locator, &secret)).await;
+        if refusal(&response) != Some(RelayRefusalCode::Busy) {
+            opened = Some(response);
+            break;
+        }
+    }
+    assert_eq!(
+        opened,
+        Some(RelayResponse::CheckpointOpened {
+            size: 64,
+            digest: encode_relay_bytes(&digest),
+        })
+    );
+}

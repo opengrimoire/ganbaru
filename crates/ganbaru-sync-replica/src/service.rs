@@ -182,6 +182,9 @@ pub struct RuntimeState {
     /// Requests of tests to found a shared space, waiting for the anchor pass.
     #[cfg(all(desktop, any(test, feature = "test-support")))]
     shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
+    /// Shared spaces tests asked this device to stop sharing, until each closes.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    stopping: Mutex<BTreeSet<SpaceId>>,
     /// What the last pass found of each shared space.
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
@@ -226,6 +229,8 @@ impl Default for RuntimeState {
             authority: Mutex::default(),
             #[cfg(all(desktop, any(test, feature = "test-support")))]
             shared_spaces: Mutex::default(),
+            #[cfg(all(desktop, any(test, feature = "test-support")))]
+            stopping: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
@@ -368,6 +373,46 @@ impl RuntimeState {
             .push(space_pass::SharedSpaceRequest { root, reply });
         self.now.notify_one();
         Ok(receiver)
+    }
+
+    /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
+    /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
+    /// takes one bounded step until the space closes; its status then reports it closed.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
+        self.stopping
+            .lock()
+            .map_err(|_| "sync stop sharing lock is unavailable".to_string())?
+            .insert(space);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Whether a test asked to stop sharing `space` and the space has not closed yet.
+    #[cfg(desktop)]
+    fn stopping(&self, space: SpaceId) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.stopping
+                .lock()
+                .is_ok_and(|stopping| stopping.contains(&space))
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            let _ = space;
+            false
+        }
+    }
+
+    /// Forgets the stop request of `space` once the space closed.
+    #[cfg(desktop)]
+    fn stopped(&self, space: SpaceId) {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Ok(mut stopping) = self.stopping.lock() {
+            stopping.remove(&space);
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = space;
     }
 
     #[cfg(all(desktop, any(test, feature = "test-support")))]

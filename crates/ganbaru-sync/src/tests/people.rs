@@ -1244,3 +1244,144 @@ fn the_judge_reads_the_owner_as_of_the_operations_revision() {
         }
     });
 }
+
+async fn stop_sharing(
+    anchor: &mut Replica,
+    child: &mut Shared,
+) -> Result<crate::StopSharing, ProposalRejection> {
+    let ctx: SpaceContext = child.ctx.clone();
+    anchor
+        .engine
+        .stop_sharing(
+            &mut anchor.conn,
+            &ctx,
+            &mut child.anchor.local(),
+            anchor.now_ms,
+            &mut || [8; 32],
+        )
+        .await
+        .unwrap()
+}
+
+async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
+    replica
+        .engine
+        .space_suspended(&mut replica.conn, space)
+        .await
+        .unwrap()
+}
+
+/// Stop sharing removes every person but the owner, direct grants and inherited ones, and then
+/// closes the space; the closure needs `manage_space`, refuses while anyone else holds a grant,
+/// never applies to a personal space, ends the log, and keeps the space from sealing.
+#[test]
+fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 612).await;
+        let owner = anchor_device_key(&person());
+        let mut child = inheriting_child(&mut anchor, 66).await;
+        let space = child.ctx.space;
+        let inherited = guest(0x73).public_key();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&inherited, AccessLevel::CanEdit.capabilities(), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        let holder = guest(0x74);
+        let holder_key = holder.public_key();
+        let members = Capabilities::COMMENT.union(Capabilities::MANAGE_MEMBERS);
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&holder_key, members, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&holder, 0),
+            person_device(&holder, "holder-desktop", 0, 130),
+        )
+        .await
+        .unwrap();
+
+        // The personal space never closes, a signer without `manage_space` never closes a
+        // space, and the owner does not close one anybody else still holds.
+        assert_eq!(
+            propose(&mut anchor, &owner, Entry::SpaceClose).await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &device_key(&holder, 0),
+                Entry::SpaceClose
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(&mut anchor, &mut child, &owner, Entry::SpaceClose).await,
+            Err(ProposalRejection::PeopleRemain)
+        );
+        assert!(!suspended(&mut anchor, space).await);
+
+        // Only the child's anchor stops sharing.
+        let ctx = child.ctx.clone();
+        let refused = anchor
+            .engine
+            .stop_sharing(
+                &mut anchor.conn,
+                &ctx,
+                &mut child.writer.local(),
+                anchor.now_ms,
+                &mut || [8; 32],
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused, Err(ProposalRejection::NotAnchor));
+
+        let Ok(crate::StopSharing::Closed(closed)) = stop_sharing(&mut anchor, &mut child).await
+        else {
+            panic!("a space without key epochs closes in one step");
+        };
+        for person in [&inherited, &holder_key] {
+            assert!(person_row(&mut anchor, space, person).await.2.is_some());
+        }
+        let view = anchor
+            .engine
+            .authorization(&mut anchor.conn, &ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(view.closed_revision, Some(closed));
+        assert!(removed_at(&view, "holder-desktop").is_some());
+        assert!(suspended(&mut anchor, space).await);
+        assert!(child.seal(&mut anchor).await.suspended);
+
+        // The log ends at the closure, and neither the mirror nor another step changes it.
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &owner,
+                admit(&holder_key, Capabilities::COMMENT, None)
+            )
+            .await,
+            Err(ProposalRejection::SpaceClosed)
+        );
+        assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut child).await,
+            Ok(crate::StopSharing::Closed(closed))
+        );
+        let personal = anchor.ctx.space;
+        assert!(!suspended(&mut anchor, personal).await);
+    });
+}

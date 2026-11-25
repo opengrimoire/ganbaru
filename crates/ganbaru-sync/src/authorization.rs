@@ -44,7 +44,7 @@ mod engine;
 mod exchange;
 mod key_epoch;
 mod selection;
-pub use engine::MAX_MIRRORED_PER_PASS;
+pub use engine::{MAX_MIRRORED_PER_PASS, StopSharing};
 
 pub use contest::ContestRejection;
 pub use contest_view::{
@@ -141,6 +141,9 @@ pub struct AuthorizationView {
     pub pending_removal: Option<String>,
     /// The sync server the latest server configuration names.
     pub server: Option<Server>,
+    /// Revision of the entry that closed the space, after which no entry follows and the space
+    /// exchanges authorization records only.
+    pub closed_revision: Option<u64>,
 }
 
 /// A device in derived state.
@@ -425,6 +428,8 @@ pub(crate) struct AuthState {
     binds: Arc<BTreeMap<u64, BindState>>,
     /// Revisions of the person entries that narrowed a person's access.
     narrowings: Arc<BTreeSet<u64>>,
+    /// Revision of the entry that closed the space, see [`AuthorizationView::closed_revision`].
+    closed: Option<u64>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -517,6 +522,7 @@ impl AuthState {
             server: None,
             binds: Arc::default(),
             narrowings: Arc::default(),
+            closed: None,
         }
     }
 
@@ -695,6 +701,10 @@ impl AuthState {
         if self.proposals.contains(&record.proposal.hash()) {
             return Err(ProposalRejection::Malformed);
         }
+        // A closed space keeps its rows and records, and its log ends at the closure.
+        if self.closed.is_some() {
+            return Err(ProposalRejection::SpaceClosed);
+        }
         // A handover names its signer through its target, see `signer`, which admits only admin
         // keys, so it is checked before the admin check that would refuse a transfer.
         if let Entry::Handover(handover) = &proposal.entry {
@@ -833,10 +843,8 @@ impl AuthState {
             | Entry::PersonRemove(_)
             | Entry::PersonDevice(_)
             | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
-            // Nothing reads a space's parent or closure yet, so no log may hold them.
-            Entry::SpaceParent(_) | Entry::SpaceClose => {
-                return Err(ProposalRejection::UnsupportedEntry);
-            }
+            Entry::SpaceClose => self.check_close(record)?,
+            Entry::SpaceParent(_) => return Err(ProposalRejection::UnsupportedEntry),
             Entry::ResolveLate(resolve) => {
                 if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
@@ -1150,6 +1158,48 @@ impl AuthState {
             return Err(ProposalRejection::Malformed);
         }
         Ok(())
+    }
+
+    /// Whether `record`, a space closure, may follow: a shared space whose only remaining person
+    /// is the owner, closed by a live device of a person holding `manage_space`. Stop sharing
+    /// removes everyone else first, so the closure never takes access from anyone.
+    fn check_close(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
+        if self.personal {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if record.sequencing != Sequencing::Empty {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (_, signer) = self.signing_device(&record.proposal.proposal)?;
+        if !self
+            .capabilities_of(&signer.person)
+            .grants(Capabilities::MANAGE_SPACE)
+        {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if self
+            .people
+            .iter()
+            .any(|(person, held)| *person != self.owner && held.live())
+        {
+            return Err(ProposalRejection::PeopleRemain);
+        }
+        Ok(())
+    }
+
+    /// The people other than the owner who hold a grant, with whether that grant is inherited:
+    /// the direct grant when a person holds both.
+    pub(crate) fn others(&self) -> Vec<(PersonPublicKey, bool)> {
+        self.people
+            .iter()
+            .filter(|(person, held)| **person != self.owner && held.live())
+            .map(|(person, held)| (*person, held.direct.is_none()))
+            .collect()
+    }
+
+    /// Revision of the entry that closed the space, if one did.
+    pub(crate) fn closed(&self) -> Option<u64> {
+        self.closed
     }
 
     /// Sets the grant of `person` that an entry with this inheritance changes, records the
@@ -1483,8 +1533,8 @@ impl AuthState {
             Entry::ResolveLate(_)
             | Entry::Yield(_)
             | Entry::SpaceParent(_)
-            | Entry::SpaceClose
             | Entry::Unknown { .. } => {}
+            Entry::SpaceClose => self.closed = Some(record.revision),
         }
     }
 
@@ -1670,6 +1720,7 @@ impl AuthState {
             recovery_encryption_key: self.recovery_encryption_key,
             pending_removal: self.pending_removal_devices().first().cloned(),
             server: self.server.clone(),
+            closed_revision: self.closed,
         }
     }
 
@@ -1953,6 +2004,7 @@ pub(crate) async fn rederive(
         }
     }
     write_people(conn, space, &selection.state).await?;
+    write_closure(conn, space, &selection.state).await?;
     crate::bind::write_binds(conn, space, &selection.state).await?;
     write_space_keys(conn, space, &selection).await?;
     for writer in log::writers(conn, space).await? {
@@ -2035,6 +2087,27 @@ impl DeviceState {
         });
         [removal, narrowing, below].into_iter().flatten().min()
     }
+}
+
+/// Rewrites `sync_space_closures` of `space` from `state`, so a closure a later selection drops
+/// reopens the space.
+async fn write_closure(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+) -> SyncResult<()> {
+    sqlx::query("DELETE FROM sync_space_closures WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    if let Some(revision) = state.closed {
+        sqlx::query("INSERT INTO sync_space_closures (space_id, revision) VALUES (?, ?)")
+            .bind(space.as_bytes().as_slice())
+            .bind(seq_i64(revision)?)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Rewrites `sync_people` and `sync_person_access` from `state`: the owner, then every other

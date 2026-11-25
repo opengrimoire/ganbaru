@@ -31,6 +31,15 @@ use super::{
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
 pub const MAX_MIRRORED_PER_PASS: usize = 32;
 
+/// Where one [`Engine::stop_sharing`] step left the space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopSharing {
+    /// People remain, or a removal waits for its key epoch, so a later step continues.
+    Removing,
+    /// The space is closed from this revision.
+    Closed(u64),
+}
+
 /// Opens the key of `state`'s key epoch with `holder` from any envelope of that epoch in
 /// `key_epochs`, the chain `state` heads: `None` before the first key epoch, and
 /// [`ProposalRejection::KeyUnavailable`] when the holder opens none, as for an anchor that a
@@ -473,7 +482,7 @@ impl Engine {
     /// takes the next of `discovery_keys`. One pass sequences at most [`MAX_MIRRORED_PER_PASS`]
     /// entries, removals first, so a large parent never holds the anchor's write transaction
     /// for long; a pass that returns that many revisions leaves more for the next one. Returns
-    /// the revisions sequenced, none when the space is not an inheriting child or nothing
+    /// the revisions sequenced, none when the space is closed or not an inheriting child or nothing
     /// changed, or why the anchor cannot sequence them.
     pub async fn mirror_inherited(
         &self,
@@ -493,6 +502,9 @@ impl Engine {
         let Some(child) = select(conn, ctx.space).await? else {
             return Err(SyncError::ResetRequired("the space has no charter"));
         };
+        if child.state.closed().is_some() {
+            return Ok(Ok(Vec::new()));
+        }
         if writer.certificate.certificate.device_id != child.state.anchor_device_id {
             return Ok(Err(ProposalRejection::NotAnchor));
         }
@@ -578,6 +590,9 @@ impl Engine {
         let Some(selection) = select(conn, ctx.space).await? else {
             return Err(SyncError::ResetRequired("the space has no charter"));
         };
+        if selection.state.closed().is_some() {
+            return Ok(Ok(Vec::new()));
+        }
         if writer.certificate.certificate.device_id != selection.state.anchor_device_id {
             return Ok(Err(ProposalRejection::NotAnchor));
         }
@@ -609,6 +624,65 @@ impl Engine {
             discovery_keys,
         )
         .await
+    }
+
+    /// Stops sharing the space, on its anchor: removes every person other than the owner, a
+    /// direct grant before an inherited one, then closes the space. A removal that waits for a
+    /// key epoch ends the step with [`StopSharing::Removing`]; the anchor seals the key epoch and
+    /// calls again, so each call is bounded and a later one resumes where the log stands. The
+    /// caller does not mirror the parent's people into the space meanwhile, so an inherited
+    /// grant this removes does not return. The rows stay in the space with the owner, and the
+    /// closed space exchanges authorization records only, see [`AuthorizationView::closed_revision`].
+    pub async fn stop_sharing(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
+    ) -> SyncResult<Result<StopSharing, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        for _ in 0..=MAX_MIRRORED_PER_PASS {
+            let Some(selection) = select(conn, ctx.space).await? else {
+                return Err(SyncError::ResetRequired("the space has no charter"));
+            };
+            let state = &selection.state;
+            if let Some(revision) = state.closed() {
+                return Ok(Ok(StopSharing::Closed(revision)));
+            }
+            if writer.certificate.certificate.device_id != state.anchor_device_id {
+                return Ok(Err(ProposalRejection::NotAnchor));
+            }
+            if state.pending.is_some() {
+                return Ok(Ok(StopSharing::Removing));
+            }
+            let (entry, inherited) = match state.others().first() {
+                Some((person, inherited)) => (
+                    Entry::PersonRemove(PersonRemove {
+                        person_key: *person,
+                    }),
+                    *inherited,
+                ),
+                None => (Entry::SpaceClose, false),
+            };
+            let charter = state.charter;
+            if let Err(rejection) = self
+                .sequence_own(
+                    conn,
+                    ctx,
+                    charter,
+                    vec![entry],
+                    inherited,
+                    writer,
+                    now_ms,
+                    discovery_keys,
+                )
+                .await?
+            {
+                return Ok(Err(rejection));
+            }
+        }
+        Ok(Ok(StopSharing::Removing))
     }
 
     /// Signs each of `entries` with the local anchor's device key and sequences it in order,
@@ -928,10 +1002,8 @@ impl Engine {
                             narrowing: None,
                         }
                     }
-                    Entry::Handover(_)
-                    | Entry::SpaceParent(_)
-                    | Entry::SpaceClose
-                    | Entry::Unknown { .. } => {
+                    Entry::SpaceClose => Sequencing::Empty,
+                    Entry::Handover(_) | Entry::SpaceParent(_) | Entry::Unknown { .. } => {
                         return Ok(Err(ProposalRejection::UnsupportedEntry));
                     }
                 };

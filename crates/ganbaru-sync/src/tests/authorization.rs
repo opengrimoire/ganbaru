@@ -2398,7 +2398,7 @@ fn refused_person_and_space_entries(
         (
             Entry::SpaceClose,
             Sequencing::Empty,
-            ProposalRejection::UnsupportedEntry,
+            ProposalRejection::NotPermitted,
         ),
     ];
     let signer = anchor_device_key(&person());

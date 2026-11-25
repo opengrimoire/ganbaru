@@ -69,7 +69,7 @@ pub struct SpaceStatus {
     /// Whether the selected log of the space removed this device. Such a space seals,
     /// acknowledges, and exchanges no operation, and still exchanges authorization records.
     pub removed: bool,
-    /// Whether the space is closed by a dropped bind. Such a space exchanges authorization
+    /// Whether the space is closed by its log or by a dropped bind. Such a space exchanges authorization
     /// records only and moves no file.
     pub closed: bool,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
@@ -643,7 +643,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
         state.status.removed = self.removed(&head);
-        state.status.closed = self.closed().await?;
+        // A closure the records brought counts before an apply writes it to the derived state.
+        state.status.closed = self.closed().await?
+            || head
+                .view
+                .as_ref()
+                .is_some_and(|view| view.closed_revision.is_some());
         if !state.status.removed {
             session.ensure_writer(&mut state.writer).await?;
         }
@@ -909,6 +914,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     /// mirrored grants remain for the next pass.
     #[cfg(desktop)]
     async fn maintain_people(&self, state: &mut SpaceState) -> Result<bool, String> {
+        let space = self.session.ctx.space;
+        if state.status.closed {
+            self.runtime.stopped(space);
+        }
         if !self.moves_operations(state)
             || !self.may_sequence
             || !self.session.anchors_here(self.manager).await?
@@ -918,6 +927,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let Some(active) = state.writer.as_mut() else {
             return Ok(false);
         };
+        // Stopping takes the place of the mirror, which would give inherited grants back.
+        if self.runtime.stopping(space) {
+            return self.stop_sharing(active).await;
+        }
         if self.cascade_removals(active).await? {
             return Ok(true);
         }
@@ -938,6 +951,39 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         match outcome {
             Ok(done) => Ok(!done.revisions.is_empty() || done.more),
             Err(rejection) => Err(format!("maintain the people of the space: {rejection}")),
+        }
+    }
+
+    /// Takes one bounded step of stopping sharing the space, see
+    /// [`ganbaru_sync::Engine::stop_sharing`]. Returns whether the space is still on its way to
+    /// closing, so the service passes again.
+    #[cfg(desktop)]
+    async fn stop_sharing(&self, active: &mut ActiveWriter) -> Result<bool, String> {
+        let session = self.session;
+        let mut keys = crate::authority::RotatedDiscoveryKeys::generate()?;
+        let outcome = {
+            let mut conn = acquire(&session.pool).await?;
+            session
+                .engine
+                .stop_sharing(
+                    &mut conn,
+                    &session.ctx,
+                    &mut active.local(),
+                    now_ms()?,
+                    &mut || keys.next_key(),
+                )
+                .await
+                .map_err(|error| format!("stop sharing the space: {error}"))?
+        };
+        // The record must name what the step sealed, also when a rejection stopped it.
+        session.record_commit(active).await?;
+        match outcome {
+            Ok(ganbaru_sync::StopSharing::Closed(_)) => {
+                self.runtime.stopped(session.ctx.space);
+                Ok(true)
+            }
+            Ok(ganbaru_sync::StopSharing::Removing) => Ok(true),
+            Err(rejection) => Err(format!("stop sharing the space: {rejection}")),
         }
     }
 

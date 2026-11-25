@@ -556,7 +556,7 @@ impl SyncHub {
             {
                 return Err(HubError::rejected(
                     SPACE_CLOSED,
-                    "the space is closed until an admin resolves a dropped bind",
+                    "the space is closed by its log or until an admin resolves a dropped bind",
                 ));
             }
             if engine

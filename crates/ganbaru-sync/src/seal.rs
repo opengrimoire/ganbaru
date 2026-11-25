@@ -77,8 +77,8 @@ pub struct SealReport {
     /// Captures of rows that live in another space, or that name a row whose capture is kept,
     /// kept for a seal of that space.
     pub other_space_rows: usize,
-    /// Captures of rows that live in a space whose selected chain removed the local device,
-    /// consumed without sealing: no seal of that space can carry them any more.
+    /// Captures of rows that live in a space whose selected chain removed the local device or
+    /// closed the space, consumed without sealing: no seal of that space can carry them any more.
     pub removed_space_rows: usize,
     /// Planned changes the write rules deny the local writer at its revision, consumed without
     /// sealing and listed by [`Engine::space_recoveries`].
@@ -90,8 +90,8 @@ pub struct SealReport {
     /// Captures, or stale rows a chain deferred, remain beyond the transaction budget, so the
     /// caller seals again; each seal takes a bounded number of stale rows back.
     pub more: bool,
-    /// The space is closed by an applied bind a later chain selection dropped, so nothing
-    /// sealed, see [`Engine::space_recoveries`] and [`Engine::space_suspended`].
+    /// The space is closed by its log or by an applied bind a later chain selection dropped,
+    /// so nothing sealed, see [`Engine::space_recoveries`] and [`Engine::space_suspended`].
     pub suspended: bool,
 }
 

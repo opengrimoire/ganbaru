@@ -879,6 +879,50 @@ fn a_removed_space_stops() {
     });
 }
 
+/// Stop sharing closes the space on every device: the rows stay, nothing seals or moves, and
+/// the other space keeps syncing.
+#[test]
+fn a_space_that_stopped_sharing_closes_on_every_device() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        pair.coordinator.add_task("one", "one-task", 0).await;
+        pair.settle().await;
+        assert_eq!(pair.member.count("project_tasks", "one-task").await, 1);
+
+        pair.coordinator
+            .runtime
+            .request_stop_sharing(one.charter.space)
+            .expect("request stop sharing");
+        pair.settle().await;
+        for (device, name) in [(&pair.coordinator, "coordinator"), (&pair.member, "member")] {
+            assert!(
+                view_of(device, one.charter.space)
+                    .await
+                    .closed_revision
+                    .is_some(),
+                "the {name} holds no closure"
+            );
+            let status = device
+                .runtime
+                .space_statuses()
+                .into_iter()
+                .find(|status| status.space == one.charter.space)
+                .expect("space status");
+            assert!(status.closed, "the {name} does not report the space closed");
+            assert_eq!(device.count("projects", "one").await, 1, "{name}");
+            assert_eq!(device.count("project_tasks", "one-task").await, 1, "{name}");
+        }
+
+        // A closed space moves no operation; the other space still does.
+        pair.member.add_task("one", "one-late", 1).await;
+        pair.member.add_task("two", "two-task", 0).await;
+        pair.settle().await;
+        assert_eq!(pair.coordinator.count("project_tasks", "one-late").await, 0);
+        assert_eq!(pair.coordinator.count("project_tasks", "two-task").await, 1);
+        assert_ne!(one.charter.space, two.charter.space);
+    });
+}
+
 #[test]
 fn a_failing_space_leaves_the_personal_schedule() {
     block_on(|| async {

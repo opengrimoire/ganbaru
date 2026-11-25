@@ -80,7 +80,7 @@ pub use authorization::{
     ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
     ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
     MAX_MIRRORED_PER_PASS, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
-    RecordEnvelope, RecordPage, RecordRole, RecordWants, StoredSpaceKey,
+    RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
 };
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,

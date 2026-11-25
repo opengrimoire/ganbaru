@@ -309,6 +309,7 @@ pub fn open_checkpoint(
         MAX_CHECKPOINT_CHUNKS,
     );
     let mut plaintext = Vec::new();
+    let mut buffer = Vec::new();
     while !opener.finished() {
         let prefix = frames
             .get(..CHUNK_FRAME_PREFIX_BYTES)
@@ -327,11 +328,13 @@ pub fn open_checkpoint(
             .get(CHUNK_FRAME_PREFIX_BYTES..end)
             .ok_or(CheckpointError::Truncated)?;
         let last = frames.len() == end;
-        let mut buffer = ciphertext.to_vec();
-        opener.open_in_place(&nonce, &mut buffer, last)?;
-        if plaintext.len() + buffer.len() > MAX_CHECKPOINT_PLAINTEXT_BYTES {
+        // The length check keeps every chunk at least a tag long.
+        if plaintext.len() + (length - TAG_BYTES) > MAX_CHECKPOINT_PLAINTEXT_BYTES {
             return Err(CheckpointError::TooLarge);
         }
+        buffer.clear();
+        buffer.extend_from_slice(ciphertext);
+        opener.open_in_place(&nonce, &mut buffer, last)?;
         plaintext.extend_from_slice(&buffer);
         frames = &frames[end..];
     }
@@ -354,7 +357,8 @@ fn split_plaintext(
     let signature: [u8; SIGNATURE_BYTES] = plaintext[1 + id_length..signature_end]
         .try_into()
         .map_err(|_| CheckpointError::Malformed)?;
-    let payload = plaintext.split_off(signature_end);
+    plaintext.drain(..signature_end);
+    let payload = plaintext;
     Ok(OpenedCheckpoint {
         header,
         signer_device_id,

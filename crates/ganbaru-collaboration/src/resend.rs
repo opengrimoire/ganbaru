@@ -20,7 +20,7 @@ pub struct Regrants {
 }
 
 impl Regrants {
-    /// Whether another grant may be sent at `now_ms`: fewer than [`MAX_REGRANTS`] after the
+    /// Whether another grant may be sent at `now_ms`: at most [`MAX_REGRANTS`] after the
     /// first, and at least [`MIN_REGRANT_SPACING_MS`] after the last. A clock that moved back
     /// before the last grant waits as if no time had passed.
     pub fn permits(&self, now_ms: i64) -> bool {

@@ -19,6 +19,7 @@ pub mod chat_push_approvals;
 pub mod chat_recurrence;
 pub mod chat_remembered_approvals;
 pub mod chat_usage;
+pub mod checkpoint;
 pub mod codec;
 pub mod crypto;
 pub mod device_certificate;

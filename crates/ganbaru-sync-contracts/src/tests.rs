@@ -3,6 +3,7 @@ mod backup;
 mod bounds;
 mod certificates;
 mod charters;
+mod checkpoint;
 mod clock;
 mod crypto;
 mod device_root;

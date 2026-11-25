@@ -875,7 +875,7 @@ impl Engine {
         authorization::key_epoch_standing(conn, ctx.space, bytes, epoch).await
     }
 
-    async fn store_page(
+    pub(crate) async fn store_page(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,

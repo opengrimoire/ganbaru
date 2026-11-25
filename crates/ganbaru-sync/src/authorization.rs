@@ -55,6 +55,7 @@ pub use contest_view::{
 };
 #[cfg(test)]
 pub(crate) use engine::MAX_COVERED_AHEAD;
+pub(crate) use engine::record_charter;
 use engine::{follow_with_rotation, removal_cutoffs};
 pub use exchange::{
     AuthorizationStorage, AuthorizationTotals, ForkedWriter, RECORD_CLASSES, RecordAdmission,
@@ -967,6 +968,18 @@ impl AuthState {
         self.people
             .get(person)
             .map_or(Capabilities::NONE, PersonState::capabilities)
+    }
+
+    /// The device key and person of `device_id` when the state enrolls it and has not removed
+    /// it.
+    pub(crate) fn enrolled_device(
+        &self,
+        device_id: &str,
+    ) -> Option<(DevicePublicKey, PersonPublicKey)> {
+        self.devices
+            .get(device_id)
+            .filter(|device| device.removed.is_none())
+            .map(|device| (device.device_key, device.person))
     }
 
     /// Whether `person` is a member: the owner, or a person holding a grant.

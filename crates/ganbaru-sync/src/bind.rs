@@ -40,7 +40,7 @@ use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{Engine, SpaceContext, apply, exclusion, reseal, seal, sql};
+use crate::{Engine, SpaceContext, apply, exclusion, materialize, reseal, seal, sql};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -320,6 +320,69 @@ pub(crate) async fn waits(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
     .fetch_optional(&mut *conn)
     .await?;
     Ok(waits.unwrap_or(false))
+}
+
+/// Bind revision the root scope of a space joined without its parent's log records. The bind
+/// lives in that log, which this replica does not hold; the column only needs a revision for an
+/// active scope.
+pub(crate) const JOINED_ROOT_BIND_REVISION: i64 = 1;
+
+/// Why the root of a joined space was not recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum JoinedRootRefusal {
+    /// No table roots scopes of the root's kind.
+    Unrooted,
+    /// The root row already lives here, with sync state or as a domain row of `table`.
+    Held {
+        /// Table of the root row.
+        table: TableId,
+    },
+    /// Another space holds a scope at the root.
+    Taken,
+}
+
+/// Records `root` as the active scope root of `space`, a shared space this replica joins
+/// without holding its parent's log, so no bind settled here vouches for the root.
+///
+/// A root row this replica already holds is refused: its founder chose the root, and recording
+/// it would make the replica's own rows under it resolve into that space and seal there. The
+/// root the joined log creates arrives through it instead. A root another space holds is
+/// refused as well.
+pub(crate) async fn record_joined_root(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    root: &ScopeRoot,
+) -> SyncResult<Result<(), JoinedRootRefusal>> {
+    let Some(table) = root_table(engine, root.kind) else {
+        return Ok(Err(JoinedRootRefusal::Unrooted));
+    };
+    let key = root.key.as_str();
+    let held = match merge::row_home(conn, table, key).await? {
+        Some(_) => true,
+        None => match engine.manifest().table(table) {
+            Some(spec) => materialize::domain_exists(conn, spec, key).await?,
+            None => false,
+        },
+    };
+    if held {
+        return Ok(Err(JoinedRootRefusal::Held { table }));
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES (?, ?, ?, 'active', ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(root.kind.as_str())
+    .bind(key)
+    .bind(space.as_bytes().as_slice())
+    .bind(JOINED_ROOT_BIND_REVISION)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Ok(Err(JoinedRootRefusal::Taken));
+    }
+    Ok(Ok(()))
 }
 
 /// Where a recorded bind stands.

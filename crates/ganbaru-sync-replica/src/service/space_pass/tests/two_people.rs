@@ -19,12 +19,13 @@ use crate::relay::{
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
+use crate::service::resends;
 use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::{
-    AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, InvitationDraft,
-    InvitationId, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
-    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, checkpoint_grant_message,
-    invitation_message, read_acceptance,
+    AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, Honored,
+    InvitationDraft, InvitationId, InvitationLedger, InviteeStanding, InviterDevice,
+    InviterStanding, Issued, JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes,
+    checkpoint_grant_message, invitation_message, read_acceptance,
 };
 use ganbaru_contacts::TrustKind;
 use ganbaru_handoff::pairing::certificate_fingerprint;
@@ -701,14 +702,51 @@ async fn enroll(
         panic!("expected one acceptance, got {}", collected.len());
     };
     let acceptance = read_acceptance(acceptance, now_ms()).expect("read acceptance");
+    resends::queue_acceptance(
+        &bob.device.pool,
+        &alice.key().public_key(),
+        &acceptance,
+        now_ms(),
+    )
+    .await
+    .expect("keep the acceptance");
+    let kept = resends::due_acceptances(&bob.device.pool, now_ms())
+        .await
+        .expect("kept acceptances");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].acceptance, acceptance);
+    assert_eq!(kept[0].inviter, alice.key().public_key());
+    resends::acceptance_sent(&bob.device.pool, &kept[0], now_ms())
+        .await
+        .expect("schedule the resend");
+    assert!(
+        resends::due_acceptances(&bob.device.pool, now_ms())
+            .await
+            .expect("kept acceptances")
+            .is_empty()
+    );
+
     let mut records = alice.records().await;
-    let enrollment = records
-        .ledger
-        .accept(&acceptance, now_ms())
+    let pool = &alice.device.pool;
+    let answer = resends::answer_acceptance(pool, &mut records, &acceptance, now_ms())
+        .await
         .expect("honor acceptance");
+    let resends::AcceptanceAnswer::First(enrollment) = answer else {
+        panic!("the first acceptance is honored first");
+    };
+    resends::record_grant(pool, &id, now_ms())
+        .await
+        .expect("record the grant");
+    let again = resends::answer_acceptance(pool, &mut records, &acceptance, now_ms())
+        .await
+        .expect("the same acceptance again");
+    assert_eq!(
+        again,
+        resends::AcceptanceAnswer::ForwardOnly(enrollment.clone())
+    );
     assert_eq!(
         records.ledger.accept(&acceptance, now_ms()),
-        Err(CollaborationError::Replayed)
+        Ok(Honored::Again(enrollment.clone()))
     );
     alice.sequence(enrollment).await;
     alice.save(&records).await;

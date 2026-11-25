@@ -326,3 +326,26 @@ fn accepting_a_received_invitation_records_its_join_once() {
     );
     assert_eq!(joined_elsewhere, before);
 }
+
+#[test]
+/// An accepted state carries the hash of the honored enrollment; a state cut short of it or
+/// extended past it is set aside, so no row can honor another acceptance again.
+fn an_accepted_state_without_its_exact_enrollment_hash_is_set_aside() {
+    let rows = records().rows();
+    let accepted = rows
+        .iter()
+        .find(|row| row.kind == RecordKind::Issued && row.state.starts_with("0101"))
+        .expect("an accepted invitation row")
+        .clone();
+    assert_eq!(accepted.state.len(), 2 * (2 + 8 + 32));
+    for state in [
+        accepted.state[..2 * (2 + 8)].to_string(),
+        accepted.state[..accepted.state.len() - 2].to_string(),
+        format!("{}00", accepted.state),
+    ] {
+        let mut row = accepted.clone();
+        row.state = state;
+        let reloaded = CollaborationRecords::from_rows([row.clone()]);
+        assert_eq!(reloaded.undecodable, vec![row.key]);
+    }
+}

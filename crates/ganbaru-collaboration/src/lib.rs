@@ -26,6 +26,7 @@ mod join;
 mod ledger;
 pub mod limits;
 mod message;
+mod resend;
 mod scopes;
 mod store;
 mod wire;
@@ -59,13 +60,14 @@ pub use invitation::{
 };
 pub use join::{Join, JoinEnd, JoinError, JoinPhase, JoinRecord, JoinStatus, LogAnchor};
 pub use ledger::{
-    InvitationDraft, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
-    IssuedInvitation, IssuedState, Revocation,
+    Honored, InvitationDraft, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding,
+    Issued, IssuedInvitation, IssuedState, Revocation,
 };
 pub use message::{
     acceptance_message, invitation_message, read_acceptance, read_invitation, read_redemption,
     redemption_message,
 };
+pub use resend::{AcceptanceResend, Regrants};
 pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,

@@ -24,6 +24,7 @@ mod local_writer;
 mod membership;
 pub mod peers;
 mod relay_pass;
+pub mod resends;
 mod server;
 mod space_pass;
 pub mod status;

@@ -13,8 +13,8 @@ use crate::domains::collaboration::{
     MAX_KIND_CHARS, MAX_RECORD_CHARS, MAX_RECORD_KEY_CHARS, MAX_STATE_CHARS,
 };
 use crate::manifest::{
-    ColumnSpec, ColumnType, Deletion, DomainManifest, GroupSpec, GroupStorage, MergeKind,
-    RowKeyRule, TableIdRange, TableSpec, group_id,
+    ColumnSpec, ColumnType, Deletion, DeviceTable, DomainManifest, GroupSpec, GroupStorage,
+    MergeKind, RowKeyRule, TableIdRange, TableSpec, group_id,
 };
 
 /// Domain name for collaboration records.
@@ -108,6 +108,17 @@ pub const RECORDS: TableSpec = TableSpec {
     retained: None,
 };
 
+/// A device table without domain triggers: the join schedules only the device that issued or
+/// accepted an invitation keeps.
+const fn device(name: &'static str) -> DeviceTable {
+    DeviceTable {
+        name,
+        seed: None,
+        triggers: &[],
+        assets: &[],
+    }
+}
+
 /// The collaboration records domain. It takes the rest of the collaboration range, 449 to 479.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
@@ -117,7 +128,10 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     },
     tables: &[RECORDS],
     derived: &[],
-    local: &[],
+    local: &[
+        device("collaboration_regrants"),
+        device("collaboration_acceptances"),
+    ],
     engine: &[],
     unconverted: &[],
     assets: &[],

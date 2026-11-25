@@ -4,8 +4,10 @@ use super::fixtures::{DAY, Device, GRANT, NOW, World, person, personal_charter, 
 use crate::acceptance::{ACCEPTANCE_VERSION, Acceptance, SignedAcceptance, accept_invitation};
 use crate::error::CollaborationError;
 use crate::invitation::{INVITATION_TEXT_PREFIX, MAX_INVITATION_BYTES, SignedInvitation};
-use crate::ledger::{InviteeStanding, InviterStanding, IssuedState};
-use crate::limits::{CLOCK_TOLERANCE_MS, MAX_PENDING_PER_INVITEE, MAX_PENDING_PER_SPACE};
+use crate::ledger::{Honored, InviteeStanding, InviterStanding, IssuedState};
+use crate::limits::{
+    CLOCK_TOLERANCE_MS, MAX_PENDING_PER_INVITEE, MAX_PENDING_PER_SPACE, REGRANT_WINDOW_MS,
+};
 use crate::scopes::ShareableScopes;
 use ganbaru_sync_contracts::codec::Reader;
 use ganbaru_sync_contracts::{
@@ -96,7 +98,9 @@ fn an_acceptance_enrolls_a_device_of_the_invitee_once() {
     let decoded = SignedAcceptance::decode(&acceptance.encode()).unwrap();
     assert_eq!(decoded, acceptance);
 
-    let enrollment = world.ledger.accept(&decoded, NOW + DAY).unwrap();
+    let Honored::First(enrollment) = world.ledger.accept(&decoded, NOW + DAY).unwrap() else {
+        panic!("the first acceptance is honored first");
+    };
     let enrollment = decode_proposal(&enrollment);
     let Entry::PersonDevice(device) = &enrollment.proposal.entry else {
         panic!("an acceptance proposes a person device");
@@ -120,10 +124,24 @@ fn an_acceptance_enrolls_a_device_of_the_invitee_once() {
     ));
 
     assert_eq!(
-        world.ledger.accept(&decoded, NOW + DAY).err(),
+        world.ledger.accept(&decoded, NOW + DAY + 1),
+        Ok(Honored::Again(decoded.acceptance.enrollment.clone()))
+    );
+    assert_eq!(
+        world
+            .ledger
+            .accept(&decoded, NOW + DAY + REGRANT_WINDOW_MS)
+            .err(),
         Some(CollaborationError::Replayed)
     );
-    let second = world.accept(&issued);
+    let laptop = Device::of(&world.guest, "guest-laptop");
+    let second = accept_invitation(
+        &issued.invitation,
+        &world.guest,
+        laptop.accepting(),
+        NOW + DAY,
+    )
+    .unwrap();
     assert_eq!(
         world.ledger.accept(&second, NOW + DAY).err(),
         Some(CollaborationError::Replayed)

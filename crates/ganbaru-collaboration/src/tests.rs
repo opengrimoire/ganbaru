@@ -8,4 +8,5 @@ mod inbox;
 mod invitations;
 mod join;
 mod messages;
+mod resend;
 mod store;

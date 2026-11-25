@@ -86,6 +86,7 @@ apps/
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
         src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
+        src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, and collaboration commands
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands
         src/quick_notes.rs, quick_notes/: Quick notes command adapters and image file commands
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images

@@ -131,6 +131,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     local: &[
         device("collaboration_regrants"),
         device("collaboration_acceptances"),
+        device("collaboration_mailbox"),
     ],
     engine: &[],
     unconverted: &[],

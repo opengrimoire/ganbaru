@@ -250,6 +250,7 @@ commands.allow = [
   "chat_validate_working_folder_mentions",
   "chat_watch_workspace",
   "clear_benchmark_state",
+  "collaboration_create_mailbox",
   "contacts_accept_request",
   "contacts_block",
   "contacts_cancel_request",

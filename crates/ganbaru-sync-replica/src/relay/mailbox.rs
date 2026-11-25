@@ -13,7 +13,7 @@
 
 use super::connection::{RelayStream, dial, exchange};
 use super::{RelayError, RelayProblem, RelayTarget, unexpected};
-use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_contacts::{PersonEncryptionKey, PersonKeyPair, PersonPublicKey};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_MAILBOX_PAGE_MESSAGES, MailboxBinding, RELAY_EXPORTER_BYTES,
@@ -24,8 +24,9 @@ use ganbaru_handoff::protocol::relay::{
 use ganbaru_sync_contracts::mailbox::{
     ContactRequestBody, ContactResponseBody, MAILBOX_MESSAGE_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES,
     MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, SealedMailboxMessage,
+    mailbox_owner_key,
 };
-use ganbaru_sync_contracts::{EncryptionKeyPair, MailboxOwnerKeyPair};
+use ganbaru_sync_contracts::{EncryptionKeyPair, EncryptionPublicKey, MailboxOwnerKeyPair};
 use std::collections::HashMap;
 use std::fmt;
 use zeroize::Zeroizing;
@@ -363,6 +364,35 @@ impl MailboxInbox {
     pub fn tracked(&self) -> usize {
         self.seen.len()
     }
+}
+
+/// The key pair that opens messages sealed to `person`'s card: the person encryption key, in
+/// the form [`SealedMailboxMessage::open`] takes.
+pub fn person_inbox_key(person: &PersonKeyPair) -> Result<EncryptionKeyPair, MailboxError> {
+    let secret = Zeroizing::new(*person.encryption_key_pair().secret_bytes());
+    Ok(EncryptionKeyPair::from_secret(secret)?)
+}
+
+/// The owner key of `person`'s mailbox `mailbox`, derived from the person encryption secret
+/// under the mailbox owner label, so every device holding the person key derives the same key
+/// and the relay learns nothing that links mailboxes of one person.
+pub fn person_owner_key(
+    person: &PersonKeyPair,
+    mailbox: &MailboxId,
+) -> Result<MailboxOwnerKeyPair, MailboxError> {
+    mailbox_owner_key(person.encryption_key_pair().secret_bytes(), mailbox)
+}
+
+/// Seals `message` from `sender` for the contact whose verified card publishes `recipient` and
+/// `mailbox`.
+pub fn seal_for_contact(
+    message: &MailboxMessage,
+    sender: &PersonKeyPair,
+    mailbox: &MailboxId,
+    recipient: &PersonEncryptionKey,
+) -> Result<SealedMailboxMessage, MailboxError> {
+    let recipient = EncryptionPublicKey::from_bytes(*recipient.as_bytes())?;
+    message.seal(sender, mailbox, &recipient)
 }
 
 /// The readable content of an admitted message.

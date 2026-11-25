@@ -33,6 +33,7 @@ pub mod relationship_commands;
 pub mod reorder;
 mod routine;
 pub mod scheduling;
+pub mod shells;
 pub mod structure_commands;
 pub mod task_bulk;
 pub mod task_commands;

@@ -1693,6 +1693,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("project_dependency_cascade_receipts"),
         device("project_reorder_receipts"),
         device("project_task_bulk_receipts"),
+        device("collab_shells"),
     ],
     engine: &[],
     unconverted: &[],

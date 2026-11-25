@@ -853,6 +853,19 @@ CREATE TABLE collab_placements (
 ) STRICT;
 CREATE INDEX idx_collab_placements_group_order ON collab_placements(group_id, order_key, id);
 
+-- Device-only places in the tree for shared roots whose project or folder this person cannot see. Never sealed, never
+-- sent: each device derives its own from the space context that members publish.
+CREATE TABLE collab_shells (
+  root_id TEXT PRIMARY KEY CHECK (trim(root_id) <> ''),
+  root_kind TEXT NOT NULL CHECK (root_kind IN ('notes_folder', 'notes_page', 'chat_channel')),
+  context_kind TEXT CHECK (context_kind IS NULL OR context_kind IN ('project', 'notes_folder')),
+  context_title TEXT CHECK (context_title IS NULL OR trim(context_title) <> ''),
+  context_icon TEXT,
+  context_color INTEGER CHECK (context_color IS NULL OR (context_color >= 0 AND context_color < 32)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
+) STRICT;
+
 CREATE TABLE project_statuses (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

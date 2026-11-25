@@ -24,7 +24,7 @@ use crate::materialize::{Execution, Materialized};
 use crate::merge::{self, Batch};
 use crate::op_state::{self, OpMove, OpState};
 use crate::refused::Refusals;
-use crate::seal::{self, SealReport, SealSlot};
+use crate::seal::{self, SealReport, SealSlot, baseline};
 use crate::store::HoldReason;
 use crate::visibility::{DeriveScope, RowRef, Visibility};
 use crate::{
@@ -905,6 +905,12 @@ async fn admitted_rows<'a>(
                 {
                     if containment::covers_collision(conn, op, &unknown, key.0, key.1).await? {
                         unknown.collide(key);
+                    } else if change.action == ChangeAction::Tombstone
+                        && baseline::founder_writes(conn, op.space, op.writer).await?
+                    {
+                        // A deletion of a row the baseline never restated, see
+                        // [`baseline`]: a replica that never held the row has nothing to delete.
+                        unknown.skipped.insert(key);
                     } else if reach.beyond {
                         unknown.skipped.insert(key);
                     } else if reach.past_fork {
@@ -988,7 +994,7 @@ async fn apply_one(
                 changes,
             };
             let position = (candidate.seq, operation.header.authorization_revision);
-            let Some(unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
+            let Some(mut unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
                 return Ok(Outcome::Held);
             };
             // The write rules are judged once readiness holds, so the selected chain has reached
@@ -1004,6 +1010,22 @@ async fn apply_one(
                     .await?;
             if floor.is_some_and(|floor| operation.header.authorization_revision < floor) {
                 return Ok(Outcome::Held);
+            }
+            // Rows a bind moved into the space that its baseline has not restated yet.
+            let Some(collided) = baseline::admit(
+                engine,
+                conn,
+                (ctx.space, &writer.device_id),
+                changes,
+                &unknown.skipped,
+            )
+            .await?
+            else {
+                return Ok(Outcome::Waiting);
+            };
+            for index in collided {
+                let change = &changes[index];
+                unknown.collide((change.table, change.row.as_str()));
             }
             let judge = Judge::load(
                 conn,

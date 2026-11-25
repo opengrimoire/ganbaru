@@ -18,7 +18,8 @@
 //!
 //! At apply, a change of the log's space to a row a bind moves (see [`classify`]) is admitted
 //! as a base change through its writer's cutoff, and skipped past it. A local writer's skipped
-//! change is captured again, so its next seal into the bound space publishes it there. An
+//! change is captured again, so its next seal into the bound space publishes it there once the
+//! bound space's baseline restates the row, see [`crate::seal::baseline`]. An
 //! operation that changes a moved row although its writer had settled the bind when it sealed,
 //! which its revision and context prove, is held as invalid. Row changes past a cutoff of a
 //! pending bind wait until the bind settles, see [`Gate`], and operations of a bound space wait
@@ -94,7 +95,7 @@ pub(crate) async fn refusal(
 }
 
 /// The table whose rows root scopes of `kind`.
-fn root_table(engine: &Engine, kind: ScopeKind) -> Option<TableId> {
+pub(crate) fn root_table(engine: &Engine, kind: ScopeKind) -> Option<TableId> {
     engine
         .manifest()
         .scopes

@@ -7,7 +7,9 @@
 //! different spaces, so the entry names the one row that may differ. A superseded bind is an
 //! applied bind a later chain selection dropped; its bound space stays closed, see
 //! [`Engine::space_suspended`]. A denied edit is a local edit the write rules did not let the
-//! local writer seal, see [`crate::enforce`]; it never left this device.
+//! local writer seal, see [`crate::enforce`]; it never left this device. An unrestatable row is a
+//! row a bind moved into a shared space that its baseline may not restate, see
+//! [`crate::seal::baseline`]; it stays on the devices that held it and out of the space.
 
 use ganbaru_sync_contracts::{
     Change, RowKey, ScopeKind, ScopeRoot, Seq, SpaceId, TableId, WriterId,
@@ -56,6 +58,18 @@ pub enum SpaceRecovery {
         /// Key of the row.
         row_key: String,
         /// Why the rules denied it.
+        reason: String,
+    },
+    /// A bind moved row `row_key` of `table` into the shared `space`, and its baseline may not
+    /// restate it, so the row stays on this device and never reaches the space.
+    Unrestatable {
+        /// The shared space the row was moved into.
+        space: SpaceId,
+        /// Table of the row.
+        table: TableId,
+        /// Key of the row.
+        row_key: String,
+        /// Why the baseline may not restate it.
         reason: String,
     },
 }
@@ -137,6 +151,22 @@ impl Engine {
                 table: u16::try_from(row.try_get::<i64, _>(1)?)
                     .map(TableId)
                     .map_err(|_| corrupt("a denied edit of a table id out of range"))?,
+                row_key: row.try_get(2)?,
+                reason: row.try_get(3)?,
+            });
+        }
+        let rows = sqlx::query(
+            "SELECT space_id, table_id, row_key, reason FROM sync_baseline_verdicts
+             WHERE reason IS NOT NULL ORDER BY space_id, table_id, row_key",
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        for row in rows {
+            entries.push(SpaceRecovery::Unrestatable {
+                space: space_id(&row.try_get::<Vec<u8>, _>(0)?)?,
+                table: u16::try_from(row.try_get::<i64, _>(1)?)
+                    .map(TableId)
+                    .map_err(|_| corrupt("an unrestatable row of a table id out of range"))?,
                 row_key: row.try_get(2)?,
                 reason: row.try_get(3)?,
             });

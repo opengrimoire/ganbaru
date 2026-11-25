@@ -50,6 +50,19 @@ Every replica settles a bind the same way, once it has applied the log's operati
 3. Otherwise the scope becomes active and every row that resolves through the root is re-homed into the bound space. The versions those rows carry become base versions there: every version written in the bound space supersedes them.
 4. The rolled back operations apply again against the settled homes.
 
+### Baseline
+
+A moved row whose bound space holds no creation by one of its writers is uncovered: a member without the parent's log has never received it. The device of the sharer that anchors the bound space emits the baseline, so exactly one device does at a time and a handover moves the duty with the anchor: its seals of the bound space first restate every live uncovered row as a Create with the winning value of each group, in manifest table order and bounded like any seal, until none remains. A Create of the bound space that restates the base exactly, carrying the base winner of every group the base holds and nothing else, supersedes the base versions of every group, immutable ones included, so the sharer's other devices end with the same versions and creator as a member that received the row only through the bound space. The base froze at the cutoffs on every replica that holds it, so all decide alike. Rules that apply:
+
+- Every replica that holds the base judges each uncovered row once, from the base, as restatable or excluded, and keeps the verdict. A row is excluded when its base creator is not the sharer (a row another person created), when the write rules deny its Create to the sharer's writer (a row in an agent's name), when its value is invalid, or when it names an excluded row. An excluded row is never restated, every change to it in the bound space is skipped as a key collision, and a checkpoint leaves it out, so the space stays joinable. Each excluded row is a recovery entry. Before founding a space, the sharer's device lists these rows by table, key, and reason, so a share that would leave content behind can be refused before it starts.
+- Only a writer of a device of the sharer supersedes a base, and only with an exact restatement of a row judged restatable, so no writer takes over another person's row or its creator.
+- No device seals a change of an uncovered row, or one that names it, into the bound space before the baseline covers it. The capture stays, the local edit stays in the domain row, and it seals after the baseline, which it then supersedes. A replica holding the base also holds a received Create or write of an uncovered restatable row from any writer but the emitter until the baseline covers the row, so a Create that races the baseline enters afterwards as a concurrent Create, as it does on a member without the parent's log.
+- A row deleted after the bind and before the baseline is not restated: the emitter seals its tombstone instead, and a member without the parent's log skips a tombstone of a row it never received from the sharer.
+- A row moved already tombstoned is not restated, so deleted content does not reach new members; a published key is never created again, so a restore writes a new row that seals once the rows it names are restated. Only the emitter's restatements pass as Creates of uncovered rows.
+- Assets follow the restated versions as any version's references do. Concurrent emitters, as around an anchor handover, restate the same values from the same cutoffs, so each Create matches the base and both are kept as concurrent Creates of one key.
+
+Stopping sharing closes the space and leaves every row, restated or not, where it is.
+
 After the bind, a change of the old space to a moved row is admitted as a base change through its writer's cutoff and skipped past it. A device whose own change was skipped captures the row again, and its next seal publishes the change in the bound space. An operation that changes a moved row although its header and context prove its writer had settled the bind is held as invalid. Row changes past a cutoff wait while a bind is pending, and operations of a bound space wait until a bind into it has applied.
 
 ### Worked example
@@ -60,7 +73,7 @@ A vault holds project P with tasks T1 and T2 in the personal space. Device A is 
 2. Offline, B had sealed B:4, which renames T1, and B:5, which creates T3 under P. Both are personal operations past B's cutoff.
 3. Every replica that settles the bind moves P, its sections and statuses, T1, and T2 into S. Their values through A:5 and B:3 are the base of S.
 4. B:4 and B:5 reach the other replicas later, or were already applied and are rolled back. Either way their changes are skipped, because T1 moved and T3 resolves through P.
-5. When B settles the bind, it captures T1 and T3 again and seals them with its writer of S. Every member of S receives the rename and the new task there.
+5. When B settles the bind, it captures T1 and T3 again. A's baseline restates P, its sections and statuses, T1, and T2 in S, and once B applies it, B seals the rename and the new task with its writer of S. Every member of S receives them there.
 
 A replica that met B:4 before the bind and one that met it after end with the same rows in the same spaces. The simulation runs this with random edits, binds, and exchange orders across several spaces per replica.
 
@@ -70,6 +83,9 @@ These are limits of the current engine, not intended behavior. None of them plac
 
 - **A key created in two spaces.** Replicas that met two creations of one key in different orders keep the row in different spaces until an admin resolves the recovery entry; there is no automatic resolution yet.
 - **A bind of a superseded chain.** A dropped applied bind closes the whole bound space rather than only its scope, and the space stays closed even if a later reselection brings the bind back, until an undo exists.
+- **No emitter.** While the bound space's anchor is not a device of the sharer, no baseline seals, and changes of uncovered rows from other writers wait on replicas holding the base.
+- **A delete around a handover.** A delete of a moved row sealed concurrently with the other emitter's restatement of it may leave the row live on some replicas and deleted on others.
+- **Founding is not gated yet.** The check that refuses a share with excluded rows exists in the engine; the device flow that founds a space does not call it yet.
 - **Merge state from a space the replica does not hold.** A base version or tombstone whose writer belongs to a space the replica does not record makes the apply fail with a corrupt state error. This cannot happen while every replica holds the parent space of each space it holds.
 - **A bind that never settles.** A bind whose cutoffs name operations that never arrive keeps the row changes past its cutoffs waiting, and local seals behind them.
 - **A writer outside the bound space.** A device whose skipped change belongs in a bound space it is not a member of keeps the capture and cannot seal it. A recovery entry for it, and for a change under a void bind, is not written yet.

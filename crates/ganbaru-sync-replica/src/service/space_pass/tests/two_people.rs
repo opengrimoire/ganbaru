@@ -1,0 +1,777 @@
+//! Two people, each with a desktop and a vault of their own, over the member listener and
+//! a relay mailbox: the inviter issues an invitation against the real authorization log and
+//! sends it through the invitee's mailbox, the invitee accepts with its real device, TLS, and
+//! encryption keys, the inviter sequences the enrollment, and the invitee's join pass fetches,
+//! imports, and confirms the checkpoint. Edits then move both ways, and once the inviter
+//! removes the person, the removed device receives nothing new and purges the space.
+//!
+//! The inviter side of the mailbox join (polling, answering the acceptance, sequencing) is
+//! driven from here, since no service step runs it yet.
+
+use super::*;
+use crate::keys::ensure_encryption_key;
+use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
+use crate::service::hubs::member_hub;
+use crate::service::join::{load_records, save_records};
+use crate::service::peers::member_admission;
+use crate::writer::ensure_device_key as ensure_stored_device_key;
+use ganbaru_collaboration::{
+    AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, InvitationDraft,
+    InvitationId, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued, Join,
+    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, accept_invitation,
+    acceptance_message, invitation_message, read_acceptance,
+};
+use ganbaru_contacts::TrustKind;
+use ganbaru_handoff::pairing::certificate_fingerprint;
+use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, mailbox_owner_key};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, Capabilities, DeviceCertificate, DeviceKind, EncryptionKeyPair, PersonRemove,
+    Proposal, ScopeKind, SignedProposal, sign_device_certificate, sign_device_proposal,
+};
+
+const ALICE: &str = "device-alice";
+const BOB: &str = "device-bob";
+const ALICE_VAULT: &str = "vault-alice";
+const BOB_VAULT: &str = "vault-bob";
+const ALICE_SEED: [u8; 32] = [21; 32];
+const BOB_SEED: [u8; 32] = [22; 32];
+/// A LAN address the invitation names for its anchor; the network routes by certificate.
+const ANCHOR_ENDPOINT: &str = "192.168.50.2:43821";
+const DAY_MS: i64 = 86_400_000;
+
+fn now_ms() -> i64 {
+    i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
+}
+
+/// Every device of a test, reachable by the certificate fingerprint a dial pins.
+#[derive(Default)]
+struct Network {
+    devices: Arc<Mutex<Vec<Device>>>,
+}
+
+impl Network {
+    fn dialer(&self) -> Arc<dyn SyncDialer> {
+        Arc::new(NetworkDialer {
+            devices: self.devices.clone(),
+        })
+    }
+
+    fn attach(&self, device: &Device) {
+        self.devices.lock().expect("network").push(device.clone());
+    }
+}
+
+impl Drop for Network {
+    /// Each device's dialer holds the network, so the devices are let go here and their
+    /// directories removed.
+    fn drop(&mut self) {
+        if let Ok(mut devices) = self.devices.lock() {
+            devices.clear();
+        }
+    }
+}
+
+/// The member listener of each device: a dial reaches the device whose certificate it pins,
+/// is admitted against that device's selected logs as the listener admits the dialer's
+/// certificate, and is answered by its member hub, which runs a pass whenever it asks for one.
+struct NetworkDialer {
+    devices: Arc<Mutex<Vec<Device>>>,
+}
+
+impl NetworkDialer {
+    fn presenting(&self, fingerprint: &str) -> Option<Device> {
+        self.devices
+            .lock()
+            .expect("network")
+            .iter()
+            .find(|device| {
+                device
+                    .host
+                    .pairing()
+                    .certificate()
+                    .is_ok_and(|certificate| {
+                        certificate_fingerprint(certificate.as_ref()) == fingerprint
+                    })
+            })
+            .cloned()
+    }
+}
+
+impl SyncDialer for NetworkDialer {
+    fn coordinator<'a>(
+        &'a self,
+        _manager: &'a PairingManager,
+        _message: ControlMessage,
+    ) -> DialFuture<'a> {
+        Box::pin(async { Err("no coordinator".to_string()) })
+    }
+
+    fn member<'a>(
+        &'a self,
+        manager: &'a PairingManager,
+        _endpoints: &'a [String],
+        fingerprint: &'a str,
+        message: ControlMessage,
+    ) -> DialFuture<'a> {
+        Box::pin(async move {
+            let target = self
+                .presenting(fingerprint)
+                .ok_or_else(|| "no listener presents the pinned certificate".to_string())?;
+            let caller = certificate_fingerprint(manager.certificate()?.as_ref());
+            let admission = member_admission(&target.host)
+                .await?
+                .ok_or_else(|| "sync does not run on the listener".to_string())?;
+            if let Err(refusal) = admission.request(&caller, &message) {
+                return Ok(ControlMessage::Error {
+                    code: refusal.code().to_string(),
+                    message: refusal.describe().to_string(),
+                    retryable: refusal.retryable(),
+                });
+            }
+            let hub = member_hub(&target.host, &target.runtime);
+            let response = hub.respond(message);
+            tokio::pin!(response);
+            loop {
+                tokio::select! {
+                    answer = &mut response => return Ok(answer),
+                    () = target.runtime.now.notified() => target.pass().await,
+                }
+            }
+        })
+    }
+}
+
+/// A person's relay mailbox, opened with a key only that person holds.
+struct Mailbox {
+    id: MailboxId,
+    seed: [u8; 32],
+    keys: EncryptionKeyPair,
+    inbox: MailboxInbox,
+    read_through: u64,
+}
+
+impl Mailbox {
+    async fn create(relay: &TestRelay, seed: [u8; 32]) -> Self {
+        let id = MailboxId::generate().expect("mailbox id");
+        let token = RelaySetupToken::generate().expect("setup token");
+        let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
+        relay
+            .store
+            .add_setup_token(&token, unix_time_ms() + lifetime)
+            .await
+            .expect("issue setup token");
+        let owner = mailbox_owner_key(&seed, &id).expect("owner key");
+        create_mailbox(&relay.target, id, LoopbackPolicy::Allow, &token, &owner)
+            .await
+            .expect("create mailbox");
+        Self {
+            id,
+            seed,
+            keys: EncryptionKeyPair::generate().expect("mailbox key"),
+            inbox: MailboxInbox::new(id),
+            read_through: 0,
+        }
+    }
+
+    /// Leaves `message` from `sender` here.
+    async fn deliver(&self, relay: &TestRelay, sender: &PersonKeyPair, message: &MailboxMessage) {
+        let sealed = message
+            .seal(sender, &self.id, &self.keys.public_key())
+            .expect("seal");
+        deposit_message(&relay.target, self.id, LoopbackPolicy::Allow, &sealed)
+            .await
+            .expect("deposit");
+    }
+
+    /// The messages left since the last collection, opened and admitted once.
+    async fn collect(&mut self, relay: &TestRelay) -> Vec<MailboxMessage> {
+        let owner = mailbox_owner_key(&self.seed, &self.id).expect("owner key");
+        let mut connection = MailboxConnection::open(&relay.target, self.id, LoopbackPolicy::Allow)
+            .await
+            .expect("open mailbox");
+        connection.authenticate(&owner).await.expect("authenticate");
+        let page = connection.poll(self.read_through).await.expect("poll");
+        let mut messages = Vec::new();
+        for polled in &page.entries {
+            let sealed = polled.sealed.as_ref().expect("framing");
+            messages.push(
+                self.inbox
+                    .admit(sealed, &self.keys, unix_time_ms(), |_| true)
+                    .expect("admit"),
+            );
+        }
+        if let Some(last) = page.last_seq() {
+            connection.acknowledge(last).await.expect("acknowledge");
+            self.read_through = last;
+        }
+        messages
+    }
+}
+
+/// One person with a coordinating desktop, a laptop linked to it that stays offline, and a
+/// mailbox. The link is what turns sync on for the vault; the laptop is enrolled only in the
+/// personal space, so no shared space waits on it.
+struct Person {
+    device: Device,
+    _laptop: Device,
+    seed: [u8; 32],
+    vault_id: &'static str,
+    mailbox: Mailbox,
+}
+
+impl Person {
+    async fn new(
+        network: &Network,
+        relay: &TestRelay,
+        device_id: &str,
+        seed: [u8; 32],
+        vault_id: &'static str,
+    ) -> Self {
+        let device = Device::of_person(device_id, network.dialer(), true, seed, vault_id).await;
+        let laptop = Device::of_person(
+            &format!("{device_id}-laptop"),
+            Arc::new(NoDialer),
+            true,
+            seed,
+            vault_id,
+        )
+        .await;
+        network.attach(&device);
+        link_to(&device, &laptop, "Laptop").await;
+        device.pass().await;
+        Self {
+            device,
+            _laptop: laptop,
+            seed,
+            vault_id,
+            mailbox: Mailbox::create(relay, seed).await,
+        }
+    }
+
+    fn key(&self) -> PersonKeyPair {
+        PersonKeyPair::from_seed(&self.seed).expect("person seed")
+    }
+
+    /// The installation's device signing key for this person's vault.
+    fn device_key(&self) -> ganbaru_sync_contracts::DeviceKeyPair {
+        let keys = self.device.host.key_store().expect("key store");
+        ensure_stored_device_key(keys.as_ref(), self.vault_id).expect("device key")
+    }
+
+    /// This device's certificate, signed by the person, with the device, TLS, and encryption
+    /// keys the device's own stores hold.
+    fn certificate(&self) -> ganbaru_sync_contracts::SignedDeviceCertificate {
+        let device = self.device_key();
+        let keys = self.device.host.key_store().expect("key store");
+        let encryption =
+            ensure_encryption_key(keys.as_ref(), self.vault_id).expect("encryption key");
+        let certificate = self
+            .device
+            .host
+            .pairing()
+            .certificate()
+            .expect("certificate");
+        sign_device_certificate(
+            &DeviceCertificate {
+                person_key: self.key().public_key(),
+                device_id: self.device.host.0.device_id.clone(),
+                device_key: device.public_key(),
+                tls_fingerprint: ganbaru_sync_contracts::tls_fingerprint(certificate.as_ref()),
+                encryption_key: encryption.public_key(),
+                device_kind: DeviceKind::Desktop,
+                issued_at_ms: now_ms(),
+            },
+            &self.key(),
+        )
+        .expect("sign certificate")
+    }
+
+    fn ctx(&self, space: SpaceId) -> SpaceContext {
+        SpaceContext {
+            space,
+            person_key: self.key().public_key(),
+        }
+    }
+
+    async fn view(&self, space: SpaceId) -> ganbaru_sync::AuthorizationView {
+        let mut conn = acquire(&self.device.pool).await.expect("connection");
+        Engine::vault()
+            .authorization(&mut conn, &self.ctx(space))
+            .await
+            .expect("authorization")
+            .expect("the space has a log")
+    }
+
+    /// What `person` holds in `space` as this device's selected log leaves it.
+    async fn access(
+        &self,
+        space: SpaceId,
+        person: &PersonPublicKey,
+    ) -> ganbaru_sync::PersonAccessView {
+        let mut conn = acquire(&self.device.pool).await.expect("connection");
+        Engine::vault()
+            .person_access(&mut conn, &self.ctx(space), person)
+            .await
+            .expect("person access")
+            .expect("the space has a log")
+    }
+
+    /// Hands `proposal` to this device's pass, as its listener does, and returns the revision
+    /// the anchor sequenced it at.
+    async fn sequence(&self, proposal: SignedProposal) -> u64 {
+        let answer = self
+            .device
+            .runtime
+            .request_proposal(proposal)
+            .expect("queue proposal");
+        self.device.pass().await;
+        answer
+            .await
+            .expect("the pass answered")
+            .expect("the proposal reached the anchor")
+            .expect("the anchor sequenced the proposal")
+    }
+
+    async fn records(&self) -> CollaborationRecords {
+        load_records(&self.device.pool)
+            .await
+            .expect("collaboration records")
+    }
+
+    async fn save(&self, records: &CollaborationRecords) {
+        save_records(&self.device.pool, records)
+            .await
+            .expect("save collaboration records");
+    }
+}
+
+/// Alice's shared project, and the inviting side of her collaboration records.
+struct Inviter {
+    alice: Person,
+    charter: SignedCharter,
+    scopes: ShareableScopes,
+}
+
+impl Inviter {
+    /// Alice founds her personal space and shares the project `shared`.
+    async fn new(network: &Network, relay: &TestRelay) -> Self {
+        let alice = Person::new(network, relay, ALICE, ALICE_SEED, ALICE_VAULT).await;
+        alice.device.add_project("shared", 0).await;
+        alice.device.pass().await;
+        let answer = alice
+            .device
+            .runtime
+            .request_shared_space("shared".to_string())
+            .expect("request shared space");
+        alice.device.pass().await;
+        let charter = answer
+            .await
+            .expect("founding answered")
+            .expect("found shared space");
+        Self {
+            alice,
+            charter,
+            scopes: ShareableScopes::for_tests(&[ScopeKind::Project]),
+        }
+    }
+
+    fn space(&self) -> SpaceId {
+        self.charter.charter.space
+    }
+
+    /// The anchor address of the shared space, read from the selected log of `issuer`.
+    async fn anchor(&self, issuer: &Person) -> AnchorAddress {
+        let view = issuer.view(self.space()).await;
+        let anchor = view
+            .devices
+            .iter()
+            .find(|device| device.device_id == view.anchor_device_id)
+            .expect("the log enrolls its anchor");
+        AnchorAddress {
+            device_id: anchor.device_id.clone(),
+            device_key: anchor.device_key,
+            tls_fingerprint: anchor.tls_fingerprint,
+            endpoints: vec![ANCHOR_ENDPOINT.to_string()],
+        }
+    }
+
+    /// The standing of `issuer` and of the invitee, read from the issuer's selected log as an
+    /// inviter reads them before issuing.
+    async fn standings(
+        &self,
+        issuer: &Person,
+        invitee: &PersonPublicKey,
+    ) -> (InviterStanding, InviteeStanding) {
+        let own = issuer
+            .access(self.space(), &issuer.key().public_key())
+            .await;
+        let theirs = issuer.access(self.space(), invitee).await;
+        let invitee = if theirs.member {
+            InviteeStanding::Admitted
+        } else {
+            InviteeStanding::New
+        };
+        (
+            InviterStanding {
+                capabilities: own.capabilities,
+                access_end_ms: own.expires_at_ms,
+            },
+            invitee,
+        )
+    }
+
+    /// Issues an invitation to `invitee` granting `capabilities` from the ledger of `issuer`,
+    /// checked against the issuer's standing in its own selected log.
+    async fn issue(
+        &self,
+        issuer: &Person,
+        ledger: &mut InvitationLedger,
+        invitee: &PersonPublicKey,
+        capabilities: Capabilities,
+    ) -> Result<Issued, CollaborationError> {
+        let (standing, invitee_standing) = self.standings(issuer, invitee).await;
+        self.issue_with(
+            issuer,
+            ledger,
+            invitee,
+            capabilities,
+            standing,
+            invitee_standing,
+        )
+        .await
+    }
+
+    async fn issue_with(
+        &self,
+        issuer: &Person,
+        ledger: &mut InvitationLedger,
+        invitee: &PersonPublicKey,
+        capabilities: Capabilities,
+        standing: InviterStanding,
+        invitee_standing: InviteeStanding,
+    ) -> Result<Issued, CollaborationError> {
+        let device = issuer.device_key();
+        ledger.issue(
+            InvitationDraft {
+                charter: self.charter.clone(),
+                title: "Shared".to_string(),
+                anchor: self.anchor(issuer).await,
+                relay: None,
+                capabilities,
+                access_end_ms: None,
+                invitee: *invitee,
+                lifetime_ms: DAY_MS,
+            },
+            standing,
+            invitee_standing,
+            InviterDevice {
+                device: &device,
+                certificate: issuer.certificate(),
+            },
+            &self.scopes,
+            now_ms(),
+        )
+    }
+}
+
+/// Bob receives the invitation `message` in his inbox, accepts it with his device's real
+/// keys, records the join his device drives, and returns the acceptance message.
+async fn accept(
+    bob: &Person,
+    message: &MailboxMessage,
+    scopes: &ShareableScopes,
+) -> MailboxMessage {
+    let now = now_ms();
+    let mut records = bob.records().await;
+    let receipt = records
+        .inbox
+        .receive(
+            message,
+            &bob.key().public_key(),
+            SenderStanding::Contact {
+                invite_trust: TrustKind::UntilRevoked,
+                trust_expires_at: None,
+            },
+            scopes,
+            now,
+        )
+        .expect("receive invitation");
+    assert_ne!(receipt, Receipt::Dropped);
+    let id = ganbaru_collaboration::read_invitation(message, now)
+        .expect("invitation")
+        .invitation
+        .id;
+    let invitation = records.inbox.accept(&id, now).expect("accept").clone();
+    let device = bob.device_key();
+    let (_, identity) = bob.device.host.pairing().identity().expect("TLS identity");
+    let acceptance = accept_invitation(
+        &invitation,
+        &bob.key(),
+        AcceptingDevice {
+            device: &device,
+            certificate: bob.certificate(),
+            tls_certificate: identity.certificate.to_vec(),
+            tls_private_key_pkcs8: identity.private_key.secret_der(),
+        },
+        now,
+    )
+    .expect("accept invitation");
+    let join = Join::accepted(&invitation, &bob.device.host.0.device_id).record();
+    records.joins.insert(id, join);
+    bob.save(&records).await;
+    acceptance_message(&acceptance, now).expect("acceptance message")
+}
+
+async fn join_status(bob: &Person, id: &InvitationId) -> JoinStatus {
+    bob.records()
+        .await
+        .joins
+        .get(id)
+        .expect("the join is recorded")
+        .status
+        .clone()
+}
+
+async fn holds(person: &Person, space: SpaceId) -> bool {
+    let mut conn = acquire(&person.device.pool).await.expect("connection");
+    ganbaru_sync::local::space_contexts(&mut conn, person.vault_id)
+        .await
+        .expect("sync spaces")
+        .iter()
+        .any(|ctx| ctx.space == space)
+}
+
+/// Runs passes on both devices, Bob first since he dials Alice, until `done` holds.
+async fn settle_until<F, Fut>(alice: &Person, bob: &Person, what: &str, done: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..SETTLE_ROUNDS {
+        bob.device.pass().await;
+        alice.device.pass().await;
+        if done().await {
+            return;
+        }
+    }
+    panic!(
+        "{what} never happened: alice {:?}, bob {:?}",
+        alice.device.runtime.space_statuses(),
+        bob.device.runtime.space_statuses(),
+    );
+}
+
+/// Alice invites Bob with `capabilities` against her live log and sends the invitation
+/// through Bob's mailbox; Bob accepts with his real keys and answers through Alice's mailbox;
+/// Alice honors the acceptance once and sequences the enrollment it carries; and Bob's join
+/// pass fetches the checkpoint from the invited anchor, imports it, and confirms.
+async fn join(
+    inviter: &Inviter,
+    bob: &mut Person,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> Issued {
+    let alice = &inviter.alice;
+    let space = inviter.space();
+    let bob_key = bob.key().public_key();
+    let mut records = alice.records().await;
+    let issued = inviter
+        .issue(alice, &mut records.ledger, &bob_key, capabilities)
+        .await
+        .expect("issue invitation");
+    alice.sequence(issued.admit.clone()).await;
+    alice.save(&records).await;
+    assert!(alice.access(space, &bob_key).await.member);
+    let id = issued.invitation.invitation.id;
+    bob.mailbox
+        .deliver(
+            relay,
+            &alice.key(),
+            &invitation_message(&issued.invitation, now_ms()).expect("invitation message"),
+        )
+        .await;
+
+    let delivered = bob.mailbox.collect(relay).await;
+    let [invitation] = delivered.as_slice() else {
+        panic!("expected one invitation, got {}", delivered.len());
+    };
+    let answer = accept(bob, invitation, &inviter.scopes).await;
+    assert_eq!(join_status(bob, &id).await, JoinStatus::Waiting);
+    let mut alice_mailbox = Mailbox::create(relay, ALICE_SEED).await;
+    alice_mailbox.deliver(relay, &bob.key(), &answer).await;
+
+    let collected = alice_mailbox.collect(relay).await;
+    let [acceptance] = collected.as_slice() else {
+        panic!("expected one acceptance, got {}", collected.len());
+    };
+    let acceptance = read_acceptance(acceptance, now_ms()).expect("read acceptance");
+    let mut records = alice.records().await;
+    let enrollment = records
+        .ledger
+        .accept(&acceptance, now_ms())
+        .expect("honor acceptance");
+    assert_eq!(
+        records.ledger.accept(&acceptance, now_ms()),
+        Err(CollaborationError::Replayed)
+    );
+    alice.sequence(enrollment).await;
+    alice.save(&records).await;
+    assert_eq!(
+        alice.access(space, &bob_key).await.devices,
+        vec![BOB.to_string()]
+    );
+
+    settle_until(alice, bob, "the join", || async {
+        matches!(join_status(bob, &id).await, JoinStatus::Joined { .. })
+    })
+    .await;
+    assert_eq!(bob.device.count("projects", "shared").await, 1);
+    issued
+}
+
+fn capabilities(granted: &[Capabilities]) -> Capabilities {
+    Capabilities::from_bits(granted.iter().fold(0, |bits, held| bits | held.bits()))
+}
+
+#[test]
+fn two_people_join_edit_both_ways_and_a_removed_person_gets_nothing_new_and_purges() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+        let id = issued.invitation.invitation.id;
+
+        // Edits move both ways over the anchor link the joined invitation names.
+        alice.device.add_task("shared", "task-alice", 0).await;
+        settle_until(alice, &bob, "Alice's task reaching Bob", || async {
+            bob.device.count("project_tasks", "task-alice").await == 1
+        })
+        .await;
+        bob.device.add_task("shared", "task-bob", 1).await;
+        settle_until(alice, &bob, "Bob's task reaching Alice", || async {
+            alice.device.count("project_tasks", "task-bob").await == 1
+        })
+        .await;
+
+        // Alice's device, holding `manage_members`, removes Bob; his device learns it, ends
+        // the join, and purges the space.
+        let device = alice.device_key();
+        let remove = sign_device_proposal(
+            &Proposal {
+                space,
+                charter: issued.invitation.invitation.charter_digest(),
+                author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                created_at_ms: now_ms(),
+                entry: Entry::PersonRemove(PersonRemove {
+                    person_key: bob_key,
+                }),
+            },
+            &device,
+        )
+        .expect("sign person removal");
+        alice.sequence(remove).await;
+        assert!(!alice.access(space, &bob_key).await.member);
+        alice.device.add_task("shared", "task-after", 2).await;
+        settle_until(alice, &bob, "Bob's purge", || async {
+            join_status(&bob, &id).await == JoinStatus::Ended(JoinEnd::Removed)
+                && !holds(&bob, space).await
+        })
+        .await;
+        for _ in 0..2 {
+            bob.device.pass().await;
+            alice.device.pass().await;
+        }
+        assert_eq!(bob.device.count("project_tasks", "task-after").await, 0);
+        assert_eq!(bob.device.count("project_tasks", "task-alice").await, 0);
+        assert_eq!(bob.device.count("projects", "shared").await, 0);
+        let files = bob.device.host.sync_files(BOB_VAULT).expect("sync files");
+        assert!(
+            !files
+                .stored_spaces()
+                .expect("stored spaces")
+                .contains(&space)
+        );
+        // Bob's own personal space is untouched.
+        assert!(holds(&bob, SpaceId::personal(BOB_VAULT)).await);
+    });
+}
+
+/// The issue checks read the inviter's standing from the real log: an admitted person cannot
+/// be invited again, a member holding `invite` cannot grant more than it holds or grant
+/// management, cannot invite a removed person back without `manage_members`, and the
+/// invitation it may issue is one the anchor sequences.
+#[test]
+fn invitation_issue_checks_hold_against_the_real_authorization_log() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let inviting = capabilities(&[Capabilities::INVITE, Capabilities::COMMENT]);
+        join(&inviter, &mut bob, &relay, inviting).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let carol = PersonKeyPair::from_seed(&[23; 32])
+            .expect("person seed")
+            .public_key();
+
+        let mut ledger = alice.records().await.ledger;
+        assert_eq!(
+            inviter
+                .issue(alice, &mut ledger, &bob.key().public_key(), inviting)
+                .await
+                .map(|_| ()),
+            Err(CollaborationError::AlreadyAdmitted),
+        );
+
+        // Bob's own selected log gives him `invite` and `comment` and nothing more.
+        let own = bob.access(space, &bob.key().public_key()).await;
+        assert_eq!(own.capabilities, inviting);
+        let mut ledger = bob.records().await.ledger;
+        assert_eq!(
+            inviter
+                .issue(&bob, &mut ledger, &carol, Capabilities::EDIT_TASKS)
+                .await
+                .map(|_| ()),
+            Err(CollaborationError::AboveOwnAccess),
+        );
+        assert_eq!(
+            inviter
+                .issue(&bob, &mut ledger, &carol, Capabilities::MANAGE_MEMBERS)
+                .await
+                .map(|_| ()),
+            Err(CollaborationError::NotPermitted),
+        );
+        let (standing, _) = inviter.standings(&bob, &carol).await;
+        assert_eq!(
+            inviter
+                .issue_with(
+                    &bob,
+                    &mut ledger,
+                    &carol,
+                    Capabilities::COMMENT,
+                    standing,
+                    InviteeStanding::Removed,
+                )
+                .await
+                .map(|_| ()),
+            Err(CollaborationError::NotPermitted),
+        );
+
+        // What Bob may grant, the anchor sequences from his device.
+        let issued = inviter
+            .issue(&bob, &mut ledger, &carol, Capabilities::COMMENT)
+            .await
+            .expect("issue within own access");
+        alice.sequence(issued.admit).await;
+        let admitted = alice.access(space, &carol).await;
+        assert!(admitted.member);
+        assert_eq!(admitted.capabilities, Capabilities::COMMENT);
+    });
+}

@@ -26,16 +26,17 @@ use super::replica::{
     Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
     rank, sealed_change,
 };
+use super::seal_firewall::{Shared, row_space};
 use crate::apply::MAX_CASCADE_LOOKAHEAD;
 use crate::manifest::scopes::Capability;
 use crate::manifest::vault::chat::{
     ITEMS_TABLE, MESSAGES_TABLE, REPLY_THREAD_KEY_PREFIX, REPLY_THREADS_TABLE,
 };
-use crate::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
+use crate::manifest::vault::collaboration::{MEMBER_KEY_PREFIX, MEMBERS_TABLE};
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
-use crate::manifest::vault::projects::TASKS_TABLE;
+use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
 use crate::{ApplyReport, SealReport, SpaceRecovery};
 
 const SALT: u64 = 631;
@@ -484,6 +485,39 @@ fn a_member_row_is_written_only_by_its_member_whatever_their_access() {
                 .await
                 .unwrap()
         );
+    });
+}
+
+/// A vault without a scope root or a shared space keeps the open path for its personal rows,
+/// though the manifest has a table that names its space, while a member row naming a space the
+/// vault does not hold is resolved and never seals into the personal space. Holding a shared
+/// space closes the open path.
+#[test]
+fn a_personal_vault_stays_open_and_never_seals_a_member_row_of_another_space() {
+    block_on(async {
+        let mut replica = Replica::anchor(0, SALT + 1).await;
+        assert!(crate::scope::all_personal(&mut replica.conn).await.unwrap());
+
+        let foreign = "00112233445566778899aabbccddeeff";
+        let own = person().public_key().contact_id();
+        let key = derived_key(MEMBER_KEY_PREFIX, &[foreign, own.as_str()]).unwrap();
+        replica.exec(&project_sql()).await;
+        replica.exec(&member_row_sql(foreign, &own, "Ana")).await;
+        let report = seal(&mut replica).await;
+        assert!(report.invalid_rows.is_empty());
+        assert_eq!(report.other_space_rows, 1);
+        let personal = replica.ctx.space;
+        assert_eq!(
+            row_space(&mut replica, PROJECTS_TABLE, PROJECT).await,
+            Some(personal)
+        );
+        assert_eq!(
+            row_space(&mut replica, MEMBERS_TABLE, key.as_str()).await,
+            None
+        );
+
+        Shared::found(&mut replica, "project-member-rows", 0x7c).await;
+        assert!(!crate::scope::all_personal(&mut replica.conn).await.unwrap());
     });
 }
 

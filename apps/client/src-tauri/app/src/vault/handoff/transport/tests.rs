@@ -1237,6 +1237,8 @@ fn sample_contact_card() -> (ganbaru_contacts::PersonKeyPair, String) {
         nonce: [4u8; ganbaru_contacts::CARD_NONCE_BYTES],
         endpoint_hint: "127.0.0.1:43821".to_string(),
         coordinator_fingerprint: Some([5u8; 32]),
+        encryption_key: key.encryption_key_pair().public_key(),
+        mailbox: None,
         issued_at_ms: unix_time_ms(),
     };
     let signed = ganbaru_contacts::sign_card(&card, &key).expect("sign card");

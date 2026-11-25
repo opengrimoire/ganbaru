@@ -6,6 +6,7 @@ mod calendar;
 mod capture;
 mod chains;
 mod chat;
+mod checkpoint;
 mod compaction;
 mod conformance;
 mod containment;

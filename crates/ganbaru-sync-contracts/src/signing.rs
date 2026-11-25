@@ -34,6 +34,8 @@ pub const DEVICE_PROPOSAL_DOMAIN: &[u8] = b"ganbaru-sync/device-proposal/v1";
 pub const PROPOSAL_HASH_DOMAIN: &[u8] = b"ganbaru-sync/proposal-hash/v1";
 /// Authorization entry hash that forms the inner chain of the authorization log.
 pub const AUTHORIZATION_ENTRY_DOMAIN: &[u8] = b"ganbaru-sync/auth-entry/v1";
+/// Builder device signature over a checkpoint header digest and payload digest.
+pub const CHECKPOINT_DOMAIN: &[u8] = b"ganbaru-sync/checkpoint/v1";
 /// Checksum of a recovery kit code.
 pub const RECOVERY_KIT_DOMAIN: &[u8] = b"ganbaru-sync/recovery-kit/v1";
 /// Derivation of a personal space id from a vault id.

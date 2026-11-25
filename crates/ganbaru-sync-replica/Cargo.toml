@@ -45,7 +45,7 @@ rustix = { workspace = true }
 [dev-dependencies]
 ganbaru-calendar = { workspace = true }
 ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
-ganbaru-db ={ workspace = true, features = ["test-support"] }
+ganbaru-db = { workspace = true, features = ["test-support"] }
 ganbaru-handoff = { workspace = true, features = ["test-support"] }
 ganbaru-music-library = { workspace = true }
 ganbaru-notes = { workspace = true }

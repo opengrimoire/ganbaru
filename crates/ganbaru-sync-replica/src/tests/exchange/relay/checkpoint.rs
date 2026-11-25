@@ -9,12 +9,15 @@ use crate::relay::{
     RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
     UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
 };
+use crate::service::join::{AnchorEndpoints, FetchFailure, JoinSteps, LinkSteps, RelayGrantSource};
 use crate::tests::block_on;
 use ganbaru_collaboration::InvitationId;
+use ganbaru_collaboration::{AnchorAddress, Join, JoinRecord, JoinStatus};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::RELAY_CHECKPOINT_CHUNK_BYTES;
 use ganbaru_sync_contracts::DeviceKeyPair;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 /// Bytes that span several relay chunks and end in a short one.
 fn checkpoint_bytes() -> Vec<u8> {
@@ -163,6 +166,113 @@ fn a_wrong_secret_digest_or_size_yields_no_bytes() {
 
         // An empty checkpoint is never offered.
         assert!(upload(&hub, &relay, &[]).await.is_err());
+        hub.close().await;
+    });
+}
+
+/// A dialer that reaches no anchor, so every direct checkpoint fetch fails.
+struct NoAnchor;
+
+impl crate::service::transport::SyncDialer for NoAnchor {
+    fn coordinator<'a>(
+        &'a self,
+        _manager: &'a ganbaru_handoff::pairing::PairingManager,
+        _message: ganbaru_handoff::protocol::ControlMessage,
+    ) -> crate::service::transport::DialFuture<'a> {
+        Box::pin(async { Err("no coordinator".to_string()) })
+    }
+
+    fn member<'a>(
+        &'a self,
+        _manager: &'a ganbaru_handoff::pairing::PairingManager,
+        _endpoints: &'a [String],
+        _fingerprint: &'a str,
+        _message: ganbaru_handoff::protocol::ControlMessage,
+    ) -> crate::service::transport::DialFuture<'a> {
+        Box::pin(async { Err("the anchor is offline".to_string()) })
+    }
+}
+
+struct NoEndpoints;
+
+impl AnchorEndpoints for NoEndpoints {
+    fn endpoints(&self, _device_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
+    block_on(async {
+        let relay = start_relay("checkpoint-grant-join").await;
+        let (hub, _members) = keyed_space("checkpoint-grant-join", &[]).await;
+        hub.claim(&relay).await;
+        let bytes = checkpoint_bytes();
+        let granted = upload(&hub, &relay, &bytes).await.expect("upload");
+        let recipient =
+            ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key");
+        let device_key = super::device_key(super::PHONE_DEVICE).public_key();
+        let invited_anchor = AnchorAddress {
+            device_id: super::HUB_DEVICE.to_string(),
+            device_key: super::device_key(super::HUB_DEVICE).public_key(),
+            tls_fingerprint: [7; 32],
+            endpoints: vec!["192.168.1.20:4000".to_string()],
+        };
+        let manager = ganbaru_handoff::pairing::PairingManager::default();
+        let records = crate::records::RecordExchange::default();
+        let grant = Mutex::new(None);
+        let steps = LinkSteps {
+            pool: &hub.replica.pool,
+            engine: &hub.replica.engine,
+            vault_id: crate::tests::VAULT_ID,
+            device_id: super::PHONE_DEVICE,
+            device_key: &device_key,
+            recipient: &recipient,
+            manager: &manager,
+            dialer: Arc::new(NoAnchor),
+            invited_anchor: &invited_anchor,
+            endpoints: &NoEndpoints,
+            records: &records,
+            relay_grant: &grant,
+            loopback: LoopbackPolicy::Allow,
+        };
+        let record = JoinRecord {
+            invitation: InvitationId::from_bytes([5; 16]),
+            device: super::PHONE_DEVICE.to_string(),
+            space: hub.replica.ctx.space,
+            charter: [0x42; 32],
+            scope: None,
+            enroll_by_ms: i64::MAX,
+            status: JoinStatus::Waiting,
+        };
+        let join = Join::resume(&record, super::PHONE_DEVICE, None).expect("join");
+
+        // Without a grant the direct failure stands.
+        assert!(matches!(
+            steps.fetch(&join).await,
+            Err(FetchFailure::Unreachable(_))
+        ));
+        // A grant whose digest the relay does not match spends it and stays transient.
+        let mut wrong = granted.clone();
+        wrong.digest[0] ^= 1;
+        *grant.lock().expect("grant") = Some(RelayGrantSource {
+            target: relay.target.clone(),
+            checkpoint: wrong,
+        });
+        assert!(matches!(
+            steps.fetch(&join).await,
+            Err(FetchFailure::Unreachable(_))
+        ));
+        assert!(grant.lock().expect("grant").is_none());
+        // A fresh grant reads the bytes once.
+        let granted = upload(&hub, &relay, &bytes).await.expect("upload");
+        *grant.lock().expect("grant") = Some(RelayGrantSource {
+            target: relay.target.clone(),
+            checkpoint: granted,
+        });
+        assert_eq!(steps.fetch(&join).await.expect("relay fetch"), bytes);
+        assert!(grant.lock().expect("grant").is_none());
+        assert!(steps.fetch(&join).await.is_err());
         hub.close().await;
     });
 }

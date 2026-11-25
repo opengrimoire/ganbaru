@@ -19,6 +19,7 @@ mod exchange;
 pub mod host;
 mod hubs;
 pub mod join;
+mod join_pass;
 mod local_writer;
 mod membership;
 pub mod peers;
@@ -117,6 +118,8 @@ const DELEGATED_PASS_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_APPLY_ROUNDS: usize = 10_000;
 /// Bound on seal rounds in one pass; each round is one bounded transaction.
 const MAX_SEAL_ROUNDS: usize = 10_000;
+/// Checkpoint grant messages that may wait for the join pass.
+pub const MAX_DELIVERED_GRANTS: usize = 16;
 /// Fork recoveries one pass may run before it reports an error.
 const MAX_FORK_RECOVERIES: usize = 3;
 /// How long an anchor whose database was restored behind its own log waits for linked devices
@@ -190,6 +193,10 @@ pub struct RuntimeState {
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
+    /// Joins the person asked to leave, by invitation, until the join pass ends each.
+    leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
+    /// Opened checkpoint grant messages waiting for the join pass, newest last.
+    delivered_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
@@ -234,6 +241,8 @@ impl Default for RuntimeState {
             stopping: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
+            leaving: Mutex::default(),
+            delivered_grants: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
@@ -296,6 +305,41 @@ impl RuntimeState {
     /// Whether the app is in the foreground.
     pub fn in_foreground(&self) -> bool {
         self.foreground.load(Ordering::SeqCst)
+    }
+
+    /// Asks the service to leave the shared space joined through `invitation`: the next pass
+    /// ends the join as left, saves its record, and purges the space and its keys.
+    pub fn leave_space(
+        &self,
+        invitation: ganbaru_collaboration::InvitationId,
+    ) -> Result<(), String> {
+        self.leaving
+            .lock()
+            .map_err(|_| "sync leave lock is unavailable".to_string())?
+            .insert(invitation);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Hands the service an opened mailbox message of kind
+    /// [`ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant`]. The next pass
+    /// checks it against the open joins and the inbox and drops it unless the inviter sent it for
+    /// this device. At most [`MAX_DELIVERED_GRANTS`] wait; the oldest is dropped first.
+    pub fn deliver_checkpoint_grant(
+        &self,
+        message: ganbaru_sync_contracts::mailbox::MailboxMessage,
+    ) -> Result<(), String> {
+        let mut delivered = self
+            .delivered_grants
+            .lock()
+            .map_err(|_| "sync grant lock is unavailable".to_string())?;
+        if delivered.len() >= MAX_DELIVERED_GRANTS {
+            delivered.remove(0);
+        }
+        delivered.push(message);
+        drop(delivered);
+        self.now.notify_one();
+        Ok(())
     }
 
     /// Pauses or resumes exchanges on this device. The writer record keeps the choice.
@@ -1042,6 +1086,8 @@ struct ServiceState {
     records: RecordExchange,
     /// The shared spaces of the vault, which the pass runs after the personal space.
     spaces: space_pass::Spaces,
+    /// The joins this device drives and their checkpoint grants.
+    joins: join_pass::Joins,
 }
 
 impl ServiceState {
@@ -1876,6 +1922,9 @@ impl ServiceState {
                 Err(error) => eprintln!("sync: link the anchors of shared spaces: {error}"),
             }
         }
+        if !view.paused {
+            self.drive_joins(&session, &manager, runtime).await;
+        }
         let more = self
             .spaces
             .run(
@@ -1897,6 +1946,56 @@ impl ServiceState {
             next
         };
         apply_failure.map_or(Ok(next), Err)
+    }
+
+    /// Drives this device's joins and clears the leave requests the pass settled. A failing
+    /// join is logged and never fails the pass.
+    async fn drive_joins<H: SyncHost>(
+        &mut self,
+        session: &Session<'_, H>,
+        manager: &PairingManager,
+        runtime: &RuntimeState,
+    ) {
+        let leaving = match runtime.leaving.lock() {
+            Ok(leaving) => leaving.clone(),
+            Err(_) => {
+                eprintln!("sync: the leave requests are unavailable");
+                return;
+            }
+        };
+        let delivered = runtime
+            .delivered_grants
+            .lock()
+            .map(|mut delivered| std::mem::take(&mut *delivered))
+            .unwrap_or_default();
+        let progress = match self
+            .joins
+            .drive(session, manager, &self.records, &leaving, delivered)
+            .await
+        {
+            Ok(progress) => progress,
+            Err(error) => {
+                eprintln!("sync: drive joins: {error}");
+                return;
+            }
+        };
+        let mut settled = leaving;
+        for (invitation, outcome) in progress {
+            match outcome {
+                Ok(join::JoinProgress::Ended) => {}
+                Ok(_) => {
+                    settled.remove(&invitation);
+                }
+                Err(error) => {
+                    settled.remove(&invitation);
+                    eprintln!("sync: join {invitation:?}: {error}");
+                }
+            }
+        }
+        // A request for a join that ended, or that this device does not drive, is settled too.
+        if let Ok(mut leaving) = runtime.leaving.lock() {
+            leaving.retain(|invitation| !settled.contains(invitation));
+        }
     }
 
     /// Reset sync state on the coordinator: unlinks every device linked for the vault, because

@@ -7,7 +7,9 @@ use crate::code::{
 };
 use crate::error::CollaborationError;
 use crate::limits::{MAX_INVITATION_LIFETIME_MS, MAX_OPEN_CODES};
+use crate::message::{read_redemption, redemption_message};
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
 
 struct Parties {
     inviter: PersonKeyPair,
@@ -38,6 +40,33 @@ fn redemption(parties: &Parties, code: &InvitationCode) -> Redemption {
         NOW + 1,
     )
     .unwrap()
+}
+
+#[test]
+/// Invariants 9 and 11: only the redeemer can deliver their redemption.
+fn a_redemption_travels_in_a_mailbox_message_from_its_redeemer() {
+    let parties = parties();
+    let redemption = redemption(&parties, &parties.code);
+    assert!(redemption.encode().len() <= MAX_MAILBOX_BODY_BYTES);
+    let message = redemption_message(&redemption, NOW + 1).unwrap();
+    assert_eq!(message.kind, MailboxMessageKind::CodeRedemption);
+    assert_eq!(message.sender, parties.redeemer.public_key());
+    assert_eq!(read_redemption(&message, NOW + 1).unwrap(), redemption);
+
+    let mut forwarded = message.clone();
+    forwarded.sender = parties.inviter.public_key();
+    assert_eq!(
+        read_redemption(&forwarded, NOW + 1).err(),
+        Some(CollaborationError::WrongSender)
+    );
+    let mut mislabeled = message;
+    mislabeled.kind = MailboxMessageKind::Invitation;
+    assert_eq!(
+        read_redemption(&mislabeled, NOW + 1).err(),
+        Some(CollaborationError::Mailbox(MailboxError::UnsupportedKind(
+            MailboxMessageKind::Invitation
+        )))
+    );
 }
 
 #[test]

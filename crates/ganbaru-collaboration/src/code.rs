@@ -26,6 +26,7 @@ use ganbaru_contacts::{
 };
 use ganbaru_sync_contracts::CodecError;
 use ganbaru_sync_contracts::codec::{Reader, Writer};
+use ganbaru_sync_contracts::mailbox::MAX_MAILBOX_BODY_BYTES;
 use ganbaru_sync_contracts::signing::domain_message;
 use std::collections::BTreeMap;
 
@@ -48,6 +49,8 @@ pub const MAX_CODE_BYTES: usize =
 /// Largest redemption encoding.
 pub const MAX_REDEMPTION_BYTES: usize =
     1 + CODE_ID_BYTES + CODE_TOKEN_BYTES + 32 + 8 + 2 + MAX_CARD_BYTES + SIGNATURE_BYTES;
+// A redemption travels in one mailbox message.
+const _: () = assert!(MAX_REDEMPTION_BYTES <= MAX_MAILBOX_BODY_BYTES);
 
 /// The random id of one code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

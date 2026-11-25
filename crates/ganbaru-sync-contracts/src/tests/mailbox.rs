@@ -375,8 +375,6 @@ fn messages_outside_their_lifetime_are_refused() {
 fn reserved_kinds_are_refused_until_their_formats_exist() {
     let sender = person(1);
     for kind in [
-        MailboxMessageKind::Invitation,
-        MailboxMessageKind::Acceptance,
         MailboxMessageKind::EnrollmentRequest,
         MailboxMessageKind::ApprovalNotice,
     ] {
@@ -390,7 +388,30 @@ fn reserved_kinds_are_refused_until_their_formats_exist() {
             Err(MailboxError::UnsupportedKind(kind))
         );
     }
-    assert_eq!(MailboxMessageKind::from_code(7), None);
+    assert_eq!(MailboxMessageKind::from_code(0), None);
+    assert_eq!(MailboxMessageKind::from_code(8), None);
+}
+
+#[test]
+fn collaboration_kinds_open_with_their_bodies_intact() {
+    let sender = person(1);
+    for (kind, code) in [
+        (MailboxMessageKind::Invitation, 3),
+        (MailboxMessageKind::Acceptance, 4),
+        (MailboxMessageKind::CodeRedemption, 7),
+    ] {
+        assert_eq!(kind.code(), code);
+        assert_eq!(MailboxMessageKind::from_code(code), Some(kind));
+        let message =
+            MailboxMessage::new(kind, sender.public_key(), NOW_MS, vec![1, 2, 3]).unwrap();
+        let sealed = message
+            .seal(&sender, &mailbox(1), &encryption(2).public_key())
+            .unwrap();
+        assert_eq!(
+            sealed.open(&mailbox(1), &encryption(2), NOW_MS),
+            Ok(message)
+        );
+    }
 }
 
 #[test]

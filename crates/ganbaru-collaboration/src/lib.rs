@@ -52,5 +52,8 @@ pub use ledger::{
     InvitationDraft, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
     IssuedInvitation, IssuedState, Revocation,
 };
-pub use message::{acceptance_message, invitation_message, read_acceptance, read_invitation};
+pub use message::{
+    acceptance_message, invitation_message, read_acceptance, read_invitation, read_redemption,
+    redemption_message,
+};
 pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};

@@ -2,10 +2,14 @@
 //!
 //! Binary layout, big endian: magic (4) | version (1) | public key (32) | name length (1) and
 //! name | color (1) | nonce (16) | hint length (1) and hint | fingerprint flag (1) and optional
-//! fingerprint (32) | issued at milliseconds (8) | signature (64) over everything before it.
+//! fingerprint (32) | encryption key (32) | mailbox flag (1) and optional mailbox (relay address
+//! length (1) and address | relay TLS pin (32) | mailbox id (16)) | issued at milliseconds (8) |
+//! signature (64) over everything before it. The longest card is 471 bytes.
 
 use crate::display_text::{DisplayTextError, validate_display_text};
+use crate::encryption::{ENCRYPTION_KEY_BYTES, PersonEncryptionKey};
 use crate::identity::{PUBLIC_KEY_BYTES, PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, verify};
+use crate::relay::RelayAddress;
 use crate::request::CARD_NONCE_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -23,8 +27,15 @@ pub const MAX_CARD_BYTES: usize = 512;
 pub const MAX_DISPLAY_NAME_BYTES: usize = 100;
 /// Upper bound on the endpoint hint in bytes.
 pub const MAX_ENDPOINT_HINT_BYTES: usize = 64;
+/// Upper bound on a mailbox relay address in bytes.
+pub const MAX_RELAY_ADDRESS_BYTES: usize = 64;
+/// Length of the SHA-256 pin of a relay's TLS certificate.
+pub const RELAY_PIN_BYTES: usize = 32;
+/// Length of a mailbox id.
+pub const MAILBOX_ID_BYTES: usize = 16;
+/// Card format version. Version 1 cards, which lack the encryption key, are not accepted.
+pub const CARD_VERSION: u8 = 2;
 
-const CARD_VERSION: u8 = 1;
 const FINGERPRINT_BYTES: usize = 32;
 const MAX_COLOR: u8 = 31;
 /// Groups in a code compared live while both devices wait, such as device enrollment: 60 bits,
@@ -81,8 +92,23 @@ pub struct ContactCard {
     pub endpoint_hint: String,
     /// SHA-256 fingerprint of the coordinator's TLS certificate when a hint is present.
     pub coordinator_fingerprint: Option<[u8; FINGERPRINT_BYTES]>,
+    /// X25519 key that messages to this person are sealed to.
+    pub encryption_key: PersonEncryptionKey,
+    /// Relay mailbox that accepts sealed messages for this person, when one is configured.
+    pub mailbox: Option<CardMailbox>,
     /// Signing time in Unix milliseconds.
     pub issued_at_ms: i64,
+}
+
+/// Where a person's relay mailbox can be reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardMailbox {
+    /// Relay host and port, checked to be a dialable external address when built.
+    pub relay_address: RelayAddress,
+    /// SHA-256 fingerprint of the relay's TLS certificate.
+    pub relay_pin: [u8; RELAY_PIN_BYTES],
+    /// Random id of the mailbox on that relay; rotated by issuing a new card.
+    pub mailbox_id: [u8; MAILBOX_ID_BYTES],
 }
 
 /// A card with its verified encoding.
@@ -145,6 +171,17 @@ fn encode_unsigned(card: &ContactCard) -> Vec<u8> {
         }
         None => bytes.push(0),
     }
+    bytes.extend_from_slice(card.encryption_key.as_bytes());
+    match &card.mailbox {
+        Some(mailbox) => {
+            bytes.push(1);
+            bytes.push(mailbox.relay_address.as_str().len() as u8);
+            bytes.extend_from_slice(mailbox.relay_address.as_str().as_bytes());
+            bytes.extend_from_slice(&mailbox.relay_pin);
+            bytes.extend_from_slice(&mailbox.mailbox_id);
+        }
+        None => bytes.push(0),
+    }
     bytes.extend_from_slice(&card.issued_at_ms.to_be_bytes());
     bytes
 }
@@ -154,6 +191,9 @@ pub fn sign_card(card: &ContactCard, key: &PersonKeyPair) -> Result<SignedCard, 
     validate_fields(card)?;
     if card.public_key != key.public_key() {
         return Err(CardError::Signature);
+    }
+    if card.encryption_key != key.encryption_key_pair().public_key() {
+        return Err(CardError::Field);
     }
     let mut bytes = encode_unsigned(card);
     let signature = key.sign(&bytes);
@@ -224,6 +264,24 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         }
         _ => return Err(CardError::Format),
     };
+    let encryption_key = PersonEncryptionKey::from_slice(cursor.take(ENCRYPTION_KEY_BYTES)?)
+        .map_err(|_| CardError::Field)?;
+    let mailbox = match cursor.take_u8()? {
+        0 => None,
+        1 => {
+            let relay_address = RelayAddress::parse(&cursor.take_string(MAX_RELAY_ADDRESS_BYTES)?)?;
+            let mut relay_pin = [0u8; RELAY_PIN_BYTES];
+            relay_pin.copy_from_slice(cursor.take(RELAY_PIN_BYTES)?);
+            let mut mailbox_id = [0u8; MAILBOX_ID_BYTES];
+            mailbox_id.copy_from_slice(cursor.take(MAILBOX_ID_BYTES)?);
+            Some(CardMailbox {
+                relay_address,
+                relay_pin,
+                mailbox_id,
+            })
+        }
+        _ => return Err(CardError::Format),
+    };
     let mut issued = [0u8; 8];
     issued.copy_from_slice(cursor.take(8)?);
     let issued_at_ms = i64::from_be_bytes(issued);
@@ -240,6 +298,8 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         nonce,
         endpoint_hint,
         coordinator_fingerprint,
+        encryption_key,
+        mailbox,
         issued_at_ms,
     };
     validate_fields(&card)?;

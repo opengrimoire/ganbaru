@@ -152,7 +152,7 @@ where
 /// The identity as found before any creation step.
 pub(crate) enum ExistingIdentity {
     /// An identity whose card nonce is readable, after a repair when the stored one was not.
-    Ready(LocalIdentity),
+    Ready(Box<LocalIdentity>),
     /// No identity exists. The guard keeps creation to one caller until it is dropped.
     Missing(tokio::sync::MutexGuard<'static, ()>),
 }
@@ -171,13 +171,13 @@ where
     if let Some((identity, _)) = read_identity(pool, &load_key).await?
         && identity.card_nonce.is_some()
     {
-        return Ok(ExistingIdentity::Ready(identity));
+        return Ok(ExistingIdentity::Ready(Box::new(identity)));
     }
     let creating = IDENTITY_CREATION.lock().await;
     if let Some((identity, stored_nonce)) = read_identity(pool, &load_key).await? {
         return super::card::heal_unreadable_nonce(pool, identity, &stored_nonce)
             .await
-            .map(ExistingIdentity::Ready);
+            .map(|identity| ExistingIdentity::Ready(Box::new(identity)));
     }
     Ok(ExistingIdentity::Missing(creating))
 }
@@ -220,7 +220,7 @@ pub(crate) async fn ensure_identity<R: Runtime>(
     // Callers race on a fresh vault, and a losing insert removes the stored key, so creation
     // runs under the guard `existing_identity` returns.
     let _creating = match existing_identity(pool, || load_key_for_vault(app, &vault_id)).await? {
-        ExistingIdentity::Ready(identity) => return Ok(identity),
+        ExistingIdentity::Ready(identity) => return Ok(*identity),
         ExistingIdentity::Missing(creating) => creating,
     };
     if app.state::<PairingManager>().coordinator_pin()?.is_some() {

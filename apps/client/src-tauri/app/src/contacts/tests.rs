@@ -66,6 +66,8 @@ impl Person {
                 nonce: self.nonce(),
                 endpoint_hint: "127.0.0.1:43821".to_string(),
                 coordinator_fingerprint: Some([9u8; 32]),
+                encryption_key: self.key.encryption_key_pair().public_key(),
+                mailbox: None,
                 issued_at_ms: 1_700_000_000_000,
             },
             &self.key,

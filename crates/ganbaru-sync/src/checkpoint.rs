@@ -49,6 +49,11 @@ const BUILD_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// active scope.
 const UNHELD_PARENT_BIND_REVISION: i64 = 1;
 
+/// Store rounds an import takes before it refuses the rest. A builder emits each writer's chain
+/// in order, so an honest payload only waits a round on an enrollment the previous round applied;
+/// the cap keeps a payload ordered against its chains from costing a round per operation.
+pub(crate) const MAX_STORE_ROUNDS: usize = 64;
+
 /// How much history a checkpoint carries. Every operation of the space, from each writer's
 /// genesis, is the only boundary this format defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,7 +394,8 @@ impl Engine {
     /// Stores every operation as an exchange would and applies until nothing is ready. An
     /// operation the log refuses until an earlier one applies, a genesis of a device a later
     /// entry enrolls or a chain continued by it, is stored again after each apply; any other
-    /// refusal, or a round that stores nothing, fails the import.
+    /// refusal, a round that stores nothing, or operations left after [`MAX_STORE_ROUNDS`] fail
+    /// the import.
     async fn store_and_apply(
         &self,
         conn: &mut SqliteConnection,
@@ -397,7 +403,9 @@ impl Engine {
         mut pending: Vec<Vec<u8>>,
         now_ms: u64,
     ) -> SyncResult<()> {
+        let mut rounds = 0;
         while !pending.is_empty() {
+            rounds += 1;
             let offered = pending.len();
             let outcomes = self.store_many(conn, ctx, &pending, now_ms).await?;
             if outcomes.len() != pending.len() {
@@ -432,7 +440,7 @@ impl Engine {
             let stored_any = retry.len() < offered;
             self.apply_ready(conn, ctx, now_ms).await?;
             if let Some(refusal) = first_retry
-                && !stored_any
+                && (!stored_any || rounds == MAX_STORE_ROUNDS)
             {
                 return Err(CheckpointRefusal::Store(refusal).into());
             }

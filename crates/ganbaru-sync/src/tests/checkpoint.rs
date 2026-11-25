@@ -16,7 +16,7 @@ use super::people::{admit, guest, propose_in_child, proven_device, tls_identity}
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{ANCHOR_DEVICE_ID, Identity, Replica, anchor_device_key, device_key, person};
 use super::seal_firewall::{NOTE_SQL, Shared, row_space, sealed_create};
-use crate::checkpoint::encode_payload;
+use crate::checkpoint::{MAX_STORE_ROUNDS, encode_payload};
 use crate::manifest::vault::{projects, quick_notes};
 use crate::{
     CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, StoreRefusal, SyncError,
@@ -460,6 +460,48 @@ fn a_forged_or_missing_operation_fails_the_whole_import() {
         let bytes = source.forge(&charter, &doubled, ANCHOR_DEVICE_ID, &anchor);
         refused(&mut joiner, &bytes, &source, |refusal| {
             *refusal == CheckpointRefusal::Malformed
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_payload_ordered_against_its_chains_is_bounded_in_store_rounds() {
+    block_on(async {
+        // A short log reversed still imports: each round stores what the last one unblocked.
+        let mut short = source(0x76, 2).await;
+        let (charter, mut ops) = short.parts().await;
+        ops.reverse();
+        let anchor = anchor_device_key(&person());
+        let bytes = short.forge(&charter, &ops, ANCHOR_DEVICE_ID, &anchor);
+        let mut joiner = short.joiner(0x76).await;
+        import(&mut joiner, &bytes, &short, GUEST_DEVICE)
+            .await
+            .unwrap();
+
+        // A chain longer than the round cap, reversed, would store one operation a round.
+        let mut long = source(0x77, 0).await;
+        for position in 1..=u32::try_from(MAX_STORE_ROUNDS).unwrap() + 1 {
+            long.founder
+                .exec(&task_sql(&format!("task-{position}"), "Write", position))
+                .await;
+            assert!(
+                long.shared
+                    .seal(&mut long.founder)
+                    .await
+                    .invalid_rows
+                    .is_empty()
+            );
+        }
+        let (charter, mut ops) = long.parts().await;
+        ops.reverse();
+        let bytes = long.forge(&charter, &ops, ANCHOR_DEVICE_ID, &anchor);
+        let mut joiner = long.joiner(0x77).await;
+        refused(&mut joiner, &bytes, &long, |refusal| {
+            matches!(
+                refusal,
+                CheckpointRefusal::Store(StoreRefusal::Gap { .. } | StoreRefusal::Unenrolled)
+            )
         })
         .await;
     });

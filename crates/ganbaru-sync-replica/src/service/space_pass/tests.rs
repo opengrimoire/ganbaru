@@ -484,6 +484,13 @@ async fn link_to(coordinator: &Device, device: &Device, label: &str) {
     let device_key = ensure_device_key(&device.host, VAULT_ID)
         .await
         .expect("device key");
+    // A desktop sends the public half of its personal admin key, so an admin can promote it.
+    let admin_key = authority::ensure_admin_key(
+        device.host.key_store().expect("key store").as_ref(),
+        VAULT_ID,
+        &SpaceId::personal(VAULT_ID),
+    )
+    .expect("admin key");
     coordinator
         .host
         .pairing()
@@ -497,7 +504,7 @@ async fn link_to(coordinator: &Device, device: &Device, label: &str) {
                 device_kind: DeviceKind::Computer,
                 certificate_b64: &encode_certificate(&certificate),
                 sync_device_key: &protocol::encode_sync_device_key(&device_key),
-                sync_admin_key: None,
+                sync_admin_key: Some(&protocol::encode_sync_admin_key(&admin_key.public_key())),
             },
             now,
         )
@@ -1415,5 +1422,195 @@ fn a_shared_space_restored_behind_its_own_log_sequences_nothing_while_members_re
         );
         // The space's content still moves while its sequencing waits.
         assert_eq!(pair.member.count("project_tasks", "one-task").await, 1);
+    });
+}
+
+/// Makes the member the anchor of the personal space: the coordinator promotes it with the
+/// admin key it sent at pairing, and the member takes the anchor after an exchange.
+async fn hand_personal_anchor_to_member(pair: &Pair) {
+    use crate::service::{AuthorityAction, AuthorityAnswer};
+    let promoted = pair
+        .coordinator
+        .runtime
+        .request_authority(AuthorityAction::Promote(MEMBER.to_string()))
+        .expect("request the promotion");
+    pair.settle().await;
+    assert!(matches!(
+        promoted.await.expect("promotion answered"),
+        Ok(AuthorityAnswer::Proposed)
+    ));
+    pair.settle().await;
+    let mut taken = pair
+        .member
+        .runtime
+        .request_authority(AuthorityAction::TakeAnchor)
+        .expect("request the anchor");
+    for _ in 0..SETTLE_ROUNDS {
+        pair.member.pass().await;
+        if let Ok(answer) = taken.try_recv() {
+            assert!(
+                matches!(answer, Ok(AuthorityAnswer::Anchored(_))),
+                "take the anchor: {answer:?}"
+            );
+            return;
+        }
+    }
+    panic!("the member never took the personal anchor");
+}
+
+#[test]
+fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        assert_eq!(
+            view_of(&pair.coordinator, space).await.anchor_device_id,
+            COORDINATOR
+        );
+        hand_personal_anchor_to_member(&pair).await;
+        let personal = SpaceId::personal(VAULT_ID);
+        assert_eq!(
+            view_of(&pair.member, personal).await.anchor_device_id,
+            MEMBER
+        );
+        pair.settle().await;
+        assert_eq!(
+            view_of(&pair.coordinator, personal).await.anchor_device_id,
+            MEMBER
+        );
+        let mut followed = false;
+        for _ in 0..SETTLE_ROUNDS {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+            if view_of(&pair.coordinator, space).await.anchor_device_id == MEMBER
+                && view_of(&pair.member, space).await.anchor_device_id == MEMBER
+            {
+                followed = true;
+                break;
+            }
+        }
+        assert!(
+            followed,
+            "the space stayed with its old anchor: {:?}",
+            pair.member.runtime.space_statuses()
+        );
+        // The new anchor signs with its own admin key of the space, which the old anchor
+        // promoted after the nomination that key signed.
+        let keys = pair.member.host.key_store().expect("key store");
+        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &space)
+            .expect("read admin key")
+            .expect("space admin key");
+        let view = view_of(&pair.member, space).await;
+        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
+        assert!(authority::is_admin(&view, COORDINATOR, &{
+            let keys = pair.coordinator.host.key_store().expect("key store");
+            read_admin_key(keys.as_ref(), VAULT_ID, &space)
+                .expect("read admin key")
+                .expect("space admin key")
+                .public_key()
+        }));
+        // The nomination left the outbox once it was answered.
+        pair.settle().await;
+        let outbox = crate::outbox::Outbox::load(
+            &crate::service::sync_files(&pair.member.host, VAULT_ID)
+                .expect("sync files")
+                .space(&space)
+                .outbox_path(),
+        )
+        .expect("load outbox");
+        assert!(
+            outbox
+                .find(|entry| matches!(entry, Entry::SetRole(_)))
+                .is_none()
+        );
+        // Content still moves both ways.
+        pair.coordinator
+            .add_task("one", "after-coordinator", 1)
+            .await;
+        pair.member.add_task("one", "after-member", 2).await;
+        pair.settle().await;
+        assert_eq!(
+            pair.member
+                .count("project_tasks", "after-coordinator")
+                .await,
+            1
+        );
+        assert_eq!(
+            pair.coordinator
+                .count("project_tasks", "after-member")
+                .await,
+            1
+        );
+        // The handover is stable: later passes neither seal another one nor nominate again.
+        let settled = view_of(&pair.member, space).await;
+        pair.settle().await;
+        let later = view_of(&pair.member, space).await;
+        assert_eq!(settled.epoch, later.epoch);
+    });
+}
+
+#[test]
+fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_space() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        let keys = pair.coordinator.host.key_store().expect("key store");
+        let kit = authority::pending_recovery_seed(keys.as_ref(), VAULT_ID)
+            .expect("read the recovery seed")
+            .expect("the printed kit")
+            .kit_code();
+        assert_eq!(
+            view_of(&pair.member, space).await.recovery_admin_key,
+            authority::kit_admin(&kit).expect("kit admin").public_key()
+        );
+        // The coordinator is lost: only the member runs from here on.
+        let forced = pair
+            .member
+            .runtime
+            .request_authority(crate::service::AuthorityAction::ForceAnchor(
+                crate::service::ForceRequest {
+                    kit: Some(kit),
+                    point: None,
+                    removals: Vec::new(),
+                },
+            ))
+            .expect("request the kit recovery");
+        pair.member.pass().await;
+        let answer = forced.await.expect("kit recovery answered");
+        assert!(
+            matches!(
+                answer,
+                Ok(crate::service::AuthorityAnswer::ForcedAnchor { .. })
+            ),
+            "{answer:?}"
+        );
+        let personal = view_of(&pair.member, SpaceId::personal(VAULT_ID)).await;
+        assert_eq!(personal.anchor_device_id, MEMBER);
+        for _ in 0..3 {
+            pair.member.pass().await;
+        }
+        let view = view_of(&pair.member, space).await;
+        assert_eq!(
+            view.anchor_device_id,
+            MEMBER,
+            "{:?}",
+            pair.member.runtime.space_statuses()
+        );
+        let member_keys = pair.member.host.key_store().expect("key store");
+        let admin = read_admin_key(member_keys.as_ref(), VAULT_ID, &space)
+            .expect("read admin key")
+            .expect("space admin key");
+        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
+        // The kit removed the lost anchor from the space as well.
+        assert!(view.devices.iter().any(|device| {
+            device.device_id == COORDINATOR && device.removed_revision.is_some()
+        }));
+        // The member still writes to the space its new anchor sequences.
+        pair.member.add_task("one", "after-recovery", 3).await;
+        pair.member.pass().await;
+        assert_eq!(
+            pair.member.count("project_tasks", "after-recovery").await,
+            1
+        );
     });
 }

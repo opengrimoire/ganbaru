@@ -86,6 +86,29 @@ impl std::fmt::Debug for ForceRequest {
     }
 }
 
+/// A kit recovery of the personal space that this desktop completed, which the shared spaces
+/// the lost anchor anchored follow in the same pass. The kit code is wiped when this drops.
+pub struct KitRecovery {
+    /// The kit code the person typed.
+    pub kit: KitCode,
+    /// The device id of the personal anchor the recovery replaced.
+    pub old_anchor: String,
+    /// The devices the person marked in the device review, which the kit also removes from
+    /// each shared space that follows.
+    pub removals: Vec<String>,
+}
+
+/// What the proposal actions of a pass leave for the rest of it.
+#[derive(Default)]
+pub struct ProposalActions {
+    /// The requests to take the anchor, which wait for the exchange of the pass.
+    pub take_anchor: Vec<AuthorityRequest>,
+    /// The names of the tables restored late changes wrote.
+    pub restored: BTreeSet<String>,
+    /// The kit recoveries of the personal space that sealed.
+    pub kit_recoveries: Vec<KitRecovery>,
+}
+
 /// Which contest record a person asks this desktop to seal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContestStep {
@@ -288,9 +311,9 @@ impl<H: SyncHost> Session<'_, H> {
         .await
     }
 
-    /// Runs every proposal action and answers it. Returns the requests to take the anchor, which
-    /// wait for the exchange of the pass, and the names of the tables restored late changes
-    /// wrote.
+    /// Runs every proposal action and answers it. Returns what the rest of the pass needs:
+    /// the requests to take the anchor, the tables restored late changes wrote, and the kit
+    /// recoveries that sealed.
     pub async fn run_proposal_actions(
         &self,
         manager: &PairingManager,
@@ -298,21 +321,30 @@ impl<H: SyncHost> Session<'_, H> {
         is_hub: bool,
         writer: &mut Option<ActiveWriter>,
         requests: Vec<AuthorityRequest>,
-    ) -> (Vec<AuthorityRequest>, BTreeSet<String>) {
-        let mut take_anchor = Vec::new();
-        let mut restored = BTreeSet::new();
+    ) -> ProposalActions {
+        let mut actions = ProposalActions::default();
         for request in requests {
             let outcome = match &request.action {
                 AuthorityAction::TakeAnchor => {
-                    take_anchor.push(request);
+                    actions.take_anchor.push(request);
                     continue;
                 }
                 AuthorityAction::ResolveLate(decision) => {
-                    self.resolve_late(manager, writer, decision, &mut restored)
+                    self.resolve_late(manager, writer, decision, &mut actions.restored)
                         .await
                 }
-                AuthorityAction::ForceAnchor(request) => {
-                    self.force_anchor(manager, is_hub, writer, request).await
+                AuthorityAction::ForceAnchor(force) => {
+                    let outcome = self.force_anchor(manager, is_hub, writer, force).await;
+                    if let (Some(kit), Ok(AuthorityAnswer::ForcedAnchor { old_anchor, .. })) =
+                        (&force.kit, &outcome)
+                    {
+                        actions.kit_recoveries.push(KitRecovery {
+                            kit: kit.clone(),
+                            old_anchor: old_anchor.clone(),
+                            removals: force.removals.clone(),
+                        });
+                    }
+                    outcome
                 }
                 AuthorityAction::Yield(handover) => {
                     self.contest(manager, writer, handover, ContestStep::Yield)
@@ -326,7 +358,7 @@ impl<H: SyncHost> Session<'_, H> {
             };
             request.answer(outcome);
         }
-        (take_anchor, restored)
+        actions
     }
 
     /// Restores or discards one late change: a restore first seals the late values with the

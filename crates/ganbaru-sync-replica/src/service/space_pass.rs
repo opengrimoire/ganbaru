@@ -35,6 +35,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod enrollment;
+#[cfg(desktop)]
+mod follow_anchor;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 mod founding;
 #[cfg(test)]
@@ -167,6 +169,10 @@ struct PeerState {
     record_exchange: Option<(u64, Instant)>,
     /// Which files the peer holds, lacked, or refused.
     assets: AssetMemory,
+    /// What the peer reported storing when it anchors the space and this pass left this device
+    /// current with it, empty when the lanes were already in step. Cleared at the start of
+    /// each pass, so only an exchange of the same pass vouches for it.
+    anchor_stored: Option<VersionVector>,
 }
 
 impl PeerState {
@@ -521,7 +527,8 @@ impl Spaces {
         if let Err(error) = enrollment::issue(personal, &own_device_id, &contexts).await {
             eprintln!("sync: issue device enrollments: {error}");
         }
-        let parent_head = read_head(personal).await?.view.as_ref().map(log_head);
+        let personal_view = read_head(personal).await?.view;
+        let parent_head = personal_view.as_ref().map(log_head);
         let assets = personal.host.asset_store(&personal.files.vault_id)?;
         let mut answered = Vec::with_capacity(links.len());
         for link in links {
@@ -550,6 +557,7 @@ impl Spaces {
                 manager,
                 own_device_id: &own_device_id,
                 parent_head,
+                personal_view: personal_view.as_ref(),
                 links,
                 answers: answered
                     .iter()
@@ -711,6 +719,9 @@ struct SpacePass<'a, 's, H: SyncHost> {
     manager: &'a PairingManager,
     own_device_id: &'a str,
     parent_head: Option<LogHead>,
+    /// The selected log of the personal space, read once before the shared spaces pass.
+    #[cfg_attr(mobile, allow(dead_code))]
+    personal_view: Option<&'a AuthorizationView>,
     links: &'a [SpaceLink],
     /// Each link's answer for the space in this pass's handshake, in the order of `links`.
     answers: Vec<Option<bool>>,
@@ -756,9 +767,20 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         if !state.status.removed {
             session.ensure_writer(&mut state.writer).await?;
         }
+        for peer in state.peers.values_mut() {
+            peer.anchor_stored = None;
+        }
         #[cfg(desktop)]
         if self.may_sequence && self.moves_operations(state) {
             self.may_sequence = self.restore_ready(state).await?;
+        }
+        #[cfg(desktop)]
+        if self.moves_operations(state)
+            && let Err(error) = self.nominate_for_space().await
+        {
+            state
+                .status
+                .report(format!("follow the personal anchor: {error}"));
         }
         if self.moves_operations(state) {
             match session
@@ -780,6 +802,16 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             }
             let head = read_head(session).await?;
             if !self.moves_operations(state) || (in_step && self.idle(state, &head).await?) {
+                if self.moves_operations(state)
+                    && head
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| view.anchor_device_id == link.device_id)
+                {
+                    // Lanes in step with the anchor leave nothing it stores that this device
+                    // lacks.
+                    state.peer(&link.device_id).anchor_stored = Some(VersionVector::new());
+                }
                 if state.peer(&link.device_id).records_due(head.records) {
                     self.exchange_records(state, link).await?;
                     exchanged = true;
@@ -833,6 +865,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         #[cfg(desktop)]
         {
             outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            if self.moves_operations(state) {
+                match self.take_from_old_anchor(state).await {
+                    Ok(sealed) => outcome.more |= sealed,
+                    Err(error) => state.status.report(error),
+                }
+            }
             match self.maintain_people(state).await {
                 Ok(sealed) => outcome.more |= sealed,
                 Err(error) => state.status.report(error),
@@ -974,6 +1012,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         }
         let before = read_head(self.session).await?.records;
+        let requests = self.answer_nominations(state, requests).await?;
         self.session
             .sequence_proposals(
                 self.manager,
@@ -1350,6 +1389,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         if anchors && done.confirmed.is_some() {
             state.confirmed = done.confirmed;
+        }
+        if anchors && done.problem.is_none() && !done.more && !done.bootstrap_required {
+            state.peer(&link.device_id).anchor_stored = Some(done.hub.clone());
         }
         if done.bootstrap_required {
             return Err(done.problem.unwrap_or_else(|| {

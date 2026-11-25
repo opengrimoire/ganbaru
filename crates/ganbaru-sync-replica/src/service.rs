@@ -1530,7 +1530,7 @@ impl ServiceState {
         let mut linked_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
-            let (take_anchor, restored) = session
+            let actions = session
                 .run_proposal_actions(
                     &manager,
                     &vault_id,
@@ -1539,10 +1539,16 @@ impl ServiceState {
                     runtime.take_authority_requests(),
                 )
                 .await;
-            if !restored.is_empty() {
-                host.emit_applied(restored.into_iter().collect());
+            if !actions.restored.is_empty() {
+                host.emit_applied(actions.restored.into_iter().collect());
             }
-            take_anchor
+            // The kit code of each recovery is wiped once its shared spaces followed.
+            for recovery in &actions.kit_recoveries {
+                self.spaces
+                    .follow_kit_recovery(&session, &manager, &self.records, recovery)
+                    .await;
+            }
+            actions.take_anchor
         };
         // What an anchor server that answered this pass stores, which is what the handover away
         // from it must cover.

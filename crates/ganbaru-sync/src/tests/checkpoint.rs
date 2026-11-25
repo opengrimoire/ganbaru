@@ -640,7 +640,10 @@ pub(super) async fn merge_state_in(
 }
 
 /// Builds a checkpoint of the founder's `shared` space for an arbitrary recipient.
-async fn try_build(founder: &mut Replica, shared: &Shared) -> Result<Vec<u8>, SyncError> {
+pub(super) async fn try_build(
+    founder: &mut Replica,
+    shared: &Shared,
+) -> Result<Vec<u8>, SyncError> {
     let recipient = EncryptionKeyPair::generate().unwrap();
     founder
         .engine

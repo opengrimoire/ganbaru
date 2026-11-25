@@ -6,23 +6,52 @@
 //! binds settle the same way on every replica.
 
 use ganbaru_sync_contracts::{
-    AdminKeyPair, ChangeAction, ChildSpace, Entry, Envelope, Header, HlcClock, Operation,
-    ProposalRejection, RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceKind,
-    SpaceMembership, VersionVector, sign_charter,
+    AccessLevel, AdminKeyPair, Change, ChangeAction, ChildSpace, Entry, Envelope, Field,
+    GroupValue, Header, HlcClock, Operation, ProposalRejection, RowKey, ScopeBind, ScopeKind,
+    ScopeRoot, SpaceId, SpaceKind, SpaceMembership, TableId, Value, VersionVector, sign_charter,
 };
 
 use super::block_on;
-use super::checkpoint::merge_state_in;
-use super::containment::{acting, receive};
-use super::people::stop_sharing;
+use super::checkpoint::{merge_state_in, try_build};
+use super::containment::{acting, next_op, receive};
+use super::people::{admit, guest, join, propose, stop_sharing};
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Replica, anchor_device_key, person, test_charter};
+use super::replica::{Replica, anchor_device_key, person, quoted, rank, test_charter};
 use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
 use super::space_keys::TestKeys;
-use crate::manifest::vault::{notes, projects};
-use crate::{SpaceContext, SyncError};
+use crate::manifest::vault::{chat, notes, projects};
+use crate::merge;
+use crate::{CheckpointRefusal, SpaceContext, SyncError};
 
 const TASK: &str = "task-a";
+/// When the fixture rows were created.
+const CREATED: &str = "2027-01-01T00:00:00.000Z";
+/// A creation time no replica wrote.
+const FORGED: &str = "2027-02-02T00:00:00.000Z";
+/// A task another person created.
+const GUEST_TASK: &str = "task-g";
+/// A message in an agent's name.
+const MESSAGE: &str = "item-a";
+const AGENT: &str = "agent-1";
+
+/// SQL for a conversation of [`PROJECT`] holding [`MESSAGE`] in [`AGENT`]'s name.
+fn agent_message_sql() -> String {
+    let created = quoted(CREATED);
+    format!(
+        "INSERT INTO chat_participants
+            (id, participant_kind, display_name, created_at, updated_at)
+         VALUES ('{AGENT}', 'ai_agent', 'Agent', {created}, {created});
+         INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('conversation-a', '{PROJECT}', 'channel', {created}, {created}, {created});
+         INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         VALUES ('{MESSAGE}', 'conversation-a', 'message', {order}, {created});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ('{MESSAGE}', '{AGENT}', {created}, 'Agent');",
+        order = quoted(&rank(1)),
+    )
+}
 
 fn root(key: &str) -> ScopeRoot {
     ScopeRoot {
@@ -1080,5 +1109,184 @@ fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
             assert_eq!(row_space(&mut anchor, table, key).await, Some(space));
         }
         assert_eq!(title(&mut anchor).await.as_deref(), Some("Write"));
+    });
+}
+
+/// A Create of a moved row from a writer of the space that does not restate the row's versions,
+/// as a member who learned the key could seal before the baseline, never takes the row over on
+/// the sharer's device: the parent's version of its group fixed at creation stays, so no
+/// creator or creation value changes, and the space keeps refusing a checkpoint.
+#[test]
+fn a_create_that_does_not_restate_a_moved_row_never_takes_it_over() {
+    block_on(async {
+        let (mut anchor, _) = vault(233, 0).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 233).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        let mut other = shared.enroll(&mut anchor, 1, 0x33).await;
+        let mut device = anchor.clone_installation(1).await;
+        // The other writer's first operation restates every moved row but the task.
+        device
+            .exec(&format!(
+                "UPDATE sync_rows SET state = 'tombstoned' WHERE row_key = '{TASK}'"
+            ))
+            .await;
+        let first = device
+            .engine
+            .seal(
+                &mut device.conn,
+                &shared.ctx,
+                &mut other.local(),
+                device.now_ms,
+            )
+            .await
+            .unwrap();
+        assert!(first.changes >= 1, "{first:?}");
+
+        let table = anchor
+            .engine
+            .manifest()
+            .table(projects::TASKS_TABLE)
+            .unwrap();
+        let versions = merge::versions(&anchor.engine, &mut anchor.conn, table.id, TASK)
+            .await
+            .unwrap();
+        let groups = merge::winners(&anchor.engine, table, &versions)
+            .into_values()
+            .map(|version| {
+                let fields = version
+                    .value
+                    .fields()
+                    .iter()
+                    .map(|field| match field {
+                        Field::Text(text) if text == CREATED => Field::Text(FORGED.into()),
+                        Field::Text(text) if text == "Write" => Field::Text("Hostile".into()),
+                        other => other.clone(),
+                    })
+                    .collect();
+                GroupValue::new(table.id, version.group, Value::new(fields).unwrap())
+            })
+            .collect();
+        let forged = Change {
+            table: table.id,
+            row: RowKey::new(TASK).unwrap(),
+            action: ChangeAction::Create,
+            groups,
+            replaced_by: None,
+            cause: None,
+        };
+        let mut ops = device
+            .engine
+            .ops_after(
+                &mut device.conn,
+                &shared.ctx,
+                &VersionVector::new(),
+                1 << 20,
+            )
+            .await
+            .unwrap()
+            .ops;
+        ops.push(next_op(&mut device, &shared.ctx, &other, vec![forged], Vec::new()).await);
+        receive(&mut anchor, &shared.ctx, &ops).await;
+
+        let created = format!("SELECT created_at FROM project_tasks WHERE id = '{TASK}'");
+        assert_eq!(anchor.scalar_text(&created).await.as_deref(), Some(CREATED));
+        let parent = format!(
+            "SELECT count(*) FROM sync_register_versions
+             WHERE table_id = {} AND row_key = '{TASK}' AND group_id = {}
+                AND writer_id NOT IN (SELECT writer_id FROM sync_writers
+                    WHERE space_id = X'{}')",
+            table.id.0,
+            table.groups[0].id.get(),
+            hex(shared.ctx.space.as_bytes())
+        );
+        assert_eq!(anchor.count(&parent).await, 1);
+        assert!(matches!(
+            try_build(&mut anchor, &shared).await,
+            Err(SyncError::Checkpoint(
+                CheckpointRefusal::ForeignVersions { .. }
+            ))
+        ));
+        anchor.check_invariants().await;
+    });
+}
+
+/// A moved task another person created restates like the sharer's own, since no column binds a
+/// task to its author, while a message in an agent's name, which the write rules deny every
+/// writer of a shared space, stays uncovered and keeps the space from building a checkpoint.
+#[test]
+fn baseline_restates_tasks_of_other_people_and_leaves_rows_the_rules_deny() {
+    block_on(async {
+        let (mut anchor, _) = vault(235, 0).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x35);
+        let editing = AccessLevel::CanEdit.capabilities();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&holder.public_key(), editing, None),
+        )
+        .await
+        .unwrap();
+        let device = "guest-35.desktop";
+        join(&mut anchor, &holder, device, 1).await;
+        let mut editor = Replica::new(1, 235).await;
+        editor.act_as(&holder, [0x35; 32], device);
+        editor.pull(&mut anchor).await;
+        editor.exec(&task_sql(GUEST_TASK, "Theirs", 2)).await;
+        assert_eq!(editor.seal().await.unwrap().changes, 1);
+        anchor.pull(&mut editor).await;
+        anchor.exec(&agent_message_sql()).await;
+        let personal = anchor.seal().await.unwrap();
+        assert!(personal.invalid_rows.is_empty(), "{personal:?}");
+
+        let mut shared = Shared::found(&mut anchor, PROJECT, 235).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        assert_eq!(
+            row_space(&mut anchor, chat::MESSAGES_TABLE, MESSAGE).await,
+            Some(space)
+        );
+        let restated = shared.seal(&mut anchor).await;
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        assert!(restated.unrestated_rows >= 1, "{restated:?}");
+        let created = |table: TableId, key: &str| {
+            format!(
+                "SELECT count(*) FROM sync_row_creations c JOIN sync_writers w
+                    USING (writer_id)
+                 WHERE w.space_id = X'{}' AND c.table_id = {} AND c.row_key = '{key}'",
+                hex(space.as_bytes()),
+                table.0
+            )
+        };
+        assert_eq!(
+            anchor
+                .count(&created(projects::TASKS_TABLE, GUEST_TASK))
+                .await,
+            1
+        );
+        assert_eq!(
+            anchor.count(&created(chat::MESSAGES_TABLE, MESSAGE)).await,
+            0
+        );
+        match try_build(&mut anchor, &shared).await {
+            Err(SyncError::Checkpoint(CheckpointRefusal::ForeignVersions { table, key })) => {
+                assert_eq!((table, key.as_str()), (chat::MESSAGES_TABLE, MESSAGE));
+            }
+            other => panic!("expected a foreign versions refusal, got {other:?}"),
+        }
+        // The denied row is judged again on every later seal and still left out.
+        let again = shared.seal(&mut anchor).await;
+        assert_eq!(again.changes, 0, "{again:?}");
+        assert!(again.unrestated_rows >= 1, "{again:?}");
     });
 }

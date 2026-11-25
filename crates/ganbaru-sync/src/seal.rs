@@ -918,7 +918,15 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
         route(engine, conn, ctx, &mut planned, &mut report).await?;
-        baseline::gate(engine, conn, batch, &mut planned, &mut report).await?;
+        baseline::gate(
+            engine,
+            conn,
+            batch,
+            &mut planned,
+            &BTreeSet::new(),
+            &mut report,
+        )
+        .await?;
         self.seal_planned(
             engine,
             conn,
@@ -950,10 +958,16 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
         route(engine, conn, ctx, &mut planned, &mut report).await?;
+        let mut restating = BTreeSet::new();
         if baseline::emits(conn, ctx.space).await? {
             let mut changes =
                 baseline::restatements(engine, conn, ctx.space, device, self.revision, &mut report)
                     .await?;
+            restating.extend(
+                changes
+                    .iter()
+                    .map(|change| (change.table, change.row.as_str().to_string())),
+            );
             changes.append(&mut planned.changes);
             planned.changes = changes;
         }
@@ -969,7 +983,7 @@ impl Sealer {
             report.more = true;
         }
         planned.changes = selected;
-        baseline::gate(engine, conn, batch, &mut planned, &mut report).await?;
+        baseline::gate(engine, conn, batch, &mut planned, &restating, &mut report).await?;
         self.seal_planned(
             engine,
             conn,
@@ -1001,7 +1015,7 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
         route(engine, conn, ctx, &mut planned, report).await?;
-        baseline::gate(engine, conn, batch, &mut planned, report).await?;
+        baseline::gate(engine, conn, batch, &mut planned, &BTreeSet::new(), report).await?;
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }

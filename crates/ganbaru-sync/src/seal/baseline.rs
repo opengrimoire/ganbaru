@@ -8,13 +8,15 @@
 //! same cutoffs, so those values are the same wherever the parent's log applied. Receivers
 //! judge a restatement as any Create of its writer, so a row whose write rules deny that
 //! writer, such as one another person authored, stays uncovered and the space builds no
-//! checkpoint while it does, see [`crate::CheckpointRefusal::ForeignVersions`].
+//! checkpoint while it does, see [`crate::CheckpointRefusal::ForeignVersions`]. On a replica
+//! that holds the parent's versions, a Create supersedes them only when it carries exactly
+//! their winners, so a writer that learned a key cannot take over a moved row.
 //!
 //! Until its baseline applies, no device seals a change of an uncovered row, or one that names
 //! it, into the space: a receiver without the parent's log could not place it. Such a capture
 //! stays, its domain row keeps the local edit, and it seals after the baseline, which it then
 //! supersedes. A tombstoned row is never restated, so content deleted before the bind does not
-//! reach new members, and a restore of it waits.
+//! reach new members.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -180,13 +182,15 @@ pub(super) async fn restatements(
 /// needs: a captured change of an uncovered row, a change that names an uncovered row no
 /// restatement among `planned` carries, and a change that names a new row kept out this way.
 /// A captured change keeps its capture and its domain row, counted in
-/// [`SealReport::baseline_rows`]. Each Create of an uncovered row left in `planned` is a
-/// restatement of [`restatements`], since such a row has sync state and captures as a Write.
+/// [`SealReport::baseline_rows`]. Only the first Create of each row of `restating`, the rows
+/// of [`restatements`] in `planned`, restates its row; any other Create of an uncovered row waits
+/// like any other change.
 pub(super) async fn gate(
     engine: &Engine,
     conn: &mut SqliteConnection,
     batch: &mut Batch,
     planned: &mut PlannedCaptures,
+    restating: &BTreeSet<RowRef>,
     report: &mut SealReport,
 ) -> SyncResult<()> {
     if planned.changes.is_empty() {
@@ -199,7 +203,9 @@ pub(super) async fn gate(
     for change in std::mem::take(&mut planned.changes) {
         let row = (change.table, change.row.as_str().to_string());
         let passes = !uncovered.get(conn, &row).await?
-            || (change.action == ChangeAction::Create && restated.insert(row));
+            || (change.action == ChangeAction::Create
+                && restating.contains(&row)
+                && restated.insert(row));
         if passes {
             kept.push(change);
         } else {

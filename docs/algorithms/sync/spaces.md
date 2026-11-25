@@ -52,12 +52,13 @@ Every replica settles a bind the same way, once it has applied the log's operati
 
 ### Baseline
 
-A moved row whose bound space holds no creation by one of its writers is uncovered: a member without the parent's log has never received it. The device that anchors the parent sequenced the bind and applied the parent through its cutoffs, so it alone emits the baseline: its seals of the bound space first restate every live uncovered row as a Create with the winning value of each group, in manifest table order and bounded like any seal, until none remains. A Create of the bound space supersedes the base versions of every group, immutable ones included, so the sharer's other devices end with the same versions and creator as a member that received the row only through the bound space. Rules that apply:
+A moved row whose bound space holds no creation by one of its writers is uncovered: a member without the parent's log has never received it. The device that anchors the parent sequenced the bind and applied the parent through its cutoffs, so it alone emits the baseline: its seals of the bound space first restate every live uncovered row as a Create with the winning value of each group, in manifest table order and bounded like any seal, until none remains. A Create of the bound space that restates the base exactly, carrying the base winner of every group the base holds and nothing else, supersedes the base versions of every group, immutable ones included, so the sharer's other devices end with the same versions and creator as a member that received the row only through the bound space. The base froze at the cutoffs on every replica that holds it, so all decide alike. Rules that apply:
 
 - No device seals a change of an uncovered row, or one that names it, into the bound space before the baseline covers it. The capture stays, the local edit stays in the domain row, and it seals after the baseline, which it then supersedes.
 - A row the emitting device may not write, or whose Create the write rules deny its writer (a row another person or an agent authored), is never restated. It stays uncovered, changes that name it wait, and the space builds no checkpoint while it does. This keeps authorship exact at the cost of leaving such content unshared.
-- A row moved already tombstoned is not restated, so deleted content does not reach new members; restoring it waits.
-- Assets follow the restated versions as any version's references do. Concurrent emitters, as around an anchor handover, restate the same values from the same cutoffs, so their Creates agree.
+- Any other Create of a moved row, such as one from a member who learned its key before the baseline, leaves the base versions of its immutable groups in place, so no writer takes over a row's creator or creation values; its other groups apply as a write would. Its creation covers the row, so the baseline skips it and the space builds no checkpoint while the base versions remain.
+- A row moved already tombstoned is not restated, so deleted content does not reach new members; a published key is never created again, so a restore writes a new row that seals once the rows it names are restated. Only the emitter's restatements pass as Creates of uncovered rows.
+- Assets follow the restated versions as any version's references do. Concurrent emitters, as around an anchor handover, restate the same values from the same cutoffs, so each Create matches the base and both are kept as concurrent Creates of one key.
 
 Stopping sharing closes the space and leaves every row, restated or not, where it is.
 
@@ -71,7 +72,7 @@ A vault holds project P with tasks T1 and T2 in the personal space. Device A is 
 2. Offline, B had sealed B:4, which renames T1, and B:5, which creates T3 under P. Both are personal operations past B's cutoff.
 3. Every replica that settles the bind moves P, its sections and statuses, T1, and T2 into S. Their values through A:5 and B:3 are the base of S.
 4. B:4 and B:5 reach the other replicas later, or were already applied and are rolled back. Either way their changes are skipped, because T1 moved and T3 resolves through P.
-5. When B settles the bind, it captures T1 and T3 again and seals them with its writer of S. Every member of S receives the rename and the new task there.
+5. When B settles the bind, it captures T1 and T3 again. A's baseline restates P, its sections and statuses, T1, and T2 in S, and once B applies it, B seals the rename and the new task with its writer of S. Every member of S receives them there.
 
 A replica that met B:4 before the bind and one that met it after end with the same rows in the same spaces. The simulation runs this with random edits, binds, and exchange orders across several spaces per replica.
 
@@ -81,6 +82,8 @@ These are limits of the current engine, not intended behavior. None of them plac
 
 - **A key created in two spaces.** Replicas that met two creations of one key in different orders keep the row in different spaces until an admin resolves the recovery entry; there is no automatic resolution yet.
 - **A bind of a superseded chain.** A dropped applied bind closes the whole bound space rather than only its scope, and the space stays closed even if a later reselection brings the bind back, until an undo exists.
+- **Concurrent baselines.** Two emitters restating one row around an anchor handover follow the rules above, but no test exercises it yet.
+- **A Create that races the baseline.** A member that learns the key of a moved row and creates it first keeps the baseline from restating that row, which leaves the space without a checkpoint until the row is deleted or restated by hand; nothing does that yet.
 - **Merge state from a space the replica does not hold.** A base version or tombstone whose writer belongs to a space the replica does not record makes the apply fail with a corrupt state error. This cannot happen while every replica holds the parent space of each space it holds.
 - **A bind that never settles.** A bind whose cutoffs name operations that never arrive keeps the row changes past its cutoffs waiting, and local seals behind them.
 - **A writer outside the bound space.** A device whose skipped change belongs in a bound space it is not a member of keeps the capture and cannot seal it. A recovery entry for it, and for a change under a void bind, is not written yet.

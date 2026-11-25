@@ -147,6 +147,10 @@ Every linked device then learns the server and dials it from any network.
 
 An anchor takes the anchor role only when it is added. If a desktop later takes the anchor, or you kept it on a desktop, the server keeps serving but cannot take it back: remove the server and add it again on an empty data folder. The recovery kit also cannot be regenerated while a server is the anchor; take the anchor to a desktop first.
 
+## Contact mailboxes
+
+A relay can also hold contact mailboxes, so people who are never online together can exchange contact requests. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. The app does not create mailboxes yet.
+
 ## Adding a device through the server
 
 A new computer or phone, such as a work PC or one replacing every lost device, can join through an anchor server without meeting another device.

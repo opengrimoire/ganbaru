@@ -26,6 +26,7 @@ pub mod device_root;
 pub mod hlc;
 pub mod ids;
 pub mod keys;
+pub mod mailbox;
 pub mod op;
 pub mod order_key;
 pub mod order_placement;
@@ -66,8 +67,8 @@ pub use ids::{
     RowKey, Seq, SpaceId, TableId, WriterId, derived_key, device_owner_tag,
 };
 pub use keys::{
-    AdminKeyPair, AdminPublicKey, DeviceKeyPair, DevicePublicKey, KeyError, RelayAccessKeyPair,
-    RelayAccessPublicKey,
+    AdminKeyPair, AdminPublicKey, DeviceKeyPair, DevicePublicKey, KeyError, MailboxOwnerKeyPair,
+    MailboxOwnerPublicKey, RelayAccessKeyPair, RelayAccessPublicKey,
 };
 pub use op::{
     Cause, Change, ChangeAction, Content, Envelope, Field, GroupValue, Header, Operation,

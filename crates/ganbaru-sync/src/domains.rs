@@ -6,6 +6,7 @@ use crate::manifest::vault::preferences::PREFERENCES_TABLE;
 
 pub mod calendar;
 pub mod chat;
+pub mod collaboration;
 pub mod contacts;
 pub mod distractions;
 pub mod enrollment;
@@ -32,6 +33,7 @@ pub fn vault_adapters() -> Adapters {
         .with(Box::new(notes::NotesAdapter))
         .with(Box::new(chat::ChatAdapter))
         .with(Box::new(enrollment::EnrollmentAdapter))
+        .with(Box::new(collaboration::CollaborationAdapter))
 }
 
 /// The hooks of the vault manifest's tables, one line per hooked table or domain.

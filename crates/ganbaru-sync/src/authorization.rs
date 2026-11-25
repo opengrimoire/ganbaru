@@ -44,6 +44,7 @@ mod contest_view;
 mod engine;
 mod exchange;
 mod key_epoch;
+mod recipient;
 mod selection;
 pub use engine::{MAX_MIRRORED_PER_PASS, StopSharing};
 
@@ -150,6 +151,37 @@ pub struct AuthorizationView {
     pub owner: PersonPublicKey,
 }
 
+/// What one person holds in a space as the selected chain leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonAccessView {
+    /// Whether the person is a member: the owner, or a person holding a grant.
+    pub member: bool,
+    /// What the person holds: every bit for the owner, the union of their grants for anyone
+    /// else, and nothing for a person who is not a member.
+    pub capabilities: Capabilities,
+    /// When the person's access ends; `None` for the owner, for access that never ends, and
+    /// for a person who is not a member.
+    pub expires_at_ms: Option<i64>,
+    /// Revision of the direct `PersonAdmit` behind the person's direct grant; `None` for the
+    /// owner, for a person holding only an inherited grant, and for a person who is not a
+    /// member. An unenrolled deadline names it, see [`UnenrolledDeadline`].
+    pub admitted_revision: Option<u64>,
+    /// Ids of the person's enrolled devices that no sequenced removal names.
+    pub devices: Vec<String>,
+}
+
+/// The deadline by which a person admitted directly must enroll a device, tied to the
+/// admission it was issued for. A deadline of an earlier admission never removes a person
+/// admitted again, and a person who enrolled any device under this admission is never removed
+/// by it, even after removing that device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnenrolledDeadline {
+    /// Revision of the direct `PersonAdmit` the deadline belongs to.
+    pub admitted_revision: u64,
+    /// The last moment a device may be enrolled, in Unix milliseconds of the anchor's clock.
+    pub deadline_ms: i64,
+}
+
 /// A device in derived state.
 #[derive(Debug, Clone)]
 struct DeviceState {
@@ -175,6 +207,9 @@ struct DeviceState {
     narrowed: BTreeMap<WriterId, Narrowed>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
+    /// The encryption key the person certificate of a person device names, which a checkpoint
+    /// for the device is sealed to before the device publishes a device key entry.
+    certified_encryption_key: Option<EncryptionPublicKey>,
     /// The person the device belongs to: the owner for the charter anchor and enrolled devices,
     /// the certified person for a person device.
     person: PersonPublicKey,
@@ -208,6 +243,7 @@ impl DeviceState {
             by_owner,
             narrowed: BTreeMap::new(),
             encryption_key: None,
+            certified_encryption_key: None,
             person,
         }
     }
@@ -246,6 +282,11 @@ pub(crate) struct PersonState {
     pub(crate) admitted: u64,
     /// Revision of the entry that took the last grant away, while none is held.
     pub(crate) removed: Option<u64>,
+    /// Revision of the direct `PersonAdmit` that set the held direct grant, while one is held.
+    pub(crate) direct_admitted: Option<u64>,
+    /// Revision of the latest `PersonDevice` entry that enrolled a device of the person, whether
+    /// or not that device was removed since.
+    pub(crate) last_device_enrolled: Option<u64>,
     /// The effective capabilities from each revision that changed them.
     pub(crate) history: Vec<(u64, Capabilities)>,
 }
@@ -970,16 +1011,53 @@ impl AuthState {
             .map_or(Capabilities::NONE, PersonState::capabilities)
     }
 
-    /// The device key and person of `device_id` when the state enrolls it and has not removed
-    /// it.
+    /// The device key and person of `device_id` when the state enrolls it, has not removed it,
+    /// and no removal pending at the head names it, as a person removal names every device of
+    /// the person before the anchor's key epoch completes it.
     pub(crate) fn enrolled_device(
         &self,
         device_id: &str,
     ) -> Option<(DevicePublicKey, PersonPublicKey)> {
+        if self
+            .pending_removal_devices()
+            .iter()
+            .any(|pending| pending == device_id)
+        {
+            return None;
+        }
         self.devices
             .get(device_id)
             .filter(|device| device.removed.is_none())
             .map(|device| (device.device_key, device.person))
+    }
+
+    /// The encryption key a checkpoint for `device_id` is sealed to: the key of its latest
+    /// device key entry, else the key its person certificate names, while
+    /// [`Self::enrolled_device`] admits it.
+    pub(crate) fn checkpoint_recipient(&self, device_id: &str) -> Option<EncryptionPublicKey> {
+        self.enrolled_device(device_id)?;
+        let device = self.devices.get(device_id)?;
+        device.encryption_key.or(device.certified_encryption_key)
+    }
+
+    /// What `person` holds here and which of their devices are enrolled.
+    pub(crate) fn person_access(&self, person: &PersonPublicKey) -> PersonAccessView {
+        let member = self.person_live(person);
+        PersonAccessView {
+            member,
+            capabilities: self.capabilities_of(person),
+            expires_at_ms: if member {
+                self.access_end(person)
+            } else {
+                None
+            },
+            admitted_revision: self
+                .people
+                .get(person)
+                .filter(|_| member)
+                .and_then(|held| held.direct_admitted),
+            devices: self.live_devices_of(person),
+        }
     }
 
     /// Whether `person` is a member: the owner, or a person holding a grant.
@@ -1021,9 +1099,10 @@ impl AuthState {
     ///
     /// A direct entry is signed by a live device of a live person. Admitting needs `invite`;
     /// admitting a person the log already names, changing or removing another person, and
-    /// removing another person's device need `manage_members`, and a person may always remove a
-    /// device of their own. Nobody admits themselves or changes their own access, so an
-    /// inherited or ending grant never becomes a lasting direct one. A grant is never
+    /// removing another person's device need `manage_members`, a person may always remove a
+    /// device of their own, and a person may always leave by removing their own direct grant.
+    /// Nobody admits themselves or changes their own access, so an inherited or ending grant
+    /// never becomes a lasting direct one. A grant is never
     /// above the signer's own capabilities or end date, never grants `manage_members` or
     /// `manage_space` without the signer holding `manage_members`, and names `manage_space` only
     /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
@@ -1132,7 +1211,9 @@ impl AuthState {
                 if current.is_none() {
                     return Err(ProposalRejection::UnknownPerson);
                 }
-                if !inherited {
+                // Leaving takes only the signer's own direct grant away and widens nothing, so a
+                // person may always remove themselves.
+                if !inherited && *target != signer.person {
                     if !held.grants(Capabilities::MANAGE_MEMBERS) {
                         return Err(ProposalRejection::NotPermitted);
                     }
@@ -1270,6 +1351,9 @@ impl AuthState {
             state.inherited = grant;
         } else {
             state.direct = grant;
+            if grant.is_none() {
+                state.direct_admitted = None;
+            }
         }
         if state.live() && !was_live {
             state.admitted = revision;
@@ -1471,6 +1555,12 @@ impl AuthState {
                 let inherited = record.sequencing.inherited();
                 self.narrow(&admit.person_key, record);
                 self.set_grant(&admit.person_key, inherited, Some(grant), record.revision);
+                if !inherited
+                    && let Some(admitted) =
+                        Arc::make_mut(&mut self.people).get_mut(&admit.person_key)
+                {
+                    admitted.direct_admitted = Some(record.revision);
+                }
             }
             Entry::PersonAccess(access) => {
                 let grant = Grant {
@@ -1493,19 +1583,23 @@ impl AuthState {
             }
             Entry::PersonDevice(device) => {
                 let certificate = &device.certificate.certificate;
-                self.devices.insert(
-                    certificate.device_id.clone(),
-                    DeviceState::enrolled(
-                        certificate.device_key,
-                        certificate.tls_fingerprint,
-                        None,
-                        certificate.device_kind,
-                        DeviceRole::Member,
-                        record.revision,
-                        certificate.person_key,
-                        &self.owner,
-                    ),
+                let mut enrolled = DeviceState::enrolled(
+                    certificate.device_key,
+                    certificate.tls_fingerprint,
+                    None,
+                    certificate.device_kind,
+                    DeviceRole::Member,
+                    record.revision,
+                    certificate.person_key,
+                    &self.owner,
                 );
+                enrolled.certified_encryption_key = Some(certificate.encryption_key);
+                if let Some(person) =
+                    Arc::make_mut(&mut self.people).get_mut(&certificate.person_key)
+                {
+                    person.last_device_enrolled = Some(record.revision);
+                }
+                self.devices.insert(certificate.device_id.clone(), enrolled);
             }
             Entry::PersonDeviceRemove(remove) => {
                 self.rotate(

@@ -7,6 +7,11 @@
 
 use ganbaru_sync_contracts::ScopeKind;
 
+#[cfg(all(feature = "test-shareable-scopes", not(debug_assertions)))]
+compile_error!(
+    "the test-shareable-scopes feature opens shareable scopes for tests and is refused in release builds"
+);
+
 /// The scope kinds a release build may share.
 pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[];
 
@@ -24,9 +29,10 @@ impl ShareableScopes {
         }
     }
 
-    /// A list that opens `kinds`, for this crate's tests only.
-    #[cfg(test)]
-    pub(crate) fn for_tests(kinds: &[ScopeKind]) -> Self {
+    /// A list that opens `kinds`, for tests only: this crate's, and other crates' through the
+    /// `test-shareable-scopes` feature, which a release build refuses.
+    #[cfg(any(test, feature = "test-shareable-scopes"))]
+    pub fn for_tests(kinds: &[ScopeKind]) -> Self {
         Self {
             kinds: kinds.to_vec(),
         }

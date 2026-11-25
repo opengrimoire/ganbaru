@@ -2474,7 +2474,7 @@ mod tests {
         let mut state = ServiceState::for_runtime(&runtime);
         assert_eq!(state.records.free_space(), None);
         for vault in ["first-vault", "second-vault"] {
-            state.records.disconnected("hub");
+            state.records.disconnected(SpaceId::personal(vault), "hub");
             assert!(runtime.records().holds_vault_state());
             state.enter_vault(vault.to_owned(), &runtime, std::env::temp_dir());
             assert_eq!(state.vault_id.as_deref(), Some(vault));

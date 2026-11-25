@@ -1,4 +1,5 @@
 use super::ContactsError;
+use super::collaboration;
 use super::identity::LocalIdentity;
 use super::mailbox::{self, MailboxRequestOutcome};
 use super::requests::{
@@ -1829,4 +1830,57 @@ async fn an_accepted_poll_refuses_a_card_whose_encryption_key_differs_from_the_s
     assert_eq!(row.last_error_code.as_deref(), Some(INVALID_REQUEST_CODE));
     let stored = store::stored_contact_card(&pool, &key).await.unwrap();
     assert_eq!(stored, Some(pinned));
+}
+
+fn join_record(status: ganbaru_collaboration::JoinStatus) -> ganbaru_collaboration::JoinRecord {
+    ganbaru_collaboration::JoinRecord {
+        invitation: ganbaru_collaboration::InvitationId::from_bytes([3; 16]),
+        device: "guest-desktop".to_string(),
+        space: ganbaru_sync_contracts::SpaceId::from_bytes([4; 16]),
+        charter: [5; 32],
+        scope: Some(ganbaru_sync_contracts::ScopeKind::NotesPage),
+        enroll_by_ms: 1_790_000_000_000,
+        status,
+    }
+}
+
+fn with_join(
+    record: ganbaru_collaboration::JoinRecord,
+) -> ganbaru_collaboration::CollaborationRecords {
+    let mut records = ganbaru_collaboration::CollaborationRecords::default();
+    records.joins.insert(record.invitation, record);
+    records
+}
+
+#[tokio::test]
+async fn collaboration_records_survive_a_reload_and_never_move_back() {
+    use ganbaru_collaboration::{JoinEnd, JoinStatus};
+    let pool = migrated_memory_pool().await;
+    let waiting = with_join(join_record(JoinStatus::Waiting));
+    let ended = with_join(join_record(JoinStatus::Ended(JoinEnd::Left)));
+    let key = collaboration::save(&pool, &waiting).await.unwrap();
+    assert_eq!(key.len(), 1);
+    assert_eq!(collaboration::load(&pool).await.unwrap(), waiting);
+    assert_eq!(collaboration::save(&pool, &ended).await.unwrap(), key);
+    assert_eq!(collaboration::load(&pool).await.unwrap(), ended);
+
+    let removed = with_join(join_record(JoinStatus::Ended(JoinEnd::Removed)));
+    assert!(
+        collaboration::save(&pool, &waiting)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing is written, so nothing may be sent"
+    );
+    assert!(
+        collaboration::save(&pool, &removed)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        collaboration::load(&pool).await.unwrap(),
+        ended,
+        "a stale copy keeps the later state"
+    );
 }

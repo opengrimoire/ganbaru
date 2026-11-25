@@ -25,7 +25,7 @@ use crate::manifest::vault::projects::{
 };
 use crate::{ChangeNotice, ConflictRow, HoldReason, StoreOutcome, merge};
 
-const CREATED: &str = "2027-01-01T00:00:00.000Z";
+pub(super) const CREATED: &str = "2027-01-01T00:00:00.000Z";
 const EDITED: &str = "2027-01-02T00:00:00.000Z";
 const GROUP: &str = "group-shared";
 pub(super) const PROJECT: &str = "project-shared";

@@ -6,20 +6,54 @@
 //! binds settle the same way on every replica.
 
 use ganbaru_sync_contracts::{
-    AdminKeyPair, ChangeAction, ChildSpace, Entry, Envelope, Header, HlcClock, Operation,
-    ProposalRejection, RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceKind,
-    SpaceMembership, VersionVector, sign_charter,
+    AccessLevel, AdminKeyPair, Change, ChangeAction, ChildSpace, DeviceRole, Digest32, Entry,
+    Envelope, GroupValue, Handover, Header, HlcClock, Operation, Proposal, ProposalRejection,
+    RowKey, ScopeBind, ScopeKind, ScopeRoot, SpaceId, SpaceKind, SpaceMembership, TableId,
+    VersionVector, sign_charter, sign_proposal,
 };
 
+use super::authorization::head;
 use super::block_on;
-use super::containment::{acting, receive};
+use super::checkpoint::{merge_state_in, try_build};
+use super::containment::{acting, next_op, receive};
+use super::people::{admit, guest, join, propose, stop_sharing};
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Replica, person, test_charter};
+use super::replica::{
+    Replica, anchor_device_key, device_admin, person, quoted, rank, test_charter,
+};
 use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
-use crate::manifest::vault::{notes, projects};
+use super::space_keys::TestKeys;
+use crate::manifest::vault::{chat, notes, projects};
+use crate::merge;
 use crate::{SpaceContext, SyncError};
 
 const TASK: &str = "task-a";
+/// When the fixture rows were created.
+const CREATED: &str = "2027-01-01T00:00:00.000Z";
+/// A task another person created.
+const GUEST_TASK: &str = "task-g";
+/// A message in an agent's name.
+pub(super) const MESSAGE: &str = "item-a";
+const AGENT: &str = "agent-1";
+
+/// SQL for a conversation of [`PROJECT`] holding [`MESSAGE`] in [`AGENT`]'s name.
+pub(super) fn agent_message_sql() -> String {
+    let created = quoted(CREATED);
+    format!(
+        "INSERT INTO chat_participants
+            (id, participant_kind, display_name, created_at, updated_at)
+         VALUES ('{AGENT}', 'ai_agent', 'Agent', {created}, {created});
+         INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('conversation-a', '{PROJECT}', 'channel', {created}, {created}, {created});
+         INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         VALUES ('{MESSAGE}', 'conversation-a', 'message', {order}, {created});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ('{MESSAGE}', '{AGENT}', {created}, 'Agent');",
+        order = quoted(&rank(1)),
+    )
+}
 
 fn root(key: &str) -> ScopeRoot {
     ScopeRoot {
@@ -164,14 +198,17 @@ fn bind_rehomes_rows_at_their_cutoffs_in_either_order_and_recaptures_late_local_
         }
         assert_eq!(anchor.full_derivation().await, late.full_derivation().await);
 
-        // The editor keeps its late edit and publishes it into the bound space.
+        // The editor keeps its late edit, held for the bound space until its baseline restates
+        // the task, as `baseline_converges_the_sharers_other_device_and_keeps_its_offline_edit`
+        // follows through.
         assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
         let captured = format!("SELECT COUNT(*) FROM sync_capture WHERE row_key = '{TASK}'");
         assert_eq!(editor.count(&captured).await, 1);
         let sealed = child.seal(&mut editor).await;
         assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
-        assert!(sealed.changes >= 1, "{sealed:?}");
-        assert_eq!(editor.count(&captured).await, 0);
+        assert_eq!(sealed.changes, 0, "{sealed:?}");
+        assert!(sealed.baseline_rows >= 1, "{sealed:?}");
+        assert_eq!(editor.count(&captured).await, 1);
         assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
     });
 }
@@ -969,5 +1006,471 @@ fn a_rebind_after_reset_rehomes_the_personal_copy_and_the_space_applies_again() 
             0
         );
         assert_eq!(title(&mut anchor).await.as_deref(), Some("Shared"));
+    });
+}
+
+/// The sharer's other device keeps its capture of a moved row until the anchor's baseline
+/// arrives, applies the baseline without a duplicate row or losing its offline edit, then seals
+/// the edit over it and ends with the anchor's merge state of the bound space.
+#[test]
+fn baseline_converges_the_sharers_other_device_and_keeps_its_offline_edit() {
+    block_on(async {
+        let (mut anchor, members) = vault(231, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let mut shared = Shared::found(&mut anchor, PROJECT, 231).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        rename(&mut member, "Offline").await;
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            row_space(&mut member, projects::TASKS_TABLE, TASK).await,
+            Some(space)
+        );
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+        let writer = shared.enroll(&mut anchor, 1, 0x31).await;
+        shared.install_on(&mut member, writer).await;
+        let Shared {
+            ctx,
+            anchor: emitter,
+            ..
+        } = shared;
+        anchor.hold(ctx, emitter);
+        anchor.enter(space);
+        member.enter(space);
+        member.pull(&mut anchor).await;
+
+        // Before the baseline, the member seals nothing of the moved rows.
+        let held = member.seal().await.unwrap();
+        assert_eq!(held.changes, 0, "{held:?}");
+        assert!(held.baseline_rows >= 1, "{held:?}");
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+
+        let restated = anchor.seal().await.unwrap();
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        assert!(restated.changes >= 2, "{restated:?}");
+        // Applying the baseline covers the task, and the same call seals the held edit over it.
+        let captured = "SELECT count(*) FROM sync_capture";
+        assert_eq!(member.count(captured).await, 1);
+        member.pull(&mut anchor).await;
+        assert_eq!(member.count(captured).await, 0);
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+        assert_eq!(member.count("SELECT count(*) FROM project_tasks").await, 1);
+        let sealed = member.seal().await.unwrap();
+        assert_eq!(sealed.changes, 0, "{sealed:?}");
+        assert_eq!(sealed.baseline_rows, 0, "{sealed:?}");
+        anchor.pull(&mut member).await;
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Offline"));
+        assert_eq!(
+            merge_state_in(&mut anchor, space).await,
+            merge_state_in(&mut member, space).await
+        );
+        // No version of the parent's log is left among the moved rows on either device.
+        let base = format!(
+            "SELECT count(*) FROM sync_register_versions v JOIN sync_rows r
+                USING (table_id, row_key)
+             WHERE r.space_id = X'{}' AND v.writer_id NOT IN
+                (SELECT writer_id FROM sync_writers WHERE space_id = r.space_id)",
+            hex(space.as_bytes())
+        );
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(replica.count(&base).await, 0, "replica {}", replica.index);
+            replica.check_invariants().await;
+        }
+    });
+}
+
+/// Stopping sharing after the baseline closes the space and leaves every moved row, restated,
+/// in place with its domain values.
+#[test]
+fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
+    block_on(async {
+        let (mut anchor, _) = vault(232, 0).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 232).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        assert!(shared.seal(&mut anchor).await.changes >= 2);
+        let before = anchor.domain_dump().await;
+        shared.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let stopped = stop_sharing(&mut anchor, &mut shared).await;
+        let Ok(crate::StopSharing::Closed(_)) = stopped else {
+            panic!("a space nobody else holds closes in one step: {stopped:?}");
+        };
+        assert!(shared.seal(&mut anchor).await.suspended);
+        assert_eq!(anchor.domain_dump().await, before);
+        for (table, key) in [
+            (projects::TASKS_TABLE, TASK),
+            (projects::PROJECTS_TABLE, PROJECT),
+        ] {
+            assert_eq!(row_space(&mut anchor, table, key).await, Some(space));
+        }
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Write"));
+    });
+}
+
+/// The rows a share of [`PROJECT`] by the anchor's person would leave out.
+async fn unrestatable(anchor: &mut Replica) -> Vec<(TableId, String, String)> {
+    let parent = anchor.ctx.space;
+    anchor
+        .engine
+        .unrestatable_rows(
+            &mut anchor.conn,
+            parent,
+            &root(PROJECT),
+            &person().public_key(),
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.table, row.row_key, row.reason))
+        .collect()
+}
+
+/// A moved task another person created and a message in an agent's name are rows the sharer's
+/// baseline may not restate: the check before a share names them, and after the bind every
+/// replica keeps them out of the space, so the space builds a checkpoint without them and no
+/// writer of the space becomes their creator, not even with a forged exact restatement.
+#[test]
+fn baseline_leaves_out_rows_of_other_people_and_agents_and_names_them_before_the_share() {
+    block_on(async {
+        let (mut anchor, _) = vault(235, 0).await;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x35);
+        let editing = AccessLevel::CanEdit.capabilities();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&holder.public_key(), editing, None),
+        )
+        .await
+        .unwrap();
+        let device = "guest-35.desktop";
+        join(&mut anchor, &holder, device, 1).await;
+        let mut editor = Replica::new(1, 235).await;
+        editor.act_as(&holder, [0x35; 32], device);
+        editor.pull(&mut anchor).await;
+        editor.exec(&task_sql(GUEST_TASK, "Theirs", 2)).await;
+        assert_eq!(editor.seal().await.unwrap().changes, 1);
+        anchor.pull(&mut editor).await;
+        let parent = anchor.ctx.space;
+        assert_eq!(unrestatable(&mut anchor).await.len(), 1);
+        let refused = anchor
+            .engine
+            .check_shareable(
+                &mut anchor.conn,
+                parent,
+                &root(PROJECT),
+                &person().public_key(),
+            )
+            .await;
+        match refused {
+            Err(SyncError::Unrestatable(rows)) => {
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(
+                    (rows[0].table, rows[0].row_key.as_str()),
+                    (projects::TASKS_TABLE, GUEST_TASK)
+                );
+                assert_eq!(rows[0].reason, "row of another person");
+            }
+            other => panic!("expected the task to be named, got {other:?}"),
+        }
+        anchor.exec(&agent_message_sql()).await;
+        let personal = anchor.seal().await.unwrap();
+        assert!(personal.invalid_rows.is_empty(), "{personal:?}");
+        let named = unrestatable(&mut anchor).await;
+        assert!(
+            named
+                .iter()
+                .any(|(table, key, _)| *table == chat::MESSAGES_TABLE && key == MESSAGE),
+            "{named:?}"
+        );
+        assert!(
+            named
+                .iter()
+                .all(|(_, key, _)| key != TASK && key != PROJECT),
+            "{named:?}"
+        );
+        let refused = anchor
+            .engine
+            .check_shareable(
+                &mut anchor.conn,
+                parent,
+                &root(PROJECT),
+                &person().public_key(),
+            )
+            .await;
+        match refused {
+            Err(SyncError::Unrestatable(rows)) => assert!(
+                rows.iter().any(|row| row.table == chat::MESSAGES_TABLE
+                    && row.row_key == MESSAGE
+                    && !row.reason.is_empty()),
+                "{rows:?}"
+            ),
+            other => panic!("expected the message to be named, got {other:?}"),
+        }
+
+        let mut shared = Shared::found(&mut anchor, PROJECT, 235).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        assert_eq!(
+            row_space(&mut anchor, chat::MESSAGES_TABLE, MESSAGE).await,
+            Some(space)
+        );
+        let mut clone = anchor.clone_installation(2).await;
+        let restated = shared.seal(&mut anchor).await;
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        let created = |table: TableId, key: &str| {
+            format!(
+                "SELECT count(*) FROM sync_row_creations c JOIN sync_writers w
+                    USING (writer_id)
+                 WHERE w.space_id = X'{}' AND c.table_id = {} AND c.row_key = '{key}'",
+                hex(space.as_bytes()),
+                table.0
+            )
+        };
+        assert_eq!(anchor.count(&created(projects::TASKS_TABLE, TASK)).await, 1);
+        for (table, key) in [
+            (projects::TASKS_TABLE, GUEST_TASK),
+            (chat::MESSAGES_TABLE, MESSAGE),
+        ] {
+            assert_eq!(anchor.count(&created(table, key)).await, 0, "{key}");
+        }
+        let recoveries = anchor
+            .engine
+            .space_recoveries(&mut anchor.conn)
+            .await
+            .unwrap();
+        for (table, key) in [
+            (projects::TASKS_TABLE, GUEST_TASK),
+            (chat::MESSAGES_TABLE, MESSAGE),
+        ] {
+            assert!(
+                recoveries.iter().any(|entry| matches!(
+                    entry,
+                    crate::SpaceRecovery::Unrestatable { space: at, table: t, row_key, .. }
+                        if *at == space && *t == table && row_key == key
+                )),
+                "{key}: {recoveries:?}"
+            );
+        }
+        try_build(&mut anchor, &shared).await.unwrap();
+        // Rows judged unrestatable are not planned again.
+        let again = shared.seal(&mut anchor).await;
+        assert_eq!(again.changes, 0, "{again:?}");
+
+        // An exact restatement of the other person's task, forged by the sharer's emitter,
+        // never makes the sharer its creator on a replica that holds the base: it is skipped as
+        // a key collision.
+        let table = anchor
+            .engine
+            .manifest()
+            .table(projects::TASKS_TABLE)
+            .unwrap();
+        let versions = merge::versions(&anchor.engine, &mut anchor.conn, table.id, GUEST_TASK)
+            .await
+            .unwrap();
+        let groups = merge::winners(&anchor.engine, table, &versions)
+            .into_values()
+            .map(|version| GroupValue::new(table.id, version.group, version.value.clone()))
+            .collect();
+        let takeover = Change {
+            table: table.id,
+            row: RowKey::new(GUEST_TASK).unwrap(),
+            action: ChangeAction::Create,
+            groups,
+            replaced_by: None,
+            cause: None,
+        };
+        let mut ops = anchor
+            .engine
+            .ops_after(
+                &mut anchor.conn,
+                &shared.ctx,
+                &VersionVector::new(),
+                1 << 20,
+            )
+            .await
+            .unwrap()
+            .ops;
+        ops.push(
+            next_op(
+                &mut anchor,
+                &shared.ctx,
+                &shared.anchor,
+                vec![takeover],
+                Vec::new(),
+            )
+            .await,
+        );
+        receive(&mut clone, &shared.ctx, &ops).await;
+        assert_eq!(
+            clone
+                .count(&created(projects::TASKS_TABLE, GUEST_TASK))
+                .await,
+            0
+        );
+        assert_eq!(
+            clone
+                .count(&format!(
+                    "SELECT count(*) FROM sync_key_collisions WHERE row_key = '{GUEST_TASK}'"
+                ))
+                .await,
+            1
+        );
+        clone.check_invariants().await;
+    });
+}
+
+/// Enrolls the anchor's device `index`, which pulled the personal space, in `shared` as an
+/// admin, holds the space there, and returns the replica in the space.
+async fn admin_member(anchor: &mut Replica, shared: &mut Shared, member: &mut Replica, seed: u8) {
+    let index = member.index;
+    let admin = device_admin(index);
+    let writer = shared
+        .enroll_as(anchor, index, seed, DeviceRole::Admin(admin.public_key()))
+        .await;
+    shared.install_on(member, writer).await;
+    member.enter(shared.ctx.space);
+}
+
+/// A handover of the anchor of `space`, founded under `charter`, to `member`, sealed there.
+async fn hand_over(member: &mut Replica, space: SpaceId, charter: Digest32) {
+    let (epoch, revision, hash) = head(member).await;
+    let admin = device_admin(member.index);
+    let signed = sign_proposal(
+        &Proposal {
+            space,
+            charter,
+            author: admin.public_key(),
+            created_at_ms: member.now_ms as i64,
+            entry: Entry::Handover(Handover {
+                new_anchor_device_id: member.device_id.clone(),
+                epoch: epoch + 1,
+                continues_from_revision: revision,
+                continues_from_hash: hash,
+            }),
+        },
+        &admin,
+    )
+    .unwrap();
+    member.seal_handover(&signed, None).await.unwrap().unwrap();
+}
+
+/// Rows of `space` holding a version only a log of another space carries.
+fn base_versions_sql(space: SpaceId) -> String {
+    format!(
+        "SELECT count(*) FROM sync_register_versions v JOIN sync_rows r
+            USING (table_id, row_key)
+         WHERE r.space_id = X'{}' AND v.writer_id NOT IN
+            (SELECT writer_id FROM sync_writers WHERE space_id = r.space_id)",
+        hex(space.as_bytes())
+    )
+}
+
+/// Once a handover makes another device of the sharer the space's anchor, that device emits
+/// the baseline and the parent's anchor, no longer the space's, seals none.
+#[test]
+fn the_space_anchor_emits_the_baseline_when_the_parent_anchor_does_not_anchor_the_space() {
+    block_on(async {
+        let (mut anchor, members) = vault(236, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let mut shared = Shared::found(&mut anchor, PROJECT, 236).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        member.pull(&mut anchor).await;
+        admin_member(&mut anchor, &mut shared, &mut member, 0x36).await;
+        let charter = shared.charter;
+        let Shared {
+            ctx,
+            anchor: old_anchor,
+            ..
+        } = shared;
+        anchor.hold(ctx, old_anchor);
+        anchor.enter(space);
+        member.pull(&mut anchor).await;
+        hand_over(&mut member, space, charter).await;
+        anchor.pull(&mut member).await;
+
+        let parent_anchor = anchor.seal().await.unwrap();
+        assert_eq!(parent_anchor.changes, 0, "{parent_anchor:?}");
+        let emitted = member.seal().await.unwrap();
+        assert!(emitted.invalid_rows.is_empty(), "{emitted:?}");
+        assert!(emitted.changes >= 2, "{emitted:?}");
+        anchor.pull(&mut member).await;
+        assert_eq!(
+            merge_state_in(&mut anchor, space).await,
+            merge_state_in(&mut member, space).await
+        );
+        let base = base_versions_sql(space);
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(replica.count(&base).await, 0, "replica {}", replica.index);
+            replica.check_invariants().await;
+        }
+    });
+}
+
+/// The old anchor's baseline and the new anchor's, sealed on either side of a handover before
+/// either reached the other, restate the same values and converge on both devices.
+#[test]
+fn baselines_sealed_on_either_side_of_a_handover_converge() {
+    block_on(async {
+        let (mut anchor, members) = vault(237, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let mut shared = Shared::found(&mut anchor, PROJECT, 237).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        member.pull(&mut anchor).await;
+        admin_member(&mut anchor, &mut shared, &mut member, 0x37).await;
+        let charter = shared.charter;
+        let Shared {
+            ctx,
+            anchor: old_anchor,
+            ..
+        } = shared;
+        anchor.hold(ctx, old_anchor);
+        anchor.enter(space);
+        member.pull(&mut anchor).await;
+        hand_over(&mut member, space, charter).await;
+
+        let old = anchor.seal().await.unwrap();
+        assert!(old.changes >= 2, "{old:?}");
+        let new = member.seal().await.unwrap();
+        assert!(new.changes >= 2, "{new:?}");
+        anchor.pull(&mut member).await;
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            merge_state_in(&mut anchor, space).await,
+            merge_state_in(&mut member, space).await
+        );
+        let base = base_versions_sql(space);
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(title(replica).await.as_deref(), Some("Write"));
+            assert_eq!(replica.count(&base).await, 0, "replica {}", replica.index);
+            replica.check_invariants().await;
+        }
     });
 }

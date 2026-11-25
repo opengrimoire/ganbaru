@@ -74,8 +74,10 @@ pub(super) async fn view(replica: &mut Replica) -> AuthorizationView {
 pub(super) async fn head(replica: &mut Replica) -> (u32, u64, Digest32) {
     let view = view(replica).await;
     let hash: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT entry_hash FROM sync_auth_selected ORDER BY revision DESC LIMIT 1",
+        "SELECT entry_hash FROM sync_auth_selected WHERE space_id = ?
+         ORDER BY revision DESC LIMIT 1",
     )
+    .bind(replica.ctx.space.as_bytes().as_slice())
     .fetch_optional(&mut replica.conn)
     .await
     .unwrap();

@@ -510,12 +510,12 @@ impl CodeBook {
     }
 }
 
-fn write_card(writer: &mut Writer, card: &SignedCard) {
+pub(crate) fn write_card(writer: &mut Writer, card: &SignedCard) {
     writer.u16(u16::try_from(card.bytes.len()).unwrap_or(u16::MAX));
     writer.raw(&card.bytes);
 }
 
-fn read_card(reader: &mut Reader<'_>) -> Result<SignedCard, CollaborationError> {
+pub(crate) fn read_card(reader: &mut Reader<'_>) -> Result<SignedCard, CollaborationError> {
     let length = usize::from(reader.u16()?);
     if length > MAX_CARD_BYTES {
         return Err(CodecError::Bounds("contact card").into());

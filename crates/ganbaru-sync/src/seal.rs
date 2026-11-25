@@ -31,6 +31,9 @@ use crate::merge::{self, Batch};
 use crate::visibility::RowRef;
 use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery, sql, validate};
 
+pub(crate) mod baseline;
+
+pub use baseline::UnrestatableRow;
 mod capture;
 mod firewall;
 
@@ -83,6 +86,10 @@ pub struct SealReport {
     /// Planned changes the write rules deny the local writer at its revision, consumed without
     /// sealing and listed by [`Engine::space_recoveries`].
     pub denied_changes: usize,
+    /// Captured changes kept back until the baseline of the shared space they need applies:
+    /// the Creates that restate, in the space's own log, the rows a bind moved into it. They
+    /// stay captured, and their domain rows keep the local edits.
+    pub baseline_rows: usize,
     /// Domain tables the call changed while materializing merges and repairs.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported while materializing.
@@ -116,6 +123,7 @@ impl SealReport {
         self.other_space_rows += other.other_space_rows;
         self.removed_space_rows += other.removed_space_rows;
         self.denied_changes += other.denied_changes;
+        self.baseline_rows += other.baseline_rows;
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);
@@ -907,6 +915,16 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
         route(engine, conn, ctx, &mut planned, &mut report).await?;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &BTreeSet::new(),
+            &mut report,
+        )
+        .await?;
         self.seal_planned(
             engine,
             conn,
@@ -938,6 +956,17 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
         route(engine, conn, ctx, &mut planned, &mut report).await?;
+        let mut restating = BTreeSet::new();
+        if baseline::emits(conn, ctx.space, device).await? {
+            let mut changes = baseline::restatements(engine, conn, ctx.space).await?;
+            restating.extend(
+                changes
+                    .iter()
+                    .map(|change| (change.table, change.row.as_str().to_string())),
+            );
+            changes.append(&mut planned.changes);
+            planned.changes = changes;
+        }
         let (selected, rest) = select_batch(engine, std::mem::take(&mut planned.changes));
         if !rest.is_empty() {
             let left: BTreeSet<(i64, &str)> = rest
@@ -950,6 +979,16 @@ impl Sealer {
             report.more = true;
         }
         planned.changes = selected;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &restating,
+            &mut report,
+        )
+        .await?;
         self.seal_planned(
             engine,
             conn,
@@ -981,6 +1020,16 @@ impl Sealer {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
         route(engine, conn, ctx, &mut planned, report).await?;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &BTreeSet::new(),
+            report,
+        )
+        .await?;
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }

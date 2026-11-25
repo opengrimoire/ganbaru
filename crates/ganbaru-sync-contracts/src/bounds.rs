@@ -119,3 +119,10 @@ pub const RELAY_ASSET_CHUNK_BYTES: usize = 600 * 1024;
 pub const MAX_RELAY_ASSET_BYTES: usize = 64 * 1024 * 1024;
 /// Most chunks of one relay asset.
 pub const MAX_RELAY_ASSET_CHUNKS: usize = MAX_RELAY_ASSET_BYTES.div_ceil(RELAY_ASSET_CHUNK_BYTES);
+/// Largest encoded record of a person's collaboration records: an invitation or code no larger
+/// than a mailbox body, with the issuing device id under a one-byte length.
+pub const MAX_COLLABORATION_RECORD_BYTES: usize =
+    crate::mailbox::MAX_MAILBOX_BODY_BYTES + 1 + MAX_DEVICE_ID_BYTES;
+/// Largest encoded state of a collaboration record: its merge rank and tag, and at most one
+/// contact card or anchor description.
+pub const MAX_COLLABORATION_STATE_BYTES: usize = 2 * 1024;

@@ -142,7 +142,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         if result.is_err()
             && let Some(link) = &self.records
         {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result
     }
@@ -157,7 +157,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         };
         let result = self.exchange_records(link).await;
         if result.is_err() {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result.map(Some)
     }

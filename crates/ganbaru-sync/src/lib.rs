@@ -56,6 +56,7 @@ mod materialize;
 mod merge;
 mod op_state;
 mod publication;
+mod purge;
 mod records;
 mod recovery;
 mod refused;
@@ -80,8 +81,9 @@ pub use authorization::{
     ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
     ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
     ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
-    MAX_MIRRORED_PER_PASS, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
-    RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
+    MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass,
+    RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
+    UnenrolledDeadline,
 };
 pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
 pub use compact::{
@@ -98,12 +100,14 @@ pub use exclusion::{
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
+pub use purge::{PurgeRefusal, PurgeReport};
 pub use records::{ReverifyReport, WriterRetirement};
 pub use recovery::{MAX_UNSEEN_PRESENTATIONS, RecoveryDescendant, RecoveryEntry};
 pub use relay::{RelayKeys, open_space_keys};
 pub use reseal::ResealReport;
 pub use seal::{
     InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL, SealReport,
+    UnrestatableRow,
 };
 pub use space_recovery::SpaceRecovery;
 pub use status::{HeldCounts, HeldOp, SyncStatus, WriterSummary};

@@ -14,7 +14,7 @@ use ganbaru_sync::{
     AuthorizationStorage, Engine, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
     RecordWants, SpaceContext, SyncError,
 };
-use ganbaru_sync_contracts::{Content, Envelope, OperationKind, WriterId};
+use ganbaru_sync_contracts::{Content, Envelope, OperationKind, SpaceId, WriterId};
 use sqlx::SqliteConnection;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -370,25 +370,35 @@ struct Backoff {
     wait: u32,
 }
 
+/// A peer device within one space, the key of every per-peer cursor, window, and retry. A
+/// device id is a claim its owner chooses, and a person of another space can enroll an id this
+/// device already exchanges with elsewhere, so state is never shared across spaces by id.
+pub(crate) type Peer = (SpaceId, String);
+
+/// The peer `device` as the space `space` sees it.
+pub(crate) fn peer_key(space: SpaceId, device: &str) -> Peer {
+    (space, device.to_string())
+}
+
 #[derive(Default)]
 struct Inner {
     /// Where pulling from each peer continues.
-    pulled: HashMap<String, RecordCursor>,
+    pulled: HashMap<Peer, RecordCursor>,
     /// Where pushing to each peer continues.
-    pushed: HashMap<String, RecordCursor>,
+    pushed: HashMap<Peer, RecordCursor>,
     /// What each peer was served in the current window.
-    served: HashMap<String, Window>,
+    served: HashMap<Peer, Window>,
     /// What each peer sent, by normal and by low budget, in the current window.
-    received: HashMap<String, (Window, Window)>,
+    received: HashMap<Peer, (Window, Window)>,
     /// Retry timing of wanted entries each peer answered unknown, by peer.
-    backoff: HashMap<String, BTreeMap<Vec<u8>, Backoff>>,
+    backoff: HashMap<Peer, BTreeMap<Vec<u8>, Backoff>>,
     /// The wanted key each peer's next lookup continues after, so a session resumes the
     /// rotation through the wanted set where the last answered request left it.
-    wanted_after: HashMap<String, Vec<u8>>,
+    wanted_after: HashMap<Peer, Vec<u8>>,
     /// The latest data envelopes each peer sent on each stream that the store did not hold, at
     /// most [`UNPAIRED_BYTES`], sent again with that peer's next batch on the stream so the
     /// halves of a fork pair that a page boundary split still arrive together.
-    unpaired: HashMap<(String, Stream), VecDeque<Vec<u8>>>,
+    unpaired: HashMap<(Peer, Stream), VecDeque<Vec<u8>>>,
     /// Sessions run, for backoff.
     sessions: u64,
     /// The backstop once it started.
@@ -400,7 +410,7 @@ struct Inner {
     /// records, so the ancestors a kit handover wants draw on the kit slice of the reserve.
     kit_lineage: BTreeSet<Vec<u8>>,
     /// Peers whose last session failed, so the next one is a new connection.
-    away: BTreeSet<String>,
+    away: BTreeSet<Peer>,
 }
 
 /// Device-local state of record exchange, shared by every session and listener of one
@@ -448,7 +458,7 @@ impl RecordExchange {
 
     /// Fresh state with the same free space reading, limits, clock, and low budget preference,
     /// for the sessions of another space. Cursors, wanted retry timing, and the backstop are
-    /// counted per peer device, so each space a device exchanges with one peer keeps its own.
+    /// counted per peer within a space, so each space a device exchanges with one peer keeps its own.
     #[must_use]
     pub fn for_space(&self) -> Self {
         let low = self.lock().low;
@@ -524,15 +534,15 @@ impl RecordExchange {
             && inner.away.is_empty())
     }
 
-    /// Forgets a peer's cursors, as when it connects anew, and lets every wanted entry be asked
+    /// Forgets the cursors of the peer `device` in `space`, as when it connects anew, and lets every wanted entry be asked
     /// of it again. The rotation through the wanted set continues where it was, and the retry
     /// timing other peers set stays.
-    pub fn connected(&self, peer: &str) {
+    pub fn connected(&self, space: SpaceId, device: &str) {
         let mut inner = self.lock();
-        Self::connect(&mut inner, peer);
+        Self::connect(&mut inner, &peer_key(space, device));
     }
 
-    fn connect(inner: &mut Inner, peer: &str) {
+    fn connect(inner: &mut Inner, peer: &Peer) {
         inner.pulled.remove(peer);
         inner.pushed.remove(peer);
         inner.backoff.remove(peer);
@@ -543,11 +553,11 @@ impl RecordExchange {
     /// Takes the unpaired data envelopes `peer` sent before on `stream`, to send with its next
     /// batch there. None while the backstop runs, since it stores no fork evidence beyond its
     /// reserve.
-    fn take_unpaired(&self, peer: &str, stream: Stream) -> Vec<Vec<u8>> {
+    fn take_unpaired(&self, peer: &Peer, stream: Stream) -> Vec<Vec<u8>> {
         let mut inner = self.lock();
         let unpaired = inner
             .unpaired
-            .remove(&(peer.to_string(), stream))
+            .remove(&(peer.clone(), stream))
             .unwrap_or_default();
         if inner.backstop.is_some() {
             return Vec::new();
@@ -557,7 +567,7 @@ impl RecordExchange {
 
     /// Keeps the latest of `envelopes`, in order, that fit in [`UNPAIRED_BYTES`] as the
     /// unpaired data envelopes of `peer` on `stream`.
-    fn keep_unpaired(&self, peer: &str, stream: Stream, envelopes: Vec<Vec<u8>>) {
+    fn keep_unpaired(&self, peer: &Peer, stream: Stream, envelopes: Vec<Vec<u8>>) {
         let mut kept = VecDeque::new();
         let mut bytes = 0;
         for envelope in envelopes.into_iter().rev() {
@@ -567,7 +577,7 @@ impl RecordExchange {
             bytes += envelope.len();
             kept.push_front(envelope);
         }
-        let key = (peer.to_string(), stream);
+        let key = (peer.clone(), stream);
         let mut inner = self.lock();
         if kept.is_empty() || inner.backstop.is_some() {
             inner.unpaired.remove(&key);
@@ -586,7 +596,7 @@ impl RecordExchange {
         engine: &Engine,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
-        (peer, class): (&str, PeerClass),
+        (peer, class): (&Peer, PeerClass),
         stream: Stream,
         envelopes: Vec<Vec<u8>>,
         now_ms: u64,
@@ -607,16 +617,16 @@ impl RecordExchange {
         Ok(admission)
     }
 
-    /// Marks a peer whose session failed, so the next session with it starts as a new
+    /// Marks the peer `device` in `space` whose session failed, so the next session with it starts as a new
     /// connection, see [`Self::connected`].
-    pub fn disconnected(&self, peer: &str) {
-        self.lock().away.insert(peer.to_string());
+    pub fn disconnected(&self, space: SpaceId, device: &str) {
+        self.lock().away.insert(peer_key(space, device));
     }
 
     /// Counts a session with `peer`. A peer whose last session failed connects anew, see
     /// [`Self::connected`]; for a peer this device has no pull cursor for, every wanted entry may
     /// be asked of it again, see the R7.3 A4 rule.
-    fn start_session(&self, peer: &str) {
+    fn start_session(&self, peer: &Peer) {
         let mut inner = self.lock();
         inner.sessions += 1;
         if inner.away.contains(peer) {
@@ -628,7 +638,7 @@ impl RecordExchange {
 
     /// Wanted keys whose backoff with `peer` has not ended, which a lookup leaves out before
     /// its limit.
-    pub(crate) fn backed_off(&self, peer: &str) -> BTreeSet<Vec<u8>> {
+    pub(crate) fn backed_off(&self, peer: &Peer) -> BTreeSet<Vec<u8>> {
         let inner = self.lock();
         inner
             .backoff
@@ -692,21 +702,21 @@ impl RecordExchange {
     }
 
     /// What `peer` may still be served in this window.
-    fn serve_budget(&self, peer: &str) -> RecordBudget {
+    fn serve_budget(&self, peer: &Peer) -> RecordBudget {
         let mut inner = self.lock();
         self.serve_window(&mut inner, peer).left(self.limits.normal)
     }
 
-    fn served(&self, peer: &str, bytes: usize, envelopes: usize) {
+    fn served(&self, peer: &Peer, bytes: usize, envelopes: usize) {
         let mut inner = self.lock();
         self.serve_window(&mut inner, peer).spend(bytes, envelopes);
     }
 
-    fn serve_window<'a>(&self, inner: &'a mut Inner, peer: &str) -> &'a mut Window {
+    fn serve_window<'a>(&self, inner: &'a mut Inner, peer: &Peer) -> &'a mut Window {
         let now = (self.clock)();
         let window = inner
             .served
-            .entry(peer.to_string())
+            .entry(peer.clone())
             .or_insert_with(|| Window::new(now));
         *window = window.at(now, self.limits.window, self.limits.normal);
         window
@@ -714,14 +724,20 @@ impl RecordExchange {
 
     /// What `peer` of `class` may still send in this window, by the normal and the low budget.
     /// Kit envelopes count against the normal budget only.
-    fn receive_budget(&self, peer: &str, class: PeerClass) -> (RecordBudget, RecordBudget) {
+    fn receive_budget(&self, peer: &Peer, class: PeerClass) -> (RecordBudget, RecordBudget) {
         let mut inner = self.lock();
         let low = self.low_of(&inner, class);
         let windows = self.receive_windows(&mut inner, peer, class);
         (windows.0.left(self.limits.normal), windows.1.left(low))
     }
 
-    fn received(&self, peer: &str, class: PeerClass, all: (usize, usize), not_kit: (usize, usize)) {
+    fn received(
+        &self,
+        peer: &Peer,
+        class: PeerClass,
+        all: (usize, usize),
+        not_kit: (usize, usize),
+    ) {
         let mut inner = self.lock();
         let windows = self.receive_windows(&mut inner, peer, class);
         windows.0.spend(all.0, all.1);
@@ -738,14 +754,14 @@ impl RecordExchange {
     fn receive_windows<'a>(
         &self,
         inner: &'a mut Inner,
-        peer: &str,
+        peer: &Peer,
         class: PeerClass,
     ) -> &'a mut (Window, Window) {
         let now = (self.clock)();
         let low = self.low_of(inner, class);
         let windows = inner
             .received
-            .entry(peer.to_string())
+            .entry(peer.clone())
             .or_insert_with(|| (Window::new(now), Window::new(now)));
         windows.0 = windows.0.at(now, self.limits.window, self.limits.normal);
         windows.1 = windows.1.at(now, self.limits.window, low);
@@ -938,12 +954,13 @@ pub async fn respond(
     request: ControlMessage,
 ) -> Result<(ControlMessage, bool), RecordRefusal> {
     let failed = |error: SyncError| RecordRefusal::Failed(error.to_string());
+    let key = peer_key(ctx.space, peer);
     match request {
         ControlMessage::SyncRecords {
             cursor, max_bytes, ..
         } => {
             let cursor = cursor_from_wire(&cursor).map_err(RecordRefusal::Invalid)?;
-            let budget = state.serve_budget(peer);
+            let budget = state.serve_budget(&key);
             if budget.envelopes == 0 || budget.bytes == 0 {
                 return Err(RecordRefusal::Busy);
             }
@@ -958,7 +975,7 @@ pub async fn respond(
                 .await
                 .map_err(failed)?;
             let bytes: Vec<Vec<u8>> = page.envelopes.into_iter().map(|e| e.bytes).collect();
-            state.served(peer, bytes.iter().map(Vec::len).sum(), bytes.len());
+            state.served(&key, bytes.iter().map(Vec::len).sum(), bytes.len());
             Ok((
                 ControlMessage::SyncRecordPage {
                     records: ops_to_wire(&bytes),
@@ -972,7 +989,7 @@ pub async fn respond(
             hashes, writers, ..
         } => {
             let wants = wants_from_wire(&hashes, &writers).map_err(RecordRefusal::Invalid)?;
-            let budget = state.serve_budget(peer);
+            let budget = state.serve_budget(&key);
             if budget.envelopes == 0 || budget.bytes == 0 {
                 return Err(RecordRefusal::Busy);
             }
@@ -998,7 +1015,7 @@ pub async fn respond(
                 size += envelope.bytes.len();
                 bytes.push(envelope.bytes);
             }
-            state.served(peer, size, bytes.len());
+            state.served(&key, size, bytes.len());
             Ok((
                 ControlMessage::SyncRecordFound {
                     records: ops_to_wire(&bytes),
@@ -1025,7 +1042,7 @@ pub async fn respond(
                 .record_classes(conn, ctx, &records)
                 .await
                 .map_err(failed)?;
-            let (normal, low) = state.receive_budget(peer, class);
+            let (normal, low) = state.receive_budget(&key, class);
             let (all, not_kit) = sizes(&records, &classes);
             // A page that starts in budget is taken whole; one that starts past it waits,
             // except for kit envelopes past only the low budget.
@@ -1058,7 +1075,7 @@ pub async fn respond(
                 engine,
                 conn,
                 ctx,
-                (peer, class),
+                (&key, class),
                 kept,
                 all,
                 not_kit,
@@ -1078,7 +1095,7 @@ async fn admit_pushed(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
-    (peer, class): (&str, PeerClass),
+    (peer, class): (&Peer, PeerClass),
     records: Vec<Vec<u8>>,
     all: (usize, usize),
     not_kit: (usize, usize),
@@ -1140,6 +1157,11 @@ pub struct RecordSession<'a, T: SyncTransport> {
 }
 
 impl<T: SyncTransport> RecordSession<'_, T> {
+    /// The peer as the session's space sees it.
+    fn key(&self) -> Peer {
+        peer_key(self.ctx.space, self.peer)
+    }
+
     async fn conn(&self) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, String> {
         self.pool
             .acquire()
@@ -1150,7 +1172,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
     /// Pulls the peer's record pages, fetches what the store wants, and pushes the local
     /// store, within the windows of both sides.
     pub async fn exchange(&self) -> Result<RecordsExchanged, String> {
-        self.state.start_session(self.peer);
+        self.state.start_session(&self.key());
         let mut exchanged = RecordsExchanged {
             backstop: self.backstop().await?,
             ..RecordsExchanged::default()
@@ -1187,7 +1209,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             .map_err(|error| format!("class authorization records: {error}"))?;
         let (all, not_kit) = sizes(&envelopes, &classes);
         self.state
-            .received(self.peer, self.peer_class, all, not_kit);
+            .received(&self.key(), self.peer_class, all, not_kit);
         let kept = self.state.backstop_filter(envelopes, &classes);
         let now = super::now_ms()?;
         let RecordAdmission {
@@ -1198,7 +1220,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
                 self.engine,
                 &mut conn,
                 self.ctx,
-                (self.peer, self.peer_class),
+                (&self.key(), self.peer_class),
                 stream,
                 kept,
                 now,
@@ -1222,7 +1244,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
     /// cannot be limited to kit envelopes, so pulling from a low peer stops with its low
     /// window; the source serves kit envelopes first, so they lead every later window.
     fn ingress_page(&self) -> Option<u32> {
-        let (normal, low) = self.state.receive_budget(self.peer, self.peer_class);
+        let (normal, low) = self.state.receive_budget(&self.key(), self.peer_class);
         let bytes = normal.bytes.min(low.bytes);
         if bytes == 0 || normal.envelopes.min(low.envelopes) == 0 {
             return None;
@@ -1235,7 +1257,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             .state
             .lock()
             .pulled
-            .get(self.peer)
+            .get(&self.key())
             .copied()
             .unwrap_or_default();
         loop {
@@ -1268,10 +1290,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             let empty = records.is_empty();
             exchanged.stored += self.take(records, Stream::Pull).await?;
             cursor = cursor_from_wire(&next)?;
-            self.state
-                .lock()
-                .pulled
-                .insert(self.peer.to_string(), cursor);
+            self.state.lock().pulled.insert(self.key(), cursor);
             if !more || empty {
                 exchanged.more |= more;
                 return Ok(());
@@ -1296,12 +1315,12 @@ impl<T: SyncTransport> RecordSession<'_, T> {
                 exchanged.more = true;
                 return Ok(());
             }
-            let skip = self.state.backed_off(self.peer);
+            let skip = self.state.backed_off(&self.key());
             let after = self
                 .state
                 .lock()
                 .wanted_after
-                .get(self.peer)
+                .get(&self.key())
                 .cloned()
                 .unwrap_or_default();
             let (wants, next) = {
@@ -1331,10 +1350,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
                 ControlMessage::SyncRecordFound { records } => Some(records),
                 _ => None,
             })?;
-            self.state
-                .lock()
-                .wanted_after
-                .insert(self.peer.to_string(), next);
+            self.state.lock().wanted_after.insert(self.key(), next);
             let records = ops_from_wire(&records)?;
             let stored = self.take(records, Stream::Wanted).await?;
             exchanged.stored += stored;
@@ -1356,7 +1372,7 @@ impl<T: SyncTransport> RecordSession<'_, T> {
                 .iter()
                 .map(|writer| writer.as_bytes().to_vec()),
         );
-        let peer = inner.backoff.entry(self.peer.to_string()).or_default();
+        let peer = inner.backoff.entry(self.key()).or_default();
         for key in keys {
             let backoff = peer.entry(key).or_default();
             backoff.wait = (backoff.wait.max(1) * 2).min(MAX_BACKOFF_SESSIONS);
@@ -1371,10 +1387,10 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             .state
             .lock()
             .pushed
-            .get(self.peer)
+            .get(&self.key())
             .copied()
             .unwrap_or_default();
-        let budget = self.state.serve_budget(self.peer);
+        let budget = self.state.serve_budget(&self.key());
         let mut spent = 0usize;
         loop {
             let page = {
@@ -1400,12 +1416,9 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             };
             spent += bytes.iter().map(Vec::len).sum::<usize>();
             self.state
-                .served(self.peer, bytes.iter().map(Vec::len).sum(), bytes.len());
+                .served(&self.key(), bytes.iter().map(Vec::len).sum(), bytes.len());
             cursor = page.cursor;
-            self.state
-                .lock()
-                .pushed
-                .insert(self.peer.to_string(), cursor);
+            self.state.lock().pushed.insert(self.key(), cursor);
             self.send_missing(missing, exchanged).await?;
             if !page.more {
                 return Ok(());

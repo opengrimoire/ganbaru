@@ -6,6 +6,7 @@
 //! desktop and in an app-private file on Android. Everything else is vault SQLite state.
 
 pub(crate) mod card;
+pub(crate) mod collaboration;
 pub(crate) mod identity;
 #[cfg(any(desktop, test))]
 pub(crate) mod mailbox;

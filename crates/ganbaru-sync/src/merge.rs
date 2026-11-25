@@ -578,6 +578,49 @@ async fn forget(
     Ok(())
 }
 
+/// What [`keep_create`] settles a Create with, besides the Create itself.
+#[derive(Clone, Copy)]
+struct Settle<'a> {
+    /// What the Create's operation saw.
+    context: &'a VersionVector,
+    /// Whether the base versions it supersedes are kept as displaced, as [`apply_change`]
+    /// keeps superseded versions.
+    retain: bool,
+    /// Whether the Create restates the row's base versions, see [`restates_base`].
+    restates: bool,
+}
+
+/// Whether `change`, a Create of a row this replica holds, restates the versions the row
+/// brought from another space exactly: it carries the winner among those versions of every
+/// group they hold and nothing else. Only such a Create supersedes them. A Create with other
+/// content, such as one of a member who learned the key of a row the baseline has not yet
+/// restated, leaves the base in place, so no writer takes over a row whose content it did not
+/// restate. The base froze at the bind's cutoffs on every replica that holds it, so all agree.
+/// The caller also requires that the baseline judged the row restatable and that the writer
+/// writes for a device of the space's founder, so no writer restates a row it may not.
+async fn restates_base(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    batch: &mut Batch,
+    table: &TableSpec,
+    change: &Change,
+) -> SyncResult<bool> {
+    let versions = versions(engine, conn, table.id, change.row.as_str()).await?;
+    let mut base = Vec::with_capacity(versions.len());
+    for version in versions {
+        if !batch.writes_space(conn, version.writer).await? {
+            base.push(version);
+        }
+    }
+    let winners = winners(engine, table, &base);
+    Ok(winners.len() == change.groups.len()
+        && change.groups.iter().all(|group| {
+            winners
+                .get(&group.group)
+                .is_some_and(|winner| winner.hash == group.hash)
+        }))
+}
+
 /// Settles a Create of a group [`keeps_immutable`] leaves as it is against the Creates the
 /// group keeps, and returns whether its version enters. Of each writer the group keeps only the
 /// earliest Create. The Create enters unless it saw a kept Create, and is held back otherwise; a
@@ -591,8 +634,13 @@ async fn keep_create(
     table: &TableSpec,
     key: &str,
     create: &Stored,
-    context: &VersionVector,
+    settle: Settle<'_>,
 ) -> SyncResult<bool> {
+    let Settle {
+        context,
+        retain,
+        restates,
+    } = settle;
     let mut kept = kept_creates(conn, table.id, key, create.group).await?;
     if let Some(own) = kept
         .iter()
@@ -604,11 +652,39 @@ async fn keep_create(
         let own = kept.swap_remove(own);
         forget(conn, table.id, key, &own).await?;
     }
+    // A base version came with the row from another space, and a Create of the home space that
+    // restates the row there, see [`crate::seal::baseline`], supersedes it as any version of
+    // the home space does, so a replica that received the row only through its home space
+    // keeps the same versions as one that also held the base. Any other Create sees the base
+    // version as covered and is held back.
+    let mut home = Vec::with_capacity(kept.len());
     let mut covered = false;
+    for other in kept {
+        if batch.writes_space(conn, other.stored.writer).await? {
+            home.push(other);
+            continue;
+        }
+        if !restates {
+            covered = true;
+            continue;
+        }
+        if retain && !other.held {
+            displace(
+                engine,
+                conn,
+                table,
+                key,
+                other.stored.clone(),
+                create.writer,
+                create.seq,
+            )
+            .await?;
+        }
+        forget(conn, table.id, key, &other).await?;
+    }
+    let kept = home;
     for other in &kept {
-        if context.covers(&other.stored.writer, other.stored.seq)
-            || !batch.writes_space(conn, other.stored.writer).await?
-        {
+        if context.covers(&other.stored.writer, other.stored.seq) {
             covered = true;
             break;
         }
@@ -618,7 +694,7 @@ async fn keep_create(
         return Ok(false);
     }
     // Clocks are not checked against what an operation saw, so every version is asked; the
-    // group keeps at most one per writer. Base versions were all asked above.
+    // group keeps at most one per writer.
     for other in kept {
         if other.held {
             continue;
@@ -861,6 +937,12 @@ pub(crate) async fn apply_change(
         .execute(&mut *conn)
         .await?;
     }
+    let restates = change.action == ChangeAction::Create
+        && !created
+        && table.groups.iter().any(|spec| keeps_immutable(table, spec))
+        && crate::seal::baseline::founder_restates(conn, batch.space, table.id, key, writer)
+            .await?
+        && restates_base(engine, conn, batch, table, change).await?;
     let mut upserts = Vec::with_capacity(change.groups.len());
     for group in &change.groups {
         let spec = table
@@ -875,7 +957,12 @@ pub(crate) async fn apply_change(
                 hash: group.hash,
                 value: Some(group.value.clone()),
             };
-            if keep_create(engine, conn, batch, table, key, &create, context).await? {
+            let settled = Settle {
+                context,
+                retain,
+                restates,
+            };
+            if keep_create(engine, conn, batch, table, key, &create, settled).await? {
                 upserts.push((group, spec));
             }
             continue;

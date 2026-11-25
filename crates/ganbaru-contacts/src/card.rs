@@ -9,6 +9,7 @@
 use crate::display_text::{DisplayTextError, validate_display_text};
 use crate::encryption::{ENCRYPTION_KEY_BYTES, PersonEncryptionKey};
 use crate::identity::{PUBLIC_KEY_BYTES, PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, verify};
+use crate::relay::RelayAddress;
 use crate::request::CARD_NONCE_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -102,8 +103,8 @@ pub struct ContactCard {
 /// Where a person's relay mailbox can be reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardMailbox {
-    /// Relay address, a host and port without a scheme.
-    pub relay_address: String,
+    /// Relay host and port, checked to be a dialable external address when built.
+    pub relay_address: RelayAddress,
     /// SHA-256 fingerprint of the relay's TLS certificate.
     pub relay_pin: [u8; RELAY_PIN_BYTES],
     /// Random id of the mailbox on that relay; rotated by issuing a new card.
@@ -143,19 +144,6 @@ fn validate_fields(card: &ContactCard) -> Result<(), CardError> {
     if card.color > MAX_COLOR {
         return Err(CardError::Bounds);
     }
-    if let Some(mailbox) = &card.mailbox {
-        if mailbox.relay_address.is_empty() || mailbox.relay_address.len() > MAX_RELAY_ADDRESS_BYTES
-        {
-            return Err(CardError::Bounds);
-        }
-        if !mailbox
-            .relay_address
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic())
-        {
-            return Err(CardError::Field);
-        }
-    }
     match validate_display_text(&card.display_name, MAX_DISPLAY_NAME_BYTES) {
         Ok(()) => Ok(()),
         Err(DisplayTextError::TooLong) => Err(CardError::Bounds),
@@ -187,8 +175,8 @@ fn encode_unsigned(card: &ContactCard) -> Vec<u8> {
     match &card.mailbox {
         Some(mailbox) => {
             bytes.push(1);
-            bytes.push(mailbox.relay_address.len() as u8);
-            bytes.extend_from_slice(mailbox.relay_address.as_bytes());
+            bytes.push(mailbox.relay_address.as_str().len() as u8);
+            bytes.extend_from_slice(mailbox.relay_address.as_str().as_bytes());
             bytes.extend_from_slice(&mailbox.relay_pin);
             bytes.extend_from_slice(&mailbox.mailbox_id);
         }
@@ -281,7 +269,7 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
     let mailbox = match cursor.take_u8()? {
         0 => None,
         1 => {
-            let relay_address = cursor.take_string(MAX_RELAY_ADDRESS_BYTES)?;
+            let relay_address = RelayAddress::parse(&cursor.take_string(MAX_RELAY_ADDRESS_BYTES)?)?;
             let mut relay_pin = [0u8; RELAY_PIN_BYTES];
             relay_pin.copy_from_slice(cursor.take(RELAY_PIN_BYTES)?);
             let mut mailbox_id = [0u8; MAILBOX_ID_BYTES];

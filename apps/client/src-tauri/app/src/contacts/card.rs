@@ -540,7 +540,11 @@ mod tests {
             coordinator_fingerprint: Some([2u8; 32]),
             encryption_key: key.encryption_key_pair().public_key(),
             mailbox: Some(ganbaru_contacts::CardMailbox {
-                relay_address: "r".repeat(ganbaru_contacts::MAX_RELAY_ADDRESS_BYTES),
+                relay_address: ganbaru_contacts::RelayAddress::parse(&format!(
+                    "{}:65535",
+                    "r".repeat(ganbaru_contacts::MAX_RELAY_ADDRESS_BYTES - 6)
+                ))
+                .unwrap(),
                 relay_pin: [3u8; ganbaru_contacts::RELAY_PIN_BYTES],
                 mailbox_id: [4u8; ganbaru_contacts::MAILBOX_ID_BYTES],
             }),

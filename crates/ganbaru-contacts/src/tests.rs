@@ -2,10 +2,10 @@ use crate::{
     CARD_TEXT_PREFIX, CARD_VERSION, CardError, CardMailbox, ContactCard, ENCRYPTION_KEY_BYTES,
     MAILBOX_ID_BYTES, MAX_CARD_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_ENDPOINT_HINT_BYTES,
     MAX_RELAY_ADDRESS_BYTES, PersonEncryptionKey, PersonKeyPair, PersonPublicKey, RELAY_PIN_BYTES,
-    SIGNATURE_BYTES, STORED_TIME_FORMAT, SignatureError, TrustKind, decode_card, decode_card_text,
-    decode_nonce, encode_nonce, is_stored_timestamp, is_valid_public_key_text,
-    is_valid_request_window, nonces_match, request_signature_payload, sign_card,
-    status_signature_payload, verification_code, verify,
+    RelayAddress, RelayHost, SIGNATURE_BYTES, STORED_TIME_FORMAT, SignatureError, TrustKind,
+    decode_card, decode_card_text, decode_nonce, encode_nonce, is_stored_timestamp,
+    is_valid_public_key_text, is_valid_request_window, nonces_match, request_signature_payload,
+    sign_card, status_signature_payload, verification_code, verify,
 };
 use chrono::{TimeZone, Utc};
 
@@ -501,7 +501,7 @@ fn resign(mut body: Vec<u8>, key: &PersonKeyPair) -> Vec<u8> {
 
 fn sample_mailbox() -> CardMailbox {
     CardMailbox {
-        relay_address: "relay.example.org:8443".to_string(),
+        relay_address: RelayAddress::parse("relay.example.org:8443").unwrap(),
         relay_pin: [0x5a; RELAY_PIN_BYTES],
         mailbox_id: [0xa5; MAILBOX_ID_BYTES],
     }
@@ -603,7 +603,11 @@ fn the_largest_card_fits_the_card_bound_and_every_text_form_bound() {
         display_name: "a".repeat(MAX_DISPLAY_NAME_BYTES),
         endpoint_hint: "h".repeat(MAX_ENDPOINT_HINT_BYTES),
         mailbox: Some(CardMailbox {
-            relay_address: "r".repeat(MAX_RELAY_ADDRESS_BYTES),
+            relay_address: RelayAddress::parse(&format!(
+                "{}:65535",
+                "r".repeat(MAX_RELAY_ADDRESS_BYTES - 6)
+            ))
+            .unwrap(),
             ..sample_mailbox()
         }),
         ..sample_card(&key)
@@ -665,25 +669,17 @@ fn signing_refuses_an_encryption_key_the_person_key_does_not_derive() {
 #[test]
 fn mailbox_fields_are_bounded_and_the_flag_is_strict() {
     let (_, key) = PersonKeyPair::generate().unwrap();
-    for address in [String::new(), "r".repeat(MAX_RELAY_ADDRESS_BYTES + 1)] {
-        let card = ContactCard {
-            mailbox: Some(CardMailbox {
-                relay_address: address,
-                ..sample_mailbox()
-            }),
-            ..sample_card(&key)
-        };
-        assert_eq!(sign_card(&card, &key), Err(CardError::Bounds));
-    }
+    assert_eq!(RelayAddress::parse(""), Err(CardError::Bounds));
+    assert_eq!(
+        RelayAddress::parse(&"r".repeat(MAX_RELAY_ADDRESS_BYTES + 1)),
+        Err(CardError::Bounds)
+    );
     for address in ["relay example", "relay\u{0}", "rélay.example", "relay\n"] {
-        let card = ContactCard {
-            mailbox: Some(CardMailbox {
-                relay_address: address.to_string(),
-                ..sample_mailbox()
-            }),
-            ..sample_card(&key)
-        };
-        assert_eq!(sign_card(&card, &key), Err(CardError::Field), "{address:?}");
+        assert_eq!(
+            RelayAddress::parse(address),
+            Err(CardError::Field),
+            "{address:?}"
+        );
     }
 
     let signed = sign_card(&sample_card(&key), &key).unwrap();
@@ -754,4 +750,108 @@ fn a_tampered_mailbox_fails_the_signature() {
             "{from_end}"
         );
     }
+}
+
+/// Encodes a validly signed card whose mailbox carries `address` as raw bytes, bypassing the
+/// typed address so a hostile issuer can be simulated.
+fn card_with_raw_relay_address(key: &PersonKeyPair, address: &str) -> Vec<u8> {
+    let card = ContactCard {
+        mailbox: Some(sample_mailbox()),
+        ..sample_card(key)
+    };
+    let signed = sign_card(&card, key).unwrap();
+    let old_length = sample_mailbox().relay_address.as_str().len();
+    let flag = signed.bytes.len() - SIGNATURE_BYTES - 8 - (1 + 1 + old_length + 32 + 16);
+    let tail_start = flag + 2 + old_length;
+    let mut bytes = signed.bytes[..flag + 1].to_vec();
+    bytes.push(address.len() as u8);
+    bytes.extend_from_slice(address.as_bytes());
+    bytes.extend_from_slice(&signed.bytes[tail_start..]);
+    resign(bytes, key)
+}
+
+#[test]
+fn a_signed_card_with_an_undialable_relay_address_is_refused() {
+    let (_, key) = PersonKeyPair::generate().unwrap();
+    let hostile = [
+        "https://relay.example.org:443",
+        "relay.example.org",
+        "relay.example.org:",
+        "relay.example.org:0",
+        "relay.example.org:65536",
+        "relay.example.org:+80",
+        "relay.example.org:80/path",
+        "user@relay.example.org:80",
+        "relay.example.org:80?x",
+        "localhost:22",
+        "LOCALHOST:22",
+        "app.localhost:22",
+        "127.0.0.1:631",
+        "127.1.2.3:631",
+        "0.0.0.0:80",
+        "0.1.2.3:80",
+        "224.0.0.1:80",
+        "169.254.169.254:80",
+        "255.255.255.255:80",
+        "127.1:80",
+        "2130706433:80",
+        "[::1]:8080",
+        "[::]:80",
+        "[ff02::1]:80",
+        "[fe80::1]:80",
+        "[febf::1]:80",
+        "[::ffff:127.0.0.1]:80",
+        "[::ffff:169.254.1.1]:80",
+        "::1:8080",
+        "[::1]",
+        "[::1]8080",
+        "[2001:db8::1]:80:90",
+        "-relay.example.org:80",
+        "relay-.example.org:80",
+        "relay..example.org:80",
+        "relay.example.org.:80",
+        "re_lay.example.org:80",
+        ":80",
+    ];
+    for address in hostile {
+        assert_eq!(
+            RelayAddress::parse(address),
+            Err(CardError::Field),
+            "{address:?}"
+        );
+        let bytes = card_with_raw_relay_address(&key, address);
+        assert_eq!(decode_card(&bytes), Err(CardError::Field), "{address:?}");
+    }
+}
+
+#[test]
+fn dns_names_and_external_or_private_ip_literals_are_accepted_as_relay_addresses() {
+    let (_, key) = PersonKeyPair::generate().unwrap();
+    for address in [
+        "relay.example.org:8443",
+        "Relay-1.Example.org:1",
+        "relay:65535",
+        "8.8.8.8:443",
+        "192.168.1.20:8443",
+        "10.0.0.5:8443",
+        "172.16.4.2:8443",
+        "[2001:db8::1]:8443",
+        "[fd00::5]:8443",
+        "[2606:4700:4700::1111]:443",
+    ] {
+        let parsed = RelayAddress::parse(address).unwrap_or_else(|_| panic!("{address:?}"));
+        assert_eq!(parsed.as_str(), address);
+        let bytes = card_with_raw_relay_address(&key, address);
+        let decoded = decode_card(&bytes).unwrap_or_else(|_| panic!("{address:?}"));
+        assert_eq!(decoded.card.mailbox.unwrap().relay_address, parsed);
+    }
+    let name = RelayAddress::parse("relay.example.org:8443").unwrap();
+    assert_eq!(
+        name.host(),
+        &RelayHost::Name("relay.example.org".to_string())
+    );
+    assert_eq!(name.port(), 8443);
+    let v6 = RelayAddress::parse("[2001:db8::1]:443").unwrap();
+    assert_eq!(v6.host(), &RelayHost::Ip("2001:db8::1".parse().unwrap()));
+    assert_eq!(v6.port(), 443);
 }

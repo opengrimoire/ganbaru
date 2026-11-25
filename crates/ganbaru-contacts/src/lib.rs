@@ -7,6 +7,7 @@ mod card;
 mod display_text;
 mod encryption;
 mod identity;
+mod relay;
 mod request;
 mod trust;
 
@@ -29,6 +30,7 @@ pub use identity::{
     SignatureError, is_contact_id, is_small_order_public_key, is_valid_public_key_text,
     nonces_match, random_bytes, verify,
 };
+pub use relay::{RelayAddress, RelayHost};
 pub use request::{
     CARD_NONCE_BYTES, CLOCK_TOLERANCE_DAYS, REQUEST_SIGNATURE_DOMAIN, REQUEST_TTL_DAYS,
     STATUS_SIGNATURE_DOMAIN, STORED_TIME_FORMAT, decode_nonce, encode_nonce, is_stored_timestamp,

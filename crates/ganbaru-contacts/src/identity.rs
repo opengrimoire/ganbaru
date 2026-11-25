@@ -189,6 +189,7 @@ impl PersonKeyPair {
         let seed = pkcs8
             .get(PKCS8_SEED_RANGE)
             .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+            .map(zeroize::Zeroizing::new)
             .ok_or(SignatureError::InvalidKey)?;
         let restored = Self::from_seed(&seed)?;
         if restored.signing.public_key().as_ref() != signing.public_key().as_ref() {

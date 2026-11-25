@@ -139,6 +139,18 @@ impl Shared {
         index: usize,
         seed: u8,
     ) -> Identity {
+        self.enroll_as(replica, index, seed, DeviceRole::Member)
+            .await
+    }
+
+    /// Enrolls device `index` in the space with `role` and returns a writer of that device.
+    pub(super) async fn enroll_as(
+        &mut self,
+        replica: &mut Replica,
+        index: usize,
+        seed: u8,
+        role: DeviceRole,
+    ) -> Identity {
         let admin = anchor_admin(&replica.person);
         let proposal = sign_proposal(
             &Proposal {
@@ -146,7 +158,7 @@ impl Shared {
                 charter: self.charter,
                 author: admin.public_key(),
                 created_at_ms: replica.now_ms as i64,
-                entry: enroll_entry(&replica.person, index, DeviceRole::Member),
+                entry: enroll_entry(&replica.person, index, role),
             },
             &admin,
         )
@@ -188,13 +200,19 @@ impl Shared {
         .unwrap();
     }
 
+    /// Seals the replica's captures for the space: as the space's anchor on the device that
+    /// anchors it, which emits the baseline, and as [`Self::writer`] elsewhere.
     pub(super) async fn seal(&mut self, replica: &mut Replica) -> SealReport {
+        let writer = match replica.device_id == ANCHOR_DEVICE_ID {
+            true => &mut self.anchor,
+            false => &mut self.writer,
+        };
         replica
             .engine
             .seal(
                 &mut replica.conn,
                 &self.ctx,
-                &mut self.writer.local(),
+                &mut writer.local(),
                 replica.now_ms,
             )
             .await

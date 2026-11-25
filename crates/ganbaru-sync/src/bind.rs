@@ -95,7 +95,7 @@ pub(crate) async fn refusal(
 }
 
 /// The table whose rows root scopes of `kind`.
-fn root_table(engine: &Engine, kind: ScopeKind) -> Option<TableId> {
+pub(crate) fn root_table(engine: &Engine, kind: ScopeKind) -> Option<TableId> {
     engine
         .manifest()
         .scopes

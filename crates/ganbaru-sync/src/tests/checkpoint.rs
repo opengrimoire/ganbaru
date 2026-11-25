@@ -6,12 +6,15 @@
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::checkpoint::seal_checkpoint;
 use ganbaru_sync_contracts::{
-    AccessLevel, ChildSpace, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionKeyPair,
-    Entry, RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership, VersionVector,
+    AccessLevel, Change, ChangeAction, ChildSpace, Content, DeviceCertificate, DeviceKeyPair,
+    DeviceKind, EncryptionKeyPair, Entry, Envelope, Field, GroupValue, RowKey, ScopeKind,
+    ScopeRoot, SpaceId, SpaceMembership, Value, VersionVector,
 };
 
+use super::authorization;
+use super::bind::{MESSAGE, agent_message_sql};
 use super::block_on;
-use super::containment::next_op;
+use super::containment::{next_op, receive};
 use super::people::{admit, guest, propose_in_child, proven_device, tls_identity};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{ANCHOR_DEVICE_ID, Identity, Replica, anchor_device_key, device_key, person};
@@ -19,9 +22,11 @@ use super::seal_firewall::{NOTE_SQL, Shared, row_space, sealed_create};
 use crate::checkpoint::{
     MAX_CHECKPOINT_OPERATIONS, MAX_STORE_ROUNDS, decode_operations, encode_payload,
 };
-use crate::manifest::vault::{projects, quick_notes};
+use crate::manifest::vault::{chat, projects, quick_notes};
+use crate::merge;
 use crate::{
-    CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, StoreRefusal, SyncError,
+    CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, SpaceContext, StoreRefusal,
+    SyncError,
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
@@ -65,6 +70,9 @@ enum Rows {
     /// The rows are sealed into the founder's personal space first, then the second statement,
     /// and the space is bound over them through the parent's log.
     Bound(&'static str),
+    /// The rows are sealed into the founder's personal space and bound, and the second
+    /// statement runs after the bind, before the baseline seals.
+    ChangedAfterBind(&'static str),
 }
 
 async fn source(salt: u8, tasks: u32) -> Source {
@@ -110,8 +118,19 @@ async fn source_with(salt: u8, sql: &str, rows: Rows) -> Source {
             }
             bind_project(&mut founder, &shared).await;
         }
+        Rows::ChangedAfterBind(then) => {
+            founder.exec(sql).await;
+            assert!(founder.seal().await.unwrap().invalid_rows.is_empty());
+            bind_project(&mut founder, &shared).await;
+            founder.exec(then).await;
+        }
     }
     assert!(shared.seal(&mut founder).await.invalid_rows.is_empty());
+    admit_guest(founder, shared, salt).await
+}
+
+/// A [`Source`] of `founder` and its `shared` space that admits a guest device with edit access.
+async fn admit_guest(mut founder: Replica, mut shared: Shared, salt: u8) -> Source {
     let holder = guest(salt);
     let encryption = EncryptionKeyPair::generate().unwrap();
     let owner = anchor_device_key(&person());
@@ -294,8 +313,8 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         assert_eq!(joiner.applied_vector().await, imported.applied);
         joiner.exec(&task_sql("task-guest", "Review", 9)).await;
         assert!(joiner.seal().await.unwrap().invalid_rows.is_empty());
-        let Shared { ctx, writer, .. } = source.shared;
-        source.founder.hold(ctx, writer);
+        let Shared { ctx, anchor, .. } = source.shared;
+        source.founder.hold(ctx, anchor);
         source.founder.enter(space);
         source.founder.pull(&mut joiner).await;
         source
@@ -733,8 +752,8 @@ fn a_space_bound_over_existing_rows_carries_them_to_a_joiner_without_the_parent_
             .await;
         let edited = joiner.seal().await.unwrap();
         assert_eq!(edited.changes, 1, "{edited:?}");
-        let Shared { ctx, writer, .. } = source.shared;
-        source.founder.hold(ctx, writer);
+        let Shared { ctx, anchor, .. } = source.shared;
+        source.founder.hold(ctx, anchor);
         source.founder.enter(space);
         source.founder.pull(&mut joiner).await;
         assert_eq!(
@@ -781,7 +800,6 @@ fn a_bound_space_builds_no_checkpoint_until_its_baseline_seals() {
         let space = shared.ctx.space;
         let report = shared.seal(&mut founder).await;
         assert!(report.invalid_rows.is_empty(), "{report:?}");
-        assert_eq!(report.unrestated_rows, 0);
         assert_eq!(
             report.changes,
             live_rows_in(&mut founder, space).await.len()
@@ -841,7 +859,7 @@ fn an_out_of_scope_operation_is_held_and_never_materialized() {
         let escaping = next_op(
             &mut source.founder,
             &ctx,
-            &source.shared.writer,
+            &source.shared.anchor,
             vec![note],
             Vec::new(),
         )
@@ -1006,5 +1024,232 @@ fn a_source_that_compacted_the_space_builds_no_checkpoint() {
             .await
             .unwrap_err();
         assert!(matches!(error, SyncError::Compacted { .. }), "{error:?}");
+    });
+}
+
+/// `bytes` as SQLite's `hex()` spells them.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// A message in an agent's name bound before the cutoff is a row the baseline may not restate:
+/// the space leaves it out, builds a checkpoint without it, and the joiner imports the rest.
+#[test]
+fn a_bound_row_the_baseline_may_not_restate_is_left_out_of_the_checkpoint() {
+    block_on(async {
+        let sql = format!(
+            "{}{}{}",
+            project_sql(),
+            task_sql("task-1", "Write", 1),
+            agent_message_sql()
+        );
+        let mut source = source_with(0x7d, &sql, Rows::Bound("")).await;
+        let space = source.shared.ctx.space;
+        assert_eq!(
+            row_space(&mut source.founder, chat::MESSAGES_TABLE, MESSAGE).await,
+            Some(space)
+        );
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x7d).await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let joined = rows_in(&mut joiner, space).await;
+        let message = (i64::from(chat::MESSAGES_TABLE.0), MESSAGE.to_owned());
+        assert!(!joined.contains(&message), "{joined:?}");
+        assert!(joined.iter().any(|(_, key)| key == "task-1"), "{joined:?}");
+        assert_eq!(
+            joiner
+                .count("SELECT count(*) FROM chat_communication_messages")
+                .await,
+            0
+        );
+        joiner.check_invariants().await;
+    });
+}
+
+/// A bound row deleted after the bind and before the baseline is never published: the space
+/// holds no creation of it and the joiner imports the space without it.
+#[test]
+fn a_row_deleted_after_the_bind_never_reaches_the_checkpoint() {
+    block_on(async {
+        let sql = format!(
+            "{}{}{}",
+            project_sql(),
+            task_sql("task-1", "Write", 1),
+            task_sql("task-2", "Drop", 2)
+        );
+        let deleted = "DELETE FROM project_tasks WHERE id = 'task-2';";
+        let mut source = source_with(0x7e, &sql, Rows::ChangedAfterBind(deleted)).await;
+        let space = source.shared.ctx.space;
+        let creations = format!(
+            "SELECT count(*) FROM sync_row_creations c JOIN sync_writers w USING (writer_id)
+             WHERE w.space_id = X'{}' AND c.row_key = 'task-2'",
+            hex(space.as_bytes())
+        );
+        assert_eq!(source.founder.count(&creations).await, 0);
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x7e).await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let joined = rows_in(&mut joiner, space).await;
+        assert!(joined.iter().all(|(_, key)| key != "task-2"), "{joined:?}");
+        assert!(joined.iter().any(|(_, key)| key == "task-1"), "{joined:?}");
+        assert_eq!(
+            joiner
+                .count("SELECT count(*) FROM project_tasks WHERE id = 'task-2'")
+                .await,
+            0
+        );
+        joiner.check_invariants().await;
+    });
+}
+
+/// The genesis of `writer` in `ctx` at `revision`, sealed outside the engine after the shape of
+/// the first operation `source` holds there.
+async fn forged_genesis(
+    source: &mut Replica,
+    ctx: &SpaceContext,
+    writer: &Identity,
+    revision: u64,
+) -> Vec<u8> {
+    let first = source
+        .engine
+        .ops_after(&mut source.conn, ctx, &VersionVector::new(), 1 << 20)
+        .await
+        .unwrap()
+        .ops
+        .into_iter()
+        .next()
+        .unwrap();
+    let mut operation = Envelope::decode(&first).unwrap().operation().unwrap();
+    operation.writer = writer.id();
+    operation.seq = 1;
+    operation.header.authorization_revision = revision;
+    operation.header.dependencies = Vec::new();
+    operation.content = Content::Genesis(writer.certificate.clone());
+    operation.seal(&writer.key).unwrap().into_bytes()
+}
+
+/// The selected authorization revision of `space` on `replica`.
+async fn revision_of(replica: &mut Replica, space: SpaceId) -> u64 {
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(revision), 0) FROM sync_auth_selected WHERE space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_one(&mut replica.conn)
+    .await
+    .unwrap();
+    u64::try_from(revision).unwrap()
+}
+
+/// A Create of `key` carrying the winning version of every group `replica` holds with the
+/// title replaced, as a writer that learned the key could seal before the baseline.
+async fn racing_create(replica: &mut Replica, key: &str) -> Change {
+    let table = replica
+        .engine
+        .manifest()
+        .table(projects::TASKS_TABLE)
+        .unwrap();
+    let versions = merge::versions(&replica.engine, &mut replica.conn, table.id, key)
+        .await
+        .unwrap();
+    let groups = merge::winners(&replica.engine, table, &versions)
+        .into_values()
+        .map(|version| {
+            let fields = version
+                .value
+                .fields()
+                .iter()
+                .map(|field| match field {
+                    Field::Text(text) if text == "Write" => Field::Text("Raced".into()),
+                    other => other.clone(),
+                })
+                .collect();
+            GroupValue::new(table.id, version.group, Value::new(fields).unwrap())
+        })
+        .collect();
+    Change {
+        table: table.id,
+        row: RowKey::new(key).unwrap(),
+        action: ChangeAction::Create,
+        groups,
+        replaced_by: None,
+        cause: None,
+    }
+}
+
+/// A Create of a bound row from a writer of the space that does not emit the baseline, here
+/// another device of the sharer racing it, waits on a replica that holds the row's base until
+/// the baseline lands, so it never takes the row over there; afterwards it enters as a
+/// concurrent Create, as it does on a guest that joined from a checkpoint and never held the
+/// base, and the sharer, the holder, and the guest end with the same merge state.
+#[test]
+fn a_racing_create_of_a_bound_row_waits_for_the_baseline_and_converges_with_a_guest() {
+    block_on(async {
+        let mut founder = Replica::anchor(0, 0x7f).await;
+        let mut shared = Shared::found(&mut founder, PROJECT, 0x7f).await;
+        let space = shared.ctx.space;
+        founder
+            .exec(&format!(
+                "{}{}",
+                project_sql(),
+                task_sql("task-1", "Write", 1)
+            ))
+            .await;
+        founder.seal().await.unwrap();
+        bind_project(&mut founder, &shared).await;
+        let other = shared.enroll(&mut founder, 1, 0x80).await;
+        let revision = revision_of(&mut founder, space).await;
+        let genesis = forged_genesis(&mut founder, &shared.ctx, &other, revision).await;
+        let racing = authorization::seal_after(
+            &genesis,
+            &other.key,
+            Content::Changes(vec![racing_create(&mut founder, "task-1").await]),
+            revision,
+            founder.now_ms + 1,
+        );
+        let raced = vec![genesis, racing];
+        let mut holder = founder.clone_installation(2).await;
+        let title = "SELECT title FROM project_tasks WHERE id = 'task-1'";
+
+        let early = receive(&mut holder, &shared.ctx, &raced).await;
+        assert_eq!(early.changes, 0, "{early:?}");
+        assert_eq!(holder.scalar_text(title).await.as_deref(), Some("Write"));
+
+        let baseline = shared.seal(&mut founder).await;
+        assert!(baseline.invalid_rows.is_empty(), "{baseline:?}");
+        assert!(baseline.changes >= 2, "{baseline:?}");
+        let mut source = admit_guest(founder, shared, 0x7f).await;
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x7f).await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let ops = source
+            .founder
+            .engine
+            .ops_after(
+                &mut source.founder.conn,
+                &source.shared.ctx,
+                &VersionVector::new(),
+                1 << 20,
+            )
+            .await
+            .unwrap()
+            .ops;
+        receive(&mut holder, &source.shared.ctx, &ops).await;
+        receive(&mut source.founder, &source.shared.ctx, &raced).await;
+        receive(&mut joiner, &source.shared.ctx, &raced).await;
+
+        let state = merge_state_in(&mut source.founder, space).await;
+        assert_eq!(merge_state_in(&mut holder, space).await, state);
+        assert_eq!(merge_state_in(&mut joiner, space).await, state);
+        let expected = source.founder.scalar_text(title).await;
+        for replica in [&mut source.founder, &mut holder, &mut joiner] {
+            assert_eq!(replica.scalar_text(title).await, expected);
+            replica.check_invariants().await;
+        }
     });
 }

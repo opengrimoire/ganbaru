@@ -25,8 +25,9 @@
 //! operation without its body proves nothing about who wrote it. A space bound over rows that
 //! already lived in its parent carries them once its baseline restates them in its own log, see
 //! [`crate::seal::baseline`]; while a live row holds versions only the parent's log carries, it
-//! builds none and fails with [`CheckpointRefusal::ForeignVersions`]. A child space comes as its own
-//! checkpoint, which [`CheckpointImport::child_spaces`] lists from the imported log.
+//! builds none and fails with [`CheckpointRefusal::ForeignVersions`]. A row the baseline judged
+//! unrestatable stays out of the checkpoint, as it stays out of the space log. A child space
+//! comes as its own checkpoint, which [`CheckpointImport::child_spaces`] lists from the imported log.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -45,6 +46,7 @@ use crate::bind::JoinedRootRefusal;
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log;
 use crate::merge;
+use crate::seal::baseline;
 use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, local, materialize};
 
 /// Bytes of the length prefix of the charter, the operation count, and each operation.
@@ -237,14 +239,19 @@ pub(crate) fn decode_operations(mut bytes: &[u8]) -> Option<Vec<&[u8]>> {
 /// enroll. Writer ids are per space, so such a version came from another log, the parent's when
 /// a bind re-homed the row, until the space's baseline restates the row, see
 /// [`crate::seal::baseline`]. A row the bind re-homed already tombstoned stays behind, since
-/// the space log never carries it and no change of the space may name it.
+/// the space log never carries it and no change of the space may name it, and so does a row
+/// the baseline judged unrestatable.
 async fn foreign_version(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Option<(TableId, String)>> {
     let row: Option<(i64, String)> = sqlx::query_as(
         "SELECT r.table_id, r.row_key FROM sync_rows r
-         WHERE r.space_id = ?1 AND r.state = 'live' AND (
+         WHERE r.space_id = ?1 AND r.state = 'live'
+           AND NOT EXISTS (SELECT 1 FROM sync_baseline_verdicts b
+             WHERE b.space_id = ?1 AND b.table_id = r.table_id AND b.row_key = r.row_key
+               AND b.reason IS NOT NULL)
+           AND (
            (r.creation_pending = 0 AND NOT EXISTS (SELECT 1 FROM sync_row_creations c
              WHERE c.table_id = r.table_id AND c.row_key = r.row_key AND c.writer_id IN
                (SELECT writer_id FROM sync_writers WHERE space_id = ?1)))
@@ -383,6 +390,7 @@ impl Engine {
         if !may_build(&selection, device_id, &device_key.public_key()) {
             return Err(CheckpointRefusal::Builder.into());
         }
+        baseline::judge(self, &mut tx, ctx.space).await?;
         if let Some((table, key)) = foreign_version(&mut tx, ctx.space).await? {
             return Err(CheckpointRefusal::ForeignVersions { table, key }.into());
         }

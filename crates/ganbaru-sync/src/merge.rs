@@ -596,6 +596,8 @@ struct Settle<'a> {
 /// content, such as one of a member who learned the key of a row the baseline has not yet
 /// restated, leaves the base in place, so no writer takes over a row whose content it did not
 /// restate. The base froze at the bind's cutoffs on every replica that holds it, so all agree.
+/// The caller also requires that the baseline judged the row restatable and that the writer
+/// writes for a device of the space's founder, so no writer restates a row it may not.
 async fn restates_base(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -938,6 +940,8 @@ pub(crate) async fn apply_change(
     let restates = change.action == ChangeAction::Create
         && !created
         && table.groups.iter().any(|spec| keeps_immutable(table, spec))
+        && crate::seal::baseline::founder_restates(conn, batch.space, table.id, key, writer)
+            .await?
         && restates_base(engine, conn, batch, table, change).await?;
     let mut upserts = Vec::with_capacity(change.groups.len());
     for group in &change.groups {

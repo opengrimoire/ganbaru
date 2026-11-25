@@ -64,6 +64,9 @@ pub enum SyncError {
     AuthorizationStorageFull,
     /// A request names a row, group, or table the engine cannot act on.
     InvalidRequest(&'static str),
+    /// A share would move rows into a shared space that its baseline may not restate, each
+    /// named with its reason, see [`crate::Engine::check_shareable`].
+    Unrestatable(Vec<crate::seal::baseline::UnrestatableRow>),
     /// A replicated row of the named table still holds a `pending:` placeholder key, which a
     /// domain must replace with its final key before the transaction that inserted it commits.
     PendingKey(&'static str),
@@ -148,6 +151,17 @@ impl fmt::Display for SyncError {
                 "authorization storage is full; sync stores only recovery and contest records",
             ),
             Self::InvalidRequest(detail) => write!(formatter, "invalid sync request: {detail}"),
+            Self::Unrestatable(rows) => {
+                formatter.write_str("a share would move rows its baseline may not restate:")?;
+                for row in rows {
+                    write!(
+                        formatter,
+                        " row {} of table {} ({})",
+                        row.row_key, row.table.0, row.reason
+                    )?;
+                }
+                Ok(())
+            }
             Self::SealFirewall { table, row_key } => write!(
                 formatter,
                 "a seal reached row {row_key} of table {} outside the sealed space",

@@ -478,7 +478,9 @@ impl Engine {
     /// here of what they hold there, with no end date of its own, and an inherited grant of a
     /// person the parent no longer names, or of a child the parent no longer binds with
     /// inherited membership, is removed. A space parent entry names the parent in place of the
-    /// charter's and its bind, inheriting exactly when it says so. The child's owner is never
+    /// charter's and its bind, inheriting exactly when it says so and while the parent passes
+    /// the checks the anchor makes before it sequences one, which a parent that changed hands
+    /// or closed no longer passes. The child's owner is never
     /// mirrored. Each change is a person entry the anchor's device signs and sequences; a
     /// removal that ends a membership takes the next of `discovery_keys`. One pass sequences at
     /// most [`MAX_MIRRORED_PER_PASS`] entries, removals first, so a large parent never holds the
@@ -510,9 +512,15 @@ impl Engine {
             return Ok(Err(ProposalRejection::NotAnchor));
         }
         // A space parent entry replaces the charter's parent and its bind: the child inherits
-        // exactly when the entry says so.
-        let source = match child.state.parent_link() {
-            Some(link) => (link.membership == SpaceMembership::Inherit).then_some(link.parent),
+        // exactly when the entry says so, and only while the parent passes what the anchor
+        // checks before it sequences one, as followers cannot check it and an anchor that
+        // sequenced it may have been hostile, or the parent may have changed hands or closed.
+        let source = match child.state.parent_link().cloned() {
+            Some(link) => (link.membership == SpaceMembership::Inherit
+                && parent_refusal(conn, ctx.space, &child.state, &link)
+                    .await?
+                    .is_none())
+            .then_some(link.parent),
             None => Some(parent),
         };
         let linked = child.state.parent_link().is_some();

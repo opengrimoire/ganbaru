@@ -81,6 +81,8 @@ pub enum CollaborationError {
     CardMismatch,
     /// The contact card names no relay mailbox.
     NoMailbox,
+    /// The request echoes the nonce of a card this person no longer publishes.
+    StaleCard,
     /// The secure random source failed.
     Random,
 }
@@ -124,6 +126,7 @@ impl fmt::Display for CollaborationError {
             Self::WrongToken => "code token does not match",
             Self::CardMismatch => "contact card does not match the contact",
             Self::NoMailbox => "contact card names no mailbox",
+            Self::StaleCard => "request names an outdated contact card",
             Self::Random => "secure random source failed",
         };
         formatter.write_str(text)

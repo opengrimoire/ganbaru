@@ -1,6 +1,6 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
 //! a redeemed code, the trust scope checks on receipt, the limits, and the list of scope kinds
-//! that may be shared.
+//! that may be shared, and the checks on contact requests and responses that arrive by mailbox.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes
 //! under a fixed bound, refuses trailing bytes, and checks its signature against the key that
@@ -15,6 +15,7 @@
 mod acceptance;
 mod address;
 mod code;
+mod contact_mail;
 mod error;
 mod inbox;
 mod invitation;
@@ -36,6 +37,10 @@ pub use code::{
     CODE_ID_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES, CODE_VERSION,
     CodeBook, CodeId, CodeState, InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES,
     PendingApproval, REDEMPTION_SIGNATURE_DOMAIN, Redemption,
+};
+pub use contact_mail::{
+    MailboxContactAnswer, MailboxContactRequest, MailboxContactResponse, read_contact_request,
+    read_contact_response,
 };
 pub use error::CollaborationError;
 pub use inbox::{InvitationInbox, Receipt, ReceivedInvitation, ReceivedState, SenderStanding};

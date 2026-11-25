@@ -5,9 +5,10 @@
 //! a third person cannot forward someone else's invitation or acceptance as their own.
 
 use crate::acceptance::SignedAcceptance;
+use crate::contact_mail::check_message;
 use crate::error::CollaborationError;
 use crate::invitation::SignedInvitation;
-use ganbaru_sync_contracts::mailbox::{MailboxError, MailboxMessage, MailboxMessageKind};
+use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
 
 /// The mailbox message that carries `invitation` from its inviter, created at `now_ms`.
 pub fn invitation_message(
@@ -65,18 +66,4 @@ pub fn read_acceptance(
         return Err(CollaborationError::WrongSender);
     }
     Ok(acceptance)
-}
-
-fn check_message(
-    message: &MailboxMessage,
-    kind: MailboxMessageKind,
-    now_ms: i64,
-) -> Result<(), CollaborationError> {
-    if message.kind != kind {
-        return Err(MailboxError::UnsupportedKind(message.kind).into());
-    }
-    if !message.is_current(now_ms) {
-        return Err(MailboxError::Expired.into());
-    }
-    Ok(())
 }

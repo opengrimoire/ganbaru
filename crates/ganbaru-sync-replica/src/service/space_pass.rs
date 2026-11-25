@@ -84,6 +84,12 @@ pub struct SpaceStatus {
     /// Whether this device's join of the space ended, see [`super::join::ended_spaces`]. Such a
     /// space seals, exchanges, and serves nothing while every pass retries its purge.
     pub left: bool,
+    /// Whether the log names as the space's anchor another desktop that this device knows no
+    /// endpoint for: neither the peer book nor a joined invitation pinning the same device
+    /// and certificate names one, as after the anchor moved to a device this one never met.
+    /// Such a space reaches its anchor through no link, while a relay the space names still
+    /// carries it.
+    pub anchor_unreachable: bool,
     /// Why the last purge of a left space was refused, until a purge succeeds.
     pub purge_refusal: Option<PurgeRefusal>,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
@@ -107,6 +113,7 @@ impl SpaceStatus {
             closed: false,
             joining: false,
             left: false,
+            anchor_unreachable: false,
             purge_refusal: None,
             relay: None,
             problem: None,
@@ -250,18 +257,29 @@ fn shared_anchors(
         .collect()
 }
 
+/// The links [`shared_anchor_links`] made, and the anchors it could not link.
+#[derive(Default)]
+pub(super) struct SharedAnchorLinks {
+    pub(super) links: Vec<SpaceLink>,
+    /// The device ids of the anchors neither the peer book nor a joined invitation names an
+    /// endpoint for, see [`SpaceStatus::anchor_unreachable`].
+    pub(super) unreachable: BTreeSet<String>,
+}
+
 /// Links to the desktops that anchor a shared space this device is live in, one per device and
 /// certificate, leaving out this device and the devices in `linked`, which the pass already
-/// reaches. Only an anchor the peer book holds endpoints for is linked: the book keeps the
-/// person's own devices, so an anchor of another person is not dialed. The space handshake
-/// then names to each link only the spaces whose state shows that peer, so the anchor of one
-/// space learns nothing of the others.
+/// reaches. An anchor is dialed at the endpoints the peer book holds for it, which keeps the
+/// person's own devices, or else at the endpoints of a joined invitation whose anchor has the
+/// same device id and certificate fingerprint as the log's anchor, the rule the join itself
+/// dials by; an anchor neither names is not linked and is returned as unreachable. The space
+/// handshake then names to each link only the spaces whose state shows that peer, so the
+/// anchor of one space learns nothing of the others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
     own_device_id: &str,
     linked: &BTreeSet<String>,
-) -> Result<Vec<SpaceLink>, String> {
+) -> Result<SharedAnchorLinks, String> {
     let personal_space = personal.ctx.space;
     let views = {
         let mut conn = acquire(&personal.pool).await?;
@@ -281,7 +299,7 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
     };
     let anchors = shared_anchors(&views, own_device_id, linked);
     if anchors.is_empty() {
-        return Ok(Vec::new());
+        return Ok(SharedAnchorLinks::default());
     }
     let path = personal.files.peers_path();
     let book = blocking(move || {
@@ -290,28 +308,71 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
             .unwrap_or_default())
     })
     .await?;
+    let invited = invited_anchor_endpoints(&personal.pool).await?;
     let dialer = personal.host.dialer();
-    Ok(anchors
-        .into_iter()
-        .filter_map(|(device_id, fingerprint)| {
-            let endpoints = book.endpoints(&device_id);
-            (!endpoints.is_empty()).then(|| SpaceLink {
-                transport: LinkTransport::Member(MemberTransport {
-                    manager: manager.clone(),
-                    device_id: device_id.clone(),
-                    endpoints,
-                    fingerprint,
-                    dialer: dialer.clone(),
-                }),
-                ids: PeerIds {
-                    vault_id: personal.files.vault_id.clone(),
-                    space_id: personal_space.to_hex(),
-                    device_id: own_device_id.to_string(),
-                },
-                device_id,
-            })
-        })
-        .collect())
+    let mut result = SharedAnchorLinks::default();
+    for (device_id, fingerprint) in anchors {
+        let mut endpoints = book.endpoints(&device_id);
+        if endpoints.is_empty() {
+            endpoints = invited
+                .get(&(device_id.clone(), fingerprint.clone()))
+                .cloned()
+                .unwrap_or_default();
+        }
+        if endpoints.is_empty() {
+            result.unreachable.insert(device_id);
+            continue;
+        }
+        result.links.push(SpaceLink {
+            transport: LinkTransport::Member(MemberTransport {
+                manager: manager.clone(),
+                device_id: device_id.clone(),
+                endpoints,
+                fingerprint,
+                dialer: dialer.clone(),
+            }),
+            ids: PeerIds {
+                vault_id: personal.files.vault_id.clone(),
+                space_id: personal_space.to_hex(),
+                device_id: own_device_id.to_string(),
+            },
+            device_id,
+        });
+    }
+    Ok(result)
+}
+
+/// The dialable endpoints each joined invitation names for its anchor, by the anchor's device
+/// id and certificate fingerprint, so an anchor is dialed there only while the log names the
+/// identity the invitation pinned.
+async fn invited_anchor_endpoints(
+    pool: &SqlitePool,
+) -> Result<BTreeMap<(String, String), Vec<String>>, String> {
+    let stored = super::join::load_records(pool).await?;
+    let mut endpoints = BTreeMap::new();
+    for record in stored.joins.values() {
+        if !matches!(
+            record.status,
+            ganbaru_collaboration::JoinStatus::Joined { .. }
+        ) {
+            continue;
+        }
+        let Some(received) = stored.inbox.get(&record.invitation) else {
+            continue;
+        };
+        let anchor = &received.invitation.invitation.anchor;
+        let dialable = super::join::dialable(&anchor.endpoints);
+        if !dialable.is_empty() {
+            endpoints.insert(
+                (
+                    anchor.device_id.clone(),
+                    fingerprint_hex(&anchor.tls_fingerprint),
+                ),
+                dialable,
+            );
+        }
+    }
+    Ok(endpoints)
 }
 
 /// A peer this device reached in this pass: the coordinator, the anchor server, or a desktop
@@ -331,6 +392,8 @@ pub(super) struct RunOptions<'a> {
     /// Whether the spaces run their relay step, which a paused sync skips.
     pub(super) relay: bool,
     pub(super) records: &'a RecordExchange,
+    /// The anchors [`shared_anchor_links`] could not link.
+    pub(super) unreachable_anchors: &'a BTreeSet<String>,
 }
 
 /// What one pass of one space did.
@@ -618,6 +681,7 @@ impl Spaces {
                 assets: &assets,
                 may_sequence: options.may_sequence,
                 relay: options.relay,
+                unreachable_anchors: options.unreachable_anchors,
                 turn: index == turn,
                 runtime,
             };
@@ -782,6 +846,8 @@ struct SpacePass<'a, 's, H: SyncHost> {
     may_sequence: bool,
     /// Whether the space runs its relay step.
     relay: bool,
+    /// The anchors of shared spaces that no link reaches for want of an endpoint.
+    unreachable_anchors: &'a BTreeSet<String>,
     /// Whether the space runs stability and compaction in this pass.
     turn: bool,
     runtime: &'a RuntimeState,
@@ -817,6 +883,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .as_ref()
                 .is_some_and(|view| view.closed_revision.is_some());
         state.status.joining = self.joining().await?;
+        state.status.anchor_unreachable = head
+            .view
+            .as_ref()
+            .is_some_and(|view| self.unreachable_anchors.contains(&view.anchor_device_id));
         if !state.status.removed && !state.status.joining {
             session.ensure_writer(&mut state.writer).await?;
         }
@@ -1063,8 +1133,19 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             || !self.may_sequence
             || !self.session.anchors_here(self.manager).await?
         {
+            // A log that closed the space ends every proposal, which the outbox then drops, while
+            // any other refusal waits for the chain or the anchor to move on.
+            let closed_log = read_head(self.session)
+                .await?
+                .view
+                .is_some_and(|view| view.closed_revision.is_some());
+            let rejection = if closed_log {
+                ProposalRejection::SpaceClosed
+            } else {
+                ProposalRejection::NotAnchor
+            };
             for request in requests {
-                let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
+                let _ = request.reply.send(Ok(Err(rejection)));
             }
             return Ok(false);
         }

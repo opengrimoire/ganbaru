@@ -1918,6 +1918,7 @@ impl ServiceState {
             });
         }
         links.extend(server_space_link);
+        let mut unreachable_anchors = BTreeSet::new();
         if !view.paused {
             // The coordinator is reached through its pin, never as a member link.
             let linked: BTreeSet<String> = links
@@ -1933,7 +1934,10 @@ impl ServiceState {
             )
             .await
             {
-                Ok(anchors) => links.extend(anchors),
+                Ok(anchors) => {
+                    links.extend(anchors.links);
+                    unreachable_anchors = anchors.unreachable;
+                }
                 Err(error) => eprintln!("sync: link the anchors of shared spaces: {error}"),
             }
         }
@@ -1950,6 +1954,7 @@ impl ServiceState {
                     may_sequence: spaces_may_sequence,
                     relay: !view.paused,
                     records: &self.records,
+                    unreachable_anchors: &unreachable_anchors,
                 },
                 runtime,
                 view,

@@ -31,7 +31,8 @@ fn a_grant_round_trips_at_its_fixed_length_and_hides_its_secret() {
     assert_eq!(CheckpointGrant::decode(&bytes).unwrap(), grant);
     let shown = format!("{grant:?}");
     assert!(!shown.contains("secret"));
-    assert!(!shown.contains("2, 2"));
+    assert!(!shown.contains(&format!("{:?}", grant.secret)[1..]));
+    assert!(!shown.contains(&ganbaru_sync_contracts::ids::hex(&grant.secret)));
 }
 
 #[test]

@@ -7,6 +7,7 @@
 mod enrollment;
 mod follow_anchor;
 mod own_devices;
+mod two_people;
 
 use super::{install_shared_charter, shared_anchors, unknown_proposal_space};
 use crate::assets::{AssetStore, ContentAddressedStore};
@@ -72,8 +73,11 @@ where
         .expect("the test passes");
 }
 
+/// Seed of the person every device of a test belongs to unless it names another.
+const PERSON_SEED: [u8; 32] = [7; 32];
+
 fn person() -> PersonKeyPair {
-    PersonKeyPair::from_seed(&[7; 32]).expect("test person seed")
+    PersonKeyPair::from_seed(&PERSON_SEED).expect("test person seed")
 }
 
 /// What a dial named: the space handshake, or a request for one space.
@@ -182,6 +186,16 @@ struct HostParts {
     dialer: Arc<dyn SyncDialer>,
     /// Whether the host opens the person key, as a desktop does and a server never does.
     holds_person_key: bool,
+    /// Seed of the person key the vault's identity names.
+    person_seed: [u8; 32],
+    /// The vault the device replicates.
+    vault_id: String,
+}
+
+impl HostParts {
+    fn person(&self) -> PersonKeyPair {
+        PersonKeyPair::from_seed(&self.person_seed).expect("test person seed")
+    }
 }
 
 impl Drop for HostParts {
@@ -234,7 +248,7 @@ impl SyncHost for TestHost {
         &self,
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
-        let person = person();
+        let person = self.0.person();
         Ok((self.0.holds_person_key && person.public_key() == *public_key).then_some(person))
     }
 
@@ -261,7 +275,7 @@ impl SyncHost for TestHost {
     }
 
     fn active_vault_id(&self) -> Result<String, String> {
-        Ok(VAULT_ID.to_string())
+        Ok(self.0.vault_id.clone())
     }
 
     fn active_vault_path(&self) -> Result<PathBuf, String> {
@@ -307,6 +321,18 @@ impl Device {
         dialer: Arc<dyn SyncDialer>,
         holds_person_key: bool,
     ) -> Self {
+        Self::of_person(device_id, dialer, holds_person_key, PERSON_SEED, VAULT_ID).await
+    }
+
+    /// A device of the person `person_seed` derives, with a migrated vault `vault_id` that
+    /// holds that person's identity, opening the person key when `holds_person_key`.
+    async fn of_person(
+        device_id: &str,
+        dialer: Arc<dyn SyncDialer>,
+        holds_person_key: bool,
+        person_seed: [u8; 32],
+        vault_id: &str,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
             "ganbaru-space-pass-{device_id}-{}-{}",
@@ -328,6 +354,8 @@ impl Device {
             keys: Arc::default(),
             dialer,
             holds_person_key,
+            person_seed,
+            vault_id: vault_id.to_string(),
         }));
         let database = host.active_database_path().expect("database path");
         ganbaru_db::test_support::write_migrated_database(&database)
@@ -338,7 +366,7 @@ impl Device {
             "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
              VALUES (1, ?, '2026-01-01T00:00:00Z')",
         )
-        .bind(person().public_key().to_text())
+        .bind(host.0.person().public_key().to_text())
         .execute(&pool)
         .await
         .expect("insert person identity");
@@ -476,20 +504,20 @@ async fn link_to(coordinator: &Device, device: &Device, label: &str) {
         .pairing()
         .create_invitation(
             "127.0.0.1:9".parse().expect("endpoint"),
-            VAULT_ID.to_string(),
+            coordinator.host.0.vault_id.clone(),
             protocol::test_compatibility(),
             now,
         )
         .expect("create invitation");
     let certificate = device.host.pairing().certificate().expect("certificate");
-    let device_key = ensure_device_key(&device.host, VAULT_ID)
+    let device_key = ensure_device_key(&device.host, &coordinator.host.0.vault_id)
         .await
         .expect("device key");
     // A desktop sends the public half of its personal admin key, so an admin can promote it.
     let admin_key = authority::ensure_admin_key(
         device.host.key_store().expect("key store").as_ref(),
-        VAULT_ID,
-        &SpaceId::personal(VAULT_ID),
+        &coordinator.host.0.vault_id,
+        &SpaceId::personal(&coordinator.host.0.vault_id),
     )
     .expect("admin key");
     coordinator
@@ -499,7 +527,7 @@ async fn link_to(coordinator: &Device, device: &Device, label: &str) {
             Enrollment {
                 invitation_id: &invitation.invitation_id,
                 secret: &invitation.secret,
-                vault_id: VAULT_ID,
+                vault_id: &coordinator.host.0.vault_id,
                 device_id: &device.host.0.device_id,
                 device_label: label,
                 device_kind: DeviceKind::Computer,
@@ -569,78 +597,16 @@ impl Pair {
     }
 
     /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
-    /// and claims the space on the relay with the admin key the shared charter names, the one
-    /// derived from the id of the space.
+    /// and claims the space on the relay.
     async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
-        let engine = Engine::vault();
-        let ctx = SpaceContext {
+        name_relay_on(
+            &self.coordinator,
+            VAULT_ID,
+            person().public_key(),
+            relay,
             space,
-            person_key: person().public_key(),
-        };
-        let keys = self.coordinator.host.key_store().expect("key store");
-        let admin = read_admin_key(keys.as_ref(), VAULT_ID, &space)
-            .expect("read admin key")
-            .expect("admin key");
-        let now = crate::now_ms().expect("clock");
-        let mut state = self.coordinator.state.lock().await;
-        let writer = state
-            .spaces
-            .states
-            .get_mut(&space)
-            .and_then(|space| space.writer.as_mut())
-            .expect("shared writer");
-        let holder = writer.space_keys().expect("shared space keys").clone();
-        let mut conn = acquire(&self.coordinator.pool).await.expect("connection");
-        let proposal = authority::propose(
-            space,
-            authority::charter_hash(&engine, &mut conn, &ctx)
-                .await
-                .expect("charter hash"),
-            &admin,
-            Entry::ServerConfig(ServerConfig {
-                server: Some(Server {
-                    mode: ServerMode::Relay,
-                    endpoints: relay.target.endpoints.clone(),
-                    certificate_fingerprint: relay.target.certificate_fingerprint,
-                }),
-            }),
-            now,
         )
-        .expect("sign server configuration");
-        authority::sequence(
-            &engine,
-            &mut conn,
-            &ctx,
-            &mut writer.local(),
-            &proposal,
-            now,
-        )
-        .await
-        .expect("sequence server configuration")
-        .expect("the anchor accepts the server configuration");
-        let stored = engine
-            .space_keys(&mut conn, &ctx)
-            .await
-            .expect("stored space keys");
-        let relay_keys = RelayKeys::open(space, &stored, holder.as_ref());
-        let token = RelaySetupToken::generate().expect("setup token");
-        let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
-        relay
-            .store
-            .add_setup_token(&token, unix_time_ms() + lifetime)
-            .await
-            .expect("issue setup token");
-        claim_space(
-            &relay.target,
-            space,
-            LoopbackPolicy::Allow,
-            &token,
-            relay_keys.key(1).expect("epoch 1 key"),
-            &admin,
-            &[admin.public_key()],
-        )
-        .await
-        .expect("claim the space");
+        .await;
     }
 
     /// Runs passes on both devices until neither reports a problem and both are idle, which
@@ -697,6 +663,84 @@ impl Pair {
         }
         panic!("the member never held the bind of {project}");
     }
+}
+
+/// Names `relay` in the server configuration of `space`, which `device` of the vault
+/// `vault_id` anchors for `person_key`, and claims the space on the relay with the admin key
+/// the shared charter names, the one derived from the id of the space.
+async fn name_relay_on(
+    device: &Device,
+    vault_id: &str,
+    person_key: PersonPublicKey,
+    relay: &TestRelay,
+    space: SpaceId,
+) {
+    let engine = Engine::vault();
+    let ctx = SpaceContext { space, person_key };
+    let keys = device.host.key_store().expect("key store");
+    let admin = read_admin_key(keys.as_ref(), vault_id, &space)
+        .expect("read admin key")
+        .expect("admin key");
+    let now = crate::now_ms().expect("clock");
+    let mut state = device.state.lock().await;
+    let writer = state
+        .spaces
+        .states
+        .get_mut(&space)
+        .and_then(|space| space.writer.as_mut())
+        .expect("shared writer");
+    let holder = writer.space_keys().expect("shared space keys").clone();
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    let proposal = authority::propose(
+        space,
+        authority::charter_hash(&engine, &mut conn, &ctx)
+            .await
+            .expect("charter hash"),
+        &admin,
+        Entry::ServerConfig(ServerConfig {
+            server: Some(Server {
+                mode: ServerMode::Relay,
+                endpoints: relay.target.endpoints.clone(),
+                certificate_fingerprint: relay.target.certificate_fingerprint,
+            }),
+        }),
+        now,
+    )
+    .expect("sign server configuration");
+    authority::sequence(
+        &engine,
+        &mut conn,
+        &ctx,
+        &mut writer.local(),
+        &proposal,
+        now,
+    )
+    .await
+    .expect("sequence server configuration")
+    .expect("the anchor accepts the server configuration");
+    let stored = engine
+        .space_keys(&mut conn, &ctx)
+        .await
+        .expect("stored space keys");
+    let relay_keys = RelayKeys::open(space, &stored, holder.as_ref());
+    let token = RelaySetupToken::generate().expect("setup token");
+    let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
+    relay
+        .store
+        .add_setup_token(&token, unix_time_ms() + lifetime)
+        .await
+        .expect("issue setup token");
+    claim_space(
+        &relay.target,
+        space,
+        LoopbackPolicy::Allow,
+        &token,
+        relay_keys.key(1).expect("epoch 1 key"),
+        &admin,
+        &[admin.public_key()],
+    )
+    .await
+    .expect("claim the space");
 }
 
 /// The spaces each space handshake in `dialed` named.

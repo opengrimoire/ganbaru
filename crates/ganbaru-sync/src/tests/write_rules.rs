@@ -28,7 +28,9 @@ use super::replica::{
 };
 use crate::apply::MAX_CASCADE_LOOKAHEAD;
 use crate::manifest::scopes::Capability;
-use crate::manifest::vault::chat::{ITEMS_TABLE, MESSAGES_TABLE};
+use crate::manifest::vault::chat::{
+    ITEMS_TABLE, MESSAGES_TABLE, REPLY_THREAD_KEY_PREFIX, REPLY_THREADS_TABLE,
+};
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
@@ -1010,5 +1012,113 @@ fn a_change_that_needs_a_denied_one_is_dropped_with_it() {
                 .await,
             0
         );
+    });
+}
+
+const DISCUSSION: &str = "conversation-discussion";
+const ROOT_ITEM: &str = "item-root";
+const THREAD_IDS: &str = "SELECT id FROM chat_reply_threads ORDER BY id";
+
+/// The reply thread under [`ROOT_ITEM`].
+fn reply_thread() -> String {
+    derived_key(REPLY_THREAD_KEY_PREFIX, &[ROOT_ITEM])
+        .unwrap()
+        .into_string()
+}
+
+/// SQL creating the task discussion [`DISCUSSION`] on [`PROJECT`] with the root message
+/// [`ROOT_ITEM`] by `author` and its reply thread.
+fn discussion_sql(author: &str) -> String {
+    format!(
+        "INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ({conversation}, {project}, 'task_discussion', {created}, {created}, {created});
+         {participant}
+         INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         VALUES ({item}, {conversation}, 'message', {order_key}, {created});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ({item}, {author}, {created}, 'Someone');
+         INSERT INTO chat_reply_threads
+            (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
+         VALUES ({thread}, {conversation}, {item}, {created}, {created}, {created});",
+        conversation = quoted(DISCUSSION),
+        project = quoted(PROJECT),
+        participant = participant_sql(author, "human"),
+        item = quoted(ROOT_ITEM),
+        order_key = quoted(&rank(1)),
+        author = quoted(author),
+        thread = quoted(&reply_thread()),
+        created = quoted(CREATED),
+    )
+}
+
+/// A reply thread's row key is derived from its root message, so it is deleted by writing a
+/// removal to its existence group rather than by a tombstone. Its rule's deletion capability
+/// holds for that write as for a tombstone, while deleting the conversation takes the thread
+/// on every replica through the conversation's own deletion.
+#[test]
+fn deleting_a_conversation_takes_its_reply_threads_only_for_who_may_delete_it() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let owner = person().public_key().contact_id();
+        anchor
+            .exec(&format!("{}{}", project_sql(), discussion_sql(&owner)))
+            .await;
+        seal(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let managing = Capabilities::MANAGE_CHANNELS.union(commenting);
+        let delete_conversation = format!(
+            "DELETE FROM chat_conversations WHERE id = {}",
+            quoted(DISCUSSION)
+        );
+
+        // A commenter may delete neither the conversation nor, on its own, the thread.
+        let (_, mut commenter) = member(&mut anchor, 0x72, 2, commenting).await;
+        commenter.exec(&delete_conversation).await;
+        let report = seal(&mut commenter).await;
+        assert_eq!((report.changes, report.denied_changes), (0, 3));
+        let (_, mut threader) = member(&mut anchor, 0x73, 3, commenting).await;
+        threader
+            .exec(&format!(
+                "DELETE FROM chat_reply_threads WHERE id = {}",
+                quoted(&reply_thread())
+            ))
+            .await;
+        let report = seal(&mut threader).await;
+        assert_eq!((report.changes, report.denied_changes), (0, 1));
+        assert_eq!(
+            denied(&mut threader).await,
+            vec![(REPLY_THREADS_TABLE.0, reply_thread())]
+        );
+        anchor.pull(&mut commenter).await;
+        anchor.pull(&mut threader).await;
+        assert_eq!(texts(&mut anchor, THREAD_IDS).await, vec![reply_thread()]);
+
+        // A forged removal of the thread is held as the writer's own seal refuses it.
+        let mut forger = forger_source(&mut anchor, 4).await;
+        forger
+            .exec(&format!(
+                "DELETE FROM chat_reply_threads WHERE id = {}",
+                quoted(&reply_thread())
+            ))
+            .await;
+        seal(&mut forger).await;
+        let removal = last_change(&mut forger, REPLY_THREADS_TABLE, &reply_thread()).await;
+        assert_eq!(removal.action, ChangeAction::Write);
+        let forged = forge_changes(&mut threader, vec![removal]).await;
+        assert_eq!(deliver(&mut anchor, &forged).await, 1);
+        assert_eq!(texts(&mut anchor, THREAD_IDS).await, vec![reply_thread()]);
+
+        // Who may delete the conversation takes its thread with it on every replica.
+        let (_, mut manager) = member(&mut anchor, 0x71, 1, managing).await;
+        manager.exec(&delete_conversation).await;
+        let report = seal(&mut manager).await;
+        assert_eq!(report.denied_changes, 0);
+        assert_eq!(texts(&mut manager, THREAD_IDS).await, Vec::<String>::new());
+        anchor.pull(&mut manager).await;
+        assert_eq!(texts(&mut anchor, THREAD_IDS).await, Vec::<String>::new());
+        let mut receiver = receiver(&mut anchor, 5).await;
+        assert_eq!(texts(&mut receiver, THREAD_IDS).await, Vec::<String>::new());
     });
 }

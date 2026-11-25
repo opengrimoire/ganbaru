@@ -135,9 +135,13 @@ fn trust(field: &Field) -> Result<(), AdapterError> {
 fn validate_contact(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
         (contact_group::CREATED | contact_group::UPDATED, [at]) => timestamp(at),
-        (contact_group::PROFILE, [name, palette]) => {
+        (contact_group::PROFILE, [name, palette, card]) => {
             display_name(name)?;
-            color(palette)
+            color(palette)?;
+            if optional_text(card)?.is_some_and(|card| card.is_empty()) {
+                return Err(AdapterError("contact card"));
+            }
+            Ok(())
         }
         (
             contact_group::STANDING,
@@ -515,7 +519,7 @@ mod tests {
                 GroupValue::new(
                     CONTACTS_TABLE,
                     contact_group::PROFILE,
-                    value(vec![t("Ada"), Field::Integer(7)]),
+                    value(vec![t("Ada"), Field::Integer(7), Field::Null]),
                 ),
                 GroupValue::new(CONTACTS_TABLE, contact_group::STANDING, standing("active")),
                 GroupValue::new(CONTACTS_TABLE, contact_group::UPDATED, value(vec![t(AT)])),
@@ -681,24 +685,47 @@ mod tests {
             Ok(())
         );
         assert!(contact(contact_group::STANDING, &standing("muted")).is_err());
-        assert_eq!(
-            contact(
-                contact_group::PROFILE,
-                &value(vec![t("Ada"), Field::Integer(31)])
-            ),
-            Ok(())
-        );
+        for card in [Field::Null, t("GANBC-card")] {
+            assert_eq!(
+                contact(
+                    contact_group::PROFILE,
+                    &value(vec![t("Ada"), Field::Integer(31), card])
+                ),
+                Ok(())
+            );
+        }
         assert!(
             contact(
                 contact_group::PROFILE,
-                &value(vec![t("   "), Field::Integer(3)])
+                &value(vec![t("   "), Field::Integer(3), Field::Null])
             )
             .is_err()
         );
         assert!(
             contact(
                 contact_group::PROFILE,
-                &value(vec![t("Ada"), Field::Integer(32)])
+                &value(vec![t("Ada"), Field::Integer(32), Field::Null])
+            )
+            .is_err()
+        );
+        assert!(
+            contact(
+                contact_group::PROFILE,
+                &value(vec![t("Ada"), Field::Integer(3), t("")])
+            )
+            .is_err()
+        );
+        assert!(
+            contact(
+                contact_group::PROFILE,
+                &value(vec![t("Ada"), Field::Integer(3), Field::Integer(1)])
+            )
+            .is_err()
+        );
+        assert!(
+            contact(
+                contact_group::PROFILE,
+                &value(vec![t("Ada"), Field::Integer(3)])
             )
             .is_err()
         );

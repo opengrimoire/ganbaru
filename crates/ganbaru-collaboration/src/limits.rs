@@ -1,0 +1,30 @@
+//! Bounds on lifetimes, sizes, and pending counts.
+
+use ganbaru_contacts::{CLOCK_TOLERANCE_DAYS, REQUEST_TTL_DAYS};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Longest lifetime an invitation or invitation code may have, matching a contact request.
+pub const MAX_INVITATION_LIFETIME_MS: i64 = REQUEST_TTL_DAYS * DAY_MS;
+/// How far ahead of the local clock a creation time may sit.
+pub const CLOCK_TOLERANCE_MS: i64 = CLOCK_TOLERANCE_DAYS * DAY_MS;
+/// Longest space title an invitation carries, in UTF-8 bytes.
+pub const MAX_TITLE_BYTES: usize = 160;
+/// Most anchor endpoints an invitation carries.
+pub const MAX_ANCHOR_ENDPOINTS: usize = 4;
+/// Largest DER TLS certificate an acceptance carries, so the acceptance fits one mailbox
+/// message. Handoff certificates are a few hundred bytes.
+pub const MAX_ACCEPTANCE_TLS_CERTIFICATE_BYTES: usize = 4 * 1024;
+/// Most pending invitations one device has issued for one space.
+pub const MAX_PENDING_PER_SPACE: usize = 64;
+/// Most pending invitations one device has issued to one person, across spaces.
+pub const MAX_PENDING_PER_INVITEE: usize = 8;
+/// Most pending invitations one device holds from one sender.
+pub const MAX_RECEIVED_PER_SENDER: usize = 8;
+/// Most pending invitations one device holds in all.
+pub const MAX_RECEIVED: usize = 64;
+/// Most pending invitations one device holds from senders that are not contacts, so person keys
+/// anyone can mint cannot take the room contacts' invitations need.
+pub const MAX_RECEIVED_FROM_UNKNOWN: usize = 16;
+/// Most invitation codes one device keeps open at once, issued or awaiting approval.
+pub const MAX_OPEN_CODES: usize = 16;

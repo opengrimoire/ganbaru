@@ -1,11 +1,14 @@
 //! Contacts: the local person identity, signed contact cards, contacts with trust scopes,
-//! blocked contacts, and contact requests exchanged over the LAN handoff transport.
+//! blocked contacts, and contact requests exchanged over the LAN handoff transport or a relay
+//! mailbox.
 //!
 //! The person's private key never enters the vault; it lives in native credential storage on
 //! desktop and in an app-private file on Android. Everything else is vault SQLite state.
 
 pub(crate) mod card;
 pub(crate) mod identity;
+#[cfg(any(desktop, test))]
+pub(crate) mod mailbox;
 pub(crate) mod requests;
 pub(crate) mod store;
 #[cfg(test)]

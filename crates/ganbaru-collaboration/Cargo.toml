@@ -1,0 +1,23 @@
+[package]
+name = "ganbaru-collaboration"
+version = "0.1.0"
+description = "Ganbaru invitations, acceptances, invitation codes, and the shareable scope list"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+
+[dev-dependencies]
+rcgen = { workspace = true }

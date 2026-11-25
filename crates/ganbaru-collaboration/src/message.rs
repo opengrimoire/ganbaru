@@ -1,0 +1,98 @@
+//! Mailbox carriage of invitations, acceptances, and code redemptions.
+//!
+//! The mailbox message's signature, checked when it is opened, proves who sent it; these
+//! helpers additionally require that sender to be the person who signed the body, so a relay or
+//! a third person cannot forward someone else's invitation, acceptance, or redemption as their
+//! own.
+
+use crate::acceptance::SignedAcceptance;
+use crate::code::Redemption;
+use crate::contact_mail::check_message;
+use crate::error::CollaborationError;
+use crate::invitation::SignedInvitation;
+use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
+
+/// The mailbox message that carries `invitation` from its inviter, created at `now_ms`.
+pub fn invitation_message(
+    invitation: &SignedInvitation,
+    now_ms: i64,
+) -> Result<MailboxMessage, CollaborationError> {
+    Ok(MailboxMessage::new(
+        MailboxMessageKind::Invitation,
+        invitation.invitation.inviter(),
+        now_ms,
+        invitation.encode(),
+    )?)
+}
+
+/// The invitation an opened mailbox `message` carries, checked to be current at `now_ms` and
+/// signed by the message's sender.
+pub fn read_invitation(
+    message: &MailboxMessage,
+    now_ms: i64,
+) -> Result<SignedInvitation, CollaborationError> {
+    check_message(message, MailboxMessageKind::Invitation, now_ms)?;
+    let invitation = SignedInvitation::decode(&message.body)?;
+    if invitation.invitation.inviter() != message.sender {
+        return Err(CollaborationError::WrongSender);
+    }
+    Ok(invitation)
+}
+
+/// The mailbox message that carries `acceptance` from its invitee, created at `now_ms`.
+pub fn acceptance_message(
+    acceptance: &SignedAcceptance,
+    now_ms: i64,
+) -> Result<MailboxMessage, CollaborationError> {
+    let invitee = acceptance
+        .acceptance
+        .invitee()
+        .ok_or(CollaborationError::WrongEntry)?;
+    Ok(MailboxMessage::new(
+        MailboxMessageKind::Acceptance,
+        invitee,
+        now_ms,
+        acceptance.encode(),
+    )?)
+}
+
+/// The acceptance an opened mailbox `message` carries, checked to be current at `now_ms` and
+/// signed by the message's sender.
+pub fn read_acceptance(
+    message: &MailboxMessage,
+    now_ms: i64,
+) -> Result<SignedAcceptance, CollaborationError> {
+    check_message(message, MailboxMessageKind::Acceptance, now_ms)?;
+    let acceptance = SignedAcceptance::decode(&message.body)?;
+    if acceptance.acceptance.invitee() != Some(message.sender) {
+        return Err(CollaborationError::WrongSender);
+    }
+    Ok(acceptance)
+}
+
+/// The mailbox message that carries `redemption` from its redeemer, created at `now_ms`.
+pub fn redemption_message(
+    redemption: &Redemption,
+    now_ms: i64,
+) -> Result<MailboxMessage, CollaborationError> {
+    Ok(MailboxMessage::new(
+        MailboxMessageKind::CodeRedemption,
+        redemption.redeemer(),
+        now_ms,
+        redemption.encode(),
+    )?)
+}
+
+/// The code redemption an opened mailbox `message` carries, checked to be current at `now_ms`
+/// and signed by the message's sender. [`crate::CodeBook::redeem`] checks it against the code.
+pub fn read_redemption(
+    message: &MailboxMessage,
+    now_ms: i64,
+) -> Result<Redemption, CollaborationError> {
+    check_message(message, MailboxMessageKind::CodeRedemption, now_ms)?;
+    let redemption = Redemption::decode(&message.body)?;
+    if redemption.redeemer() != message.sender {
+        return Err(CollaborationError::WrongSender);
+    }
+    Ok(redemption)
+}

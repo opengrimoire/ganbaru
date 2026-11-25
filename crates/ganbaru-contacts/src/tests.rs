@@ -855,3 +855,43 @@ fn dns_names_and_external_or_private_ip_literals_are_accepted_as_relay_addresses
     assert_eq!(v6.host(), &RelayHost::Ip("2001:db8::1".parse().unwrap()));
     assert_eq!(v6.port(), 443);
 }
+
+#[test]
+fn encryption_keys_compare_by_the_point_they_decode_to() {
+    let scalar = [0x41u8; ENCRYPTION_KEY_BYTES];
+    let key = PersonKeyPair::from_seed(&[9u8; 32])
+        .unwrap()
+        .encryption_key_pair()
+        .public_key();
+    let mut high_bit = *key.as_bytes();
+    high_bit[31] |= 0x80;
+    let high_bit = PersonEncryptionKey::from_bytes(high_bit).unwrap();
+    assert_ne!(high_bit, key);
+    assert!(high_bit.same_point(&key));
+    assert_eq!(
+        x25519_dalek::x25519(scalar, *high_bit.as_bytes()),
+        x25519_dalek::x25519(scalar, *key.as_bytes())
+    );
+
+    // The base point u = 9 and its non-canonical encoding u + p, with and without the top bit.
+    let mut base = [0u8; ENCRYPTION_KEY_BYTES];
+    base[0] = 9;
+    let mut above_p = [0xffu8; ENCRYPTION_KEY_BYTES];
+    above_p[0] = 0xed + 9;
+    above_p[31] = 0x7f;
+    let mut above_p_high = above_p;
+    above_p_high[31] = 0xff;
+    let base = PersonEncryptionKey::from_bytes(base).unwrap();
+    for encoding in [above_p, above_p_high] {
+        let other = PersonEncryptionKey::from_bytes(encoding).unwrap();
+        assert_ne!(other, base);
+        assert!(other.same_point(&base), "{other:?}");
+        assert_eq!(other.canonical_bytes(), *base.as_bytes());
+        assert_eq!(
+            x25519_dalek::x25519(scalar, encoding),
+            x25519_dalek::x25519(scalar, *base.as_bytes())
+        );
+    }
+    assert!(!base.same_point(&key));
+    assert_eq!(key.canonical_bytes(), *key.as_bytes());
+}

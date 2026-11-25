@@ -155,6 +155,38 @@ fn contacts_enforce_derived_ids_trust_kinds_state_and_revision_bumps() {
 }
 
 #[test]
+fn contacts_keep_an_optional_bounded_card() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::query(
+            "INSERT INTO contacts (id, public_key, display_name, created_at, updated_at)
+             VALUES (?, ?, 'Ana', ?, ?)",
+        )
+        .bind(CONTACT_ID)
+        .bind(PUBLIC_KEY)
+        .bind(NOW)
+        .bind(NOW)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let card: Option<String> = sqlx::query_scalar("SELECT card FROM contacts WHERE id = ?")
+            .bind(CONTACT_ID)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(card, None, "a contact may be stored before any card arrives");
+        let set_card = |card: String| {
+            sqlx::query("UPDATE contacts SET card = ? WHERE id = ?")
+                .bind(card)
+                .bind(CONTACT_ID)
+        };
+        set_card("c".repeat(1024)).execute(&pool).await.unwrap();
+        assert!(set_card(String::new()).execute(&pool).await.is_err());
+        assert!(set_card("c".repeat(1025)).execute(&pool).await.is_err());
+    });
+}
+
+#[test]
 fn contact_requests_allow_duplicate_pending_rows_from_concurrent_devices() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;

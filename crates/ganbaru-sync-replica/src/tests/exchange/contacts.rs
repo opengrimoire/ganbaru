@@ -223,6 +223,34 @@ fn a_block_survives_a_concurrent_removal() {
 }
 
 #[test]
+fn the_stored_card_replicates_with_the_contact_profile() {
+    block_on(async {
+        let mut hub_replica = Replica::new("contacts-card-hub", HUB_DEVICE).await;
+        let mut phone = Replica::new("contacts-card-phone", PHONE_DEVICE).await;
+        let (transport, _changes) = hub(&hub_replica);
+        insert_contact(&hub_replica, "active").await;
+        update_contact(
+            &hub_replica,
+            "UPDATE contacts SET card = 'Y2FyZA', updated_at = ?2 WHERE public_key = ?1",
+        )
+        .await;
+        hub_replica.seal().await;
+        converge(&mut hub_replica, &mut phone, &transport).await;
+        for replica in [&hub_replica, &phone] {
+            let card: Option<String> =
+                sqlx::query_scalar("SELECT card FROM contacts WHERE public_key = ?")
+                    .bind(PEER_KEY)
+                    .fetch_one(&replica.pool)
+                    .await
+                    .expect("read contact card");
+            assert_eq!(card.as_deref(), Some("Y2FyZA"));
+        }
+        hub_replica.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
 fn a_concurrent_trust_narrowing_beats_a_widening() {
     block_on(async {
         let mut hub_replica = Replica::new("contacts-narrow-hub", HUB_DEVICE).await;

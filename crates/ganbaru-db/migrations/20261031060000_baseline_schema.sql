@@ -409,6 +409,7 @@ CREATE TABLE contacts (
   id TEXT NOT NULL CHECK (id = 'contact-' || public_key),
   display_name TEXT NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 160),
   color INTEGER NOT NULL DEFAULT 30 CHECK (color BETWEEN 0 AND 31),
+  card TEXT CHECK (card IS NULL OR length(card) BETWEEN 1 AND 1024),
   state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'removed', 'blocked')),
   invite_trust TEXT NOT NULL DEFAULT 'not_allowed' CHECK (
       invite_trust IN ('not_allowed', 'once', 'seven_days', 'thirty_days', 'until_revoked')
@@ -615,6 +616,7 @@ WHEN ((typeof(NEW.public_key) = 'text' AND instr(CAST(NEW.public_key AS BLOB), x
     AND (typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
     AND (typeof(NEW.display_name) = 'text' AND instr(CAST(NEW.display_name AS BLOB), x'00') = 0 AND length(trim(NEW.display_name)) BETWEEN 1 AND 160 AND length(CAST(NEW.display_name AS BLOB)) <= 262144)
     AND (typeof(NEW.color) = 'integer' AND NEW.color BETWEEN 0 AND 31)
+    AND (NEW.card IS NULL OR (typeof(NEW.card) = 'text' AND instr(CAST(NEW.card AS BLOB), x'00') = 0 AND length(NEW.card) <= 1024 AND length(CAST(NEW.card AS BLOB)) <= 262144))
     AND (typeof(NEW.state) = 'text' AND instr(CAST(NEW.state AS BLOB), x'00') = 0 AND length(NEW.state) <= 7 AND length(CAST(NEW.state AS BLOB)) <= 262144)
     AND (NEW.accepted_at IS NULL OR (typeof(NEW.accepted_at) = 'text' AND instr(CAST(NEW.accepted_at AS BLOB), x'00') = 0 AND trim(NEW.accepted_at) <> '' AND length(CAST(NEW.accepted_at AS BLOB)) <= 64))
     AND (NEW.blocked_at IS NULL OR (typeof(NEW.blocked_at) = 'text' AND instr(CAST(NEW.blocked_at AS BLOB), x'00') = 0 AND trim(NEW.blocked_at) <> '' AND length(CAST(NEW.blocked_at AS BLOB)) <= 64))
@@ -628,10 +630,11 @@ BEGIN
 END;
 
 CREATE TRIGGER sync_values_contacts_update
-BEFORE UPDATE OF created_at, display_name, color, state, accepted_at, blocked_at, invite_trust, invite_trust_expires_at, message_trust, message_trust_expires_at, updated_at ON contacts
+BEFORE UPDATE OF created_at, display_name, color, card, state, accepted_at, blocked_at, invite_trust, invite_trust_expires_at, message_trust, message_trust_expires_at, updated_at ON contacts
 WHEN ((typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
     AND (typeof(NEW.display_name) = 'text' AND instr(CAST(NEW.display_name AS BLOB), x'00') = 0 AND length(trim(NEW.display_name)) BETWEEN 1 AND 160 AND length(CAST(NEW.display_name AS BLOB)) <= 262144)
     AND (typeof(NEW.color) = 'integer' AND NEW.color BETWEEN 0 AND 31)
+    AND (NEW.card IS NULL OR (typeof(NEW.card) = 'text' AND instr(CAST(NEW.card AS BLOB), x'00') = 0 AND length(NEW.card) <= 1024 AND length(CAST(NEW.card AS BLOB)) <= 262144))
     AND (typeof(NEW.state) = 'text' AND instr(CAST(NEW.state AS BLOB), x'00') = 0 AND length(NEW.state) <= 7 AND length(CAST(NEW.state AS BLOB)) <= 262144)
     AND (NEW.accepted_at IS NULL OR (typeof(NEW.accepted_at) = 'text' AND instr(CAST(NEW.accepted_at AS BLOB), x'00') = 0 AND trim(NEW.accepted_at) <> '' AND length(CAST(NEW.accepted_at AS BLOB)) <= 64))
     AND (NEW.blocked_at IS NULL OR (typeof(NEW.blocked_at) = 'text' AND instr(CAST(NEW.blocked_at AS BLOB), x'00') = 0 AND trim(NEW.blocked_at) <> '' AND length(CAST(NEW.blocked_at AS BLOB)) <= 64))
@@ -671,7 +674,7 @@ BEGIN
         SELECT
             (CASE WHEN OLD.created_at IS NOT NEW.created_at COLLATE BINARY
                 THEN 1 ELSE 0 END)
-            | (CASE WHEN OLD.display_name IS NOT NEW.display_name COLLATE BINARY OR OLD.color IS NOT NEW.color
+            | (CASE WHEN OLD.display_name IS NOT NEW.display_name COLLATE BINARY OR OLD.color IS NOT NEW.color OR OLD.card IS NOT NEW.card COLLATE BINARY
                 THEN 2 ELSE 0 END)
             | (CASE WHEN OLD.state IS NOT NEW.state COLLATE BINARY OR OLD.accepted_at IS NOT NEW.accepted_at COLLATE BINARY OR OLD.blocked_at IS NOT NEW.blocked_at COLLATE BINARY OR OLD.invite_trust IS NOT NEW.invite_trust COLLATE BINARY OR OLD.invite_trust_expires_at IS NOT NEW.invite_trust_expires_at COLLATE BINARY OR OLD.message_trust IS NOT NEW.message_trust COLLATE BINARY OR OLD.message_trust_expires_at IS NOT NEW.message_trust_expires_at COLLATE BINARY
                 THEN 4 ELSE 0 END)

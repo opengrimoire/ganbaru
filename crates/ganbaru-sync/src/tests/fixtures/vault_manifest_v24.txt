@@ -43,7 +43,7 @@ table 17 themes replicated key id rule theme_slug
 table 32 contacts replicated key public_key rule exact_chars(43)
   derived key exists 4 inputs 
   group 0 register created_at:timestamp
-  group 1 register display_name:trimmed_text(1..=160) color:integer(0..=31)
+  group 1 register display_name:trimmed_text(1..=160) color:integer(0..=31) card:optional_text(..=1024)
   group 2 coupled state:text(..=7) accepted_at:optional_timestamp blocked_at:optional_timestamp invite_trust:text(..=13) invite_trust_expires_at:optional_timestamp message_trust:text(..=13) message_trust_expires_at:optional_timestamp
   group 3 max updated_at:timestamp
   group 4 register

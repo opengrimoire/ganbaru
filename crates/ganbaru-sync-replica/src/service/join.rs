@@ -75,7 +75,8 @@ pub trait JoinSteps {
     /// no log of the space.
     async fn log_anchor(&self, space: SpaceId) -> Result<Option<LogAnchor>, String>;
 
-    /// Whether the selected log of `space` this device holds removes the person.
+    /// Whether the selected log of `space` this device holds removes this device, which a
+    /// removal of its person also does.
     async fn person_removed(&self, space: SpaceId) -> Result<bool, String>;
 
     /// Exchanges authorization records with `anchor` and returns the head of the log it

@@ -1105,8 +1105,19 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             || !self.may_sequence
             || !self.session.anchors_here(self.manager).await?
         {
+            // A log that closed the space ends every proposal, which the outbox then drops, while
+            // any other refusal waits for the chain or the anchor to move on.
+            let closed_log = read_head(self.session)
+                .await?
+                .view
+                .is_some_and(|view| view.closed_revision.is_some());
+            let rejection = if closed_log {
+                ProposalRejection::SpaceClosed
+            } else {
+                ProposalRejection::NotAnchor
+            };
             for request in requests {
-                let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
+                let _ = request.reply.send(Ok(Err(rejection)));
             }
             return Ok(false);
         }

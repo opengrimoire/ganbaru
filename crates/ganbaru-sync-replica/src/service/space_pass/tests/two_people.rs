@@ -981,10 +981,10 @@ async fn propose_to(alice: &Person, proposal: SignedProposal) -> Result<u64, Pro
 }
 
 /// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's
-/// device publishes, and an edit Bob makes in the closed space never reaches Alice, while
-/// both keep the rows they hold.
+/// device publishes as final, so its outbox drops it, and an edit Bob makes in the closed space
+/// stays on his device, since neither side moves operations of it, while both keep their rows.
 #[test]
-fn after_a_space_close_device_keys_and_remote_writes_are_refused() {
+fn after_a_space_close_device_keys_are_refused_and_edits_stay_local() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -1020,11 +1020,9 @@ fn after_a_space_close_device_keys_and_remote_writes_are_refused() {
                 encryption_key: encryption.public_key(),
             }),
         );
-        // The pass refuses every proposal of a space that moves no operation before the engine
-        // sees it, so a closed space answers as one this device does not anchor.
         assert_eq!(
             propose_to(alice, device_key).await,
-            Err(ProposalRejection::NotAnchor)
+            Err(ProposalRejection::SpaceClosed)
         );
 
         bob.device.add_task("shared", "task-late", 1).await;

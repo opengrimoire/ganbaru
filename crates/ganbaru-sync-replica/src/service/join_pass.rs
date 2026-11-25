@@ -1,29 +1,37 @@
-//! The join pass: once per sync pass, drives every join this device accepted through
-//! [`advance`] over [`LinkSteps`], and ends the joins the person asked to leave.
+//! The join pass: once per sync pass, purges the spaces whose join ended, drives every join
+//! this device accepted through [`advance`] over [`LinkSteps`], and ends the joins the person
+//! asked to leave.
 //!
 //! A join resumes from its stored record and the invitation in the inbox, which names the
 //! anchor that serves the checkpoint and the relay a grant points at. Checkpoint grants arrive
 //! as opened mailbox messages the service was handed, and live here in memory, one per join,
-//! never persisted: a restart loses them, and the inviter grants again when the acceptance is
-//! resent. A join whose invitation left the inbox waits,
-//! and lapses once its record expires. A failing join is reported and never fails the pass.
+//! never persisted: a restart loses them and the locators a join spent, and the inviter grants
+//! again when the acceptance is resent. A join whose invitation left the inbox waits, and
+//! lapses once its record expires. A failing join is reported and never fails the pass.
+//!
+//! A space whose join ended stays held until its purge succeeds: a purge the engine refuses,
+//! or one a crash interrupted after the ended record was saved, runs again every pass.
 
 use super::host::SyncHost;
-use super::join::{AnchorEndpoints, JoinProgress, LinkSteps, RelayGrantSource, advance, leave};
+use super::join::{
+    AnchorEndpoints, JoinProgress, LinkSteps, RelayGrantSource, advance, ended_spaces, leave,
+    purge_held_space,
+};
 use super::{RELAY_LOOPBACK, Session, blocking};
 use crate::keys::SpaceKeys;
 use crate::peers::book::{PeerBook, PeerEndpoints};
 use crate::records::RecordExchange;
 use crate::relay::{RelayCheckpoint, RelayTarget};
 use ganbaru_collaboration::{
-    AnchorAddress, CollaborationRecords, InvitationId, Join, JoinRecord, JoinStatus,
-    read_checkpoint_grant,
+    AnchorAddress, CHECKPOINT_GRANT_FIELD_BYTES, CollaborationRecords, InvitationId, Join,
+    JoinRecord, JoinStatus, read_checkpoint_grant,
 };
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_sync::SpaceKeyHolder;
-use ganbaru_sync_contracts::DevicePublicKey;
+use ganbaru_sync::{PurgeRefusal, SpaceKeyHolder};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
-use std::collections::{BTreeMap, BTreeSet};
+use ganbaru_sync_contracts::{DevicePublicKey, SpaceId};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 impl AnchorEndpoints for PeerEndpoints {
@@ -32,16 +40,59 @@ impl AnchorEndpoints for PeerEndpoints {
     }
 }
 
+/// Locators of spent or replaced grants one join remembers, so none is accepted again.
+const MAX_SEEN_LOCATORS: usize = 16;
+
 /// The in-memory state of this device's joins.
 #[derive(Default)]
 pub(super) struct Joins {
     /// The checkpoint grant each join holds, spent by its first relay fetch.
     grants: BTreeMap<InvitationId, Mutex<Option<RelayGrantSource>>>,
+    /// The grants each join accepted, so a grant is never accepted twice and only a newer one
+    /// replaces the held one.
+    seen: BTreeMap<InvitationId, SeenGrants>,
+}
+
+/// The grants one join accepted: their locators, bounded, and the newest creation time.
+#[derive(Default)]
+struct SeenGrants {
+    locators: VecDeque<[u8; CHECKPOINT_GRANT_FIELD_BYTES]>,
+    newest_ms: Option<i64>,
+}
+
+impl SeenGrants {
+    /// Accepts a grant created at `created_at_ms` with `locator` when it is newer than every
+    /// grant accepted before and its locator was never accepted.
+    fn accept(&mut self, locator: [u8; CHECKPOINT_GRANT_FIELD_BYTES], created_at_ms: i64) -> bool {
+        if self.locators.contains(&locator)
+            || self.newest_ms.is_some_and(|newest| created_at_ms <= newest)
+        {
+            return false;
+        }
+        if self.locators.len() >= MAX_SEEN_LOCATORS {
+            self.locators.pop_front();
+        }
+        self.locators.push_back(locator);
+        self.newest_ms = Some(created_at_ms);
+        true
+    }
+}
+
+/// What one join pass reached.
+#[derive(Default)]
+pub(super) struct JoinPassReport {
+    /// What each open join reached.
+    pub progress: Vec<(InvitationId, Result<JoinProgress, String>)>,
+    /// The inviters of the open joins, whose checkpoint grants the service keeps.
+    pub inviters: BTreeSet<PersonPublicKey>,
+    /// The purge of each held space whose join ended: why the engine refused it, `None` once
+    /// it went through, or why it failed.
+    pub purges: Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>,
 }
 
 impl Joins {
-    /// Advances every open join this device drives, after ending the ones in `leaving`, and
-    /// returns what each join reached.
+    /// Purges every held space whose join ended, then advances every open join this device
+    /// drives, after ending the ones in `leaving`, and returns what each reached.
     pub(super) async fn drive<H: SyncHost>(
         &mut self,
         session: &Session<'_, H>,
@@ -49,9 +100,13 @@ impl Joins {
         records: &RecordExchange,
         leaving: &BTreeSet<InvitationId>,
         delivered: Vec<MailboxMessage>,
-    ) -> Result<Vec<(InvitationId, Result<JoinProgress, String>)>, String> {
+    ) -> Result<JoinPassReport, String> {
         let device_id = manager.device_id()?;
         let stored = super::join::load_records(&session.pool).await?;
+        let mut report = JoinPassReport {
+            purges: purge_ended(session, &stored, &device_id).await?,
+            ..JoinPassReport::default()
+        };
         let open: Vec<_> = stored
             .joins
             .values()
@@ -66,12 +121,19 @@ impl Joins {
                 ))
             })
             .collect();
-        self.grants.retain(|invitation, _| {
+        report.inviters = open
+            .iter()
+            .filter_map(|(record, _)| stored.inbox.get(&record.invitation))
+            .map(|received| received.invitation.invitation.inviter())
+            .collect();
+        let is_open = |invitation: &InvitationId| {
             open.iter()
                 .any(|(record, _)| record.invitation == *invitation)
-        });
+        };
+        self.grants.retain(|invitation, _| is_open(invitation));
+        self.seen.retain(|invitation, _| is_open(invitation));
         if open.is_empty() {
-            return Ok(Vec::new());
+            return Ok(report);
         }
         let keys = session.keys.clone();
         let vault_id = session.files.vault_id.clone();
@@ -93,7 +155,6 @@ impl Joins {
             self.receive_grant(message, &stored, &open, &device_key, now_ms);
         }
         let dialer = session.host.dialer();
-        let mut progress = Vec::with_capacity(open.len());
         for (record, invited_anchor) in open {
             let outcome = {
                 let grant = self.grants.entry(record.invitation).or_default();
@@ -109,6 +170,7 @@ impl Joins {
                     invited_anchor: &invited_anchor,
                     endpoints: &endpoints,
                     records,
+                    files: &session.files,
                     relay_grant: grant,
                     loopback: RELAY_LOOPBACK,
                 };
@@ -117,17 +179,63 @@ impl Joins {
             if !matches!(outcome, Ok(JoinProgress::Waiting)) {
                 self.grants.remove(&record.invitation);
             }
-            progress.push((record.invitation, outcome));
+            report.progress.push((record.invitation, outcome));
         }
-        Ok(progress)
+        Ok(report)
     }
+}
+
+/// Purges each space whose join on `device_id` ended, see [`ended_spaces`], that this device
+/// still holds as a sync space or as installation files, so a purge an earlier pass could not
+/// finish, or a crash interrupted after the record was saved, runs again.
+async fn purge_ended<H: SyncHost>(
+    session: &Session<'_, H>,
+    stored: &CollaborationRecords,
+    device_id: &str,
+) -> Result<Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>, String> {
+    let ended = ended_spaces(stored, device_id);
+    if ended.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held: BTreeSet<SpaceId> = {
+        let mut conn = super::acquire(&session.pool).await?;
+        ganbaru_sync::local::space_contexts(&mut conn, &session.files.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?
+            .into_iter()
+            .map(|ctx| ctx.space)
+            .collect()
+    };
+    let files = session.files.clone();
+    let stored_files: BTreeSet<SpaceId> = blocking(move || files.stored_spaces())
+        .await?
+        .into_iter()
+        .collect();
+    let mut purges = Vec::new();
+    for space in ended {
+        if !held.contains(&space) && !stored_files.contains(&space) {
+            continue;
+        }
+        let outcome = purge_held_space(
+            &session.pool,
+            &session.engine,
+            &session.files,
+            device_id,
+            space,
+        )
+        .await
+        .map(Result::err);
+        purges.push((space, outcome));
+    }
+    Ok(purges)
 }
 
 impl Joins {
     /// Holds the checkpoint grant `message` carries for one of the `open` joins, when the
-    /// invitation's inviter sent it for this device and the invitation names a relay. Any
-    /// other message is dropped: a grant never names its own relay, so a sender cannot point
-    /// the joiner at a server the signed invitation does not name.
+    /// invitation's inviter sent it for this device and the invitation names a relay, and the
+    /// grant is newer than every grant the join accepted before and its locator is unspent.
+    /// Any other message is dropped: a grant never names its own relay, so a sender cannot
+    /// point the joiner at a server the signed invitation does not name.
     fn receive_grant(
         &mut self,
         message: &MailboxMessage,
@@ -147,6 +255,10 @@ impl Joins {
             let Some(target) = invitation.relay.as_ref().and_then(RelayTarget::of_server) else {
                 return;
             };
+            let seen = self.seen.entry(record.invitation).or_default();
+            if !seen.accept(grant.locator, message.created_at_ms) {
+                return;
+            }
             self.grants.insert(
                 record.invitation,
                 Mutex::new(Some(RelayGrantSource {
@@ -175,4 +287,26 @@ async fn drive_one(
         return Ok(JoinProgress::Ended);
     }
     advance(&mut join, steps).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_join_accepts_only_a_newer_grant_whose_locator_it_never_spent() {
+        let mut seen = SeenGrants::default();
+        assert!(seen.accept([1; CHECKPOINT_GRANT_FIELD_BYTES], 10));
+        assert!(!seen.accept([1; CHECKPOINT_GRANT_FIELD_BYTES], 20));
+        assert!(!seen.accept([2; CHECKPOINT_GRANT_FIELD_BYTES], 10));
+        assert!(!seen.accept([2; CHECKPOINT_GRANT_FIELD_BYTES], 5));
+        assert!(seen.accept([2; CHECKPOINT_GRANT_FIELD_BYTES], 11));
+        // The oldest spent locators give way once the bound is reached.
+        for (index, created_at_ms) in (3..).zip(12..12 + i64::try_from(MAX_SEEN_LOCATORS).unwrap())
+        {
+            assert!(seen.accept([index; CHECKPOINT_GRANT_FIELD_BYTES], created_at_ms));
+        }
+        assert_eq!(seen.locators.len(), MAX_SEEN_LOCATORS);
+        assert!(!seen.locators.contains(&[1; CHECKPOINT_GRANT_FIELD_BYTES]));
+    }
 }

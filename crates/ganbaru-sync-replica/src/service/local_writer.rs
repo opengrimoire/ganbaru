@@ -81,6 +81,17 @@ impl<H: SyncHost> Session<'_, H> {
             .map_err(|error| format!("read whether a baseline is due: {error}"))
     }
 
+    /// Whether the space is joining: imported from a checkpoint and not yet confirmed by its
+    /// anchor, so it seals nothing.
+    pub(super) async fn joining(&self) -> Result<bool, String> {
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .joining_head(&mut conn, self.ctx.space)
+            .await
+            .map(|head| head.is_some())
+            .map_err(|error| format!("read whether the space is joining: {error}"))
+    }
+
     /// When the earliest delete hold expires, so a pass can seal it then.
     pub(super) async fn next_hold_expiry(&self) -> Result<Option<u64>, String> {
         let mut conn = acquire(&self.pool).await?;

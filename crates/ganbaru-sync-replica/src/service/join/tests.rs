@@ -379,3 +379,41 @@ fn only_endpoints_a_lan_dial_may_target_are_kept() {
     ]);
     assert_eq!(kept, vec!["192.168.1.20:4500".to_string()]);
 }
+
+#[test]
+fn a_space_is_ended_only_when_no_open_join_of_this_device_names_it() {
+    let other = SpaceId::personal("another-shared-stand-in");
+    let record = |space: SpaceId, device: &str, status: JoinStatus| JoinRecord {
+        space,
+        device: device.to_string(),
+        status,
+        ..waiting()
+    };
+    let mut stored = CollaborationRecords::default();
+    for join in [
+        record(space(), DEVICE, JoinStatus::Ended(JoinEnd::Refused)),
+        record(other, DEVICE, JoinStatus::Ended(JoinEnd::Left)),
+        record(other, DEVICE, JoinStatus::Waiting),
+        record(
+            SpaceId::personal("ended-elsewhere"),
+            "guest-phone",
+            JoinStatus::Ended(JoinEnd::Removed),
+        ),
+    ] {
+        stored.joins.insert(join.invitation, join);
+    }
+    assert_eq!(ended_spaces(&stored, DEVICE), BTreeSet::from([space()]));
+    assert!(ended_spaces(&stored, "guest-laptop").is_empty());
+}
+
+#[test]
+fn a_purge_refusal_names_what_holds_the_space() {
+    assert_eq!(
+        purge_refusal_message(PurgeRefusal::ReferencedFrom("notes_pages")),
+        "a row of notes_pages outside the space references a row of it"
+    );
+    assert_eq!(
+        purge_refusal_message(PurgeRefusal::Anchor),
+        "this device anchors the space"
+    );
+}

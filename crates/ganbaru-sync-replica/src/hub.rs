@@ -514,12 +514,18 @@ impl SyncHub {
                 "the hub serves a different vault",
             ));
         }
-        let contexts = {
+        let mut contexts = {
             let mut conn = acquire(&vault.pool).await?;
             local::space_contexts(&mut conn, &vault.vault_id)
                 .await
                 .map_err(|error| HubError::failed(format!("read sync spaces: {error}")))?
         };
+        // A space whose join on this device ended waits for its purge, and is served like one
+        // the hub does not hold.
+        let ended = crate::service::join::load_ended_spaces(&vault.pool, &vault.device_id)
+            .await
+            .map_err(HubError::failed)?;
+        contexts.retain(|ctx| !ended.contains(&ctx.space));
         if contexts.is_empty() {
             return Err(HubError::unavailable(
                 "the hub vault has no person identity",

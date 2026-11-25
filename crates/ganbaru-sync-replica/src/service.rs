@@ -197,6 +197,9 @@ pub struct RuntimeState {
     leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
     /// Opened checkpoint grant messages waiting for the join pass, newest last.
     delivered_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// The inviters of this device's open joins, as the last join pass found them: the only
+    /// senders whose checkpoint grants are kept for the next pass.
+    grant_inviters: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
@@ -243,6 +246,7 @@ impl Default for RuntimeState {
             pause_request: Mutex::default(),
             leaving: Mutex::default(),
             delivered_grants: Mutex::default(),
+            grant_inviters: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
@@ -324,19 +328,30 @@ impl RuntimeState {
     /// Hands the service an opened mailbox message of kind
     /// [`ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant`]. The next pass
     /// checks it against the open joins and the inbox and drops it unless the inviter sent it for
-    /// this device. At most [`MAX_DELIVERED_GRANTS`] wait; the oldest is dropped first.
+    /// this device. A message of another kind, or from a sender that invited none of the joins
+    /// the last join pass found open, is dropped at once, so a grant delivered before the first
+    /// pass is dropped and arrives again when the acceptance is resent. At most
+    /// [`MAX_DELIVERED_GRANTS`] wait, the newest by creation time.
     pub fn deliver_checkpoint_grant(
         &self,
         message: ganbaru_sync_contracts::mailbox::MailboxMessage,
     ) -> Result<(), String> {
+        if message.kind != ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant {
+            return Ok(());
+        }
+        let invited = self
+            .grant_inviters
+            .lock()
+            .map_err(|_| "sync grant lock is unavailable".to_string())?
+            .contains(&message.sender);
+        if !invited {
+            return Ok(());
+        }
         let mut delivered = self
             .delivered_grants
             .lock()
             .map_err(|_| "sync grant lock is unavailable".to_string())?;
-        if delivered.len() >= MAX_DELIVERED_GRANTS {
-            delivered.remove(0);
-        }
-        delivered.push(message);
+        keep_newest_grant(&mut delivered, message);
         drop(delivered);
         self.now.notify_one();
         Ok(())
@@ -1968,19 +1983,37 @@ impl ServiceState {
             .lock()
             .map(|mut delivered| std::mem::take(&mut *delivered))
             .unwrap_or_default();
-        let progress = match self
+        let report = match self
             .joins
             .drive(session, manager, &self.records, &leaving, delivered)
             .await
         {
-            Ok(progress) => progress,
+            Ok(report) => report,
             Err(error) => {
                 eprintln!("sync: drive joins: {error}");
                 return;
             }
         };
+        if let Ok(mut inviters) = runtime.grant_inviters.lock() {
+            *inviters = report.inviters;
+        }
+        for (space, outcome) in report.purges {
+            match outcome {
+                Ok(refusal) => {
+                    if let Some(refusal) = refusal {
+                        eprintln!(
+                            "sync: purge left space {}: {}",
+                            space.to_hex(),
+                            join::purge_refusal_message(refusal)
+                        );
+                    }
+                    self.spaces.purge_refused(space, refusal);
+                }
+                Err(error) => eprintln!("sync: purge left space {}: {error}", space.to_hex()),
+            }
+        }
         let mut settled = leaving;
-        for (invitation, outcome) in progress {
+        for (invitation, outcome) in report.progress {
             match outcome {
                 Ok(join::JoinProgress::Ended) => {}
                 Ok(_) => {
@@ -2533,6 +2566,26 @@ async fn acquire(pool: &SqlitePool) -> Result<sqlx::pool::PoolConnection<sqlx::S
         .map_err(|error| format!("acquire sync connection: {error}"))
 }
 
+/// Adds `message` to the grants waiting for the join pass, then drops the oldest by creation
+/// time while more than [`MAX_DELIVERED_GRANTS`] wait, which may be `message` itself.
+fn keep_newest_grant(
+    delivered: &mut Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>,
+    message: ganbaru_sync_contracts::mailbox::MailboxMessage,
+) {
+    delivered.push(message);
+    while delivered.len() > MAX_DELIVERED_GRANTS {
+        let Some(oldest) = delivered
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, message)| message.created_at_ms)
+            .map(|(index, _)| index)
+        else {
+            break;
+        };
+        delivered.remove(oldest);
+    }
+}
+
 /// Runs key store and record work off the async runtime, because key stores may block.
 pub async fn blocking<T, F>(work: F) -> Result<T, String>
 where
@@ -2548,6 +2601,70 @@ where
 mod tests {
     use super::*;
     use ganbaru_sync_contracts::WriterId;
+
+    fn grant_from(
+        sender: &ganbaru_contacts::PersonKeyPair,
+        created_at_ms: i64,
+    ) -> ganbaru_sync_contracts::mailbox::MailboxMessage {
+        ganbaru_sync_contracts::mailbox::MailboxMessage::new(
+            ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant,
+            sender.public_key(),
+            created_at_ms,
+            Vec::new(),
+        )
+        .expect("grant message")
+    }
+
+    #[test]
+    fn only_grants_from_an_inviter_of_an_open_join_wait_for_the_join_pass() {
+        let inviter = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("inviter key")
+            .1;
+        let stranger = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("stranger key")
+            .1;
+        let runtime = RuntimeState::default();
+        runtime
+            .deliver_checkpoint_grant(grant_from(&inviter, 1))
+            .expect("deliver before any join pass");
+        *runtime.grant_inviters.lock().expect("inviters") = BTreeSet::from([inviter.public_key()]);
+        runtime
+            .deliver_checkpoint_grant(grant_from(&stranger, 2))
+            .expect("deliver from a stranger");
+        let mut other_kind = grant_from(&inviter, 3);
+        other_kind.kind = ganbaru_sync_contracts::mailbox::MailboxMessageKind::Acceptance;
+        runtime
+            .deliver_checkpoint_grant(other_kind)
+            .expect("deliver another kind");
+        runtime
+            .deliver_checkpoint_grant(grant_from(&inviter, 4))
+            .expect("deliver from the inviter");
+        let delivered = runtime.delivered_grants.lock().expect("delivered");
+        let created: Vec<i64> = delivered
+            .iter()
+            .map(|message| message.created_at_ms)
+            .collect();
+        assert_eq!(created, vec![4]);
+    }
+
+    #[test]
+    fn the_newest_grants_by_creation_time_are_kept() {
+        let inviter = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("inviter key")
+            .1;
+        let mut delivered = Vec::new();
+        let newest = i64::try_from(MAX_DELIVERED_GRANTS).expect("bound") + 1;
+        // Arrival order differs from creation order, and the oldest arrives last.
+        for created_at_ms in (2..=newest).rev() {
+            keep_newest_grant(&mut delivered, grant_from(&inviter, created_at_ms));
+        }
+        keep_newest_grant(&mut delivered, grant_from(&inviter, 1));
+        assert_eq!(delivered.len(), MAX_DELIVERED_GRANTS);
+        assert!(delivered.iter().all(|message| message.created_at_ms > 1));
+        keep_newest_grant(&mut delivered, grant_from(&inviter, newest + 1));
+        assert_eq!(delivered.len(), MAX_DELIVERED_GRANTS);
+        assert!(delivered.iter().all(|message| message.created_at_ms > 2));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]

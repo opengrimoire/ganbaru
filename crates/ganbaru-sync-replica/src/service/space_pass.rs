@@ -25,7 +25,7 @@ use crate::spaces;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
-use ganbaru_sync::{AuthorizationView, SpaceContext, compaction_limit, local};
+use ganbaru_sync::{AuthorizationView, PurgeRefusal, SpaceContext, compaction_limit, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
 use ganbaru_sync_contracts::{DeviceKind, Digest32, Seq, SpaceId, VersionVector, WriterId};
@@ -81,6 +81,11 @@ pub struct SpaceStatus {
     /// not yet confirmed the imported log. Such a space has no writer here and exchanges
     /// authorization records only.
     pub joining: bool,
+    /// Whether this device's join of the space ended, see [`super::join::ended_spaces`]. Such a
+    /// space seals, exchanges, and serves nothing while every pass retries its purge.
+    pub left: bool,
+    /// Why the last purge of a left space was refused, until a purge succeeds.
+    pub purge_refusal: Option<PurgeRefusal>,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
     pub relay: Option<RelayDeliveryView>,
     /// Why the last pass of the space stopped, when it did.
@@ -101,6 +106,8 @@ impl SpaceStatus {
             removed: false,
             closed: false,
             joining: false,
+            left: false,
+            purge_refusal: None,
             relay: None,
             problem: None,
         }
@@ -452,6 +459,14 @@ impl Spaces {
         Ok(contexts)
     }
 
+    /// Records why the purge of the left `space` was refused, or clears it once a purge went
+    /// through. A space this pass does not track is ignored.
+    pub(super) fn purge_refused(&mut self, space: SpaceId, refusal: Option<PurgeRefusal>) {
+        if let Some(state) = self.states.get_mut(&space) {
+            state.status.purge_refusal = refusal;
+        }
+    }
+
     /// Seals the pending captures of every shared space. The engine seals one space per call,
     /// and an apply of any space stops on captures no seal drained, so the shared spaces seal
     /// right after the personal one. A space that fails keeps its captures and reports why.
@@ -472,15 +487,33 @@ impl Spaces {
                 state.stalled_captures = None;
             }
         }
+        let ended =
+            super::join::load_ended_spaces(&personal.pool, &personal.host.device_id()?).await?;
+        let mut held_back = BTreeSet::new();
         for ctx in contexts {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
             };
             state.status.problem = None;
-            if state.status.removed {
+            state.status.left = ended.contains(&ctx.space);
+            if state.status.removed || state.status.left {
                 continue;
             }
             let session = shared_session(personal, ctx)?;
+            // A joining space keeps its captures until the anchor confirms the join, and seals
+            // them on the first pass after, so it is never marked stalled.
+            match session.joining().await {
+                Ok(true) => {
+                    held_back.insert(session.ctx.space);
+                    state.stalled_captures = None;
+                    continue;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    state.status.problem = Some(error);
+                    continue;
+                }
+            }
             if let Err(error) = session
                 .seal_pending(&mut state.writer, &mut state.stalled_captures)
                 .await
@@ -490,11 +523,13 @@ impl Spaces {
             }
         }
         // Captures are not attributed to a space before they seal, so what every seal left
-        // behind counts against each space.
+        // behind counts against each space that sealed.
         let remaining = personal.pending_captures().await?;
         self.leftover = remaining;
-        for state in self.states.values_mut() {
-            state.stalled_captures = (remaining > 0).then_some(remaining);
+        for (space, state) in &mut self.states {
+            if !held_back.contains(space) {
+                state.stalled_captures = (remaining > 0).then_some(remaining);
+            }
         }
         Ok(())
     }
@@ -520,15 +555,27 @@ impl Spaces {
         if let Err(error) = enrollment::prove(personal, manager).await {
             eprintln!("sync: prove a device enrollment: {error}");
         }
-        let contexts = self
+        let mut contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, options.records)
             .await?;
+        let own_device_id = manager.device_id()?;
+        // A space whose join ended is named to no peer and moves nothing while its purge is
+        // pending; its status still reports it, with why a purge was refused.
+        let ended = super::join::load_ended_spaces(&personal.pool, &own_device_id).await?;
+        for (space, state) in &mut self.states {
+            state.status.left = ended.contains(space);
+        }
+        contexts.retain(|ctx| !ended.contains(&ctx.space));
         if contexts.is_empty() {
             refuse_unknown_proposals(personal, runtime, &BTreeSet::new());
-            runtime.set_space_statuses(Vec::new());
+            runtime.set_space_statuses(
+                self.states
+                    .values()
+                    .map(|state| state.status.clone())
+                    .collect(),
+            );
             return Ok(false);
         }
-        let own_device_id = manager.device_id()?;
         if let Err(error) = enrollment::issue(personal, &own_device_id, &contexts).await {
             eprintln!("sync: issue device enrollments: {error}");
         }
@@ -937,13 +984,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     async fn joining(&self) -> Result<bool, String> {
-        let mut conn = acquire(&self.session.pool).await?;
-        self.session
-            .engine
-            .joining_head(&mut conn, self.session.ctx.space)
-            .await
-            .map(|head| head.is_some())
-            .map_err(|error| format!("read whether the space is joining: {error}"))
+        self.session.joining().await
     }
 
     async fn closed(&self) -> Result<bool, String> {

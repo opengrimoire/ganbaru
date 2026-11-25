@@ -220,6 +220,8 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
         };
         let manager = ganbaru_handoff::pairing::PairingManager::default();
         let records = crate::records::RecordExchange::default();
+        let directory = crate::tests::TestDirectory::new("checkpoint-grant-join-files");
+        let files = directory.vault_files();
         let grant = Mutex::new(None);
         let steps = LinkSteps {
             pool: &hub.replica.pool,
@@ -233,6 +235,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             invited_anchor: &invited_anchor,
             endpoints: &NoEndpoints,
             records: &records,
+            files: &files,
             relay_grant: &grant,
             loopback: LoopbackPolicy::Allow,
         };

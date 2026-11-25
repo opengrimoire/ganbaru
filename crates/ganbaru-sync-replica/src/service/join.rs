@@ -22,6 +22,8 @@
 use crate::client::{PeerIds, SyncTransport};
 use crate::records::{RecordExchange, RecordSession, peer_class};
 use crate::service::transport::{MemberTransport, SyncDialer};
+use crate::writer::{SpaceFiles, SyncFiles};
+use ganbaru_collaboration::JoinStatus;
 use ganbaru_collaboration::{
     CollaborationRecords, Join, JoinPhase, JoinRecord, LogAnchor, RecordKind, StoredRecord,
     join_row,
@@ -29,10 +31,11 @@ use ganbaru_collaboration::{
 use ganbaru_handoff::dial::validate_dial_endpoint;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
-use ganbaru_sync::{Engine, JoinConfirmation, Joiner, SelectedHead, SpaceContext};
+use ganbaru_sync::{Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext};
 use ganbaru_sync_contracts::ids::{hex, parse_hex};
 use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SpaceId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -95,7 +98,8 @@ pub trait JoinSteps {
     /// Saves the record of the join, ranked against the stored one.
     async fn save(&self, record: &JoinRecord) -> Result<(), String>;
 
-    /// Removes everything of `space` from this device: rows, log, and keys.
+    /// Removes everything of `space` from this device: rows, log, and writer files. A space
+    /// this device no longer holds purges as a no-op, so a purge a crash interrupted runs again.
     async fn purge(&self, space: SpaceId) -> Result<(), String>;
 }
 
@@ -311,6 +315,8 @@ pub struct LinkSteps<'a> {
     /// Endpoints of anchors the log names later.
     pub endpoints: &'a dyn AnchorEndpoints,
     pub records: &'a RecordExchange,
+    /// The device-local sync files whose writer state of a purged space is removed.
+    pub files: &'a SyncFiles,
     /// A checkpoint grant the inviter sent for this join, spent by the first fetch through it.
     pub relay_grant: &'a std::sync::Mutex<Option<RelayGrantSource>>,
     /// Whether loopback relay addresses are dialed; release builds refuse them.
@@ -534,17 +540,102 @@ impl JoinSteps for LinkSteps<'_> {
     }
 
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
-        let Some(ctx) = self.context(space).await? else {
-            return Ok(());
-        };
-        let mut conn = self.conn().await?;
-        self.engine
-            .purge_space(&mut conn, &ctx, self.device_id)
-            .await
-            .map_err(|error| format!("purge the space: {error}"))?
-            .map(|_| ())
-            .map_err(|refusal| format!("purge the space: {refusal:?}"))
+        purge_held_space(self.pool, self.engine, self.files, self.device_id, space)
+            .await?
+            .map_err(|refusal| format!("purge the space: {}", purge_refusal_message(refusal)))
     }
+}
+
+/// Removes everything of `space` from this device: its rows and log through
+/// [`Engine::purge_space`], then this installation's writer files of the space and their
+/// directory. A space this device no longer holds purges as a no-op, so a purge a crash
+/// interrupted runs again. Writer keys derive from the vault root secret at a fresh index for
+/// every writer, so no key is removed and a later join of the space never reuses a writer.
+/// Returns why the engine refused, which leaves every file in place.
+pub async fn purge_held_space(
+    pool: &SqlitePool,
+    engine: &Engine,
+    files: &SyncFiles,
+    device_id: &str,
+    space: SpaceId,
+) -> Result<Result<(), PurgeRefusal>, String> {
+    if space == SpaceId::personal(&files.vault_id) {
+        return Ok(Err(PurgeRefusal::Personal));
+    }
+    {
+        let mut conn = pool
+            .acquire()
+            .await
+            .map_err(|error| format!("acquire sync connection: {error}"))?;
+        let ctx = ganbaru_sync::local::space_contexts(&mut conn, &files.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?
+            .into_iter()
+            .find(|ctx| ctx.space == space);
+        if let Some(ctx) = ctx
+            && let Err(refusal) = engine
+                .purge_space(&mut conn, &ctx, device_id)
+                .await
+                .map_err(|error| format!("purge the space: {error}"))?
+        {
+            return Ok(Err(refusal));
+        }
+    }
+    let files = files.space(&space);
+    super::blocking(move || remove_space_files(&files)).await?;
+    Ok(Ok(()))
+}
+
+/// Removes this installation's writer state of a purged space and the directory that held it.
+fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
+    crate::reset::remove_installation_state(files)?;
+    match std::fs::remove_dir_all(files.space_directory()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("remove the files of a purged space: {error}")),
+    }
+}
+
+/// Why a purge was refused, naming the referencing table when a row outside the space keeps
+/// one of its rows.
+pub fn purge_refusal_message(refusal: PurgeRefusal) -> String {
+    match refusal {
+        PurgeRefusal::Personal => "the personal space is never purged".to_string(),
+        PurgeRefusal::Anchor => "this device anchors the space".to_string(),
+        PurgeRefusal::HasChildren => "another space names the space as its parent".to_string(),
+        PurgeRefusal::ReferencedFrom(table) => {
+            format!("a row of {table} outside the space references a row of it")
+        }
+    }
+}
+
+/// The spaces whose join on `device_id` ended and that no open join of the device names
+/// again: the join was refused, removed, left, or lapsed. Such a space seals, exchanges, and
+/// serves nothing on the device, and every pass purges it until the purge succeeds.
+pub fn ended_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<SpaceId> {
+    let mine = || {
+        stored
+            .joins
+            .values()
+            .filter(move |record| record.device == device_id)
+    };
+    let open: BTreeSet<SpaceId> = mine()
+        .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
+        .map(|record| record.space)
+        .collect();
+    mine()
+        .filter(|record| matches!(record.status, JoinStatus::Ended(_)))
+        .map(|record| record.space)
+        .filter(|space| !open.contains(space))
+        .collect()
+}
+
+/// The ended spaces of `device_id`, see [`ended_spaces`], read from the stored records.
+pub async fn load_ended_spaces(
+    pool: &SqlitePool,
+    device_id: &str,
+) -> Result<BTreeSet<SpaceId>, String> {
+    Ok(ended_spaces(&load_records(pool).await?, device_id))
 }
 
 /// The head a [`ControlMessage::SyncLogHeadIs`] answer reports, after its bounds hold.

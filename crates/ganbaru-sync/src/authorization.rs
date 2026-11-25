@@ -2095,6 +2095,7 @@ pub(crate) async fn rederive(
             }
             None => None,
         };
+        let cut = log::run_aligned(conn, space, writer.id, cut, None).await?;
         log::settle_state(conn, space, &writer, cut).await?;
     }
     Ok(Some(selection))

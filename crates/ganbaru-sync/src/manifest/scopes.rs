@@ -133,6 +133,11 @@ pub struct WriteRule {
     pub editor: Option<&'static str>,
     /// Whether rows are only ever added, never changed or deleted.
     pub append_only: bool,
+    /// Capability a deletion of the row needs instead, unless it follows the deletion of the
+    /// row's parent: set on a table that commenting alone writes and that rows bound to their
+    /// author cascade from, so a commenter never deletes other people's rows by deleting the
+    /// row they hang from.
+    pub deletion: Option<Capability>,
 }
 
 impl WriteRule {
@@ -144,6 +149,15 @@ impl WriteRule {
             author: None,
             editor: None,
             append_only: false,
+            deletion: None,
+        }
+    }
+
+    /// The same rule, needing `capability` to delete a row that does not go with its parent.
+    pub const fn deleted_with(self, capability: Capability) -> Self {
+        Self {
+            deletion: Some(capability),
+            ..self
         }
     }
 
@@ -448,13 +462,15 @@ pub const NOTES: &[TableScope] = &[
     under(
         notes::THREADS_TABLE,
         &[column("parent_block_id"), column("parent_page_id")],
-        COMMENT,
+        COMMENT.deleted_with(Capability::ManageSpace),
     ),
     under(notes::ANCHORS_TABLE, &[Parent::Key], COMMENT),
     under(
         notes::COMMENTS_TABLE,
         &[column("thread_id")],
-        COMMENT.author("created_by"),
+        COMMENT
+            .author("created_by")
+            .deleted_with(Capability::ManageSpace),
     ),
     under(
         notes::SUGGESTIONS_TABLE,
@@ -510,9 +526,13 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::REPLY_THREADS_TABLE,
         &[column("conversation_id")],
-        COMMENT,
+        COMMENT.deleted_with(Capability::ManageSpace),
     ),
-    under(chat::ITEMS_TABLE, &[column("conversation_id")], COMMENT),
+    under(
+        chat::ITEMS_TABLE,
+        &[column("conversation_id")],
+        COMMENT.deleted_with(Capability::ManageSpace),
+    ),
     under(
         chat::CHANNEL_NOTES_TABLE,
         &[column("channel_id")],
@@ -521,7 +541,9 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::MESSAGES_TABLE,
         &[Parent::Key],
-        COMMENT.author("author_participant_id"),
+        COMMENT
+            .author("author_participant_id")
+            .deleted_with(Capability::ManageSpace),
     ),
     under(
         chat::REVISIONS_TABLE,
@@ -636,7 +658,49 @@ impl Manifest {
             }
         }
         problems.extend(self.scope_cycle_problems());
+        problems.extend(self.cascade_deletion_problems());
         problems
+    }
+
+    /// Tables that commenting alone writes and that bound rows cascade from without a
+    /// deletion capability. A row is bound when its table names an author or only adds rows;
+    /// a table holds bound rows when a bound table, or a table that holds bound rows, names it
+    /// as a parent fixed at creation that deletes the row with it.
+    fn cascade_deletion_problems(&self) -> Vec<String> {
+        let write = |table: TableId| self.scope(table).and_then(|scope| scope.write);
+        let bound = |table: &TableSpec| {
+            write(table.id).is_some_and(|rule| rule.author.is_some() || rule.append_only)
+        };
+        let mut holding: BTreeSet<TableId> = BTreeSet::new();
+        loop {
+            let before = holding.len();
+            for child in self.tables {
+                if !bound(child) && !holding.contains(&child.id) {
+                    continue;
+                }
+                let references = child
+                    .references()
+                    .filter(|(group, _, reference)| {
+                        group.kind == MergeKind::Immutable
+                            && reference.on_delete == super::OnDelete::Cascade
+                    })
+                    .map(|(_, _, reference)| reference.table);
+                holding.extend(child.key_parent.into_iter().chain(references));
+            }
+            if holding.len() == before {
+                break;
+            }
+        }
+        holding
+            .into_iter()
+            .filter_map(|table| {
+                let rule = write(table)?;
+                (rule.capability == Capability::Comment && rule.deletion.is_none()).then(|| {
+                    let name = self.table(table).map_or("?", |table| table.name);
+                    format!("{name}: other people's rows cascade from it, so it needs a deletion capability")
+                })
+            })
+            .collect()
     }
 
     fn table_scope_problems(&self, table: &TableSpec, scope: &TableScope) -> Vec<String> {
@@ -824,6 +888,9 @@ impl Manifest {
             }
             if write.append_only {
                 line.push_str(" append only");
+            }
+            if let Some(capability) = write.deletion {
+                let _ = write!(line, " delete {}", capability.as_str());
             }
             let _ = writeln!(text, "{line}");
         }

@@ -97,7 +97,7 @@ pub(super) fn access(person: &PersonPublicKey, capabilities: Capabilities) -> En
     })
 }
 
-fn remove_person(person: &PersonPublicKey) -> Entry {
+pub(super) fn remove_person(person: &PersonPublicKey) -> Entry {
     Entry::PersonRemove(PersonRemove {
         person_key: *person,
     })
@@ -185,7 +185,7 @@ fn removed_at(view: &AuthorizationView, device: &str) -> Option<u64> {
 }
 
 /// The person row of `person` in `space`: direct and inherited capabilities and the removal.
-async fn person_row(
+pub(super) async fn person_row(
     replica: &mut Replica,
     space: SpaceId,
     person: &PersonPublicKey,
@@ -625,7 +625,7 @@ fn removing_a_person_removes_every_device_of_theirs_and_rotates_the_discovery_ke
 
 /// The personal space of `anchor` with [`PROJECT`] sealed, a shared child space rooted at it
 /// that inherits the personal space's people, and the child's anchor able to sign.
-async fn inheriting_child(anchor: &mut Replica, salt: u8) -> Shared {
+pub(super) async fn inheriting_child(anchor: &mut Replica, salt: u8) -> Shared {
     anchor
         .exec(&format!(
             "{}{}",
@@ -652,7 +652,10 @@ async fn inheriting_child(anchor: &mut Replica, salt: u8) -> Shared {
     child
 }
 
-async fn mirror(anchor: &mut Replica, child: &mut Shared) -> Result<Vec<u64>, ProposalRejection> {
+pub(super) async fn mirror(
+    anchor: &mut Replica,
+    child: &mut Shared,
+) -> Result<Vec<u64>, ProposalRejection> {
     let ctx: SpaceContext = child.ctx.clone();
     anchor
         .engine
@@ -855,7 +858,7 @@ fn a_signer_whose_access_never_ends_may_grant_access_that_never_ends() {
 }
 
 /// Sequences `entry` signed by `signer` in the inheriting `child` on its anchor.
-async fn propose_in_child(
+pub(super) async fn propose_in_child(
     anchor: &mut Replica,
     child: &mut Shared,
     signer: &DeviceKeyPair,
@@ -1246,7 +1249,7 @@ fn the_judge_reads_the_owner_as_of_the_operations_revision() {
     });
 }
 
-async fn stop_sharing(
+pub(super) async fn stop_sharing(
     anchor: &mut Replica,
     child: &mut Shared,
 ) -> Result<crate::StopSharing, ProposalRejection> {
@@ -1264,7 +1267,7 @@ async fn stop_sharing(
         .unwrap()
 }
 
-async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
+pub(super) async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
     replica
         .engine
         .space_suspended(&mut replica.conn, space)
@@ -1387,7 +1390,7 @@ fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
     });
 }
 
-fn space_parent(parent: SpaceId, membership: SpaceMembership) -> Entry {
+pub(super) fn space_parent(parent: SpaceId, membership: SpaceMembership) -> Entry {
     Entry::SpaceParent(SpaceParent { parent, membership })
 }
 

@@ -9,15 +9,21 @@
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
     AccessLevel, Capabilities, ChangeAction, Content, Entry, Envelope, LateResolution, LateRow,
-    ResolveLate, RowKey, WriterId,
+    ResolveLate, RowKey, SpaceId, WriterId,
 };
 
 use super::authorization::{forge, view};
 use super::block_on;
 use super::exclusion::late_changes;
-use super::people::{access, admit, end_expired, guest, join, propose};
+use super::people::{
+    access, admit, end_expired, guest, inheriting_child, join, mirror, person_device, propose,
+    propose_in_child,
+};
 use super::projects::{project_sql, task_sql};
-use super::replica::{Replica, anchor_device_key, person, sealed_change};
+use super::replica::{
+    ANCHOR_DEVICE_ID, Identity, Replica, anchor_device_key, device_id, device_key, person,
+    sealed_change,
+};
 use super::space_keys::TestKeys;
 use crate::manifest::vault::projects::TASKS_TABLE;
 use crate::{MAX_EXCLUDED_PER_WRITER, WriterRetirement};
@@ -380,6 +386,100 @@ fn an_end_date_ends_the_writer_and_nothing_it_seals_later_applies() {
                 retirement(replica, writer).await,
                 Some(WriterRetirement::Removed)
             );
+        }
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+/// Stores what `from` holds of `space` on `to` and applies it there.
+async fn pull_space(to: &mut Replica, from: &mut Replica, space: SpaceId) {
+    let (home, from_home) = (to.ctx.space, from.ctx.space);
+    to.enter(space);
+    from.enter(space);
+    to.pull(from).await;
+    to.enter(home);
+    from.enter(from_home);
+}
+
+/// A narrowing in the parent mirrored into an inheriting child cuts the narrowed person's
+/// writer in the child too: what it seals there past the cutoff applies nowhere and is the
+/// same late change on every replica.
+#[test]
+fn a_mirrored_narrowing_cuts_the_persons_writer_in_the_child_space() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let owner = anchor_device_key(&person());
+        let mut child = inheriting_child(&mut anchor, 69).await;
+        let space = child.ctx.space;
+        anchor.apply_all().await.unwrap();
+        let editing = AccessLevel::CanEdit.capabilities();
+        let (holder, mut editor) = member(&mut anchor, 0x83, 1, editing).await;
+        let device = format!("guest-{}.desktop", 0x83);
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        let holder_device = device_key(&holder, 1);
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &holder_device,
+            person_device(&holder, &device, 1, 101),
+        )
+        .await
+        .unwrap();
+        anchor.hold(
+            child.ctx.clone(),
+            Identity::new([0x84; 32], &owner, ANCHOR_DEVICE_ID, None),
+        );
+        child
+            .install_on(
+                &mut editor,
+                Identity::new([0x85; 32], &holder_device, &device, None),
+            )
+            .await;
+        let mut follower = Replica::new(2, SALT).await;
+        follower.pull(&mut anchor).await;
+        child
+            .install_on(
+                &mut follower,
+                Identity::new([0x86; 32], &device_key(&person(), 2), &device_id(2), None),
+            )
+            .await;
+        pull_space(&mut editor, &mut anchor, space).await;
+
+        // The editor renames the task in the child, then keeps editing after the narrowing it
+        // never learns of.
+        editor.enter(space);
+        let writer = editor.writer();
+        editor
+            .exec("UPDATE project_tasks SET title = 'Edited' WHERE id = 'task-a'")
+            .await;
+        assert_eq!(editor.seal().await.unwrap().changes, 1);
+        pull_space(&mut anchor, &mut editor, space).await;
+        let viewing = AccessLevel::CanView.capabilities();
+        propose(&mut anchor, &owner, access(&holder.public_key(), viewing))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        editor
+            .exec("UPDATE project_tasks SET title = 'Hostile' WHERE id = 'task-a'")
+            .await;
+        assert_eq!(editor.seal().await.unwrap().changes, 1);
+        pull_space(&mut anchor, &mut editor, space).await;
+        follower.pull(&mut anchor).await;
+        pull_space(&mut follower, &mut anchor, space).await;
+
+        let mut listed = None;
+        for replica in [&mut anchor, &mut follower] {
+            assert_eq!(titles(replica).await, vec!["task-a:Edited"]);
+            replica.enter(space);
+            assert_eq!(
+                retirement(replica, writer).await,
+                Some(WriterRetirement::Narrowed)
+            );
+            let late = late_changes(replica).await;
+            assert_eq!(late.len(), 1, "replica {}", replica.index);
+            assert_eq!(late[0].row_key, "task-a");
+            assert_eq!(listed.get_or_insert_with(|| late.clone()), &late);
+            replica.check_invariants().await;
         }
         assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
     });

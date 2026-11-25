@@ -166,13 +166,119 @@ impl WriterRow {
 /// A removal of its device ends it at the cutoff the removal lists, a narrowing of its person's
 /// access at the cutoff the narrowing lists, and the first operation of a person device's writer
 /// that claims a revision older than its floor just before that operation. The lowest cutoff
-/// wins.
+/// wins, moved before a split cascade that continues across it, see [`run_aligned`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Cut {
     /// Last sequence of the writer that stays.
     pub(crate) seq: Seq,
     /// Revision of the entry the exclusion comes from.
     pub(crate) revision: u64,
+}
+
+/// An operation of a writer as [`run_aligned`] reads it: whether it continues into the next,
+/// and whether it deletes a row as following another row's deletion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RunStep {
+    pub(crate) continues: bool,
+    pub(crate) follows: bool,
+}
+
+impl RunStep {
+    /// The step of a stored or arriving operation.
+    pub(crate) fn of(envelope: &ganbaru_sync_contracts::Envelope<'_>, continues: bool) -> Self {
+        Self {
+            continues,
+            follows: follows_deletion(envelope),
+        }
+    }
+}
+
+/// [`follows_deletion`] of the envelope `bytes`, false when they do not decode.
+pub(crate) fn follows_deletion_in(bytes: &[u8]) -> bool {
+    ganbaru_sync_contracts::Envelope::decode(bytes)
+        .is_ok_and(|envelope| follows_deletion(&envelope))
+}
+
+/// Whether the operation deletes a row naming a cause other than that row, the one judgment
+/// that reads the writer's later operations, see [`crate::apply::MAX_CASCADE_LOOKAHEAD`]. An
+/// operation that does not decode never applies, so it reads none. It is stored with the
+/// operation as `sync_ops.follows_deletion`, since compaction later empties the body.
+pub(crate) fn follows_deletion(envelope: &ganbaru_sync_contracts::Envelope<'_>) -> bool {
+    let Ok(operation) = envelope.operation() else {
+        return false;
+    };
+    let ganbaru_sync_contracts::Content::Changes(changes) = operation.content else {
+        return false;
+    };
+    changes.iter().any(|change| {
+        change.action == ganbaru_sync_contracts::ChangeAction::Tombstone
+            && change
+                .cause
+                .as_ref()
+                .is_some_and(|cause| cause.table != change.table || cause.row != change.row)
+    })
+}
+
+/// `cut` moved before every deletion of `writer` whose judgment would read an operation past
+/// it: when the operation at the cut continues into the next, a deletion at most
+/// [`crate::apply::MAX_CASCADE_LOOKAHEAD`] operations before the first excluded one, in the run
+/// that continues across it, is judged with operations past the cut by a replica that applied
+/// it before learning the cut and without them by one that learned the cut first. Excluding
+/// from the earliest such deletion, again until none reaches past, leaves what applies a
+/// function of the log and the operations alone. Other operations of the run keep the part
+/// before the cut, as their judgment reads nothing later. Operations are stored contiguously,
+/// so every one below a stored operation is stored, the result is final once the operation at
+/// the cut is, and aligning an aligned cut leaves it. `pending` is the arriving operation, not
+/// stored yet, with its sequence.
+pub(crate) async fn run_aligned(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    cut: Option<Cut>,
+    pending: Option<(Seq, RunStep)>,
+) -> SyncResult<Option<Cut>> {
+    let Some(cut) = cut else {
+        return Ok(None);
+    };
+    let mut first_excluded = cut.seq + 1;
+    let mut seq = cut.seq;
+    while seq > 0 && seq + crate::apply::MAX_CASCADE_LOOKAHEAD as u64 >= first_excluded {
+        let step = match pending {
+            Some((pending, step)) if pending == seq => Some(step),
+            _ => stored_step(conn, space, writer, seq).await?,
+        };
+        let Some(step) = step.filter(|step| step.continues) else {
+            break;
+        };
+        if step.follows {
+            first_excluded = seq;
+        }
+        seq -= 1;
+    }
+    Ok(Some(Cut {
+        seq: first_excluded - 1,
+        revision: cut.revision,
+    }))
+}
+
+/// The stored operation `seq` of `writer` as [`run_aligned`] reads it, `None` when it is not
+/// stored.
+async fn stored_step(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Option<RunStep>> {
+    let row: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT group_continues, follows_deletion FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|(continues, follows)| RunStep { continues, follows }))
 }
 
 /// Operations a peer does not have, in an order that keeps every writer's chain contiguous.

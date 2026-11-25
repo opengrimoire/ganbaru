@@ -19,6 +19,7 @@
 //! that seed alone in the shard that owns it.
 
 mod peer;
+mod people;
 mod relay;
 mod spaces;
 

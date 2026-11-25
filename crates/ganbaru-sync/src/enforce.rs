@@ -44,6 +44,9 @@ const OWNER_ONLY: Denial = "only the owner writes this table";
 const APPEND_ONLY: Denial = "append-only row changed";
 /// An author column naming someone else, or a change of a row someone else created.
 const AUTHOR: Denial = "row of another person";
+/// A deletion of a row that other people's rows cascade from, without the capability its rule
+/// asks for deleting it.
+const DELETION: Denial = "deletion takes rows of others";
 /// An editor column that names someone else.
 const EDITOR: Denial = "editor column names another person";
 
@@ -251,8 +254,9 @@ impl Judge {
     /// versions it saw: a change containment skipped lives in another space here.
     ///
     /// The capability always decides. A tombstone that follows a deletion, see
-    /// [`Self::follows_deletion`], is exempt only from the append-only rule and the author
-    /// binding, as the row goes with its parent on every replica anyway.
+    /// [`Self::follows_deletion`], is exempt only from the append-only rule, the author
+    /// binding, and the rule's deletion capability, as the row goes with its parent on every
+    /// replica anyway.
     pub(crate) async fn denies(
         &self,
         engine: &Engine,
@@ -341,6 +345,14 @@ impl Judge {
         };
         if rule.append_only && change.action != ChangeAction::Create {
             return Ok(Some(APPEND_ONLY));
+        }
+        // Other people's rows cascade from the row, so deleting it outright takes the rule's
+        // deletion capability, not only the one that writes it.
+        if change.action == ChangeAction::Tombstone
+            && let Some(capability) = rule.deletion
+            && !self.held.grants(capability_bits(capability))
+        {
+            return Ok(Some(DELETION));
         }
         if let Some(column) = rule.author {
             let value = written(table, change, column);

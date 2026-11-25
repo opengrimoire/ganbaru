@@ -3016,6 +3016,27 @@ fn scope_write_rules_match_whether_a_table_can_be_shared() {
 }
 
 #[test]
+fn a_commented_row_other_people_hang_from_needs_a_deletion_capability() {
+    let comment = WriteRule::needs(Capability::Comment);
+    let threads = &[
+        Parent::Column("parent_block_id"),
+        Parent::Column("parent_page_id"),
+    ];
+    let problems = scope_problems_replacing(under(notes::THREADS_TABLE, threads, comment));
+    assert_scope_problem(
+        &problems,
+        "notes_comment_threads: other people's rows cascade",
+    );
+    // Through a table that binds no author: messages hang from items, items from threads.
+    let problems = scope_problems_replacing(under(
+        chat::REPLY_THREADS_TABLE,
+        &[Parent::Column("conversation_id")],
+        comment,
+    ));
+    assert_scope_problem(&problems, "chat_reply_threads: other people's rows cascade");
+}
+
+#[test]
 fn scope_parents_are_declared_references_into_shareable_tables() {
     let edit = WriteRule::needs(Capability::EditTasks);
     for (parents, expected) in [

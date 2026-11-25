@@ -718,7 +718,7 @@ table 304 notes_comment_threads replicated key id rule any
   check parent_type,parent_page_id,parent_block_id within 0
   check status,resolved_at,resolved_by within 2
   scope under parent_block_id,parent_page_id
-  write comment
+  write comment delete manage_space
 table 305 notes_comment_thread_anchors replicated key thread_id rule any
   key parent 304
   group 0 immutable created_time:timestamp
@@ -735,7 +735,7 @@ table 306 notes_comments replicated key id rule any
   group 3 coupled deleted_at:optional_timestamp
   group 4 max last_edited_time:timestamp
   scope under thread_id
-  write comment author created_by
+  write comment author created_by delete manage_space
 table 309 notes_comment_reactions replicated key sync_key rule any
   derived key exists 2 inputs comment_id,created_by,emoji prefix notes-comment-reaction
   group 0 immutable comment_id:row_key->306:cascade created_by:text(..=200) emoji:text(..=16)
@@ -841,12 +841,12 @@ table 370 chat_reply_threads replicated key id rule any
   group 3 max updated_at:timestamp
   group 4 register
   scope under conversation_id
-  write comment
+  write comment delete manage_space
 table 371 chat_conversation_items replicated key id rule any
   group 0 immutable conversation_id:row_key->360:cascade reply_thread_id:optional_row_key->370:cascade item_kind:text(..=32)
   group 1 register order_key:order_key created_at:timestamp
   scope under conversation_id
-  write comment
+  write comment delete manage_space
 table 400 chat_channel_notes replicated key id rule any
   group 0 immutable channel_id:row_key->364:cascade created_at:timestamp
   group 1 register source_item_id:optional_row_key->371:set_null proposed_by_participant_id:optional_row_key->352:set_null
@@ -862,7 +862,7 @@ table 372 chat_communication_messages replicated key item_id rule any
   group 2 register surfaced recoverable current_revision_id:optional_row_key edited_at:optional_timestamp
   group 3 coupled deleted_at:optional_timestamp
   scope under key
-  write comment author author_participant_id
+  write comment author author_participant_id delete manage_space
 table 373 chat_communication_message_revisions replicated key id rule any
   group 0 immutable message_item_id:row_key->372:cascade normalized_markdown:text(..=131072) rich_content_schema_version:integer(1..=9223372036854775807) rich_content_data:text(..=196608) created_at:timestamp
   group 1 immutable

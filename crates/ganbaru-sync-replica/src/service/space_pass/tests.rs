@@ -1154,6 +1154,52 @@ fn shared_spaces_start_key_epochs_every_device_opens() {
     });
 }
 
+#[test]
+fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("one", 0).await;
+        let order_key = OrderKey::rank(1).expect("order key").into_string();
+        let statements = [
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, created_at, updated_at)
+             VALUES ('agent-1', 'ai_agent', 'Agent', ?1, ?1)",
+            "INSERT INTO chat_conversations
+                (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES ('conversation-a', 'one', 'channel', ?1, ?1, ?1)",
+            "INSERT INTO chat_conversation_items
+                (id, conversation_id, item_kind, order_key, created_at)
+             VALUES ('message-a', 'conversation-a', 'message', ?2, ?1)",
+            "INSERT INTO chat_communication_messages
+                (item_id, author_participant_id, created_at, author_label_snapshot)
+             VALUES ('message-a', 'agent-1', ?1, 'Agent')",
+        ];
+        for statement in statements {
+            sqlx::query(statement)
+                .bind(TIMESTAMP)
+                .bind(&order_key)
+                .execute(&pair.coordinator.pool)
+                .await
+                .expect("insert an agent's message");
+        }
+        pair.settle().await;
+        let before = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_shared_space("one".to_string())
+            .expect("request shared space");
+        pair.coordinator.pass().await;
+        let refusal = answer
+            .await
+            .expect("founding answered")
+            .expect_err("the share is refused");
+        assert!(refusal.contains("message-a"), "{refusal}");
+        let after = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        assert_eq!(after.revision, before.revision, "nothing was proposed");
+    });
+}
+
 /// The selected log of `space` on `device`.
 async fn view_of(device: &Device, space: SpaceId) -> ganbaru_sync::AuthorizationView {
     let mut conn = acquire(&device.pool).await.expect("connection");

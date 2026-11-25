@@ -83,6 +83,16 @@ impl Spaces {
             kind: ScopeKind::Project,
             key: RowKey::new(root).map_err(|error| format!("shared space root: {error}"))?,
         };
+        // A share whose baseline could not restate every row it moves is refused before
+        // anything is proposed, naming those rows.
+        {
+            let mut conn = acquire(&personal.pool).await?;
+            personal
+                .engine
+                .check_shareable(&mut conn, personal.ctx.space, &root, &person.public_key())
+                .await
+                .map_err(|error| format!("share the project: {error}"))?;
+        }
         let mut charter = Charter {
             space: personal.ctx.space,
             founder: person.public_key(),

@@ -4,6 +4,7 @@
 use super::CollaborationError;
 use super::commands::{
     capability_names, invitation_id_text, invitation_views, join_view, parse_invitation_id,
+    time_text,
 };
 use super::mailbox::{self, PersonMailbox};
 use super::pass::{PassContext, resend_acceptances, route, sender_standing};
@@ -275,6 +276,15 @@ impl World {
 
     /// Issues an invitation for the guest into `records`, from the owner's device.
     fn issue(&self, records: &mut CollaborationRecords) -> SignedInvitation {
+        self.issue_ending(records, None)
+    }
+
+    /// Issues an invitation whose access ends at `access_end_ms`.
+    fn issue_ending(
+        &self,
+        records: &mut CollaborationRecords,
+        access_end_ms: Option<i64>,
+    ) -> SignedInvitation {
         let certificate = &self.owner_device.certificate.certificate;
         let draft = InvitationDraft {
             charter: self.charter(),
@@ -287,7 +297,7 @@ impl World {
             },
             relay: None,
             capabilities: Capabilities::COMMENT,
-            access_end_ms: None,
+            access_end_ms,
             invitee: self.guest.public_key(),
             lifetime_ms: 7 * DAY_MS,
         };
@@ -583,5 +593,47 @@ fn an_ended_join_names_how_it_ended() {
     assert_eq!(
         serde_json::to_value(&view).unwrap(),
         serde_json::json!({ "status": "ended", "end": "removed", "onThisDevice": false })
+    );
+}
+
+#[test]
+fn invitation_times_are_shown_only_with_a_four_digit_year() {
+    assert_eq!(time_text(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+    assert_eq!(
+        time_text(253_402_300_799_999).as_deref(),
+        Some("9999-12-31T23:59:59.999Z")
+    );
+    assert_eq!(time_text(253_402_300_800_000), None);
+    assert_eq!(time_text(-1), None);
+    assert_eq!(time_text(i64::MAX), None);
+}
+
+#[tokio::test]
+async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let mut issued = CollaborationRecords::default();
+    let readable = world.issue(&mut issued);
+    let unreadable = world.issue_ending(&mut issued, Some(i64::MAX));
+    for invitation in [&readable, &unreadable] {
+        let message = invitation_message(invitation, NOW_MS).unwrap();
+        assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    }
+
+    let records = records_store::load(&pool).await.unwrap();
+    assert_eq!(records.inbox.entries().count(), 2);
+    let views = invitation_views(&pool, &records, "guest-desktop")
+        .await
+        .unwrap();
+    let ids: Vec<_> = views
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap()["id"].clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [serde_json::json!(invitation_id_text(
+            &readable.invitation.id
+        ))]
     );
 }

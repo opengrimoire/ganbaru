@@ -113,10 +113,18 @@ pub(super) fn capability_names(capabilities: Capabilities) -> Vec<&'static str> 
     .collect()
 }
 
-fn time_text(ms: i64) -> Result<String, String> {
+/// Last instant the interface's timestamp reader accepts: a four-digit year.
+const LAST_SHOWN_MS: i64 = 253_402_300_799_999;
+
+/// The RFC 3339 UTC form of `ms`, or `None` outside years 1970 to 9999, which the interface
+/// cannot read. Invitation times come from the inviter, so an unreadable one hides that entry
+/// rather than the whole list.
+pub(super) fn time_text(ms: i64) -> Option<String> {
+    if !(0..=LAST_SHOWN_MS).contains(&ms) {
+        return None;
+    }
     DateTime::<Utc>::from_timestamp_millis(ms)
         .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true))
-        .ok_or_else(|| format!("the invitation time {ms} is out of range"))
 }
 
 pub(super) fn join_view(status: &JoinStatus, on_this_device: bool) -> InvitationJoinView {
@@ -164,6 +172,14 @@ pub(super) async fn invitation_views(
                     == Some(contact_store::ContactState::Active)
             })
             .map(|contact| contact.display_name);
+        let expires_at = time_text(offered.expires_at_ms);
+        let access_ends_at = offered.access_end_ms.map(time_text);
+        let (Some(expires_at), None | Some(Some(_))) = (expires_at, &access_ends_at) else {
+            eprintln!(
+                "collaboration: an invitation time cannot be shown; the invitation is not listed"
+            );
+            continue;
+        };
         views.push(InvitationView {
             id: invitation_id_text(&offered.id),
             title: offered.title.clone(),
@@ -171,8 +187,8 @@ pub(super) async fn invitation_views(
             inviter_name,
             scope_kind: offered.scope_kind().map(scope_kind_name),
             capabilities: capability_names(offered.capabilities),
-            access_ends_at: offered.access_end_ms.map(time_text).transpose()?,
-            expires_at: time_text(offered.expires_at_ms)?,
+            access_ends_at: access_ends_at.flatten(),
+            expires_at,
             state: match entry.state {
                 ReceivedState::Pending => "pending",
                 ReceivedState::Accepted => "accepted",
@@ -188,11 +204,18 @@ pub(super) async fn invitation_views(
     Ok(views)
 }
 
+/// The handoff device id the sync join pass drives joins as, which every join this device
+/// accepted names.
+fn own_device_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    app.state::<crate::vault::handoff::pairing::PairingManager>()
+        .device_id()
+}
+
 async fn current_views<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
-    let device_id = crate::vault::ensure_device_id(app)?;
+    let device_id = own_device_id(app)?;
     let records = records_store::load(pool).await?;
     Ok(invitation_views(pool, &records, &device_id).await?)
 }
@@ -237,9 +260,10 @@ pub async fn collaboration_accept<R: Runtime>(
         .signing_key()
         .map_err(|error| CollaborationError::KeyUnavailable(error.into_message()))?;
     let vault_id = crate::vault::active_vault_id(&app)?;
-    let device_id = crate::vault::ensure_device_id(&app)?;
     let (device, encryption_key) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
-    let (_, tls) = app
+    // The pairing identity names the device id and TLS certificate the join pass and the anchor
+    // see, so the certificate states both from one read.
+    let (device_id, tls) = app
         .state::<crate::vault::handoff::pairing::PairingManager>()
         .identity()?;
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -315,7 +339,7 @@ pub async fn collaboration_leave<R: Runtime>(
 ) -> Result<Vec<InvitationView>, CollaborationError> {
     let id = parse_invitation_id(&request.id)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let device_id = crate::vault::ensure_device_id(&app)?;
+    let device_id = own_device_id(&app)?;
     let records = records_store::load(&pool).await?;
     let join = records
         .joins

@@ -748,11 +748,10 @@ CREATE INDEX idx_project_groups_order ON project_groups(order_key, id);
 
 CREATE TABLE projects (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
-  group_id TEXT REFERENCES project_groups(id) ON DELETE SET NULL,
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   icon TEXT NOT NULL DEFAULT 'folder' CHECK (trim(icon) <> ''),
   color INTEGER CHECK (color IS NULL OR (color >= 0 AND color < 32)),
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'hidden', 'archived')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
   default_event_duration_minutes INTEGER CHECK (
       default_event_duration_minutes IS NULL
       OR (default_event_duration_minutes > 0 AND default_event_duration_minutes <= 1440)
@@ -808,7 +807,6 @@ CREATE TABLE projects (
       notes_history_retention_days IS NULL
       OR notes_history_retention_days IN (0, 7, 30, 90, 180, 365)
   ),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128),
   icon_byte_size INTEGER CHECK (
     icon_byte_size IS NULL
     OR (substr(icon, 1, 20) = 'asset:project-icons/' AND icon_byte_size BETWEEN 1 AND 3145728)
@@ -841,7 +839,19 @@ CREATE TABLE projects (
   )
 );
 CREATE INDEX idx_projects_status ON projects(status);
-CREATE INDEX idx_projects_group_order ON projects(group_id, order_key, id);
+
+-- Each person's own arrangement of a project or shared root in their sidebar. The key is the root's id and no
+-- reference ties it to the root, so the row of a root of any kind fits.
+CREATE TABLE collab_placements (
+  id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
+  group_id TEXT REFERENCES project_groups(id) ON DELETE SET NULL,
+  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
+  hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
+) STRICT;
+CREATE INDEX idx_collab_placements_group_order ON collab_placements(group_id, order_key, id);
 
 CREATE TABLE project_statuses (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -1227,19 +1237,33 @@ CREATE TABLE project_managed_folder_locations (
 INSERT INTO project_groups (id, name, icon, color, collapsed, hidden_at, archived_at, created_at, updated_at, order_key, icon_byte_size) VALUES
   ('group-routine', 'Routine', 'lucide:repeat', 0, 0, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'c000', NULL);
 
-INSERT INTO projects (id, group_id, name, icon, color, status, default_event_duration_minutes, default_pomodoro_mode, default_pomodoro_preset_key, default_pomodoro_focus_minutes, default_pomodoro_short_break_minutes, default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count, focus_playlist_id, break_playlist_id, work_environment_id, blocker_ruleset_id, created_at, updated_at, default_event_name, default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes, default_event_time_mode, notes_default_open_mode, notes_history_retention_days, order_key, icon_byte_size) VALUES
-  ('project-routine-learning', 'group-routine', 'Learning', 'lucide:graduation-cap', 8, 'active', NULL, 'preset', 'balanced', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c000', NULL),
-  ('project-routine-reading', 'group-routine', 'Reading', 'lucide:book-open', 25, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c001', NULL),
-  ('project-routine-exercise', 'group-routine', 'Exercise', 'lucide:sport-shoe', 0, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c002', NULL),
-  ('project-routine-hygiene', 'group-routine', 'Hygiene', 'lucide:bath', 15, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c003', NULL),
-  ('project-routine-eat', 'group-routine', 'Eating', 'lucide:apple', 13, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c004', NULL),
-  ('project-routine-commute', 'group-routine', 'Commute', 'lucide:bike', 17, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c005', NULL),
-  ('project-routine-social', 'group-routine', 'Social', 'lucide:heart', 21, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c006', NULL),
-  ('project-routine-chores', 'group-routine', 'Chores', 'lucide:shopping-cart', 4, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c007', NULL),
-  ('project-routine-leisure', 'group-routine', 'Leisure', 'lucide:clapperboard', 31, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c008', NULL),
-  ('project-routine-meditate', 'group-routine', 'Meditate', 'lucide:smile', 23, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c009', NULL),
-  ('project-routine-health', 'group-routine', 'Health', 'lucide:pill', 3, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c00A', NULL),
-  ('project-routine-sleep', 'group-routine', 'Sleep', 'lucide:bed', 30, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, 'c00B', NULL);
+INSERT INTO projects (id, name, icon, color, status, default_event_duration_minutes, default_pomodoro_mode, default_pomodoro_preset_key, default_pomodoro_focus_minutes, default_pomodoro_short_break_minutes, default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count, focus_playlist_id, break_playlist_id, work_environment_id, blocker_ruleset_id, created_at, updated_at, default_event_name, default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes, default_event_time_mode, notes_default_open_mode, notes_history_retention_days, icon_byte_size) VALUES
+  ('project-routine-learning', 'Learning', 'lucide:graduation-cap', 8, 'active', NULL, 'preset', 'balanced', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-reading', 'Reading', 'lucide:book-open', 25, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-exercise', 'Exercise', 'lucide:sport-shoe', 0, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-hygiene', 'Hygiene', 'lucide:bath', 15, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-eat', 'Eating', 'lucide:apple', 13, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-commute', 'Commute', 'lucide:bike', 17, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-social', 'Social', 'lucide:heart', 21, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-chores', 'Chores', 'lucide:shopping-cart', 4, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-leisure', 'Leisure', 'lucide:clapperboard', 31, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-meditate', 'Meditate', 'lucide:smile', 23, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-health', 'Health', 'lucide:pill', 3, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL),
+  ('project-routine-sleep', 'Sleep', 'lucide:bed', 30, 'active', NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'global', 1, 3, 'timed', NULL, NULL, NULL);
+
+INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at) VALUES
+  ('project-routine-learning', 'group-routine', 'c000', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-reading', 'group-routine', 'c001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-exercise', 'group-routine', 'c002', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-hygiene', 'group-routine', 'c003', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-eat', 'group-routine', 'c004', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-commute', 'group-routine', 'c005', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-social', 'group-routine', 'c006', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-chores', 'group-routine', 'c007', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-leisure', 'group-routine', 'c008', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-meditate', 'group-routine', 'c009', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-health', 'group-routine', 'c00A', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('project-routine-sleep', 'group-routine', 'c00B', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 INSERT INTO project_statuses (id, project_id, name, category, terminal, created_at, updated_at, color, order_key, deleted_at) VALUES
   ('status-routine-chores-backlog', 'project-routine-chores', 'Backlog', 'not_started', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 30, 'c000', NULL),
@@ -1608,30 +1632,28 @@ BEGIN
     SELECT RAISE(ABORT, 'Project icon size is required');
 END;
 
-CREATE TRIGGER projects_order_key_insert
-BEFORE INSERT ON projects
+CREATE TRIGGER collab_placements_order_key_insert
+BEFORE INSERT ON collab_placements
 WHEN NEW.order_key = ''
 BEGIN
-    SELECT RAISE(ABORT, 'Project order key is required');
+    SELECT RAISE(ABORT, 'Placement order key is required');
 END;
 
-CREATE TRIGGER projects_order_key_update
-BEFORE UPDATE OF order_key ON projects
+CREATE TRIGGER collab_placements_order_key_update
+BEFORE UPDATE OF order_key ON collab_placements
 WHEN NEW.order_key = ''
 BEGIN
-    SELECT RAISE(ABORT, 'Project order key is required');
+    SELECT RAISE(ABORT, 'Placement order key is required');
 END;
 
 CREATE TRIGGER sync_values_projects_insert
 BEFORE INSERT ON projects
 WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
     AND (typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
-    AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
     AND (typeof(NEW.name) = 'text' AND instr(CAST(NEW.name AS BLOB), x'00') = 0 AND length(trim(NEW.name)) BETWEEN 1 AND 1000 AND length(CAST(NEW.name AS BLOB)) <= 262144)
     AND (typeof(NEW.icon) = 'text' AND instr(CAST(NEW.icon AS BLOB), x'00') = 0 AND length(trim(NEW.icon)) BETWEEN 1 AND 500 AND length(CAST(NEW.icon AS BLOB)) <= 262144)
     AND (NEW.icon_byte_size IS NULL OR (typeof(NEW.icon_byte_size) = 'integer' AND NEW.icon_byte_size BETWEEN 1 AND 3145728))
     AND (NEW.color IS NULL OR (typeof(NEW.color) = 'integer' AND NEW.color BETWEEN 0 AND 31))
-    AND (typeof(NEW.order_key) = 'text' AND instr(CAST(NEW.order_key AS BLOB), x'00') = 0 AND NEW.order_key NOT GLOB '*[^0-9A-Za-z]*' AND length(NEW.order_key) <= 128 AND (CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) <= length(NEW.order_key) AND ((CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) = length(NEW.order_key) OR substr(NEW.order_key, -1) <> '0') AND NEW.order_key <> 'A00000000000000000000000000')
     AND (typeof(NEW.status) = 'text' AND instr(CAST(NEW.status AS BLOB), x'00') = 0 AND length(NEW.status) <= 32 AND length(CAST(NEW.status AS BLOB)) <= 262144)
     AND (NEW.default_event_duration_minutes IS NULL OR (typeof(NEW.default_event_duration_minutes) = 'integer' AND NEW.default_event_duration_minutes BETWEEN 1 AND 1440))
     AND (NEW.default_event_name IS NULL OR (typeof(NEW.default_event_name) = 'text' AND instr(CAST(NEW.default_event_name AS BLOB), x'00') = 0 AND length(NEW.default_event_name) <= 1000 AND length(CAST(NEW.default_event_name AS BLOB)) <= 262144))
@@ -1657,14 +1679,12 @@ BEGIN
 END;
 
 CREATE TRIGGER sync_values_projects_update
-BEFORE UPDATE OF created_at, group_id, name, icon, icon_byte_size, color, order_key, status, default_event_duration_minutes, default_event_name, default_event_time_mode, default_pomodoro_mode, default_pomodoro_preset_key, default_pomodoro_focus_minutes, default_pomodoro_short_break_minutes, default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count, default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes, focus_playlist_id, break_playlist_id, work_environment_id, blocker_ruleset_id, notes_default_open_mode, notes_history_retention_days, updated_at ON projects
+BEFORE UPDATE OF created_at, name, icon, icon_byte_size, color, status, default_event_duration_minutes, default_event_name, default_event_time_mode, default_pomodoro_mode, default_pomodoro_preset_key, default_pomodoro_focus_minutes, default_pomodoro_short_break_minutes, default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count, default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes, focus_playlist_id, break_playlist_id, work_environment_id, blocker_ruleset_id, notes_default_open_mode, notes_history_retention_days, updated_at ON projects
 WHEN ((typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
-    AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
     AND (typeof(NEW.name) = 'text' AND instr(CAST(NEW.name AS BLOB), x'00') = 0 AND length(trim(NEW.name)) BETWEEN 1 AND 1000 AND length(CAST(NEW.name AS BLOB)) <= 262144)
     AND (typeof(NEW.icon) = 'text' AND instr(CAST(NEW.icon AS BLOB), x'00') = 0 AND length(trim(NEW.icon)) BETWEEN 1 AND 500 AND length(CAST(NEW.icon AS BLOB)) <= 262144)
     AND (NEW.icon_byte_size IS NULL OR (typeof(NEW.icon_byte_size) = 'integer' AND NEW.icon_byte_size BETWEEN 1 AND 3145728))
     AND (NEW.color IS NULL OR (typeof(NEW.color) = 'integer' AND NEW.color BETWEEN 0 AND 31))
-    AND (typeof(NEW.order_key) = 'text' AND instr(CAST(NEW.order_key AS BLOB), x'00') = 0 AND NEW.order_key NOT GLOB '*[^0-9A-Za-z]*' AND length(NEW.order_key) <= 128 AND (CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) <= length(NEW.order_key) AND ((CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) = length(NEW.order_key) OR substr(NEW.order_key, -1) <> '0') AND NEW.order_key <> 'A00000000000000000000000000')
     AND (typeof(NEW.status) = 'text' AND instr(CAST(NEW.status AS BLOB), x'00') = 0 AND length(NEW.status) <= 32 AND length(CAST(NEW.status AS BLOB)) <= 262144)
     AND (NEW.default_event_duration_minutes IS NULL OR (typeof(NEW.default_event_duration_minutes) = 'integer' AND NEW.default_event_duration_minutes BETWEEN 1 AND 1440))
     AND (NEW.default_event_name IS NULL OR (typeof(NEW.default_event_name) = 'text' AND instr(CAST(NEW.default_event_name AS BLOB), x'00') = 0 AND length(NEW.default_event_name) <= 1000 AND length(CAST(NEW.default_event_name AS BLOB)) <= 262144))
@@ -1711,7 +1731,7 @@ AFTER INSERT ON projects
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    VALUES (97, NEW.id, 65535, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER))
+    VALUES (97, NEW.id, 65501, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
@@ -1724,17 +1744,12 @@ BEGIN
     SELECT 97, NEW.id, changed.mask, 0, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
     FROM (
         SELECT
-            (CASE WHEN OLD.group_id IS NOT NEW.group_id COLLATE BINARY
-                AND NOT (NEW.group_id IS NULL AND NOT EXISTS (SELECT 1 FROM project_groups WHERE id = OLD.group_id))
-                THEN 2 ELSE 0 END)
-            | (CASE WHEN OLD.name IS NOT NEW.name COLLATE BINARY
+            (CASE WHEN OLD.name IS NOT NEW.name COLLATE BINARY
                 THEN 4 ELSE 0 END)
             | (CASE WHEN OLD.icon IS NOT NEW.icon COLLATE BINARY OR OLD.icon_byte_size IS NOT NEW.icon_byte_size
                 THEN 8 ELSE 0 END)
             | (CASE WHEN OLD.color IS NOT NEW.color
                 THEN 16 ELSE 0 END)
-            | (CASE WHEN OLD.order_key IS NOT NEW.order_key COLLATE BINARY
-                THEN 32 ELSE 0 END)
             | (CASE WHEN OLD.status IS NOT NEW.status COLLATE BINARY
                 THEN 64 ELSE 0 END)
             | (CASE WHEN OLD.default_event_duration_minutes IS NOT NEW.default_event_duration_minutes OR OLD.default_event_name IS NOT NEW.default_event_name COLLATE BINARY OR OLD.default_event_time_mode IS NOT NEW.default_event_time_mode COLLATE BINARY
@@ -1769,6 +1784,93 @@ BEGIN
     VALUES (97, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
+
+CREATE TRIGGER sync_values_collab_placements_insert
+BEFORE INSERT ON collab_placements
+WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
+    AND (typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
+    AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
+    AND (typeof(NEW.order_key) = 'text' AND instr(CAST(NEW.order_key AS BLOB), x'00') = 0 AND NEW.order_key NOT GLOB '*[^0-9A-Za-z]*' AND length(NEW.order_key) <= 128 AND (CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) <= length(NEW.order_key) AND ((CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) = length(NEW.order_key) OR substr(NEW.order_key, -1) <> '0') AND NEW.order_key <> 'A00000000000000000000000000')
+    AND (typeof(NEW.hidden) = 'integer' AND NEW.hidden IN (0, 1))
+    AND (typeof(NEW.pinned) = 'integer' AND NEW.pinned IN (0, 1))
+    AND (typeof(NEW.updated_at) = 'text' AND instr(CAST(NEW.updated_at AS BLOB), x'00') = 0 AND trim(NEW.updated_at) <> '' AND length(CAST(NEW.updated_at AS BLOB)) <= 64)) IS NOT 1
+BEGIN
+    SELECT RAISE(ABORT, 'Replicated row values are invalid');
+END;
+
+CREATE TRIGGER sync_values_collab_placements_update
+BEFORE UPDATE OF created_at, group_id, order_key, hidden, pinned, updated_at ON collab_placements
+WHEN ((typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
+    AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
+    AND (typeof(NEW.order_key) = 'text' AND instr(CAST(NEW.order_key AS BLOB), x'00') = 0 AND NEW.order_key NOT GLOB '*[^0-9A-Za-z]*' AND length(NEW.order_key) <= 128 AND (CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) <= length(NEW.order_key) AND ((CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) = length(NEW.order_key) OR substr(NEW.order_key, -1) <> '0') AND NEW.order_key <> 'A00000000000000000000000000')
+    AND (typeof(NEW.hidden) = 'integer' AND NEW.hidden IN (0, 1))
+    AND (typeof(NEW.pinned) = 'integer' AND NEW.pinned IN (0, 1))
+    AND (typeof(NEW.updated_at) = 'text' AND instr(CAST(NEW.updated_at AS BLOB), x'00') = 0 AND trim(NEW.updated_at) <> '' AND length(CAST(NEW.updated_at AS BLOB)) <= 64)) IS NOT 1
+BEGIN
+    SELECT RAISE(ABORT, 'Replicated row values are invalid');
+END;
+
+CREATE TRIGGER sync_immutable_collab_placements
+BEFORE UPDATE OF id, created_at ON collab_placements
+WHEN OLD.id IS NOT NEW.id COLLATE BINARY
+    OR ((OLD.created_at IS NOT NEW.created_at COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
+BEGIN
+    SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
+END;
+
+CREATE TRIGGER sync_recreate_collab_placements
+BEFORE INSERT ON collab_placements
+WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
+    AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = 116 AND row_key = NEW.id)
+    AND NOT EXISTS (SELECT 1 FROM collab_placements WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'A published row key cannot be created again');
+END;
+
+CREATE TRIGGER sync_capture_collab_placements_insert
+AFTER INSERT ON collab_placements
+WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
+BEGIN
+    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
+    VALUES (116, NEW.id, 63, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER))
+    ON CONFLICT (table_id, row_key) DO UPDATE SET
+        mask = mask | excluded.mask, created = 1, deleted = 0;
+END;
+
+CREATE TRIGGER sync_capture_collab_placements_update
+AFTER UPDATE ON collab_placements
+WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
+BEGIN
+    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
+    SELECT 116, NEW.id, changed.mask, 0, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
+    FROM (
+        SELECT
+            (CASE WHEN OLD.group_id IS NOT NEW.group_id COLLATE BINARY
+                AND NOT (NEW.group_id IS NULL AND NOT EXISTS (SELECT 1 FROM project_groups WHERE id = OLD.group_id))
+                THEN 2 ELSE 0 END)
+            | (CASE WHEN OLD.order_key IS NOT NEW.order_key COLLATE BINARY
+                THEN 4 ELSE 0 END)
+            | (CASE WHEN OLD.hidden IS NOT NEW.hidden
+                THEN 8 ELSE 0 END)
+            | (CASE WHEN OLD.pinned IS NOT NEW.pinned
+                THEN 16 ELSE 0 END)
+            | (CASE WHEN OLD.updated_at IS NOT NEW.updated_at COLLATE BINARY
+                THEN 32 ELSE 0 END)
+            AS mask
+    ) AS changed
+    WHERE changed.mask <> 0
+    ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
+END;
+
+CREATE TRIGGER sync_capture_collab_placements_delete
+AFTER DELETE ON collab_placements
+WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
+BEGIN
+    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
+    VALUES (116, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
+    ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
+END;
+
 
 CREATE TRIGGER project_statuses_order_key_insert
 BEFORE INSERT ON project_statuses

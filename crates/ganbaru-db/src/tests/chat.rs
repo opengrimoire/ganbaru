@@ -13,7 +13,7 @@ async fn insert_project(pool: &sqlx::SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES ('project-1', 'group-1', 'Ganbaru', 'a0')",
+        "INSERT INTO projects (id, name) VALUES ('project-1', 'Ganbaru'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
     )
     .execute(pool)
     .await

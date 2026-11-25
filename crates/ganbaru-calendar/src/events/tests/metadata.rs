@@ -53,7 +53,7 @@ pub(super) async fn seed() -> sqlx::SqlitePool {
     }
     sqlx::raw_sql(r#"
         INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'Group', 'a1');
-        INSERT INTO projects (id, group_id, name, order_key) VALUES ('project', 'group', 'Project', 'a1');
+        INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1');
         INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('section', 'project', 'General', 'a1');
         INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('status', 'project', 'Open', 'not_started', 'a1');
         INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key) VALUES ('task', 'project', 'section', 'status', 'Task', 'a1', 'a1');

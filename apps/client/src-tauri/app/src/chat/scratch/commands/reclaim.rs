@@ -105,7 +105,8 @@ async fn read_reclaim_candidates(pool: &SqlitePool) -> ChatResult<Vec<ReclaimCan
          JOIN chat_reply_threads thread ON thread.id = scope.reply_thread_id
          JOIN chat_channels channel ON channel.conversation_id = thread.conversation_id
          JOIN projects project ON project.id = channel.project_id
-         LEFT JOIN project_groups project_group ON project_group.id = project.group_id
+         LEFT JOIN collab_placements placement ON placement.id = project.id
+         LEFT JOIN project_groups project_group ON project_group.id = placement.group_id
          JOIN chat_execution_environments environment
            ON environment.scratch_generation_id = generation.id
           AND environment.kind = 'scratch'

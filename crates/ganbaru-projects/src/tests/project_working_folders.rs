@@ -229,8 +229,7 @@ fn a_replicated_folder_claims_its_own_location_once() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-remote', 'group-a', 'Shared', 'lucide:folder', 'a5')",
+            "INSERT INTO projects (id, name, icon) VALUES ('project-remote', 'Shared', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
         )
         .execute(&pool)
         .await
@@ -353,7 +352,7 @@ fn project_names_are_unique_within_a_group_ignoring_case() {
             "{ungrouped}"
         );
         let group_id: Option<String> =
-            sqlx::query_scalar("SELECT group_id FROM projects WHERE id = 'project-e'")
+            sqlx::query_scalar("SELECT group_id FROM collab_placements WHERE id = 'project-e'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();

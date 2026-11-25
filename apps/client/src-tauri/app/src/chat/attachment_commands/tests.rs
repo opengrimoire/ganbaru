@@ -23,9 +23,7 @@ async fn migrated_pool() -> SqlitePool {
         .unwrap();
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-attach', 'Attach', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key) VALUES
-             ('project-attach', 'group-attach', 'Attach', 'a0'),
-             ('project-other', 'group-attach', 'Other', 'a1');
+         INSERT INTO projects (id, name) VALUES ('project-attach', 'Attach'), ('project-other', 'Other'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-attach', 'group-attach', 'a0'), ('project-other', 'group-attach', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path) VALUES
              ('working-folder:project-attach', 'project-attach', 'Attach', 'managed',

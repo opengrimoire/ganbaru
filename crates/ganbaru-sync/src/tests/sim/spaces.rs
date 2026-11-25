@@ -54,8 +54,7 @@ fn project_sql(number: usize) -> String {
     format!(
         "INSERT OR IGNORE INTO project_groups (id, name, created_at, updated_at, order_key)
          VALUES ('group-spaces', 'Spaces', {created}, {created}, {first});
-         INSERT INTO projects (id, group_id, name, created_at, updated_at, order_key)
-         VALUES ('{project}', 'group-spaces', 'Project', {created}, {created}, {order});
+         INSERT INTO projects (id, name, created_at, updated_at) VALUES ('{project}', 'Project', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{project}', 'group-spaces', {order});
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES ('{section}', '{project}', 'Backlog', {created}, {created}, {first});
          INSERT INTO project_statuses

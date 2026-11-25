@@ -66,8 +66,7 @@ async fn migrated_pool() -> SqlitePool {
         .unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-files', 'F', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-files', 'group-files', 'Files', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-files', 'Files'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-files', 'group-files', 'a0');
          INSERT INTO project_working_folders (id, project_id, display_name, kind)
          VALUES ('{FOLDER_ID}', 'project-files', 'Code', 'external');"
     )))

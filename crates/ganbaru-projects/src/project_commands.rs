@@ -16,12 +16,8 @@ use super::validation::{
 };
 use super::views::load_project_views;
 use crate::icons::required_icon_byte_size;
-use crate::order::{OrderGroup, OrderPlacement};
-
-/// The sibling order of the projects in `group_id`, or of the projects outside every group.
-pub(super) fn project_order(group_id: Option<&str>) -> OrderGroup<'_> {
-    OrderGroup::new("projects", "order_key").filter("group_id", group_id)
-}
+use crate::order::OrderPlacement;
+use crate::placement::{insert_placement, load_placement, materialize_missing, project_order};
 
 const NOTES_PAGE_OPEN_MODES: &[&str] = &["center", "side", "full"];
 const NOTES_HISTORY_RETENTION_DAYS: &[i64] = &[0, 7, 30, 90, 180, 365];
@@ -40,13 +36,15 @@ async fn require_free_project_name(
     name: &str,
 ) -> Result<(), String> {
     let key = project_name_key(name);
-    let names: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM projects WHERE group_id IS ? AND id <> ?")
-            .bind(group_id)
-            .bind(project_id)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(|e| format!("load project names: {e}"))?;
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+         WHERE pl.group_id IS ? AND p.id <> ?",
+    )
+    .bind(group_id)
+    .bind(project_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| format!("load project names: {e}"))?;
     if names.iter().any(|other| project_name_key(other) == key) {
         return Err(format!(
             "{PROJECT_NAME_TAKEN_PREFIX} another project in this group is already named {:?}",
@@ -81,12 +79,13 @@ pub async fn create_project(
         .map_err(|e| format!("begin: {e}"))?;
     let group_id = project.group_id.as_deref();
     require_free_project_name(&mut tx, group_id, &project.id, &project.name).await?;
+    materialize_missing(&mut tx).await?;
     let order_key = project_order(group_id)
         .place(&mut tx, &project.id, &project.placement)
         .await?;
     sqlx::query(
         "INSERT INTO projects (
-            id, group_id, name, icon, icon_byte_size, color, order_key,
+            id, name, icon, icon_byte_size, color,
             default_event_name, default_event_time_mode,
             default_event_duration_minutes,
             default_pomodoro_mode, default_pomodoro_preset_key,
@@ -94,15 +93,13 @@ pub async fn create_project(
             default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count,
             default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&project.id)
-    .bind(group_id)
     .bind(project.name.trim())
     .bind(project.icon.trim())
     .bind(icon_byte_size)
     .bind(project.color)
-    .bind(order_key.as_str())
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))
@@ -124,6 +121,7 @@ pub async fn create_project(
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("create project: {e}"))?;
+    insert_placement(&mut tx, &project.id, group_id, order_key.as_str()).await?;
 
     let folder_name =
         insert_managed_working_folder(&mut tx, Some(vault_root), &project.id, project.name.trim())
@@ -188,15 +186,18 @@ pub async fn update_project(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project update: {e}"))?;
-    let current: Option<(Option<String>, String, String)> =
-        sqlx::query_as("SELECT group_id, order_key, name FROM projects WHERE id = ?")
-            .bind(&project.id)
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|e| format!("load project order: {e}"))?;
-    let Some((current_group_id, current_order_key, current_name)) = current else {
+    let current_name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id = ?")
+        .bind(&project.id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| format!("load project: {e}"))?;
+    let Some(current_name) = current_name else {
         return Err("project not found".to_string());
     };
+    materialize_missing(&mut transaction).await?;
+    let (current_group_id, current_order_key) = load_placement(&mut transaction, &project.id)
+        .await?
+        .ok_or_else(|| "project placement not found".to_string())?;
     let same_group = current_group_id.as_deref() == group_id;
     if !same_group || project_name_key(&current_name) != project_name_key(name) {
         require_free_project_name(&mut transaction, group_id, &project.id, name).await?;
@@ -212,16 +213,14 @@ pub async fn update_project(
             .place(&mut transaction, &project.id, &placement)
             .await?
             .into_string(),
-        None => current_order_key,
+        None => current_order_key.clone(),
     };
     let result = sqlx::query(
         "UPDATE projects
-         SET group_id = ?,
-             name = ?,
+         SET name = ?,
              icon = ?,
              icon_byte_size = ?,
              color = ?,
-             order_key = ?,
              default_event_name = ?,
              default_event_time_mode = ?,
              default_event_duration_minutes = ?,
@@ -241,12 +240,10 @@ pub async fn update_project(
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
     )
-    .bind(group_id)
     .bind(name)
     .bind(project.icon.trim())
     .bind(icon_byte_size)
     .bind(project.color)
-    .bind(order_key)
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))
@@ -283,6 +280,9 @@ pub async fn update_project(
     .map_err(|e| format!("update project: {e}"))?;
     if result.rows_affected() == 0 {
         return Err("project not found".to_string());
+    }
+    if group_id != current_group_id.as_deref() || order_key != current_order_key {
+        insert_placement(&mut transaction, &project.id, group_id, &order_key).await?;
     }
     if let (Some(assignments), Some(updated_at)) = (
         project.music_assignments,
@@ -365,14 +365,26 @@ pub async fn delete_project(
     if built_in_routine_project(project_id).is_some() {
         return Err("built-in Routine projects cannot be deleted".to_string());
     }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin project delete: {e}"))?;
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(project_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| format!("delete project: {e}"))?;
     if result.rows_affected() == 0 {
         return Err("project not found".to_string());
     }
+    sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("delete project placement: {e}"))?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit project delete: {e}"))?;
     let mut mutation = ProjectsMutationRows::default();
     mutation.removals.push(ProjectMutationRemoval::Project {
         id: project_id.to_string(),

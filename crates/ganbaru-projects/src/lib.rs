@@ -25,6 +25,7 @@ mod mutations;
 mod number;
 mod order;
 pub mod person;
+mod placement;
 pub mod preferences;
 pub mod project_commands;
 pub mod recovery;

@@ -380,12 +380,12 @@ impl Device {
     async fn add_project(&self, id: &str, position: u32) {
         let order_key = OrderKey::rank(position).expect("order key").into_string();
         sqlx::query(
-            "INSERT INTO projects (id, name, created_at, updated_at, order_key)
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO projects (id, name, created_at, updated_at)
+             VALUES (?1, ?1, ?2, ?2);
+             INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+             VALUES (?1, ?3, ?2, ?2)",
         )
         .bind(id)
-        .bind(id)
-        .bind(TIMESTAMP)
         .bind(TIMESTAMP)
         .bind(&order_key)
         .execute(&self.pool)

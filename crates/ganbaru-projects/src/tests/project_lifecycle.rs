@@ -122,8 +122,7 @@ fn project_settings_and_soundtrack_defaults_commit_atomically() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-         VALUES ('project-a', 'group-a', 'Original project', 'lucide:folder', 'a1')",
+            "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Original project', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
         )
         .execute(&pool)
         .await
@@ -189,11 +188,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             "INSERT INTO project_groups (id, name, icon, order_key) VALUES
                 ('group-a', 'Group A', 'lucide:folder', 'a1'),
                 ('group-b', 'Group B', 'lucide:folder', 'a2');
-             INSERT INTO projects (id, group_id, name, icon, order_key) VALUES
-                ('project-a', 'group-a', 'Draft', 'lucide:folder', 'a1'),
-                ('project-b', 'group-a', 'Thesis', 'lucide:folder', 'a2'),
-                ('project-c', 'group-b', 'draft', 'lucide:folder', 'a1'),
-                ('project-d', 'group-b', 'Draft', 'lucide:folder', 'a2');",
+             INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Draft', 'lucide:folder'), ('project-b', 'Thesis', 'lucide:folder'), ('project-c', 'draft', 'lucide:folder'), ('project-d', 'Draft', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
         )
         .execute(&pool)
         .await
@@ -232,7 +227,8 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             .await
             .unwrap();
         let names: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM projects WHERE group_id IN ('group-a', 'group-b') ORDER BY id",
+            "SELECT p.name FROM projects p JOIN collab_placements pl ON pl.id = p.id
+             WHERE pl.group_id IN ('group-a', 'group-b') ORDER BY p.id",
         )
         .fetch_all(&pool)
         .await
@@ -248,11 +244,13 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
         update_project(update("project-c", None, "Draft copy"))
             .await
             .unwrap();
-        let ungrouped: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, name FROM projects WHERE group_id IS NULL ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let ungrouped: Vec<(String, String)> = sqlx::query_as(
+            "SELECT p.id, p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+                 WHERE pl.group_id IS NULL ORDER BY p.id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert_eq!(
             ungrouped,
             [
@@ -281,7 +279,7 @@ fn built_in_routine_projects_stay_in_the_routine_group() {
             .unwrap();
 
         let group_id: Option<String> = sqlx::query_scalar(
-            "SELECT group_id FROM projects WHERE id = 'project-routine-learning'",
+            "SELECT group_id FROM collab_placements WHERE id = 'project-routine-learning'",
         )
         .fetch_one(&pool)
         .await
@@ -382,7 +380,7 @@ fn a_project_edit_keeps_a_hidden_project_hidden() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        sqlx::query("UPDATE projects SET status = 'hidden' WHERE id = 'project-a'")
+        sqlx::query("UPDATE collab_placements SET hidden = 1 WHERE id = 'project-a'")
             .execute(&pool)
             .await
             .unwrap();

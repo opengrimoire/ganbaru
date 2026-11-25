@@ -84,8 +84,7 @@ fn participant_reference(
 async fn seed_review_assignment_with_stranded_replies(pool: &SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group:review', 'Review', 'a1');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project:review', 'group:review', 'Review', 'a1');
+         INSERT INTO projects (id, name) VALUES ('project:review', 'Review'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:review', 'group:review', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('folder:review', 'project:review', 'Review', 'managed', 'projects/review');
@@ -453,8 +452,7 @@ pub(super) async fn seed_test_channel(pool: &SqlitePool, now: &UtcTimestamp) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project:test', 'group:test', 'Test', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project:test', 'Test'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:test', 'group:test', 'a1')",
     )
     .execute(pool)
     .await

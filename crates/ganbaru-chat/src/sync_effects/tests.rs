@@ -64,8 +64,7 @@ async fn seed_project(pool: &SqlitePool, project_id: &str, order_key: &str) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT OR IGNORE INTO project_groups (id, name, order_key)
          VALUES ('group-sync', 'Sync', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{project_id}', 'group-sync', '{project_id}', '{order_key}');"
+         INSERT INTO projects (id, name) VALUES ('{project_id}', '{project_id}'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{project_id}', 'group-sync', '{order_key}');"
     )))
     .execute(pool)
     .await

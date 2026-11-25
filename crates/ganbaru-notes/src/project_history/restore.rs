@@ -713,8 +713,8 @@ mod tests {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key)
-                 VALUES (?, 'folder-history', 'Folder history', 'a1')",
+                "INSERT INTO projects (id, name)
+                 VALUES (?, 'Folder history')",
             )
             .bind(PROJECT_ID)
             .execute(&pool)
@@ -838,8 +838,8 @@ mod tests {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key)
-                 VALUES (?, 'synced-history', 'Synced history', 'a1')",
+                "INSERT INTO projects (id, name)
+                 VALUES (?, 'Synced history')",
             )
             .bind(PROJECT_ID)
             .execute(&pool)

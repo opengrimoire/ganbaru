@@ -230,8 +230,7 @@ async fn seed_applied_attachment_revision(pool: &SqlitePool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;
          INSERT INTO project_groups (id, name, order_key) VALUES ('group:sync', 'Sync', 'a1');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project:sync', 'group:sync', 'Sync', 'a1');
+         INSERT INTO projects (id, name) VALUES ('project:sync', 'Sync'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:sync', 'group:sync', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('folder:sync', 'project:sync', 'Sync', 'managed', 'projects/sync');

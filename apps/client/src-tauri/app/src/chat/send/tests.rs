@@ -646,8 +646,7 @@ fn generic_acp_agents_accept_only_ask_and_full_access() {
 async fn organizational_runs_accept_attachments_from_any_folder_of_the_run_project() {
     let pool = pool_with_thread().await;
     sqlx::raw_sql(
-        "INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-elsewhere', 'group-chat', 'Elsewhere', 'a2');
+        "INSERT INTO projects (id, name) VALUES ('project-elsewhere', 'Elsewhere'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-elsewhere', 'group-chat', 'a2');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path, sort_order)
          VALUES ('workspace-elsewhere', 'project-elsewhere', 'Elsewhere', 'managed',

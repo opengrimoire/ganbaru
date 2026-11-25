@@ -6,7 +6,7 @@
 //! custom emojis replicate. Priorities, tag links, assignees, values, and view preferences have a
 //! composite primary key and are keyed by `sync_key`; dependencies keep their derived key in `id`.
 //! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
-//! the device. Ids 116 to 159 are reserved.
+//! the device. Ids 117 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -77,6 +77,8 @@ pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 pub const EMOJIS_TABLE: TableId = TableId(114);
 /// `project_task_assignees`.
 pub const ASSIGNEES_TABLE: TableId = TableId(115);
+/// `collab_placements`.
+pub const PLACEMENTS_TABLE: TableId = TableId(116);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -118,17 +120,13 @@ pub mod project_group {
 
     /// `created_at`.
     pub const CREATED: GroupId = group_id(0);
-    /// `group_id`.
-    pub const GROUP: GroupId = group_id(1);
     /// `name`.
     pub const NAME: GroupId = group_id(2);
     /// `icon` and `icon_byte_size`.
     pub const ICON: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
-    /// `order_key`, ordered within the project group.
-    pub const ORDER: GroupId = group_id(5);
-    /// `status`.
+    /// `status`, either active or archived.
     pub const STATUS: GroupId = group_id(6);
     /// Default Calendar event duration, name, and time mode.
     pub const EVENT_DEFAULTS: GroupId = group_id(7);
@@ -379,6 +377,24 @@ pub mod assignee_group {
     pub const CREATED: GroupId = group_id(1);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Personal placement field groups.
+pub mod placement_group {
+    use super::{GroupId, group_id};
+
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(0);
+    /// `group_id`.
+    pub const GROUP: GroupId = group_id(1);
+    /// `order_key`, ordered within the project group.
+    pub const ORDER: GroupId = group_id(2);
+    /// `hidden`.
+    pub const VISIBILITY: GroupId = group_id(3);
+    /// `pinned`.
+    pub const PIN: GroupId = group_id(4);
+    /// `updated_at`.
+    pub const UPDATED: GroupId = group_id(5);
 }
 
 /// Task change event field groups.
@@ -742,13 +758,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             MergeKind::Immutable,
             &[CREATED_AT],
         ),
-        reference(
-            project_group::GROUP,
-            "group",
-            &[optional_row_key("group_id")],
-            GROUPS_TABLE,
-            OnDelete::SetNull,
-        ),
         surfaced(register(
             project_group::NAME,
             "name",
@@ -763,7 +772,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
         ),
         register(project_group::COLOR, "color", &[optional_color("color")]),
-        order(project_group::ORDER),
         register(
             project_group::STATUS,
             "status",
@@ -850,8 +858,6 @@ pub const PROJECTS: TableSpec = TableSpec {
     triggers: &[
         applier_visible("projects_icon_size_insert"),
         applier_visible("projects_icon_size_update"),
-        applier_visible("projects_order_key_insert"),
-        applier_visible("projects_order_key_update"),
     ],
     ..BASE
 };
@@ -1311,6 +1317,39 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `collab_placements`: where each person arranges a project or shared root in their own
+/// sidebar. The key is the root's id and no reference ties it to the root, so the row of a root
+/// of any kind fits and a project's row is removed with the project by its command. A root with
+/// no row sits ungrouped, visible, and unpinned, last in order.
+pub const PLACEMENTS: TableSpec = TableSpec {
+    id: PLACEMENTS_TABLE,
+    name: "collab_placements",
+    groups: &[
+        group(
+            placement_group::CREATED,
+            "created",
+            MergeKind::Immutable,
+            &[CREATED_AT],
+        ),
+        reference(
+            placement_group::GROUP,
+            "group",
+            &[optional_row_key("group_id")],
+            GROUPS_TABLE,
+            OnDelete::SetNull,
+        ),
+        order(placement_group::ORDER),
+        register(placement_group::VISIBILITY, "visibility", &[flag("hidden")]),
+        register(placement_group::PIN, "pin", &[flag("pinned")]),
+        updated(placement_group::UPDATED),
+    ],
+    triggers: &[
+        applier_visible("collab_placements_order_key_insert"),
+        applier_visible("collab_placements_order_key_update"),
+    ],
+    ..BASE
+};
+
 /// `project_task_assignees`: one row per task and assigned person.
 pub const ASSIGNEES: TableSpec = TableSpec {
     id: ASSIGNEES_TABLE,
@@ -1647,6 +1686,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         VIEW_PREFERENCES,
         EMOJIS,
         ASSIGNEES,
+        PLACEMENTS,
     ],
     derived: &[],
     local: &[

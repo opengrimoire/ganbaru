@@ -304,7 +304,7 @@ fn database_sources_create_attach_and_keep_shared_rows_with_independent_views() 
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, order_key) VALUES ('project', 'group', 'Project', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
         )
         .execute(&pool)
         .await

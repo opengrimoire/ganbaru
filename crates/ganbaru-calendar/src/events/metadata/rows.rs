@@ -595,8 +595,7 @@ mod tests {
                  VALUES ('source', '', '2099-05-09T10:00:00Z', '2099-05-09T11:00:00Z', 'UTC',
                     'local', 'now', 'now');
                  INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'Group', 'a1');
-                 INSERT INTO projects (id, group_id, name, order_key)
-                 VALUES ('project', 'group', 'Project', 'a1');
+                 INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1');
                  INSERT INTO project_sections (id, project_id, name, order_key)
                  VALUES ('section', 'project', 'General', 'a1');
                  INSERT INTO project_statuses (id, project_id, name, category, order_key)

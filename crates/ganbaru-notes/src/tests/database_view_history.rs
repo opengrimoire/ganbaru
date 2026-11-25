@@ -154,7 +154,7 @@ fn attached_view_updates_checkpoint_both_projects_and_locked_failures_leave_hist
         .await
         .unwrap();
         for project in [SOURCE_PROJECT, SHELL_PROJECT] {
-            sqlx::query("INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'view-history', ?, 'a1')")
+            sqlx::query("INSERT INTO projects (id, name) VALUES (?, ?)")
                 .bind(project)
                 .bind(project)
                 .execute(&pool)

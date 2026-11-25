@@ -33,8 +33,7 @@ async fn migrated_pool() -> SqlitePool {
 async fn seed_placeholders(pool: &SqlitePool) -> String {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-conversion', 'C', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-conversion', 'Conversion', 'a0');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Conversion'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-conversion', 'a0');
          INSERT INTO project_working_folders (id, project_id, display_name, kind)
          VALUES ('{FOLDER_ID}', '{PROJECT_ID}', 'Code', 'external');"
     )))

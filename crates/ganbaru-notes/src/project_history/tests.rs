@@ -33,13 +33,11 @@ async fn seed_project(pool: &SqlitePool) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group-history', 'Learning', 'a1')",
-    )
-    .bind(PROJECT_ID)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'Learning')")
+        .bind(PROJECT_ID)
+        .execute(pool)
+        .await
+        .unwrap();
     insert_project_page(pool, PAGE_ID, BLOCK_ID, "First version").await;
 }
 
@@ -48,13 +46,11 @@ async fn seed_empty_project(pool: &SqlitePool) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group-history', 'Learning', 'a1')",
-    )
-    .bind(PROJECT_ID)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'Learning')")
+        .bind(PROJECT_ID)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn insert_project_page(pool: &SqlitePool, page_id: &str, block_id: &str, text: &str) {

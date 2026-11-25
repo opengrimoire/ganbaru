@@ -31,8 +31,7 @@ fn now() -> UtcTimestamp {
 async fn insert_project_with_external_folder(pool: &SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-removal', 'Removal', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-removal', 'group-removal', 'Removal', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-removal', 'Removal'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-removal', 'group-removal', 'a0');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-removal', 'project-removal', 'Removal', 'managed',

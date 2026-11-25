@@ -212,6 +212,23 @@ async fn selected_proposal_position(
     .transpose()
 }
 
+/// Records `charter` as revision 0 of the log of `space`, which holds no charter yet, and
+/// derives the state it founds. The caller has verified the charter and decided to trust it.
+pub(crate) async fn record_charter(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    charter: &SignedCharter,
+) -> SyncResult<()> {
+    sqlx::query("UPDATE sync_spaces SET charter = ? WHERE space_id = ?")
+        .bind(charter.encode())
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    refuse_legacy(conn, space).await?;
+    rederive(conn, space).await?;
+    Ok(())
+}
+
 impl Engine {
     /// Installs the space charter, revision 0 of the authorization log, after verifying it with
     /// the context's person key. Installing the same charter again does nothing; a different one
@@ -241,13 +258,7 @@ impl Engine {
         {
             return Err(SyncError::InvalidCharter);
         }
-        sqlx::query("UPDATE sync_spaces SET charter = ? WHERE space_id = ?")
-            .bind(charter.encode())
-            .bind(ctx.space.as_bytes().as_slice())
-            .execute(&mut *tx)
-            .await?;
-        refuse_legacy(&mut tx, ctx.space).await?;
-        rederive(&mut tx, ctx.space).await?;
+        record_charter(&mut tx, ctx.space, charter).await?;
         tx.commit().await?;
         Ok(())
     }

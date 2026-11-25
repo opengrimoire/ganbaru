@@ -92,6 +92,8 @@ pub enum SyncError {
         /// What the hook reported.
         error: crate::hooks::HookError,
     },
+    /// A checkpoint was not built or imported.
+    Checkpoint(crate::checkpoint::CheckpointRefusal),
     /// A test failpoint aborted the transaction.
     #[cfg(test)]
     Failpoint(&'static str),
@@ -164,6 +166,7 @@ impl fmt::Display for SyncError {
             Self::Hook { table, error } => {
                 write!(formatter, "materialize hook of {table}: {error}")
             }
+            Self::Checkpoint(refusal) => write!(formatter, "{refusal}"),
             #[cfg(test)]
             Self::Failpoint(name) => write!(formatter, "failpoint {name}"),
         }

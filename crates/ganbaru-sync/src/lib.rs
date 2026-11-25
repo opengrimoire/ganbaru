@@ -43,6 +43,7 @@ pub mod triggers;
 mod apply;
 mod authorization;
 mod bind;
+mod checkpoint;
 mod compact;
 mod conflicts;
 mod edges;
@@ -82,6 +83,7 @@ pub use authorization::{
     MAX_MIRRORED_PER_PASS, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
     RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
 };
+pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,
 };

@@ -13,26 +13,34 @@
 //! the builder as its anchor or as a device of a person holding
 //! [`Capabilities::MANAGE_MEMBERS`] with the key that signed the checkpoint, must enroll the
 //! local device with its own key, and every operation must have applied or been held by those
-//! rules. A key that already lives in another local space, or a domain row the joiner holds with
-//! that key, aborts the import with [`CheckpointRefusal::KeyCollision`]. Any failure rolls the
+//! rules. The payload is decoded only after its charter verifies, and its operations are sorted
+//! into writer chains that must run from genesis without a gap before any is stored. A key that
+//! already lives in another local space, or a domain row the joiner holds with that key, aborts
+//! the import with [`CheckpointRefusal::KeyCollision`], and so does the charter's scope root when
+//! the joiner already holds it, whether or not the payload creates it. Any failure rolls the
 //! whole import back.
 //!
 //! The history boundary is [`HistoryBoundary::Full`]: a source that compacted an operation of
 //! the space cannot build a checkpoint and fails with [`SyncError::Compacted`], since an
-//! operation without its body proves nothing about who wrote it. A child space comes as its own
+//! operation without its body proves nothing about who wrote it. A space bound over rows that
+//! already lived in its parent holds versions only the parent's log carries, so it builds none
+//! and fails with [`CheckpointRefusal::ForeignVersions`]. A child space comes as its own
 //! checkpoint, which [`CheckpointImport::child_spaces`] lists from the imported log.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ganbaru_sync_contracts::bounds::MAX_OPERATION_BYTES;
+use ganbaru_sync_contracts::bounds::{MAX_CHARTER_BYTES, MAX_OPERATION_BYTES};
 use ganbaru_sync_contracts::checkpoint::{CheckpointError, open_checkpoint, seal_checkpoint};
 use ganbaru_sync_contracts::{
     Capabilities, Content, DeviceKeyPair, DevicePublicKey, Digest32, EncryptionKeyPair,
-    EncryptionPublicKey, Envelope, SignedCharter, SpaceId, SpaceKind, TableId, VersionVector,
+    EncryptionPublicKey, Envelope, Seq, SignedCertificate, SignedCharter, SpaceId, SpaceKind,
+    TableId, VersionVector, WriterId,
 };
 use sqlx::{Connection, SqliteConnection};
 
 use crate::authorization::{self, Selection};
+use crate::bind::JoinedRootRefusal;
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log;
 use crate::merge;
@@ -41,17 +49,17 @@ use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, local, mater
 /// Bytes of the length prefix of the charter, the operation count, and each operation.
 const LENGTH_PREFIX_BYTES: usize = 4;
 
+/// Most operations one checkpoint carries. It keeps the slice list a forged payload of tiny
+/// operations makes small next to the plaintext cap; a log past it needs compacted history,
+/// which anchor-signed checkpoints are to carry.
+pub(crate) const MAX_CHECKPOINT_OPERATIONS: usize = 1 << 20;
+
 /// Envelope bytes one page of the source log reads while a checkpoint is built.
 const BUILD_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Bind revision the root scope of a space imported without its parent records. The bind lives
-/// in the parent's log, which the joiner does not hold; the column only needs a revision for an
-/// active scope.
-const UNHELD_PARENT_BIND_REVISION: i64 = 1;
-
-/// Store rounds an import takes before it refuses the rest. A builder emits each writer's chain
-/// in order, so an honest payload only waits a round on an enrollment the previous round applied;
-/// the cap keeps a payload ordered against its chains from costing a round per operation.
+/// Store rounds an import takes before it refuses the rest. An honest payload only waits a round
+/// on an enrollment the previous round applied, so the rounds it takes follow the depth of
+/// enrollments, not the count of operations.
 pub(crate) const MAX_STORE_ROUNDS: usize = 64;
 
 /// How much history a checkpoint carries. Every operation of the space, from each writer's
@@ -83,6 +91,14 @@ pub enum CheckpointRefusal {
     },
     /// Another local space already holds the scope root the charter names.
     ScopeTaken,
+    /// A row of the space holds a version no operation of the space wrote, as a bind over rows
+    /// of the parent space leaves: a checkpoint of the space log alone would arrive without it.
+    ForeignVersions {
+        /// Table of the row.
+        table: TableId,
+        /// Key of the row.
+        key: String,
+    },
     /// An operation was refused as a peer's would be.
     Store(StoreRefusal),
     /// Operations remain that could not apply: the checkpoint left out what they depend on.
@@ -108,6 +124,11 @@ impl fmt::Display for CheckpointRefusal {
             Self::ScopeTaken => {
                 formatter.write_str("another space here holds the checkpoint scope")
             }
+            Self::ForeignVersions { table, key } => write!(
+                formatter,
+                "row {key} of table {} holds versions the space log does not carry",
+                table.0
+            ),
             Self::Store(refusal) => write!(formatter, "checkpoint operation refused: {refusal:?}"),
             Self::Incomplete => formatter.write_str("checkpoint operations could not all apply"),
             Self::Builder => formatter.write_str("checkpoint builder may not build checkpoints"),
@@ -146,14 +167,11 @@ pub struct Joiner<'a> {
 /// The parent space id and the charter of a recorded space row.
 type SpaceRow = (Option<Vec<u8>>, Option<Vec<u8>>);
 
-/// The decoded payload of a checkpoint.
-struct Payload<'a> {
-    charter: &'a [u8],
-    ops: Vec<&'a [u8]>,
-}
-
 pub(crate) fn encode_payload(charter: &[u8], ops: &[Vec<u8>]) -> SyncResult<Vec<u8>> {
     let too_large = || SyncError::from(CheckpointRefusal::Protection(CheckpointError::TooLarge));
+    if ops.len() > MAX_CHECKPOINT_OPERATIONS {
+        return Err(too_large());
+    }
     let length = |bytes: usize| u32::try_from(bytes).map_err(|_| too_large());
     let mut payload = Vec::new();
     payload.extend_from_slice(&length(charter.len())?.to_be_bytes());
@@ -183,17 +201,26 @@ fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
     Some(taken)
 }
 
-/// Decodes a payload. The operation count is checked against the bytes that remain before any
-/// operation is read, each operation is bounded as a stored one is, and trailing bytes are
-/// refused.
-fn decode_payload(mut bytes: &[u8]) -> Option<Payload<'_>> {
+/// Splits a payload into its charter, bounded by [`MAX_CHARTER_BYTES`], and the operation part
+/// after it, so the charter is checked before any operation is read.
+fn split_charter(mut bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let charter_length = take_length(&mut bytes)?;
-    let charter = take(&mut bytes, charter_length)?;
-    let count = take_length(&mut bytes)?;
-    if count > bytes.len() / LENGTH_PREFIX_BYTES {
+    if charter_length > MAX_CHARTER_BYTES {
         return None;
     }
-    let mut ops = Vec::new();
+    let charter = take(&mut bytes, charter_length)?;
+    Some((charter, bytes))
+}
+
+/// Decodes the operation part of a payload. The count is bounded by
+/// [`MAX_CHECKPOINT_OPERATIONS`] and by the bytes that remain before any operation is read, each
+/// operation is bounded as a stored one is, and trailing bytes are refused.
+pub(crate) fn decode_operations(mut bytes: &[u8]) -> Option<Vec<&[u8]>> {
+    let count = take_length(&mut bytes)?;
+    if count > MAX_CHECKPOINT_OPERATIONS || count > bytes.len() / LENGTH_PREFIX_BYTES {
+        return None;
+    }
+    let mut ops = Vec::with_capacity(count);
     for _ in 0..count {
         let length = take_length(&mut bytes)?;
         if length == 0 || length > MAX_OPERATION_BYTES {
@@ -201,7 +228,93 @@ fn decode_payload(mut bytes: &[u8]) -> Option<Payload<'_>> {
         }
         ops.push(take(&mut bytes, length)?);
     }
-    bytes.is_empty().then_some(Payload { charter, ops })
+    bytes.is_empty().then_some(ops)
+}
+
+/// The first row homed in `space` with a creation, register version, or tombstone of a writer
+/// the space does not enroll. Writer ids are per space, so such a version came from another
+/// log, the parent's when a bind re-homed the row, and the space log cannot reproduce it.
+async fn foreign_version(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<(TableId, String)>> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT r.table_id, r.row_key FROM sync_rows r
+         WHERE r.space_id = ?1 AND (
+           EXISTS (SELECT 1 FROM sync_row_creations c
+             WHERE c.table_id = r.table_id AND c.row_key = r.row_key AND c.writer_id NOT IN
+               (SELECT writer_id FROM sync_writers WHERE space_id = ?1))
+           OR EXISTS (SELECT 1 FROM sync_register_versions v
+             WHERE v.table_id = r.table_id AND v.row_key = r.row_key AND v.writer_id NOT IN
+               (SELECT writer_id FROM sync_writers WHERE space_id = ?1))
+           OR EXISTS (SELECT 1 FROM sync_tombstones t
+             WHERE t.table_id = r.table_id AND t.row_key = r.row_key AND t.writer_id NOT IN
+               (SELECT writer_id FROM sync_writers WHERE space_id = ?1))
+         )
+         ORDER BY r.table_id, r.row_key LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(table, key)| {
+        u16::try_from(table)
+            .map(|table| (TableId(table), key))
+            .map_err(|_| corrupt("a row of a table id out of range"))
+    })
+    .transpose()
+}
+
+/// One writer's operations of a payload in chain order, and how far they stored.
+struct Chain<'a> {
+    ops: Vec<&'a [u8]>,
+    stored: usize,
+    waiting: bool,
+}
+
+impl Chain<'_> {
+    /// How many operations the next store round offers: only the next one while the chain
+    /// waits for its writer's enrollment, every remaining one otherwise.
+    fn offer(&self) -> usize {
+        let remaining = self.ops.len() - self.stored;
+        match self.waiting {
+            true => remaining.min(1),
+            false => remaining,
+        }
+    }
+}
+
+/// Sorts the operations of a payload into writer chains before anything is stored, so a gap
+/// fails at once instead of costing a signature check a round. Every operation must belong to
+/// `space`, no writer and sequence may repeat, and each chain must run from its genesis
+/// without a gap, since the payload carries the full history.
+fn chains<'a>(space: SpaceId, ops: &[&'a [u8]]) -> Result<Vec<Chain<'a>>, CheckpointRefusal> {
+    let mut writers: BTreeMap<WriterId, BTreeMap<Seq, &'a [u8]>> = BTreeMap::new();
+    for &bytes in ops {
+        let envelope = Envelope::decode(bytes)
+            .map_err(|_| CheckpointRefusal::Store(StoreRefusal::Malformed))?;
+        if envelope.space != space {
+            return Err(CheckpointRefusal::Store(StoreRefusal::WrongSpace));
+        }
+        let chain = writers.entry(envelope.writer).or_default();
+        if chain.insert(envelope.seq, bytes).is_some() {
+            return Err(CheckpointRefusal::Malformed);
+        }
+    }
+    writers
+        .into_values()
+        .map(|chain| {
+            for (expected, &seq) in (1..).zip(chain.keys()) {
+                if seq != expected {
+                    return Err(CheckpointRefusal::Store(StoreRefusal::Gap { expected }));
+                }
+            }
+            Ok(Chain {
+                ops: chain.into_values().collect(),
+                stored: 0,
+                waiting: false,
+            })
+        })
+        .collect()
 }
 
 /// The verified charter of a checkpoint: its founder signed it, it founds a shared space with
@@ -269,6 +382,9 @@ impl Engine {
         if !may_build(&selection, device_id, &device_key.public_key()) {
             return Err(CheckpointRefusal::Builder.into());
         }
+        if let Some((table, key)) = foreign_version(&mut tx, ctx.space).await? {
+            return Err(CheckpointRefusal::ForeignVersions { table, key }.into());
+        }
         let applied = log::applied_vector(&mut tx, ctx.space).await?;
         let mut known = VersionVector::new();
         let mut ops = Vec::new();
@@ -310,37 +426,35 @@ impl Engine {
     ) -> SyncResult<CheckpointImport> {
         let opened = open_checkpoint(bytes, recipient).map_err(CheckpointRefusal::Protection)?;
         let space = opened.header.space;
-        let payload = decode_payload(&opened.payload).ok_or(CheckpointRefusal::Malformed)?;
-        let charter = verified_charter(payload.charter, space, invited)?;
+        let (charter, operations) =
+            split_charter(&opened.payload).ok_or(CheckpointRefusal::Malformed)?;
+        let charter = verified_charter(charter, space, invited)?;
+        let ops = decode_operations(operations).ok_or(CheckpointRefusal::Malformed)?;
+        let chains = chains(space, &ops)?;
         let ctx = SpaceContext {
             space,
             person_key: charter.charter.founder,
         };
         let mut tx = conn.begin().await?;
         record_space(&mut tx, &charter, invited).await?;
-        self.refuse_collisions(&mut tx, &payload.ops).await?;
+        self.refuse_collisions(&mut tx, &ops).await?;
         authorization::record_charter(&mut tx, space, &charter).await?;
         let SpaceKind::Shared { root, .. } = &charter.charter.kind else {
             return Err(CheckpointRefusal::Charter.into());
         };
         if bind::waits(&mut tx, space).await? {
-            let inserted = sqlx::query(
-                "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
-                 VALUES (?, ?, ?, 'active', ?) ON CONFLICT DO NOTHING",
-            )
-            .bind(root.kind.as_str())
-            .bind(root.key.as_str())
-            .bind(space.as_bytes().as_slice())
-            .bind(UNHELD_PARENT_BIND_REVISION)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if inserted == 0 {
-                return Err(CheckpointRefusal::ScopeTaken.into());
-            }
+            bind::record_joined_root(self, &mut tx, space, root)
+                .await?
+                .map_err(|refusal| match refusal {
+                    JoinedRootRefusal::Unrooted => CheckpointRefusal::Charter,
+                    JoinedRootRefusal::Held { table } => CheckpointRefusal::KeyCollision {
+                        table,
+                        key: root.key.as_str().to_owned(),
+                    },
+                    JoinedRootRefusal::Taken => CheckpointRefusal::ScopeTaken,
+                })?;
         }
-        let ops: Vec<Vec<u8>> = payload.ops.iter().map(|op| op.to_vec()).collect();
-        self.store_and_apply(&mut tx, &ctx, ops, now_ms).await?;
+        self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
         self.accept(&mut tx, &ctx, &opened, joiner).await?;
         let applied = log::applied_vector(&mut tx, space).await?;
         let child_spaces = child_spaces(&mut tx, space).await?;
@@ -391,24 +505,36 @@ impl Engine {
         Ok(())
     }
 
-    /// Stores every operation as an exchange would and applies until nothing is ready. An
-    /// operation the log refuses until an earlier one applies, a genesis of a device a later
-    /// entry enrolls or a chain continued by it, is stored again after each apply; any other
-    /// refusal, a round that stores nothing, or operations left after [`MAX_STORE_ROUNDS`] fail
-    /// the import.
+    /// Stores every chain as an exchange would and applies until nothing is ready. A genesis of
+    /// a device a later entry enrolls is refused until that entry applies, so its chain waits
+    /// and only its next operation is offered again after each apply. Any other refusal, a
+    /// round that stores nothing, or operations left after [`MAX_STORE_ROUNDS`] fail the import.
     async fn store_and_apply(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
-        mut pending: Vec<Vec<u8>>,
+        mut chains: Vec<Chain<'_>>,
         now_ms: u64,
     ) -> SyncResult<()> {
-        let mut rounds = 0;
-        while !pending.is_empty() {
-            rounds += 1;
-            let offered = pending.len();
-            let outcomes = self.store_many(conn, ctx, &pending, now_ms).await?;
-            if outcomes.len() != pending.len() {
+        let no_quarantine = BTreeSet::new();
+        for _ in 0..MAX_STORE_ROUNDS {
+            let offers: Vec<usize> = chains.iter().map(Chain::offer).collect();
+            let page: Vec<(&[u8], Option<&SignedCertificate>)> = chains
+                .iter()
+                .zip(&offers)
+                .flat_map(|(chain, &offer)| {
+                    chain.ops[chain.stored..chain.stored + offer]
+                        .iter()
+                        .map(|&bytes| (bytes, None))
+                })
+                .collect();
+            if page.is_empty() {
+                return Ok(());
+            }
+            let outcomes = self
+                .store_page(conn, ctx, &page, &no_quarantine, now_ms)
+                .await?;
+            if outcomes.len() != page.len() {
                 // Storing stops at a fork, which a single honest log never holds.
                 return Err(match outcomes.last() {
                     Some(StoreOutcome::Refused(refusal)) => CheckpointRefusal::Store(*refusal),
@@ -416,37 +542,47 @@ impl Engine {
                 }
                 .into());
             }
-            let mut retry = Vec::new();
-            let mut first_retry = None;
-            for (bytes, outcome) in pending.into_iter().zip(outcomes) {
-                match outcome {
-                    StoreOutcome::Stored { .. } => {}
-                    StoreOutcome::Duplicate => {
-                        return Err(CheckpointRefusal::Malformed.into());
+            let mut outcomes = outcomes.into_iter();
+            let mut stored_any = false;
+            let mut waiting = None;
+            for (chain, offer) in chains.iter_mut().zip(offers) {
+                let mut waits = false;
+                for outcome in outcomes.by_ref().take(offer) {
+                    if waits {
+                        // Later operations of a waiting chain read as gaps or unknown writers.
+                        continue;
                     }
-                    StoreOutcome::Refused(
-                        refusal @ (StoreRefusal::Unenrolled
-                        | StoreRefusal::UnknownWriter
-                        | StoreRefusal::Gap { .. }),
-                    ) => {
-                        first_retry.get_or_insert(refusal);
-                        retry.push(bytes);
-                    }
-                    StoreOutcome::Refused(refusal) => {
-                        return Err(CheckpointRefusal::Store(refusal).into());
+                    match outcome {
+                        StoreOutcome::Stored { .. } => {
+                            chain.stored += 1;
+                            chain.waiting = false;
+                            stored_any = true;
+                        }
+                        StoreOutcome::Duplicate => {
+                            return Err(CheckpointRefusal::Malformed.into());
+                        }
+                        StoreOutcome::Refused(refusal @ StoreRefusal::Unenrolled) => {
+                            chain.waiting = true;
+                            waits = true;
+                            waiting.get_or_insert(refusal);
+                        }
+                        StoreOutcome::Refused(refusal) => {
+                            return Err(CheckpointRefusal::Store(refusal).into());
+                        }
                     }
                 }
             }
-            let stored_any = retry.len() < offered;
             self.apply_ready(conn, ctx, now_ms).await?;
-            if let Some(refusal) = first_retry
-                && (!stored_any || rounds == MAX_STORE_ROUNDS)
+            if let Some(refusal) = waiting
+                && !stored_any
             {
                 return Err(CheckpointRefusal::Store(refusal).into());
             }
-            pending = retry;
         }
-        self.apply_ready(conn, ctx, now_ms).await
+        match chains.iter().any(|chain| chain.stored < chain.ops.len()) {
+            true => Err(CheckpointRefusal::Store(StoreRefusal::Unenrolled).into()),
+            false => Ok(()),
+        }
     }
 
     /// Applies until no ready operation remains.

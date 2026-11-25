@@ -6,8 +6,8 @@
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::checkpoint::seal_checkpoint;
 use ganbaru_sync_contracts::{
-    AccessLevel, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionKeyPair, Entry, SpaceId,
-    VersionVector,
+    AccessLevel, ChildSpace, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionKeyPair,
+    Entry, RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership, VersionVector,
 };
 
 use super::block_on;
@@ -16,7 +16,9 @@ use super::people::{admit, guest, propose_in_child, proven_device, tls_identity}
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{ANCHOR_DEVICE_ID, Identity, Replica, anchor_device_key, device_key, person};
 use super::seal_firewall::{NOTE_SQL, Shared, row_space, sealed_create};
-use crate::checkpoint::{MAX_STORE_ROUNDS, encode_payload};
+use crate::checkpoint::{
+    MAX_CHECKPOINT_OPERATIONS, MAX_STORE_ROUNDS, decode_operations, encode_payload,
+};
 use crate::manifest::vault::{projects, quick_notes};
 use crate::{
     CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, StoreRefusal, SyncError,
@@ -56,16 +58,52 @@ fn certified(
     Entry::PersonDevice(proven_device(certificate, holder, &tls_identity()))
 }
 
+/// How the rows of a [`Source`] reach its shared space.
+enum Rows {
+    /// The root scope is recorded before the rows are written, so they seal into the space.
+    InSpace,
+    /// The rows are sealed into the founder's personal space first and the space is bound over
+    /// them through the parent's log.
+    Bound,
+}
+
 async fn source(salt: u8, tasks: u32) -> Source {
-    let mut founder = Replica::anchor(0, u64::from(salt)).await;
-    let mut shared = Shared::found(&mut founder, PROJECT, salt).await;
-    shared.root(&mut founder, PROJECT, "active").await;
     let mut sql = format!("{NOTE_SQL}{}", project_sql());
     for position in 1..=tasks {
         sql.push_str(&task_sql(&format!("task-{position}"), "Write", position));
     }
-    founder.exec(&sql).await;
-    assert!(founder.seal().await.unwrap().invalid_rows.is_empty());
+    source_with(salt, &sql, Rows::InSpace).await
+}
+
+/// A [`Source`] whose founder writes `sql`, its rows reaching the space as `rows` says.
+async fn source_with(salt: u8, sql: &str, rows: Rows) -> Source {
+    let mut founder = Replica::anchor(0, u64::from(salt)).await;
+    let mut shared = Shared::found(&mut founder, PROJECT, salt).await;
+    match rows {
+        Rows::InSpace => {
+            shared.root(&mut founder, PROJECT, "active").await;
+            founder.exec(sql).await;
+            assert!(founder.seal().await.unwrap().invalid_rows.is_empty());
+        }
+        Rows::Bound => {
+            founder.exec(sql).await;
+            assert!(founder.seal().await.unwrap().invalid_rows.is_empty());
+            founder
+                .sequence(Entry::ChildSpace(ChildSpace {
+                    charter_digest: shared.charter,
+                    space: shared.ctx.space,
+                    root: ScopeRoot {
+                        kind: ScopeKind::Project,
+                        key: RowKey::new(PROJECT).unwrap(),
+                    },
+                    membership: SpaceMembership::Explicit,
+                }))
+                .await
+                .unwrap()
+                .unwrap();
+            founder.apply_all().await.unwrap();
+        }
+    }
     assert!(shared.seal(&mut founder).await.invalid_rows.is_empty());
     let holder = guest(salt);
     let encryption = EncryptionKeyPair::generate().unwrap();
@@ -413,7 +451,34 @@ fn malformed_payload_counts_and_lengths_are_refused_before_reading() {
             })
             .await;
         }
+        // The charter is checked before any operation is read.
+        let mut other_charter = valid.clone();
+        other_charter[4] ^= 1;
+        other_charter[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        let bytes = source.sealed(&other_charter, ANCHOR_DEVICE_ID, &anchor);
+        refused(&mut joiner, &bytes, &source, |refusal| {
+            *refusal == CheckpointRefusal::Charter
+        })
+        .await;
     });
+}
+
+/// One-byte operations past [`MAX_CHECKPOINT_OPERATIONS`] are refused whatever bytes remain.
+#[test]
+fn the_operation_count_is_capped() {
+    let part = |count: usize| {
+        let mut bytes = u32::try_from(count).unwrap().to_be_bytes().to_vec();
+        for _ in 0..count {
+            bytes.extend_from_slice(&1u32.to_be_bytes());
+            bytes.push(0);
+        }
+        bytes
+    };
+    assert_eq!(
+        decode_operations(&part(MAX_CHECKPOINT_OPERATIONS)).map(|ops| ops.len()),
+        Some(MAX_CHECKPOINT_OPERATIONS)
+    );
+    assert!(decode_operations(&part(MAX_CHECKPOINT_OPERATIONS + 1)).is_none());
 }
 
 #[test]
@@ -465,45 +530,107 @@ fn a_forged_or_missing_operation_fails_the_whole_import() {
     });
 }
 
+/// Import sorts operations into chains, so a payload ordered against them imports without a
+/// store round per operation.
 #[test]
-fn a_payload_ordered_against_its_chains_is_bounded_in_store_rounds() {
+fn a_payload_ordered_against_its_chains_imports_in_chain_order() {
     block_on(async {
-        // A short log reversed still imports: each round stores what the last one unblocked.
-        let mut short = source(0x76, 2).await;
-        let (charter, mut ops) = short.parts().await;
-        ops.reverse();
-        let anchor = anchor_device_key(&person());
-        let bytes = short.forge(&charter, &ops, ANCHOR_DEVICE_ID, &anchor);
-        let mut joiner = short.joiner(0x76).await;
-        import(&mut joiner, &bytes, &short, GUEST_DEVICE)
-            .await
-            .unwrap();
-
-        // A chain longer than the round cap, reversed, would store one operation a round.
-        let mut long = source(0x77, 0).await;
+        let mut source = source(0x77, 0).await;
         for position in 1..=u32::try_from(MAX_STORE_ROUNDS).unwrap() + 1 {
-            long.founder
+            source
+                .founder
                 .exec(&task_sql(&format!("task-{position}"), "Write", position))
                 .await;
-            assert!(
-                long.shared
-                    .seal(&mut long.founder)
-                    .await
-                    .invalid_rows
-                    .is_empty()
-            );
+            let sealed = source.shared.seal(&mut source.founder).await;
+            assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
         }
-        let (charter, mut ops) = long.parts().await;
+        let (charter, mut ops) = source.parts().await;
+        assert!(ops.len() > MAX_STORE_ROUNDS);
         ops.reverse();
-        let bytes = long.forge(&charter, &ops, ANCHOR_DEVICE_ID, &anchor);
-        let mut joiner = long.joiner(0x77).await;
-        refused(&mut joiner, &bytes, &long, |refusal| {
-            matches!(
-                refusal,
-                CheckpointRefusal::Store(StoreRefusal::Gap { .. } | StoreRefusal::Unenrolled)
+        let anchor = anchor_device_key(&person());
+        let bytes = source.forge(&charter, &ops, ANCHOR_DEVICE_ID, &anchor);
+        let mut joiner = source.joiner(0x77).await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let space = source.shared.ctx.space;
+        assert_eq!(
+            rows_in(&mut joiner, space).await,
+            rows_in(&mut source.founder, space).await
+        );
+    });
+}
+
+/// A charter rooted at a row the joiner already holds never makes it a scope root, whether the
+/// row is local only or sealed into the joiner's personal space, and a payload that leaves the
+/// root's creation out does not get around it.
+#[test]
+fn a_root_the_joiner_already_holds_aborts_the_import() {
+    block_on(async {
+        let mut source = source_with(0x78, NOTE_SQL, Rows::InSpace).await;
+        assert_eq!(
+            row_space(&mut source.founder, projects::PROJECTS_TABLE, PROJECT).await,
+            None,
+            "the payload leaves the root out"
+        );
+        let bytes = source.build().await;
+        for sealed in [false, true] {
+            let mut joiner = source.joiner(0x78).await;
+            joiner.exec(&project_sql()).await;
+            if sealed {
+                assert!(joiner.seal().await.unwrap().invalid_rows.is_empty());
+            }
+            refused(&mut joiner, &bytes, &source, |refusal| {
+                *refusal
+                    == CheckpointRefusal::KeyCollision {
+                        table: projects::PROJECTS_TABLE,
+                        key: PROJECT.to_owned(),
+                    }
+            })
+            .await;
+        }
+        // A joiner without the row imports the same checkpoint.
+        let mut joiner = source.joiner(0x78).await;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+    });
+}
+
+/// A space bound over rows that already lived in its parent's log holds versions its own log
+/// does not carry: a full-log checkpoint of it would arrive without them, so none is built.
+#[test]
+fn a_space_bound_over_existing_rows_builds_no_checkpoint() {
+    block_on(async {
+        let sql = format!(
+            "{NOTE_SQL}{}{}",
+            project_sql(),
+            task_sql("task-1", "Write", 1)
+        );
+        let mut source = source_with(0x79, &sql, Rows::Bound).await;
+        let space = source.shared.ctx.space;
+        assert_eq!(
+            row_space(&mut source.founder, projects::TASKS_TABLE, "task-1").await,
+            Some(space)
+        );
+        let built = source
+            .founder
+            .engine
+            .build_checkpoint(
+                &mut source.founder.conn,
+                &source.shared.ctx,
+                HistoryBoundary::Full,
+                ANCHOR_DEVICE_ID,
+                &anchor_device_key(&person()),
+                &source.encryption.public_key(),
             )
-        })
-        .await;
+            .await;
+        match built {
+            Err(SyncError::Checkpoint(CheckpointRefusal::ForeignVersions { table, key })) => {
+                assert_eq!((table, key.as_str()), (projects::PROJECTS_TABLE, PROJECT));
+            }
+            other => panic!("expected a foreign versions refusal, got {other:?}"),
+        }
     });
 }
 

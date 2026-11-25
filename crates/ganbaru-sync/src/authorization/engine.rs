@@ -7,7 +7,7 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, DeviceCertificate, Digest32, Entry,
     KeyEnvelope, KeyEpoch, PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal,
     ProposalRejection, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey,
-    SpaceKind, SpaceMembership, VersionVector, WriterId, sign_device_proposal,
+    SpaceKind, SpaceMembership, SpaceParent, VersionVector, WriterId, sign_device_proposal,
 };
 use sqlx::{Connection, SqliteConnection};
 use std::collections::BTreeMap;
@@ -477,13 +477,14 @@ impl Engine {
     /// each person live in the parent, its owner with every capability, holds an inherited grant
     /// here of what they hold there, with no end date of its own, and an inherited grant of a
     /// person the parent no longer names, or of a child the parent no longer binds with
-    /// inherited membership, is removed. The child's owner is never mirrored. Each change is a
-    /// person entry the anchor's device signs and sequences; a removal that ends a membership
-    /// takes the next of `discovery_keys`. One pass sequences at most [`MAX_MIRRORED_PER_PASS`]
-    /// entries, removals first, so a large parent never holds the anchor's write transaction
-    /// for long; a pass that returns that many revisions leaves more for the next one. Returns
-    /// the revisions sequenced, none when the space is closed or not an inheriting child or nothing
-    /// changed, or why the anchor cannot sequence them.
+    /// inherited membership, is removed. A space parent entry names the parent in place of the
+    /// charter's and its bind, inheriting exactly when it says so. The child's owner is never
+    /// mirrored. Each change is a person entry the anchor's device signs and sequences; a
+    /// removal that ends a membership takes the next of `discovery_keys`. One pass sequences at
+    /// most [`MAX_MIRRORED_PER_PASS`] entries, removals first, so a large parent never holds the
+    /// anchor's write transaction for long; a pass that returns that many revisions leaves more
+    /// for the next one. Returns the revisions sequenced, none when the space is closed or not an
+    /// inheriting child or nothing changed, or why the anchor cannot sequence them.
     pub async fn mirror_inherited(
         &self,
         conn: &mut SqliteConnection,
@@ -508,13 +509,22 @@ impl Engine {
         if writer.certificate.certificate.device_id != child.state.anchor_device_id {
             return Ok(Err(ProposalRejection::NotAnchor));
         }
+        // A space parent entry replaces the charter's parent and its bind: the child inherits
+        // exactly when the entry says so.
+        let source = match child.state.parent_link() {
+            Some(link) => (link.membership == SpaceMembership::Inherit).then_some(link.parent),
+            None => Some(parent),
+        };
+        let linked = child.state.parent_link().is_some();
         let mut desired = BTreeMap::new();
-        if let Some(parent) = select(conn, parent).await?
-            && parent.state.binds().values().any(|bind| {
-                bind.space == ctx.space
-                    && bind.membership == Some(SpaceMembership::Inherit)
-                    && bind.charter_digest == Some(charter.hash())
-            })
+        if let Some(source) = source
+            && let Some(parent) = select(conn, source).await?
+            && (linked
+                || parent.state.binds().values().any(|bind| {
+                    bind.space == ctx.space
+                        && bind.membership == Some(SpaceMembership::Inherit)
+                        && bind.charter_digest == Some(charter.hash())
+                }))
         {
             desired.insert(*parent.state.owner(), OWNER_CAPABILITIES);
             for (person, held) in parent.state.people() {
@@ -1003,7 +1013,15 @@ impl Engine {
                         }
                     }
                     Entry::SpaceClose => Sequencing::Empty,
-                    Entry::Handover(_) | Entry::SpaceParent(_) | Entry::Unknown { .. } => {
+                    Entry::SpaceParent(link) => {
+                        if let Some(rejection) =
+                            parent_refusal(&mut tx, ctx.space, &state, link).await?
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Empty
+                    }
+                    Entry::Handover(_) | Entry::Unknown { .. } => {
                         return Ok(Err(ProposalRejection::UnsupportedEntry));
                     }
                 };
@@ -1206,6 +1224,75 @@ async fn bind_cutoffs(
 /// runs only where the anchor sequences, since replicas validate the log without the parent's
 /// state; a person device of anyone but the owner, or in a personal space, is left to the
 /// entry's own checks.
+/// Why the anchor of `space` refuses to sequence the space parent entry `link`, if it does: what
+/// only the anchor's stored logs show. The space must be a top-level shared space, one its
+/// recorded parent is the personal space of, and the parent a shared space this anchor holds,
+/// owned by the same person and not closed, so mirroring gives the child only people its own
+/// owner already shares with. The parent must not be the space itself or descend from it, and
+/// the walk up its parents stops at [`crate::bind::MAX_SPACE_DEPTH`].
+async fn parent_refusal(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+    link: &SpaceParent,
+) -> SyncResult<Option<ProposalRejection>> {
+    // The log's own check refuses a personal space and a space naming itself.
+    if state.personal || link.parent == space {
+        return Ok(None);
+    }
+    if crate::bind::space_depth(conn, space).await? > 1 {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    let Some(charter) = load_charter(conn, link.parent).await? else {
+        return Ok(Some(ProposalRejection::CatchingUp));
+    };
+    if !matches!(charter.charter.kind, SpaceKind::Shared { .. }) {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    let Some(parent) = select(conn, link.parent).await? else {
+        return Ok(Some(ProposalRejection::CatchingUp));
+    };
+    if parent.state.owner() != state.owner() {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    if parent.state.closed().is_some() {
+        return Ok(Some(ProposalRejection::SpaceClosed));
+    }
+    let mut at = link.parent;
+    for _ in 0..=crate::bind::MAX_SPACE_DEPTH {
+        if at == space {
+            return Ok(Some(ProposalRejection::NotPermitted));
+        }
+        match effective_parent(conn, at).await? {
+            Some(next) => at = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(ProposalRejection::NotPermitted))
+}
+
+/// The space `space` follows: the parent its space parent entry named, else the parent this
+/// replica recorded for it; `None` for the personal space or a space recorded without one.
+async fn effective_parent(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<SpaceId>> {
+    if let Some(selection) = select(conn, space).await?
+        && let Some(link) = selection.state.parent_link()
+    {
+        return Ok(Some(link.parent));
+    }
+    let parent: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT parent_space_id FROM sync_spaces WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(&mut *conn)
+            .await?;
+    parent
+        .flatten()
+        .map(|bytes| SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("parent space id length")))
+        .transpose()
+}
+
 async fn parent_vouches(
     conn: &mut SqliteConnection,
     space: SpaceId,

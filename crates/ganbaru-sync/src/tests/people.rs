@@ -10,7 +10,8 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll, Entry,
     PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove, PersonRemove, Proposal,
     ProposalRejection, RowKey, ScopeKind, ScopeRoot, SignedProposal, SpaceId, SpaceMembership,
-    sign_device_certificate, sign_device_proposal, sign_tls_proof, tls_fingerprint as tls_digest,
+    SpaceParent, sign_device_certificate, sign_device_proposal, sign_tls_proof,
+    tls_fingerprint as tls_digest,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -1383,5 +1384,140 @@ fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
         );
         let personal = anchor.ctx.space;
         assert!(!suspended(&mut anchor, personal).await);
+    });
+}
+
+fn space_parent(parent: SpaceId, membership: SpaceMembership) -> Entry {
+    Entry::SpaceParent(SpaceParent { parent, membership })
+}
+
+/// A space parent entry makes a top-level space the inheriting child of another space of the
+/// same owner: the parent's people arrive at once as inherited grants, and the guests the space
+/// admitted itself keep their direct grants. It needs `manage_space`, a parent the anchor holds,
+/// and no cycle, and a space takes one.
+#[test]
+fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 613).await;
+        let owner = anchor_device_key(&person());
+        let mut parent = Shared::found(&mut anchor, PROJECT, 67).await;
+        parent.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let mut child = Shared::found(&mut anchor, "project-adopted", 68).await;
+        child.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let holder = guest(0x75).public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        propose_in_child(&mut anchor, &mut parent, &owner, admit(&holder, edit, None))
+            .await
+            .unwrap();
+        let visitor = guest(0x76);
+        let visitor_key = visitor.public_key();
+        let comment = Capabilities::COMMENT;
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&visitor_key, comment, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&visitor, 0),
+            person_device(&visitor, "visitor-desktop", 0, 131),
+        )
+        .await
+        .unwrap();
+        let space = child.ctx.space;
+        let personal = anchor.ctx.space;
+
+        // A guest without `manage_space` moves nothing, and the parent is another shared space
+        // the anchor holds, never the space itself or the personal space.
+        let inherit = SpaceMembership::Inherit;
+        let refusals = [
+            (
+                device_key(&visitor, 0),
+                parent.ctx.space,
+                ProposalRejection::NotPermitted,
+            ),
+            (
+                anchor_device_key(&person()),
+                space,
+                ProposalRejection::Malformed,
+            ),
+            (
+                anchor_device_key(&person()),
+                personal,
+                ProposalRejection::NotPermitted,
+            ),
+            (
+                anchor_device_key(&person()),
+                SpaceId::from_bytes([0x9c; 16]),
+                ProposalRejection::CatchingUp,
+            ),
+        ];
+        for (signer, named, rejection) in refusals {
+            assert_eq!(
+                propose_in_child(
+                    &mut anchor,
+                    &mut child,
+                    &signer,
+                    space_parent(named, inherit)
+                )
+                .await,
+                Err(rejection)
+            );
+        }
+
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            space_parent(parent.ctx.space, inherit),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            person_row(&mut anchor, space, &holder).await,
+            (None, Some(i64::from(edit.bits())), None)
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(comment.bits())), None, None)
+        );
+
+        // A space takes one parent, and the parent never follows its own child.
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &owner,
+                space_parent(parent.ctx.space, SpaceMembership::Explicit)
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut parent,
+                &owner,
+                space_parent(space, inherit)
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+
+        // The parent's later changes follow into the child.
+        propose_in_child(&mut anchor, &mut parent, &owner, remove_person(&holder))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert!(person_row(&mut anchor, space, &holder).await.2.is_some());
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(comment.bits())), None, None)
+        );
     });
 }

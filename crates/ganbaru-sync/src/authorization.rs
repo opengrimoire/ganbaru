@@ -29,7 +29,8 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
     DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
     KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
-    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, VersionVector, WriterId,
+    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, SpaceParent, VersionVector,
+    WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -430,6 +431,9 @@ pub(crate) struct AuthState {
     narrowings: Arc<BTreeSet<u64>>,
     /// Revision of the entry that closed the space, see [`AuthorizationView::closed_revision`].
     closed: Option<u64>,
+    /// The parent a space parent entry named, which replaces the charter's parent as the space
+    /// the anchor mirrors people from, see [`Self::parent_link`].
+    parent_link: Option<SpaceParent>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -523,6 +527,7 @@ impl AuthState {
             binds: Arc::default(),
             narrowings: Arc::default(),
             closed: None,
+            parent_link: None,
         }
     }
 
@@ -844,7 +849,7 @@ impl AuthState {
             | Entry::PersonDevice(_)
             | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
             Entry::SpaceClose => self.check_close(record)?,
-            Entry::SpaceParent(_) => return Err(ProposalRejection::UnsupportedEntry),
+            Entry::SpaceParent(link) => self.check_parent(record, link)?,
             Entry::ResolveLate(resolve) => {
                 if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
@@ -1202,6 +1207,37 @@ impl AuthState {
         self.closed
     }
 
+    /// Whether `record`, a space parent entry, may follow: a shared space that no earlier space
+    /// parent entry made a child, named under a parent other than itself by a live device of a
+    /// person holding `manage_space`. The anchor also checks what only the parent's log shows,
+    /// see `engine::parent_refusal`.
+    fn check_parent(
+        &self,
+        record: &AuthorizationRecord,
+        link: &SpaceParent,
+    ) -> Result<(), ProposalRejection> {
+        if self.personal || self.parent_link.is_some() {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if record.sequencing != Sequencing::Empty || link.parent == self.space {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (_, signer) = self.signing_device(&record.proposal.proposal)?;
+        if !self
+            .capabilities_of(&signer.person)
+            .grants(Capabilities::MANAGE_SPACE)
+        {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        Ok(())
+    }
+
+    /// The parent a space parent entry named, which the anchor mirrors people from in place of
+    /// the charter's parent.
+    pub(crate) fn parent_link(&self) -> Option<&SpaceParent> {
+        self.parent_link.as_ref()
+    }
+
     /// Sets the grant of `person` that an entry with this inheritance changes, records the
     /// effective capabilities at `revision`, and returns whether the person lost their last
     /// grant.
@@ -1530,10 +1566,8 @@ impl AuthState {
                     );
                 }
             }
-            Entry::ResolveLate(_)
-            | Entry::Yield(_)
-            | Entry::SpaceParent(_)
-            | Entry::Unknown { .. } => {}
+            Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
+            Entry::SpaceParent(link) => self.parent_link = Some(link.clone()),
             Entry::SpaceClose => self.closed = Some(record.revision),
         }
     }

@@ -2393,7 +2393,7 @@ fn refused_person_and_space_entries(
                 membership: SpaceMembership::Explicit,
             }),
             Sequencing::Empty,
-            ProposalRejection::UnsupportedEntry,
+            ProposalRejection::NotPermitted,
         ),
         (
             Entry::SpaceClose,

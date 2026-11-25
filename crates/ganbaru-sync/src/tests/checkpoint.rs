@@ -25,8 +25,8 @@ use crate::checkpoint::{
 use crate::manifest::vault::{chat, projects, quick_notes};
 use crate::merge;
 use crate::{
-    CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, SpaceContext, StoreRefusal,
-    SyncError,
+    CheckpointImport, CheckpointRefusal, HistoryBoundary, JoinConfirmation, Joiner, SelectedHead,
+    SpaceContext, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
@@ -336,6 +336,83 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         assert_eq!(
             row_space(&mut source.founder, projects::TASKS_TABLE, "task-guest").await,
             Some(space)
+        );
+    });
+}
+
+#[test]
+fn an_imported_space_stays_joining_until_a_head_extending_the_import_confirms_it() {
+    block_on(async {
+        let mut source = source(0x5b, 1).await;
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x5b).await;
+        let space = source.shared.ctx.space;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let engine = crate::Engine::vault();
+        let imported = engine
+            .joining_head(&mut joiner.conn, space)
+            .await
+            .unwrap()
+            .expect("the import leaves the space joining");
+        assert_eq!(
+            engine.selected_head(&mut joiner.conn, space).await.unwrap(),
+            Some(imported)
+        );
+        let unheld = SelectedHead {
+            revision: imported.revision + 1,
+            entry_hash: [0x77; 32],
+        };
+        let forged = SelectedHead {
+            entry_hash: [0x78; 32],
+            ..imported
+        };
+        let behind = SelectedHead {
+            revision: imported.revision - 1,
+            ..imported
+        };
+        for reported in [unheld, forged, behind] {
+            assert_eq!(
+                engine
+                    .confirm_join(&mut joiner.conn, space, &reported)
+                    .await
+                    .unwrap(),
+                JoinConfirmation::NotExtended,
+                "{reported:?}"
+            );
+        }
+        assert_eq!(
+            engine.joining_head(&mut joiner.conn, space).await.unwrap(),
+            Some(imported)
+        );
+        assert_eq!(
+            engine
+                .confirm_join(&mut joiner.conn, space, &imported)
+                .await
+                .unwrap(),
+            JoinConfirmation::Confirmed
+        );
+        assert_eq!(
+            engine.joining_head(&mut joiner.conn, space).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            engine
+                .confirm_join(&mut joiner.conn, space, &imported)
+                .await
+                .unwrap(),
+            JoinConfirmation::NotJoining
+        );
+        // The founder's own space never joins.
+        assert_eq!(
+            source
+                .founder
+                .engine
+                .joining_head(&mut source.founder.conn, space)
+                .await
+                .unwrap(),
+            None
         );
     });
 }

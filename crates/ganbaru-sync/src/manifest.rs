@@ -101,6 +101,7 @@ pub const SYNC_LOCAL_TABLES: &[&str] = &[
     "sync_baseline_verdicts",
     "sync_restated_groups",
     "sync_released_marks",
+    "sync_space_joins",
     "sync_space_keys",
 ];
 

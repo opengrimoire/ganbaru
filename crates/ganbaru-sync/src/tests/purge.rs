@@ -205,10 +205,10 @@ fn a_purge_is_refused_while_a_row_outside_the_space_references_a_row_it_homes() 
         // Once the link is cleared as an ordinary edit, the purge goes ahead. The space's own
         // task references its project from inside the space and never refuses it.
         replica
-            .exec(&format!(
+            .exec(
                 "UPDATE notes_pages SET project_id = NULL WHERE id = 'linked-page';
-                 UPDATE project_tasks SET title = 'Unsealed' WHERE id = 'task-a';"
-            ))
+                 UPDATE project_tasks SET title = 'Unsealed' WHERE id = 'task-a';",
+            )
             .await;
         let report = purge(&mut replica, &shared.ctx, &device).await.unwrap();
         assert_eq!(report.unsealed_rows, 1, "{report:?}");

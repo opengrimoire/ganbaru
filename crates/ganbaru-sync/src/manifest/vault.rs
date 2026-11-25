@@ -7,6 +7,7 @@ use super::{DomainManifest, Manifest};
 
 pub mod calendar;
 pub mod chat;
+pub mod collaboration;
 pub mod contacts;
 pub mod distractions;
 pub mod enrollment;
@@ -35,6 +36,7 @@ pub const VAULT_DOMAINS: &[&DomainManifest] = &[
     &notes::DOMAIN,
     &chat::DOMAIN,
     &enrollment::DOMAIN,
+    &collaboration::DOMAIN,
 ];
 
 /// The vault manifest with the scope rules of its domains.

@@ -1,7 +1,7 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
 //! a redeemed code, the trust scope checks on receipt, the join state machine, the limits, the
-//! list of scope kinds that may be shared, and the checks on contact requests and responses that
-//! arrive by mailbox.
+//! list of scope kinds that may be shared,, the checks on contact requests and responses that arrive by
+//! mailbox, and the stored form of the records.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes
 //! under a fixed bound, refuses trailing bytes, and checks its signature against the key that
@@ -10,8 +10,9 @@
 //! yields the invitee's `PersonDevice` proposal. Only the anchor's sequencing of those
 //! proposals, under the space log's own rules for the signer's authority, admits anyone.
 //!
-//! The crate is Tauri-free and keeps no storage of its own. The ledgers expose their records so
-//! the caller persists them; replay and revocation hold across restarts only through that.
+//! The crate is Tauri-free and runs no SQL. The ledgers expose their records and the store module encodes
+//! them as the rows of the personal `collaboration_records` table, which the caller reads and
+//! writes; replay and revocation hold across restarts through those rows.
 
 mod acceptance;
 mod address;
@@ -25,6 +26,7 @@ mod ledger;
 pub mod limits;
 mod message;
 mod scopes;
+mod store;
 mod wire;
 
 #[cfg(test)]
@@ -50,7 +52,7 @@ pub use invitation::{
     AnchorAddress, INVITATION_ID_BYTES, INVITATION_SIGNATURE_DOMAIN, INVITATION_TEXT_PREFIX,
     INVITATION_VERSION, Invitation, InvitationId, MAX_INVITATION_BYTES, SignedInvitation,
 };
-pub use join::{Join, JoinEnd, JoinError, JoinPhase, LogAnchor};
+pub use join::{Join, JoinEnd, JoinError, JoinPhase, JoinRecord, JoinStatus, LogAnchor};
 pub use ledger::{
     InvitationDraft, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
     IssuedInvitation, IssuedState, Revocation,
@@ -60,3 +62,7 @@ pub use message::{
     redemption_message,
 };
 pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
+pub use store::{
+    CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,
+    received_row,
+};

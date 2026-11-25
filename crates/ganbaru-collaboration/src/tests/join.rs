@@ -14,7 +14,7 @@ fn anchor(id: &str, fingerprint: u8) -> LogAnchor {
 fn accepted() -> Join {
     let mut world = World::new();
     let issued = world.issue();
-    Join::accepted(&issued.invitation)
+    Join::accepted(&issued.invitation, "guest-desktop")
 }
 
 /// A join whose import of the invited space committed, waiting for the confirming exchange.

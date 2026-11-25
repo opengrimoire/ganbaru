@@ -11,7 +11,7 @@
 
 use crate::invitation::{InvitationId, SignedInvitation};
 use ganbaru_sync_contracts::bounds::TLS_FINGERPRINT_BYTES;
-use ganbaru_sync_contracts::{Digest32, SpaceId};
+use ganbaru_sync_contracts::{Digest32, ScopeKind, SpaceId};
 
 /// The anchor as the verified log names it: its device id and the TLS certificate fingerprint
 /// its enrollment recorded. An invitation's anchor address only reaches the device that builds
@@ -56,7 +56,7 @@ pub enum JoinEnd {
     /// The import or the confirming exchange refused the space for good, for example a
     /// checkpoint for another charter or a log that does not enroll this device.
     Refused,
-    /// The log removed this device or its person.
+    /// The log removed the person.
     Removed,
     /// The person left the space.
     Left,
@@ -75,31 +75,143 @@ pub enum JoinError {
     WrongAnchor,
 }
 
+/// Where a join stands for the person, as every device of the person records it. The in-flight
+/// phases belong to the device that runs them and record as waiting, so a device that restarts
+/// mid-import resumes with a fresh attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinStatus {
+    /// The join has not reached a usable space yet.
+    Waiting,
+    /// The space is usable, confirmed by an exchange with `anchor`.
+    Joined {
+        /// The anchor the confirming exchange reached, as the verified log names it.
+        anchor: LogAnchor,
+    },
+    /// The join ended, or the joined space was left or lost.
+    Ended(JoinEnd),
+}
+
+impl JoinStatus {
+    /// Merge rank: a later status outranks an earlier one, so concurrent writes by two devices
+    /// of the person never move a join back.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Self::Waiting => 0,
+            Self::Joined { .. } => 1,
+            Self::Ended(_) => 2,
+        }
+    }
+}
+
+/// The person's record of one join: the joined-spaces registry entry once it is joined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinRecord {
+    /// The accepted invitation, which keys the record.
+    pub invitation: InvitationId,
+    /// Handoff device id of the device that accepted, the only device that drives the join.
+    pub device: String,
+    /// The shared space.
+    pub space: SpaceId,
+    /// Hash of the invited charter.
+    pub charter: Digest32,
+    /// Kind of row the space hangs from.
+    pub scope: Option<ScopeKind>,
+    /// The last moment the anchor's enrollment may be seen.
+    pub enroll_by_ms: i64,
+    /// Where the join stands.
+    pub status: JoinStatus,
+}
+
 /// One device's join of one shared space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Join {
     invitation: InvitationId,
+    /// Handoff device id of the device that accepted and drives the join.
+    device: String,
     space: SpaceId,
     charter: Digest32,
     /// The last moment the anchor's enrollment may be seen: the invitation's expiry.
     enroll_by_ms: i64,
+    /// Kind of row the space hangs from.
+    scope: Option<ScopeKind>,
+    /// The anchor the confirming exchange reached.
+    anchor: Option<LogAnchor>,
     /// The attempt the next in-flight phase takes.
     next_attempt: u32,
     phase: JoinPhase,
 }
 
 impl Join {
-    /// A join of the space `invitation` offers, after its acceptance went out.
-    pub fn accepted(invitation: &SignedInvitation) -> Self {
+    /// A join of the space `invitation` offers, after `device` sent its acceptance.
+    pub fn accepted(invitation: &SignedInvitation, device: &str) -> Self {
         let offered = &invitation.invitation;
         Self {
             invitation: offered.id,
+            device: device.to_owned(),
             space: offered.space(),
             charter: offered.charter_digest(),
             enroll_by_ms: offered.expires_at_ms,
+            scope: offered.scope_kind(),
+            anchor: None,
             next_attempt: 0,
             phase: JoinPhase::AwaitingEnrollment,
         }
+    }
+
+    /// The join `device` resumes from the person's `record`, or `None` when another device of
+    /// the person accepted and drives it; the others only show it. A waiting join waits for its
+    /// enrollment again, which the next log exchange shows if the anchor already sequenced it.
+    /// The record alone never makes a space usable: a joined record resumes joined only when
+    /// `holds_space`, meaning this device holds the space and its selected log enrolls this
+    /// device, and otherwise waits to import again.
+    pub fn resume(record: &JoinRecord, device: &str, holds_space: bool) -> Option<Self> {
+        if record.device != device {
+            return None;
+        }
+        let (phase, anchor) = match &record.status {
+            JoinStatus::Waiting => (JoinPhase::AwaitingEnrollment, None),
+            JoinStatus::Joined { anchor } if holds_space => {
+                (JoinPhase::Joined, Some(anchor.clone()))
+            }
+            JoinStatus::Joined { .. } => (JoinPhase::AwaitingEnrollment, None),
+            JoinStatus::Ended(end) => (JoinPhase::Ended(*end), None),
+        };
+        Some(Self {
+            invitation: record.invitation,
+            device: record.device.clone(),
+            space: record.space,
+            charter: record.charter,
+            enroll_by_ms: record.enroll_by_ms,
+            scope: record.scope,
+            anchor,
+            next_attempt: 0,
+            phase,
+        })
+    }
+
+    /// The person's record of this join.
+    pub fn record(&self) -> JoinRecord {
+        let status = match (&self.phase, &self.anchor) {
+            (JoinPhase::Joined, Some(anchor)) => JoinStatus::Joined {
+                anchor: anchor.clone(),
+            },
+            (JoinPhase::Ended(end), _) => JoinStatus::Ended(*end),
+            _ => JoinStatus::Waiting,
+        };
+        JoinRecord {
+            invitation: self.invitation,
+            device: self.device.clone(),
+            space: self.space,
+            charter: self.charter,
+            scope: self.scope,
+            enroll_by_ms: self.enroll_by_ms,
+            status,
+        }
+    }
+
+    /// The anchor the confirming exchange reached, once the space is joined.
+    pub fn anchor(&self) -> Option<&LogAnchor> {
+        self.anchor.as_ref()
     }
 
     /// The accepted invitation.
@@ -187,6 +299,7 @@ impl Join {
         if anchor != reached {
             return Err(JoinError::WrongAnchor);
         }
+        self.anchor = Some(reached.clone());
         self.phase = JoinPhase::Joined;
         Ok(())
     }
@@ -223,7 +336,9 @@ impl Join {
         Ok(Some(attempt))
     }
 
-    /// The log removed this device or its person. Whatever phase the join was in, it ends.
+    /// The log removed the person. Whatever phase the join was in, it ends, and every device of
+    /// the person sees it end. A removal of this device alone is not an end of the person's
+    /// join: the device purges its own copy, and the record stays as it is.
     pub fn removed(&mut self) {
         if !matches!(self.phase, JoinPhase::Ended(_)) {
             self.phase = JoinPhase::Ended(JoinEnd::Removed);

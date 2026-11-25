@@ -656,7 +656,7 @@ fn a_purged_record_is_fetched_by_hash_from_an_honest_peer_after_a_bad_copy() {
 
         // The relay with the bad copy is asked first and answers with it again: refused at
         // admission now that the certificate is stored, and the hash stays requested.
-        state.connected("relay-bad");
+        state.connected(phone.ctx.space, "relay-bad");
         phone
             .records_with(&bad_transport, &phone_ids(), "relay-bad", &state)
             .await;
@@ -667,8 +667,16 @@ fn a_purged_record_is_fetched_by_hash_from_an_honest_peer_after_a_bad_copy() {
         // The honest relay's cursor is past its copy, so only the request by hash brings it. The
         // refused answer backed the hash off with the relay that refused it only, so the next
         // session with the honest relay asks for it.
-        assert!(state.backed_off("relay-bad").contains(&hash));
-        assert!(!state.backed_off("relay-honest").contains(&hash));
+        assert!(
+            state
+                .backed_off(&records::peer_key(phone.ctx.space, "relay-bad"))
+                .contains(&hash)
+        );
+        assert!(
+            !state
+                .backed_off(&records::peer_key(phone.ctx.space, "relay-honest"))
+                .contains(&hash)
+        );
         phone
             .records_with(&honest_transport, &phone_ids(), "relay-honest", &state)
             .await;
@@ -862,7 +870,7 @@ fn rewraps_of_kit_records_by_a_removed_peer_never_take_kit_class() {
         let state = RecordExchange::default().with_limits(kit_reserve_only(1024 * 1024));
         // The hub serves the rewraps from its first page, and pushes them chain by chain.
         let pushed = || async {
-            state.connected(HUB_DEVICE);
+            state.connected(phone.ctx.space, HUB_DEVICE);
             for _ in 0..3 {
                 phone
                     .sync_with(&rogue, &phone_ids(), HUB_DEVICE, &state)

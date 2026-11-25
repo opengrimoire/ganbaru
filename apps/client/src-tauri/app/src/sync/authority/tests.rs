@@ -56,6 +56,8 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_encryption_key: None,
         pending_removal: None,
         server: None,
+        closed_revision: None,
+        owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
     }
 }
 

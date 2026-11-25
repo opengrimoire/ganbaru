@@ -10,7 +10,8 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll, Entry,
     PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove, PersonRemove, Proposal,
     ProposalRejection, RowKey, ScopeKind, ScopeRoot, SignedProposal, SpaceId, SpaceMembership,
-    sign_device_certificate, sign_device_proposal, sign_tls_proof, tls_fingerprint as tls_digest,
+    SpaceParent, sign_device_certificate, sign_device_proposal, sign_tls_proof,
+    tls_fingerprint as tls_digest,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -37,7 +38,7 @@ fn now(replica: &Replica) -> i64 {
 }
 
 /// `entry` for the space `space` with charter `charter`, signed by `signer` as a device signs it.
-fn signed_in(
+pub(super) fn signed_in(
     space: SpaceId,
     charter: Digest32,
     signer: &DeviceKeyPair,
@@ -144,7 +145,12 @@ pub(super) fn proven_device(
 }
 
 /// The device of `holder` named `device`, with key `index` and TLS identity `tls`.
-fn person_device(holder: &PersonKeyPair, device: &str, index: usize, tls: usize) -> Entry {
+pub(super) fn person_device(
+    holder: &PersonKeyPair,
+    device: &str,
+    index: usize,
+    tls: usize,
+) -> Entry {
     let certificate = DeviceCertificate {
         person_key: holder.public_key(),
         device_id: device.to_owned(),
@@ -1205,6 +1211,313 @@ fn a_pending_person_removal_lists_every_device_of_the_person() {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    });
+}
+
+/// A transfer moves the owner from its revision on, so the judge of an operation sealed under
+/// an earlier revision still treats its writer as the owner, and of a later one does not.
+#[test]
+fn the_judge_reads_the_owner_as_of_the_operations_revision() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 611).await;
+        let space = anchor.ctx.space;
+        sqlx::query(
+            "INSERT INTO sync_space_owners (space_id, revision, person_key) VALUES (?, 5, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(guest(0x72).public_key().as_bytes().as_slice())
+        .execute(&mut anchor.conn)
+        .await
+        .unwrap();
+        let owner = crate::authorization::OWNER_CAPABILITIES;
+        for (revision, held) in [
+            (0, owner),
+            (4, owner),
+            (5, Capabilities::NONE),
+            (9, Capabilities::NONE),
+        ] {
+            let judge =
+                crate::enforce::Judge::load(&mut anchor.conn, space, ANCHOR_DEVICE_ID, revision)
+                    .await
+                    .unwrap();
+            assert_eq!(judge.held(), held, "revision {revision}");
+        }
+    });
+}
+
+async fn stop_sharing(
+    anchor: &mut Replica,
+    child: &mut Shared,
+) -> Result<crate::StopSharing, ProposalRejection> {
+    let ctx: SpaceContext = child.ctx.clone();
+    anchor
+        .engine
+        .stop_sharing(
+            &mut anchor.conn,
+            &ctx,
+            &mut child.anchor.local(),
+            anchor.now_ms,
+            &mut || [8; 32],
+        )
+        .await
+        .unwrap()
+}
+
+async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
+    replica
+        .engine
+        .space_suspended(&mut replica.conn, space)
+        .await
+        .unwrap()
+}
+
+/// Stop sharing removes every person but the owner, direct grants and inherited ones, and then
+/// closes the space; the closure needs `manage_space`, refuses while anyone else holds a grant,
+/// never applies to a personal space, ends the log, and keeps the space from sealing.
+#[test]
+fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 612).await;
+        let owner = anchor_device_key(&person());
+        let mut child = inheriting_child(&mut anchor, 66).await;
+        let space = child.ctx.space;
+        let inherited = guest(0x73).public_key();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&inherited, AccessLevel::CanEdit.capabilities(), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        let holder = guest(0x74);
+        let holder_key = holder.public_key();
+        let members = Capabilities::COMMENT.union(Capabilities::MANAGE_MEMBERS);
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&holder_key, members, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&holder, 0),
+            person_device(&holder, "holder-desktop", 0, 130),
+        )
+        .await
+        .unwrap();
+
+        // The personal space never closes, a signer without `manage_space` never closes a
+        // space, and the owner does not close one anybody else still holds.
+        assert_eq!(
+            propose(&mut anchor, &owner, Entry::SpaceClose).await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &device_key(&holder, 0),
+                Entry::SpaceClose
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(&mut anchor, &mut child, &owner, Entry::SpaceClose).await,
+            Err(ProposalRejection::PeopleRemain)
+        );
+        assert!(!suspended(&mut anchor, space).await);
+
+        // Only the child's anchor stops sharing.
+        let ctx = child.ctx.clone();
+        let refused = anchor
+            .engine
+            .stop_sharing(
+                &mut anchor.conn,
+                &ctx,
+                &mut child.writer.local(),
+                anchor.now_ms,
+                &mut || [8; 32],
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused, Err(ProposalRejection::NotAnchor));
+
+        let Ok(crate::StopSharing::Closed(closed)) = stop_sharing(&mut anchor, &mut child).await
+        else {
+            panic!("a space without key epochs closes in one step");
+        };
+        for person in [&inherited, &holder_key] {
+            assert!(person_row(&mut anchor, space, person).await.2.is_some());
+        }
+        let view = anchor
+            .engine
+            .authorization(&mut anchor.conn, &ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(view.closed_revision, Some(closed));
+        assert!(removed_at(&view, "holder-desktop").is_some());
+        assert!(suspended(&mut anchor, space).await);
+        assert!(child.seal(&mut anchor).await.suspended);
+
+        // The log ends at the closure, and neither the mirror nor another step changes it.
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &owner,
+                admit(&holder_key, Capabilities::COMMENT, None)
+            )
+            .await,
+            Err(ProposalRejection::SpaceClosed)
+        );
+        assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut child).await,
+            Ok(crate::StopSharing::Closed(closed))
+        );
+        let personal = anchor.ctx.space;
+        assert!(!suspended(&mut anchor, personal).await);
+    });
+}
+
+fn space_parent(parent: SpaceId, membership: SpaceMembership) -> Entry {
+    Entry::SpaceParent(SpaceParent { parent, membership })
+}
+
+/// A space parent entry makes a top-level space the inheriting child of another space of the
+/// same owner: the parent's people arrive at once as inherited grants, and the guests the space
+/// admitted itself keep their direct grants. It needs `manage_space`, a parent the anchor holds,
+/// and no cycle, and a space takes one.
+#[test]
+fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 613).await;
+        let owner = anchor_device_key(&person());
+        let mut parent = Shared::found(&mut anchor, PROJECT, 67).await;
+        parent.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let mut child = Shared::found(&mut anchor, "project-adopted", 68).await;
+        child.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let holder = guest(0x75).public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        propose_in_child(&mut anchor, &mut parent, &owner, admit(&holder, edit, None))
+            .await
+            .unwrap();
+        let visitor = guest(0x76);
+        let visitor_key = visitor.public_key();
+        let comment = Capabilities::COMMENT;
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&visitor_key, comment, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&visitor, 0),
+            person_device(&visitor, "visitor-desktop", 0, 131),
+        )
+        .await
+        .unwrap();
+        let space = child.ctx.space;
+        let personal = anchor.ctx.space;
+
+        // A guest without `manage_space` moves nothing, and the parent is another shared space
+        // the anchor holds, never the space itself or the personal space.
+        let inherit = SpaceMembership::Inherit;
+        let refusals = [
+            (
+                device_key(&visitor, 0),
+                parent.ctx.space,
+                ProposalRejection::NotPermitted,
+            ),
+            (
+                anchor_device_key(&person()),
+                space,
+                ProposalRejection::Malformed,
+            ),
+            (
+                anchor_device_key(&person()),
+                personal,
+                ProposalRejection::NotPermitted,
+            ),
+            (
+                anchor_device_key(&person()),
+                SpaceId::from_bytes([0x9c; 16]),
+                ProposalRejection::CatchingUp,
+            ),
+        ];
+        for (signer, named, rejection) in refusals {
+            assert_eq!(
+                propose_in_child(
+                    &mut anchor,
+                    &mut child,
+                    &signer,
+                    space_parent(named, inherit)
+                )
+                .await,
+                Err(rejection)
+            );
+        }
+
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            space_parent(parent.ctx.space, inherit),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            person_row(&mut anchor, space, &holder).await,
+            (None, Some(i64::from(edit.bits())), None)
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(comment.bits())), None, None)
+        );
+
+        // A space takes one parent, and the parent never follows its own child.
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut child,
+                &owner,
+                space_parent(parent.ctx.space, SpaceMembership::Explicit)
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+        assert_eq!(
+            propose_in_child(
+                &mut anchor,
+                &mut parent,
+                &owner,
+                space_parent(space, inherit)
+            )
+            .await,
+            Err(ProposalRejection::NotPermitted)
+        );
+
+        // The parent's later changes follow into the child.
+        propose_in_child(&mut anchor, &mut parent, &owner, remove_person(&holder))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert!(person_row(&mut anchor, space, &holder).await.2.is_some());
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(comment.bits())), None, None)
         );
     });
 }

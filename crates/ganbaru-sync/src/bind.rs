@@ -139,7 +139,8 @@ async fn charter_matches(
 }
 
 /// Why a row restore or late change decision in a space [`suspended`] closes is refused.
-pub(crate) const SUSPENDED: &str = "the space is closed by an applied bind its chain dropped";
+pub(crate) const SUSPENDED: &str =
+    "the space is closed by its log or by an applied bind its chain dropped";
 
 /// Records that a chain selection of `space` dropped `bound` after it applied. The rows it moved
 /// stay in the bound space, which [`suspended`] then closes.
@@ -159,11 +160,20 @@ async fn supersede(conn: &mut SqliteConnection, space: SpaceId, bound: &Bound) -
     Ok(())
 }
 
-/// Whether `space`, or a space on its walk to the personal space, is the bound space of an
-/// applied bind a later chain selection dropped. Such a space neither seals nor serves: the rows
-/// the bind moved stay there although no selected entry orders the move, so the replica fails
-/// closed until the binds are resolved.
+/// Whether `space` is closed: its selected log closed it, or it or a space on its walk to the
+/// personal space is the bound space of an applied bind a later chain selection dropped. Such a
+/// space neither seals nor serves. A closure keeps the rows where they are, with the owner as
+/// the only person; after a dropped bind the rows it moved stay there although no selected entry
+/// orders the move, so the replica fails closed until the binds are resolved.
 pub(crate) async fn suspended(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let closed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_space_closures WHERE space_id = ?)")
+            .bind(space.as_bytes().as_slice())
+            .fetch_one(&mut *conn)
+            .await?;
+    if closed {
+        return Ok(true);
+    }
     let mut at = Some(space);
     let mut depth = 0;
     while let Some(current) = at {

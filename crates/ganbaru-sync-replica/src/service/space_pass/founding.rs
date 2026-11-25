@@ -10,9 +10,9 @@ use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
 use crate::writer::{ActiveWriter, ensure_device_key};
 use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_sync::{SpaceContext, SyncError, local};
+use ganbaru_sync::{AuthorizationView, SpaceContext, SyncError, local};
 use ganbaru_sync_contracts::{
-    Charter, ChildSpace, Entry, RowKey, ScopeKind, ScopeRoot, SignedCharter, SpaceKind,
+    Charter, ChildSpace, Entry, RowKey, ScopeKind, ScopeRoot, SetRole, SignedCharter, SpaceKind,
     SpaceMembership, sign_charter,
 };
 use tokio::sync::oneshot;
@@ -63,21 +63,16 @@ impl Spaces {
             return Err("the person key that founds a shared space is missing".to_string());
         };
         let own_device_id = manager.device_id()?;
-        let (parent_charter, view) = {
+        // The personal log as it stands now, not its charter, names the recovery kit: a
+        // rotation since founding replaced the charter's recovery admin key.
+        let view = {
             let mut conn = acquire(&personal.pool).await?;
-            let charter = personal
-                .engine
-                .charter(&mut conn, &personal.ctx)
-                .await
-                .map_err(|error| format!("read sync charter: {error}"))?
-                .ok_or_else(|| "the personal space has no charter".to_string())?;
-            let view = personal
+            personal
                 .engine
                 .authorization(&mut conn, &personal.ctx)
                 .await
                 .map_err(|error| format!("read sync authorization: {error}"))?
-                .ok_or_else(|| "the personal space has no selected log".to_string())?;
-            (charter, view)
+                .ok_or_else(|| "the personal space has no selected log".to_string())?
         };
         let personal_admin = personal.admin_key().await?;
         let keys = personal.keys.clone();
@@ -100,7 +95,7 @@ impl Spaces {
             anchor_tls_fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
             // Replaced below by the key of the new space, which the id does not depend on.
             anchor_admin_key: personal_admin.public_key(),
-            recovery_admin_key: parent_charter.charter.recovery_admin_key,
+            recovery_admin_key: view.kit_admin_key,
             discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
             created_at_ms: i64::try_from(now)
                 .map_err(|_| "the clock is out of range".to_string())?,
@@ -189,8 +184,60 @@ impl Spaces {
             }
         }
         session.record_commit(shared).await?;
+        // The anchor publishes its device key first, which sealing the first key epoch needs;
+        // a kit this device keeps for the charter's kit key may start the epochs here already.
+        session.maintain_space_keys(&mut state.writer, true).await?;
+        let Some(shared) = state.writer.as_mut() else {
+            return Err("the shared space has no writer".to_string());
+        };
+        let mut conn = acquire(&session.pool).await?;
+        let founded = session
+            .engine
+            .authorization(&mut conn, &ctx)
+            .await
+            .map_err(|error| format!("read shared authorization: {error}"))?
+            .ok_or_else(|| "the shared space has no selected log".to_string())?;
+        let entries = recovery_entries(&view, &founded);
+        if entries.is_empty() {
+            return Ok(charter);
+        }
+        for entry in entries {
+            let proposal = authority::propose(ctx.space, charter.hash(), &admin, entry, now)?;
+            authority::sequence(
+                &session.engine,
+                &mut conn,
+                &ctx,
+                &mut shared.local(),
+                &proposal,
+                now,
+            )
+            .await?
+            .map_err(|rejection| format!("name the recovery kit: {rejection}"))?;
+        }
+        drop(conn);
+        session.record_commit(shared).await?;
         Ok(charter)
     }
+}
+
+/// The entries that give the space `founded` shows the recovery state of the personal log
+/// `personal`: the recovery encryption key the personal log names, which opens a key epoch,
+/// then the recovery admin key a regeneration installed. The charter already names the kit
+/// admin key. Before the personal log names an encryption key, the anchor starts the key
+/// epochs from the kit this device keeps.
+fn recovery_entries(personal: &AuthorizationView, founded: &AuthorizationView) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if let Some(encryption_key) = personal.recovery_encryption_key
+        && founded.recovery_encryption_key != Some(encryption_key)
+    {
+        entries.push(authority::recovery_key_entry(encryption_key));
+    }
+    if personal.recovery_admin_key != founded.recovery_admin_key {
+        entries.push(Entry::SetRole(SetRole::Recovery {
+            recovery_admin_key: personal.recovery_admin_key,
+        }));
+    }
+    entries
 }
 
 /// Installs the charter of a shared space the personal log of this device binds. Returns

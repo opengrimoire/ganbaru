@@ -137,7 +137,8 @@ impl Firewall {
             } else if resolved == Place::Space(self.space) {
                 sealed.push(change);
             } else if matches!(resolved, Place::Space(space) if self.removed.contains(&space)) {
-                // Consumed, so a removed device's edits stop blocking seals and idle detection.
+                // Consumed, so edits in a space that removed the device or closed stop blocking
+                // seals and idle detection; the local rows keep them.
                 // A new row stays in `waiting`, so a change that names it is still kept.
                 report.removed_space_rows += 1;
                 let key = change.row.as_str();
@@ -261,12 +262,14 @@ enum Step {
     Unplanned,
 }
 
-/// The spaces whose selected chain removed the device the local writer recorded there.
+/// The spaces whose selected chain removed the device the local writer recorded there, or
+/// closed the space: no seal of either carries a capture again.
 async fn removed_spaces(conn: &mut SqliteConnection) -> SyncResult<BTreeSet<SpaceId>> {
     let rows: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT s.space_id FROM sync_spaces s
          JOIN sync_devices d ON d.space_id = s.space_id AND d.device_id = s.local_device_id
-         WHERE d.removed_revision IS NOT NULL",
+         WHERE d.removed_revision IS NOT NULL
+         UNION SELECT space_id FROM sync_space_closures",
     )
     .fetch_all(&mut *conn)
     .await?;

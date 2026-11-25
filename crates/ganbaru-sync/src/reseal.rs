@@ -237,7 +237,7 @@ impl Engine {
 
     /// Replaces the old local writer's operations past `keep_through`, the last sequence another
     /// copy of the chain shares with this one, with operations of a new writer that merge the same
-    /// way, then seals pending captures with it. A space closed by a dropped bind refuses it, see
+    /// way, then seals pending captures with it. A closed space refuses it, see
     /// [`Engine::space_suspended`]. The new writer must not have sealed anything but
     /// its genesis.
     ///

@@ -182,6 +182,9 @@ pub struct RuntimeState {
     /// Requests of tests to found a shared space, waiting for the anchor pass.
     #[cfg(all(desktop, any(test, feature = "test-support")))]
     shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
+    /// Shared spaces tests asked this device to stop sharing, until each closes.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    stopping: Mutex<BTreeSet<SpaceId>>,
     /// What the last pass found of each shared space.
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
@@ -226,6 +229,8 @@ impl Default for RuntimeState {
             authority: Mutex::default(),
             #[cfg(all(desktop, any(test, feature = "test-support")))]
             shared_spaces: Mutex::default(),
+            #[cfg(all(desktop, any(test, feature = "test-support")))]
+            stopping: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
@@ -368,6 +373,46 @@ impl RuntimeState {
             .push(space_pass::SharedSpaceRequest { root, reply });
         self.now.notify_one();
         Ok(receiver)
+    }
+
+    /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
+    /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
+    /// takes one bounded step until the space closes; its status then reports it closed.
+    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
+        self.stopping
+            .lock()
+            .map_err(|_| "sync stop sharing lock is unavailable".to_string())?
+            .insert(space);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Whether a test asked to stop sharing `space` and the space has not closed yet.
+    #[cfg(desktop)]
+    fn stopping(&self, space: SpaceId) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.stopping
+                .lock()
+                .is_ok_and(|stopping| stopping.contains(&space))
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            let _ = space;
+            false
+        }
+    }
+
+    /// Forgets the stop request of `space` once the space closed.
+    #[cfg(desktop)]
+    fn stopped(&self, space: SpaceId) {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Ok(mut stopping) = self.stopping.lock() {
+            stopping.remove(&space);
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = space;
     }
 
     #[cfg(all(desktop, any(test, feature = "test-support")))]
@@ -1087,13 +1132,25 @@ impl ServiceState {
         manager: &PairingManager,
         members_reachable: bool,
     ) -> Result<bool, String> {
-        if self.writer.is_none() || !session.anchors_here(manager).await? {
+        Self::writer_anchor_ready(session, manager, &mut self.writer, members_reachable).await
+    }
+
+    /// [`Self::anchor_ready`] for the space of `session` with its active `writer`, which a
+    /// shared space this desktop anchors checks against its own writer record.
+    #[cfg(desktop)]
+    async fn writer_anchor_ready(
+        session: &Session<'_, impl SyncHost>,
+        manager: &PairingManager,
+        writer: &mut Option<ActiveWriter>,
+        members_reachable: bool,
+    ) -> Result<bool, String> {
+        if writer.is_none() || !session.anchors_here(manager).await? {
             return Ok(true);
         }
         let window = u64::try_from(RESTORE_CATCH_UP_WINDOW.as_millis()).unwrap_or(u64::MAX);
         let mut rotated = false;
         let (recorded, now) = loop {
-            let Some(active) = self.writer.as_ref() else {
+            let Some(active) = writer.as_ref() else {
                 return Ok(false);
             };
             let check = {
@@ -1108,7 +1165,7 @@ impl ServiceState {
                 // The writer check retires a writer whose database is behind its log; a restore
                 // found while the writer was already active retires it here, once.
                 RestorePhase::Rotate { .. } if !rotated => {
-                    if !session.rotate_restored(&mut self.writer, now).await? {
+                    if !session.rotate_restored(writer, now).await? {
                         return Ok(false);
                     }
                     rotated = true;
@@ -1126,7 +1183,7 @@ impl ServiceState {
                 RestorePhase::HandOver { recorded } => break (recorded, now),
             }
         };
-        let Some(active) = self.writer.as_mut() else {
+        let Some(active) = writer.as_mut() else {
             return Ok(false);
         };
         let since = active
@@ -1182,7 +1239,7 @@ impl ServiceState {
         if !matches!(check, SequencedCheck::Restored { .. }) {
             return Ok(true);
         }
-        session.rotate_restored(&mut self.writer, since).await?;
+        session.rotate_restored(writer, since).await?;
         Ok(false)
     }
 
@@ -1473,7 +1530,7 @@ impl ServiceState {
         let mut linked_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
-            let (take_anchor, restored) = session
+            let actions = session
                 .run_proposal_actions(
                     &manager,
                     &vault_id,
@@ -1482,10 +1539,16 @@ impl ServiceState {
                     runtime.take_authority_requests(),
                 )
                 .await;
-            if !restored.is_empty() {
-                host.emit_applied(restored.into_iter().collect());
+            if !actions.restored.is_empty() {
+                host.emit_applied(actions.restored.into_iter().collect());
             }
-            take_anchor
+            // The kit code of each recovery is wiped once its shared spaces followed.
+            for recovery in &actions.kit_recoveries {
+                self.spaces
+                    .follow_kit_recovery(&session, &manager, &self.records, recovery)
+                    .await;
+            }
+            actions.take_anchor
         };
         // What an anchor server that answered this pass stores, which is what the handover away
         // from it must cover.
@@ -1793,6 +1856,25 @@ impl ServiceState {
             });
         }
         links.extend(server_space_link);
+        if !view.paused {
+            // The coordinator is reached through its pin, never as a member link.
+            let linked: BTreeSet<String> = links
+                .iter()
+                .map(|link| link.device_id.clone())
+                .chain(manager.coordinator_pin()?.map(|pin| pin.device_id))
+                .collect();
+            match space_pass::shared_anchor_links(
+                &session,
+                &manager,
+                &manager.device_id()?,
+                &linked,
+            )
+            .await
+            {
+                Ok(anchors) => links.extend(anchors),
+                Err(error) => eprintln!("sync: link the anchors of shared spaces: {error}"),
+            }
+        }
         let more = self
             .spaces
             .run(

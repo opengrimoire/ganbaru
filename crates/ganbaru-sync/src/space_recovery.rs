@@ -144,8 +144,8 @@ impl Engine {
         Ok(entries)
     }
 
-    /// Whether `space` is closed: it, or a space it was carved out of, is the bound space of an
-    /// applied bind a later chain selection dropped. A closed space seals nothing, applies as if
+    /// Whether `space` is closed: its selected log closed it, or it or a space it was carved out
+    /// of is the bound space of an applied bind a later chain selection dropped. A closed space seals nothing, applies as if
     /// without a local writer, refuses row restores and late change decisions, and is not
     /// served to other devices.
     pub async fn space_suspended(

@@ -1,5 +1,6 @@
 //! The stages of a sync pass that run once per shared space: sealing, key maintenance, the
-//! space handshake with each peer the pass reached (the coordinator and the anchor server),
+//! space handshake with each peer the pass reached (the coordinator, the anchor server, and the
+//! desktops that anchor a shared space),
 //! asset transfer by reach and the exchange of the spaces that are not idle, the relay pass,
 //! apply, proposals, acknowledgement, stability, compaction, and the status of each space.
 //!
@@ -9,13 +10,15 @@
 use super::host::SyncHost;
 use super::relay_pass::relay_step;
 use super::status::{HeldView, RelayDeliveryView, SyncPhase, SyncState, SyncStatusView};
-use super::transport::PairedTransport;
+use super::transport::{MemberTransport, PairedTransport};
 use super::{ApplyMark, KeyRelease, MAX_FORK_RECOVERIES, RuntimeState, Session, acquire, blocking};
 use crate::anchor_link::ServerTransport;
 use crate::assets::{AssetMemory, AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
 use crate::client::{ClientSession, Exchange, Exchanged, PeerIds, SyncTransport};
 use crate::now_ms;
 use crate::outbox::Outbox;
+use crate::peers::admission::fingerprint_hex;
+use crate::peers::book::PeerBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{RecordExchange, RecordLink};
 use crate::spaces;
@@ -25,13 +28,15 @@ use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
 use ganbaru_sync::{AuthorizationView, SpaceContext, compaction_limit, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
-use ganbaru_sync_contracts::{Digest32, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DeviceKind, Digest32, Seq, SpaceId, VersionVector, WriterId};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod enrollment;
+#[cfg(desktop)]
+mod follow_anchor;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 mod founding;
 #[cfg(test)]
@@ -69,7 +74,7 @@ pub struct SpaceStatus {
     /// Whether the selected log of the space removed this device. Such a space seals,
     /// acknowledges, and exchanges no operation, and still exchanges authorization records.
     pub removed: bool,
-    /// Whether the space is closed by a dropped bind. Such a space exchanges authorization
+    /// Whether the space is closed by its log or by a dropped bind. Such a space exchanges authorization
     /// records only and moves no file.
     pub closed: bool,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
@@ -164,6 +169,10 @@ struct PeerState {
     record_exchange: Option<(u64, Instant)>,
     /// Which files the peer holds, lacked, or refused.
     assets: AssetMemory,
+    /// What the peer reported storing when it anchors the space and this pass left this device
+    /// current with it, empty when the lanes were already in step. Cleared at the start of
+    /// each pass, so only an exchange of the same pass vouches for it.
+    anchor_stored: Option<VersionVector>,
 }
 
 impl PeerState {
@@ -181,6 +190,10 @@ pub(super) enum LinkTransport {
     Coordinator(PairedTransport),
     /// The anchor server the personal log names, which serves the shared spaces that enroll it.
     Server(ServerTransport),
+    /// A desktop that anchors a shared space and is neither the coordinator nor this device,
+    /// dialed at the endpoints the peer book holds for it and pinned to the certificate the
+    /// space's selected log enrolled.
+    Member(MemberTransport),
 }
 
 impl SyncTransport for LinkTransport {
@@ -188,12 +201,109 @@ impl SyncTransport for LinkTransport {
         match self {
             Self::Coordinator(transport) => transport.request(message).await,
             Self::Server(transport) => transport.request(message).await,
+            Self::Member(transport) => transport.request(message).await,
         }
     }
 }
 
-/// A peer this device reached in this pass, the coordinator or the anchor server. A shared
-/// space exchanges with no other peer.
+/// The device id and certificate fingerprint of each live desktop that anchors one of the
+/// shared spaces in `views` that holds `own_device_id` live, other than this device and the
+/// devices in `linked`.
+fn shared_anchors(
+    views: &[AuthorizationView],
+    own_device_id: &str,
+    linked: &BTreeSet<String>,
+) -> BTreeSet<(String, String)> {
+    views
+        .iter()
+        .filter(|view| crate::hub::log_refusal(view, own_device_id).is_none())
+        .filter(|view| {
+            view.anchor_device_id != own_device_id && !linked.contains(&view.anchor_device_id)
+        })
+        .filter_map(|view| {
+            view.devices
+                .iter()
+                .find(|device| {
+                    device.device_id == view.anchor_device_id
+                        && device.removed_revision.is_none()
+                        && device.kind == DeviceKind::Desktop
+                })
+                .map(|device| {
+                    (
+                        device.device_id.clone(),
+                        fingerprint_hex(&device.tls_fingerprint),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// Links to the desktops that anchor a shared space this device is live in, one per device and
+/// certificate, leaving out this device and the devices in `linked`, which the pass already
+/// reaches. Only an anchor the peer book holds endpoints for is linked: the book keeps the
+/// person's own devices, so an anchor of another person is not dialed. The space handshake
+/// then names to each link only the spaces whose state shows that peer, so the anchor of one
+/// space learns nothing of the others.
+pub(super) async fn shared_anchor_links<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    own_device_id: &str,
+    linked: &BTreeSet<String>,
+) -> Result<Vec<SpaceLink>, String> {
+    let personal_space = personal.ctx.space;
+    let views = {
+        let mut conn = acquire(&personal.pool).await?;
+        let contexts = local::space_contexts(&mut conn, &personal.files.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?;
+        let mut views = Vec::new();
+        for ctx in contexts.iter().filter(|ctx| ctx.space != personal_space) {
+            let view = personal
+                .engine
+                .authorization(&mut conn, ctx)
+                .await
+                .map_err(|error| format!("read sync authorization: {error}"))?;
+            views.extend(view);
+        }
+        views
+    };
+    let anchors = shared_anchors(&views, own_device_id, linked);
+    if anchors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = personal.files.peers_path();
+    let book = blocking(move || {
+        Ok(PeerBook::load(&path)
+            .map(|book| book.endpoints().clone())
+            .unwrap_or_default())
+    })
+    .await?;
+    let dialer = personal.host.dialer();
+    Ok(anchors
+        .into_iter()
+        .filter_map(|(device_id, fingerprint)| {
+            let endpoints = book.endpoints(&device_id);
+            (!endpoints.is_empty()).then(|| SpaceLink {
+                transport: LinkTransport::Member(MemberTransport {
+                    manager: manager.clone(),
+                    device_id: device_id.clone(),
+                    endpoints,
+                    fingerprint,
+                    dialer: dialer.clone(),
+                }),
+                ids: PeerIds {
+                    vault_id: personal.files.vault_id.clone(),
+                    space_id: personal_space.to_hex(),
+                    device_id: own_device_id.to_string(),
+                },
+                device_id,
+            })
+        })
+        .collect())
+}
+
+/// A peer this device reached in this pass: the coordinator, the anchor server, or a desktop
+/// that anchors a shared space. A shared space exchanges with no other peer.
 pub(super) struct SpaceLink {
     pub(super) transport: LinkTransport,
     /// The vault and this device's ids; each space presents its own space id.
@@ -417,7 +527,8 @@ impl Spaces {
         if let Err(error) = enrollment::issue(personal, &own_device_id, &contexts).await {
             eprintln!("sync: issue device enrollments: {error}");
         }
-        let parent_head = read_head(personal).await?.view.as_ref().map(log_head);
+        let personal_view = read_head(personal).await?.view;
+        let parent_head = personal_view.as_ref().map(log_head);
         let assets = personal.host.asset_store(&personal.files.vault_id)?;
         let mut answered = Vec::with_capacity(links.len());
         for link in links {
@@ -441,11 +552,12 @@ impl Spaces {
             };
             let space = ctx.space;
             let session = shared_session(personal, ctx)?;
-            let pass = SpacePass {
+            let mut pass = SpacePass {
                 session: &session,
                 manager,
                 own_device_id: &own_device_id,
                 parent_head,
+                personal_view: personal_view.as_ref(),
                 links,
                 answers: answered
                     .iter()
@@ -607,6 +719,9 @@ struct SpacePass<'a, 's, H: SyncHost> {
     manager: &'a PairingManager,
     own_device_id: &'a str,
     parent_head: Option<LogHead>,
+    /// The selected log of the personal space, read once before the shared spaces pass.
+    #[cfg_attr(mobile, allow(dead_code))]
+    personal_view: Option<&'a AuthorizationView>,
     links: &'a [SpaceLink],
     /// Each link's answer for the space in this pass's handshake, in the order of `links`.
     answers: Vec<Option<bool>>,
@@ -638,14 +753,34 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             .filter_map(|(link, answer)| answer.map(|in_step| (link, in_step)))
     }
 
-    async fn run(&self, state: &mut SpaceState) -> Result<SpaceOutcome, String> {
+    async fn run(&mut self, state: &mut SpaceState) -> Result<SpaceOutcome, String> {
         let session = self.session;
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
         state.status.removed = self.removed(&head);
-        state.status.closed = self.closed().await?;
+        // A closure the records brought counts before an apply writes it to the derived state.
+        state.status.closed = self.closed().await?
+            || head
+                .view
+                .as_ref()
+                .is_some_and(|view| view.closed_revision.is_some());
         if !state.status.removed {
             session.ensure_writer(&mut state.writer).await?;
+        }
+        for peer in state.peers.values_mut() {
+            peer.anchor_stored = None;
+        }
+        #[cfg(desktop)]
+        if self.may_sequence && self.moves_operations(state) {
+            self.may_sequence = self.restore_ready(state).await?;
+        }
+        #[cfg(desktop)]
+        if self.moves_operations(state)
+            && let Err(error) = self.nominate_for_space().await
+        {
+            state
+                .status
+                .report(format!("follow the personal anchor: {error}"));
         }
         if self.moves_operations(state) {
             match session
@@ -667,6 +802,16 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             }
             let head = read_head(session).await?;
             if !self.moves_operations(state) || (in_step && self.idle(state, &head).await?) {
+                if self.moves_operations(state)
+                    && head
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| view.anchor_device_id == link.device_id)
+                {
+                    // Lanes in step with the anchor leave nothing it stores that this device
+                    // lacks.
+                    state.peer(&link.device_id).anchor_stored = Some(VersionVector::new());
+                }
                 if state.peer(&link.device_id).records_due(head.records) {
                     self.exchange_records(state, link).await?;
                     exchanged = true;
@@ -720,6 +865,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         #[cfg(desktop)]
         {
             outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            if self.moves_operations(state) {
+                match self.take_from_old_anchor(state).await {
+                    Ok(sealed) => outcome.more |= sealed,
+                    Err(error) => state.status.report(error),
+                }
+            }
             match self.maintain_people(state).await {
                 Ok(sealed) => outcome.more |= sealed,
                 Err(error) => state.status.report(error),
@@ -738,6 +889,39 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         self.refresh_status(state, exchanged || outcome.applied)
             .await?;
         Ok(outcome)
+    }
+
+    /// Whether this desktop may sequence the space after checking its own writer record against
+    /// the space's log, as the personal space checks its own: an anchor whose database holds
+    /// less of the space's log than it sealed sequences nothing while the members push back
+    /// what it lost, then continues the log in a new epoch. The personal space's readiness
+    /// never stands in for this check, since each space's records restore on their own.
+    #[cfg(desktop)]
+    async fn restore_ready(&self, state: &mut SpaceState) -> Result<bool, String> {
+        let session = self.session;
+        // Members that can return the log: the peers of this pass, or the devices linked to
+        // this coordinator, or the clients of a server.
+        let members_reachable = !self.links.is_empty()
+            || session.host.is_server()
+            || !self
+                .manager
+                .linked_peers_for(&session.files.vault_id)?
+                .is_empty();
+        let ready = super::ServiceState::writer_anchor_ready(
+            session,
+            self.manager,
+            &mut state.writer,
+            members_reachable,
+        )
+        .await?;
+        if !ready {
+            state.status.report(
+                "the database holds less of this space's authorization log than this anchor \
+                 sealed, so the space sequences nothing until its members return it"
+                    .to_string(),
+            );
+        }
+        Ok(ready)
     }
 
     /// Whether the space moves operations, keys, and files in this pass: its log has not
@@ -828,6 +1012,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         }
         let before = read_head(self.session).await?.records;
+        let requests = self.answer_nominations(state, requests).await?;
         self.session
             .sequence_proposals(
                 self.manager,
@@ -909,6 +1094,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     /// mirrored grants remain for the next pass.
     #[cfg(desktop)]
     async fn maintain_people(&self, state: &mut SpaceState) -> Result<bool, String> {
+        let space = self.session.ctx.space;
+        if state.status.closed {
+            self.runtime.stopped(space);
+        }
         if !self.moves_operations(state)
             || !self.may_sequence
             || !self.session.anchors_here(self.manager).await?
@@ -918,6 +1107,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let Some(active) = state.writer.as_mut() else {
             return Ok(false);
         };
+        // Stopping takes the place of the mirror, which would give inherited grants back.
+        if self.runtime.stopping(space) {
+            return self.stop_sharing(active).await;
+        }
         if self.cascade_removals(active).await? {
             return Ok(true);
         }
@@ -938,6 +1131,39 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         match outcome {
             Ok(done) => Ok(!done.revisions.is_empty() || done.more),
             Err(rejection) => Err(format!("maintain the people of the space: {rejection}")),
+        }
+    }
+
+    /// Takes one bounded step of stopping sharing the space, see
+    /// [`ganbaru_sync::Engine::stop_sharing`]. Returns whether the space is still on its way to
+    /// closing, so the service passes again.
+    #[cfg(desktop)]
+    async fn stop_sharing(&self, active: &mut ActiveWriter) -> Result<bool, String> {
+        let session = self.session;
+        let mut keys = crate::authority::RotatedDiscoveryKeys::generate()?;
+        let outcome = {
+            let mut conn = acquire(&session.pool).await?;
+            session
+                .engine
+                .stop_sharing(
+                    &mut conn,
+                    &session.ctx,
+                    &mut active.local(),
+                    now_ms()?,
+                    &mut || keys.next_key(),
+                )
+                .await
+                .map_err(|error| format!("stop sharing the space: {error}"))?
+        };
+        // The record must name what the step sealed, also when a rejection stopped it.
+        session.record_commit(active).await?;
+        match outcome {
+            Ok(ganbaru_sync::StopSharing::Closed(_)) => {
+                self.runtime.stopped(session.ctx.space);
+                Ok(true)
+            }
+            Ok(ganbaru_sync::StopSharing::Removing) => Ok(true),
+            Err(rejection) => Err(format!("stop sharing the space: {rejection}")),
         }
     }
 
@@ -1163,6 +1389,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         if anchors && done.confirmed.is_some() {
             state.confirmed = done.confirmed;
+        }
+        if anchors && done.problem.is_none() && !done.more && !done.bootstrap_required {
+            state.peer(&link.device_id).anchor_stored = Some(done.hub.clone());
         }
         if done.bootstrap_required {
             return Err(done.problem.unwrap_or_else(|| {

@@ -1896,11 +1896,15 @@ pub enum ProposalRejection {
     AboveOwnAccess,
     /// The entry would change or remove the owner.
     NamesOwner,
+    /// The space's log closed it, so no entry follows.
+    SpaceClosed,
+    /// The entry closes the space while a person other than the owner still holds a grant.
+    PeopleRemain,
 }
 
 impl ProposalRejection {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::NotAnchor,
         Self::WrongSpace,
         Self::NotAdmin,
@@ -1926,6 +1930,8 @@ impl ProposalRejection {
         Self::NotPermitted,
         Self::AboveOwnAccess,
         Self::NamesOwner,
+        Self::SpaceClosed,
+        Self::PeopleRemain,
     ];
 
     /// Wire value.
@@ -1956,6 +1962,8 @@ impl ProposalRejection {
             Self::NotPermitted => 22,
             Self::AboveOwnAccess => 23,
             Self::NamesOwner => 24,
+            Self::SpaceClosed => 25,
+            Self::PeopleRemain => 26,
         }
     }
 
@@ -1992,6 +2000,8 @@ impl ProposalRejection {
             Self::NotPermitted => "not_permitted",
             Self::AboveOwnAccess => "above_own_access",
             Self::NamesOwner => "names_owner",
+            Self::SpaceClosed => "space_closed",
+            Self::PeopleRemain => "people_remain",
         }
     }
 }

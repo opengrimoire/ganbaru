@@ -98,6 +98,27 @@ pub(crate) async fn device_person(
     }))
 }
 
+/// The person who owned `space` at `revision` by the selected chain: the latest owner the
+/// chain names at or below the revision, see `sync_space_owners`.
+pub(crate) async fn owner_at(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    revision: u64,
+) -> SyncResult<Option<PersonPublicKey>> {
+    let revision = i64::try_from(revision).unwrap_or(i64::MAX);
+    let key: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT person_key FROM sync_space_owners
+         WHERE space_id = ? AND revision <= ?
+         ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(revision)
+    .fetch_optional(&mut *conn)
+    .await?;
+    key.map(|key| PersonPublicKey::from_slice(&key).map_err(|_| corrupt("stored space owner")))
+        .transpose()
+}
+
 /// The capabilities `person` held in `space` at `revision`: every bit for the owner, otherwise
 /// the effective capabilities of the latest entry at or below the revision that changed them,
 /// and none before the person was admitted. It reads only what the selected chain derives.
@@ -200,7 +221,13 @@ impl Judge {
         device_id: &str,
         revision: u64,
     ) -> SyncResult<Self> {
-        let person = device_person(conn, space, device_id).await?;
+        // Ownership moves with a transfer, so the writer is judged as the owner only at the
+        // revisions it owned the space. The space's kind and its scope roots never move, so
+        // `personal` and the roots the rules read need no revision.
+        let mut person = device_person(conn, space, device_id).await?;
+        if let Some(person) = &mut person {
+            person.owner = owner_at(conn, space, revision).await? == Some(person.key);
+        }
         let held = match &person {
             Some(person) => capabilities_at(conn, space, person, revision).await?,
             None => Capabilities::NONE,

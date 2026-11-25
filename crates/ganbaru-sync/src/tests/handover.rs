@@ -11,17 +11,23 @@
 use std::collections::BTreeMap;
 
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AuthorizationRecord, DevicePublicKey, DeviceRole, Digest32, Entry, Handover,
-    Remove, Sequencing, SetRole, SignedCharter, SignedProposal, SpaceId, WriterId, Yield,
+    AccessLevel, AdminKeyPair, AuthorizationRecord, Capabilities, DeviceKeyPair, DevicePublicKey,
+    DeviceRole, Digest32, Entry, Handover, Proposal, ProposalRejection, Remove, RowKey, ScopeKind,
+    ScopeRoot, Sequencing, SetRole, SignedCharter, SignedProposal, SpaceId, SpaceKind, WriterId,
+    Yield, sign_charter, sign_proposal,
 };
 
 use super::arrival_orders;
 use super::authorization::admin_entry;
+use super::people::{access, admit, guest, person_device, signed_in};
 use super::replica::{
     ANCHOR_DEVICE_ID, START_MS, anchor_admin, anchor_device_key, device_admin, device_id,
-    device_key, enroll_entry, person, proposal, recovery_admin, test_charter,
+    device_key, enroll_entry, person, recovery_admin, test_charter,
 };
-use crate::authorization::{ReversalCheck, SelectedHead, reversal_in_records, select_records};
+use crate::authorization::{
+    OWNER_CAPABILITIES, ReversalCheck, SelectedHead, check_after, reversal_in_records,
+    select_records,
+};
 
 /// A position in a test log: the head an entry continues from.
 #[derive(Clone)]
@@ -86,8 +92,25 @@ impl Log {
     }
 
     fn charter() -> (Self, At) {
-        let space = SpaceId::from_bytes([41; 16]);
-        let charter = test_charter(&person(), space);
+        Self::from_charter(test_charter(&person(), SpaceId::from_bytes([41; 16])))
+    }
+
+    /// The charter of a shared space the test person founds under their personal space.
+    fn shared() -> (Self, At) {
+        let mut charter = test_charter(&person(), SpaceId::from_bytes([41; 16])).charter;
+        charter.kind = SpaceKind::Shared {
+            parent: SpaceId::from_bytes([41; 16]),
+            root: ScopeRoot {
+                kind: ScopeKind::Project,
+                key: RowKey::new("project-shared").unwrap(),
+            },
+        };
+        charter.space = charter.shared_space_id().unwrap();
+        Self::from_charter(sign_charter(&charter, &person()).unwrap())
+    }
+
+    fn from_charter(charter: SignedCharter) -> (Self, At) {
+        let space = charter.charter.space;
         let root = At {
             epoch: 0,
             revision: 0,
@@ -117,13 +140,36 @@ impl Log {
         anchor: String,
     ) -> At {
         self.clock += 1;
-        let sequencing = match &entry {
+        let proposal = sign_proposal(
+            &Proposal {
+                space: self.space,
+                charter: self.charter.hash(),
+                author: author.public_key(),
+                created_at_ms: i64::try_from(self.clock).unwrap(),
+                entry,
+            },
+            author,
+        )
+        .unwrap();
+        self.sequence(at, proposal, epoch, anchor)
+    }
+
+    /// Sequences the signed `proposal` after `at` in `epoch`, anchored by `anchor`.
+    fn sequence(&mut self, at: &At, proposal: SignedProposal, epoch: u32, anchor: String) -> At {
+        let sequencing = match &proposal.proposal.entry {
             Entry::Remove(_) => Sequencing::Removal {
                 cutoffs: Vec::new(),
                 discovery_key: [u8::try_from(self.records.len() % 200).unwrap(); 32],
             },
             Entry::Handover(_) => Sequencing::Handover {
                 old_anchor_vector: None,
+            },
+            // The cases change a person's access only to narrow it, with no writers to cut, or
+            // only to give it an end date, which narrows nothing.
+            Entry::PersonAccess(access) => Sequencing::Person {
+                inherited: false,
+                removal: None,
+                narrowing: access.expires_at_ms.is_none().then(Vec::new),
             },
             _ => Sequencing::Empty,
         };
@@ -132,7 +178,7 @@ impl Log {
             revision: at.revision + 1,
             previous_entry_hash: at.hash,
             anchor_device_id: anchor.clone(),
-            proposal: proposal(self.space, author, self.clock, entry),
+            proposal,
             sequencing,
         };
         let next = At {
@@ -150,6 +196,14 @@ impl Log {
     /// An entry `author` signed that the anchor of `at` sequences after it.
     fn append(&mut self, at: &At, author: &AdminKeyPair, entry: Entry) -> At {
         self.record(at, author, entry, at.epoch, at.anchor.clone())
+    }
+
+    /// An entry the device key `signer` signed that the anchor of `at` sequences after it.
+    fn append_device(&mut self, at: &At, signer: &DeviceKeyPair, entry: Entry) -> At {
+        self.clock += 1;
+        let created = i64::try_from(self.clock).unwrap();
+        let proposal = signed_in(self.space, self.charter.hash(), signer, created, entry);
+        self.sequence(at, proposal, at.epoch, at.anchor.clone())
     }
 
     /// A handover `author` signed of the anchor to `target`, continuing from `at`.
@@ -305,6 +359,24 @@ impl Log {
             assert_eq!(*first, head, "arrival order {order:?}");
         }
         selected.unwrap()
+    }
+
+    /// Why the chain of the record at `at` refuses that record, or `Ok` when it admits it.
+    fn check(&self, at: &At) -> Result<(), ProposalRejection> {
+        let mut chain = Vec::new();
+        let mut hash = at.hash;
+        while hash != self.charter.hash() {
+            let record = self
+                .records
+                .iter()
+                .find(|record| record.hash() == hash)
+                .expect("a stored record");
+            hash = record.previous_entry_hash;
+            chain.push(record.clone());
+        }
+        chain.reverse();
+        let next = chain.pop().expect("a record past the charter");
+        check_after(&self.charter, &chain, &next)
     }
 
     /// [`Self::assert_selected`] for a head whose instance is not frozen and holds nobody.
@@ -1478,5 +1550,192 @@ fn the_reversal_check_walks_a_long_abandoned_branch_once() {
             "{} compared",
             check.compared
         );
+    }
+}
+
+/// The device of the transfer candidate in [`Log::offered`].
+const CANDIDATE_DEVICE: &str = "candidate.desktop";
+/// The key index of [`CANDIDATE_DEVICE`], and of the admin key offered to it.
+const CANDIDATE: usize = 7;
+
+fn candidate() -> ganbaru_contacts::PersonKeyPair {
+    guest(0x71)
+}
+
+fn offer(key: &AdminKeyPair) -> Entry {
+    Entry::SetRole(SetRole::Device {
+        device_id: CANDIDATE_DEVICE.to_owned(),
+        role: DeviceRole::Admin(key.public_key()),
+    })
+}
+
+fn can_edit() -> Capabilities {
+    AccessLevel::CanEdit.capabilities()
+}
+
+impl Log {
+    /// The candidate's admission with `capabilities` until `expires`, by the anchor device, and
+    /// the enrollment of [`CANDIDATE_DEVICE`] by its own key, after `at`.
+    fn admit_candidate(&mut self, at: &At, capabilities: Capabilities, expires: Option<i64>) -> At {
+        let owner = anchor_device_key(&person());
+        let entry = admit(&candidate().public_key(), capabilities, expires);
+        let admitted = self.append_device(at, &owner, entry);
+        let device = person_device(&candidate(), CANDIDATE_DEVICE, CANDIDATE, 300);
+        self.append_device(&admitted, &device_key(&candidate(), CANDIDATE), device)
+    }
+
+    /// A shared space with [`FIRST`] as a second admin desktop of the owner and the candidate
+    /// holding full access, then the anchor's offer of an admin key to the candidate's device.
+    fn offered() -> (Self, At) {
+        let (mut log, root) = Self::shared();
+        let anchor = anchor_admin(&person());
+        let first = log.append(&root, &anchor, admin_entry(FIRST));
+        let admitted = log.admit_candidate(&first, Capabilities::ALL, None);
+        let offered = log.append(&admitted, &anchor, offer(&device_admin(CANDIDATE)));
+        assert_eq!(log.check(&offered), Ok(()));
+        (log, offered)
+    }
+
+    /// The candidate's take of their device from `at`.
+    fn transfer(&mut self, at: &At) -> At {
+        self.handover(at, &device_admin(CANDIDATE), CANDIDATE_DEVICE)
+    }
+}
+
+#[test]
+fn a_take_by_a_full_access_candidate_transfers_the_space() {
+    let (mut log, offered) = Log::offered();
+    let taken = log.transfer(&offered);
+    let selected = log.assert_selects(&taken);
+    let key = device_admin(CANDIDATE).public_key();
+    assert_eq!(
+        selected.owners,
+        vec![
+            (0, person().public_key()),
+            (taken.revision, candidate().public_key())
+        ]
+    );
+    assert_eq!(selected.admins, [CANDIDATE_DEVICE.to_owned()].into());
+    assert_eq!((selected.kit_key, selected.recovery_admin_key), (key, key));
+    assert_eq!(
+        selected.capabilities[&person().public_key()],
+        Capabilities::ALL
+    );
+    assert_eq!(
+        selected.capabilities[&candidate().public_key()],
+        OWNER_CAPABILITIES
+    );
+
+    // Nothing of the previous owner's authority signs again: their anchor, admin, and kit keys.
+    for (author, entry) in [
+        (anchor_admin(&person()), promote(FIRST)),
+        (device_admin(FIRST), promote(MEMBER)),
+        (
+            recovery_admin(&person()),
+            rotate_recovery(&other_recovery(95)),
+        ),
+    ] {
+        let refused = log.append(&taken, &author, entry);
+        assert_eq!(log.check(&refused), Err(ProposalRejection::NotAdmin));
+    }
+    let old_kit = log.kit(&taken, ANCHOR_DEVICE_ID);
+    assert!(log.check(&old_kit).is_err());
+
+    // The new owner rotates the kit away from the anchor key and keeps the anchor key.
+    let new_owner = device_admin(CANDIDATE);
+    let rotated = log.append(&taken, &new_owner, rotate_recovery(&other_recovery(96)));
+    assert_eq!(log.check(&rotated), Ok(()));
+    let selected = log.assert_selects(&rotated);
+    assert_eq!(selected.kit_key, other_recovery(96).public_key());
+    assert_eq!(selected.admins, [CANDIDATE_DEVICE.to_owned()].into());
+    let again = log.handover(&rotated, &new_owner, CANDIDATE_DEVICE);
+    assert_eq!(log.check(&again), Ok(()));
+}
+
+#[test]
+fn only_an_offered_full_access_candidate_of_a_shared_space_takes_ownership() {
+    let anchor = anchor_admin(&person());
+    let key = device_admin(CANDIDATE);
+
+    // The personal space never moves: the anchor cannot offer it.
+    let (mut log, base) = Log::new();
+    let admitted = log.admit_candidate(&base, Capabilities::ALL, None);
+    let offered = log.append(&admitted, &anchor, offer(&key));
+    assert_eq!(log.check(&offered), Err(ProposalRejection::NotPermitted));
+
+    // Less than full access, or full access that ends, is no candidacy.
+    for (capabilities, expires) in [(can_edit(), None), (Capabilities::ALL, Some(i64::MAX))] {
+        let (mut log, root) = Log::shared();
+        let admitted = log.admit_candidate(&root, capabilities, expires);
+        let offered = log.append(&admitted, &anchor, offer(&key));
+        assert_eq!(log.check(&offered), Err(ProposalRejection::NotPermitted));
+    }
+
+    let (mut log, root) = Log::shared();
+    let first = log.append(&root, &anchor, admin_entry(FIRST));
+    let admitted = log.admit_candidate(&first, Capabilities::ALL, None);
+    // Only the anchor's own key offers, and only a key the chain never named.
+    for signer in [recovery_admin(&person()), device_admin(FIRST)] {
+        let offered = log.append(&admitted, &signer, offer(&key));
+        assert_eq!(log.check(&offered), Err(ProposalRejection::NotPermitted));
+    }
+    for named in [
+        device_admin(FIRST),
+        recovery_admin(&person()),
+        anchor_admin(&person()),
+    ] {
+        let reused = log.append(&admitted, &anchor, offer(&named));
+        assert_eq!(log.check(&reused), Err(ProposalRejection::NotPermitted));
+    }
+    // Without an offer the candidate's key is nobody's.
+    let unoffered = log.transfer(&admitted);
+    assert_eq!(log.check(&unoffered), Err(ProposalRejection::NotAdmin));
+
+    let offered = log.append(&admitted, &anchor, offer(&key));
+    // The offered key signs only the take: it is no admin of the space.
+    let signed = log.append(&offered, &key, promote(MEMBER));
+    assert_eq!(log.check(&signed), Err(ProposalRejection::NotAdmin));
+    // The kit names only a device of the owner.
+    let by_kit = log.handover(&offered, &recovery_admin(&person()), CANDIDATE_DEVICE);
+    assert_eq!(log.check(&by_kit), Err(ProposalRejection::NotPermitted));
+    // Access narrowed after the offer ends the candidacy.
+    let narrowed = log.append_device(
+        &offered,
+        &anchor_device_key(&person()),
+        access(&candidate().public_key(), can_edit()),
+    );
+    let late = log.transfer(&narrowed);
+    assert_eq!(log.check(&late), Err(ProposalRejection::NotPermitted));
+}
+
+#[test]
+fn a_transfer_vetoes_a_previous_owners_kit_handover_on_another_branch() {
+    let (mut log, offered) = Log::offered();
+    let side = log.kit(&offered, &device_id(FIRST));
+    assert_eq!(log.assert_selects(&side).kit_handovers, 1);
+    log.transfer(&offered);
+    let selected = log.assert_agreed();
+    assert_eq!(selected.kit_handovers, 0);
+}
+
+/// A narrowing objects to a concurrent take signed with the key offered to the narrowed person,
+/// as a removal does: the take does not win by its higher epoch, and the instance freezes at
+/// the offer for its anchor to settle.
+#[test]
+fn a_narrowing_concurrent_with_a_take_does_not_transfer_the_space() {
+    let candidate_key = candidate().public_key();
+    let with_end = Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+        person_key: candidate_key,
+        capabilities: Capabilities::ALL,
+        expires_at_ms: Some(i64::MAX),
+    });
+    for narrowing in [access(&candidate_key, can_edit()), with_end] {
+        let (mut log, offered) = Log::offered();
+        let narrowed = log.append_device(&offered, &anchor_device_key(&person()), narrowing);
+        assert_eq!(log.check(&narrowed), Ok(()));
+        let taken = log.transfer(&offered);
+        assert_eq!(log.check(&taken), Ok(()));
+        let selected = log.assert_frozen(&offered);
+        assert_eq!(selected.owners, vec![(0, person().public_key())]);
     }
 }

@@ -6,7 +6,8 @@
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Content, DeviceRole, Digest32, Entry, Envelope, Proposal, Remove, RowKey,
-    ScopeKind, ScopeRoot, SpaceId, SpaceKind, TableId, VersionVector, sign_charter, sign_proposal,
+    ScopeKind, ScopeRoot, SignedCharter, SpaceId, SpaceKind, TableId, VersionVector, sign_charter,
+    sign_proposal,
 };
 use sqlx::Connection;
 
@@ -33,6 +34,7 @@ pub(super) struct Shared {
     /// The writer that sequences the space's authorization log.
     pub(super) anchor: Identity,
     pub(super) charter: Digest32,
+    signed: SignedCharter,
 }
 
 impl Shared {
@@ -106,7 +108,28 @@ impl Shared {
             writer,
             anchor,
             charter: charter.hash(),
+            signed: charter,
         }
+    }
+
+    /// Records the space on another installation of the vault, as an invitation carries its
+    /// charter, and holds it there with `writer`.
+    pub(super) async fn install_on(&self, replica: &mut Replica, writer: Identity) {
+        let SpaceKind::Shared { parent, .. } = &self.signed.charter.kind else {
+            unreachable!("the space is shared");
+        };
+        sqlx::query(
+            "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+             VALUES (?, ?, 'shared', ?, 1) ON CONFLICT (space_id) DO NOTHING",
+        )
+        .bind(self.ctx.space.as_bytes().as_slice())
+        .bind(VAULT_ID)
+        .bind(parent.as_bytes().as_slice())
+        .execute(&mut replica.conn)
+        .await
+        .unwrap();
+        install_bound_charter(&replica.engine, &mut replica.conn, &self.ctx, &self.signed).await;
+        replica.hold(self.ctx.clone(), writer);
     }
 
     /// Enrolls device `index` as a member of the space and returns a writer of that device.

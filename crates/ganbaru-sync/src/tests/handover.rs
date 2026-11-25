@@ -1739,3 +1739,56 @@ fn a_narrowing_concurrent_with_a_take_does_not_transfer_the_space() {
         assert_eq!(selected.owners, vec![(0, person().public_key())]);
     }
 }
+
+/// The contest of a narrowing and a concurrent take, each branch continued past the frozen
+/// epoch, settles by the candidate's yield to the anchor's self-handover or to a kit handover:
+/// in every arrival order the narrowing stands, the candidate owns nothing, and the anchor
+/// sequences again. The kit alone does not settle it, since the take vetoes the previous kit's
+/// handovers outside its ancestry; letting it would let a previous owner undo any transfer with
+/// a narrowing and the kit.
+#[test]
+fn a_narrowing_contested_by_a_continued_take_settles_and_the_space_sequences_again() {
+    let candidate_key = candidate().public_key();
+    for by_kit in [false, true] {
+        let (mut log, offered) = Log::offered();
+        let anchor = anchor_admin(&person());
+        let narrowed = log.append_device(
+            &offered,
+            &anchor_device_key(&person()),
+            access(&candidate_key, can_edit()),
+        );
+        let continued = log.append(&narrowed, &anchor, admin_entry(SECOND));
+        let taken = log.transfer(&offered);
+        let past = log.append(&taken, &device_admin(CANDIDATE), remove(&device_id(FIRST)));
+        assert_eq!(log.check(&past), Ok(()));
+        log.assert_frozen(&offered);
+
+        let settled = if by_kit {
+            log.kit(&continued, ANCHOR_DEVICE_ID)
+        } else {
+            log.self_handover(&continued)
+        };
+        let selected = log.assert_frozen(&offered);
+        assert_eq!(selected.owners, vec![(0, person().public_key())]);
+        assert!(selected.held.contains(&device_id(FIRST)));
+        log.yield_to(&past, &device_admin(CANDIDATE), &settled);
+        let selected = log.assert_selects(&settled);
+        assert_eq!(selected.owners, vec![(0, person().public_key())]);
+        assert_eq!(selected.capabilities[&candidate_key], can_edit());
+        assert!(live(&selected, &device_id(FIRST)));
+        // A kit handover demotes every other admin device, a self-handover keeps them.
+        assert_eq!(selected.admins.contains(&device_id(SECOND)), !by_kit);
+
+        let signer = if by_kit {
+            recovery_admin(&person())
+        } else {
+            anchor
+        };
+        let again = log.append(&settled, &signer, admin_entry(MEMBER));
+        assert_eq!(log.check(&again), Ok(()));
+        let selected = log.assert_selects(&again);
+        assert!(selected.admins.contains(&device_id(MEMBER)));
+        assert_eq!(selected.owners, vec![(0, person().public_key())]);
+        assert_eq!(selected.capabilities[&candidate_key], can_edit());
+    }
+}

@@ -155,7 +155,8 @@ macro_rules! ed25519_role {
 ed25519_role!(
     /// An installation's device public key, recorded in its enrollment.
     DevicePublicKey,
-    /// An installation's device signing key. It signs writer certificates only.
+    /// An installation's device signing key. It signs writer certificates and the checkpoints
+    /// it builds, each under its own domain.
     DeviceKeyPair
 );
 

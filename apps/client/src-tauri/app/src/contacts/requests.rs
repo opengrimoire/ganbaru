@@ -529,7 +529,10 @@ where
 
 /// Refuses `card` when the card already stored for the same person carries another encryption
 /// key, so a newer card cannot redirect messages sealed to the contact.
-pub(crate) fn check_pinned_key(card: &SignedCard, pinned: Option<&SignedCard>) -> Result<(), String> {
+pub(crate) fn check_pinned_key(
+    card: &SignedCard,
+    pinned: Option<&SignedCard>,
+) -> Result<(), String> {
     if pinned.is_some_and(|pinned| {
         !pinned
             .card

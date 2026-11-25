@@ -174,7 +174,10 @@ fn contacts_keep_an_optional_bounded_card() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(card, None, "a contact may be stored before any card arrives");
+        assert_eq!(
+            card, None,
+            "a contact may be stored before any card arrives"
+        );
         let set_card = |card: String| {
             sqlx::query("UPDATE contacts SET card = ? WHERE id = ?")
                 .bind(card)

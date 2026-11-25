@@ -1538,7 +1538,12 @@ fn card_with_encryption_key(person: &Person, encryption_key: PersonEncryptionKey
     let signature = person.key.sign(&unsigned);
     unsigned.extend_from_slice(&signature);
     let forged = decode_card(&unsigned).unwrap();
-    assert!(!forged.card.encryption_key.same_point(&honest.card.encryption_key));
+    assert!(
+        !forged
+            .card
+            .encryption_key
+            .same_point(&honest.card.encryption_key)
+    );
     forged
 }
 
@@ -1671,8 +1676,14 @@ async fn mailbox_requests_share_the_pending_cap() {
 
     let ids = peer_ids(&pool).await;
     assert_eq!(ids.len(), cap);
-    assert!(ids.contains(&format!("mail-{cap:03}")), "the newest is kept");
-    assert!(!ids.iter().any(|id| id == "mail-000"), "the oldest is deleted");
+    assert!(
+        ids.contains(&format!("mail-{cap:03}")),
+        "the newest is kept"
+    );
+    assert!(
+        !ids.iter().any(|id| id == "mail-000"),
+        "the oldest is deleted"
+    );
 }
 
 #[tokio::test]
@@ -1763,11 +1774,9 @@ async fn accepting_refuses_a_card_whose_encryption_key_differs_from_the_stored_o
     let requester = Person::new("Requester");
     let stranger = Person::new("Stranger");
     let key = requester.key.public_key().to_text();
-    let pinned = card_with_encryption_key(
-        &requester,
-        stranger.key.encryption_key_pair().public_key(),
-    )
-    .text();
+    let pinned =
+        card_with_encryption_key(&requester, stranger.key.encryption_key_pair().public_key())
+            .text();
     insert_contact_with_card(&pool, &requester, &pinned).await;
     deliver(&pool, &recipient, &requester, "contact-one").await;
     let row = store::received_request_by_peer(&pool, &key, "contact-one")
@@ -1796,11 +1805,9 @@ async fn an_accepted_poll_refuses_a_card_whose_encryption_key_differs_from_the_s
     let recipient = Person::new("Recipient");
     let stranger = Person::new("Stranger");
     let key = recipient.key.public_key().to_text();
-    let pinned = card_with_encryption_key(
-        &recipient,
-        stranger.key.encryption_key_pair().public_key(),
-    )
-    .text();
+    let pinned =
+        card_with_encryption_key(&recipient, stranger.key.encryption_key_pair().public_key())
+            .text();
     insert_contact_with_card(&pool, &recipient, &pinned).await;
     insert_sent_request(&pool, &recipient, "contact-one").await;
     let in_flight = store::request_by_id(&pool, "contact-one")

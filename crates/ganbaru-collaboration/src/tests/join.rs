@@ -208,6 +208,12 @@ fn a_restart_after_the_import_committed_resumes_confirming_with_the_held_logs_an
     assert_eq!(refused.failed(attempt, true), Ok(Some(attempt + 1)));
     assert_eq!(refused.failed(attempt + 1, false), Ok(None));
     assert!(refused.needs_purge());
+
+    // A removal pending when the device restarts still reaches the held space.
+    let mut removed = Join::resume(&record, "guest-desktop", Some(&held_anchor)).unwrap();
+    removed.removed();
+    assert_eq!(*removed.phase(), JoinPhase::Ended(JoinEnd::Removed));
+    assert!(removed.needs_purge());
 }
 
 #[test]

@@ -165,9 +165,11 @@ impl Join {
     /// The join `device` resumes from the person's `record`, or `None` when another device of
     /// the person accepted and drives it; the others only show it.
     ///
-    /// `held_anchor` is `Some` when this device holds the space and its selected log enrolls
-    /// this device, carrying the anchor that held log names; the caller reads it from the log,
-    /// never from the record or a checkpoint server. The in-flight phases record as waiting, so
+    /// `held_anchor` is `Some` whenever this device holds the space, carrying the anchor its
+    /// selected log names; the caller reads it from that log, never from the record or a
+    /// checkpoint server. It stays `Some` while a removal of this device or its person is
+    /// pending, since that removal reaches the join through [`Self::removed`] and must leave a
+    /// purge behind. The in-flight phases record as waiting, so
     /// a waiting record of a held space means the import committed before a restart: the join
     /// resumes confirming with that anchor instead of importing again over the held space. A
     /// waiting record of a space not held waits for its enrollment again, which the next log

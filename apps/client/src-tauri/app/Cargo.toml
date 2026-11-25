@@ -20,6 +20,7 @@ flate2 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }
+ganbaru-collaboration = { workspace = true }
 ganbaru-chat = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-db = { workspace = true }

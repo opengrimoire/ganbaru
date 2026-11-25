@@ -2263,6 +2263,7 @@ dependencies = [
  "ganbaru-chat-contracts",
  "ganbaru-chat-providers",
  "ganbaru-civil-time",
+ "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",

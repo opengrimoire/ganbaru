@@ -1,6 +1,6 @@
 # Collaboration security
 
-Status: Partial. The invitation, acceptance, invitation code, and mailbox contact message formats and their checks are implemented in source in `ganbaru-collaboration`; the app does not use them yet. No scope kind is shareable in a release build. The intended behavior is owned by [Contacts and invitations](../../features/collaboration/README.md); authority is owned by [access control](../access-control.md) and [Synchronization](../sync.md).
+Status: Partial. The invitation, acceptance, invitation code, and mailbox contact message formats and their checks are implemented in source in `ganbaru-collaboration`; the app contacts store admits mailbox contact requests through them and uses no other format yet. No scope kind is shareable in a release build. The intended behavior is owned by [Contacts and invitations](../../features/collaboration/README.md); authority is owned by [access control](../access-control.md) and [Synchronization](../sync.md).
 
 ## Hostile input
 
@@ -20,10 +20,10 @@ A code carries the inviter's card and a 128-bit one-time token, matched in const
 
 ## Receipt and trust
 
-An invitation from a blocked sender is dropped before it is decoded. One from a contact with an active invitation permission is presented, with a once permission consumed; any other is held for review. Nothing is accepted on receipt. Mailbox contact requests pass the LAN request checks (card and request signatures, the current card nonce, not from this person). They must then go through the same admission as LAN requests in the contacts store (no automatic trust, a blocked requester dropped, one pending request per person, and the received pending cap); that routing is not wired yet.
+An invitation from a blocked sender is dropped before it is decoded. One from a contact with an active invitation permission is presented, with a once permission consumed; any other is held for review. Nothing is accepted on receipt. Mailbox contact requests pass the LAN request checks (card and request signatures, the current card nonce, not from this person). They then go through the same admission as LAN requests in the contacts store: no automatic trust, a blocked requester dropped with the same outcome as an admitted one, one pending request per person, and the received pending cap. The relay poll that delivers them belongs to the join step.
 
 The relay inbox caps messages per unknown sender key, not per source, so one source with many keys can fill the unknown-sender set and block new contact requests for up to 8 days, the mailbox message lifetime with clock tolerance. Rotating the mailbox by issuing a new card is the mitigation.
 
 ## Limits of this step
 
-The ledgers and the inbox keep no storage of their own: replay and revocation hold across restarts only once the caller persists their records. Contact cards are not yet stored durably, so the caller supplies a verified card when it needs a contact's mailbox.
+The ledgers and the inbox keep no storage of their own: replay and revocation hold across restarts only once the caller persists their records. A contact keeps the verified card it handed over, which is where a contact's mailbox and encryption key come from; a later card that names a different encryption key is refused.

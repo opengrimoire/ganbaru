@@ -162,14 +162,29 @@ pub(crate) async fn receive_request(
     if signed.card.public_key == identity.public_key {
         return Ok(PeerReply::invalid());
     }
-    let acknowledged = PeerReply::Received {
+    admit_received_request(pool, &signed, request_id, now).await?;
+    Ok(PeerReply::Received {
         request_id: request_id.to_string(),
-    };
+    })
+}
+
+/// Stores a verified request under the admission rules every transport shares, and returns
+/// whether a row was written. A blocked requester is dropped, a repeated delivery writes
+/// nothing, a newer request replaces the person's pending one, the oldest pending requests give
+/// way past [`MAX_PENDING_RECEIVED`], and receiving a request grants no trust. The caller
+/// acknowledges every outcome alike, so a requester cannot learn that it was blocked.
+#[cfg(any(desktop, test))]
+pub(crate) async fn admit_received_request(
+    pool: &SqlitePool,
+    signed: &SignedCard,
+    request_id: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, String> {
     let public_key = signed.card.public_key.to_text();
     if let Some(contact) = store::contact_by_key(pool, &public_key).await?
         && ContactState::parse(&contact.state) == Some(ContactState::Blocked)
     {
-        return Ok(acknowledged);
+        return Ok(false);
     }
     // A repeated delivery of a stored request writes nothing: a pending row keeps its id, so
     // linked devices see no churn, and an answered row keeps its answer.
@@ -177,7 +192,7 @@ pub(crate) async fn receive_request(
         .await?
         .is_some()
     {
-        return Ok(acknowledged);
+        return Ok(false);
     }
     let mut tx = pool
         .begin()
@@ -189,7 +204,8 @@ pub(crate) async fn receive_request(
     }
     prune_handled(&mut *tx, now).await?;
     let digest = store::encode_hex(&signed.digest);
-    let fingerprint = fingerprint_hex(&signed);
+    let fingerprint = fingerprint_hex(signed);
+    let card_text = signed.text();
     // The row gets its own id: the requester's id is only unique for that person, and a
     // deleted row's id must not be reused.
     let id = random_token("contact-request")?;
@@ -202,7 +218,7 @@ pub(crate) async fn receive_request(
             peer_request_id: Some(request_id),
             display_name: &signed.card.display_name,
             color: signed.card.color,
-            card: requester_card,
+            card: &card_text,
             card_digest: &digest,
             endpoint_hint: &signed.card.endpoint_hint,
             coordinator_fingerprint: &fingerprint,
@@ -216,7 +232,7 @@ pub(crate) async fn receive_request(
     tx.commit()
         .await
         .map_err(|error| format!("commit contact request: {error}"))?;
-    Ok(acknowledged)
+    Ok(true)
 }
 
 /// What a requester learns when polling. Unknown and blocked requests look pending.
@@ -493,6 +509,38 @@ async fn verified_request_card(pool: &SqlitePool, row: &RequestRow) -> Result<Si
     Ok(signed)
 }
 
+/// The card stored for `public_key`, verified to be that person's, whatever their standing.
+/// A stored card that does not decode or names someone else pins nothing: only a linked device
+/// can write it, and the card that replaces it is verified first.
+pub(crate) async fn pinned_card<'e, E>(
+    executor: E,
+    public_key: &PersonPublicKey,
+) -> Result<Option<SignedCard>, String>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let Some(text) = store::stored_contact_card(executor, &public_key.to_text()).await? else {
+        return Ok(None);
+    };
+    Ok(decode_card_text(&text)
+        .ok()
+        .filter(|card| card.card.public_key == *public_key))
+}
+
+/// Refuses `card` when the card already stored for the same person carries another encryption
+/// key, so a newer card cannot redirect messages sealed to the contact.
+pub(crate) fn check_pinned_key(card: &SignedCard, pinned: Option<&SignedCard>) -> Result<(), String> {
+    if pinned.is_some_and(|pinned| {
+        !pinned
+            .card
+            .encryption_key
+            .same_point(&card.card.encryption_key)
+    }) {
+        return Err("the contact card names a different encryption key".to_string());
+    }
+    Ok(())
+}
+
 /// Accepts a received request: the row becomes accepted and the person an active contact.
 pub(crate) async fn accept_request(
     pool: &SqlitePool,
@@ -506,10 +554,13 @@ pub(crate) async fn accept_request(
     let card = verified_request_card(pool, &row)
         .await
         .map_err(ContactsError::Failed)?;
+    let card_text = card.text();
     let mut tx = pool
         .begin()
         .await
         .map_err(|error| format!("begin accept transaction: {error}"))?;
+    let pinned = pinned_card(&mut *tx, &card.card.public_key).await?;
+    check_pinned_key(&card, pinned.as_ref()).map_err(ContactsError::Failed)?;
     let updated = store::set_request_state(
         &mut *tx,
         id,
@@ -528,6 +579,7 @@ pub(crate) async fn accept_request(
             public_key: &row.public_key,
             display_name: &card.card.display_name,
             color: card.card.color,
+            card: Some(&card_text),
         },
         &TrustGrant::new(invite_trust, now),
         &TrustGrant::new(message_trust, now),
@@ -629,6 +681,7 @@ pub(crate) async fn block_person(
             public_key,
             display_name: &display_name,
             color,
+            card: None,
         },
         now,
     )
@@ -710,11 +763,15 @@ pub(super) async fn apply_status_response(
                     .await?;
                 return Ok(false);
             };
-            if card.card.public_key.to_text() != row.public_key {
+            let pinned = pinned_card(pool, &card.card.public_key).await?;
+            if card.card.public_key.to_text() != row.public_key
+                || check_pinned_key(&card, pinned.as_ref()).is_err()
+            {
                 store::touch_request_attempt(pool, &row.id, now, Some(INVALID_REQUEST_CODE))
                     .await?;
                 return Ok(false);
             }
+            let card_text = card.text();
             let invite = TrustKind::parse(&row.invite_trust).unwrap_or(TrustKind::NotAllowed);
             let message = TrustKind::parse(&row.message_trust).unwrap_or(TrustKind::NotAllowed);
             let mut tx = pool
@@ -740,6 +797,7 @@ pub(super) async fn apply_status_response(
                     public_key: &row.public_key,
                     display_name: &card.card.display_name,
                     color: card.card.color,
+                    card: Some(&card_text),
                 },
                 &TrustGrant::new(invite, now),
                 &TrustGrant::new(message, now),

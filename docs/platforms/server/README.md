@@ -151,6 +151,10 @@ An anchor takes the anchor role only when it is added. If a desktop later takes 
 
 A relay can also hold contact mailboxes, so people who are never online together can exchange contact requests. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. The app does not create mailboxes yet.
 
+## Shared space checkpoints
+
+A relay can also hand a shared space's sealed checkpoint to a person joining it. A device of the space uploads it, and the relay gives it out once to whoever presents the one-time secret from the invitation answer, then deletes it; it cannot read it. Each checkpoint lasts at most a day, a space holds at most 2, and a relay holds 8 (1 GiB in total) unless `--max-checkpoints` says otherwise. `--max-checkpoints 0` turns them off. The app does not upload checkpoints to a relay yet.
+
 ## Adding a device through the server
 
 A new computer or phone, such as a work PC or one replacing every lost device, can join through an anchor server without meeting another device.

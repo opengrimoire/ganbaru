@@ -153,7 +153,7 @@ A relay can also hold contact mailboxes, so people who are never online together
 
 ## Shared space checkpoints
 
-A relay can also hand a shared space's sealed checkpoint to a person joining it. A device of the space uploads it, and the relay gives it out once to whoever presents the one-time secret from the invitation answer, then deletes it; it cannot read it. Each checkpoint lasts at most a day, a space holds at most 2, and a relay holds 8 (1 GiB in total) unless `--max-checkpoints` says otherwise. `--max-checkpoints 0` turns them off. The app does not upload checkpoints to a relay yet.
+A relay can also hand a shared space's sealed checkpoint to a person joining it. A device of the space uploads it, and the relay gives it out once to whoever presents the one-time secret from the invitation answer, then deletes it; it cannot read it. Each checkpoint lasts at most a day, a space holds at most 2, and a relay holds 8 (1 GiB in total) unless `--max-checkpoints` says otherwise. `--max-checkpoints 0` turns them off. Opening a checkpoint spends its secret, so a second read gets the same refusal as a wrong secret, and a relay at its connection limit refuses before it spends one. The app fetches through a grant only when the joiner cannot reach the space's anchor directly.
 
 ## Adding a device through the server
 

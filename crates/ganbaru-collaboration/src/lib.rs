@@ -1,7 +1,7 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
 //! a redeemed code, the trust scope checks on receipt, the join state machine, the limits, the
-//! list of scope kinds that may be shared,, the checks on contact requests and responses that arrive by
-//! mailbox, and the stored form of the records.
+//! list of scope kinds that may be shared, the checks on contact requests and responses that
+//! arrive by mailbox, and the stored form of the records.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes
 //! under a fixed bound, refuses trailing bytes, and checks its signature against the key that

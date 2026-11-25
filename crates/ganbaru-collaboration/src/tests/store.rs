@@ -201,7 +201,7 @@ fn a_tampered_row_is_left_out_with_its_key() {
 }
 
 #[test]
-/// A device that restarts mid-import waits again; a joined space resumes joined only on the
+/// A device that restarts before its import commits waits again; a joined space resumes joined only on the
 /// accepting device and only while that device holds the space.
 fn a_join_resumes_from_its_record() {
     let mut world = World::new();
@@ -212,8 +212,9 @@ fn a_join_resumes_from_its_record() {
         .unwrap();
     let record = join.record();
     assert_eq!(record.status, JoinStatus::Waiting);
+    let held = anchor();
     assert!(
-        !Join::resume(&record, "guest-desktop", true)
+        !Join::resume(&record, "guest-desktop", Some(&held))
             .unwrap()
             .is_usable()
     );
@@ -225,17 +226,17 @@ fn a_join_resumes_from_its_record() {
     join.exchanged(attempt, &anchor()).unwrap();
     let record = join.record();
     assert_eq!(record.status, JoinStatus::Joined { anchor: anchor() });
-    let resumed = Join::resume(&record, "guest-desktop", true).unwrap();
+    let resumed = Join::resume(&record, "guest-desktop", Some(&held)).unwrap();
     assert!(resumed.is_usable());
     assert_eq!(resumed.anchor(), Some(&anchor()));
     assert_eq!(resumed.record(), record);
 
     assert_eq!(
-        Join::resume(&record, "guest-laptop", true),
+        Join::resume(&record, "guest-laptop", Some(&held)),
         None,
         "another device of the person only shows the join"
     );
-    let without_space = Join::resume(&record, "guest-desktop", false).unwrap();
+    let without_space = Join::resume(&record, "guest-desktop", None).unwrap();
     assert!(
         !without_space.is_usable(),
         "the record alone never makes a space usable"

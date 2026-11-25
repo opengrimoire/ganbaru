@@ -136,6 +136,9 @@ pub struct Join {
     scope: Option<ScopeKind>,
     /// The anchor the confirming exchange reached.
     anchor: Option<LogAnchor>,
+    /// Whether this device may hold the space: its import committed, or the device held the
+    /// space when the join resumed.
+    holds_space: bool,
     /// The attempt the next in-flight phase takes.
     next_attempt: u32,
     phase: JoinPhase,
@@ -153,28 +156,48 @@ impl Join {
             enroll_by_ms: offered.expires_at_ms,
             scope: offered.scope_kind(),
             anchor: None,
+            holds_space: false,
             next_attempt: 0,
             phase: JoinPhase::AwaitingEnrollment,
         }
     }
 
     /// The join `device` resumes from the person's `record`, or `None` when another device of
-    /// the person accepted and drives it; the others only show it. A waiting join waits for its
-    /// enrollment again, which the next log exchange shows if the anchor already sequenced it.
-    /// The record alone never makes a space usable: a joined record resumes joined only when
-    /// `holds_space`, meaning this device holds the space and its selected log enrolls this
-    /// device, and otherwise waits to import again.
-    pub fn resume(record: &JoinRecord, device: &str, holds_space: bool) -> Option<Self> {
+    /// the person accepted and drives it; the others only show it.
+    ///
+    /// `held_anchor` is `Some` when this device holds the space and its selected log enrolls
+    /// this device, carrying the anchor that held log names; the caller reads it from the log,
+    /// never from the record or a checkpoint server. The in-flight phases record as waiting, so
+    /// a waiting record of a held space means the import committed before a restart: the join
+    /// resumes confirming with that anchor instead of importing again over the held space. A
+    /// waiting record of a space not held waits for its enrollment again, which the next log
+    /// exchange shows if the anchor already sequenced it. The record alone never makes a space
+    /// usable: a joined record resumes joined only while the space is held, and otherwise waits
+    /// to import again.
+    pub fn resume(
+        record: &JoinRecord,
+        device: &str,
+        held_anchor: Option<&LogAnchor>,
+    ) -> Option<Self> {
         if record.device != device {
             return None;
         }
-        let (phase, anchor) = match &record.status {
-            JoinStatus::Waiting => (JoinPhase::AwaitingEnrollment, None),
-            JoinStatus::Joined { anchor } if holds_space => {
-                (JoinPhase::Joined, Some(anchor.clone()))
+        let mut next_attempt = 0;
+        let (phase, anchor) = match (&record.status, held_anchor) {
+            (JoinStatus::Waiting, Some(held)) => {
+                next_attempt = 1;
+                (
+                    JoinPhase::Confirming {
+                        attempt: 0,
+                        anchor: held.clone(),
+                    },
+                    None,
+                )
             }
-            JoinStatus::Joined { .. } => (JoinPhase::AwaitingEnrollment, None),
-            JoinStatus::Ended(end) => (JoinPhase::Ended(*end), None),
+            (JoinStatus::Waiting, None) => (JoinPhase::AwaitingEnrollment, None),
+            (JoinStatus::Joined { anchor }, Some(_)) => (JoinPhase::Joined, Some(anchor.clone())),
+            (JoinStatus::Joined { .. }, None) => (JoinPhase::AwaitingEnrollment, None),
+            (JoinStatus::Ended(end), _) => (JoinPhase::Ended(*end), None),
         };
         Some(Self {
             invitation: record.invitation,
@@ -184,7 +207,8 @@ impl Join {
             enroll_by_ms: record.enroll_by_ms,
             scope: record.scope,
             anchor,
-            next_attempt: 0,
+            holds_space: held_anchor.is_some(),
+            next_attempt,
             phase,
         })
     }
@@ -240,12 +264,14 @@ impl Join {
     }
 
     /// Whether the device may hold rows, log, or keys of the space that the caller must purge:
-    /// a join that ended after its import began, or a left or removed space.
+    /// a join that ended after its import began, a left or removed space, or a lapsed join whose
+    /// space this device holds anyway.
     pub fn needs_purge(&self) -> bool {
-        matches!(
-            self.phase,
-            JoinPhase::Ended(JoinEnd::Refused | JoinEnd::Removed | JoinEnd::Left)
-        )
+        match self.phase {
+            JoinPhase::Ended(JoinEnd::Refused | JoinEnd::Removed | JoinEnd::Left) => true,
+            JoinPhase::Ended(JoinEnd::Lapsed) => self.holds_space,
+            _ => false,
+        }
     }
 
     /// The selected log enrolls this device: the import starts.
@@ -282,6 +308,7 @@ impl Join {
         if space != self.space || charter != self.charter {
             return Err(JoinError::WrongSpace);
         }
+        self.holds_space = true;
         let attempt = self.take_attempt();
         self.phase = JoinPhase::Confirming { attempt, anchor };
         Ok(())

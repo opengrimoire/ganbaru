@@ -171,3 +171,57 @@ fn a_final_failure_removal_or_leave_ends_the_join_and_asks_for_a_purge() {
         "an ended join keeps its end"
     );
 }
+
+#[test]
+fn a_restart_after_the_import_committed_resumes_confirming_with_the_held_logs_anchor() {
+    let checkpoint_anchor = anchor("owner-desktop", 1);
+    let (join, _) = confirming(&checkpoint_anchor);
+    let record = join.record();
+    // The anchor moved while the device was down; the caller reads it from the held log.
+    let held_anchor = anchor("owner-laptop", 2);
+    let mut resumed = Join::resume(&record, "guest-desktop", Some(&held_anchor)).unwrap();
+    let JoinPhase::Confirming { attempt, anchor } = resumed.phase().clone() else {
+        panic!("a held space resumes confirming, not importing again");
+    };
+    assert_eq!(anchor, held_anchor);
+    assert_eq!(
+        resumed.enrollment_seen(),
+        Err(JoinError::OutOfOrder),
+        "the held space is never imported again"
+    );
+    assert!(
+        !resumed.lapse(NOW + 8 * DAY),
+        "a held space does not lapse with the invitation"
+    );
+    assert_eq!(
+        resumed.exchanged(attempt, &checkpoint_anchor),
+        Err(JoinError::WrongAnchor)
+    );
+    resumed.exchanged(attempt, &held_anchor).unwrap();
+    assert!(resumed.is_usable());
+    assert_eq!(resumed.anchor(), Some(&held_anchor));
+
+    let mut refused = Join::resume(&record, "guest-desktop", Some(&held_anchor)).unwrap();
+    let JoinPhase::Confirming { attempt, .. } = *refused.phase() else {
+        panic!("not confirming");
+    };
+    assert_eq!(refused.failed(attempt, true), Ok(Some(attempt + 1)));
+    assert_eq!(refused.failed(attempt + 1, false), Ok(None));
+    assert!(refused.needs_purge());
+}
+
+#[test]
+fn a_lapsed_join_asks_for_a_purge_only_when_the_space_is_held() {
+    let mut join = accepted();
+    assert!(join.lapse(NOW + 8 * DAY));
+    let record = join.record();
+    let not_held = Join::resume(&record, "guest-desktop", None).unwrap();
+    assert_eq!(*not_held.phase(), JoinPhase::Ended(JoinEnd::Lapsed));
+    assert!(!not_held.needs_purge());
+    let held = Join::resume(&record, "guest-desktop", Some(&anchor("owner-desktop", 1))).unwrap();
+    assert_eq!(*held.phase(), JoinPhase::Ended(JoinEnd::Lapsed));
+    assert!(
+        held.needs_purge(),
+        "a lapsed join must not leave a held space behind"
+    );
+}

@@ -342,7 +342,7 @@ impl RelayStore {
             return unknown_checkpoint();
         };
         let size = from_sql(size);
-        if offset >= size || offset % chunk_bytes() != 0 {
+        if offset >= size || !offset.is_multiple_of(chunk_bytes()) {
             return refuse(
                 RelayRefusalCode::BadRequest,
                 "checkpoint offset is not the start of a chunk",

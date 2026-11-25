@@ -51,7 +51,7 @@ An invitation names one space, one role, and one history boundary: the entire re
 
 Invitations can only be addressed to contacts with the invite permission, so the participant picker never offers strangers. Inviting someone who is not yet a contact starts with the contact card exchange, or with a single-use invitation code: the code carries the inviter's card, its redemption returns the redeemer's card for the inviter to approve, and only then can an invitation follow. An invitation from a contact without the invite permission, or from someone who is not a contact, is held for review instead of prompting; one from a blocked person is dropped.
 
-An invitation is pending until it is accepted, declined, revoked by the sender, or expires after at most seven days. Pending invitations are visible to both sides: the recipient in Settings > Contacts, the sender in the member list of the space with a pending marker. Declining sends no reason, and the sender is told only that the invitation was declined.
+An invitation is pending until it is accepted, declined, revoked by the sender, or expires. Today the invitation and its acceptance lapse after at most seven days, and withdrawing the admission a lapsed invitation left in the space log belongs to the join step, which is not built yet. Pending invitations are visible to both sides: the recipient in Settings > Contacts, the sender in the member list of the space with a pending marker. Declining sends no reason, and the sender is told only that the invitation was declined.
 
 Acceptance depends on the space, because consent is given once at the level where it matters:
 

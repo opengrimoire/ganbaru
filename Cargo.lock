@@ -1889,6 +1889,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-collaboration"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-contacts",
+ "ganbaru-sync-contracts",
+ "rcgen",
+]
+
+[[package]]
 name = "ganbaru-contacts"
 version = "0.1.0"
 dependencies = [

@@ -47,6 +47,8 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+mod mailbox;
+
 /// A relay server running on a loopback port for one test.
 struct TestRelay {
     _directory: TestDirectory,

@@ -4,12 +4,17 @@
 //! the space, runs signed admin commands, or authenticates with an epoch credential. Every
 //! signature covers the connection's TLS exporter, so a captured credential or admin command
 //! cannot be replayed on another connection.
+//!
+//! A session may instead name a mailbox, see [`mailbox`].
+
+mod mailbox;
 
 use crate::limits::{
     BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT, FRAME_MEMORY_WAIT, FrameMemory,
-    FrameReservation, IDLE_TIMEOUT, MAX_AUTHENTICATED_CONNECTIONS,
-    MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE, MAX_IN_FLIGHT_FRAME_BYTES, MAX_PENDING_CONNECTIONS,
-    MAX_PENDING_CONNECTIONS_PER_SOURCE, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, SourceKey,
+    FrameReservation, IDLE_TIMEOUT, MAILBOX_RATE_BURST, MAILBOX_RATE_REFILL,
+    MAX_AUTHENTICATED_CONNECTIONS, MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
+    MAX_IN_FLIGHT_FRAME_BYTES, MAX_PENDING_CONNECTIONS, MAX_PENDING_CONNECTIONS_PER_SOURCE,
+    MAX_RATE_LIMITED_SOURCES, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, RateLimiter, SourceKey,
     TLS_HANDSHAKE_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::store::{AdminChange, ClaimRequest, RelayStore, StoreError};
@@ -25,8 +30,11 @@ use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
     read_frame_length, write_frame,
 };
+use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
-use ganbaru_sync_contracts::{RelayAssetChunk, RelayRecord, SpaceId, WriterId};
+use ganbaru_sync_contracts::{
+    MailboxOwnerPublicKey, RelayAssetChunk, RelayRecord, SpaceId, WriterId,
+};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -68,6 +76,12 @@ pub struct ConnectionLimits {
     pub frame_memory_bytes: usize,
     /// Longest a request waits for frame memory before the relay answers busy.
     pub frame_memory_wait: Duration,
+    /// Mailbox creations, deposits, and owner credentials one source may send in a burst.
+    pub mailbox_rate_burst: u32,
+    /// Time one more such request is allowed after a burst.
+    pub mailbox_rate_refill: Duration,
+    /// Sources the mailbox rate limiter tracks at once.
+    pub rate_limited_sources: usize,
 }
 
 impl Default for ConnectionLimits {
@@ -79,6 +93,9 @@ impl Default for ConnectionLimits {
             authenticated_per_source: MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
             frame_memory_bytes: MAX_IN_FLIGHT_FRAME_BYTES,
             frame_memory_wait: FRAME_MEMORY_WAIT,
+            mailbox_rate_burst: MAILBOX_RATE_BURST,
+            mailbox_rate_refill: MAILBOX_RATE_REFILL,
+            rate_limited_sources: MAX_RATE_LIMITED_SOURCES,
         }
     }
 }
@@ -116,6 +133,8 @@ struct Shared {
     authenticated: ConnectionBudget,
     frame_memory: FrameMemory,
     frame_memory_wait: Duration,
+    /// Charged before any store work of a mailbox creation, deposit, or owner credential.
+    mailbox_rate: RateLimiter,
 }
 
 impl Shared {
@@ -249,6 +268,11 @@ impl RelayServer {
                 ),
                 frame_memory: FrameMemory::new(limits.frame_memory_bytes),
                 frame_memory_wait: limits.frame_memory_wait,
+                mailbox_rate: RateLimiter::new(
+                    limits.mailbox_rate_burst,
+                    limits.mailbox_rate_refill,
+                    limits.rate_limited_sources,
+                ),
             }),
         }
     }
@@ -333,6 +357,14 @@ enum Phase {
         epoch: u32,
         generation: u64,
     },
+    /// The connection named a mailbox; anyone may deposit, and the owner may authenticate.
+    Mailbox(MailboxId),
+    /// The mailbox owner key verified. Every owner request checks the mailbox still has this
+    /// owner key, so a mailbox removed and created again is out of reach.
+    MailboxOwner {
+        mailbox: MailboxId,
+        owner: MailboxOwnerPublicKey,
+    },
 }
 
 /// Whether a session continues after a response.
@@ -358,7 +390,8 @@ fn refused(code: RelayRefusalCode, message: &str) -> (RelayResponse, Next) {
         RelayRefusalCode::Version
         | RelayRefusalCode::Authentication
         | RelayRefusalCode::Token
-        | RelayRefusalCode::Busy => Next::Close,
+        | RelayRefusalCode::Busy
+        | RelayRefusalCode::RateLimited => Next::Close,
         _ => Next::Continue,
     };
     (RelayResponse::refused(code, message), next)
@@ -412,7 +445,10 @@ fn parse_vector(have: &[SyncSeq]) -> Result<HashMap<WriterId, u64>, String> {
 impl Session {
     async fn run(&mut self, mut tls: TlsStream<TcpStream>) {
         loop {
-            let incoming = if matches!(self.phase, Phase::Authenticated { .. }) {
+            let incoming = if matches!(
+                self.phase,
+                Phase::Authenticated { .. } | Phase::MailboxOwner { .. }
+            ) {
                 self.read_authenticated(&mut tls).await
             } else {
                 self.read_pending(&mut tls).await
@@ -500,7 +536,7 @@ impl Session {
 
     fn space(&self) -> Option<SpaceId> {
         match self.phase {
-            Phase::Start => None,
+            Phase::Start | Phase::Mailbox(_) | Phase::MailboxOwner { .. } => None,
             Phase::Space(space) | Phase::Authenticated { space, .. } => Some(space),
         }
     }
@@ -584,6 +620,21 @@ impl Session {
             ) => {
                 let (space, epoch, generation) = (*space, *epoch, *generation);
                 self.authenticated(space, epoch, generation, request).await
+            }
+            (
+                Phase::Start,
+                RelayRequest::MailboxHello {
+                    protocol_version,
+                    mailbox,
+                },
+            ) => self.mailbox_hello(protocol_version, &mailbox),
+            (Phase::Mailbox(mailbox), request) => {
+                let mailbox = *mailbox;
+                self.mailbox_pending(mailbox, request).await
+            }
+            (Phase::MailboxOwner { mailbox, owner }, request) => {
+                let (mailbox, owner) = (*mailbox, *owner);
+                self.mailbox_owner(mailbox, owner, request).await
             }
             (Phase::Space(_), _) => refused(
                 RelayRefusalCode::Unauthenticated,
@@ -1009,6 +1060,15 @@ impl Session {
                 return bad_request("the connection is already authenticated");
             }
             RelayRequest::Admin { .. } => return bad_request("admin is handled before"),
+            RelayRequest::MailboxHello { .. }
+            | RelayRequest::MailboxCreate { .. }
+            | RelayRequest::MailboxDeposit { .. }
+            | RelayRequest::MailboxAuth { .. }
+            | RelayRequest::MailboxPoll { .. }
+            | RelayRequest::MailboxAck { .. }
+            | RelayRequest::MailboxRemove => {
+                return bad_request("mailbox requests need their own connection");
+            }
         };
         match result {
             Ok(response) => (response, Next::Continue),

@@ -1,4 +1,4 @@
-//! Device and admin Ed25519 keys.
+//! Device, admin, relay access, and mailbox owner Ed25519 keys.
 //!
 //! A device key belongs to one installation in one vault: it certifies that installation's
 //! writers (certificate v2) and is recorded in its enrollment. An admin key belongs to one admin
@@ -173,4 +173,13 @@ ed25519_role!(
     /// The relay access signing key of one key epoch, derived from the epoch's space key. It
     /// signs relay requests only.
     RelayAccessKeyPair
+);
+
+ed25519_role!(
+    /// The owner public key of one relay mailbox, registered with the relay when the mailbox is
+    /// created.
+    MailboxOwnerPublicKey,
+    /// The owner signing key of one relay mailbox, derived from the person secret and the mailbox
+    /// id. It signs mailbox owner requests only.
+    MailboxOwnerKeyPair
 );

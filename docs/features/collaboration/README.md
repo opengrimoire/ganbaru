@@ -80,7 +80,7 @@ One access ladder applies everywhere:
 - **Full access:** every capability, management included.
 - **Owner:** every capability, held by the founder of the space, who cannot be removed and can transfer ownership explicitly.
 
-Deleting a comment thread, a comment, or a Chat message or reply thread needs Full access, because other people's replies go with it; a person deletes their own work only by deleting what it hangs from.
+Restoring page history as an editor keeps other people's comment threads and comments, because only Full access may remove rows that other people's replies hang from.
 
 A guest is not a level: it is a person whose access covers only the pages or channels they were added to, because each shared item is its own space. Every device enforces the level, so a modified client cannot exceed it; [Access control](../../data/access-control.md#people-in-spaces) owns the rule.
 

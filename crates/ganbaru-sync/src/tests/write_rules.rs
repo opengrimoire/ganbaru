@@ -31,6 +31,7 @@ use crate::manifest::scopes::Capability;
 use crate::manifest::vault::chat::{
     ITEMS_TABLE, MESSAGES_TABLE, REPLY_THREAD_KEY_PREFIX, REPLY_THREADS_TABLE,
 };
+use crate::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
@@ -429,6 +430,60 @@ fn can_answers_what_the_device_holds_at_the_selected_revision() {
         assert!(!can(&mut replica, "unknown.desktop", Capability::Comment).await);
         let owner = anchor.device_id.clone();
         assert!(can(&mut anchor, &owner, Capability::ManageSpace).await);
+    });
+}
+
+/// SQL adding the directory row of `person` in the space with id `space`.
+fn member_row_sql(space: &str, person: &str, name: &str) -> String {
+    let key = derived_key(MEMBER_KEY_PREFIX, &[space, person]).unwrap();
+    format!(
+        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ({space}, {person}, {name}, 12, {key});",
+        space = quoted(space),
+        person = quoted(person),
+        name = quoted(name),
+        key = quoted(key.as_str()),
+    )
+}
+
+#[test]
+fn a_member_row_is_written_only_by_its_member_whatever_their_access() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let (holder, mut replica) =
+            member(&mut anchor, 0x7a, 1, AccessLevel::CanView.capabilities()).await;
+        let own = holder.public_key().contact_id();
+        let other = guest(0x7b).public_key().contact_id();
+        let space = replica.ctx.space.to_hex();
+
+        // A view-only member publishes their own row but not another person's.
+        replica.exec(&member_row_sql(&space, &own, "Ana")).await;
+        replica.exec(&member_row_sql(&space, &other, "Bea")).await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (1, 1));
+
+        // Only a person who was admitted passes the member check at all.
+        let device = replica.device_id.clone();
+        let target = replica.ctx.space;
+        assert!(
+            replica
+                .engine
+                .can(&mut replica.conn, target, &device, Capability::Member)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !replica
+                .engine
+                .can(
+                    &mut replica.conn,
+                    target,
+                    "unknown.desktop",
+                    Capability::Member
+                )
+                .await
+                .unwrap()
+        );
     });
 }
 

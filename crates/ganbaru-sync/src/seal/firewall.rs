@@ -383,11 +383,8 @@ fn planned_step(
         ScopeRule::InSpace(column) => {
             return Ok(match planned(column) {
                 None if exists => Step::Unplanned,
-                Some(Some(Field::Blob(bytes))) => Step::Home(
-                    SpaceId::from_slice(&bytes)
-                        .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
-                ),
-                _ => Step::Home(Home::Personal),
+                Some(field) => Step::Home(scope::named_home(field.as_ref())),
+                None => Step::Home(Home::Personal),
             });
         }
         ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,

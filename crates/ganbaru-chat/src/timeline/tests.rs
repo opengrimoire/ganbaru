@@ -31,8 +31,7 @@ async fn migrated_pool() -> SqlitePool {
 async fn seed_channel(pool: &SqlitePool) -> String {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-timeline', 'Timeline', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-timeline', 'Timeline', 'a0');"
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Timeline'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-timeline', 'a0');"
     )))
     .execute(pool)
     .await

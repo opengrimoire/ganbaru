@@ -42,8 +42,7 @@ fn channel_id() -> String {
 async fn seed(pool: &SqlitePool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-settings', 'S', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-settings', 'Settings', 'a0');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Settings'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-settings', 'a0');
          INSERT INTO project_working_folders (id, project_id, display_name, kind)
          VALUES ('{FOLDER_ID}', '{PROJECT_ID}', 'Code', 'external');
          INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)

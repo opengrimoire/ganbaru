@@ -171,7 +171,7 @@ const FIELD_ICON_PREFIX: &str = "lucide:";
 
 /// Values the schema allows for each enumerated Projects column.
 mod allowed {
-    pub const PROJECT_STATUSES: &[&str] = &["active", "hidden", "archived"];
+    pub const PROJECT_STATUSES: &[&str] = &["active", "archived"];
     pub const EVENT_TIME_MODES: &[&str] = &["timed", "all_day"];
     pub const POMODORO_MODES: &[&str] = &["none", "preset", "custom"];
     pub const POMODORO_PRESETS: &[&str] = &["adaptive", "creative", "balanced", "deep", "extended"];

@@ -694,8 +694,7 @@ fn deletion_requires_current_impact_and_repairs_assignments_atomically() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, focus_playlist_id, order_key)
-             VALUES ('project-1', 'group-1', 'Project', 'playlist-1', 'a1')",
+            "INSERT INTO projects (id, name, focus_playlist_id) VALUES ('project-1', 'Project', 'playlist-1'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a1')",
         )
         .execute(&pool)
         .await

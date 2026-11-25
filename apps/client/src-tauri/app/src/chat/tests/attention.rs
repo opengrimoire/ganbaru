@@ -63,13 +63,16 @@ pub(crate) async fn seed_project(pool: &sqlx::SqlitePool, id: &str, name: &str, 
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO projects (id, group_id, name, order_key) VALUES (?, ?, ?, 'a1')")
-        .bind(id)
-        .bind(format!("group:{id}"))
-        .bind(name)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO projects (id, name) VALUES (?1, ?3);
+         INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
+    )
+    .bind(id)
+    .bind(format!("group:{id}"))
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
     if archived {
         sqlx::query("UPDATE projects SET status = 'archived' WHERE id = ?")
             .bind(id)

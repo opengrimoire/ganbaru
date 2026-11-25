@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::icons::required_icon_byte_size;
 use super::keys::priority_key;
@@ -17,7 +17,7 @@ use super::mutations::{
     latest_task_change_events, priority_mutation, section_mutation, status_mutation, tag_mutation,
 };
 use super::order::{OrderGroup, OrderPlacement};
-use super::project_commands::project_order;
+use super::placement::{PROJECT_ROW_SELECT, materialize_missing, project_order};
 use super::routine::ROUTINE_GROUP_ID;
 use super::task_completion::move_status_task_completion;
 use super::validation::{
@@ -160,7 +160,9 @@ pub async fn delete_group(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project group delete: {e}"))?;
-    let project_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE group_id = ?")
+    let project_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id = ?",
+    )
         .bind(group_id)
         .fetch_all(&mut *tx)
         .await
@@ -175,11 +177,13 @@ pub async fn delete_group(
     }
     let mut projects = Vec::with_capacity(project_ids.len());
     for id in &project_ids {
-        let project = sqlx::query_as::<_, ProjectRow>("SELECT * FROM projects WHERE id = ?")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| format!("load ungrouped project: {e}"))?;
+        let project = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+            "{PROJECT_ROW_SELECT} WHERE p.id = ?"
+        )))
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| format!("load ungrouped project: {e}"))?;
         projects.push(project);
     }
     tx.commit()
@@ -273,7 +277,10 @@ pub async fn reorder_group_projects(
             return Err("project group not found".to_string());
         }
     }
-    let current: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE group_id IS ?")
+    materialize_missing(&mut tx).await?;
+    let current: Vec<String> = sqlx::query_scalar(
+        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id IS ?",
+    )
         .bind(group_id)
         .fetch_all(&mut *tx)
         .await
@@ -284,9 +291,9 @@ pub async fn reorder_group_projects(
     tx.commit()
         .await
         .map_err(|e| format!("commit project reorder: {e}"))?;
-    let projects = sqlx::query_as::<_, ProjectRow>(
-        "SELECT * FROM projects WHERE group_id IS ? ORDER BY order_key ASC, id ASC",
-    )
+    let projects = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+        "{PROJECT_ROW_SELECT} WHERE pl.group_id IS ? ORDER BY pl.order_key ASC, p.id ASC"
+    )))
     .bind(group_id)
     .fetch_all(pool)
     .await

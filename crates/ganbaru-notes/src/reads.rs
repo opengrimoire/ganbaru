@@ -285,10 +285,14 @@ pub async fn page_project_group_project_ids(
     sqlx::query_scalar::<_, String>(
         "SELECT peer.id
          FROM projects AS owner
+         LEFT JOIN collab_placements AS owner_placement ON owner_placement.id = owner.id
          JOIN projects AS peer
-           ON peer.id = owner.id OR (peer.group_id = owner.group_id AND peer.status = 'active')
+         LEFT JOIN collab_placements AS peer_placement ON peer_placement.id = peer.id
          WHERE owner.id = ?
-         ORDER BY peer.order_key, peer.name, peer.id",
+           AND (peer.id = owner.id
+                OR (peer_placement.group_id = owner_placement.group_id
+                    AND peer.status = 'active' AND peer_placement.hidden = 0))
+         ORDER BY COALESCE(peer_placement.order_key, ''), peer.name, peer.id",
     )
     .bind(project_id)
     .fetch_all(pool)
@@ -427,7 +431,8 @@ async fn project_location(pool: &SqlitePool, project_id: &str) -> Result<Vec<Str
     let names = sqlx::query_as::<_, (Option<String>, String)>(
         "SELECT project_group.name, project.name
          FROM projects AS project
-         LEFT JOIN project_groups AS project_group ON project_group.id = project.group_id
+         LEFT JOIN collab_placements AS placement ON placement.id = project.id
+         LEFT JOIN project_groups AS project_group ON project_group.id = placement.group_id
          WHERE project.id = ?",
     )
     .bind(project_id)

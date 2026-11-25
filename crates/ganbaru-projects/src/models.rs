@@ -87,6 +87,8 @@ pub struct ProjectRow {
     pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     pub(crate) order_key: String,
+    /// Whether the caller has a placement row for the project; an unplaced project sorts after every placed one.
+    pub(crate) placed: bool,
     pub(crate) status: String,
     pub(crate) default_event_name: Option<String>,
     pub(crate) default_event_time_mode: String,
@@ -116,6 +118,7 @@ impl_sqlite_from_row!(ProjectRow {
     icon,
     color,
     order_key,
+    placed,
     status,
     default_event_name,
     default_event_time_mode,

@@ -237,8 +237,7 @@ fn removing_a_agent_from_a_channel_keeps_the_rows_and_hides_them_from_readers() 
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, icon, order_key)
              VALUES ('group-design', 'Design', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-design', 'group-design', 'Design', 'lucide:folder', 'a0');
+             INSERT INTO projects (id, name, icon) VALUES ('project-design', 'Design', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-design', 'group-design', 'a0');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
              VALUES ('conversation-design', 'project-design', 'channel',

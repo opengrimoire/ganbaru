@@ -190,8 +190,9 @@ async fn seed_thread_parents(
     .await
     .map_err(|e| format!("seed benchmark project group: {e}"))?;
     sqlx::query(
-        "INSERT OR IGNORE INTO projects (id, group_id, name, order_key)
-         VALUES (?, ?, 'Chat benchmark', 'a1')",
+        "INSERT OR IGNORE INTO projects (id, name) VALUES (?1, 'Chat benchmark');
+         INSERT OR IGNORE INTO collab_placements (id, group_id, order_key)
+         VALUES (?1, ?2, 'a1')",
     )
     .bind(PROJECT_ID)
     .bind(PROJECT_GROUP_ID)

@@ -439,14 +439,12 @@ fn duplicate_blocks_adopts_destination_project_and_preserves_page_properties_on_
         .await
         .unwrap();
         for id in ["source-project", "destination-project"] {
-            sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group', ?, 'a1')",
-            )
-            .bind(id)
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
+            sqlx::query("INSERT INTO projects (id, name) VALUES (?, ?)")
+                .bind(id)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         for (id, first_block, project, parent) in [
             (

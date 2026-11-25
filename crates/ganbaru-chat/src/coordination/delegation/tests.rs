@@ -40,8 +40,7 @@ async fn seed_delegation(pool: &SqlitePool, parent_state: &str) {
     };
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-delegation', 'D', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-delegation', 'Delegation', 'a0');"
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Delegation'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-delegation', 'a0');"
     )))
     .execute(pool)
     .await

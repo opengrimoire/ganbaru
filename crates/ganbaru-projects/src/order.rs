@@ -30,6 +30,9 @@ pub(crate) struct OrderGroup<'a> {
     pub column: &'static str,
     /// Column and value pairs compared with `IS`, so `None` selects rows where the column is null.
     pub conditions: Vec<(&'static str, Option<&'a str>)>,
+    /// A table whose row with the same id must exist for a row of the group to count, so a row left behind by a
+    /// deleted owner never takes a place.
+    pub alive_in: Option<&'static str>,
 }
 
 impl<'a> OrderGroup<'a> {
@@ -38,11 +41,18 @@ impl<'a> OrderGroup<'a> {
             table,
             column,
             conditions: Vec::new(),
+            alive_in: None,
         }
     }
 
     pub fn filter(mut self, column: &'static str, value: Option<&'a str>) -> Self {
         self.conditions.push((column, value));
+        self
+    }
+
+    /// Counts a row only while the row of `owner` with the same id exists.
+    pub fn alive_in(mut self, owner: &'static str) -> Self {
+        self.alive_in = Some(owner);
         self
     }
 
@@ -54,6 +64,12 @@ impl<'a> OrderGroup<'a> {
         ));
         for (column, value) in &self.conditions {
             query.push(format!(" AND {column} IS ")).push_bind(*value);
+        }
+        if let Some(owner) = self.alive_in {
+            query.push(format!(
+                " AND EXISTS (SELECT 1 FROM {owner} WHERE {owner}.id = {}.id)",
+                self.table
+            ));
         }
         query.push(format!(" ORDER BY {}, id", self.column));
         query

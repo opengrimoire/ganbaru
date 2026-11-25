@@ -203,11 +203,9 @@ table 96 project_groups replicated key id rule any
   scope personal
 table 97 projects replicated key id rule any
   group 0 immutable created_at:timestamp
-  group 1 reference 96 set_null group_id:optional_row_key
   group 2 register surfaced recoverable name:trimmed_text(1..=1000)
   group 3 register icon:trimmed_text(1..=500) icon_byte_size:optional_integer(1..=3145728)
   group 4 register color:optional_integer(0..=31)
-  group 5 position order_key:order_key
   group 6 register status:text(..=32)
   group 7 coupled default_event_duration_minutes:optional_integer(1..=1440) default_event_name:optional_text(..=1000) default_event_time_mode:text(..=32)
   group 8 coupled default_pomodoro_mode:text(..=32) default_pomodoro_preset_key:optional_text(..=32) default_pomodoro_focus_minutes:optional_integer(1..=120) default_pomodoro_short_break_minutes:optional_integer(1..=30) default_pomodoro_long_break_minutes:optional_integer(1..=60) default_pomodoro_long_break_after_focus_count:optional_integer(1..=12)
@@ -383,6 +381,14 @@ table 115 project_task_assignees replicated key sync_key rule any
   group 2 register
   scope under task_id
   write edit_tasks
+table 116 collab_placements replicated key id rule any
+  group 0 immutable created_at:timestamp
+  group 1 reference 96 set_null group_id:optional_row_key
+  group 2 position order_key:order_key
+  group 3 register hidden:flag
+  group 4 register pinned:flag
+  group 5 max updated_at:timestamp
+  scope personal
 table 160 calendars replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register recoverable name:trimmed_text(1..=262144)

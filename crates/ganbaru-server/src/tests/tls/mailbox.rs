@@ -346,6 +346,41 @@ async fn a_source_past_its_mailbox_rate_is_closed_and_stays_limited() {
     write_and_expect_rate_limit(&mut again, b"not even a message").await;
 }
 
+#[tokio::test]
+async fn an_owner_polling_past_its_rate_is_closed() {
+    let relay = start_relay(ConnectionLimits {
+        mailbox_rate_burst: 3,
+        mailbox_rate_refill: Duration::from_secs(3600),
+        ..ConnectionLimits::default()
+    })
+    .await;
+    let mailbox = MailboxId::generate().unwrap();
+    let owner = owner_key();
+    let mut client = Client::connect(&relay).await;
+    client.mailbox_hello(mailbox).await;
+    assert_eq!(
+        client.create_mailbox(&relay, mailbox, &owner).await,
+        RelayResponse::MailboxCreated
+    );
+    assert_eq!(
+        client.mailbox_auth(mailbox, &owner).await,
+        RelayResponse::MailboxAuthenticated
+    );
+    let poll = RelayRequest::MailboxPoll { after: 0 };
+    assert_eq!(
+        client.send(&poll).await,
+        RelayResponse::MailboxMessages {
+            messages: Vec::new(),
+            more: false
+        }
+    );
+    assert_eq!(
+        refusal(&client.send(&poll).await),
+        Some(RelayRefusalCode::RateLimited)
+    );
+    assert!(client.closed().await);
+}
+
 async fn write_and_expect_rate_limit(client: &mut Client, message: &[u8]) {
     ganbaru_handoff::protocol::write_frame(
         &mut client.stream,

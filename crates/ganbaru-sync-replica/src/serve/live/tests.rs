@@ -46,6 +46,7 @@ fn admission(phone: EnrolledDevice, quarantined: &[&str]) -> MemberAdmission {
         pending_removal: None,
         server: None,
         closed_revision: None,
+        owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
     };
     let quarantined = quarantined.iter().map(ToString::to_string).collect();
     MemberAdmission::new(VAULT, &view, &quarantined).served_by("device-desktop")

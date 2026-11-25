@@ -164,11 +164,12 @@ impl Log {
             Entry::Handover(_) => Sequencing::Handover {
                 old_anchor_vector: None,
             },
-            // The cases change a person's access only to narrow it, with no writers to cut.
-            Entry::PersonAccess(_) => Sequencing::Person {
+            // The cases change a person's access only to narrow it, with no writers to cut, or
+            // only to give it an end date, which narrows nothing.
+            Entry::PersonAccess(access) => Sequencing::Person {
                 inherited: false,
                 removal: None,
-                narrowing: Some(Vec::new()),
+                narrowing: access.expires_at_ms.is_none().then(Vec::new),
             },
             _ => Sequencing::Empty,
         };
@@ -1715,4 +1716,26 @@ fn a_transfer_vetoes_a_previous_owners_kit_handover_on_another_branch() {
     log.transfer(&offered);
     let selected = log.assert_agreed();
     assert_eq!(selected.kit_handovers, 0);
+}
+
+/// A narrowing objects to a concurrent take signed with the key offered to the narrowed person,
+/// as a removal does: the take does not win by its higher epoch, and the instance freezes at
+/// the offer for its anchor to settle.
+#[test]
+fn a_narrowing_concurrent_with_a_take_does_not_transfer_the_space() {
+    let candidate_key = candidate().public_key();
+    let with_end = Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+        person_key: candidate_key,
+        capabilities: Capabilities::ALL,
+        expires_at_ms: Some(i64::MAX),
+    });
+    for narrowing in [access(&candidate_key, can_edit()), with_end] {
+        let (mut log, offered) = Log::offered();
+        let narrowed = log.append_device(&offered, &anchor_device_key(&person()), narrowing);
+        assert_eq!(log.check(&narrowed), Ok(()));
+        let taken = log.transfer(&offered);
+        assert_eq!(log.check(&taken), Ok(()));
+        let selected = log.assert_frozen(&offered);
+        assert_eq!(selected.owners, vec![(0, person().public_key())]);
+    }
 }

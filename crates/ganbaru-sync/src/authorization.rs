@@ -145,6 +145,8 @@ pub struct AuthorizationView {
     /// Revision of the entry that closed the space, after which no entry follows and the space
     /// exchanges authorization records only.
     pub closed_revision: Option<u64>,
+    /// The person who owns the space at the head: the founder until a transfer of ownership.
+    pub owner: PersonPublicKey,
 }
 
 /// A device in derived state.
@@ -1637,8 +1639,47 @@ impl AuthState {
 
     /// The revocations `record`, which this state admits, carries: removed and demoted devices,
     /// revoked or replaced admin and recovery keys, and rotations away from the kit key that it
-    /// signed.
+    /// signed, and the admin keys offered to a transfer candidate the record leaves without a
+    /// candidate's grant.
     fn revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
+        let mut revoked = self.entry_revocations(record);
+        revoked.extend(self.candidacy_revocations(record));
+        revoked
+    }
+
+    /// The admin keys of the live devices of a transfer candidate whose direct grant `record`
+    /// narrows, ends, or gives an end date, so it no longer holds every capability without an
+    /// end. Such a record objects to a concurrent take signed with a key offered to that
+    /// person, as a removal does, so the narrowing is never lost to the take's higher epoch.
+    /// An inherited grant never makes a candidate, so a mirrored entry changes nothing here, and
+    /// a candidate's direct grant is live, so no admission replaces it.
+    fn candidacy_revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
+        let (person, grant) = match &record.proposal.proposal.entry {
+            Entry::PersonAccess(access) => (
+                access.person_key,
+                Some((access.capabilities, access.expires_at_ms)),
+            ),
+            Entry::PersonRemove(remove) => (remove.person_key, None),
+            _ => return Vec::new(),
+        };
+        let keeps = grant.is_some_and(|(capabilities, expires_at_ms)| {
+            Capabilities::ALL.within(capabilities) && expires_at_ms.is_none()
+        });
+        if record.sequencing.inherited() || keeps || !self.transfer_candidate(&person) {
+            return Vec::new();
+        }
+        self.devices
+            .values()
+            .filter(|device| device.removed.is_none() && device.person == person)
+            .filter_map(|device| match device.role {
+                DeviceRole::Admin(key) => Some(Revocation::Key(key)),
+                DeviceRole::Member => None,
+            })
+            .collect()
+    }
+
+    /// The revocations the entry of `record` carries by its own kind.
+    fn entry_revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
         let proposal = &record.proposal.proposal;
         let role = |device_id: &str| self.devices.get(device_id).map(|device| device.role);
         match &proposal.entry {
@@ -1755,6 +1796,7 @@ impl AuthState {
             pending_removal: self.pending_removal_devices().first().cloned(),
             server: self.server.clone(),
             closed_revision: self.closed,
+            owner: self.owner,
         }
     }
 

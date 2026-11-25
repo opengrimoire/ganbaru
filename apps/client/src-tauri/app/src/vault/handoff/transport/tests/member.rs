@@ -232,6 +232,7 @@ fn enrolling_view(fingerprint: &str, removed: bool) -> AuthorizationView {
         pending_removal: None,
         server: None,
         closed_revision: None,
+        owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
     }
 }
 

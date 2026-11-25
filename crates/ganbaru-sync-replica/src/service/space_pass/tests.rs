@@ -5,6 +5,7 @@
 //! space, and moves the files each space reaches in both directions.
 
 mod enrollment;
+mod follow_anchor;
 mod own_devices;
 
 use super::{install_shared_charter, shared_anchors, unknown_proposal_space};

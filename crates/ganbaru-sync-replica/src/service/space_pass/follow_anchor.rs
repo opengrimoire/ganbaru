@@ -45,9 +45,11 @@ fn same_owner_desktop(
 
 /// Whether the shared space `view` should move to the desktop that anchors the personal log
 /// `personal`: neither log is frozen, the space is open, the personal anchor is a live owner
-/// desktop of the space that does not anchor it yet, and the space's anchor is another live
-/// desktop, which a planned handover reaches. A space a server anchors stays with it, and a
-/// space whose anchor is gone moves only through the recovery kit.
+/// desktop of the space that does not anchor it yet, the space's anchor is another live
+/// desktop, which a planned handover reaches, and the space's owner is the personal log's
+/// person, so after a transfer the former owner's anchor no longer nominates itself. A space a
+/// server anchors stays with it, and a space whose anchor is gone moves only through the
+/// recovery kit.
 pub(super) fn follows_personal_anchor(
     personal: &AuthorizationView,
     view: &AuthorizationView,
@@ -58,6 +60,7 @@ pub(super) fn follows_personal_anchor(
         && view.closed_revision.is_none()
         && view.anchor_device_id != anchor
         && same_owner_desktop(personal, view, anchor)
+        && view.owner == personal.owner
         && view.devices.iter().any(|device| {
             device.device_id == view.anchor_device_id
                 && device.removed_revision.is_none()

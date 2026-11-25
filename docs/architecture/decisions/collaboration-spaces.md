@@ -29,7 +29,9 @@ A shared space can be rooted at a project, a Notes folder, a Notes page, a Chat 
 
 ### Sharing existing content is a bind with cutoffs
 
-Sharing in place is one authorization entry that re-homes the rows under a root, with a cutoff per writer. Nothing is tombstoned, restated, or given a new id, so links stay valid and a large project costs one small entry. It reuses the cutoff machinery of device removal. Tombstones with redirects to copied rows were rejected for the rewrite they need and the ids they change.
+Sharing in place is one authorization entry that re-homes the rows under a root, with a cutoff per writer. Nothing is tombstoned or given a new id, so links stay valid and the bind itself is one small entry. It reuses the cutoff machinery of device removal. Tombstones with redirects to copied rows were rejected for the rewrite they need and the ids they change.
+
+The moved rows' versions stay in the parent's log, which another person's device never reads, so the parent's anchor restates each live moved row once in the new space's log as a baseline Create signed by its own writer there. Receivers judge it as any Create of that writer, so a baseline cannot claim authorship its writer could not have; a row whose write rules deny that writer stays out, and the space builds no checkpoint while one does. A cheaper unsigned snapshot of the base was rejected because receivers could not verify who wrote it.
 
 ### The state at the cutoffs is the base of the new space
 

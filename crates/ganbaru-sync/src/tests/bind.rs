@@ -12,10 +12,13 @@ use ganbaru_sync_contracts::{
 };
 
 use super::block_on;
+use super::checkpoint::merge_state_in;
 use super::containment::{acting, receive};
+use super::people::stop_sharing;
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Replica, person, test_charter};
+use super::replica::{Replica, anchor_device_key, person, test_charter};
 use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
+use super::space_keys::TestKeys;
 use crate::manifest::vault::{notes, projects};
 use crate::{SpaceContext, SyncError};
 
@@ -164,14 +167,17 @@ fn bind_rehomes_rows_at_their_cutoffs_in_either_order_and_recaptures_late_local_
         }
         assert_eq!(anchor.full_derivation().await, late.full_derivation().await);
 
-        // The editor keeps its late edit and publishes it into the bound space.
+        // The editor keeps its late edit, held for the bound space until its baseline restates
+        // the task, as `baseline_converges_the_sharers_other_device_and_keeps_its_offline_edit`
+        // follows through.
         assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
         let captured = format!("SELECT COUNT(*) FROM sync_capture WHERE row_key = '{TASK}'");
         assert_eq!(editor.count(&captured).await, 1);
         let sealed = child.seal(&mut editor).await;
         assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
-        assert!(sealed.changes >= 1, "{sealed:?}");
-        assert_eq!(editor.count(&captured).await, 0);
+        assert_eq!(sealed.changes, 0, "{sealed:?}");
+        assert!(sealed.baseline_rows >= 1, "{sealed:?}");
+        assert_eq!(editor.count(&captured).await, 1);
         assert_eq!(title(&mut editor).await.as_deref(), Some("Late"));
     });
 }
@@ -969,5 +975,110 @@ fn a_rebind_after_reset_rehomes_the_personal_copy_and_the_space_applies_again() 
             0
         );
         assert_eq!(title(&mut anchor).await.as_deref(), Some("Shared"));
+    });
+}
+
+/// The sharer's other device keeps its capture of a moved row until the anchor's baseline
+/// arrives, applies the baseline without a duplicate row or losing its offline edit, then seals
+/// the edit over it and ends with the anchor's merge state of the bound space.
+#[test]
+fn baseline_converges_the_sharers_other_device_and_keeps_its_offline_edit() {
+    block_on(async {
+        let (mut anchor, members) = vault(231, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let mut shared = Shared::found(&mut anchor, PROJECT, 231).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        rename(&mut member, "Offline").await;
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            row_space(&mut member, projects::TASKS_TABLE, TASK).await,
+            Some(space)
+        );
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+        let writer = shared.enroll(&mut anchor, 1, 0x31).await;
+        shared.install_on(&mut member, writer).await;
+        let Shared { ctx, writer, .. } = shared;
+        anchor.hold(ctx, writer);
+        anchor.enter(space);
+        member.enter(space);
+        member.pull(&mut anchor).await;
+
+        // Before the baseline, the member seals nothing of the moved rows.
+        let held = member.seal().await.unwrap();
+        assert_eq!(held.changes, 0, "{held:?}");
+        assert!(held.baseline_rows >= 1, "{held:?}");
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+
+        let restated = anchor.seal().await.unwrap();
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        assert_eq!(restated.unrestated_rows, 0, "{restated:?}");
+        assert!(restated.changes >= 2, "{restated:?}");
+        // Applying the baseline covers the task, and the same call seals the held edit over it.
+        let captured = "SELECT count(*) FROM sync_capture";
+        assert_eq!(member.count(captured).await, 1);
+        member.pull(&mut anchor).await;
+        assert_eq!(member.count(captured).await, 0);
+        assert_eq!(title(&mut member).await.as_deref(), Some("Offline"));
+        assert_eq!(member.count("SELECT count(*) FROM project_tasks").await, 1);
+        let sealed = member.seal().await.unwrap();
+        assert_eq!(sealed.changes, 0, "{sealed:?}");
+        assert_eq!(sealed.baseline_rows, 0, "{sealed:?}");
+        anchor.pull(&mut member).await;
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Offline"));
+        assert_eq!(
+            merge_state_in(&mut anchor, space).await,
+            merge_state_in(&mut member, space).await
+        );
+        // No version of the parent's log is left among the moved rows on either device.
+        let base = format!(
+            "SELECT count(*) FROM sync_register_versions v JOIN sync_rows r
+                USING (table_id, row_key)
+             WHERE r.space_id = X'{}' AND v.writer_id NOT IN
+                (SELECT writer_id FROM sync_writers WHERE space_id = r.space_id)",
+            hex(space.as_bytes())
+        );
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(replica.count(&base).await, 0, "replica {}", replica.index);
+            replica.check_invariants().await;
+        }
+    });
+}
+
+/// Stopping sharing after the baseline closes the space and leaves every moved row, restated,
+/// in place with its domain values.
+#[test]
+fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
+    block_on(async {
+        let (mut anchor, _) = vault(232, 0).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 232).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        assert!(shared.seal(&mut anchor).await.changes >= 2);
+        let before = anchor.domain_dump().await;
+        shared.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let stopped = stop_sharing(&mut anchor, &mut shared).await;
+        let Ok(crate::StopSharing::Closed(_)) = stopped else {
+            panic!("a space nobody else holds closes in one step: {stopped:?}");
+        };
+        assert!(shared.seal(&mut anchor).await.suspended);
+        assert_eq!(anchor.domain_dump().await, before);
+        for (table, key) in [
+            (projects::TASKS_TABLE, TASK),
+            (projects::PROJECTS_TABLE, PROJECT),
+        ] {
+            assert_eq!(row_space(&mut anchor, table, key).await, Some(space));
+        }
+        assert_eq!(title(&mut anchor).await.as_deref(), Some("Write"));
     });
 }

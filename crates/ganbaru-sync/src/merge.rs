@@ -583,7 +583,9 @@ async fn forget(
 /// earliest Create. The Create enters unless it saw a kept Create, and is held back otherwise; a
 /// version that saw it, which only an operation applied again after an exclusion was lifted can
 /// meet, is held back in its place. The group thus keeps, whatever order its Creates arrive in,
-/// those that saw no other kept Create, as [`settle_kept`] computes it.
+/// those that saw no other kept Create, as [`settle_kept`] computes it. With `retain`, the base
+/// versions it supersedes are kept as displaced, as [`apply_change`] keeps them.
+#[allow(clippy::too_many_arguments)]
 async fn keep_create(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -592,6 +594,7 @@ async fn keep_create(
     key: &str,
     create: &Stored,
     context: &VersionVector,
+    retain: bool,
 ) -> SyncResult<bool> {
     let mut kept = kept_creates(conn, table.id, key, create.group).await?;
     if let Some(own) = kept
@@ -604,11 +607,34 @@ async fn keep_create(
         let own = kept.swap_remove(own);
         forget(conn, table.id, key, &own).await?;
     }
+    // A base version came with the row from another space, and a Create of the home space
+    // restates the row there, see [`crate::seal::baseline`]: it supersedes the base version as
+    // any version of the home space does, so a replica that received the row only through its
+    // home space keeps the same versions as one that also held the base.
+    let mut home = Vec::with_capacity(kept.len());
+    for other in kept {
+        if batch.writes_space(conn, other.stored.writer).await? {
+            home.push(other);
+            continue;
+        }
+        if retain && !other.held {
+            displace(
+                engine,
+                conn,
+                table,
+                key,
+                other.stored.clone(),
+                create.writer,
+                create.seq,
+            )
+            .await?;
+        }
+        forget(conn, table.id, key, &other).await?;
+    }
+    let kept = home;
     let mut covered = false;
     for other in &kept {
-        if context.covers(&other.stored.writer, other.stored.seq)
-            || !batch.writes_space(conn, other.stored.writer).await?
-        {
+        if context.covers(&other.stored.writer, other.stored.seq) {
             covered = true;
             break;
         }
@@ -618,7 +644,7 @@ async fn keep_create(
         return Ok(false);
     }
     // Clocks are not checked against what an operation saw, so every version is asked; the
-    // group keeps at most one per writer. Base versions were all asked above.
+    // group keeps at most one per writer.
     for other in kept {
         if other.held {
             continue;
@@ -875,7 +901,7 @@ pub(crate) async fn apply_change(
                 hash: group.hash,
                 value: Some(group.value.clone()),
             };
-            if keep_create(engine, conn, batch, table, key, &create, context).await? {
+            if keep_create(engine, conn, batch, table, key, &create, context, retain).await? {
                 upserts.push((group, spec));
             }
             continue;

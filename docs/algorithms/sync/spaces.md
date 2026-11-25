@@ -50,6 +50,17 @@ Every replica settles a bind the same way, once it has applied the log's operati
 3. Otherwise the scope becomes active and every row that resolves through the root is re-homed into the bound space. The versions those rows carry become base versions there: every version written in the bound space supersedes them.
 4. The rolled back operations apply again against the settled homes.
 
+### Baseline
+
+A moved row whose bound space holds no creation by one of its writers is uncovered: a member without the parent's log has never received it. The device that anchors the parent sequenced the bind and applied the parent through its cutoffs, so it alone emits the baseline: its seals of the bound space first restate every live uncovered row as a Create with the winning value of each group, in manifest table order and bounded like any seal, until none remains. A Create of the bound space supersedes the base versions of every group, immutable ones included, so the sharer's other devices end with the same versions and creator as a member that received the row only through the bound space. Rules that apply:
+
+- No device seals a change of an uncovered row, or one that names it, into the bound space before the baseline covers it. The capture stays, the local edit stays in the domain row, and it seals after the baseline, which it then supersedes.
+- A row the emitting device may not write, or whose Create the write rules deny its writer (a row another person or an agent authored), is never restated. It stays uncovered, changes that name it wait, and the space builds no checkpoint while it does. This keeps authorship exact at the cost of leaving such content unshared.
+- A row moved already tombstoned is not restated, so deleted content does not reach new members; restoring it waits.
+- Assets follow the restated versions as any version's references do. Concurrent emitters, as around an anchor handover, restate the same values from the same cutoffs, so their Creates agree.
+
+Stopping sharing closes the space and leaves every row, restated or not, where it is.
+
 After the bind, a change of the old space to a moved row is admitted as a base change through its writer's cutoff and skipped past it. A device whose own change was skipped captures the row again, and its next seal publishes the change in the bound space. An operation that changes a moved row although its header and context prove its writer had settled the bind is held as invalid. Row changes past a cutoff wait while a bind is pending, and operations of a bound space wait until a bind into it has applied.
 
 ### Worked example

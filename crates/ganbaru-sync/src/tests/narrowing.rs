@@ -429,6 +429,12 @@ fn a_mirrored_narrowing_cuts_the_persons_writer_in_the_child_space() {
             child.ctx.clone(),
             Identity::new([0x84; 32], &owner, ANCHOR_DEVICE_ID, None),
         );
+        // The anchor restates the bound task in the child before anyone edits it there.
+        let home = anchor.ctx.space;
+        anchor.enter(space);
+        let restated = anchor.seal().await.unwrap();
+        assert!(restated.changes >= 2, "{restated:?}");
+        anchor.enter(home);
         child
             .install_on(
                 &mut editor,

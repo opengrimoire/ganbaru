@@ -151,6 +151,21 @@ pub struct AuthorizationView {
     pub owner: PersonPublicKey,
 }
 
+/// What one person holds in a space as the selected chain leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonAccessView {
+    /// Whether the person is a member: the owner, or a person holding a grant.
+    pub member: bool,
+    /// What the person holds: every bit for the owner, the union of their grants for anyone
+    /// else, and nothing for a person who is not a member.
+    pub capabilities: Capabilities,
+    /// When the person's access ends; `None` for the owner, for access that never ends, and
+    /// for a person who is not a member.
+    pub expires_at_ms: Option<i64>,
+    /// Ids of the person's enrolled devices that no sequenced removal names.
+    pub devices: Vec<String>,
+}
+
 /// A device in derived state.
 #[derive(Debug, Clone)]
 struct DeviceState {
@@ -1004,6 +1019,21 @@ impl AuthState {
         device.encryption_key.or(device.certified_encryption_key)
     }
 
+    /// What `person` holds here and which of their devices are enrolled.
+    pub(crate) fn person_access(&self, person: &PersonPublicKey) -> PersonAccessView {
+        let member = self.person_live(person);
+        PersonAccessView {
+            member,
+            capabilities: self.capabilities_of(person),
+            expires_at_ms: if member {
+                self.access_end(person)
+            } else {
+                None
+            },
+            devices: self.live_devices_of(person),
+        }
+    }
+
     /// Whether `person` is a member: the owner, or a person holding a grant.
     fn person_live(&self, person: &PersonPublicKey) -> bool {
         *person == self.owner || self.people.get(person).is_some_and(PersonState::live)
@@ -1043,9 +1073,10 @@ impl AuthState {
     ///
     /// A direct entry is signed by a live device of a live person. Admitting needs `invite`;
     /// admitting a person the log already names, changing or removing another person, and
-    /// removing another person's device need `manage_members`, and a person may always remove a
-    /// device of their own. Nobody admits themselves or changes their own access, so an
-    /// inherited or ending grant never becomes a lasting direct one. A grant is never
+    /// removing another person's device need `manage_members`, a person may always remove a
+    /// device of their own, and a person may always leave by removing their own direct grant.
+    /// Nobody admits themselves or changes their own access, so an inherited or ending grant
+    /// never becomes a lasting direct one. A grant is never
     /// above the signer's own capabilities or end date, never grants `manage_members` or
     /// `manage_space` without the signer holding `manage_members`, and names `manage_space` only
     /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
@@ -1154,7 +1185,9 @@ impl AuthState {
                 if current.is_none() {
                     return Err(ProposalRejection::UnknownPerson);
                 }
-                if !inherited {
+                // Leaving takes only the signer's own direct grant away and widens nothing, so a
+                // person may always remove themselves.
+                if !inherited && *target != signer.person {
                     if !held.grants(Capabilities::MANAGE_MEMBERS) {
                         return Err(ProposalRejection::NotPermitted);
                     }

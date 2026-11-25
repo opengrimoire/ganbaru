@@ -1,10 +1,17 @@
 //! Relay persistence: spaces, epochs, sealed records with per-writer floors, sealed asset
-//! chunks, setup tokens, person mailboxes, and retention by quota and age.
+//! chunks, setup tokens, person mailboxes, one-time checkpoint grants, and retention by quota
+//! and age.
 //!
 //! Every write that a refusal can stop runs in one transaction, so a refused request leaves the
 //! store as it was.
 
+mod checkpoint;
 mod mailbox;
+
+pub use checkpoint::{
+    CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME, DEFAULT_MAX_CHECKPOINT_BYTES,
+    DEFAULT_MAX_CHECKPOINTS, DEFAULT_MAX_CHECKPOINTS_PER_SPACE, OpenedCheckpoint,
+};
 
 pub use mailbox::{
     DEFAULT_MAX_MAILBOX_MESSAGES, DEFAULT_MAX_MAILBOX_MESSAGES_PER_SOURCE, DEFAULT_MAX_MAILBOXES,
@@ -281,6 +288,7 @@ pub struct RelayStore {
     pool: SqlitePool,
     retention: RetentionPolicy,
     mailboxes: MailboxPolicy,
+    checkpoints: CheckpointPolicy,
     source_salt: SourceSalt,
 }
 
@@ -314,6 +322,7 @@ impl RelayStore {
             pool,
             retention,
             mailboxes: MailboxPolicy::default(),
+            checkpoints: CheckpointPolicy::default(),
             source_salt: SourceSalt(salt),
         })
     }
@@ -321,6 +330,12 @@ impl RelayStore {
     /// The store with mailbox limits `policy` instead of the defaults.
     pub fn with_mailbox_policy(mut self, policy: MailboxPolicy) -> Self {
         self.mailboxes = policy;
+        self
+    }
+
+    /// The store with checkpoint limits `policy` instead of the defaults.
+    pub fn with_checkpoint_policy(mut self, policy: CheckpointPolicy) -> Self {
+        self.checkpoints = policy;
         self
     }
 
@@ -588,6 +603,7 @@ impl RelayStore {
                     "DELETE FROM relay_records WHERE space_id = ?",
                     "DELETE FROM relay_floors WHERE space_id = ?",
                     "DELETE FROM relay_assets WHERE space_id = ?",
+                    "DELETE FROM relay_checkpoints WHERE space_id = ?",
                 ] {
                     sqlx::query(statement)
                         .bind(space_bytes)
@@ -1209,6 +1225,7 @@ impl RelayStore {
             .execute(&self.pool)
             .await?;
         self.sweep_mailboxes(now_ms).await?;
+        self.sweep_checkpoints(now_ms).await?;
         let mut after: Vec<u8> = Vec::new();
         loop {
             let spaces: Vec<Vec<u8>> = sqlx::query_scalar(

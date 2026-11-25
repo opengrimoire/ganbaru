@@ -5,8 +5,10 @@
 //! signature covers the connection's TLS exporter, so a captured credential or admin command
 //! cannot be replayed on another connection.
 //!
-//! A session may instead name a mailbox, see [`mailbox`].
+//! A session may instead name a mailbox, see [`mailbox`], or open a checkpoint grant, see
+//! [`checkpoint`].
 
+mod checkpoint;
 mod mailbox;
 
 use crate::limits::{
@@ -21,10 +23,11 @@ use crate::store::{AdminChange, ClaimRequest, RelayStore, StoreError};
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN,
     RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT,
-    RelayAdminAction, RelayAdminCommand, RelayBinding, RelayEpochEntry, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange, decode_relay_access_key,
-    decode_relay_admin_key, decode_relay_asset, decode_relay_bytes, decode_relay_signature,
-    decode_relay_space, decode_relay_writer, encode_relay_asset, encode_relay_bytes,
+    RelayAdminAction, RelayAdminCommand, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
+    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange,
+    decode_relay_access_key, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
+    decode_relay_signature, decode_relay_space, decode_relay_writer, encode_relay_asset,
+    encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
@@ -365,6 +368,8 @@ enum Phase {
         mailbox: MailboxId,
         owner: MailboxOwnerPublicKey,
     },
+    /// A fetch secret opened the checkpoint under this locator; the connection reads only it.
+    Checkpoint(RelayCheckpointLocator),
 }
 
 /// Whether a session continues after a response.
@@ -447,7 +452,7 @@ impl Session {
         loop {
             let incoming = if matches!(
                 self.phase,
-                Phase::Authenticated { .. } | Phase::MailboxOwner { .. }
+                Phase::Authenticated { .. } | Phase::MailboxOwner { .. } | Phase::Checkpoint(_)
             ) {
                 self.read_authenticated(&mut tls).await
             } else {
@@ -536,7 +541,10 @@ impl Session {
 
     fn space(&self) -> Option<SpaceId> {
         match self.phase {
-            Phase::Start | Phase::Mailbox(_) | Phase::MailboxOwner { .. } => None,
+            Phase::Start
+            | Phase::Mailbox(_)
+            | Phase::MailboxOwner { .. }
+            | Phase::Checkpoint(_) => None,
             Phase::Space(space) | Phase::Authenticated { space, .. } => Some(space),
         }
     }
@@ -628,6 +636,21 @@ impl Session {
                     mailbox,
                 },
             ) => self.mailbox_hello(protocol_version, &mailbox),
+            (
+                Phase::Start,
+                RelayRequest::CheckpointHello {
+                    protocol_version,
+                    locator,
+                    secret,
+                },
+            ) => {
+                self.checkpoint_hello(protocol_version, &locator, &secret)
+                    .await
+            }
+            (Phase::Checkpoint(locator), request) => {
+                let locator = *locator;
+                self.checkpoint_reader(locator, request).await
+            }
             (Phase::Mailbox(mailbox), request) => {
                 let mailbox = *mailbox;
                 self.mailbox_pending(mailbox, request).await
@@ -1068,6 +1091,24 @@ impl Session {
             | RelayRequest::MailboxAck { .. }
             | RelayRequest::MailboxRemove => {
                 return bad_request("mailbox requests need their own connection");
+            }
+            RelayRequest::CheckpointOffer {
+                locator,
+                secret_digest,
+                size,
+                digest,
+            } => {
+                return self
+                    .checkpoint_offer(space, epoch, &locator, &secret_digest, size, &digest)
+                    .await;
+            }
+            RelayRequest::CheckpointPut {
+                locator,
+                offset,
+                data,
+            } => return self.checkpoint_put(space, &locator, offset, &data).await,
+            RelayRequest::CheckpointHello { .. } | RelayRequest::CheckpointGet { .. } => {
+                return bad_request("checkpoint reads need their own connection");
             }
         };
         match result {

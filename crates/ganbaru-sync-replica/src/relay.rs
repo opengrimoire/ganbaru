@@ -222,7 +222,9 @@ impl RelayProblem {
             | RelayRefusalCode::BadRecord
             | RelayRefusalCode::NotFound
             | RelayRefusalCode::AssetMismatch
-            | RelayRefusalCode::MailboxFull => Self::Refused,
+            | RelayRefusalCode::MailboxFull
+            | RelayRefusalCode::UnknownCheckpoint
+            | RelayRefusalCode::CheckpointFull => Self::Refused,
         }
     }
 

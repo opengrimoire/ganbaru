@@ -2,8 +2,8 @@
 //! through an argument parser dependency.
 
 use crate::store::{
-    DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE, MIN_QUOTA_BYTES, MailboxPolicy,
-    RetentionPolicy,
+    CheckpointPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE, MIN_QUOTA_BYTES,
+    MailboxPolicy, RetentionPolicy,
 };
 use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
@@ -40,7 +40,7 @@ Anchor: an always-on copy of one vault. It can read the vault, so run it on hard
 
 Relay: holds encrypted changes for devices that are not online together. It cannot read them.
   ganbaru-server relay [--listen <address:port>] [--quota-mib <n>] [--max-age-days <n>]
-                       [--max-mailboxes <n>]
+                       [--max-mailboxes <n>] [--max-checkpoints <n>]
   ganbaru-server relay setup --endpoint <host:port> [--endpoint <host:port> ...]
   ganbaru-server relay spaces
   ganbaru-server relay remove-space --space <space id>
@@ -73,6 +73,8 @@ pub struct ServeConfig {
     pub retention: RetentionPolicy,
     /// How many contact mailboxes and messages the relay holds.
     pub mailboxes: MailboxPolicy,
+    /// How many one-time checkpoint grants the relay holds.
+    pub checkpoints: CheckpointPolicy,
 }
 
 /// Settings of the `relay setup` and `anchor setup` commands.
@@ -293,6 +295,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             "--quota-mib",
             "--max-age-days",
             "--max-mailboxes",
+            "--max-checkpoints",
         ],
     )?;
     let listen = parse_listen(&flags)?;
@@ -326,6 +329,10 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
     if let Some(value) = single(&flags, "--max-mailboxes")? {
         mailboxes.max_mailboxes = parse_count("--max-mailboxes", &value)?;
     }
+    let mut checkpoints = CheckpointPolicy::default();
+    if let Some(value) = single(&flags, "--max-checkpoints")? {
+        checkpoints.max_checkpoints = parse_count("--max-checkpoints", &value)?;
+    }
     Ok(ServeConfig {
         data_dir: data_dir(&flags)?,
         listen,
@@ -334,6 +341,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             max_age,
         },
         mailboxes,
+        checkpoints,
     })
 }
 
@@ -459,6 +467,14 @@ mod tests {
         assert_eq!(config.mailboxes.max_mailboxes, 0);
         assert!(parse_text("relay --data-dir d --max-mailboxes -1").is_err());
         assert!(parse_text("anchor --data-dir d --max-mailboxes 4").is_err());
+        assert_eq!(config.checkpoints, CheckpointPolicy::default());
+        let Command::Relay(config) = parse_text("relay --data-dir d --max-checkpoints 0").unwrap()
+        else {
+            panic!("expected relay");
+        };
+        assert_eq!(config.checkpoints.max_checkpoints, 0);
+        assert!(parse_text("relay --data-dir d --max-checkpoints x").is_err());
+        assert!(parse_text("anchor --data-dir d --max-checkpoints 4").is_err());
         let Command::Relay(config) = parse_text(
             "relay --data-dir d --listen 127.0.0.1:9000 --quota-mib 100 --max-age-days 7",
         )

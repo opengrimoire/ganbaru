@@ -1118,6 +1118,16 @@ fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
 }
 
 /// The rows a share of [`PROJECT`] by the anchor's person would leave out.
+/// Whether `replica` owes the baseline of `space`.
+async fn baseline_due(replica: &mut Replica, space: SpaceId) -> bool {
+    let device = replica.device_id.clone();
+    replica
+        .engine
+        .baseline_due(&mut replica.conn, space, &device)
+        .await
+        .unwrap()
+}
+
 async fn unrestatable(anchor: &mut Replica) -> Vec<(TableId, String, String)> {
     let parent = anchor.ctx.space;
     anchor
@@ -1410,11 +1420,16 @@ fn the_space_anchor_emits_the_baseline_when_the_parent_anchor_does_not_anchor_th
         hand_over(&mut member, space, charter).await;
         anchor.pull(&mut member).await;
 
+        // Only the space's anchor owes the baseline, with no capture pending anywhere.
+        assert!(!baseline_due(&mut anchor, space).await);
+        assert!(baseline_due(&mut member, space).await);
         let parent_anchor = anchor.seal().await.unwrap();
         assert_eq!(parent_anchor.changes, 0, "{parent_anchor:?}");
         let emitted = member.seal().await.unwrap();
         assert!(emitted.invalid_rows.is_empty(), "{emitted:?}");
         assert!(emitted.changes >= 2, "{emitted:?}");
+        // Once sealed, the baseline is no longer owed.
+        assert!(!baseline_due(&mut member, space).await);
         anchor.pull(&mut member).await;
         assert_eq!(
             merge_state_in(&mut anchor, space).await,

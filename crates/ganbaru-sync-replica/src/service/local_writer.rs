@@ -30,6 +30,16 @@ impl<H: SyncHost> Session<'_, H> {
         let pending = self.pending_captures().await?;
         let now = now_ms()?;
         let hold_expired = self.next_hold_expiry().await?.is_some_and(|at| at <= now);
+        // The device that emits a bound space's baseline seals it without any capture.
+        if self.baseline_due().await? {
+            if !self.ensure_writer(writer).await? {
+                return Ok(());
+            }
+            self.seal_batches(writer).await?;
+            let remaining = self.pending_captures().await?;
+            *stalled = (remaining > 0).then_some(remaining);
+            return Ok(());
+        }
         if pending == 0 || (*stalled == Some(pending) && !hold_expired) {
             if pending == 0 {
                 *stalled = None;
@@ -59,6 +69,16 @@ impl<H: SyncHost> Session<'_, H> {
             eprintln!("sync: {invalid} local rows cannot be sealed");
         }
         Ok(())
+    }
+
+    /// Whether this device owes the baseline of the session's space.
+    async fn baseline_due(&self) -> Result<bool, String> {
+        let device_id = self.host.device_id()?;
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .baseline_due(&mut conn, self.ctx.space, &device_id)
+            .await
+            .map_err(|error| format!("read whether a baseline is due: {error}"))
     }
 
     /// When the earliest delete hold expires, so a pass can seal it then.

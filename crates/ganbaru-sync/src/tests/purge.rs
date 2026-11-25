@@ -1,12 +1,12 @@
 //! Purging a shared space from a device that left it: the space's rows leave the device without
 //! an operation, the other spaces keep theirs, and the personal space, the anchor, and a parent
-//! space are never purged.
+//! space are never purged, nor a space a row outside it still references.
 
 use super::block_on;
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{ANCHOR_DEVICE_ID, Replica};
 use super::seal_firewall::{NOTE_SQL, Shared, row_space};
-use crate::manifest::vault::{projects, quick_notes};
+use crate::manifest::vault::{notes, projects, quick_notes};
 use crate::{PurgeRefusal, PurgeReport, SpaceContext, SyncError};
 
 async fn purge(
@@ -142,6 +142,83 @@ fn a_space_that_parents_another_is_purged_only_after_its_child() {
         );
         purge(&mut replica, &child.ctx, &device).await.unwrap();
         purge(&mut replica, &shared.ctx, &device).await.unwrap();
+    });
+}
+
+#[test]
+fn a_purge_is_refused_while_a_row_outside_the_space_references_a_row_it_homes() {
+    block_on(async {
+        let mut replica = Replica::new(0, 655).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 84).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica
+            .exec(&format!(
+                "{}{}",
+                project_sql(),
+                task_sql("task-a", "Write", 1)
+            ))
+            .await;
+        replica.seal().await.unwrap();
+        shared.seal(&mut replica).await;
+        // A personal page linked to the shared project, which the purge would clear silently.
+        replica
+            .exec(&format!(
+                "INSERT INTO notes_pages (id, parent_type, project_id, title)
+                 VALUES ('linked-page', 'workspace', '{PROJECT}', 'Linked');"
+            ))
+            .await;
+        let device = replica.device_id.clone();
+        let homed_sql = format!(
+            "SELECT COUNT(*) FROM sync_rows WHERE space_id = x'{}'",
+            hex(shared.ctx.space.as_bytes())
+        );
+        let homed = replica.count(&homed_sql).await;
+
+        // Unhomed, and then homed in another space, the page refuses the purge alike.
+        assert_eq!(
+            purge(&mut replica, &shared.ctx, &device).await,
+            Err(PurgeRefusal::ReferencedFrom("notes_pages"))
+        );
+        replica
+            .exec(&format!(
+                "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+                 VALUES ({}, 'linked-page', x'{}', 'live');",
+                notes::PAGES_TABLE.0,
+                hex(replica.ctx.space.as_bytes())
+            ))
+            .await;
+        assert_eq!(
+            purge(&mut replica, &shared.ctx, &device).await,
+            Err(PurgeRefusal::ReferencedFrom("notes_pages"))
+        );
+        assert_eq!(replica.count(&homed_sql).await, homed);
+        assert_eq!(
+            replica
+                .count(&format!(
+                    "SELECT COUNT(*) FROM notes_pages WHERE project_id = '{PROJECT}'"
+                ))
+                .await,
+            1,
+            "a refused purge changes nothing"
+        );
+
+        // Once the link is cleared as an ordinary edit, the purge goes ahead. The space's own
+        // task references its project from inside the space and never refuses it.
+        replica
+            .exec(&format!(
+                "UPDATE notes_pages SET project_id = NULL WHERE id = 'linked-page';
+                 UPDATE project_tasks SET title = 'Unsealed' WHERE id = 'task-a';"
+            ))
+            .await;
+        let report = purge(&mut replica, &shared.ctx, &device).await.unwrap();
+        assert_eq!(report.unsealed_rows, 1, "{report:?}");
+        assert_eq!(report.recovery_rows, 0, "{report:?}");
+        assert_eq!(
+            replica
+                .count("SELECT COUNT(*) FROM notes_pages WHERE id = 'linked-page'")
+                .await,
+            1
+        );
     });
 }
 

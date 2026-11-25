@@ -526,25 +526,23 @@ async fn envelope_bytes(
 /// several chains may delete a parent this many operations after its child.
 pub(crate) const MAX_CASCADE_LOOKAHEAD: usize = 2 * MAX_OPERATIONS_PER_CHAIN;
 
-/// The tombstones of the operations of `writer` after `seq` while each continues the one
-/// before, over chain bounds too, at most [`MAX_CASCADE_LOOKAHEAD`] operations and none past
-/// the writer's cutoff. `None` while one of those operations is not stored yet, so the judgment
-/// waits for it and reads the same operations on every replica that knows the same cutoff, as
-/// its stored chain does not decide what it reads. A body that does not decode
-/// ends the list, as apply holds that operation anyway.
-async fn later_tombstones(
+/// How many operations of `writer` after `seq` continue the one before, the first that does not
+/// included, at most [`MAX_CASCADE_LOOKAHEAD`] and none past the writer's cutoff; `None` while
+/// one of them is not stored yet. It reads the stored flags only, so a run that waits costs one
+/// index read per pass and decodes nothing.
+async fn stored_run(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     writer: WriterId,
     seq: Seq,
-) -> SyncResult<Option<Vec<Change>>> {
+) -> SyncResult<Option<usize>> {
     let cutoff = log::writer(conn, ctx.space, writer)
         .await?
         .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?
         .state
         .cutoff();
-    let rows = sqlx::query(
-        "SELECT seq, group_continues, envelope FROM sync_ops
+    let flags = sqlx::query(
+        "SELECT seq, group_continues FROM sync_ops
          WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
     )
     .bind(ctx.space.as_bytes().as_slice())
@@ -553,25 +551,61 @@ async fn later_tombstones(
     .bind(i64::try_from(MAX_CASCADE_LOOKAHEAD).unwrap_or(i64::MAX))
     .fetch_all(&mut *conn)
     .await?;
-    let mut tombstones = Vec::new();
     let mut expected = seq;
-    let mut continues = true;
-    for row in &rows {
-        let at = stored_u64(row.try_get(0)?, "sequence")?;
+    for (count, row) in flags.iter().enumerate() {
         expected += 1;
         if cutoff.is_some_and(|cutoff| expected > cutoff) {
-            return Ok(Some(tombstones));
+            return Ok(Some(count));
         }
-        if at != expected {
+        if stored_u64(row.try_get(0)?, "sequence")? != expected {
             return Ok(None);
         }
-        let bytes: Option<Vec<u8>> = row.try_get(2)?;
+        if !row.try_get::<bool, _>(1)? {
+            return Ok(Some(count + 1));
+        }
+    }
+    if flags.len() >= MAX_CASCADE_LOOKAHEAD {
+        return Ok(Some(flags.len()));
+    }
+    Ok(cutoff
+        .is_some_and(|cutoff| expected + 1 > cutoff)
+        .then_some(flags.len()))
+}
+
+/// The tombstones of the operations of `writer` after `seq` while each continues the one
+/// before, over chain bounds too, see [`stored_run`]. `None` while one of those operations is
+/// not stored yet, so the judgment waits for it. A cut never falls within reach of a deletion of such a
+/// run that follows another row's deletion, see [`log::run_aligned`], the only change the list
+/// decides, so the cutoff ends the list of one only for a writer whose fork froze it, and an
+/// operation that applies is judged with the same later operations on every replica. A body
+/// that does not decode ends the list, as apply holds that operation anyway.
+async fn later_tombstones(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Option<Vec<Change>>> {
+    let Some(run) = stored_run(conn, ctx, writer, seq).await? else {
+        return Ok(None);
+    };
+    let bodies: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+        "SELECT envelope FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .bind(i64::try_from(run).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tombstones = Vec::new();
+    for bytes in bodies {
         let Some(operation) = bytes
             .as_deref()
             .and_then(|bytes| Envelope::decode(bytes).ok())
             .and_then(|envelope| envelope.operation().ok())
         else {
-            return Ok(Some(tombstones));
+            break;
         };
         if let Content::Changes(changes) = operation.content {
             tombstones.extend(
@@ -580,16 +614,8 @@ async fn later_tombstones(
                     .filter(|change| change.action == ChangeAction::Tombstone),
             );
         }
-        continues = row.try_get(1)?;
-        if !continues {
-            break;
-        }
     }
-    // The run continues past what is stored, within the bound and before any cutoff.
-    let ended = !continues
-        || rows.len() >= MAX_CASCADE_LOOKAHEAD
-        || cutoff.is_some_and(|cutoff| expected >= cutoff);
-    Ok(ended.then_some(tombstones))
+    Ok(Some(tombstones))
 }
 
 async fn hold_invalid(

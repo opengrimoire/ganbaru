@@ -17,9 +17,10 @@ use ganbaru_sync_contracts::{
 
 use super::authorization::{seal_after, view};
 use super::block_on;
+use super::exclusion::late_changes;
 use super::groups::reseal_chain;
 use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
-use super::people::{admit, guest, join, propose};
+use super::people::{access, admit, guest, join, propose};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
@@ -714,6 +715,108 @@ fn a_cascade_over_two_chains_waits_for_its_parent_and_judges_alike_everywhere() 
         far.receive(&beyond).await;
         assert_eq!(held(&far.apply_all().await.unwrap()), 1);
         assert_eq!(texts(&mut far, COMMENT_IDS).await, vec!["comment-a"]);
+    });
+}
+
+const BLOCK_IDS: &str = "SELECT id FROM notes_blocks ORDER BY id";
+const UNSETTLED_CUTS: &str = "SELECT count(*) FROM sync_writers w
+     JOIN sync_ops o ON o.space_id = w.space_id AND o.writer_id = w.writer_id
+        AND o.seq > w.removal_cutoff_seq
+     WHERE o.excluded_revision IS NOT w.removal_revision";
+const DENIED_OPS: &str =
+    "SELECT count(*) FROM sync_ops WHERE state = 'held' AND excluded_revision IS NULL";
+
+#[test]
+fn a_cascade_crossing_its_writers_cutoff_is_excluded_whole_whenever_the_cutoff_arrives() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (author, mut writer) = member(&mut anchor, 0x4a, 1, commenting).await;
+        let author_id = author.public_key().contact_id();
+        writer
+            .exec(&comment_sql("comment-a", &author_id, "mine"))
+            .await;
+        seal(&mut writer).await;
+        anchor.pull(&mut writer).await;
+        let editing = AccessLevel::CanEdit.capabilities();
+        let (holder, mut editor) = member(&mut anchor, 0x4b, 2, editing).await;
+        editor
+            .exec(&format!(
+                "UPDATE notes_pages SET title = 'Edited' WHERE id = {}",
+                quoted(PAGE)
+            ))
+            .await;
+        assert_eq!(seal(&mut editor).await.changes, 1);
+        anchor.pull(&mut editor).await;
+        let filler = last_op_changes(&mut editor).await;
+        let mut source = forger_source(&mut anchor, 3).await;
+        source
+            .exec("DELETE FROM notes_blocks WHERE id = 'block-a'")
+            .await;
+        seal(&mut source).await;
+        let (parent, children): (Vec<Change>, Vec<Change>) = last_op_changes(&mut source)
+            .await
+            .into_iter()
+            .partition(|change| change.table == BLOCKS_TABLE);
+
+        // The comment's deletion and a filler continue into the block's deletion, the run's
+        // last operation; the anchor stores the first two only when it narrows the editor, so
+        // the cutoff falls inside the run.
+        let run = spread_cascade(&mut editor, children, &filler, 1, parent).await;
+        let mut early = receiver(&mut anchor, 4).await;
+        let mut first = receiver(&mut anchor, 6).await;
+        early.receive(&run).await;
+        assert_eq!(held(&early.apply_all().await.unwrap()), 0);
+        assert!(texts(&mut early, COMMENT_IDS).await.is_empty());
+        anchor.receive(&run[..2]).await;
+        anchor.apply_all().await.unwrap();
+        assert_eq!(texts(&mut anchor, COMMENT_IDS).await, vec!["comment-a"]);
+        let owner = anchor_device_key(&person());
+        let viewing = AccessLevel::CanView.capabilities();
+        let narrowed = propose(&mut anchor, &owner, access(&holder.public_key(), viewing))
+            .await
+            .unwrap();
+        // One replica learns the cutoff before it stores any of the run, one before it stores
+        // the run's last operation, and one after it applied the whole run.
+        first.receive(&anchor.own_ops().await).await;
+        first.apply_all().await.unwrap();
+        for op in &run {
+            first.receive(std::slice::from_ref(op)).await;
+            first.apply_all().await.unwrap();
+            // Storing the operation at the cutoff excludes the run at once, so its first
+            // operation is never judged without the deletion it continues into.
+            assert_eq!(first.count(DENIED_OPS).await, 0);
+        }
+        let mut late = receiver(&mut anchor, 5).await;
+        assert_eq!(texts(&mut late, COMMENT_IDS).await, vec!["comment-a"]);
+        late.receive(&run).await;
+        late.apply_all().await.unwrap();
+        anchor.receive(&run[2..]).await;
+        anchor.apply_all().await.unwrap();
+        early.pull(&mut anchor).await;
+        let listed = late_changes(&mut anchor).await;
+        assert!(!listed.is_empty());
+        assert!(
+            listed
+                .iter()
+                .all(|change| change.removal_revision == narrowed)
+        );
+        for replica in [&mut early, &mut first, &mut late, &mut anchor] {
+            assert_eq!(texts(replica, COMMENT_IDS).await, vec!["comment-a"]);
+            assert_eq!(
+                texts(replica, BLOCK_IDS).await.first().map(String::as_str),
+                Some("block-a")
+            );
+            // Every operation past the cut is excluded, so no apply pass settles again.
+            assert_eq!(replica.count(UNSETTLED_CUTS).await, 0);
+            replica.check_invariants().await;
+        }
+        let dump = anchor.domain_dump().await;
+        for replica in [&mut early, &mut first, &mut late] {
+            assert_eq!(replica.domain_dump().await, dump);
+            assert_eq!(late_changes(replica).await, listed);
+        }
     });
 }
 

@@ -1053,21 +1053,47 @@ async fn purge_row(
     Ok(())
 }
 
-/// Selects the chain again when the record store grew since the last walk, or a lower unnamed
-/// writer displaced one, and settles exclusions for the result.
+/// Selects the chain again when the record store grew since the last walk, a lower unnamed
+/// writer displaced one, or storing an operation moved a cut before stored ones, and settles
+/// exclusions for the result.
 pub(crate) async fn admit_excluded_entries(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     batch: &mut Batch,
 ) -> SyncResult<()> {
-    if !records::grown(conn, ctx.space).await? && !displaced_unnamed(conn, ctx.space).await? {
+    if !records::grown(conn, ctx.space).await?
+        && !displaced_unnamed(conn, ctx.space).await?
+        && !lowered_cut(conn, ctx.space).await?
+    {
         return Ok(());
     }
     if let Some(selection) = authorization::rederive(conn, ctx.space).await? {
         settle(engine, conn, ctx, batch, &selection).await?;
     }
     Ok(())
+}
+
+/// Whether storing an operation moved a writer's cut before operations it had already stored,
+/// see [`log::run_aligned`], which [`settle`] then excludes with their late changes. The
+/// operation just past the cut tells: a store excludes only the operation it stores, and
+/// [`reconcile`] excludes every operation past the cut at once.
+async fn lowered_cut(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let local = local_device(conn, space).await?;
+    let lowered: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_writers w
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+         JOIN sync_ops o ON o.space_id = w.space_id AND o.writer_id = w.writer_id
+            AND o.seq = w.removal_cutoff_seq + 1
+         WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
+            AND (?2 IS NULL OR w.device_id <> ?2 OR d.removed_revision IS NULL)
+            AND o.excluded_revision IS NOT w.removal_revision)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(local.as_deref())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(lowered != 0)
 }
 
 /// Whether a lower unnamed writer stored since the last engine write displaced one that still

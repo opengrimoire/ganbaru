@@ -186,8 +186,9 @@ pub(crate) async fn insert_applied_op(
     sqlx::query(
         "INSERT INTO sync_ops
             (space_id, writer_id, seq, kind, hash, clock, authorization_revision, context,
-             envelope, state, hold_reason, stored_at_ms, stored_order, group_continues)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', NULL, ?, ?, ?)",
+             envelope, state, hold_reason, stored_at_ms, stored_order, group_continues,
+             follows_deletion)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', NULL, ?, ?, ?, ?)",
     )
     .bind(ctx.space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())
@@ -201,6 +202,7 @@ pub(crate) async fn insert_applied_op(
     .bind(clamp_ms(now_ms))
     .bind(order)
     .bind(continues)
+    .bind(log::follows_deletion_in(bytes))
     .execute(&mut *conn)
     .await?;
     if kind == OperationKind::Genesis.as_u8() || kind == OperationKind::Authorization.as_u8() {

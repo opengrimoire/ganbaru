@@ -307,8 +307,8 @@ async fn insert_op(
         "INSERT INTO sync_ops
             (space_id, writer_id, seq, kind, hash, clock, authorization_revision, context,
              envelope, state, hold_reason, stored_at_ms, stored_order, excluded_revision,
-             group_continues)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             group_continues, follows_deletion)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ctx.space.as_bytes().as_slice())
     .bind(envelope.writer.as_bytes().as_slice())
@@ -325,6 +325,7 @@ async fn insert_op(
     .bind(order)
     .bind(stored.excluded_revision().map(seq_i64).transpose()?)
     .bind(continues)
+    .bind(log::follows_deletion(envelope))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -469,11 +470,35 @@ async fn store_genesis(
     Ok(StoreOutcome::Stored { held })
 }
 
+/// The cut of `writer` once `envelope`, the next operation it stores, is classified, see
+/// [`floor_cut`], moved before a split cascade that continues across it, see
+/// [`log::run_aligned`]: the operation at the cut, which this one may be, decides that. The cut
+/// is settled here, so every replica that stores the operation excludes the same operations, as
+/// rederiving the chain over the same operations does.
+async fn stored_cut(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &WriterRow,
+    envelope: &Envelope<'_>,
+    classified: &Classified,
+) -> SyncResult<Option<log::Cut>> {
+    let mut cut = floor_cut(conn, ctx, writer, envelope, classified).await?;
+    // Past the cut every operation it reads is stored, so the cut was aligned already.
+    if cut != writer.cut() || cut.is_some_and(|cut| cut.seq >= envelope.seq) {
+        let arriving = log::RunStep::of(envelope, classified.continues());
+        let pending = Some((envelope.seq, arriving));
+        cut = log::run_aligned(conn, ctx.space, writer.id, cut, pending).await?;
+    }
+    if cut != writer.cut() {
+        log::settle_state(conn, ctx.space, writer, cut).await?;
+    }
+    Ok(cut)
+}
+
 /// The cut of `writer` once `envelope`, the next operation it stores, is classified: an
 /// operation that changes rows and claims a revision older than the writer's floor ends the
-/// writer just before it, unless the writer already ends there or earlier. The cut is settled
-/// here, so every replica that stores the operation excludes it and what follows with the floor's
-/// revision, as rederiving the chain over the same operations does.
+/// writer just before it, unless the writer already ends there or earlier, as rederiving the
+/// chain over the same operations does.
 async fn floor_cut(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
@@ -504,12 +529,10 @@ async fn floor_cut(
     if classified.revision() >= floor {
         return Ok(cut);
     }
-    let below = Some(log::Cut {
+    Ok(Some(log::Cut {
         seq: envelope.seq - 1,
         revision: floor,
-    });
-    log::settle_state(conn, ctx.space, writer, below).await?;
-    Ok(below)
+    }))
 }
 
 async fn store_next(
@@ -633,7 +656,7 @@ async fn store_next(
     .await?;
     let clock = header.map_or(Hlc::ZERO, |(clock, _)| clock);
     let mut held = classified.hold();
-    let cut = floor_cut(conn, ctx, writer, envelope, &classified).await?;
+    let cut = stored_cut(conn, ctx, writer, envelope, &classified).await?;
     // The removed device itself never excludes its own operations.
     let excluded = match cut {
         Some(cut)

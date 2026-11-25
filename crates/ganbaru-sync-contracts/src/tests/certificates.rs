@@ -119,6 +119,8 @@ fn every_person_key_signature_domain_is_distinct_and_prefix_free() {
             nonce: [2u8; 16],
             endpoint_hint: "192.168.1.20:43821".to_string(),
             coordinator_fingerprint: None,
+            encryption_key: person.encryption_key_pair().public_key(),
+            mailbox: None,
             issued_at_ms: GOLDEN_CREATED_AT_MS,
         },
         &person,

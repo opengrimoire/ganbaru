@@ -302,6 +302,69 @@ async fn polls_page_and_acknowledged_digests_still_refuse_a_replay() {
 }
 
 #[tokio::test]
+async fn acknowledged_digests_are_capped_per_mailbox_and_the_oldest_go_first() {
+    let dir = TempDir::new();
+    let store = store_with(
+        &dir,
+        MailboxPolicy {
+            max_mailboxes: 1,
+            max_messages: 2,
+            max_messages_per_source: 2,
+        },
+    )
+    .await;
+    let id = mailbox(1);
+    created(&store, id, &owner(1)).await;
+    // Eight digests are kept per message the mailbox may hold, so 16 here; 18 are acknowledged.
+    let rounds = 9;
+    for round in 0..rounds {
+        let now = NOW_MS + i64::from(round);
+        for slot in 0..2 {
+            let bytes = format!("message {}", round * 2 + slot);
+            assert_eq!(
+                store
+                    .deposit(&id, bytes.as_bytes(), source(1), now)
+                    .await
+                    .unwrap(),
+                RelayDepositOutcome::Stored
+            );
+        }
+        let page = store.poll_mailbox(&id, &owner(1), 0).await.unwrap();
+        let last = page.messages.last().unwrap().0;
+        store
+            .acknowledge_mailbox(&id, &owner(1), last)
+            .await
+            .unwrap();
+    }
+    let later = NOW_MS + i64::from(rounds);
+    for evicted in ["message 0", "message 1"] {
+        assert_eq!(
+            store
+                .deposit(&id, evicted.as_bytes(), source(2), later)
+                .await
+                .unwrap(),
+            RelayDepositOutcome::Stored,
+            "{evicted}"
+        );
+    }
+    store
+        .acknowledge_mailbox(&id, &owner(1), u64::from(u32::MAX))
+        .await
+        .unwrap();
+    // The two replays are now the newest digests and push out messages 2 and 3.
+    for kept in ["message 0", "message 4", "message 17"] {
+        assert_eq!(
+            store
+                .deposit(&id, kept.as_bytes(), source(3), later)
+                .await
+                .unwrap(),
+            RelayDepositOutcome::Duplicate,
+            "{kept}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_sweep_drops_messages_and_digests_past_the_longest_lifetime() {
     let dir = TempDir::new();
     let store = store_with(&dir, MailboxPolicy::default()).await;

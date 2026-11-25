@@ -96,6 +96,12 @@ impl Drop for Relay {
 
 async fn start_relay(limits: ConnectionLimits) -> Relay {
     let dir = TempDir::new();
+    let store = open_store(&dir, RetentionPolicy::default()).await;
+    start_relay_on(dir, store, limits).await
+}
+
+/// Starts a relay serving `store`, which lives in `dir`.
+async fn start_relay_on(dir: TempDir, store: RelayStore, limits: ConnectionLimits) -> Relay {
     let identity = RelayIdentity::load_or_create(dir.path()).unwrap();
     // A second load reads the same identity back.
     assert_eq!(
@@ -104,7 +110,6 @@ async fn start_relay(limits: ConnectionLimits) -> Relay {
             .fingerprint(),
         identity.fingerprint()
     );
-    let store = open_store(&dir, RetentionPolicy::default()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = RelayServer::new(
         listener,

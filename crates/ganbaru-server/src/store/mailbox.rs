@@ -32,11 +32,16 @@ pub const DEFAULT_MAX_MAILBOX_MESSAGES_PER_SOURCE: u64 = 8;
 const MAILBOX_RETENTION_MS: i64 = MAX_MAILBOX_MESSAGE_LIFETIME_MS + MAILBOX_CLOCK_TOLERANCE_MS;
 /// Bytes of a stored source tag.
 const SOURCE_TAG_BYTES: usize = 16;
+/// Acknowledged digests one mailbox keeps per message it may hold. Past the cap the oldest
+/// digests go first, so a replay of an old message may be stored again; the recipient's inbox
+/// still refuses it as a duplicate or an expired message.
+const ACKNOWLEDGED_DIGESTS_PER_HELD_MESSAGE: u64 = 8;
 
 /// How many mailboxes and messages a relay holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailboxPolicy {
-    /// Mailboxes the relay holds at once; zero refuses every creation.
+    /// Mailboxes the relay holds at once; zero turns mailboxes off, refusing every mailbox
+    /// connection, including connections to mailboxes created before.
     pub max_mailboxes: u64,
     /// Messages one mailbox holds.
     pub max_messages: u64,
@@ -288,7 +293,8 @@ impl RelayStore {
     }
 
     /// Drops the messages of `mailbox` up to sequence `through`, keeping their digests until
-    /// they would have expired.
+    /// they would have expired, at most [`ACKNOWLEDGED_DIGESTS_PER_HELD_MESSAGE`] times the
+    /// policy's messages per mailbox, newest kept.
     pub async fn acknowledge_mailbox(
         &self,
         mailbox: &MailboxId,
@@ -302,7 +308,7 @@ impl RelayStore {
         sqlx::query(
             "INSERT OR IGNORE INTO relay_mailbox_acknowledged (mailbox_id, digest, stored_at_ms) \
              SELECT mailbox_id, digest, stored_at_ms FROM relay_mailbox_messages \
-             WHERE mailbox_id = ? AND seq <= ?",
+             WHERE mailbox_id = ? AND seq <= ? ORDER BY seq",
         )
         .bind(mailbox.as_bytes().as_slice())
         .bind(through)
@@ -313,6 +319,19 @@ impl RelayStore {
             .bind(through)
             .execute(&mut *transaction)
             .await?;
+        let keep = self
+            .mailboxes
+            .max_messages
+            .saturating_mul(ACKNOWLEDGED_DIGESTS_PER_HELD_MESSAGE);
+        sqlx::query(
+            "DELETE FROM relay_mailbox_acknowledged WHERE mailbox_id = ?1 AND rowid NOT IN \
+             (SELECT rowid FROM relay_mailbox_acknowledged WHERE mailbox_id = ?1 \
+             ORDER BY stored_at_ms DESC, rowid DESC LIMIT ?2)",
+        )
+        .bind(mailbox.as_bytes().as_slice())
+        .bind(i64::try_from(keep).unwrap_or(i64::MAX))
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
         Ok(())
     }

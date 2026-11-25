@@ -647,7 +647,7 @@ pub enum RelayRefusalCode {
     AssetMismatch,
     /// The relay is at its connection budget.
     Busy,
-    /// The relay holds no mailbox with this id.
+    /// The relay holds no mailbox with this id, or holds no mailboxes at all.
     UnknownMailbox,
     /// A mailbox with this id already exists.
     MailboxExists,

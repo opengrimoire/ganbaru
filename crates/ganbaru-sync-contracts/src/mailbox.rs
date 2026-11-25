@@ -6,8 +6,9 @@
 //! and the mailbox id, may read or remove what it holds. The relay is untrusted, so every message
 //! is sealed to the person's encryption key with RFC 9180 HPKE in base mode (DHKEM X25519 with
 //! HKDF-SHA256, HKDF-SHA256, ChaCha20-Poly1305), info [`MAILBOX_MESSAGE_INFO`], a zero byte, the
-//! mailbox id, and the recipient key id, and AAD the clear header. The clear header names only
-//! the recipient key id, so a relay learns nothing of the sender or the kind.
+//! mailbox id, and the recipient key id, and AAD the clear header. The clear header holds only
+//! the magic and version, so a relay learns nothing of the sender, the kind, or the recipient
+//! key, and cannot link mailboxes of one person by it; the recipient opens with its own key.
 //!
 //! Inside the seal, the sender signs the message with its person key under
 //! [`MAILBOX_SIGNATURE_DOMAIN`], binding the recipient's encryption key and the mailbox id, so a
@@ -55,8 +56,8 @@ pub const MAILBOX_MESSAGE_ID_BYTES: usize = 16;
 /// Upper bound of an encoded sealed mailbox message. A deposit travels before any
 /// authentication, so the bound keeps it well inside an unauthenticated relay frame.
 pub const MAX_MAILBOX_MESSAGE_BYTES: usize = 8 * 1024;
-/// Clear header of a sealed mailbox message: magic, version, and recipient key id.
-pub const MAILBOX_HEADER_BYTES: usize = 4 + 1 + KEY_ID_BYTES;
+/// Clear header of a sealed mailbox message: magic and version.
+pub const MAILBOX_HEADER_BYTES: usize = 4 + 1;
 /// Fixed bytes of the signed plaintext: version, kind, message id, creation and expiry times,
 /// sender key, body length, and signature.
 pub const MAILBOX_PLAINTEXT_OVERHEAD: usize =
@@ -319,8 +320,10 @@ impl MailboxMessage {
     pub fn is_current(&self, now_ms: i64) -> bool {
         self.created_at_ms <= now_ms.saturating_add(MAILBOX_CLOCK_TOLERANCE_MS)
             && self.expires_at_ms > now_ms
-            && self.expires_at_ms > self.created_at_ms
-            && self.expires_at_ms - self.created_at_ms <= MAX_MAILBOX_MESSAGE_LIFETIME_MS
+            && self
+                .expires_at_ms
+                .checked_sub(self.created_at_ms)
+                .is_some_and(|lifetime| lifetime > 0 && lifetime <= MAX_MAILBOX_MESSAGE_LIFETIME_MS)
     }
 
     /// Signs the message with `sender_key` and seals it into `mailbox` for `recipient`.
@@ -337,7 +340,7 @@ impl MailboxMessage {
         let signature = sender_key.sign(&signature_payload(mailbox, recipient, &plaintext));
         plaintext.extend_from_slice(&signature);
         let key_id = recipient.key_id();
-        let header = header_bytes(&key_id);
+        let header = header_bytes();
         let (encapsulated, ciphertext) =
             hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
                 &OpModeS::Base,
@@ -359,23 +362,17 @@ impl MailboxMessage {
 /// A sealed mailbox message: what a relay stores and serves.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SealedMailboxMessage {
-    recipient: KeyId,
     encapsulated: [u8; ENCAPSULATED_KEY_BYTES],
     ciphertext: Vec<u8>,
 }
 
 impl SealedMailboxMessage {
-    /// The recipient key id named in the clear header.
-    pub fn recipient(&self) -> KeyId {
-        self.recipient
-    }
-
     /// The encoded form.
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(
             MAILBOX_HEADER_BYTES + ENCAPSULATED_KEY_BYTES + self.ciphertext.len(),
         );
-        bytes.extend_from_slice(&header_bytes(&self.recipient));
+        bytes.extend_from_slice(&header_bytes());
         bytes.extend_from_slice(&self.encapsulated);
         bytes.extend_from_slice(&self.ciphertext);
         bytes
@@ -394,7 +391,6 @@ impl SealedMailboxMessage {
         if reader.u8()? != MAILBOX_MESSAGE_VERSION {
             return Err(CodecError::Malformed("mailbox message version").into());
         }
-        let recipient = KeyId::from_bytes(reader.array()?);
         let encapsulated = reader.array()?;
         let minimum = MAILBOX_PLAINTEXT_OVERHEAD + TAG_BYTES;
         if reader.remaining() < minimum {
@@ -403,7 +399,6 @@ impl SealedMailboxMessage {
         let ciphertext = reader.take(reader.remaining())?.to_vec();
         reader.finish()?;
         Ok(Self {
-            recipient,
             encapsulated,
             ciphertext,
         })
@@ -418,9 +413,7 @@ impl SealedMailboxMessage {
         now_ms: i64,
     ) -> Result<MailboxMessage, MailboxError> {
         let recipient = pair.public_key();
-        if recipient.key_id() != self.recipient {
-            return Err(CryptoError::Open.into());
-        }
+        let key_id = recipient.key_id();
         let encapsulated = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&self.encapsulated)
             .map_err(|_| CryptoError::Open)?;
         let plaintext = Zeroizing::new(
@@ -428,9 +421,9 @@ impl SealedMailboxMessage {
                 &OpModeR::Base,
                 &pair.hpke_key()?,
                 &encapsulated,
-                &mailbox_message_info(mailbox, &self.recipient),
+                &mailbox_message_info(mailbox, &key_id),
                 &self.ciphertext,
-                &header_bytes(&self.recipient),
+                &header_bytes(),
             )
             .map_err(|_| CryptoError::Open)?,
         );
@@ -449,17 +442,15 @@ impl fmt::Debug for SealedMailboxMessage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SealedMailboxMessage")
-            .field("recipient", &self.recipient)
             .field("ciphertext_bytes", &self.ciphertext.len())
             .finish()
     }
 }
 
-fn header_bytes(recipient: &KeyId) -> [u8; MAILBOX_HEADER_BYTES] {
+fn header_bytes() -> [u8; MAILBOX_HEADER_BYTES] {
     let mut header = [0u8; MAILBOX_HEADER_BYTES];
     header[..4].copy_from_slice(MAILBOX_MESSAGE_MAGIC);
     header[4] = MAILBOX_MESSAGE_VERSION;
-    header[5..].copy_from_slice(recipient.as_bytes());
     header
 }
 

@@ -68,7 +68,6 @@ fn seal_raw(
     let mut header = Vec::with_capacity(MAILBOX_HEADER_BYTES);
     header.extend_from_slice(b"GBMX");
     header.push(MAILBOX_MESSAGE_VERSION);
-    header.extend_from_slice(key_id.as_bytes());
     let (encapsulated, ciphertext) =
         hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
             &OpModeS::Base,
@@ -126,11 +125,14 @@ fn a_sealed_message_opens_for_its_recipient_with_the_sender_and_body_intact() {
 }
 
 #[test]
-fn the_clear_bytes_carry_neither_the_sender_key_nor_the_body() {
+fn the_clear_bytes_carry_neither_the_sender_key_the_recipient_key_nor_the_body() {
     let sender = person(1);
     let encoded = sealed(&sender).encode();
     let windows = |needle: &[u8]| encoded.windows(needle.len()).any(|window| window == needle);
     assert!(!windows(sender.public_key().as_bytes()));
+    let recipient = encryption(2).public_key();
+    assert!(!windows(recipient.key_id().as_bytes()));
+    assert!(!windows(recipient.as_bytes()));
     assert!(!windows(b"request-1"));
     assert!(!windows(&[9; 32]));
 }
@@ -345,6 +347,28 @@ fn messages_outside_their_lifetime_are_refused() {
         endless.open(&mailbox(1), &encryption(2), NOW_MS),
         Err(MailboxError::Expired)
     );
+
+    // Extreme times must neither overflow nor wrap into a lifetime that passes.
+    for (created, expires) in [
+        (i64::MIN, i64::MAX),
+        (i64::MIN, NOW_MS + 1),
+        (NOW_MS, i64::MAX),
+        (i64::MAX, i64::MIN),
+        (NOW_MS, NOW_MS),
+        (NOW_MS + 1, NOW_MS + 2 - MAX_MAILBOX_MESSAGE_LIFETIME_MS),
+    ] {
+        let mut extreme = message(&sender);
+        extreme.created_at_ms = created;
+        extreme.expires_at_ms = expires;
+        assert!(!extreme.is_current(NOW_MS), "{created}..{expires}");
+        let extreme = extreme
+            .seal(&sender, &mailbox(1), &encryption(2).public_key())
+            .unwrap();
+        assert_eq!(
+            extreme.open(&mailbox(1), &encryption(2), NOW_MS),
+            Err(MailboxError::Expired)
+        );
+    }
 }
 
 #[test]

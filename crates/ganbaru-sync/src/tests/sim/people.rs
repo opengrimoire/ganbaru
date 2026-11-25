@@ -177,6 +177,17 @@ fn a_linked_child_stops_inheriting_from_a_parent_that_changed_hands() {
         transfer(&mut anchor, &mut parent, &candidate).await;
         assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
         assert!(person_row(&mut anchor, space, &member).await.2.is_some());
+        // Losing the inherited grant ends membership in the access history the judge reads.
+        let latest: i64 = sqlx::query_scalar(
+            "SELECT member FROM sync_person_access WHERE space_id = ? AND person_key = ?
+             ORDER BY revision DESC LIMIT 1",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(member.as_bytes().as_slice())
+        .fetch_one(&mut anchor.conn)
+        .await
+        .unwrap();
+        assert_eq!(latest, 0);
         let admitted: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM sync_people WHERE space_id = ? AND person_key = ?",
         )

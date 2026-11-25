@@ -20,7 +20,7 @@ use super::block_on;
 use super::exclusion::late_changes;
 use super::groups::reseal_chain;
 use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
-use super::people::{access, admit, guest, join, propose};
+use super::people::{access, admit, guest, join, propose, remove_person};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
@@ -445,6 +445,45 @@ fn member_row_sql(space: &str, person: &str, name: &str) -> String {
         name = quoted(name),
         key = quoted(key.as_str()),
     )
+}
+
+/// A member row sealed during a first admission is admitted on a replica that applies it before
+/// the person is removed and readmitted and on one that projects the removal and readmission
+/// first: both judge it at the revision it was sealed under.
+#[test]
+fn a_member_row_sealed_before_a_readmission_is_admitted_in_either_apply_order() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT + 2).await;
+        let (holder, mut replica) = member(&mut anchor, 0x7e, 1, Capabilities::NONE).await;
+        let own = holder.public_key().contact_id();
+        let space = replica.ctx.space.to_hex();
+        replica.exec(&member_row_sql(&space, &own, "Ana")).await;
+        assert_eq!(seal(&mut replica).await.changes, 1);
+        let published = "SELECT count(*) FROM collab_space_members WHERE name = 'Ana'";
+
+        // Applied before the removal and readmission are sequenced.
+        anchor.pull(&mut replica).await;
+        assert_eq!(anchor.count(published).await, 1);
+
+        let owner = anchor_device_key(&person());
+        let key = holder.public_key();
+        propose(&mut anchor, &owner, remove_person(&key))
+            .await
+            .unwrap();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&key, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+
+        // Applied by a replica that projects the removal and readmission first.
+        let (_, mut later) = member(&mut anchor, 0x7f, 2, Capabilities::NONE).await;
+        assert_eq!(later.count(published).await, 1);
+        assert!(denied(&mut later).await.is_empty());
+        assert_eq!(anchor.count(published).await, 1);
+    });
 }
 
 #[test]

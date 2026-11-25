@@ -3,6 +3,9 @@
 use super::fixtures::person;
 use crate::limits::MAX_DISPLAY_NAME_BYTES;
 use crate::people::{COLOR_HUES, PeopleSources, PersonEntry, PersonSource, key_hue, shows_name};
+use ganbaru_sync_contracts::SpaceId;
+
+const SPACE: SpaceId = SpaceId::from_bytes([0x40; 16]);
 
 fn entry(name: &str) -> PersonEntry {
     PersonEntry {
@@ -19,7 +22,7 @@ fn people_own_identity_wins_over_contact_and_member() {
         ..PeopleSources::default()
     };
     sources.contacts.insert(me, entry("Contact name"));
-    sources.members.insert(me, entry("Member name"));
+    sources.members.insert((SPACE, me), entry("Member name"));
     let view = sources.resolve(&me);
     assert_eq!(view.source, PersonSource::Own);
     assert_eq!(view.name.as_deref(), Some("Me"));
@@ -30,7 +33,9 @@ fn people_contact_wins_over_member_directory() {
     let friend = person().public_key();
     let mut sources = PeopleSources::default();
     sources.contacts.insert(friend, entry("Ana"));
-    sources.members.insert(friend, entry("Someone else"));
+    sources
+        .members
+        .insert((SPACE, friend), entry("Someone else"));
     let view = sources.resolve(&friend);
     assert_eq!(view.source, PersonSource::Contact);
     assert_eq!(view.name.as_deref(), Some("Ana"));
@@ -40,7 +45,7 @@ fn people_contact_wins_over_member_directory() {
 fn people_member_directory_names_a_non_contact() {
     let member = person().public_key();
     let mut sources = PeopleSources::default();
-    sources.members.insert(member, entry("Ben"));
+    sources.members.insert((SPACE, member), entry("Ben"));
     let view = sources.resolve(&member);
     assert_eq!(view.source, PersonSource::Member);
     assert_eq!(view.name.as_deref(), Some("Ben"));
@@ -72,7 +77,7 @@ fn people_hostile_member_names_fall_through_to_unknown() {
     for name in hostile {
         assert!(!shows_name(&name));
         let mut sources = PeopleSources::default();
-        sources.members.insert(member, entry(&name));
+        sources.members.insert((SPACE, member), entry(&name));
         assert_eq!(sources.resolve(&member).source, PersonSource::Unknown);
     }
 }
@@ -82,7 +87,7 @@ fn people_hostile_contact_name_falls_to_member_row() {
     let friend = person().public_key();
     let mut sources = PeopleSources::default();
     sources.contacts.insert(friend, entry("\u{0}"));
-    sources.members.insert(friend, entry("Ben"));
+    sources.members.insert((SPACE, friend), entry("Ben"));
     assert_eq!(sources.resolve(&friend).source, PersonSource::Member);
 }
 
@@ -91,7 +96,7 @@ fn people_out_of_range_hue_is_replaced_by_the_key_hue() {
     let member = person().public_key();
     let mut sources = PeopleSources::default();
     sources.members.insert(
-        member,
+        (SPACE, member),
         PersonEntry {
             name: "Ben".to_string(),
             hue: Some(COLOR_HUES),
@@ -99,7 +104,7 @@ fn people_out_of_range_hue_is_replaced_by_the_key_hue() {
     );
     assert_eq!(sources.resolve(&member).hue, key_hue(&member));
     sources.members.insert(
-        member,
+        (SPACE, member),
         PersonEntry {
             name: "Ben".to_string(),
             hue: Some(200),
@@ -117,4 +122,35 @@ fn people_another_key_does_not_take_the_own_slot() {
         ..PeopleSources::default()
     };
     assert_eq!(sources.resolve(&other).source, PersonSource::Unknown);
+}
+
+#[test]
+fn people_the_viewed_space_names_a_member_before_other_spaces() {
+    let member = person().public_key();
+    let first = SpaceId::from_bytes([0x10; 16]);
+    let later = SpaceId::from_bytes([0x70; 16]);
+    let mut sources = PeopleSources::default();
+    sources.members.insert((first, member), entry("Ben"));
+    sources.members.insert((later, member), entry("Benjamin"));
+    let name = |view: crate::people::PersonView| view.name;
+    assert_eq!(
+        name(sources.resolve_in(Some(later), &member)).as_deref(),
+        Some("Benjamin")
+    );
+    assert_eq!(
+        name(sources.resolve_in(Some(first), &member)).as_deref(),
+        Some("Ben")
+    );
+    // Outside a space, or in a space the person published nothing in, the lowest space id wins.
+    assert_eq!(name(sources.resolve(&member)).as_deref(), Some("Ben"));
+    assert_eq!(
+        name(sources.resolve_in(Some(SPACE), &member)).as_deref(),
+        Some("Ben")
+    );
+    // A hostile entry in the viewed space falls through to the person's entry in another space.
+    sources.members.insert((later, member), entry("a\u{202e}b"));
+    assert_eq!(
+        name(sources.resolve_in(Some(later), &member)).as_deref(),
+        Some("Ben")
+    );
 }

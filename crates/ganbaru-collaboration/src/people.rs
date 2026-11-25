@@ -8,6 +8,7 @@
 
 use crate::limits::MAX_DISPLAY_NAME_BYTES;
 use ganbaru_contacts::{PersonPublicKey, validate_display_text};
+use ganbaru_sync_contracts::SpaceId;
 use std::collections::BTreeMap;
 
 /// How many hues a person color takes: the color is the hue in degrees.
@@ -59,21 +60,30 @@ pub fn shows_name(name: &str) -> bool {
     validate_display_text(name, MAX_DISPLAY_NAME_BYTES).is_ok()
 }
 
-/// The sources the projection reads, each keyed by person.
+/// The sources the projection reads.
 #[derive(Debug, Clone, Default)]
 pub struct PeopleSources {
     /// The viewer's own identity.
     pub own: Option<(PersonPublicKey, PersonEntry)>,
     /// Contacts the viewer holds.
     pub contacts: BTreeMap<PersonPublicKey, PersonEntry>,
-    /// Directory entries published in shared spaces.
-    pub members: BTreeMap<PersonPublicKey, PersonEntry>,
+    /// Directory entries published in shared spaces, one per space and person, since a person
+    /// may publish a different name in each space.
+    pub members: BTreeMap<(SpaceId, PersonPublicKey), PersonEntry>,
 }
 
 impl PeopleSources {
-    /// How `person` is shown. An entry whose name does not pass the display checks is skipped, so
-    /// a hostile directory entry falls through to the next source or to unknown.
+    /// How `person` is shown outside any one space. Among directory entries, the usable entry of
+    /// the lowest space id names the person, so the choice is the same on every device.
     pub fn resolve(&self, person: &PersonPublicKey) -> PersonView {
+        self.resolve_in(None, person)
+    }
+
+    /// How `person` is shown while the viewer looks at `space`: the person's entry in that space
+    /// comes before their entries in other spaces. An entry whose name does not pass the display
+    /// checks is skipped, so a hostile directory entry falls through to the next entry, the next
+    /// source, or unknown.
+    pub fn resolve_in(&self, space: Option<SpaceId>, person: &PersonPublicKey) -> PersonView {
         let usable = |entry: &PersonEntry| shows_name(&entry.name);
         let hue_of = |entry: &PersonEntry| {
             entry
@@ -96,7 +106,13 @@ impl PeopleSources {
         if let Some(entry) = self.contacts.get(person).filter(|entry| usable(entry)) {
             return named(PersonSource::Contact, entry);
         }
-        if let Some(entry) = self.members.get(person).filter(|entry| usable(entry)) {
+        let viewed = space.and_then(|space| self.members.get(&(space, *person)));
+        let others = self
+            .members
+            .iter()
+            .filter(|((_, key), _)| key == person)
+            .map(|(_, entry)| entry);
+        if let Some(entry) = viewed.into_iter().chain(others).find(|entry| usable(entry)) {
             return named(PersonSource::Member, entry);
         }
         PersonView {

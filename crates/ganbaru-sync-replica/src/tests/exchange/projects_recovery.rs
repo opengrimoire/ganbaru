@@ -286,6 +286,38 @@ fn a_restored_project_returns_to_its_live_group() {
     });
 }
 
+/// Deleting through the command keeps the placement row, so the restore on another replica still finds the group and
+/// then removes the old row.
+#[test]
+fn a_project_deleted_through_the_command_restores_to_its_group() {
+    block_on(async {
+        let mut pair = Pair::new("projects-recovery-project-command").await;
+        ganbaru_projects::project_commands::delete_project(&pair.hub.pool, "project-1".to_string())
+            .await
+            .expect("delete through the command");
+        pair.hub.seal().await;
+        pair.phone_edit(RENAME_TASK_ON_PHONE).await;
+        pair.converge().await;
+        assert_eq!(pair.offers().await, ["project-1"]);
+
+        let project = pair.restore(&PROJECTS, "project-1").await;
+        assert_eq!(
+            pair.texts(format!(
+                "SELECT pl.group_id FROM collab_placements pl WHERE pl.id = '{project}'"
+            ))
+            .await,
+            ["group-a"]
+        );
+        assert!(
+            pair.texts("SELECT id FROM collab_placements WHERE id = 'project-1'".to_string())
+                .await
+                .is_empty(),
+            "the placement of the deleted project is removed"
+        );
+        pair.finish().await;
+    });
+}
+
 /// A project's Chat channel is deleted with it, so the offer carries Chat descendants. They do
 /// not stop the restore, and the restored project starts without them.
 #[test]

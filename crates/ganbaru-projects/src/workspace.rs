@@ -37,8 +37,10 @@ fn resolved_project_id(
         .iter()
         .filter(|project| project.status == "active")
         .min_by(|left, right| {
-            left.order_key
-                .cmp(&right.order_key)
+            right
+                .placed
+                .cmp(&left.placed)
+                .then_with(|| left.order_key.cmp(&right.order_key))
                 .then_with(|| left.id.cmp(&right.id))
         })
         .or_else(|| projects.first())

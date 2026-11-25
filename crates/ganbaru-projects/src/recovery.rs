@@ -428,7 +428,8 @@ async fn restore_row(
 }
 
 /// Gives a restored project a placement of its own: the group of the placement the deleted project left behind
-/// while that group is still live (outside every group otherwise), after the existing siblings.
+/// while that group is still live (outside every group otherwise), after the existing siblings. The old
+/// placement row is removed once its group is copied.
 async fn restore_placement(
     conn: &mut SqliteConnection,
     old_key: &str,
@@ -446,7 +447,15 @@ async fn restore_placement(
     let order_key = crate::placement::project_order(group_id.as_deref())
         .place(conn, key, &OrderPlacement::End)
         .await?;
-    crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await
+    crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await?;
+    if old_key != key {
+        sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+            .bind(old_key)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("remove the placement of a deleted project: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The row a missing required reference moves to: a task's first section or first status that is

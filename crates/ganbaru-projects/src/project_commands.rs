@@ -377,11 +377,6 @@ pub async fn delete_project(
     if result.rows_affected() == 0 {
         return Err("project not found".to_string());
     }
-    sqlx::query("DELETE FROM collab_placements WHERE id = ?")
-        .bind(project_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("delete project placement: {e}"))?;
     tx.commit()
         .await
         .map_err(|e| format!("commit project delete: {e}"))?;

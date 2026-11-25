@@ -13,7 +13,7 @@ use crate::order::{OrderGroup, OrderPlacement};
 /// caller's placement. `status` folds the shared archived flag and the personal hidden flag into the one
 /// lifecycle name the interface shows.
 pub(crate) const PROJECT_ROW_SELECT: &str = "SELECT p.id, pl.group_id AS group_id, p.name, p.icon, p.color, \
-    COALESCE(pl.order_key, '') AS order_key, \
+    COALESCE(pl.order_key, '') AS order_key, pl.id IS NOT NULL AS placed, \
     CASE WHEN p.status = 'archived' THEN 'archived' \
          WHEN COALESCE(pl.hidden, 0) = 1 THEN 'hidden' \
          ELSE 'active' END AS status, \

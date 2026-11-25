@@ -48,7 +48,8 @@ pub struct ProjectLifecycleChange {
 }
 
 /// Moves a project to `change.next`, guarded on the state the caller last read. Archiving is shared with everyone
-/// who has the project; hiding is the caller's own and never reaches anyone else.
+/// who has the project; hiding is the caller's own and never reaches anyone else. Hiding never touches the shared status, so
+/// hiding an archived project leaves it archived for everyone.
 pub async fn set_project_lifecycle(
     pool: &SqlitePool,
     change: ProjectLifecycleChange,
@@ -75,17 +76,19 @@ pub async fn set_project_lifecycle(
         Some(_) => {}
     }
     let archived = next == Lifecycle::Archived;
-    sqlx::query(
-        "UPDATE projects
-         SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND status <> ?",
-    )
-    .bind(if archived { "archived" } else { "active" })
-    .bind(&change.project_id)
-    .bind(if archived { "archived" } else { "active" })
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("update project status: {e}"))?;
+    if next != Lifecycle::Hidden {
+        sqlx::query(
+            "UPDATE projects
+             SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ? AND status <> ?",
+        )
+        .bind(if archived { "archived" } else { "active" })
+        .bind(&change.project_id)
+        .bind(if archived { "archived" } else { "active" })
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("update project status: {e}"))?;
+    }
     set_hidden(&mut tx, &change.project_id, next == Lifecycle::Hidden).await?;
     tx.commit()
         .await

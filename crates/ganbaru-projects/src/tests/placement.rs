@@ -271,3 +271,109 @@ fn a_shell_refuses_an_unknown_root_kind_and_a_blank_context_title() {
         assert!(blank.is_err());
     });
 }
+
+#[test]
+fn a_shell_bounds_its_text_and_sets_the_context_kind_and_title_together() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let long = "x".repeat(300);
+        for (column, value) in [
+            ("root_id", long.as_str()),
+            ("context_title", long.as_str()),
+            ("context_icon", long.as_str()),
+        ] {
+            let mut columns = vec!["root_id", "root_kind", "context_kind", "context_title"];
+            let mut values = vec!["r", "notes_page", "project", "T"];
+            if let Some(index) = columns.iter().position(|name| *name == column) {
+                values[index] = value;
+            } else {
+                columns.push(column);
+                values.push(value);
+            }
+            let sql = format!(
+                "INSERT INTO collab_shells ({}) VALUES ({})",
+                columns.join(", "),
+                vec!["?"; columns.len()].join(", ")
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            for value in values {
+                query = query.bind(value);
+            }
+            assert!(query.execute(&pool).await.is_err(), "{column} is capped");
+        }
+        let kind_only = sqlx::query(
+            "INSERT INTO collab_shells (root_id, root_kind, context_kind) VALUES ('r', 'notes_page', 'project')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(kind_only.is_err());
+        let title_only = sqlx::query(
+            "INSERT INTO collab_shells (root_id, root_kind, context_title) VALUES ('r', 'notes_page', 'T')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(title_only.is_err());
+    });
+}
+
+#[test]
+fn hiding_an_archived_project_keeps_it_archived_for_everyone() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project(&pool, "p").await;
+        assert_eq!(
+            lifecycle(&pool, "p", Lifecycle::Active, Lifecycle::Archived).await,
+            "archived"
+        );
+        assert_eq!(
+            lifecycle(&pool, "p", Lifecycle::Archived, Lifecycle::Hidden).await,
+            "archived"
+        );
+        let shared: String = sqlx::query_scalar("SELECT status FROM projects WHERE id = 'p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(shared, "archived");
+        let hidden: i64 = sqlx::query_scalar("SELECT hidden FROM collab_placements WHERE id = 'p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hidden, 1);
+
+        assert_eq!(
+            lifecycle(&pool, "p", Lifecycle::Archived, Lifecycle::Active).await,
+            "active"
+        );
+        let hidden: i64 = sqlx::query_scalar("SELECT hidden FROM collab_placements WHERE id = 'p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hidden, 0, "unarchiving clears the personal hidden flag");
+    });
+}
+
+#[test]
+fn an_unplaced_project_is_flagged_and_never_the_default_over_a_placed_one() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project(&pool, "a-loose").await;
+        insert_project(&pool, "z-placed").await;
+        sqlx::query("INSERT INTO collab_placements (id, order_key) VALUES ('z-placed', 'a1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let flags: Vec<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id, placed FROM ({PROJECT_ROW_SELECT} {PROJECT_ROW_ORDER})"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let flag = |id: &str| flags.iter().find(|row| row.0 == id).map(|row| row.1);
+        assert_eq!(flag("z-placed"), Some(true));
+        assert_eq!(flag("a-loose"), Some(false));
+        let position = |id: &str| flags.iter().position(|row| row.0 == id).unwrap();
+        assert!(position("z-placed") < position("a-loose"));
+        let snapshot = crate::workspace::load_workspace(&pool, None).await.unwrap();
+        assert_ne!(snapshot.resolved_project_id.as_deref(), Some("a-loose"));
+    });
+}

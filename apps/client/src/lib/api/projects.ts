@@ -105,6 +105,7 @@ interface ProjectRow {
   icon: string;
   color: number | null;
   order_key: string;
+  placed: boolean;
   status: Project["status"];
   default_event_name: string | null;
   default_event_time_mode: Project["defaultEventTimeMode"];
@@ -497,6 +498,7 @@ function mapProject(row: ProjectRow): Project {
     icon: row.icon,
     color: optionalNumber(row.color),
     orderKey: row.order_key,
+    placed: row.placed,
     status: row.status,
     defaultEventName: row.default_event_name,
     defaultEventTimeMode: row.default_event_time_mode,

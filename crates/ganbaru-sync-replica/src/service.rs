@@ -11,6 +11,8 @@
 #[cfg(desktop)]
 mod anchor;
 pub mod asset_collection;
+#[cfg(desktop)]
+mod checkpoint_upload;
 pub mod connectivity;
 pub mod devices;
 pub mod dial_report;
@@ -35,6 +37,8 @@ pub use crate::anchor_setup::ServerEnrollment;
 pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 #[cfg(desktop)]
 use anchor::{AuthorityRequest, ForwardRequest};
+#[cfg(desktop)]
+pub use checkpoint_upload::CheckpointUploadOutcome;
 pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
@@ -184,6 +188,10 @@ pub struct RuntimeState {
     /// Authority actions a person asked this desktop for, waiting for the next pass.
     #[cfg(desktop)]
     authority: Mutex<Vec<AuthorityRequest>>,
+    /// Relay checkpoint uploads the collaboration pass asked for, waiting for the pass of their
+    /// space.
+    #[cfg(desktop)]
+    checkpoint_uploads: Mutex<Vec<checkpoint_upload::CheckpointUploadRequest>>,
     /// Requests of tests to found a shared space, waiting for the anchor pass.
     #[cfg(all(desktop, any(test, feature = "test-support")))]
     shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
@@ -194,6 +202,8 @@ pub struct RuntimeState {
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
+    /// Bumped whenever the join pass changes a join record or purges the space of an ended join.
+    collaboration_changes: watch::Sender<u64>,
     /// Joins the person asked to leave, by invitation, until the join pass ends each.
     leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
     /// Opened checkpoint grant messages waiting for the join pass, newest last.
@@ -239,12 +249,15 @@ impl Default for RuntimeState {
             forwards: Mutex::default(),
             #[cfg(desktop)]
             authority: Mutex::default(),
+            #[cfg(desktop)]
+            checkpoint_uploads: Mutex::default(),
             #[cfg(all(desktop, any(test, feature = "test-support")))]
             shared_spaces: Mutex::default(),
             #[cfg(all(desktop, any(test, feature = "test-support")))]
             stopping: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
+            collaboration_changes: watch::Sender::new(0),
             leaving: Mutex::default(),
             delivered_grants: Mutex::default(),
             grant_inviters: Mutex::default(),
@@ -324,6 +337,12 @@ impl RuntimeState {
             .insert(invitation);
         self.now.notify_one();
         Ok(())
+    }
+
+    /// A receiver that sees a change whenever the join pass changes a join record or purges
+    /// the space of an ended join, so the invitation list can refresh.
+    pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
+        self.collaboration_changes.subscribe()
     }
 
     /// Hands the service an opened mailbox message of kind
@@ -2004,6 +2023,11 @@ impl ServiceState {
         };
         if let Ok(mut inviters) = runtime.grant_inviters.lock() {
             *inviters = report.inviters;
+        }
+        if report.changed {
+            runtime
+                .collaboration_changes
+                .send_modify(|count| *count = count.wrapping_add(1));
         }
         for (space, outcome) in report.purges {
             match outcome {

@@ -59,11 +59,14 @@ impl From<String> for CollaborationError {
     }
 }
 
-/// Wakes the mailbox pass ahead of its interval.
+/// Wakes the mailbox pass ahead of its interval, and keeps mailbox creation to one at a time.
 #[cfg(desktop)]
 #[derive(Default)]
 pub(crate) struct CollaborationPass {
     wake: Arc<Notify>,
+    /// Held while a mailbox is created, so a second submit cannot spend another setup token
+    /// on a mailbox no row would name.
+    creating_mailbox: tokio::sync::Mutex<()>,
 }
 
 #[cfg(desktop)]
@@ -79,6 +82,9 @@ impl CollaborationPass {
 pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     let wake = app.state::<CollaborationPass>().wake.clone();
+    let mut joins = app
+        .state::<crate::sync::SyncRuntime>()
+        .collaboration_changes();
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
         loop {
@@ -87,9 +93,21 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
             }
-            tokio::select! {
-                () = wake.notified() => {}
-                () = tokio::time::sleep(PASS_INTERVAL) => {}
+            loop {
+                tokio::select! {
+                    () = wake.notified() => break,
+                    () = tokio::time::sleep(PASS_INTERVAL) => break,
+                    changed = joins.changed() => {
+                        if changed.is_err() {
+                            // The sync runtime lives as long as the app, so this ends only at
+                            // shutdown.
+                            return;
+                        }
+                        // The join pass changed a join: the list refreshes without a mailbox
+                        // pass.
+                        emit_changed(&app);
+                    }
+                }
             }
         }
     });
@@ -167,6 +185,11 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
                 "the code names no relay address a card can carry".to_string(),
             )
         })?;
+    let Ok(_creating) = pass.creating_mailbox.try_lock() else {
+        return Err(CollaborationError::Refused(
+            "a mailbox is already being created".to_string(),
+        ));
+    };
     let pool = crate::contacts::contacts_pool(&app).await?;
     if mailbox::load(&pool).await?.is_some() {
         return Err(CollaborationError::MailboxExists(
@@ -188,6 +211,7 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         relay_pin: code.certificate_fingerprint,
         id,
         read_through: 0,
+        seen: Vec::new(),
     };
     let target = pass::relay_target(&created.relay, created.relay_pin);
     create_mailbox(

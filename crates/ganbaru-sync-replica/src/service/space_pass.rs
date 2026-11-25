@@ -779,8 +779,9 @@ async fn handshake(
 }
 
 /// Answers the queued proposals of a space that is neither the personal space nor one of the
-/// `known` shared spaces of this pass. A proposal of a known space that arrived after its turn
-/// waits for the next pass, and the personal space sequences its own.
+/// `known` shared spaces of this pass, and the queued checkpoint uploads of any space that is not
+/// one of them. A request of a known space that arrived after its turn waits for the next pass,
+/// and the personal space sequences its own proposals.
 fn refuse_unknown_proposals<H: SyncHost>(
     personal: &Session<'_, H>,
     runtime: &RuntimeState,
@@ -791,6 +792,12 @@ fn refuse_unknown_proposals<H: SyncHost>(
         .take_proposal_requests(|space| unknown_proposal_space(space, &personal.ctx.space, known))
     {
         let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
+    }
+    #[cfg(desktop)]
+    for request in runtime.take_checkpoint_uploads(|space| !known.contains(space)) {
+        let _ = request.reply.send(Err(
+            "this device holds no shared space to upload from".to_string()
+        ));
     }
     #[cfg(mobile)]
     let _ = (personal, runtime, known);
@@ -988,6 +995,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         #[cfg(desktop)]
         {
             outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            self.upload_joiner_checkpoints(state).await;
             if self.moves_operations(state) {
                 match self.take_from_old_anchor(state).await {
                     Ok(sealed) => outcome.more |= sealed,
@@ -1115,6 +1123,30 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             state.status.report(problem);
         }
         transfer.more
+    }
+
+    /// Answers the queued relay checkpoint uploads of this space. A space that does not move
+    /// operations here refuses them.
+    #[cfg(desktop)]
+    async fn upload_joiner_checkpoints(&self, state: &SpaceState) {
+        let space = self.session.ctx.space;
+        for request in self
+            .runtime
+            .take_checkpoint_uploads(|wanted| *wanted == space)
+        {
+            let outcome = if self.moves_operations(state) {
+                super::checkpoint_upload::upload_joiner_checkpoint(
+                    self.session,
+                    &state.writer,
+                    self.own_device_id,
+                    &request.device_id,
+                )
+                .await
+            } else {
+                Err("the space is paused, closed, or removed here".to_string())
+            };
+            let _ = request.reply.send(outcome);
+        }
     }
 
     /// Sequences the queued proposals of the space when this device anchors it, may sequence,

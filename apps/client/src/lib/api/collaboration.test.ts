@@ -84,4 +84,12 @@ describe("collaboration client", () => {
     expect(normalizeCollaborationError({ code: "surprise", message: "x" }).code).toBe("failed");
     expect(normalizeCollaborationError("plain").message).toBe("plain");
   });
+
+  it("reports a malformed response as a failed collaboration error", async () => {
+    invokeMock.mockResolvedValueOnce({ relayAddress: 7 });
+    const { CollaborationError, loadPersonMailbox } = await import("./collaboration");
+    const failure = await loadPersonMailbox().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CollaborationError);
+    expect(failure).toMatchObject({ code: "failed" });
+  });
 });

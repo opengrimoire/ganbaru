@@ -174,7 +174,12 @@ async function invokeCollaboration<T>(
   } catch (error) {
     throw normalizeCollaborationError(error);
   }
-  return parse(value);
+  try {
+    return parse(value);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CollaborationError("failed", `${command} returned an unexpected response: ${detail}`);
+  }
 }
 
 /** The mailbox this device polls, or null when it has none. */

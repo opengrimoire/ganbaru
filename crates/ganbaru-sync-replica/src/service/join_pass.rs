@@ -88,6 +88,9 @@ pub(super) struct JoinPassReport {
     /// The purge of each held space whose join ended: why the engine refused it, `None` once
     /// it went through, or why it failed.
     pub purges: Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>,
+    /// Whether the pass changed a join record or purged the space of an ended join, which the
+    /// invitation list shows.
+    pub changed: bool,
 }
 
 impl Joins {
@@ -107,6 +110,10 @@ impl Joins {
             purges: purge_ended(session, &stored, &device_id).await?,
             ..JoinPassReport::default()
         };
+        report.changed = report
+            .purges
+            .iter()
+            .any(|(_, outcome)| matches!(outcome, Ok(None)));
         let open: Vec<_> = stored
             .joins
             .values()
@@ -181,6 +188,10 @@ impl Joins {
             }
             report.progress.push((record.invitation, outcome));
         }
+        // A failed read reports a change, which only costs a list refresh.
+        report.changed |= super::join::load_records(&session.pool)
+            .await
+            .map_or(true, |records| records.joins != stored.joins);
         Ok(report)
     }
 }

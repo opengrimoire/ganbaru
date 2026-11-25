@@ -34,6 +34,10 @@ use zeroize::Zeroizing;
 /// Most message ids one inbox remembers. Admitted messages are current, so ids lapse with the
 /// longest message lifetime; a hostile relay that fills the set only delays further messages.
 pub const MAX_INBOX_SEEN_MESSAGES: usize = 4096;
+/// Bytes one remembered id takes in [`MailboxInbox::seen_bytes`]: the id and its expiry.
+const INBOX_SEEN_RECORD_BYTES: usize = MAILBOX_MESSAGE_ID_BYTES + 8;
+/// Most bytes [`MailboxInbox::seen_bytes`] writes.
+pub const MAX_INBOX_SEEN_BYTES: usize = MAX_INBOX_SEEN_MESSAGES * INBOX_SEEN_RECORD_BYTES;
 /// Most messages one sender the application does not know may have admitted at once, within
 /// the longest message lifetime.
 pub const MAX_UNKNOWN_SENDER_MESSAGES: usize = 4;
@@ -272,9 +276,11 @@ pub enum InboxRefusal {
     Replayed,
     /// A sender the application does not know already left the most messages it may.
     SenderOverQuota,
-    /// The inbox tracks the most message ids or unknown senders it may; the message waits for
-    /// tracked ones to lapse.
+    /// The inbox tracks the most message ids it may. The message is not lost: the owner leaves
+    /// it on the relay unacknowledged and polls it again once tracked ids lapse.
     Saturated,
+    /// The inbox tracks the most unknown senders it may, and this sender is another one.
+    TooManyUnknownSenders,
 }
 
 impl fmt::Display for InboxRefusal {
@@ -286,6 +292,9 @@ impl fmt::Display for InboxRefusal {
                 formatter.write_str("an unknown sender left too many mailbox messages")
             }
             Self::Saturated => formatter.write_str("mailbox inbox is full"),
+            Self::TooManyUnknownSenders => {
+                formatter.write_str("mailbox inbox tracks too many unknown senders")
+            }
         }
     }
 }
@@ -338,7 +347,7 @@ impl MailboxInbox {
                     return Err(InboxRefusal::SenderOverQuota);
                 }
                 None if self.unknown.len() >= MAX_UNKNOWN_SENDERS => {
-                    return Err(InboxRefusal::Saturated);
+                    return Err(InboxRefusal::TooManyUnknownSenders);
                 }
                 _ => {}
             }
@@ -363,6 +372,43 @@ impl MailboxInbox {
     /// How many message ids the inbox tracks.
     pub fn tracked(&self) -> usize {
         self.seen.len()
+    }
+
+    /// The admitted message ids with their expiry, in the form [`MailboxInbox::restore`]
+    /// reads: each id followed by its big-endian expiry, at most [`MAX_INBOX_SEEN_BYTES`].
+    pub fn seen_bytes(&self) -> Vec<u8> {
+        let mut seen: Vec<_> = self.seen.iter().collect();
+        seen.sort_unstable();
+        let mut bytes = Vec::with_capacity(seen.len() * INBOX_SEEN_RECORD_BYTES);
+        for (id, expires_at_ms) in seen {
+            bytes.extend_from_slice(id);
+            bytes.extend_from_slice(&expires_at_ms.to_be_bytes());
+        }
+        bytes
+    }
+
+    /// An inbox for `mailbox` that remembers the ids [`MailboxInbox::seen_bytes`] wrote, so a
+    /// restart does not admit a message again. Ids that expired by `now_ms` are dropped, and
+    /// bytes past the bound or of another shape restore nothing, since this device wrote them.
+    /// Unknown sender counts are not kept and start empty.
+    pub fn restore(mailbox: MailboxId, bytes: &[u8], now_ms: i64) -> Self {
+        let mut inbox = Self::new(mailbox);
+        if bytes.len() > MAX_INBOX_SEEN_BYTES
+            || !bytes.len().is_multiple_of(INBOX_SEEN_RECORD_BYTES)
+        {
+            return inbox;
+        }
+        for record in bytes.as_chunks::<INBOX_SEEN_RECORD_BYTES>().0 {
+            let (id, expires) = record.split_at(MAILBOX_MESSAGE_ID_BYTES);
+            let (Ok(id), Ok(expires)) = (id.try_into(), expires.try_into()) else {
+                return Self::new(mailbox);
+            };
+            let expires_at_ms = i64::from_be_bytes(expires);
+            if expires_at_ms > now_ms {
+                inbox.seen.insert(id, expires_at_ms);
+            }
+        }
+        inbox
     }
 }
 

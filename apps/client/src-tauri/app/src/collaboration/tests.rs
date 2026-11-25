@@ -35,6 +35,7 @@ fn person_mailbox(id: u8) -> PersonMailbox {
         relay_pin: [9; 32],
         id: MailboxId::from_bytes([id; 16]),
         read_through: 0,
+        seen: Vec::new(),
     }
 }
 
@@ -54,11 +55,20 @@ async fn a_device_keeps_one_mailbox_and_its_sequence_only_rises() {
     );
     assert_eq!(mailbox::load(&pool).await.unwrap(), Some(first.clone()));
 
-    mailbox::acknowledged(&pool, &first.id, 7).await.unwrap();
+    mailbox::acknowledged(&pool, &first.id, 7, &[5; 24])
+        .await
+        .unwrap();
     assert_eq!(read_through(&pool).await, 7);
-    mailbox::acknowledged(&pool, &first.id, 3).await.unwrap();
+    mailbox::acknowledged(&pool, &first.id, 3, &[6; 48])
+        .await
+        .unwrap();
     assert_eq!(read_through(&pool).await, 7, "a late page never moves back");
-    mailbox::acknowledged(&pool, &MailboxId::from_bytes([2; 16]), 40)
+    assert_eq!(
+        mailbox::load(&pool).await.unwrap().unwrap().seen,
+        vec![6; 48],
+        "the admitted ids are the latest written"
+    );
+    mailbox::acknowledged(&pool, &MailboxId::from_bytes([2; 16]), 40, &[])
         .await
         .unwrap();
     assert_eq!(
@@ -110,6 +120,19 @@ async fn the_mailbox_row_rejects_malformed_values() {
         .execute(&pool)
         .await;
         assert!(inserted.is_err(), "{relay:?} {read_through} was stored");
+    }
+    for seen in [vec![1u8; 23], vec![1u8; 98_304 + 24]] {
+        let inserted = sqlx::query(
+            "INSERT INTO collaboration_mailbox
+               (singleton, relay_address, relay_pin, mailbox_id, read_through, seen)
+             VALUES (1, 'relay.example.org:7443', ?, ?, 0, ?)",
+        )
+        .bind([9u8; 32].as_slice())
+        .bind([1u8; 16].as_slice())
+        .bind(seen.as_slice())
+        .execute(&pool)
+        .await;
+        assert!(inserted.is_err(), "{} seen bytes were stored", seen.len());
     }
 }
 

@@ -9,18 +9,15 @@
 //! driven from here, since no service step runs it yet.
 
 use super::*;
-use crate::checkpoint::joiner_checkpoint;
-use crate::client::MAX_EXCHANGE_BYTES;
 use crate::keys::ensure_encryption_key;
+use crate::relay::fetch_relay_checkpoint;
 use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
-use crate::relay::{
-    RelayCheckpoint, RelayLimits, RelaySession, UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
-};
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
 use crate::service::resends;
 use crate::writer::ensure_device_key as ensure_stored_device_key;
+use ganbaru_collaboration::limits::MIN_REGRANT_SPACING_MS;
 use ganbaru_collaboration::{
     AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, Honored,
     InvitationDraft, InvitationId, InvitationLedger, InviteeStanding, InviterDevice,
@@ -754,6 +751,13 @@ async fn enroll(
         alice.access(space, &bob_key).await.devices,
         vec![BOB.to_string()]
     );
+    // Once the log enrolls the device and no grant is due, a repeat sends nothing.
+    assert_eq!(
+        resends::answer_acceptance(pool, &mut records, &acceptance, now_ms())
+            .await
+            .expect("the same acceptance after enrollment"),
+        resends::AcceptanceAnswer::Settled
+    );
     issued
 }
 
@@ -866,6 +870,24 @@ fn two_people_join_edit_both_ways_and_a_removed_person_gets_nothing_new_and_purg
         .expect("sign person removal");
         alice.sequence(remove).await;
         assert!(!alice.access(space, &bob_key).await.member);
+        // Bob's kept acceptance, resent or replayed after the removal, gets no answer: no
+        // enrollment is forwarded and no grant is sent to a removed person.
+        let kept = resends::due_acceptances(&bob.device.pool, i64::MAX)
+            .await
+            .expect("Bob's kept acceptance");
+        let [kept] = kept.as_slice() else {
+            panic!("expected Bob's one kept acceptance, got {}", kept.len());
+        };
+        let mut records = alice.records().await;
+        let refused = resends::answer_acceptance(
+            &alice.device.pool,
+            &mut records,
+            &kept.acceptance,
+            now_ms(),
+        )
+        .await
+        .expect_err("a removed person's acceptance is refused");
+        assert!(refused.contains("no access"), "{refused}");
         alice.device.add_task("shared", "task-after", 2).await;
         purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
         for _ in 0..2 {
@@ -961,65 +983,10 @@ fn invitation_issue_checks_hold_against_the_real_authorization_log() {
     });
 }
 
-/// Builds the checkpoint of `space` for the device `joiner` on Alice's device and uploads it
-/// to `relay` under a fresh one-time grant, as the inviting admin device does when the joiner
-/// cannot reach the anchor.
-async fn upload_checkpoint(
-    alice: &Person,
-    relay: &TestRelay,
-    space: SpaceId,
-    joiner: &str,
-) -> RelayCheckpoint {
-    let engine = Engine::vault();
-    let ctx = alice.ctx(space);
-    let device = alice.device_key();
-    let bytes = {
-        let mut conn = acquire(&alice.device.pool).await.expect("connection");
-        joiner_checkpoint(
-            &engine,
-            &mut conn,
-            &ctx,
-            alice.vault_id,
-            &alice.device.host.0.device_id,
-            &device,
-            joiner,
-        )
-        .await
-        .expect("build the joiner's checkpoint")
-    };
-    let state = alice.device.state.lock().await;
-    let writer = state
-        .spaces
-        .states
-        .get(&space)
-        .and_then(|space| space.writer.as_ref())
-        .expect("shared writer");
-    let holder = writer.space_keys().expect("shared space keys").clone();
-    let own_writers = writer.own_writers();
-    let quarantined = BTreeSet::new();
-    RelaySession {
-        engine: &engine,
-        pool: &alice.device.pool,
-        ctx: &ctx,
-        holder: holder.as_ref(),
-        admin: None,
-        own_writers: &own_writers,
-        quarantined: &quarantined,
-        assets: None,
-        limits: RelayLimits {
-            max_bytes: MAX_EXCHANGE_BYTES,
-            max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,
-            loopback: LoopbackPolicy::Allow,
-        },
-    }
-    .upload_checkpoint(&relay.target, &bytes)
-    .await
-    .expect("upload the checkpoint")
-}
-
 /// Bob cannot reach Alice's anchor when he joins: the invitation names the relay of the
-/// space, Alice uploads Bob's checkpoint under a one-time grant and sends the grant through
-/// his mailbox, and his join pass imports it from the relay, spending the grant. The space
+/// space, Alice answers his resent acceptance by having her sync service upload his checkpoint
+/// under a one-time grant and sends the grant through his mailbox, and his join pass checks it
+/// against his invitation and imports it from the relay, spending the grant. The space
 /// stays unusable until a confirming exchange with the anchor itself, once it answers again.
 #[test]
 fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirms_later() {
@@ -1056,8 +1023,61 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
         assert_eq!(join_status(&bob, &id).await, JoinStatus::Waiting);
         assert!(!holds(&bob, space).await);
 
-        let granted = upload_checkpoint(alice, &relay, space, BOB).await;
-        let grant = granted.grant(id, space, bob.device_key().public_key());
+        // Bob resends his acceptance while he waits. Once the log enrolls his device, Alice
+        // answers a repeat with a relay grant, within her regrant budget.
+        let acceptance = resends::due_acceptances(&bob.device.pool, i64::MAX)
+            .await
+            .expect("kept acceptances")
+            .remove(0)
+            .acceptance;
+        // The enrollment helper spent one grant, so the repeat comes after the spacing.
+        let resent_at = now_ms() + MIN_REGRANT_SPACING_MS;
+        let mut records = alice.records().await;
+        let answer =
+            resends::answer_acceptance(&alice.device.pool, &mut records, &acceptance, resent_at)
+                .await
+                .expect("answer the repeated acceptance");
+        let resends::AcceptanceAnswer::Grant { device } = answer else {
+            panic!("an enrolled device that resends gets a grant, not {answer:?}");
+        };
+        assert_eq!(device.device_id, BOB);
+        let upload = alice
+            .device
+            .runtime
+            .request_checkpoint_upload(space, device.device_id.clone())
+            .expect("queue the upload");
+        alice.device.pass().await;
+        let granted = upload
+            .await
+            .expect("the pass answers the upload")
+            .expect("the uploaded checkpoint");
+        resends::record_grant(&alice.device.pool, &id, resent_at)
+            .await
+            .expect("record the grant");
+        assert_eq!(
+            resends::answer_acceptance(&alice.device.pool, &mut records, &acceptance, resent_at)
+                .await
+                .expect("the same acceptance right after the grant"),
+            resends::AcceptanceAnswer::Settled,
+            "a grant just sent waits out the regrant spacing"
+        );
+
+        // A grant made out to another device does not match the invitation Bob's records hold
+        // for his device, and his join pass drops it.
+        let stray = granted.grant(id, space, alice.device_key().public_key());
+        let stray = checkpoint_grant_message(&stray, &issued.invitation.invitation, now_ms())
+            .expect("stray grant message");
+        bob.mailbox.deliver(&relay, &alice.key(), &stray).await;
+        for delivered in bob.mailbox.collect(&relay).await {
+            bob.device
+                .runtime
+                .deliver_checkpoint_grant(delivered)
+                .expect("deliver the stray grant");
+        }
+        bob.device.pass().await;
+        assert!(!holds(&bob, space).await, "a stray grant imports nothing");
+
+        let grant = granted.grant(id, space, device.device_key);
         let message = checkpoint_grant_message(&grant, &issued.invitation.invitation, now_ms())
             .expect("grant message");
         bob.mailbox.deliver(&relay, &alice.key(), &message).await;

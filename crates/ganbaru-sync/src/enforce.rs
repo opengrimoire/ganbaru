@@ -363,7 +363,7 @@ impl Judge {
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's
         // deletion capability, not only the one that writes it.
-        if change.action == ChangeAction::Tombstone
+        if deletes(table, change)
             && let Some(capability) = rule.deletion
             && !self.held.grants(capability_bits(capability))
         {
@@ -603,6 +603,19 @@ async fn roots_space(
 
 /// The field `change` writes for `column`: `None` for the key column and when the change does
 /// not write the column's group.
+/// Whether `change` deletes its row: a tombstone, or a write that records a removal in the
+/// existence group of a table whose row key is derived from its content, since such a row is
+/// never tombstoned.
+fn deletes(table: &TableSpec, change: &Change) -> bool {
+    change.action == ChangeAction::Tombstone
+        || table.exists_group().is_some_and(|exists| {
+            change
+                .groups
+                .iter()
+                .any(|value| value.group == exists.id && merge::is_removal(Some(&value.value)))
+        })
+}
+
 fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'c Field> {
     if column == table.key_column {
         return None;

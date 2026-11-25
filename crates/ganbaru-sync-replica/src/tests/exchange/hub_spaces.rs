@@ -7,14 +7,20 @@ use super::{
 };
 use crate::assets::{ASSET_REFUSED, ASSET_UNAVAILABLE};
 use crate::authority::{self, Enrollment};
+use crate::checkpoint::{
+    BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, CheckpointDeviceKey,
+    HubCheckpoints,
+};
 use crate::client::SyncTransport;
 use crate::hub::{HubForwards, HubProposals, SyncHub};
 use crate::keys::SpaceKeys;
+use crate::peers::admission::MemberRefusal;
 use crate::spaces::{PeerSpace, handshake, head_digest};
 use crate::tests::{NOW_MS, VAULT_ID, acquire, add_note, block_on, person};
 use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
 use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SyncAssetKey, SyncSpaceHead, encode_sync_proposal,
+    ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncSpaceHead,
+    encode_sync_proposal,
 };
 use ganbaru_quick_notes::images;
 use ganbaru_sync::assets::AssetRef;
@@ -27,6 +33,7 @@ use ganbaru_sync_contracts::{
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use tokio::sync::watch;
 
 /// The key of the writer the hub sequences the shared space rooted at `root` with. A writer
 /// key belongs to one space.
@@ -1111,4 +1118,188 @@ fn hub_head_digests_separate_spaces_logs_and_stored_operations() {
         head_digest(&SpaceId::personal("vault-other"), None, &empty)
     );
     assert_ne!(base, head_digest(&space, None, &stored));
+}
+
+/// A hub serving the replica's vault that builds checkpoints signed with the hub's device key,
+/// and the checkpoints it holds.
+fn checkpoint_hub(replica: &Replica) -> (DirectTransport, HubCheckpoints) {
+    let key: CheckpointDeviceKey = Arc::new(|_| Box::pin(async { Ok(device_key(HUB_DEVICE)) }));
+    let checkpoints = HubCheckpoints::new(key);
+    let hub = SyncHub::new(open_hub(replica), watch::Sender::new(0))
+        .with_checkpoints(checkpoints.clone());
+    (DirectTransport(hub), checkpoints)
+}
+
+fn checkpoint_get(space: &SpaceId, device_id: &str, offset: u64) -> ControlMessage {
+    ControlMessage::SyncCheckpointGet {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: space.to_hex(),
+        device_id: device_id.to_string(),
+        offset,
+    }
+}
+
+/// Marks `device_id` held for data, as a frozen anchor handover contest would.
+async fn hold_device(replica: &Replica, device_id: &str) {
+    let updated = sqlx::query("UPDATE sync_devices SET held = 1 WHERE device_id = ?")
+        .bind(device_id)
+        .execute(&replica.pool)
+        .await
+        .expect("hold device")
+        .rows_affected();
+    assert!(updated >= 1, "{device_id} is enrolled");
+}
+
+#[test]
+fn a_checkpoint_goes_only_to_an_enrolled_device_of_a_shared_space() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-checkpoint-refusals", HUB_DEVICE).await;
+        let shared = share(&hub_replica, "project-shared", &[(PHONE_DEVICE, 26)]).await;
+        let (transport, _checkpoints) = checkpoint_hub(&hub_replica);
+        // The personal space has no checkpoint, whoever asks.
+        let personal = transport
+            .0
+            .respond(checkpoint_get(&hub_replica.ctx.space, PHONE_DEVICE, 0))
+            .await;
+        assert!(
+            matches!(&personal, ControlMessage::Error { .. }),
+            "{personal:?}"
+        );
+        // A device the shared log never enrolled, and a space the hub does not hold, get the
+        // same answer.
+        for (space, device) in [
+            (shared.space, TABLET_DEVICE),
+            (SpaceId::personal("absent"), PHONE_DEVICE),
+        ] {
+            assert_eq!(
+                error_code(transport.0.respond(checkpoint_get(&space, device, 0)).await),
+                MemberRefusal::Unknown.code()
+            );
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn a_held_checkpoint_serves_only_its_recipient_while_the_log_still_admits_it() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-checkpoint-recipient", HUB_DEVICE).await;
+        let shared = share(
+            &hub_replica,
+            "project-shared",
+            &[(PHONE_DEVICE, 26), (TABLET_DEVICE, 30)],
+        )
+        .await;
+        let (transport, checkpoints) = checkpoint_hub(&hub_replica);
+        let bytes = vec![9; SYNC_ASSET_CHUNK_BYTES + 5];
+        checkpoints.hold(BuiltCheckpoint::new(
+            shared.space,
+            PHONE_DEVICE.to_string(),
+            bytes.clone(),
+        ));
+        let next = SYNC_ASSET_CHUNK_BYTES as u64;
+        match transport
+            .0
+            .respond(checkpoint_get(&shared.space, PHONE_DEVICE, 0))
+            .await
+        {
+            ControlMessage::SyncCheckpointChunk { size, .. } => {
+                assert_eq!(size, bytes.len() as u64);
+            }
+            other => panic!("expected a checkpoint chunk, got {other:?}"),
+        }
+        // Another device continuing that fetch reaches no byte of it.
+        assert_eq!(
+            error_code(
+                transport
+                    .0
+                    .respond(checkpoint_get(&shared.space, TABLET_DEVICE, next))
+                    .await
+            ),
+            CHECKPOINT_RESTART
+        );
+        // A hold the log gains after the build stops the recipient's fetch.
+        hold_device(&hub_replica, PHONE_DEVICE).await;
+        assert_eq!(
+            error_code(
+                transport
+                    .0
+                    .respond(checkpoint_get(&shared.space, PHONE_DEVICE, next))
+                    .await
+            ),
+            MemberRefusal::Held.code()
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn a_device_a_pending_removal_names_gets_no_checkpoint() {
+    block_on(async {
+        let (hub_replica, shared) =
+            departing_phone("hub-checkpoint-departing", "project-open").await;
+        let (transport, checkpoints) = checkpoint_hub(&hub_replica);
+        checkpoints.hold(BuiltCheckpoint::new(
+            shared.space,
+            PHONE_DEVICE.to_string(),
+            vec![9; 16],
+        ));
+        assert_eq!(
+            error_code(
+                transport
+                    .0
+                    .respond(checkpoint_get(&shared.space, PHONE_DEVICE, 0))
+                    .await
+            ),
+            MemberRefusal::Removed.code()
+        );
+        hub_replica.close().await;
+    });
+}
+
+#[test]
+fn a_hub_without_checkpoints_or_a_space_it_still_joins_builds_none() {
+    block_on(async {
+        let hub_replica = Replica::new("hub-checkpoint-joining", HUB_DEVICE).await;
+        let shared = share(&hub_replica, "project-shared", &[(PHONE_DEVICE, 26)]).await;
+        let (plain, _changes) = hub(&hub_replica);
+        assert_eq!(
+            error_code(
+                plain
+                    .0
+                    .respond(checkpoint_get(&shared.space, PHONE_DEVICE, 0))
+                    .await
+            ),
+            CHECKPOINT_UNAVAILABLE
+        );
+        sqlx::query(
+            "INSERT INTO sync_space_joins (space_id, revision, entry_hash) VALUES (?, 1, ?)",
+        )
+        .bind(shared.space.as_bytes().as_slice())
+        .bind([7_u8; 32].as_slice())
+        .execute(&hub_replica.pool)
+        .await
+        .expect("record the join");
+        let (transport, _checkpoints) = checkpoint_hub(&hub_replica);
+        for request in every_request(&shared.space, PHONE_DEVICE, &hub_replica)
+            .into_iter()
+            .chain([checkpoint_get(&shared.space, PHONE_DEVICE, 0)])
+        {
+            let name = format!("{request:?}");
+            let records = request.is_record_exchange();
+            let response = transport.0.respond(request).await;
+            if records {
+                assert!(
+                    !matches!(
+                        &response,
+                        ControlMessage::Error { code, .. } if code == crate::hub::SPACE_JOINING
+                    ),
+                    "{name}: {response:?}"
+                );
+            } else {
+                assert_eq!(error_code(response), crate::hub::SPACE_JOINING, "{name}");
+            }
+        }
+        hub_replica.close().await;
+    });
 }

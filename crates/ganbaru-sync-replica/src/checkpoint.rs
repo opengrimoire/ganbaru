@@ -34,6 +34,10 @@ const CHECKPOINT_TTL: Duration = Duration::from_secs(2 * 60);
 /// How many built checkpoints a hub keeps at once. A fetch whose checkpoint was dropped
 /// restarts.
 const MAX_CACHED_CHECKPOINTS: usize = 4;
+/// How many bytes of built checkpoints a hub keeps at once: one checkpoint of the largest size
+/// the exchange moves. The newest checkpoint is always kept, so the bound drops older ones
+/// first and a fetch whose checkpoint was dropped restarts.
+const MAX_CACHED_CHECKPOINT_BYTES: usize = MAX_SEALED_CHECKPOINT_BYTES;
 /// How many times a fetch restarts before it gives up.
 const MAX_FETCH_RESTARTS: usize = 2;
 
@@ -120,8 +124,12 @@ impl HubCheckpoints {
     }
 
     /// Holds `checkpoint`, replacing an earlier one of the same recipient and dropping the
-    /// oldest beyond the bound.
+    /// oldest beyond the count and byte bounds.
     pub(crate) fn hold(&self, checkpoint: BuiltCheckpoint) -> Arc<BuiltCheckpoint> {
+        self.hold_within(checkpoint, MAX_CACHED_CHECKPOINT_BYTES)
+    }
+
+    fn hold_within(&self, checkpoint: BuiltCheckpoint, max_bytes: usize) -> Arc<BuiltCheckpoint> {
         let checkpoint = Arc::new(checkpoint);
         let mut built = self
             .built
@@ -131,8 +139,11 @@ impl HubCheckpoints {
             !(held.space == checkpoint.space && held.device_id == checkpoint.device_id)
         });
         built.push_back(checkpoint.clone());
-        while built.len() > MAX_CACHED_CHECKPOINTS {
-            built.pop_front();
+        let mut bytes: usize = built.iter().map(|held| held.bytes.len()).sum();
+        while built.len() > 1 && (built.len() > MAX_CACHED_CHECKPOINTS || bytes > max_bytes) {
+            if let Some(dropped) = built.pop_front() {
+                bytes -= dropped.bytes.len();
+            }
         }
         checkpoint
     }

@@ -18,6 +18,7 @@ pub mod discovery_keys;
 mod exchange;
 pub mod host;
 mod hubs;
+pub mod join;
 mod local_writer;
 mod membership;
 pub mod peers;

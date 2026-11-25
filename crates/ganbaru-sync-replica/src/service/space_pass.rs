@@ -77,6 +77,10 @@ pub struct SpaceStatus {
     /// Whether the space is closed by its log or by a dropped bind. Such a space exchanges authorization
     /// records only and moves no file.
     pub closed: bool,
+    /// Whether this device joined the space from a checkpoint and the anchor its log names has
+    /// not yet confirmed the imported log. Such a space has no writer here and exchanges
+    /// authorization records only.
+    pub joining: bool,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
     pub relay: Option<RelayDeliveryView>,
     /// Why the last pass of the space stopped, when it did.
@@ -96,6 +100,7 @@ impl SpaceStatus {
             in_step: None,
             removed: false,
             closed: false,
+            joining: false,
             relay: None,
             problem: None,
         }
@@ -764,7 +769,8 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .view
                 .as_ref()
                 .is_some_and(|view| view.closed_revision.is_some());
-        if !state.status.removed {
+        state.status.joining = self.joining().await?;
+        if !state.status.removed && !state.status.joining {
             session.ensure_writer(&mut state.writer).await?;
         }
         for peer in state.peers.values_mut() {
@@ -925,9 +931,19 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     /// Whether the space moves operations, keys, and files in this pass: its log has not
-    /// removed this device and no dropped bind closed it.
+    /// removed this device, no dropped bind closed it, and its join is confirmed.
     fn moves_operations(&self, state: &SpaceState) -> bool {
-        !state.status.removed && !state.status.closed
+        !state.status.removed && !state.status.closed && !state.status.joining
+    }
+
+    async fn joining(&self) -> Result<bool, String> {
+        let mut conn = acquire(&self.session.pool).await?;
+        self.session
+            .engine
+            .joining_head(&mut conn, self.session.ctx.space)
+            .await
+            .map(|head| head.is_some())
+            .map_err(|error| format!("read whether the space is joining: {error}"))
     }
 
     async fn closed(&self) -> Result<bool, String> {

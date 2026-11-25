@@ -1,0 +1,381 @@
+use super::*;
+use ganbaru_collaboration::{InvitationId, JoinEnd, JoinStatus};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+const DEVICE: &str = "guest-desktop";
+const ENROLL_BY_MS: i64 = 10_000;
+
+fn space() -> SpaceId {
+    SpaceId::personal("shared-stand-in")
+}
+
+fn anchor(name: &str, pin: u8) -> LogAnchor {
+    LogAnchor {
+        device_id: name.to_string(),
+        tls_fingerprint: [pin; 32],
+    }
+}
+
+fn head(revision: u64) -> SelectedHead {
+    SelectedHead {
+        revision,
+        entry_hash: [u8::try_from(revision).unwrap(); 32],
+    }
+}
+
+fn waiting() -> JoinRecord {
+    JoinRecord {
+        invitation: InvitationId::generate().unwrap(),
+        device: DEVICE.to_string(),
+        space: space(),
+        charter: [0x42; 32],
+        scope: None,
+        enroll_by_ms: ENROLL_BY_MS,
+        status: JoinStatus::Waiting,
+    }
+}
+
+fn fresh() -> Join {
+    Join::resume(&waiting(), DEVICE, None).unwrap()
+}
+
+/// Join steps that answer from scripted queues and record what the join asked for.
+#[derive(Default)]
+struct Scripted {
+    now_ms: i64,
+    fetches: RefCell<VecDeque<Result<Vec<u8>, FetchFailure>>>,
+    imports: RefCell<VecDeque<Result<SpaceId, StepFailure>>>,
+    /// The anchor the held log names, `None` while no log is held.
+    log_anchor: RefCell<Option<LogAnchor>>,
+    /// The anchor the log names after the next exchange, as records of a handover bring it.
+    anchor_after_exchange: RefCell<Option<LogAnchor>>,
+    removed: RefCell<bool>,
+    removed_after_exchange: RefCell<bool>,
+    exchanges: RefCell<VecDeque<Result<SelectedHead, StepFailure>>>,
+    /// The confirmation the engine gives a reported head.
+    confirms: RefCell<VecDeque<JoinConfirmation>>,
+    exchanged_with: RefCell<Vec<LogAnchor>>,
+    confirmed: RefCell<Vec<(SelectedHead, JoinRecord)>>,
+    saved: RefCell<Vec<JoinRecord>>,
+    purged: RefCell<Vec<SpaceId>>,
+}
+
+impl JoinSteps for Scripted {
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+    }
+
+    async fn fetch(&self, _join: &Join) -> Result<Vec<u8>, FetchFailure> {
+        self.fetches
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(|| Err(FetchFailure::Unreachable("refused".to_string())))
+    }
+
+    async fn import(&self, _join: &Join, _bytes: &[u8]) -> Result<SpaceId, StepFailure> {
+        let imported = self.imports.borrow_mut().pop_front().unwrap_or(Ok(space()));
+        if imported.is_ok() && self.log_anchor.borrow().is_none() {
+            *self.log_anchor.borrow_mut() = Some(anchor("anchor", 1));
+        }
+        imported
+    }
+
+    async fn log_anchor(&self, _space: SpaceId) -> Result<Option<LogAnchor>, String> {
+        Ok(self.log_anchor.borrow().clone())
+    }
+
+    async fn person_removed(&self, _space: SpaceId) -> Result<bool, String> {
+        Ok(*self.removed.borrow())
+    }
+
+    async fn exchange(
+        &self,
+        _space: SpaceId,
+        anchor: &LogAnchor,
+    ) -> Result<SelectedHead, StepFailure> {
+        self.exchanged_with.borrow_mut().push(anchor.clone());
+        if let Some(moved) = self.anchor_after_exchange.borrow_mut().take() {
+            *self.log_anchor.borrow_mut() = Some(moved);
+        }
+        if *self.removed_after_exchange.borrow() {
+            *self.removed.borrow_mut() = true;
+        }
+        self.exchanges
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Ok(head(3)))
+    }
+
+    async fn confirm(
+        &self,
+        _space: SpaceId,
+        reported: &SelectedHead,
+        record: &JoinRecord,
+    ) -> Result<JoinConfirmation, String> {
+        let confirmation = self
+            .confirms
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(JoinConfirmation::Confirmed);
+        if confirmation == JoinConfirmation::Confirmed {
+            self.confirmed
+                .borrow_mut()
+                .push((*reported, record.clone()));
+        }
+        Ok(confirmation)
+    }
+
+    async fn save(&self, record: &JoinRecord) -> Result<(), String> {
+        self.saved.borrow_mut().push(record.clone());
+        Ok(())
+    }
+
+    async fn purge(&self, space: SpaceId) -> Result<(), String> {
+        self.purged.borrow_mut().push(space);
+        Ok(())
+    }
+}
+
+fn run<S: JoinSteps>(join: &mut Join, steps: &S) -> JoinProgress {
+    block_on(advance(join, steps)).unwrap()
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+#[test]
+fn a_join_waits_while_the_anchor_refuses_and_lapses_once_the_invitation_expires() {
+    let mut join = fresh();
+    let steps = Scripted {
+        now_ms: ENROLL_BY_MS,
+        ..Scripted::default()
+    };
+    assert_eq!(run(&mut join, &steps), JoinProgress::Waiting);
+    assert!(steps.saved.borrow().is_empty());
+    let expired = Scripted {
+        now_ms: ENROLL_BY_MS + 1,
+        ..Scripted::default()
+    };
+    assert_eq!(run(&mut join, &expired), JoinProgress::Ended);
+    assert_eq!(join.phase(), &JoinPhase::Ended(JoinEnd::Lapsed));
+    assert!(
+        expired
+            .saved
+            .borrow()
+            .iter()
+            .all(|record| record.status == JoinStatus::Ended(JoinEnd::Lapsed))
+    );
+    // Nothing was imported, so nothing is purged.
+    assert!(expired.purged.borrow().is_empty());
+}
+
+#[test]
+fn an_enrolled_join_imports_takes_the_anchor_from_the_log_and_confirms_with_it() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    assert_eq!(*steps.exchanged_with.borrow(), vec![anchor("anchor", 1)]);
+    let confirmed = steps.confirmed.borrow();
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].0, head(3));
+    assert_eq!(
+        confirmed[0].1.status,
+        JoinStatus::Joined {
+            anchor: anchor("anchor", 1)
+        }
+    );
+    // The import recorded the join as still waiting before the confirmation.
+    assert_eq!(steps.saved.borrow()[0].status, JoinStatus::Waiting);
+    assert!(join.is_usable());
+}
+
+#[test]
+fn a_head_that_does_not_extend_the_import_or_a_silent_anchor_leaves_the_join_confirming() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    steps
+        .confirms
+        .borrow_mut()
+        .push_back(JoinConfirmation::NotExtended);
+    assert_eq!(run(&mut join, &steps), JoinProgress::Confirming);
+    assert!(steps.confirmed.borrow().is_empty());
+    steps
+        .exchanges
+        .borrow_mut()
+        .push_back(Err(StepFailure::Transient("timed out".to_string())));
+    assert_eq!(run(&mut join, &steps), JoinProgress::Confirming);
+    assert!(!join.is_usable());
+    assert!(steps.purged.borrow().is_empty());
+    // A later answer that extends the import confirms it.
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+}
+
+#[test]
+fn a_handover_the_exchanged_records_bring_moves_the_confirmation_to_the_new_anchor() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    *steps.anchor_after_exchange.borrow_mut() = Some(anchor("next-anchor", 2));
+    // The head the old anchor reported confirms nothing once the log moved on.
+    assert_eq!(run(&mut join, &steps), JoinProgress::Confirming);
+    assert!(steps.confirmed.borrow().is_empty());
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    assert_eq!(
+        *steps.exchanged_with.borrow(),
+        vec![anchor("anchor", 1), anchor("next-anchor", 2)]
+    );
+    assert_eq!(
+        steps.confirmed.borrow()[0].1.status,
+        JoinStatus::Joined {
+            anchor: anchor("next-anchor", 2)
+        }
+    );
+}
+
+#[test]
+fn a_restart_after_the_import_resumes_confirming_with_the_held_anchor() {
+    let record = waiting();
+    let held = anchor("anchor", 1);
+    let mut join = Join::resume(&record, DEVICE, Some(&held)).unwrap();
+    let steps = Scripted::default();
+    *steps.log_anchor.borrow_mut() = Some(held.clone());
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    // No second import over the held space.
+    assert!(steps.fetches.borrow().is_empty());
+    assert_eq!(*steps.exchanged_with.borrow(), vec![held]);
+}
+
+#[test]
+fn a_refused_import_ends_the_join_and_purges_what_it_may_have_left() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps.fetches.borrow_mut().push_back(Ok(b"forged".to_vec()));
+    steps
+        .imports
+        .borrow_mut()
+        .push_back(Err(StepFailure::Final("forged".to_string())));
+    assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
+    assert_eq!(join.phase(), &JoinPhase::Ended(JoinEnd::Refused));
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+}
+
+#[test]
+fn a_transient_import_failure_retries_without_ending_the_join() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    steps
+        .imports
+        .borrow_mut()
+        .push_back(Err(StepFailure::Transient("busy".to_string())));
+    assert_eq!(run(&mut join, &steps), JoinProgress::Waiting);
+    assert!(matches!(join.phase(), JoinPhase::Importing { .. }));
+    // A refusal now, after the enrollment was seen, is a transient failure, not a lapse.
+    let later = Scripted {
+        now_ms: ENROLL_BY_MS + 1,
+        ..Scripted::default()
+    };
+    assert_eq!(run(&mut join, &later), JoinProgress::Waiting);
+    later
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    assert_eq!(run(&mut join, &later), JoinProgress::Joined);
+}
+
+#[test]
+fn a_removal_the_confirming_exchange_brings_ends_the_join_and_purges_the_space() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    *steps.removed_after_exchange.borrow_mut() = true;
+    assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
+    assert_eq!(join.phase(), &JoinPhase::Ended(JoinEnd::Removed));
+    assert!(steps.confirmed.borrow().is_empty());
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+}
+
+#[test]
+fn leaving_a_joined_space_records_the_end_and_drops_the_space() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    block_on(leave(&mut join, &steps)).unwrap();
+    assert_eq!(join.phase(), &JoinPhase::Ended(JoinEnd::Left));
+    assert_eq!(
+        steps.saved.borrow().last().unwrap().status,
+        JoinStatus::Ended(JoinEnd::Left)
+    );
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+    assert!(block_on(leave(&mut join, &steps)).is_err());
+}
+
+#[test]
+fn a_log_head_answer_is_bounded_before_it_is_trusted() {
+    assert_eq!(
+        reported_head(ControlMessage::SyncLogHeadIs {
+            revision: 4,
+            entry_hash: "ab".repeat(32),
+        }),
+        Ok(SelectedHead {
+            revision: 4,
+            entry_hash: [0xab; 32],
+        })
+    );
+    for answer in [
+        ControlMessage::SyncLogHeadIs {
+            revision: 0,
+            entry_hash: "ab".repeat(32),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: 4,
+            entry_hash: "AB".repeat(32),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: 4,
+            entry_hash: "ab".repeat(33),
+        },
+        ControlMessage::SyncForwarded {
+            proposals: Vec::new(),
+        },
+    ] {
+        assert!(reported_head(answer).is_err());
+    }
+}
+
+#[test]
+fn only_endpoints_a_lan_dial_may_target_are_kept() {
+    let kept = dialable(&[
+        "192.168.1.20:4500".to_string(),
+        "not an address".to_string(),
+        "8.8.8.8:4500".to_string(),
+        "192.168.1.20:0".to_string(),
+    ]);
+    assert_eq!(kept, vec!["192.168.1.20:4500".to_string()]);
+}

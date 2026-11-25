@@ -228,6 +228,10 @@ pub const HUB_REMOVED: &str = "hub_removed";
 /// see [`Engine::space_suspended`].
 pub const SPACE_CLOSED: &str = "space_closed";
 
+/// The error code of every sync request but record exchange for a space the hub joined from a
+/// checkpoint and has not confirmed with the anchor, see [`Engine::joining_head`].
+pub const SPACE_JOINING: &str = "space_joining";
+
 /// Whether the selected log `view` removed `device_id`. A device the log never enrolled is not
 /// removed.
 pub fn removes_device(view: &ganbaru_sync::AuthorizationView, device_id: &str) -> bool {
@@ -645,6 +649,19 @@ impl SyncHub {
                 return Err(HubError::rejected(
                     SPACE_CLOSED,
                     "the space is closed by its log or until an admin resolves a dropped bind",
+                ));
+            }
+            // A space this device joined from a checkpoint and has not confirmed with its
+            // anchor may hold a log a later entry ends, so it serves record exchange alone.
+            if engine
+                .joining_head(&mut conn, ctx.space)
+                .await
+                .map_err(read)?
+                .is_some()
+            {
+                return Err(HubError::rejected(
+                    SPACE_JOINING,
+                    "this device has not confirmed its join of the space with the anchor",
                 ));
             }
             if engine

@@ -1199,6 +1199,24 @@ fn baseline_leaves_out_rows_of_other_people_and_agents_and_names_them_before_the
                 .all(|(_, key, _)| key != TASK && key != PROJECT),
             "{named:?}"
         );
+        let refused = anchor
+            .engine
+            .check_shareable(
+                &mut anchor.conn,
+                parent,
+                &root(PROJECT),
+                &person().public_key(),
+            )
+            .await;
+        match refused {
+            Err(SyncError::Unrestatable(rows)) => assert!(
+                rows.iter().any(|row| row.table == chat::MESSAGES_TABLE
+                    && row.row_key == MESSAGE
+                    && !row.reason.is_empty()),
+                "{rows:?}"
+            ),
+            other => panic!("expected the message to be named, got {other:?}"),
+        }
 
         let mut shared = Shared::found(&mut anchor, PROJECT, 235).await;
         let space = shared.ctx.space;

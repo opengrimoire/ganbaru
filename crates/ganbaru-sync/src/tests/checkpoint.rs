@@ -16,7 +16,7 @@ use super::bind::{MESSAGE, agent_message_sql};
 use super::block_on;
 use super::containment::{next_op, receive};
 use super::people::{admit, guest, propose_in_child, proven_device, tls_identity};
-use super::projects::{PROJECT, project_sql, task_sql};
+use super::projects::{CREATED, PROJECT, project_sql, task_sql};
 use super::replica::{ANCHOR_DEVICE_ID, Identity, Replica, anchor_device_key, device_key, person};
 use super::seal_firewall::{NOTE_SQL, Shared, row_space, sealed_create};
 use crate::checkpoint::{
@@ -33,6 +33,8 @@ use ganbaru_sync_contracts::checkpoint::CheckpointError;
 const GUEST_VAULT: &str = "vault-guest";
 const GUEST_DEVICE: &str = "guest-desktop";
 const EDITOR_DEVICE: &str = "editor-desktop";
+/// A creation time no replica wrote.
+const FORGED: &str = "2027-02-02T00:00:00.000Z";
 
 /// A founder's shared space of [`PROJECT`] with a project and tasks sealed in it and a note in
 /// the founder's personal space, the guest it admits with `capabilities`, and the encryption
@@ -1145,7 +1147,7 @@ async fn revision_of(replica: &mut Replica, space: SpaceId) -> u64 {
 }
 
 /// A Create of `key` carrying the winning version of every group `replica` holds with the
-/// title replaced, as a writer that learned the key could seal before the baseline.
+/// title and creation time replaced, as a writer that learned the key could seal before the baseline.
 async fn racing_create(replica: &mut Replica, key: &str) -> Change {
     let table = replica
         .engine
@@ -1164,6 +1166,7 @@ async fn racing_create(replica: &mut Replica, key: &str) -> Change {
                 .iter()
                 .map(|field| match field {
                     Field::Text(text) if text == "Write" => Field::Text("Raced".into()),
+                    Field::Text(text) if text == CREATED => Field::Text(FORGED.into()),
                     other => other.clone(),
                 })
                 .collect();
@@ -1247,8 +1250,16 @@ fn a_racing_create_of_a_bound_row_waits_for_the_baseline_and_converges_with_a_gu
         assert_eq!(merge_state_in(&mut holder, space).await, state);
         assert_eq!(merge_state_in(&mut joiner, space).await, state);
         let expected = source.founder.scalar_text(title).await;
+        let created = "SELECT created_at FROM project_tasks WHERE id = 'task-1'";
+        let creation = source.founder.scalar_text(created).await;
+        assert_eq!(
+            creation.as_deref(),
+            Some(CREATED),
+            "the racing Create took the row over"
+        );
         for replica in [&mut source.founder, &mut holder, &mut joiner] {
             assert_eq!(replica.scalar_text(title).await, expected);
+            assert_eq!(replica.scalar_text(created).await, creation);
             replica.check_invariants().await;
         }
     });

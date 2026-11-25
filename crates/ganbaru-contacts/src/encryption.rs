@@ -52,6 +52,29 @@ impl PersonEncryptionKey {
     pub fn as_bytes(&self) -> &[u8; ENCRYPTION_KEY_BYTES] {
         &self.0
     }
+
+    /// The canonical encoding of the point the key decodes to. X25519 ignores the top bit and
+    /// reduces the coordinate modulo `p = 2^255 - 19`, so several byte strings decode to one
+    /// point; this form is the same for all of them.
+    pub fn canonical_bytes(&self) -> [u8; ENCRYPTION_KEY_BYTES] {
+        let mut bytes = self.0;
+        bytes[31] &= 0x7f;
+        // With the top bit clear, a coordinate is at least p only when it lies in p..=p+18:
+        // bytes 1 to 30 all 0xff, byte 31 0x7f, and byte 0 at least 0xed.
+        let at_least_p =
+            bytes[31] == 0x7f && bytes[1..31].iter().all(|byte| *byte == 0xff) && bytes[0] >= 0xed;
+        if at_least_p {
+            let low = bytes[0] - 0xed;
+            bytes = [0u8; ENCRYPTION_KEY_BYTES];
+            bytes[0] = low;
+        }
+        bytes
+    }
+
+    /// Whether both keys decode to the same point, whatever their encodings.
+    pub fn same_point(&self, other: &Self) -> bool {
+        self.canonical_bytes() == other.canonical_bytes()
+    }
 }
 
 impl fmt::Debug for PersonEncryptionKey {

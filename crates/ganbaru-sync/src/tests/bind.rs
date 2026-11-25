@@ -1391,6 +1391,68 @@ fn base_versions_sql(space: SpaceId) -> String {
     )
 }
 
+/// A row whose local delete is captured is not owed as a baseline restatement, since the seal
+/// publishes its deletion instead, while an uncovered sibling without one still makes the
+/// baseline due.
+#[test]
+fn a_captured_delete_does_not_make_the_baseline_due() {
+    block_on(async {
+        let (mut anchor, members) = vault(237, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let mut shared = Shared::found(&mut anchor, PROJECT, 237).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        member.pull(&mut anchor).await;
+        admin_member(&mut anchor, &mut shared, &mut member, 0x37).await;
+        let charter = shared.charter;
+        let Shared {
+            ctx,
+            anchor: old_anchor,
+            ..
+        } = shared;
+        anchor.hold(ctx, old_anchor);
+        anchor.enter(space);
+        member.pull(&mut anchor).await;
+        hand_over(&mut member, space, charter).await;
+        assert!(baseline_due(&mut member, space).await);
+
+        let owed = format!(
+            "SELECT r.table_id, r.row_key FROM sync_rows r
+             WHERE r.space_id = X'{}' AND r.state = 'live' AND r.creation_pending = 0
+                AND NOT EXISTS (SELECT 1 FROM sync_row_creations c JOIN sync_writers w
+                    ON w.writer_id = c.writer_id AND w.space_id = r.space_id
+                    WHERE c.table_id = r.table_id AND c.row_key = r.row_key)",
+            hex(space.as_bytes())
+        );
+        assert!(member.count(&format!("SELECT count(*) FROM ({owed})")).await >= 2);
+        let first = format!("{owed} ORDER BY r.table_id, r.row_key LIMIT 1");
+        // Every owed row but one carries a captured delete: the sibling keeps it due.
+        member
+            .exec(&format!(
+                "INSERT INTO sync_capture (table_id, row_key, mask, created, deleted,
+                    captured_at_ms)
+                 SELECT table_id, row_key, 0, 0, 1, 0 FROM ({owed})
+                 WHERE (table_id, row_key) NOT IN ({first})"
+            ))
+            .await;
+        assert!(baseline_due(&mut member, space).await);
+        // Once the last one carries a captured delete too, nothing is owed.
+        member
+            .exec(&format!(
+                "INSERT INTO sync_capture (table_id, row_key, mask, created, deleted,
+                    captured_at_ms)
+                 SELECT table_id, row_key, 0, 0, 1, 0 FROM ({first})"
+            ))
+            .await;
+        assert!(!baseline_due(&mut member, space).await);
+    });
+}
+
 /// Once a handover makes another device of the sharer the space's anchor, that device emits
 /// the baseline and the parent's anchor, no longer the space's, seals none.
 #[test]

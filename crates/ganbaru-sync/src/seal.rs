@@ -100,6 +100,9 @@ pub struct SealReport {
     /// The space is closed by its log or by an applied bind a later chain selection dropped,
     /// so nothing sealed, see [`Engine::space_recoveries`] and [`Engine::space_suspended`].
     pub suspended: bool,
+    /// The space was imported from a checkpoint and its anchor has not confirmed the join, so
+    /// nothing sealed and every capture stays, see [`Engine::joining_head`].
+    pub joining: bool,
 }
 
 impl SealReport {
@@ -114,6 +117,7 @@ impl SealReport {
     pub(crate) fn absorb(&mut self, other: Self) {
         self.more |= other.more;
         self.suspended |= other.suspended;
+        self.joining |= other.joining;
         self.sealed_ops += other.sealed_ops;
         self.changes += other.changes;
         self.last_seq = other.last_seq.or(self.last_seq);
@@ -1651,7 +1655,8 @@ impl Engine {
     /// changes, and [`MAX_BYTES_PER_SEAL`] change bytes; [`SealReport::more`] asks the caller
     /// to seal again at once. Captures held past `now_ms` stay captured;
     /// [`crate::hold::next_hold_expiry`] says when to seal them. A space a dropped bind closed
-    /// seals nothing and reports [`SealReport::suspended`].
+    /// seals nothing and reports [`SealReport::suspended`], and a space still joining seals
+    /// nothing and reports [`SealReport::joining`].
     pub async fn seal(
         &self,
         conn: &mut SqliteConnection,
@@ -1663,6 +1668,12 @@ impl Engine {
         if crate::bind::suspended(&mut tx, ctx.space).await? {
             return Ok(SealReport {
                 suspended: true,
+                ..SealReport::default()
+            });
+        }
+        if crate::joining::joining(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                joining: true,
                 ..SealReport::default()
             });
         }

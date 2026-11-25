@@ -1083,6 +1083,20 @@ pub async fn respond(
             )
             .await
         }
+        ControlMessage::SyncLogHead { .. } => {
+            let head = engine
+                .selected_head(conn, ctx.space)
+                .await
+                .map_err(failed)?
+                .ok_or_else(|| RecordRefusal::Invalid("the space selects no entry".to_string()))?;
+            Ok((
+                ControlMessage::SyncLogHeadIs {
+                    revision: head.revision,
+                    entry_hash: ganbaru_sync_contracts::ids::hex(&head.entry_hash),
+                },
+                false,
+            ))
+        }
         _ => Err(RecordRefusal::Invalid(
             "not a record exchange request".to_string(),
         )),

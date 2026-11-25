@@ -34,6 +34,7 @@ impl Engine {
     /// Commits nothing when neither is needed, so an idle pass does not wake waiting
     /// exchanges. More writers advanced than one header lists seal several acknowledgements in
     /// one transaction.
+    /// A space still joining seals nothing and reports [`SealReport::joining`].
     pub async fn acknowledge(
         &self,
         conn: &mut SqliteConnection,
@@ -42,6 +43,12 @@ impl Engine {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut tx = conn.begin().await?;
+        if crate::joining::joining(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                joining: true,
+                ..SealReport::default()
+            });
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         let id = writer.id();
         let row = log::writer(&mut tx, ctx.space, id).await?;

@@ -583,6 +583,19 @@ pub enum ControlMessage {
         missing_hashes: Vec<String>,
         missing_writers: Vec<String>,
     },
+    /// Authenticated: the head of the authorization log the receiver selects for the space, so
+    /// a device that joined from a checkpoint can confirm its imported log against the anchor.
+    /// Served like record exchange, whatever the log says of the requesting device.
+    SyncLogHead {
+        protocol_version: u16,
+        space_id: String,
+        device_id: String,
+    },
+    /// The last selected revision and the hex text of that entry's hash.
+    SyncLogHeadIs {
+        revision: u64,
+        entry_hash: String,
+    },
     /// Authenticated: the spaces the sender believes it shares with the receiver, each with
     /// the digest of what the sender stores in it. It opens a sync session, before any request
     /// that names a space.
@@ -682,7 +695,10 @@ impl ControlMessage {
     pub fn is_record_exchange(&self) -> bool {
         matches!(
             self,
-            Self::SyncRecords { .. } | Self::SyncRecordGet { .. } | Self::SyncRecordPush { .. }
+            Self::SyncRecords { .. }
+                | Self::SyncRecordGet { .. }
+                | Self::SyncRecordPush { .. }
+                | Self::SyncLogHead { .. }
         )
     }
 
@@ -766,6 +782,11 @@ impl ControlMessage {
                 ..
             }
             | Self::SyncRecordPush {
+                space_id,
+                device_id,
+                ..
+            }
+            | Self::SyncLogHead {
                 space_id,
                 device_id,
                 ..
@@ -1241,6 +1262,15 @@ impl ControlMessage {
                     return Err("sync record admission count is invalid".to_string());
                 }
             }
+            Self::SyncLogHead {
+                protocol_version,
+                space_id,
+                device_id,
+            } => validate_sync_peer(*protocol_version, space_id, device_id)?,
+            Self::SyncLogHeadIs {
+                revision,
+                entry_hash,
+            } => sync::validate_log_head(*revision, entry_hash)?,
             Self::SyncSpaces {
                 protocol_version,
                 device_id,

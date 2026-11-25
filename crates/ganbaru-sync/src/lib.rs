@@ -51,6 +51,7 @@ mod enforce;
 mod exclusion;
 mod fork;
 mod hydrate;
+mod joining;
 mod log;
 mod materialize;
 mod merge;
@@ -98,6 +99,7 @@ pub use exclusion::{
     LateChange, LateKind, MAX_EXCLUDED_ENTRIES_PER_WRITER, MAX_EXCLUDED_PER_WRITER,
 };
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
+pub use joining::{JoinConfirmation, SelectedHead};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
 pub use purge::{PurgeRefusal, PurgeReport};

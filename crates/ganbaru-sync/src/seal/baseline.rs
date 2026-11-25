@@ -714,6 +714,36 @@ pub(crate) async fn admit<'c>(
 }
 
 impl Engine {
+    /// Whether the local `device` owes the baseline of `space`: it emits the space's baseline,
+    /// see [`emits`], and a live uncovered row of the space is unjudged or judged restatable,
+    /// and its local delete is not captured: such a row seals its deletion instead, as
+    /// [`restatements`] leaves it out.
+    /// A seal emits it even when no capture is pending, so the emitter seals while this holds.
+    pub async fn baseline_due(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        device: &str,
+    ) -> SyncResult<bool> {
+        if !emits(conn, space, device).await? {
+            return Ok(false);
+        }
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM sync_rows r
+                WHERE r.space_id = ? AND r.state = 'live' AND {UNCOVERED}
+                    AND NOT EXISTS (SELECT 1 FROM sync_baseline_verdicts b
+                        WHERE b.space_id = r.space_id AND b.table_id = r.table_id
+                            AND b.row_key = r.row_key AND b.reason IS NOT NULL)
+                    AND NOT EXISTS (SELECT 1 FROM sync_capture k
+                        WHERE k.table_id = r.table_id AND k.row_key = r.row_key
+                            AND k.deleted = 1))"
+        );
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(space.as_bytes().as_slice())
+            .fetch_one(&mut *conn)
+            .await?)
+    }
+
     /// Checks that the baseline of a share of `root` out of `parent` by the person `sharer`
     /// would restate every row the share moves, before the share is proposed. Fails with
     /// [`SyncError::Unrestatable`] naming each row it could not restate: a row another person

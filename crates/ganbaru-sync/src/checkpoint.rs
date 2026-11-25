@@ -47,7 +47,7 @@ use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log;
 use crate::merge;
 use crate::seal::baseline;
-use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, local, materialize};
+use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, joining, local, materialize};
 
 /// Bytes of the length prefix of the charter, the operation count, and each operation.
 const LENGTH_PREFIX_BYTES: usize = 4;
@@ -465,6 +465,7 @@ impl Engine {
         }
         self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
         self.accept(&mut tx, &ctx, &opened, joiner).await?;
+        joining::record_joining(&mut tx, space).await?;
         let applied = log::applied_vector(&mut tx, space).await?;
         let child_spaces = child_spaces(&mut tx, space).await?;
         tx.commit().await?;

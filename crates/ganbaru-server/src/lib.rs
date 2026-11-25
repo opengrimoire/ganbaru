@@ -41,7 +41,8 @@ pub async fn serve(config: ServeConfig) -> Result<(), String> {
     let identity = RelayIdentity::load_or_create(&config.data_dir)?;
     let store = RelayStore::open(&config.data_dir.join(DATABASE_FILE), config.retention)
         .await?
-        .with_mailbox_policy(config.mailboxes);
+        .with_mailbox_policy(config.mailboxes)
+        .with_checkpoint_policy(config.checkpoints);
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|error| format!("listen on {}: {error}", config.listen))?;

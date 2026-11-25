@@ -1,0 +1,745 @@
+//! The join service: drives one device's [`Join`] of a shared space another person invited it
+//! to, from the acceptance to a confirmed copy of the space.
+//!
+//! [`Join`] owns every phase; this module only runs the step a phase asks for and reports its
+//! result back. The steps go through [`JoinSteps`], which [`LinkSteps`] implements over the
+//! member listener of the anchor:
+//!
+//! - Waiting for enrollment, the device fetches its checkpoint from the anchor the invitation
+//!   names, pinned to that anchor's certificate. The listener admits only devices a selected log
+//!   enrolls, so any failure before the fetch succeeds means the enrollment is not sequenced yet,
+//!   and the join lapses once the invitation expires. When the anchor is unreachable and the
+//!   inviter sent a relay grant, the device reads the checkpoint once through the relay instead;
+//!   any relay failure spends the grant and counts as unreachable, never as a refusal.
+//! - The import commits the space joining (see [`Engine::joining_head`]) and the anchor comes
+//!   from the imported selected log, never from the checkpoint server or the invitation.
+//! - Confirming, the device exchanges authorization records with the anchor the log it holds
+//!   names, follows a handover those records bring, and asks that anchor for the head of its
+//!   log. The join is confirmed only when this device selects that head and it extends the
+//!   imported one; the gate is cleared in the transaction that records the join as joined.
+//! - A join that ended after its import began purges the space and drops its keys.
+
+use crate::client::{PeerIds, SyncTransport};
+use crate::records::{RecordExchange, RecordSession, peer_class};
+use crate::service::transport::{MemberTransport, SyncDialer};
+use crate::writer::{SpaceFiles, SyncFiles};
+use ganbaru_collaboration::JoinStatus;
+use ganbaru_collaboration::{
+    CollaborationRecords, Join, JoinPhase, JoinRecord, LogAnchor, RecordKind, StoredRecord,
+    join_row,
+};
+use ganbaru_handoff::dial::validate_dial_endpoint;
+use ganbaru_handoff::pairing::PairingManager;
+use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
+use ganbaru_sync::{Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext};
+use ganbaru_sync_contracts::ids::{hex, parse_hex};
+use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SpaceId};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// Why a fetch of the checkpoint did not return bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchFailure {
+    /// The anchor could not be reached, refused the connection, or refused the request: before
+    /// the enrollment is seen this is still waiting.
+    Unreachable(String),
+    /// The checkpoint the anchor served is malformed.
+    Invalid(String),
+}
+
+/// Why a step that talks to the anchor failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepFailure {
+    /// A later attempt may succeed.
+    Transient(String),
+    /// The step can never succeed: the join ends refused.
+    Final(String),
+}
+
+/// The steps a join runs. Each one does its work and reports what it found; none changes the
+/// phase of the join.
+#[allow(async_fn_in_trait)]
+pub trait JoinSteps {
+    /// The current time in Unix milliseconds.
+    fn now_ms(&self) -> i64;
+
+    /// Fetches the checkpoint of `join` from the anchor the invitation names.
+    async fn fetch(&self, join: &Join) -> Result<Vec<u8>, FetchFailure>;
+
+    /// Imports `bytes` as the space of `join`, which leaves it joining, and returns the space.
+    async fn import(&self, join: &Join, bytes: &[u8]) -> Result<SpaceId, StepFailure>;
+
+    /// The anchor the selected log of `space` this device holds names, `None` while it holds
+    /// no log of the space.
+    async fn log_anchor(&self, space: SpaceId) -> Result<Option<LogAnchor>, String>;
+
+    /// Whether the selected log of `space` this device holds removes the person.
+    async fn person_removed(&self, space: SpaceId) -> Result<bool, String>;
+
+    /// Exchanges authorization records with `anchor` and returns the head of the log it
+    /// selects.
+    async fn exchange(
+        &self,
+        space: SpaceId,
+        anchor: &LogAnchor,
+    ) -> Result<SelectedHead, StepFailure>;
+
+    /// Confirms the join of `space` against `reported` and, when that holds, saves `record` in
+    /// the same transaction.
+    async fn confirm(
+        &self,
+        space: SpaceId,
+        reported: &SelectedHead,
+        record: &JoinRecord,
+    ) -> Result<JoinConfirmation, String>;
+
+    /// Saves the record of the join, ranked against the stored one.
+    async fn save(&self, record: &JoinRecord) -> Result<(), String>;
+
+    /// Removes everything of `space` from this device: rows, log, and writer files. A space
+    /// this device no longer holds purges as a no-op, so a purge a crash interrupted runs again.
+    async fn purge(&self, space: SpaceId) -> Result<(), String>;
+}
+
+/// What one [`advance`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinProgress {
+    /// The join waits for the anchor to sequence the enrollment.
+    Waiting,
+    /// The space is imported and waits for a confirming exchange.
+    Confirming,
+    /// The space is usable.
+    Joined,
+    /// The join ended; the space, if any, is purged.
+    Ended,
+}
+
+/// Runs the step the phase of `join` asks for, then the ones that follow while each succeeds,
+/// and saves the record whenever the phase changes. A step that fails leaves the join in its
+/// phase for the next pass.
+pub async fn advance<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<JoinProgress, String> {
+    if matches!(
+        join.phase(),
+        JoinPhase::Importing { .. } | JoinPhase::Confirming { .. } | JoinPhase::Joined
+    ) && steps.person_removed(join.space()).await?
+    {
+        join.removed();
+    }
+    if matches!(
+        join.phase(),
+        JoinPhase::AwaitingEnrollment | JoinPhase::Importing { .. }
+    ) {
+        import(join, steps).await?;
+    }
+    if matches!(join.phase(), JoinPhase::Confirming { .. }) {
+        confirm(join, steps).await?;
+    }
+    Ok(match join.phase() {
+        JoinPhase::AwaitingEnrollment | JoinPhase::Importing { .. } => JoinProgress::Waiting,
+        JoinPhase::Confirming { .. } => JoinProgress::Confirming,
+        JoinPhase::Joined => JoinProgress::Joined,
+        JoinPhase::Ended(_) => {
+            steps.save(&join.record()).await?;
+            if join.needs_purge() {
+                steps.purge(join.space()).await?;
+            }
+            JoinProgress::Ended
+        }
+    })
+}
+
+/// The person leaves the space: the join ends as left, its record is saved, and the space and
+/// its keys leave this device.
+pub async fn leave<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<(), String> {
+    join.left()
+        .map_err(|error| format!("leave the space: {error:?}"))?;
+    steps.save(&join.record()).await?;
+    if join.needs_purge() {
+        steps.purge(join.space()).await?;
+    }
+    Ok(())
+}
+
+async fn import<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<(), String> {
+    let order = |error| format!("join step out of order: {error:?}");
+    let bytes = match steps.fetch(join).await {
+        Ok(bytes) => bytes,
+        Err(failure) => {
+            match join.phase() {
+                JoinPhase::AwaitingEnrollment => {
+                    if join.lapse(steps.now_ms()) {
+                        steps.save(&join.record()).await?;
+                    }
+                }
+                JoinPhase::Importing { attempt } => {
+                    let transient = matches!(failure, FetchFailure::Unreachable(_));
+                    join.failed(*attempt, transient).map_err(order)?;
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+    };
+    let attempt = match join.phase() {
+        JoinPhase::AwaitingEnrollment => join.enrollment_seen().map_err(order)?,
+        JoinPhase::Importing { attempt } => *attempt,
+        _ => return Ok(()),
+    };
+    let imported = match steps.import(join, &bytes).await {
+        Ok(imported) => imported,
+        Err(StepFailure::Transient(_)) => {
+            join.failed(attempt, true).map_err(order)?;
+            return Ok(());
+        }
+        Err(StepFailure::Final(_)) => {
+            join.failed(attempt, false).map_err(order)?;
+            return Ok(());
+        }
+    };
+    let space = imported;
+    let Some(anchor) = steps.log_anchor(space).await? else {
+        join.failed(attempt, false).map_err(order)?;
+        return Ok(());
+    };
+    let charter = join.charter();
+    if join.imported(attempt, space, charter, anchor).is_err() {
+        join.failed(attempt, false).map_err(order)?;
+        return Ok(());
+    }
+    steps.save(&join.record()).await
+}
+
+async fn confirm<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<(), String> {
+    let order = |error| format!("join step out of order: {error:?}");
+    let space = join.space();
+    follow_anchor(join, steps).await?;
+    let JoinPhase::Confirming { attempt, anchor } = join.phase().clone() else {
+        return Ok(());
+    };
+    let reported = match steps.exchange(space, &anchor).await {
+        Ok(reported) => reported,
+        Err(StepFailure::Transient(_)) => {
+            join.failed(attempt, true).map_err(order)?;
+            return Ok(());
+        }
+        Err(StepFailure::Final(_)) => {
+            join.failed(attempt, false).map_err(order)?;
+            return Ok(());
+        }
+    };
+    // The records just exchanged may remove the person or hand the log to another anchor;
+    // the head the old anchor reported then confirms nothing.
+    if steps.person_removed(space).await? {
+        join.removed();
+        return Ok(());
+    }
+    if follow_anchor(join, steps).await? {
+        return Ok(());
+    }
+    let mut confirmed = join.clone();
+    confirmed.exchanged(attempt, &anchor).map_err(order)?;
+    if steps.confirm(space, &reported, &confirmed.record()).await? == JoinConfirmation::Confirmed {
+        *join = confirmed;
+    }
+    Ok(())
+}
+
+/// Moves a confirming join to the anchor the log this device holds names now. Returns whether
+/// it moved.
+async fn follow_anchor<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<bool, String> {
+    let JoinPhase::Confirming { anchor, .. } = join.phase() else {
+        return Ok(false);
+    };
+    let Some(current) = steps.log_anchor(join.space()).await? else {
+        return Ok(false);
+    };
+    if &current == anchor {
+        return Ok(false);
+    }
+    join.anchor_moved(current)
+        .map_err(|error| format!("join step out of order: {error:?}"))?;
+    Ok(true)
+}
+
+/// The anchor `view` names, with the certificate pin its enrollment recorded.
+pub fn anchor_of(view: &ganbaru_sync::AuthorizationView) -> Option<LogAnchor> {
+    view.devices
+        .iter()
+        .find(|device| {
+            device.device_id == view.anchor_device_id && device.removed_revision.is_none()
+        })
+        .map(|device| LogAnchor {
+            device_id: device.device_id.clone(),
+            tls_fingerprint: device.tls_fingerprint,
+        })
+}
+
+/// The dialable endpoints among `endpoints`: those that parse as socket addresses of a shape
+/// a LAN dial may target. The dialer authorizes each target again before it connects.
+pub fn dialable(endpoints: &[String]) -> Vec<String> {
+    endpoints
+        .iter()
+        .filter(|endpoint| {
+            endpoint
+                .parse::<SocketAddr>()
+                .is_ok_and(|address| validate_dial_endpoint(address).is_ok())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Where the join can reach an anchor: the endpoints a device is known at.
+pub trait AnchorEndpoints: Send + Sync {
+    /// Endpoints of `device_id`, empty when none are known.
+    fn endpoints(&self, device_id: &str) -> Vec<String>;
+}
+
+/// The join steps of a device over the member listener of the anchor.
+pub struct LinkSteps<'a> {
+    pub pool: &'a SqlitePool,
+    pub engine: &'a Engine,
+    /// The vault this device replicates.
+    pub vault_id: &'a str,
+    /// This device's handoff device id.
+    pub device_id: &'a str,
+    /// The device key the joining device's certificate names.
+    pub device_key: &'a ganbaru_sync_contracts::DevicePublicKey,
+    /// The encryption key a checkpoint for this device is sealed to.
+    pub recipient: &'a EncryptionKeyPair,
+    pub manager: &'a PairingManager,
+    pub dialer: Arc<dyn SyncDialer>,
+    /// The anchor the invitation names, which serves the checkpoint.
+    pub invited_anchor: &'a ganbaru_collaboration::AnchorAddress,
+    /// Endpoints of anchors the log names later.
+    pub endpoints: &'a dyn AnchorEndpoints,
+    pub records: &'a RecordExchange,
+    /// The device-local sync files whose writer state of a purged space is removed.
+    pub files: &'a SyncFiles,
+    /// A checkpoint grant the inviter sent for this join, spent by the first fetch through it.
+    pub relay_grant: &'a std::sync::Mutex<Option<RelayGrantSource>>,
+    /// Whether loopback relay addresses are dialed; release builds refuse them.
+    pub loopback: ganbaru_handoff::dial::LoopbackPolicy,
+}
+
+/// Where a granted checkpoint waits: the relay and the grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayGrantSource {
+    pub target: crate::relay::RelayTarget,
+    pub checkpoint: crate::relay::RelayCheckpoint,
+}
+
+impl LinkSteps<'_> {
+    fn transport(&self, anchor: &LogAnchor) -> MemberTransport {
+        let endpoints = if anchor.device_id == self.invited_anchor.device_id
+            && anchor.tls_fingerprint == self.invited_anchor.tls_fingerprint
+        {
+            self.invited_anchor.endpoints.clone()
+        } else {
+            self.endpoints.endpoints(&anchor.device_id)
+        };
+        MemberTransport {
+            manager: self.manager.clone(),
+            device_id: anchor.device_id.clone(),
+            endpoints: dialable(&endpoints),
+            fingerprint: hex(&anchor.tls_fingerprint),
+            dialer: self.dialer.clone(),
+        }
+    }
+
+    fn ids(&self, space: SpaceId) -> PeerIds {
+        PeerIds {
+            vault_id: self.vault_id.to_string(),
+            space_id: space.to_hex(),
+            device_id: self.device_id.to_string(),
+        }
+    }
+
+    async fn conn(&self) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, String> {
+        self.pool
+            .acquire()
+            .await
+            .map_err(|error| format!("acquire sync connection: {error}"))
+    }
+
+    async fn context(&self, space: SpaceId) -> Result<Option<SpaceContext>, String> {
+        let mut conn = self.conn().await?;
+        let contexts = ganbaru_sync::local::space_contexts(&mut conn, self.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?;
+        Ok(contexts.into_iter().find(|ctx| ctx.space == space))
+    }
+
+    async fn view(
+        &self,
+        space: SpaceId,
+    ) -> Result<Option<ganbaru_sync::AuthorizationView>, String> {
+        let Some(ctx) = self.context(space).await? else {
+            return Ok(None);
+        };
+        let mut conn = self.conn().await?;
+        self.engine
+            .authorization(&mut conn, &ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))
+    }
+}
+
+impl JoinSteps for LinkSteps<'_> {
+    fn now_ms(&self) -> i64 {
+        crate::now_ms()
+            .ok()
+            .and_then(|now| i64::try_from(now).ok())
+            .unwrap_or(i64::MAX)
+    }
+
+    async fn fetch(&self, join: &Join) -> Result<Vec<u8>, FetchFailure> {
+        let anchor = LogAnchor {
+            device_id: self.invited_anchor.device_id.clone(),
+            tls_fingerprint: self.invited_anchor.tls_fingerprint,
+        };
+        let direct =
+            crate::checkpoint::fetch_checkpoint(&self.transport(&anchor), &self.ids(join.space()))
+                .await
+                .map_err(|refusal| match refusal {
+                    crate::checkpoint::FetchRefusal::Invalid(message) => {
+                        FetchFailure::Invalid(message)
+                    }
+                    other => FetchFailure::Unreachable(format!("{other:?}")),
+                });
+        let failure = match direct {
+            Ok(bytes) => return Ok(bytes),
+            Err(failure) => failure,
+        };
+        // A grant is single use, so it leaves the join whatever the fetch does. Every relay
+        // failure is transient: a relay cannot end a join, and the inviter grants again.
+        let grant = self
+            .relay_grant
+            .lock()
+            .map_err(|_| FetchFailure::Unreachable("checkpoint grant lock poisoned".to_string()))?
+            .take();
+        let Some(grant) = grant else {
+            return Err(failure);
+        };
+        crate::relay::fetch_relay_checkpoint(&grant.target, self.loopback, &grant.checkpoint)
+            .await
+            .map_err(|error| FetchFailure::Unreachable(format!("relay checkpoint: {error}")))
+    }
+
+    async fn import(&self, join: &Join, bytes: &[u8]) -> Result<SpaceId, StepFailure> {
+        let now = crate::now_ms().map_err(StepFailure::Transient)?;
+        let mut conn = self.conn().await.map_err(StepFailure::Transient)?;
+        self.engine
+            .import_checkpoint(
+                &mut conn,
+                bytes,
+                self.recipient,
+                &join.charter(),
+                Joiner {
+                    device_id: self.device_id,
+                    device_key: self.device_key,
+                },
+                now,
+            )
+            .await
+            .map_err(|error| match error {
+                ganbaru_sync::SyncError::Checkpoint(refusal) => {
+                    StepFailure::Final(format!("import checkpoint: {refusal:?}"))
+                }
+                other => StepFailure::Transient(format!("import checkpoint: {other}")),
+            })
+            .map(|imported| imported.ctx.space)
+    }
+
+    async fn log_anchor(&self, space: SpaceId) -> Result<Option<LogAnchor>, String> {
+        Ok(self.view(space).await?.as_ref().and_then(anchor_of))
+    }
+
+    async fn person_removed(&self, space: SpaceId) -> Result<bool, String> {
+        let Some(view) = self.view(space).await? else {
+            return Ok(false);
+        };
+        Ok(view
+            .devices
+            .iter()
+            .find(|device| device.device_id == self.device_id)
+            .is_some_and(|device| device.removed_revision.is_some()))
+    }
+
+    async fn exchange(
+        &self,
+        space: SpaceId,
+        anchor: &LogAnchor,
+    ) -> Result<SelectedHead, StepFailure> {
+        let ctx = self
+            .context(space)
+            .await
+            .map_err(StepFailure::Transient)?
+            .ok_or_else(|| StepFailure::Transient("the space is not held".to_string()))?;
+        let transport = self.transport(anchor);
+        let ids = self.ids(space);
+        let class = {
+            let mut conn = self.conn().await.map_err(StepFailure::Transient)?;
+            peer_class(self.engine, &mut conn, &ctx, &anchor.device_id)
+                .await
+                .map_err(|error| StepFailure::Transient(error.to_string()))?
+        };
+        RecordSession {
+            transport: &transport,
+            ids: &ids,
+            engine: self.engine,
+            pool: self.pool,
+            ctx: &ctx,
+            state: self.records,
+            peer: &anchor.device_id,
+            peer_class: class,
+        }
+        .exchange()
+        .await
+        .map_err(StepFailure::Transient)?;
+        let answer = transport
+            .request(ControlMessage::SyncLogHead {
+                protocol_version: PROTOCOL_VERSION,
+                space_id: ids.space_id.clone(),
+                device_id: ids.device_id.clone(),
+            })
+            .await
+            .map_err(StepFailure::Transient)?;
+        reported_head(answer).map_err(StepFailure::Transient)
+    }
+
+    async fn confirm(
+        &self,
+        space: SpaceId,
+        reported: &SelectedHead,
+        record: &JoinRecord,
+    ) -> Result<JoinConfirmation, String> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| format!("start a join confirmation: {error}"))?;
+        let confirmation = self
+            .engine
+            .confirm_join(&mut tx, space, reported)
+            .await
+            .map_err(|error| format!("confirm the join: {error}"))?;
+        if confirmation == JoinConfirmation::Confirmed {
+            upsert(&mut tx, &join_row(record)).await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| format!("commit the join confirmation: {error}"))?;
+        Ok(confirmation)
+    }
+
+    async fn save(&self, record: &JoinRecord) -> Result<(), String> {
+        let mut conn = self.conn().await?;
+        upsert(&mut conn, &join_row(record)).await.map(|_| ())
+    }
+
+    async fn purge(&self, space: SpaceId) -> Result<(), String> {
+        purge_held_space(self.pool, self.engine, self.files, self.device_id, space)
+            .await?
+            .map_err(|refusal| format!("purge the space: {}", purge_refusal_message(refusal)))
+    }
+}
+
+/// Removes everything of `space` from this device: its rows and log through
+/// [`Engine::purge_space`], then this installation's writer files of the space and their
+/// directory. A space this device no longer holds purges as a no-op, so a purge a crash
+/// interrupted runs again. Writer keys derive from the vault root secret at a fresh index for
+/// every writer, so no key is removed and a later join of the space never reuses a writer.
+/// Returns why the engine refused, which leaves every file in place.
+pub async fn purge_held_space(
+    pool: &SqlitePool,
+    engine: &Engine,
+    files: &SyncFiles,
+    device_id: &str,
+    space: SpaceId,
+) -> Result<Result<(), PurgeRefusal>, String> {
+    if space == SpaceId::personal(&files.vault_id) {
+        return Ok(Err(PurgeRefusal::Personal));
+    }
+    {
+        let mut conn = pool
+            .acquire()
+            .await
+            .map_err(|error| format!("acquire sync connection: {error}"))?;
+        let ctx = ganbaru_sync::local::space_contexts(&mut conn, &files.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?
+            .into_iter()
+            .find(|ctx| ctx.space == space);
+        if let Some(ctx) = ctx
+            && let Err(refusal) = engine
+                .purge_space(&mut conn, &ctx, device_id)
+                .await
+                .map_err(|error| format!("purge the space: {error}"))?
+        {
+            return Ok(Err(refusal));
+        }
+    }
+    let files = files.space(&space);
+    super::blocking(move || remove_space_files(&files)).await?;
+    Ok(Ok(()))
+}
+
+/// Removes this installation's writer state of a purged space and the directory that held it.
+fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
+    crate::reset::remove_installation_state(files)?;
+    match std::fs::remove_dir_all(files.space_directory()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("remove the files of a purged space: {error}")),
+    }
+}
+
+/// Why a purge was refused, naming the referencing table when a row outside the space keeps
+/// one of its rows.
+pub fn purge_refusal_message(refusal: PurgeRefusal) -> String {
+    match refusal {
+        PurgeRefusal::Personal => "the personal space is never purged".to_string(),
+        PurgeRefusal::Anchor => "this device anchors the space".to_string(),
+        PurgeRefusal::HasChildren => "another space names the space as its parent".to_string(),
+        PurgeRefusal::ReferencedFrom(table) => {
+            format!("a row of {table} outside the space references a row of it")
+        }
+    }
+}
+
+/// The spaces whose join on `device_id` ended and that no open join of the device names
+/// again: the join was refused, removed, left, or lapsed. Such a space seals, exchanges, and
+/// serves nothing on the device, and every pass purges it until the purge succeeds.
+pub fn ended_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<SpaceId> {
+    let mine = || {
+        stored
+            .joins
+            .values()
+            .filter(move |record| record.device == device_id)
+    };
+    let open: BTreeSet<SpaceId> = mine()
+        .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
+        .map(|record| record.space)
+        .collect();
+    mine()
+        .filter(|record| matches!(record.status, JoinStatus::Ended(_)))
+        .map(|record| record.space)
+        .filter(|space| !open.contains(space))
+        .collect()
+}
+
+/// The ended spaces of `device_id`, see [`ended_spaces`], read from the stored records.
+pub async fn load_ended_spaces(
+    pool: &SqlitePool,
+    device_id: &str,
+) -> Result<BTreeSet<SpaceId>, String> {
+    Ok(ended_spaces(&load_records(pool).await?, device_id))
+}
+
+/// The head a [`ControlMessage::SyncLogHeadIs`] answer reports, after its bounds hold.
+pub fn reported_head(answer: ControlMessage) -> Result<SelectedHead, String> {
+    answer
+        .validate()
+        .map_err(|error| format!("the anchor answered a malformed log head: {error}"))?;
+    match answer {
+        ControlMessage::SyncLogHeadIs {
+            revision,
+            entry_hash,
+        } => {
+            let entry_hash: Digest32 = parse_hex(&entry_hash)
+                .ok_or_else(|| "the anchor answered a malformed log head".to_string())?;
+            Ok(SelectedHead {
+                revision,
+                entry_hash,
+            })
+        }
+        ControlMessage::Error { code, message, .. } => Err(format!(
+            "the anchor refused the log head: {code}: {message}"
+        )),
+        _ => Err("the anchor answered the log head with another message".to_string()),
+    }
+}
+
+#[derive(FromRow)]
+struct Row {
+    key: String,
+    kind: String,
+    record: String,
+    state: String,
+}
+
+/// Loads and decodes every collaboration record in `collaboration_records`. Rows that do not
+/// decode are listed in [`CollaborationRecords::undecodable`] and left untouched.
+pub async fn load_records(pool: &SqlitePool) -> Result<CollaborationRecords, String> {
+    let rows: Vec<Row> =
+        sqlx::query_as("SELECT key, kind, record, state FROM collaboration_records ORDER BY key")
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("failed to read collaboration records: {error}"))?;
+    let mut unknown_kinds = Vec::new();
+    let stored: Vec<StoredRecord> = rows
+        .into_iter()
+        .filter_map(|row| match RecordKind::parse(&row.kind) {
+            Some(kind) => Some(StoredRecord {
+                key: row.key,
+                kind,
+                record: row.record,
+                state: row.state,
+            }),
+            None => {
+                unknown_kinds.push(row.key);
+                None
+            }
+        })
+        .collect();
+    let mut records = CollaborationRecords::from_rows(stored);
+    records.undecodable.extend(unknown_kinds);
+    Ok(records)
+}
+
+/// Writes every record of `records` whose row is new or whose state outranks the stored one,
+/// in one transaction, and returns the keys of the rows it wrote. A stored state of the same or
+/// a higher rank stays, so a save from a stale copy never moves a record back or swaps one
+/// final state for another. The write is a compare and set: a caller sends the proposal, grant,
+/// or approval a new state stands for only when its key is returned.
+pub async fn save_records(
+    pool: &SqlitePool,
+    records: &CollaborationRecords,
+) -> Result<Vec<String>, String> {
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| format!("failed to start a collaboration save: {error}"))?;
+    let mut written = Vec::new();
+    for row in records.rows() {
+        if upsert(&mut transaction, &row).await? {
+            written.push(row.key);
+        }
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| format!("failed to commit collaboration records: {error}"))?;
+    Ok(written)
+}
+
+async fn upsert(connection: &mut SqliteConnection, row: &StoredRecord) -> Result<bool, String> {
+    let written = sqlx::query(
+        "INSERT INTO collaboration_records (key, kind, record, state) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET state = excluded.state
+         WHERE substr(collaboration_records.state, 1, 2) < substr(excluded.state, 1, 2)",
+    )
+    .bind(&row.key)
+    .bind(row.kind.as_str())
+    .bind(&row.record)
+    .bind(&row.state)
+    .execute(connection)
+    .await
+    .map_err(|error| format!("failed to write collaboration record {}: {error}", row.key))?;
+    Ok(written.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests;

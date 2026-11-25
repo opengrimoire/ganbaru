@@ -800,5 +800,6 @@ async fn assets_store_read_and_expire_in_order_of_last_read() {
     assert_eq!(store.state(&space).await.unwrap().stored_bytes, 0);
 }
 
+mod checkpoint;
 mod mailbox;
 mod tls;

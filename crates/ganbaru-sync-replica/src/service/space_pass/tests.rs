@@ -1154,6 +1154,52 @@ fn shared_spaces_start_key_epochs_every_device_opens() {
     });
 }
 
+#[test]
+fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("one", 0).await;
+        let order_key = OrderKey::rank(1).expect("order key").into_string();
+        let statements = [
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, created_at, updated_at)
+             VALUES ('agent-1', 'ai_agent', 'Agent', ?1, ?1)",
+            "INSERT INTO chat_conversations
+                (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES ('conversation-a', 'one', 'channel', ?1, ?1, ?1)",
+            "INSERT INTO chat_conversation_items
+                (id, conversation_id, item_kind, order_key, created_at)
+             VALUES ('message-a', 'conversation-a', 'message', ?2, ?1)",
+            "INSERT INTO chat_communication_messages
+                (item_id, author_participant_id, created_at, author_label_snapshot)
+             VALUES ('message-a', 'agent-1', ?1, 'Agent')",
+        ];
+        for statement in statements {
+            sqlx::query(statement)
+                .bind(TIMESTAMP)
+                .bind(&order_key)
+                .execute(&pair.coordinator.pool)
+                .await
+                .expect("insert an agent's message");
+        }
+        pair.settle().await;
+        let before = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_shared_space("one".to_string())
+            .expect("request shared space");
+        pair.coordinator.pass().await;
+        let refusal = answer
+            .await
+            .expect("founding answered")
+            .expect_err("the share is refused");
+        assert!(refusal.contains("message-a"), "{refusal}");
+        let after = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+        assert_eq!(after.revision, before.revision, "nothing was proposed");
+    });
+}
+
 /// The selected log of `space` on `device`.
 async fn view_of(device: &Device, space: SpaceId) -> ganbaru_sync::AuthorizationView {
     let mut conn = acquire(&device.pool).await.expect("connection");
@@ -1613,5 +1659,166 @@ fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_sp
             pair.member.count("project_tasks", "after-recovery").await,
             1
         );
+    });
+}
+
+/// Stores an ended join of `space` on `device`, as a join that ended before its purge ran
+/// leaves it.
+async fn end_join(device: &Device, space: SpaceId) {
+    use ganbaru_collaboration::{
+        CollaborationRecords, InvitationId, JoinEnd, JoinRecord, JoinStatus,
+    };
+    let record = JoinRecord {
+        invitation: InvitationId::generate().expect("invitation id"),
+        device: device.host.device_id().expect("device id"),
+        space,
+        charter: [0x42; 32],
+        scope: None,
+        enroll_by_ms: 0,
+        status: JoinStatus::Ended(JoinEnd::Left),
+    };
+    let mut records = CollaborationRecords::default();
+    records.joins.insert(record.invitation, record);
+    crate::service::join::save_records(&device.pool, &records)
+        .await
+        .expect("save the ended join");
+}
+
+async fn holds_space(device: &Device, space: SpaceId) -> bool {
+    let mut conn = device.pool.acquire().await.expect("acquire");
+    ganbaru_sync::local::space_contexts(&mut conn, VAULT_ID)
+        .await
+        .expect("read spaces")
+        .iter()
+        .any(|ctx| ctx.space == space)
+}
+
+async fn pending_captures(device: &Device) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture")
+        .fetch_one(&device.pool)
+        .await
+        .expect("count captures")
+}
+
+fn space_status(device: &Device, space: SpaceId) -> super::SpaceStatus {
+    device
+        .runtime
+        .space_statuses()
+        .into_iter()
+        .find(|status| status.space == space)
+        .expect("space status")
+}
+
+#[test]
+fn a_joining_space_keeps_its_captures_until_the_join_is_confirmed() {
+    block_on(|| async {
+        let (pair, one, _two) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        sqlx::query(
+            "INSERT INTO sync_space_joins (space_id, revision, entry_hash) VALUES (?, 1, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind([7u8; 32].as_slice())
+        .execute(&pair.member.pool)
+        .await
+        .expect("mark the space joining");
+        pair.member.add_task("one", "gated-task", 0).await;
+        for _ in 0..3 {
+            pair.member.pass().await;
+            pair.coordinator.pass().await;
+        }
+        assert_eq!(pending_captures(&pair.member).await, 1);
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "gated-task").await,
+            0
+        );
+        let status = space_status(&pair.member, space);
+        assert!(status.joining);
+        assert_eq!(status.problem, None);
+
+        sqlx::query("DELETE FROM sync_space_joins WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .execute(&pair.member.pool)
+            .await
+            .expect("confirm the join");
+        pair.settle().await;
+        assert_eq!(pending_captures(&pair.member).await, 0);
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "gated-task").await,
+            1
+        );
+    });
+}
+
+#[test]
+fn a_left_space_the_engine_refuses_to_purge_stops_and_reports_why() {
+    block_on(|| async {
+        let (pair, one, two) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        end_join(&pair.coordinator, space).await;
+        pair.coordinator.pass().await;
+        let status = space_status(&pair.coordinator, space);
+        assert!(status.left);
+        assert_eq!(
+            status.purge_refusal,
+            Some(ganbaru_sync::PurgeRefusal::Anchor)
+        );
+        assert!(holds_space(&pair.coordinator, space).await);
+
+        // The coordinator neither serves the left space nor seals into it, while the other
+        // shared space still moves.
+        pair.member.add_task("one", "member-task", 0).await;
+        pair.member.add_task("two", "two-task", 0).await;
+        pair.coordinator.add_task("one", "desk-task", 1).await;
+        for _ in 0..4 {
+            pair.member.pass().await;
+            pair.coordinator.pass().await;
+        }
+        assert_eq!(
+            pair.coordinator.count("project_tasks", "member-task").await,
+            0
+        );
+        assert_eq!(pair.member.count("project_tasks", "desk-task").await, 0);
+        assert_eq!(pair.coordinator.count("project_tasks", "two-task").await, 1);
+        assert_ne!(two.charter.space, space);
+        // The purge is retried every pass and refused each time.
+        let status = space_status(&pair.coordinator, space);
+        assert_eq!(
+            status.purge_refusal,
+            Some(ganbaru_sync::PurgeRefusal::Anchor)
+        );
+    });
+}
+
+#[test]
+fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
+    block_on(|| async {
+        let (pair, one, _two) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        let files = pair
+            .member
+            .host
+            .sync_files(VAULT_ID)
+            .expect("sync files")
+            .space(&space);
+        assert!(files.space_directory().exists());
+        assert!(files.record_path().exists());
+        // The ended join was saved, and the device stopped before the purge ran.
+        end_join(&pair.member, space).await;
+        pair.member.pass().await;
+        assert!(!holds_space(&pair.member, space).await);
+        assert!(!files.record_path().exists());
+        assert!(!files.space_directory().exists());
+        assert_eq!(pair.member.count("projects", "one").await, 0);
+        assert!(
+            pair.member
+                .runtime
+                .space_statuses()
+                .iter()
+                .all(|status| status.space != space)
+        );
+        // A purge with nothing left to remove succeeds again.
+        pair.member.pass().await;
+        assert_eq!(pair.member.status().state(), SyncState::Idle);
     });
 }

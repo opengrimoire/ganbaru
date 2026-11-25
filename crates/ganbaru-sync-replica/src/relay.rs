@@ -9,9 +9,11 @@
 //! entries the relay serves are offered to the record store, which keeps only what verifies.
 
 mod assets;
+mod checkpoint;
 mod connection;
 pub mod mailbox;
 
+pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{Connection, claim_space, probe, remove_space};
 
 use crate::assets::AssetStore;
@@ -222,7 +224,9 @@ impl RelayProblem {
             | RelayRefusalCode::BadRecord
             | RelayRefusalCode::NotFound
             | RelayRefusalCode::AssetMismatch
-            | RelayRefusalCode::MailboxFull => Self::Refused,
+            | RelayRefusalCode::MailboxFull
+            | RelayRefusalCode::UnknownCheckpoint
+            | RelayRefusalCode::CheckpointFull => Self::Refused,
         }
     }
 

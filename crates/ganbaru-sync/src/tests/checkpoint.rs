@@ -25,8 +25,8 @@ use crate::checkpoint::{
 use crate::manifest::vault::{chat, projects, quick_notes};
 use crate::merge;
 use crate::{
-    CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner, SpaceContext, StoreRefusal,
-    SyncError,
+    CheckpointImport, CheckpointRefusal, HistoryBoundary, JoinConfirmation, Joiner, SelectedHead,
+    SpaceContext, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
@@ -314,7 +314,19 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         joiner.enter(space);
         assert_eq!(joiner.applied_vector().await, imported.applied);
         joiner.exec(&task_sql("task-guest", "Review", 9)).await;
-        assert!(joiner.seal().await.unwrap().invalid_rows.is_empty());
+        // Until the anchor confirms the join, a seal keeps the capture.
+        let gated = joiner.seal().await.unwrap();
+        assert!(gated.joining, "{gated:?}");
+        assert_eq!(gated.changes, 0, "{gated:?}");
+        assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 1);
+        confirm(&mut joiner, space).await;
+        let sealed = joiner.seal().await.unwrap();
+        assert!(
+            !sealed.joining && sealed.invalid_rows.is_empty(),
+            "{sealed:?}"
+        );
+        assert_eq!(sealed.changes, 1, "{sealed:?}");
+        assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 0);
         let Shared { ctx, anchor, .. } = source.shared;
         source.founder.hold(ctx, anchor);
         source.founder.enter(space);
@@ -336,6 +348,83 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         assert_eq!(
             row_space(&mut source.founder, projects::TASKS_TABLE, "task-guest").await,
             Some(space)
+        );
+    });
+}
+
+#[test]
+fn an_imported_space_stays_joining_until_a_head_extending_the_import_confirms_it() {
+    block_on(async {
+        let mut source = source(0x5b, 1).await;
+        let bytes = source.build().await;
+        let mut joiner = source.joiner(0x5b).await;
+        let space = source.shared.ctx.space;
+        import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+            .await
+            .unwrap();
+        let engine = crate::Engine::vault();
+        let imported = engine
+            .joining_head(&mut joiner.conn, space)
+            .await
+            .unwrap()
+            .expect("the import leaves the space joining");
+        assert_eq!(
+            engine.selected_head(&mut joiner.conn, space).await.unwrap(),
+            Some(imported)
+        );
+        let unheld = SelectedHead {
+            revision: imported.revision + 1,
+            entry_hash: [0x77; 32],
+        };
+        let forged = SelectedHead {
+            entry_hash: [0x78; 32],
+            ..imported
+        };
+        let behind = SelectedHead {
+            revision: imported.revision - 1,
+            ..imported
+        };
+        for reported in [unheld, forged, behind] {
+            assert_eq!(
+                engine
+                    .confirm_join(&mut joiner.conn, space, &reported)
+                    .await
+                    .unwrap(),
+                JoinConfirmation::NotExtended,
+                "{reported:?}"
+            );
+        }
+        assert_eq!(
+            engine.joining_head(&mut joiner.conn, space).await.unwrap(),
+            Some(imported)
+        );
+        assert_eq!(
+            engine
+                .confirm_join(&mut joiner.conn, space, &imported)
+                .await
+                .unwrap(),
+            JoinConfirmation::Confirmed
+        );
+        assert_eq!(
+            engine.joining_head(&mut joiner.conn, space).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            engine
+                .confirm_join(&mut joiner.conn, space, &imported)
+                .await
+                .unwrap(),
+            JoinConfirmation::NotJoining
+        );
+        // The founder's own space never joins.
+        assert_eq!(
+            source
+                .founder
+                .engine
+                .joining_head(&mut source.founder.conn, space)
+                .await
+                .unwrap(),
+            None
         );
     });
 }
@@ -625,6 +714,24 @@ fn a_root_the_joiner_already_holds_aborts_the_import() {
     });
 }
 
+/// Confirms the join of `space` at the head its import recorded.
+async fn confirm(joiner: &mut Replica, space: SpaceId) {
+    let head = joiner
+        .engine
+        .joining_head(&mut joiner.conn, space)
+        .await
+        .unwrap()
+        .expect("the import leaves the space joining");
+    assert_eq!(
+        joiner
+            .engine
+            .confirm_join(&mut joiner.conn, space, &head)
+            .await
+            .unwrap(),
+        JoinConfirmation::Confirmed
+    );
+}
+
 /// Live rows with sync state in `space`, as `(table, key)`.
 async fn live_rows_in(replica: &mut Replica, space: SpaceId) -> Vec<(i64, String)> {
     sqlx::query_as(
@@ -749,6 +856,7 @@ fn a_space_bound_over_existing_rows_carries_them_to_a_joiner_without_the_parent_
             ),
         );
         joiner.enter(space);
+        confirm(&mut joiner, space).await;
         joiner
             .exec("UPDATE project_tasks SET title = 'Reviewed' WHERE id = 'task-1'")
             .await;

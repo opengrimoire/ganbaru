@@ -441,6 +441,15 @@ pub(super) fn validate_space_heads(spaces: &[SyncSpaceHead]) -> Result<(), Strin
     Ok(())
 }
 
+/// An authorization log head: a revision from 1 that fits a SQLite integer and the lowercase hex
+/// text of an entry hash.
+pub(super) fn validate_log_head(revision: u64, entry_hash: &str) -> Result<(), String> {
+    if revision == 0 || i64::try_from(revision).is_err() {
+        return Err("sync log head revision is invalid".to_string());
+    }
+    validate_hash(entry_hash)
+}
+
 fn validate_hash(hash: &str) -> Result<(), String> {
     if hash.len() != HASH_TEXT_LENGTH || !is_lower_hex(hash) {
         return Err("sync operation hash is invalid".to_string());

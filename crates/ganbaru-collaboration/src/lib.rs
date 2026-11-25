@@ -16,6 +16,7 @@
 
 mod acceptance;
 mod address;
+mod checkpoint_grant;
 mod code;
 mod contact_mail;
 mod error;
@@ -37,6 +38,10 @@ pub use acceptance::{
     MAX_ACCEPTANCE_BYTES, SignedAcceptance, accept_invitation,
 };
 pub use address::ContactAddress;
+pub use checkpoint_grant::{
+    CHECKPOINT_GRANT_BYTES, CHECKPOINT_GRANT_FIELD_BYTES, CheckpointGrant,
+    checkpoint_grant_message, read_checkpoint_grant,
+};
 pub use code::{
     CODE_ID_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES, CODE_VERSION,
     CodeBook, CodeId, CodeState, InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES,

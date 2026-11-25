@@ -7,6 +7,7 @@ use super::assets::{
 };
 use super::checkpoint::{
     BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, HubCheckpoints,
+    JoinerCheckpointRefusal, joiner_checkpoint,
 };
 use super::records::{self, RecordExchange};
 use super::wire::{
@@ -21,8 +22,8 @@ use ganbaru_handoff::protocol::{
 };
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
-    Engine, EvidenceOutcome, EvidenceRefusal, HistoryBoundary, SpaceContext, StoreOutcome,
-    StoreRefusal, SyncError, local,
+    Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
+    local,
 };
 use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
@@ -228,6 +229,10 @@ pub const HUB_REMOVED: &str = "hub_removed";
 /// see [`Engine::space_suspended`].
 pub const SPACE_CLOSED: &str = "space_closed";
 
+/// The error code of every sync request but record exchange for a space the hub joined from a
+/// checkpoint and has not confirmed with the anchor, see [`Engine::joining_head`].
+pub const SPACE_JOINING: &str = "space_joining";
+
 /// Whether the selected log `view` removed `device_id`. A device the log never enrolled is not
 /// removed.
 pub fn removes_device(view: &ganbaru_sync::AuthorizationView, device_id: &str) -> bool {
@@ -395,37 +400,28 @@ impl SyncHub {
             None => {
                 let engine = Engine::vault();
                 let mut conn = acquire(&vault.pool).await?;
-                let read = |error: SyncError| {
-                    HubError::failed(format!("read sync authorization: {error}"))
-                };
-                let Some(recipient) = engine
-                    .checkpoint_recipient(&mut conn, ctx, device_id)
-                    .await
-                    .map_err(read)?
-                else {
-                    return Err(not_enrolled());
-                };
                 let key = checkpoints
                     .device_key(&vault.vault_id)
                     .await
                     .map_err(HubError::failed)?;
-                let bytes = engine
-                    .build_checkpoint(
-                        &mut conn,
-                        ctx,
-                        HistoryBoundary::Full,
-                        &vault.device_id,
-                        &key,
-                        &recipient,
-                    )
-                    .await
-                    .map_err(|error| match error {
-                        SyncError::Checkpoint(refusal) => HubError::rejected(
-                            CHECKPOINT_UNAVAILABLE,
-                            format!("build checkpoint: {refusal}"),
-                        ),
-                        error => HubError::failed(format!("build checkpoint: {error}")),
-                    })?;
+                let bytes = joiner_checkpoint(
+                    &engine,
+                    &mut conn,
+                    ctx,
+                    &vault.vault_id,
+                    &vault.device_id,
+                    &key,
+                    device_id,
+                )
+                .await
+                .map_err(|refusal| match refusal {
+                    JoinerCheckpointRefusal::NotEnrolled => not_enrolled(),
+                    JoinerCheckpointRefusal::Unavailable(message)
+                    | JoinerCheckpointRefusal::Refused(message) => {
+                        HubError::rejected(CHECKPOINT_UNAVAILABLE, message)
+                    }
+                    JoinerCheckpointRefusal::Failed(message) => HubError::failed(message),
+                })?;
                 checkpoints.hold(BuiltCheckpoint::new(
                     ctx.space,
                     device_id.to_string(),
@@ -518,12 +514,18 @@ impl SyncHub {
                 "the hub serves a different vault",
             ));
         }
-        let contexts = {
+        let mut contexts = {
             let mut conn = acquire(&vault.pool).await?;
             local::space_contexts(&mut conn, &vault.vault_id)
                 .await
                 .map_err(|error| HubError::failed(format!("read sync spaces: {error}")))?
         };
+        // A space whose join on this device ended waits for its purge, and is served like one
+        // the hub does not hold.
+        let ended = crate::service::join::load_ended_spaces(&vault.pool, &vault.device_id)
+            .await
+            .map_err(HubError::failed)?;
+        contexts.retain(|ctx| !ended.contains(&ctx.space));
         if contexts.is_empty() {
             return Err(HubError::unavailable(
                 "the hub vault has no person identity",
@@ -645,6 +647,19 @@ impl SyncHub {
                 return Err(HubError::rejected(
                     SPACE_CLOSED,
                     "the space is closed by its log or until an admin resolves a dropped bind",
+                ));
+            }
+            // A space this device joined from a checkpoint and has not confirmed with its
+            // anchor may hold a log a later entry ends, so it serves record exchange alone.
+            if engine
+                .joining_head(&mut conn, ctx.space)
+                .await
+                .map_err(read)?
+                .is_some()
+            {
+                return Err(HubError::rejected(
+                    SPACE_JOINING,
+                    "this device has not confirmed its join of the space with the anchor",
                 ));
             }
             if engine

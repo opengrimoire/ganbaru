@@ -27,6 +27,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
 
+mod checkpoint;
+
+pub use checkpoint::{
+    RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_CHECKPOINT_DIGEST_BYTES, RELAY_CHECKPOINT_LOCATOR_BYTES,
+    RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
+    RelayCheckpointSecret,
+};
+
 /// Version of the relay exchange; a relay refuses any other version.
 pub const RELAY_PROTOCOL_VERSION: u16 = 1;
 /// Default TCP port of a relay server.
@@ -92,6 +100,8 @@ const MAX_CHUNK_TEXT_BYTES: usize = base64_length(MAX_RELAY_ASSET_CHUNK_BYTES);
 const MAX_ENTRY_TEXT_BYTES: usize = base64_length(MAX_RELAY_EPOCH_ENTRY_BYTES);
 const MAILBOX_TEXT_LENGTH: usize = MAILBOX_ID_BYTES * 2;
 const MAX_MAILBOX_MESSAGE_TEXT_BYTES: usize = base64_length(MAX_MAILBOX_MESSAGE_BYTES);
+const CHECKPOINT_TEXT_LENGTH: usize = base64_length(RELAY_CHECKPOINT_LOCATOR_BYTES);
+const CHECKPOINT_CHUNK_TEXT_BYTES: usize = base64_length(RELAY_CHECKPOINT_CHUNK_BYTES);
 /// Room for the message kind and the fixed fields around a deposit.
 const DEPOSIT_OVERHEAD: usize = 256;
 /// JSON object around one message of a poll page: its sequence and the field names.
@@ -108,6 +118,14 @@ const _: () = assert!(
 const _: () = assert!(MAX_RELAY_RECORD_BYTES <= RELAY_PAGE_BYTES);
 const _: () = assert!(MAX_CHUNK_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
 const _: () = assert!(MAX_ENTRY_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
+const _: () = assert!(CHECKPOINT_CHUNK_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
+const _: () = assert!(
+    RELAY_CHECKPOINT_LOCATOR_BYTES == RELAY_CHECKPOINT_SECRET_BYTES
+        && RELAY_CHECKPOINT_LOCATOR_BYTES == RELAY_CHECKPOINT_DIGEST_BYTES
+);
+const _: () = assert!(
+    4 * CHECKPOINT_TEXT_LENGTH + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+);
 const _: () = assert!(
     MAX_MAILBOX_MESSAGE_TEXT_BYTES + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
 );
@@ -484,6 +502,29 @@ pub enum RelayRequest {
     MailboxAck { through: u64 },
     /// Removes the mailbox and everything it holds.
     MailboxRemove,
+    /// Announces a checkpoint of the authenticated space under a fresh `locator`: its `size`,
+    /// the SHA-256 `digest` of its bytes, and the digest of the fetch secret that reads it.
+    CheckpointOffer {
+        locator: String,
+        secret_digest: String,
+        size: u64,
+        digest: String,
+    },
+    /// Stores the checkpoint bytes at `offset`, which is where the stored bytes end.
+    CheckpointPut {
+        locator: String,
+        offset: u64,
+        data: String,
+    },
+    /// Opens a connection that reads the checkpoint stored under `locator`, proven by its
+    /// fetch secret.
+    CheckpointHello {
+        protocol_version: u16,
+        locator: String,
+        secret: String,
+    },
+    /// Reads the chunk of the opened checkpoint that starts at `offset`.
+    CheckpointGet { offset: u64 },
 }
 
 impl RelayRequest {
@@ -499,6 +540,7 @@ impl RelayRequest {
                 | Self::MailboxCreate { .. }
                 | Self::MailboxDeposit { .. }
                 | Self::MailboxAuth { .. }
+                | Self::CheckpointHello { .. }
         )
     }
 }
@@ -605,6 +647,35 @@ impl Frame for RelayRequest {
                 check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
             }
             Self::MailboxPoll { .. } | Self::MailboxAck { .. } | Self::MailboxRemove => Ok(()),
+            Self::CheckpointOffer {
+                locator,
+                secret_digest,
+                size,
+                digest,
+            } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_fixed_text(
+                    "relay checkpoint secret digest",
+                    secret_digest,
+                    CHECKPOINT_TEXT_LENGTH,
+                )?;
+                check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
+                if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {
+                    return Err("relay checkpoint size is out of bounds".to_string());
+                }
+                Ok(())
+            }
+            Self::CheckpointPut { locator, data, .. } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_bounded_text("relay checkpoint chunk", data, CHECKPOINT_CHUNK_TEXT_BYTES)
+            }
+            Self::CheckpointHello {
+                locator, secret, ..
+            } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_fixed_text("relay checkpoint secret", secret, CHECKPOINT_TEXT_LENGTH)
+            }
+            Self::CheckpointGet { .. } => Ok(()),
         }
     }
 }
@@ -655,6 +726,11 @@ pub enum RelayRefusalCode {
     MailboxFull,
     /// The source sent requests faster than the relay allows.
     RateLimited,
+    /// The relay holds no complete checkpoint under this locator for this secret, or holds
+    /// no checkpoints at all.
+    UnknownCheckpoint,
+    /// The relay, or the space's share of it, holds as many checkpoints or bytes as it may.
+    CheckpointFull,
 }
 
 /// What happened to one pushed record.
@@ -790,6 +866,14 @@ pub enum RelayResponse {
     MailboxAcknowledged { through: u64 },
     /// The mailbox was removed.
     MailboxRemoved,
+    /// The checkpoint offer was recorded and its bytes may be put.
+    CheckpointOffered,
+    /// The chunk was stored; `complete` once every byte of the checkpoint is.
+    CheckpointStored { complete: bool },
+    /// The fetch secret opened the checkpoint of this `size` and SHA-256 `digest`.
+    CheckpointOpened { size: u64, digest: String },
+    /// One chunk of the opened checkpoint. After the last one the relay no longer holds it.
+    CheckpointChunk { data: String },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -842,7 +926,19 @@ impl Frame for RelayResponse {
             | Self::MailboxDeposited { .. }
             | Self::MailboxAuthenticated
             | Self::MailboxAcknowledged { .. }
-            | Self::MailboxRemoved => Ok(()),
+            | Self::MailboxRemoved
+            | Self::CheckpointOffered
+            | Self::CheckpointStored { .. } => Ok(()),
+            Self::CheckpointOpened { size, digest } => {
+                check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
+                if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {
+                    return Err("relay checkpoint size is out of bounds".to_string());
+                }
+                Ok(())
+            }
+            Self::CheckpointChunk { data } => {
+                check_bounded_text("relay checkpoint chunk", data, CHECKPOINT_CHUNK_TEXT_BYTES)
+            }
             Self::MailboxMessages { messages, .. } => {
                 if messages.len() > MAX_RELAY_MAILBOX_PAGE_MESSAGES {
                     return Err("relay mailbox page has too many messages".to_string());
@@ -1482,6 +1578,109 @@ mod tests {
         assert!(!RelayRequest::MailboxPoll { after: 0 }.allowed_before_auth());
         assert!(!RelayRequest::MailboxAck { through: 0 }.allowed_before_auth());
         assert!(!RelayRequest::MailboxRemove.allowed_before_auth());
+    }
+
+    fn checkpoint_text(byte: u8) -> String {
+        encode_relay_bytes(&[byte; RELAY_CHECKPOINT_LOCATOR_BYTES])
+    }
+
+    #[test]
+    fn checkpoint_requests_validate_their_fields_and_bounds() {
+        let offer = |size: u64, locator: String| RelayRequest::CheckpointOffer {
+            locator,
+            secret_digest: checkpoint_text(2),
+            size,
+            digest: checkpoint_text(3),
+        };
+        assert!(offer(1, checkpoint_text(1)).validate().is_ok());
+        assert!(
+            offer(super::super::MAX_SYNC_CHECKPOINT_BYTES, checkpoint_text(1))
+                .validate()
+                .is_ok()
+        );
+        for size in [0, super::super::MAX_SYNC_CHECKPOINT_BYTES + 1, u64::MAX] {
+            assert!(
+                offer(size, checkpoint_text(1)).validate().is_err(),
+                "{size}"
+            );
+        }
+        for locator in [
+            String::new(),
+            encode_relay_bytes(&[1; 31]),
+            encode_relay_bytes(&[1; 33]),
+            "!".repeat(43),
+        ] {
+            assert!(offer(1, locator.clone()).validate().is_err());
+            assert!(
+                RelayRequest::CheckpointHello {
+                    protocol_version: RELAY_PROTOCOL_VERSION,
+                    locator: checkpoint_text(1),
+                    secret: locator,
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        let put = |data: String| RelayRequest::CheckpointPut {
+            locator: checkpoint_text(1),
+            offset: 0,
+            data,
+        };
+        let largest = put(encode_relay_bytes(&vec![9; RELAY_CHECKPOINT_CHUNK_BYTES]));
+        assert!(largest.validate().is_ok());
+        assert!(serde_json::to_vec(&largest).unwrap().len() <= super::super::MAX_CONTROL_BYTES);
+        assert!(
+            put(encode_relay_bytes(&vec![
+                9;
+                RELAY_CHECKPOINT_CHUNK_BYTES + 1
+            ]))
+            .validate()
+            .is_err()
+        );
+        assert!(put(String::new()).validate().is_err());
+        let hello = RelayRequest::CheckpointHello {
+            protocol_version: RELAY_PROTOCOL_VERSION,
+            locator: checkpoint_text(1),
+            secret: checkpoint_text(2),
+        };
+        assert!(hello.validate().is_ok());
+        assert!(
+            serde_json::to_vec(&hello).unwrap().len()
+                <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+        );
+        assert!(hello.allowed_before_auth());
+        assert!(!RelayRequest::CheckpointGet { offset: 0 }.allowed_before_auth());
+        assert!(!largest.allowed_before_auth());
+        assert!(!offer(1, checkpoint_text(1)).allowed_before_auth());
+    }
+
+    #[test]
+    fn checkpoint_responses_are_bounded() {
+        let opened = |size: u64| RelayResponse::CheckpointOpened {
+            size,
+            digest: checkpoint_text(3),
+        };
+        assert!(opened(1).validate().is_ok());
+        assert!(opened(0).validate().is_err());
+        assert!(
+            opened(super::super::MAX_SYNC_CHECKPOINT_BYTES + 1)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            RelayResponse::CheckpointOpened {
+                size: 1,
+                digest: "short".to_string()
+            }
+            .validate()
+            .is_err()
+        );
+        let chunk = |len: usize| RelayResponse::CheckpointChunk {
+            data: encode_relay_bytes(&vec![9; len]),
+        };
+        assert!(chunk(RELAY_CHECKPOINT_CHUNK_BYTES).validate().is_ok());
+        assert!(chunk(RELAY_CHECKPOINT_CHUNK_BYTES + 1).validate().is_err());
+        assert!(chunk(0).validate().is_err());
     }
 
     #[test]

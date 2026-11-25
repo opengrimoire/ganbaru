@@ -1105,6 +1105,50 @@ fn record_exchange_messages_round_trip_within_their_bounds() {
 }
 
 #[test]
+fn log_head_messages_round_trip_and_refuse_malformed_heads() {
+    let request = ControlMessage::SyncLogHead {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: SPACE.to_string(),
+        device_id: "device-phone".to_string(),
+    };
+    assert!(request.is_record_exchange());
+    assert_eq!(request.sync_peer(), Some((SPACE, "device-phone")));
+    assert_eq!(frame_round_trip(&request), Ok(request));
+    let head = ControlMessage::SyncLogHeadIs {
+        revision: i64::MAX as u64,
+        entry_hash: "a".repeat(64),
+    };
+    assert!(!head.is_record_exchange());
+    assert_eq!(frame_round_trip(&head), Ok(head));
+    let malformed = [
+        ControlMessage::SyncLogHead {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: "not a space".to_string(),
+            device_id: "device-phone".to_string(),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: 0,
+            entry_hash: "a".repeat(64),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: i64::MAX as u64 + 1,
+            entry_hash: "a".repeat(64),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: 1,
+            entry_hash: "A".repeat(64),
+        },
+        ControlMessage::SyncLogHeadIs {
+            revision: 1,
+            entry_hash: "a".repeat(63),
+        },
+    ];
+    for message in malformed {
+        assert!(message.validate().is_err(), "{message:?}");
+    }
+}
+
+#[test]
 fn record_exchange_messages_refuse_oversized_or_malformed_fields() {
     let records = |count: usize| vec!["AAEC".to_string(); count];
     let malformed = [

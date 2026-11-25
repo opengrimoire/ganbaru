@@ -19,6 +19,7 @@ workspace = true
 [dependencies]
 base64 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
+ganbaru-collaboration = { workspace = true }
 ganbaru-db = { workspace = true }
 ganbaru-handoff = { workspace = true }
 ganbaru-contacts = { workspace = true }

@@ -47,6 +47,17 @@ impl Session {
         if protocol_version != RELAY_PROTOCOL_VERSION {
             return refused(RelayRefusalCode::Version, "unsupported relay protocol");
         }
+        // A relay with no mailbox capacity serves no mailbox, including ones created before the
+        // operator turned mailboxes off.
+        if self.shared.store.mailbox_policy().max_mailboxes == 0 {
+            return (
+                RelayResponse::refused(
+                    RelayRefusalCode::UnknownMailbox,
+                    "this relay does not hold mailboxes",
+                ),
+                Next::Close,
+            );
+        }
         match decode_relay_mailbox(mailbox) {
             Ok(mailbox) => {
                 self.phase = Phase::Mailbox(mailbox);

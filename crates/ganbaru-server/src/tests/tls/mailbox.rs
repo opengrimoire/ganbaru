@@ -1,10 +1,13 @@
 //! Mailbox sessions over TLS: creation, deposit, owner authentication bound to the connection,
 //! polling, acknowledgement, removal, request separation from space sessions, and the rate
-//! limit that closes a hostile source's connection.
+//! limit that closes a hostile source's connection, and a relay with mailboxes turned off.
 
-use super::{Client, Relay, issue_token, refusal, start_relay};
-use crate::server::ConnectionLimits;
+use super::{Client, Relay, issue_token, refusal, start_relay, start_relay_on};
+use crate::server::{ConnectionLimits, unix_time_ms};
+use crate::store::{MailboxPolicy, RetentionPolicy};
+use crate::tests::{TempDir, open_store};
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_handoff::protocol::relay::RelaySetupToken;
 use ganbaru_handoff::protocol::relay::{
     MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION,
     RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest, RelayResponse,
@@ -378,6 +381,35 @@ async fn an_owner_polling_past_its_rate_is_closed() {
         refusal(&client.send(&poll).await),
         Some(RelayRefusalCode::RateLimited)
     );
+    assert!(client.closed().await);
+}
+
+#[tokio::test]
+async fn a_relay_with_mailboxes_turned_off_refuses_existing_mailboxes_at_hello() {
+    let dir = TempDir::new();
+    let store = open_store(&dir, RetentionPolicy::default()).await;
+    let mailbox = MailboxId::generate().unwrap();
+    let token = RelaySetupToken::generate().unwrap();
+    let now = unix_time_ms();
+    store.add_setup_token(&token, now + 60_000).await.unwrap();
+    store
+        .create_mailbox(&mailbox, &owner_key().public_key(), &token, now)
+        .await
+        .unwrap();
+    let off = store.with_mailbox_policy(MailboxPolicy {
+        max_mailboxes: 0,
+        ..MailboxPolicy::default()
+    });
+    let relay = start_relay_on(dir, off, ConnectionLimits::default()).await;
+
+    let mut client = Client::connect(&relay).await;
+    let response = client
+        .send(&RelayRequest::MailboxHello {
+            protocol_version: RELAY_PROTOCOL_VERSION,
+            mailbox: mailbox.to_hex(),
+        })
+        .await;
+    assert_eq!(refusal(&response), Some(RelayRefusalCode::UnknownMailbox));
     assert!(client.closed().await);
 }
 

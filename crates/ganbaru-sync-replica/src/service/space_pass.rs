@@ -1,5 +1,6 @@
 //! The stages of a sync pass that run once per shared space: sealing, key maintenance, the
-//! space handshake with each peer the pass reached (the coordinator and the anchor server),
+//! space handshake with each peer the pass reached (the coordinator, the anchor server, and the
+//! desktops that anchor a shared space),
 //! asset transfer by reach and the exchange of the spaces that are not idle, the relay pass,
 //! apply, proposals, acknowledgement, stability, compaction, and the status of each space.
 //!
@@ -9,13 +10,15 @@
 use super::host::SyncHost;
 use super::relay_pass::relay_step;
 use super::status::{HeldView, RelayDeliveryView, SyncPhase, SyncState, SyncStatusView};
-use super::transport::PairedTransport;
+use super::transport::{MemberTransport, PairedTransport};
 use super::{ApplyMark, KeyRelease, MAX_FORK_RECOVERIES, RuntimeState, Session, acquire, blocking};
 use crate::anchor_link::ServerTransport;
 use crate::assets::{AssetMemory, AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
 use crate::client::{ClientSession, Exchange, Exchanged, PeerIds, SyncTransport};
 use crate::now_ms;
 use crate::outbox::Outbox;
+use crate::peers::admission::fingerprint_hex;
+use crate::peers::book::PeerBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{RecordExchange, RecordLink};
 use crate::spaces;
@@ -25,7 +28,7 @@ use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
 use ganbaru_sync::{AuthorizationView, SpaceContext, compaction_limit, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
-use ganbaru_sync_contracts::{Digest32, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DeviceKind, Digest32, Seq, SpaceId, VersionVector, WriterId};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -181,6 +184,10 @@ pub(super) enum LinkTransport {
     Coordinator(PairedTransport),
     /// The anchor server the personal log names, which serves the shared spaces that enroll it.
     Server(ServerTransport),
+    /// A desktop that anchors a shared space and is neither the coordinator nor this device,
+    /// dialed at the endpoints the peer book holds for it and pinned to the certificate the
+    /// space's selected log enrolled.
+    Member(MemberTransport),
 }
 
 impl SyncTransport for LinkTransport {
@@ -188,12 +195,109 @@ impl SyncTransport for LinkTransport {
         match self {
             Self::Coordinator(transport) => transport.request(message).await,
             Self::Server(transport) => transport.request(message).await,
+            Self::Member(transport) => transport.request(message).await,
         }
     }
 }
 
-/// A peer this device reached in this pass, the coordinator or the anchor server. A shared
-/// space exchanges with no other peer.
+/// The device id and certificate fingerprint of each live desktop that anchors one of the
+/// shared spaces in `views` that holds `own_device_id` live, other than this device and the
+/// devices in `linked`.
+fn shared_anchors(
+    views: &[AuthorizationView],
+    own_device_id: &str,
+    linked: &BTreeSet<String>,
+) -> BTreeSet<(String, String)> {
+    views
+        .iter()
+        .filter(|view| crate::hub::log_refusal(view, own_device_id).is_none())
+        .filter(|view| {
+            view.anchor_device_id != own_device_id && !linked.contains(&view.anchor_device_id)
+        })
+        .filter_map(|view| {
+            view.devices
+                .iter()
+                .find(|device| {
+                    device.device_id == view.anchor_device_id
+                        && device.removed_revision.is_none()
+                        && device.kind == DeviceKind::Desktop
+                })
+                .map(|device| {
+                    (
+                        device.device_id.clone(),
+                        fingerprint_hex(&device.tls_fingerprint),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// Links to the desktops that anchor a shared space this device is live in, one per device and
+/// certificate, leaving out this device and the devices in `linked`, which the pass already
+/// reaches. Only an anchor the peer book holds endpoints for is linked: the book keeps the
+/// person's own devices, so an anchor of another person is not dialed. The space handshake
+/// then names to each link only the spaces whose state shows that peer, so the anchor of one
+/// space learns nothing of the others.
+pub(super) async fn shared_anchor_links<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    own_device_id: &str,
+    linked: &BTreeSet<String>,
+) -> Result<Vec<SpaceLink>, String> {
+    let personal_space = personal.ctx.space;
+    let views = {
+        let mut conn = acquire(&personal.pool).await?;
+        let contexts = local::space_contexts(&mut conn, &personal.files.vault_id)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?;
+        let mut views = Vec::new();
+        for ctx in contexts.iter().filter(|ctx| ctx.space != personal_space) {
+            let view = personal
+                .engine
+                .authorization(&mut conn, ctx)
+                .await
+                .map_err(|error| format!("read sync authorization: {error}"))?;
+            views.extend(view);
+        }
+        views
+    };
+    let anchors = shared_anchors(&views, own_device_id, linked);
+    if anchors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = personal.files.peers_path();
+    let book = blocking(move || {
+        Ok(PeerBook::load(&path)
+            .map(|book| book.endpoints().clone())
+            .unwrap_or_default())
+    })
+    .await?;
+    let dialer = personal.host.dialer();
+    Ok(anchors
+        .into_iter()
+        .filter_map(|(device_id, fingerprint)| {
+            let endpoints = book.endpoints(&device_id);
+            (!endpoints.is_empty()).then(|| SpaceLink {
+                transport: LinkTransport::Member(MemberTransport {
+                    manager: manager.clone(),
+                    device_id: device_id.clone(),
+                    endpoints,
+                    fingerprint,
+                    dialer: dialer.clone(),
+                }),
+                ids: PeerIds {
+                    vault_id: personal.files.vault_id.clone(),
+                    space_id: personal_space.to_hex(),
+                    device_id: own_device_id.to_string(),
+                },
+                device_id,
+            })
+        })
+        .collect())
+}
+
+/// A peer this device reached in this pass: the coordinator, the anchor server, or a desktop
+/// that anchors a shared space. A shared space exchanges with no other peer.
 pub(super) struct SpaceLink {
     pub(super) transport: LinkTransport,
     /// The vault and this device's ids; each space presents its own space id.

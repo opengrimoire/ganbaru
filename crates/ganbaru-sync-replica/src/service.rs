@@ -1850,6 +1850,25 @@ impl ServiceState {
             });
         }
         links.extend(server_space_link);
+        if !view.paused {
+            // The coordinator is reached through its pin, never as a member link.
+            let linked: BTreeSet<String> = links
+                .iter()
+                .map(|link| link.device_id.clone())
+                .chain(manager.coordinator_pin()?.map(|pin| pin.device_id))
+                .collect();
+            match space_pass::shared_anchor_links(
+                &session,
+                &manager,
+                &manager.device_id()?,
+                &linked,
+            )
+            .await
+            {
+                Ok(anchors) => links.extend(anchors),
+                Err(error) => eprintln!("sync: link the anchors of shared spaces: {error}"),
+            }
+        }
         let more = self
             .spaces
             .run(

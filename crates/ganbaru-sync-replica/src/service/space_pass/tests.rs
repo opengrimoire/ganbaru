@@ -7,7 +7,7 @@
 mod enrollment;
 mod own_devices;
 
-use super::{install_shared_charter, unknown_proposal_space};
+use super::{install_shared_charter, shared_anchors, unknown_proposal_space};
 use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
@@ -951,6 +951,57 @@ fn a_failing_space_leaves_the_personal_schedule() {
         pair.coordinator.pass().await;
         assert_eq!(pair.coordinator.count("project_tasks", "one-task").await, 0);
         assert_eq!(pair.coordinator.count("project_tasks", "two-task").await, 1);
+    });
+}
+
+#[test]
+fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let view = view_of(&pair.member, one.charter.space).await;
+        let linked: std::collections::BTreeSet<String> = [COORDINATOR.to_string()].into();
+        // The coordinator is reached through its pin, and a device never links itself.
+        assert!(shared_anchors(std::slice::from_ref(&view), MEMBER, &linked).is_empty());
+        assert!(
+            shared_anchors(
+                std::slice::from_ref(&view),
+                COORDINATOR,
+                &Default::default()
+            )
+            .is_empty()
+        );
+        let anchor = view
+            .devices
+            .iter()
+            .find(|device| device.device_id == COORDINATOR)
+            .expect("the anchor is enrolled")
+            .clone();
+        let fingerprint = crate::peers::admission::fingerprint_hex(&anchor.tls_fingerprint);
+        // An anchor that is not the coordinator is linked by the certificate the log enrolled.
+        assert_eq!(
+            shared_anchors(std::slice::from_ref(&view), MEMBER, &Default::default()),
+            [(COORDINATOR.to_string(), fingerprint)].into()
+        );
+        // A removed anchor, a mobile anchor, and a space that removed this device link nobody.
+        let mut removed = view.clone();
+        for device in &mut removed.devices {
+            if device.device_id == COORDINATOR {
+                device.removed_revision = Some(view.revision);
+            }
+        }
+        let mut phone = view.clone();
+        for device in &mut phone.devices {
+            if device.device_id == COORDINATOR {
+                device.kind = ganbaru_sync_contracts::DeviceKind::Mobile;
+            }
+        }
+        let mut gone = view.clone();
+        for device in &mut gone.devices {
+            if device.device_id == MEMBER {
+                device.removed_revision = Some(view.revision);
+            }
+        }
+        assert!(shared_anchors(&[removed, phone, gone], MEMBER, &Default::default()).is_empty());
     });
 }
 

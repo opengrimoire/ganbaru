@@ -17,9 +17,9 @@ use crate::service::peers::member_admission;
 use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::{
     AcceptingDevice, AnchorAddress, CollaborationError, CollaborationRecords, InvitationDraft,
-    InvitationId, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued, Join,
-    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, accept_invitation,
-    acceptance_message, invitation_message, read_acceptance,
+    InvitationId, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
+    JoinEnd, JoinStatus, Receipt, SenderStanding, ShareableScopes, invitation_message,
+    read_acceptance,
 };
 use ganbaru_contacts::TrustKind;
 use ganbaru_handoff::pairing::certificate_fingerprint;
@@ -501,25 +501,23 @@ async fn accept(
         .expect("invitation")
         .invitation
         .id;
-    let invitation = records.inbox.accept(&id, now).expect("accept").clone();
     let device = bob.device_key();
     let (_, identity) = bob.device.host.pairing().identity().expect("TLS identity");
-    let acceptance = accept_invitation(
-        &invitation,
-        &bob.key(),
-        AcceptingDevice {
-            device: &device,
-            certificate: bob.certificate(),
-            tls_certificate: identity.certificate.to_vec(),
-            tls_private_key_pkcs8: identity.private_key.secret_der(),
-        },
-        now,
-    )
-    .expect("accept invitation");
-    let join = Join::accepted(&invitation, &bob.device.host.0.device_id).record();
-    records.joins.insert(id, join);
+    let answer = records
+        .accept_received(
+            &id,
+            &bob.key(),
+            AcceptingDevice {
+                device: &device,
+                certificate: bob.certificate(),
+                tls_certificate: identity.certificate.to_vec(),
+                tls_private_key_pkcs8: identity.private_key.secret_der(),
+            },
+            now,
+        )
+        .expect("accept invitation");
     bob.save(&records).await;
-    acceptance_message(&acceptance, now).expect("acceptance message")
+    answer
 }
 
 async fn join_status(bob: &Person, id: &InvitationId) -> JoinStatus {

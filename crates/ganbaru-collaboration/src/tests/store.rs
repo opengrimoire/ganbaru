@@ -2,9 +2,11 @@
 
 use super::fixtures::{DAY, NOW, World, card, person};
 use crate::code::{CodeBook, CodeState, Redemption};
-use crate::inbox::{InvitationInbox, Receipt, ReceivedInvitation, ReceivedState};
+use crate::error::CollaborationError;
+use crate::inbox::{InvitationInbox, Receipt, ReceivedInvitation, ReceivedState, SenderStanding};
 use crate::join::{Join, JoinEnd, JoinPhase, JoinStatus, LogAnchor};
 use crate::ledger::IssuedState;
+use crate::message::{invitation_message, read_acceptance};
 use crate::store::{
     CollaborationRecords, RecordKind, StoredRecord, code_row, issued_row, join_row,
 };
@@ -242,4 +244,85 @@ fn a_join_resumes_from_its_record() {
         "the record alone never makes a space usable"
     );
     assert_eq!(without_space.phase(), &JoinPhase::AwaitingEnrollment);
+}
+
+#[test]
+/// Invariant 9: an acceptance leaves with its join recorded, once, and a refused acceptance
+/// changes nothing.
+fn accepting_a_received_invitation_records_its_join_once() {
+    let mut world = World::new();
+    let issued = world.issue();
+    let id = issued.invitation.invitation.id;
+    let message = invitation_message(&issued.invitation, NOW).unwrap();
+    let mut records = CollaborationRecords::default();
+    records
+        .inbox
+        .receive(
+            &message,
+            &world.guest.public_key(),
+            SenderStanding::Unknown,
+            &world.scopes,
+            NOW,
+        )
+        .unwrap();
+    let expires = issued.invitation.invitation.expires_at_ms;
+    let untouched = records.clone();
+
+    let stranger = person();
+    assert_eq!(
+        records
+            .accept_received(&id, &stranger, world.guest_device.accepting(), NOW)
+            .err(),
+        Some(CollaborationError::WrongInvitee)
+    );
+    assert_eq!(
+        records
+            .accept_received(&id, &world.guest, world.guest_device.accepting(), expires)
+            .err(),
+        Some(CollaborationError::Expired)
+    );
+    assert_eq!(
+        records
+            .accept_received(
+                &crate::invitation::InvitationId::from_bytes([9; 16]),
+                &world.guest,
+                world.guest_device.accepting(),
+                NOW
+            )
+            .err(),
+        Some(CollaborationError::Unknown)
+    );
+    assert_eq!(records, untouched);
+
+    let answer = records
+        .accept_received(&id, &world.guest, world.guest_device.accepting(), NOW + 1)
+        .unwrap();
+    assert_eq!(
+        records.inbox.get(&id).unwrap().state,
+        ReceivedState::Accepted
+    );
+    let join = records.joins.get(&id).unwrap().clone();
+    assert_eq!(join.status, JoinStatus::Waiting);
+    assert_eq!(join.device, "guest-desktop");
+    assert_eq!(join.space, issued.invitation.invitation.space());
+    let acceptance = read_acceptance(&answer, NOW + 1).unwrap();
+    world.ledger.accept(&acceptance, NOW + 1).unwrap();
+
+    assert_eq!(
+        records
+            .accept_received(&id, &world.guest, world.guest_device.accepting(), NOW + 2)
+            .err(),
+        Some(CollaborationError::NotPending)
+    );
+
+    let mut joined_elsewhere = untouched;
+    joined_elsewhere.joins.insert(id, join.clone());
+    let before = joined_elsewhere.clone();
+    assert_eq!(
+        joined_elsewhere
+            .accept_received(&id, &world.guest, world.guest_device.accepting(), NOW + 1)
+            .err(),
+        Some(CollaborationError::Duplicate)
+    );
+    assert_eq!(joined_elsewhere, before);
 }

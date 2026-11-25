@@ -12,19 +12,22 @@
 //! single-use item is consumed by one writer; other devices of the person see it and may
 //! revoke it.
 
+use crate::acceptance::{AcceptingDevice, accept_invitation};
 use crate::code::{CodeBook, CodeId, CodeState, InvitationCode, IssuedCode, read_card, write_card};
 use crate::error::CollaborationError;
 use crate::inbox::{InvitationInbox, Receipt, ReceivedInvitation, ReceivedState};
 use crate::invitation::{INVITATION_ID_BYTES, InvitationId, SignedInvitation};
-use crate::join::{JoinEnd, JoinRecord, JoinStatus, LogAnchor};
+use crate::join::{Join, JoinEnd, JoinRecord, JoinStatus, LogAnchor};
 use crate::ledger::{InvitationLedger, IssuedInvitation, IssuedState};
+use crate::message::acceptance_message;
 use crate::wire::{read_presence, write_presence};
-use ganbaru_contacts::{PUBLIC_KEY_BYTES, PersonPublicKey};
+use ganbaru_contacts::{PUBLIC_KEY_BYTES, PersonKeyPair, PersonPublicKey};
 use ganbaru_sync_contracts::bounds::{
     MAX_COLLABORATION_RECORD_BYTES, MAX_COLLABORATION_STATE_BYTES, MAX_DEVICE_ID_BYTES,
 };
 use ganbaru_sync_contracts::codec::{Reader, Writer};
 use ganbaru_sync_contracts::ids::hex;
+use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{CodecError, ScopeKind, SpaceId, validate_device_id};
 use std::collections::BTreeMap;
 
@@ -156,6 +159,41 @@ impl CollaborationRecords {
             joins,
             undecodable,
         }
+    }
+
+    /// Accepts the pending received invitation `id` as `person` from `accepting` at `now_ms`,
+    /// once the person chose to: signs the acceptance, marks the invitation accepted, records
+    /// the join the accepting device drives, and returns the mailbox message that carries the
+    /// acceptance to the inviter.
+    ///
+    /// Refuses an unknown, answered, or expired invitation and one this person already holds a
+    /// join for; nothing changes when the acceptance cannot be signed. The caller saves the
+    /// records before sending the message, so a join exists for every acceptance sent.
+    pub fn accept_received(
+        &mut self,
+        id: &InvitationId,
+        person: &PersonKeyPair,
+        accepting: AcceptingDevice<'_>,
+        now_ms: i64,
+    ) -> Result<MailboxMessage, CollaborationError> {
+        let entry = self.inbox.get(id).ok_or(CollaborationError::Unknown)?;
+        if entry.state != ReceivedState::Pending {
+            return Err(CollaborationError::NotPending);
+        }
+        if now_ms >= entry.invitation.invitation.expires_at_ms {
+            return Err(CollaborationError::Expired);
+        }
+        if self.joins.contains_key(id) {
+            return Err(CollaborationError::Duplicate);
+        }
+        let invitation = entry.invitation.clone();
+        let device = accepting.certificate.certificate.device_id.clone();
+        let acceptance = accept_invitation(&invitation, person, accepting, now_ms)?;
+        let message = acceptance_message(&acceptance, now_ms)?;
+        self.inbox.accept(id, now_ms)?;
+        self.joins
+            .insert(*id, Join::accepted(&invitation, &device).record());
+        Ok(message)
     }
 
     /// Whether `device_id` issued the invitation `id`, the only device that honors its

@@ -1322,3 +1322,5 @@ async fn a_recreated_space_never_repeats_a_generation() {
     );
     assert_eq!(relay.probe.generations(), 1);
 }
+
+mod mailbox;

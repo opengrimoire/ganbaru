@@ -1,0 +1,236 @@
+//! Inbox admission, mailbox content, and poll page checks, without a relay.
+
+use super::*;
+use ganbaru_sync_contracts::mailbox::{
+    ContactResponseOutcome, MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
+};
+
+const NOW_MS: i64 = 1_800_000_000_000;
+
+fn person(byte: u8) -> PersonKeyPair {
+    PersonKeyPair::from_seed(&[byte; 32]).unwrap()
+}
+
+fn request(id: &str) -> MailboxContent {
+    MailboxContent::ContactRequest(ContactRequestBody {
+        recipient_card_nonce: [7; 16],
+        request_id: id.to_string(),
+        requester_card: vec![9; 200],
+        signature: [3; 64],
+    })
+}
+
+fn seal(
+    content: &MailboxContent,
+    sender: &PersonKeyPair,
+    mailbox: &MailboxId,
+    recipient: &EncryptionKeyPair,
+    now_ms: i64,
+) -> SealedMailboxMessage {
+    content
+        .message(sender, now_ms)
+        .unwrap()
+        .seal(sender, mailbox, &recipient.public_key())
+        .unwrap()
+}
+
+fn nobody_known(_: &PersonPublicKey) -> bool {
+    false
+}
+
+#[test]
+fn the_inbox_admits_a_message_once_and_decodes_its_content() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sender = person(2);
+    let content = request("request-1");
+    let sealed = seal(&content, &sender, &mailbox, &recipient, NOW_MS);
+    let mut inbox = MailboxInbox::new(mailbox);
+    let message = inbox
+        .admit(&sealed, &recipient, NOW_MS, nobody_known)
+        .unwrap();
+    assert_eq!(message.sender, sender.public_key());
+    assert_eq!(MailboxContent::of(&message).unwrap(), content);
+    assert_eq!(
+        inbox.admit(&sealed, &recipient, NOW_MS + 1, nobody_known),
+        Err(InboxRefusal::Replayed)
+    );
+    assert_eq!(inbox.tracked(), 1);
+}
+
+#[test]
+fn the_inbox_refuses_another_mailbox_another_key_and_messages_outside_their_lifetime() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sender = person(2);
+    let sealed = seal(&request("request-1"), &sender, &mailbox, &recipient, NOW_MS);
+
+    let mut elsewhere = MailboxInbox::new(MailboxId::from_bytes([2; 16]));
+    assert!(matches!(
+        elsewhere.admit(&sealed, &recipient, NOW_MS, nobody_known),
+        Err(InboxRefusal::Unreadable(_))
+    ));
+    let mut inbox = MailboxInbox::new(mailbox);
+    let other = EncryptionKeyPair::generate().unwrap();
+    assert!(matches!(
+        inbox.admit(&sealed, &other, NOW_MS, nobody_known),
+        Err(InboxRefusal::Unreadable(_))
+    ));
+    let late = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    assert_eq!(
+        inbox.admit(&sealed, &recipient, late, nobody_known),
+        Err(InboxRefusal::Unreadable(MailboxError::Expired))
+    );
+    let early = NOW_MS - MAILBOX_CLOCK_TOLERANCE_MS - 1;
+    assert_eq!(
+        inbox.admit(&sealed, &recipient, early, nobody_known),
+        Err(InboxRefusal::Unreadable(MailboxError::Expired))
+    );
+    assert_eq!(inbox.tracked(), 0);
+}
+
+#[test]
+fn unknown_senders_are_capped_until_their_messages_lapse_and_known_ones_are_not() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let stranger = person(2);
+    let friend = person(3);
+    let friend_key = friend.public_key();
+    let known = |sender: &PersonPublicKey| *sender == friend_key;
+    let mut inbox = MailboxInbox::new(mailbox);
+    for index in 0..MAX_UNKNOWN_SENDER_MESSAGES {
+        let content = request(&format!("stranger-{index}"));
+        let sealed = seal(&content, &stranger, &mailbox, &recipient, NOW_MS);
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    let over = seal(
+        &request("stranger-over"),
+        &stranger,
+        &mailbox,
+        &recipient,
+        NOW_MS,
+    );
+    assert_eq!(
+        inbox.admit(&over, &recipient, NOW_MS, known),
+        Err(InboxRefusal::SenderOverQuota)
+    );
+    for index in 0..=MAX_UNKNOWN_SENDER_MESSAGES {
+        let content = request(&format!("friend-{index}"));
+        let sealed = seal(&content, &friend, &mailbox, &recipient, NOW_MS);
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    // Once the stranger's messages lapse, a new one is admitted and the lapsed ids are gone.
+    let later = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    let fresh = seal(
+        &request("stranger-later"),
+        &stranger,
+        &mailbox,
+        &recipient,
+        later,
+    );
+    inbox.admit(&fresh, &recipient, later, known).unwrap();
+    assert_eq!(inbox.tracked(), 1);
+}
+
+#[test]
+fn the_inbox_bounds_how_many_unknown_senders_it_tracks() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let mut inbox = MailboxInbox::new(mailbox);
+    for index in 0..MAX_UNKNOWN_SENDERS {
+        let mut seed = [0u8; 32];
+        seed[..8].copy_from_slice(&u64::try_from(index).unwrap().to_be_bytes());
+        let sender = PersonKeyPair::from_seed(&seed).unwrap();
+        let sealed = seal(&request("request-1"), &sender, &mailbox, &recipient, NOW_MS);
+        inbox
+            .admit(&sealed, &recipient, NOW_MS, nobody_known)
+            .unwrap();
+    }
+    let extra = PersonKeyPair::from_seed(&[0xee; 32]).unwrap();
+    let sealed = seal(&request("request-1"), &extra, &mailbox, &recipient, NOW_MS);
+    assert_eq!(
+        inbox.admit(&sealed, &recipient, NOW_MS, nobody_known),
+        Err(InboxRefusal::Saturated)
+    );
+    // A known sender still gets through.
+    let extra_key = extra.public_key();
+    let sealed = seal(&request("request-2"), &extra, &mailbox, &recipient, NOW_MS);
+    inbox
+        .admit(&sealed, &recipient, NOW_MS, |sender| *sender == extra_key)
+        .unwrap();
+}
+
+#[test]
+fn content_refuses_reserved_kinds_and_malformed_bodies() {
+    let sender = person(2);
+    let mut message = request("request-1").message(&sender, NOW_MS).unwrap();
+    message.body.push(0);
+    assert!(matches!(
+        MailboxContent::of(&message),
+        Err(MailboxError::Codec(_))
+    ));
+    message.kind = MailboxMessageKind::Invitation;
+    assert_eq!(
+        MailboxContent::of(&message),
+        Err(MailboxError::UnsupportedKind(
+            MailboxMessageKind::Invitation
+        ))
+    );
+    let response = MailboxContent::ContactResponse(ContactResponseBody {
+        request_id: "request-1".to_string(),
+        outcome: ContactResponseOutcome::Declined,
+    });
+    let message = response.message(&sender, NOW_MS).unwrap();
+    assert_eq!(message.kind, MailboxMessageKind::ContactResponse);
+    assert_eq!(MailboxContent::of(&message).unwrap(), response);
+}
+
+fn entry(seq: u64, message: &[u8]) -> RelayMailboxEntry {
+    RelayMailboxEntry {
+        seq,
+        message: encode_relay_bytes(message),
+    }
+}
+
+#[test]
+fn poll_pages_keep_undecodable_entries_and_refuse_disorder_and_overflow() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sealed = seal(
+        &request("request-1"),
+        &person(2),
+        &mailbox,
+        &recipient,
+        NOW_MS,
+    );
+    let page = page_of(
+        4,
+        vec![entry(5, b"garbage"), entry(9, &sealed.encode())],
+        false,
+    )
+    .unwrap();
+    assert_eq!(page.last_seq(), Some(9));
+    assert!(page.entries[0].sealed.is_err());
+    assert_eq!(page.entries[1].sealed.as_ref().unwrap(), &sealed);
+
+    let oversized = entry(5, &vec![0; MAX_MAILBOX_MESSAGE_BYTES + 1]);
+    assert!(
+        page_of(4, vec![oversized], false).unwrap().entries[0]
+            .sealed
+            .is_err()
+    );
+
+    let error = page_of(4, vec![entry(4, b"x")], false).unwrap_err();
+    assert_eq!(error.problem, RelayProblem::Refused);
+    let error = page_of(4, vec![entry(6, b"x"), entry(6, b"y")], false).unwrap_err();
+    assert_eq!(error.problem, RelayProblem::Refused);
+    let error = page_of(4, Vec::new(), true).unwrap_err();
+    assert_eq!(error.problem, RelayProblem::NoProgress);
+    let too_many = (5..)
+        .take(MAX_RELAY_MAILBOX_PAGE_MESSAGES + 1)
+        .map(|seq| entry(seq, b"x"))
+        .collect();
+    let error = page_of(4, too_many, false).unwrap_err();
+    assert_eq!(error.problem, RelayProblem::Refused);
+    assert_eq!(page_of(4, Vec::new(), false).unwrap().last_seq(), None);
+}

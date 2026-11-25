@@ -1,8 +1,15 @@
 //! Relay persistence: spaces, epochs, sealed records with per-writer floors, sealed asset
-//! chunks, setup tokens, and retention by quota and age.
+//! chunks, setup tokens, person mailboxes, and retention by quota and age.
 //!
 //! Every write that a refusal can stop runs in one transaction, so a refused request leaves the
 //! store as it was.
+
+mod mailbox;
+
+pub use mailbox::{
+    DEFAULT_MAX_MAILBOX_MESSAGES, DEFAULT_MAX_MAILBOX_MESSAGES_PER_SOURCE, DEFAULT_MAX_MAILBOXES,
+    MailboxPage, MailboxPolicy,
+};
 
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_PAGE_BYTES,
@@ -123,6 +130,33 @@ fn token_hash(token: &RelaySetupToken) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
+/// Deletes expired setup tokens and returns the stored digest of `token` when it is live. Every
+/// stored digest is compared in constant time. The caller deletes the digest to consume it.
+async fn live_setup_token(
+    connection: &mut SqliteConnection,
+    token: &RelaySetupToken,
+    now_ms: i64,
+) -> StoreResult<Option<Vec<u8>>> {
+    sqlx::query("DELETE FROM relay_setup_tokens WHERE expires_at_ms <= ?")
+        .bind(now_ms)
+        .execute(&mut *connection)
+        .await?;
+    let wanted = token_hash(token);
+    let stored: Vec<Vec<u8>> = sqlx::query("SELECT token_hash FROM relay_setup_tokens")
+        .fetch_all(&mut *connection)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get::<Vec<u8>, _>(0))
+        .collect::<Result<_, _>>()?;
+    let mut matched = None;
+    for hash in stored {
+        if constant_time_equal(&hash, &wanted) {
+            matched = Some(hash);
+        }
+    }
+    Ok(matched)
+}
+
 /// What a claim creates.
 #[derive(Clone, Debug)]
 pub struct ClaimRequest<'a> {
@@ -230,11 +264,24 @@ pub struct SpaceSummary {
     pub created_at_ms: i64,
 }
 
+/// A random key the store hashes depositing sources under. It lives only in memory, so the
+/// stored source tags cannot be matched to an address and become unlinkable after a restart.
+#[derive(Clone)]
+struct SourceSalt([u8; 32]);
+
+impl fmt::Debug for SourceSalt {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SourceSalt(..)")
+    }
+}
+
 /// The relay's SQLite store.
 #[derive(Clone, Debug)]
 pub struct RelayStore {
     pool: SqlitePool,
     retention: RetentionPolicy,
+    mailboxes: MailboxPolicy,
+    source_salt: SourceSalt,
 }
 
 impl RelayStore {
@@ -258,12 +305,33 @@ impl RelayStore {
             .run(&pool)
             .await
             .map_err(|error| format!("migrate relay database: {error}"))?;
-        Ok(Self { pool, retention })
+        let mut salt = [0u8; 32];
+        rustls::crypto::ring::default_provider()
+            .secure_random
+            .fill(&mut salt)
+            .map_err(|_| "draw relay source salt: secure random source failed".to_string())?;
+        Ok(Self {
+            pool,
+            retention,
+            mailboxes: MailboxPolicy::default(),
+            source_salt: SourceSalt(salt),
+        })
+    }
+
+    /// The store with mailbox limits `policy` instead of the defaults.
+    pub fn with_mailbox_policy(mut self, policy: MailboxPolicy) -> Self {
+        self.mailboxes = policy;
+        self
     }
 
     /// Retention the store applies.
     pub fn retention(&self) -> RetentionPolicy {
         self.retention
+    }
+
+    /// Mailbox limits the store applies.
+    pub fn mailbox_policy(&self) -> MailboxPolicy {
+        self.mailboxes
     }
 
     /// Closes the pool.
@@ -359,24 +427,7 @@ impl RelayStore {
         let counter = to_sql(claim.counter, "admin counter is too large")?;
         let mut connection = self.pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        sqlx::query("DELETE FROM relay_setup_tokens WHERE expires_at_ms <= ?")
-            .bind(now_ms)
-            .execute(&mut *transaction)
-            .await?;
-        let wanted = token_hash(claim.token);
-        let stored: Vec<Vec<u8>> = sqlx::query("SELECT token_hash FROM relay_setup_tokens")
-            .fetch_all(&mut *transaction)
-            .await?
-            .into_iter()
-            .map(|row| row.try_get::<Vec<u8>, _>(0))
-            .collect::<Result<_, _>>()?;
-        let mut matched = None;
-        for hash in stored {
-            if constant_time_equal(&hash, &wanted) {
-                matched = Some(hash);
-            }
-        }
-        let Some(matched) = matched else {
+        let Some(matched) = live_setup_token(&mut transaction, claim.token, now_ms).await? else {
             transaction.commit().await?;
             return refuse(
                 RelayRefusalCode::Token,
@@ -1150,12 +1201,14 @@ impl RelayStore {
         Ok(())
     }
 
-    /// Trims every space and deletes expired setup tokens.
+    /// Trims every space, drops expired mailbox messages and digests, and deletes expired setup
+    /// tokens.
     pub async fn sweep(&self, now_ms: i64) -> StoreResult<()> {
         sqlx::query("DELETE FROM relay_setup_tokens WHERE expires_at_ms <= ?")
             .bind(now_ms)
             .execute(&self.pool)
             .await?;
+        self.sweep_mailboxes(now_ms).await?;
         let mut after: Vec<u8> = Vec::new();
         loop {
             let spaces: Vec<Vec<u8>> = sqlx::query_scalar(

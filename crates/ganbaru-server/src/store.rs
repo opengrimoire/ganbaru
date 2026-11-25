@@ -9,8 +9,9 @@ mod checkpoint;
 mod mailbox;
 
 pub use checkpoint::{
-    CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME, DEFAULT_MAX_CHECKPOINT_BYTES,
-    DEFAULT_MAX_CHECKPOINTS, DEFAULT_MAX_CHECKPOINTS_PER_SPACE, OpenedCheckpoint,
+    CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME,
+    DEFAULT_MAX_CHECKPOINT_BYTES, DEFAULT_MAX_CHECKPOINTS, DEFAULT_MAX_CHECKPOINTS_PER_SPACE,
+    OpenedCheckpoint,
 };
 
 pub use mailbox::{

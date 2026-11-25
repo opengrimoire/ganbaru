@@ -4,7 +4,10 @@
 
 use super::{DAY_MS, TempDir, access, admin, claimed_store, code_of, space_id};
 use crate::server::unix_time_ms;
-use crate::store::{AdminChange, CheckpointOffer, CheckpointPolicy, RelayStore, RetentionPolicy};
+use crate::store::{
+    AdminChange, CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, RelayStore,
+    RetentionPolicy,
+};
 use ganbaru_handoff::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RelayCheckpointLocator, RelayCheckpointSecret, RelayRefusalCode,
 };
@@ -399,4 +402,78 @@ async fn a_relay_with_checkpoints_turned_off_refuses_offers_and_openings() {
         code_of(store.open_checkpoint(&locator(1), &secret(1), NOW_MS).await),
         RelayRefusalCode::UnknownCheckpoint
     );
+}
+
+#[tokio::test]
+async fn an_opened_checkpoint_frees_its_slot_after_the_read_window() {
+    let dir = TempDir::new();
+    let policy = CheckpointPolicy {
+        max_per_space: 1,
+        ..CheckpointPolicy::default()
+    };
+    let owner = admin();
+    let (store, space) = store_with(&dir, &owner, policy).await;
+    let bytes = two_chunks();
+    store
+        .offer_checkpoint(&space, 1, &offer(locator(1), &secret(1), &bytes), NOW_MS)
+        .await
+        .unwrap();
+    upload(&store, &space, locator(1), &bytes).await;
+    store
+        .open_checkpoint(&locator(1), &secret(1), NOW_MS)
+        .await
+        .unwrap();
+    let window = i64::try_from(CHECKPOINT_READ_WINDOW.as_millis()).unwrap();
+    // The abandoned read holds the space's one slot until the window ends.
+    let inside = NOW_MS + window - 1;
+    assert!(
+        store
+            .offer_checkpoint(&space, 1, &offer(locator(2), &secret(2), &bytes), inside)
+            .await
+            .is_err()
+    );
+    store
+        .checkpoint_chunk(&locator(1), 0, inside)
+        .await
+        .unwrap();
+    let after = NOW_MS + window;
+    assert_eq!(
+        code_of(store.checkpoint_chunk(&locator(1), 0, after).await),
+        RelayRefusalCode::UnknownCheckpoint
+    );
+    store
+        .offer_checkpoint(&space, 1, &offer(locator(2), &secret(2), &bytes), after)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn opening_a_checkpoint_never_extends_an_earlier_expiry() {
+    let dir = TempDir::new();
+    let policy = CheckpointPolicy {
+        lifetime: std::time::Duration::from_secs(60),
+        ..CheckpointPolicy::default()
+    };
+    let owner = admin();
+    let (store, space) = store_with(&dir, &owner, policy).await;
+    let bytes = two_chunks();
+    store
+        .offer_checkpoint(&space, 1, &offer(locator(1), &secret(1), &bytes), NOW_MS)
+        .await
+        .unwrap();
+    upload(&store, &space, locator(1), &bytes).await;
+    store
+        .open_checkpoint(&locator(1), &secret(1), NOW_MS + 30_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        code_of(
+            store
+                .checkpoint_chunk(&locator(1), 0, NOW_MS + 60_000)
+                .await
+        ),
+        RelayRefusalCode::UnknownCheckpoint
+    );
+    store.sweep(NOW_MS + 60_000).await.unwrap();
+    assert_eq!(store.checkpoint_rows().await.unwrap(), (0, 0));
 }

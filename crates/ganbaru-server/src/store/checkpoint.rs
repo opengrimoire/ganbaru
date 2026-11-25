@@ -1,7 +1,8 @@
 //! One-time checkpoint fetch grants: a space connection stores a sealed checkpoint under a
 //! random locator with the digest of a fetch secret, and one connection that presents the
 //! secret reads it once. Checkpoints are bounded in count and bytes across the relay and in
-//! count per space, and each expires after the policy's lifetime whether or not it was read.
+//! count per space. Each expires after the policy's lifetime, and opening one shortens what is
+//! left of it to [`CHECKPOINT_READ_WINDOW`], so a read that stops partway frees its slot soon.
 
 use super::{RelayStore, StoreError, StoreResult, from_sql, refuse, to_sql};
 use ganbaru_handoff::protocol::relay::{
@@ -22,6 +23,10 @@ pub const DEFAULT_MAX_CHECKPOINT_BYTES: u64 = 1024 * 1024 * 1024;
 pub const DEFAULT_MAX_CHECKPOINTS_PER_SPACE: u64 = 2;
 /// Default time a checkpoint waits to be read.
 pub const DEFAULT_CHECKPOINT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// Time an opened checkpoint stays readable, unless it expires sooner: long enough to read a
+/// checkpoint at the size cap over a slow link, short enough that an abandoned read gives its
+/// per-space slot back soon.
+pub const CHECKPOINT_READ_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// How many checkpoints a relay holds and for how long.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +37,8 @@ pub struct CheckpointPolicy {
     pub max_bytes: u64,
     /// Checkpoints one space holds at once.
     pub max_per_space: u64,
-    /// How long a checkpoint waits to be read before the relay deletes it.
+    /// How long a checkpoint waits to be read before the relay deletes it; an opened one lasts
+    /// at most [`CHECKPOINT_READ_WINDOW`] more.
     pub lifetime: Duration,
 }
 
@@ -278,7 +284,8 @@ impl RelayStore {
         Ok(complete)
     }
 
-    /// Opens the complete checkpoint `locator` for the holder of `secret`, once. A wrong secret,
+    /// Opens the complete checkpoint `locator` for the holder of `secret`, once. What is left of
+    /// its lifetime shrinks to [`CHECKPOINT_READ_WINDOW`]. A wrong secret,
     /// an incomplete, expired, or already opened checkpoint, and a missing one get the same
     /// refusal and change nothing.
     pub async fn open_checkpoint(
@@ -312,10 +319,16 @@ impl RelayStore {
             return unknown_checkpoint();
         }
         let digest = stored_digest(&row.try_get::<Vec<u8>, _>("digest")?)?;
-        sqlx::query("UPDATE relay_checkpoints SET opened = 1 WHERE locator = ?")
-            .bind(locator.as_bytes().as_slice())
-            .execute(&mut *transaction)
-            .await?;
+        let read_by = now_ms
+            .saturating_add(i64::try_from(CHECKPOINT_READ_WINDOW.as_millis()).unwrap_or(i64::MAX));
+        sqlx::query(
+            "UPDATE relay_checkpoints SET opened = 1, expires_at_ms = MIN(expires_at_ms, ?) \
+             WHERE locator = ?",
+        )
+        .bind(read_by)
+        .bind(locator.as_bytes().as_slice())
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
         Ok(OpenedCheckpoint { size, digest })
     }

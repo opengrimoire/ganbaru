@@ -252,10 +252,12 @@ fn shared_anchors(
 
 /// Links to the desktops that anchor a shared space this device is live in, one per device and
 /// certificate, leaving out this device and the devices in `linked`, which the pass already
-/// reaches. Only an anchor the peer book holds endpoints for is linked: the book keeps the
-/// person's own devices, so an anchor of another person is not dialed. The space handshake
-/// then names to each link only the spaces whose state shows that peer, so the anchor of one
-/// space learns nothing of the others.
+/// reaches. An anchor is dialed at the endpoints the peer book holds for it, which keeps the
+/// person's own devices, or else at the endpoints of a joined invitation whose anchor has the
+/// same device id and certificate fingerprint as the log's anchor, the rule the join itself
+/// dials by; an anchor neither names is not linked. The space handshake then names to each
+/// link only the spaces whose state shows that peer, so the anchor of one space learns nothing
+/// of the others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
@@ -290,11 +292,18 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
             .unwrap_or_default())
     })
     .await?;
+    let invited = invited_anchor_endpoints(&personal.pool).await?;
     let dialer = personal.host.dialer();
     Ok(anchors
         .into_iter()
         .filter_map(|(device_id, fingerprint)| {
-            let endpoints = book.endpoints(&device_id);
+            let mut endpoints = book.endpoints(&device_id);
+            if endpoints.is_empty() {
+                endpoints = invited
+                    .get(&(device_id.clone(), fingerprint.clone()))
+                    .cloned()
+                    .unwrap_or_default();
+            }
             (!endpoints.is_empty()).then(|| SpaceLink {
                 transport: LinkTransport::Member(MemberTransport {
                     manager: manager.clone(),
@@ -312,6 +321,39 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
             })
         })
         .collect())
+}
+
+/// The dialable endpoints each joined invitation names for its anchor, by the anchor's device
+/// id and certificate fingerprint, so an anchor is dialed there only while the log names the
+/// identity the invitation pinned.
+async fn invited_anchor_endpoints(
+    pool: &SqlitePool,
+) -> Result<BTreeMap<(String, String), Vec<String>>, String> {
+    let stored = super::join::load_records(pool).await?;
+    let mut endpoints = BTreeMap::new();
+    for record in stored.joins.values() {
+        if !matches!(
+            record.status,
+            ganbaru_collaboration::JoinStatus::Joined { .. }
+        ) {
+            continue;
+        }
+        let Some(received) = stored.inbox.get(&record.invitation) else {
+            continue;
+        };
+        let anchor = &received.invitation.invitation.anchor;
+        let dialable = super::join::dialable(&anchor.endpoints);
+        if !dialable.is_empty() {
+            endpoints.insert(
+                (
+                    anchor.device_id.clone(),
+                    fingerprint_hex(&anchor.tls_fingerprint),
+                ),
+                dialable,
+            );
+        }
+    }
+    Ok(endpoints)
 }
 
 /// A peer this device reached in this pass: the coordinator, the anchor server, or a desktop

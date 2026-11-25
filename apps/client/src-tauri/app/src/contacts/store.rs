@@ -330,10 +330,13 @@ pub(crate) struct NewContact<'a> {
     pub public_key: &'a str,
     pub display_name: &'a str,
     pub color: u8,
+    /// The person's verified signed card in text form, when one is known.
+    pub card: Option<&'a str>,
 }
 
 /// Creates or updates an active contact with the given trust grants. A blocked contact is left
-/// unchanged, because only an explicit unblock may clear a block. Returns whether a row was written.
+/// unchanged, because only an explicit unblock may clear a block. A known card replaces the
+/// stored one; callers check it against the pinned card first. Returns whether a row was written.
 pub(crate) async fn upsert_active_contact<'e, E>(
     executor: E,
     contact: NewContact<'_>,
@@ -348,12 +351,14 @@ where
     let id = contact_id(contact.public_key);
     let result = sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
          ON CONFLICT(public_key) DO UPDATE SET
             display_name = excluded.display_name,
             color = excluded.color,
+            card = coalesce(excluded.card, contacts.card),
             state = 'active',
             invite_trust = excluded.invite_trust,
             invite_trust_expires_at = excluded.invite_trust_expires_at,
@@ -367,6 +372,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(invite.kind.as_str())
     .bind(&invite.expires_at)
     .bind(message.kind.as_str())
@@ -393,9 +399,12 @@ where
     let id = contact_id(contact.public_key);
     sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (
+            ?, ?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?
+         )
          ON CONFLICT(public_key) DO UPDATE SET
             state = 'blocked',
             invite_trust = 'not_allowed',
@@ -409,6 +418,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(&time)
     .bind(&time)
     .bind(&time)
@@ -416,6 +426,24 @@ where
     .await
     .map_err(|error| db_error("block contact", error))?;
     Ok(())
+}
+
+/// The card text stored for a person, whatever their standing. Removing a contact keeps the
+/// card, so a later re-add is still checked against the key it pinned.
+pub(crate) async fn stored_contact_card<'e, E>(
+    executor: E,
+    public_key: &str,
+) -> Result<Option<String>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let card: Option<Option<String>> =
+        sqlx::query_scalar("SELECT card FROM contacts WHERE public_key = ?")
+            .bind(public_key)
+            .fetch_optional(executor)
+            .await
+            .map_err(|error| db_error("load contact card", error))?;
+    Ok(card.flatten())
 }
 
 /// Updates both trust scopes of an active contact. Returns false on a revision mismatch.

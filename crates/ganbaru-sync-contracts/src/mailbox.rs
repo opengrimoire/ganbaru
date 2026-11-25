@@ -225,6 +225,8 @@ pub enum MailboxMessageKind {
     EnrollmentRequest,
     /// An approval notice. Its body format belongs to the collaboration crate.
     ApprovalNotice,
+    /// The redemption of an invitation code. Its body format belongs to the collaboration crate.
+    CodeRedemption,
 }
 
 impl MailboxMessageKind {
@@ -237,6 +239,7 @@ impl MailboxMessageKind {
             Self::Acceptance => 4,
             Self::EnrollmentRequest => 5,
             Self::ApprovalNotice => 6,
+            Self::CodeRedemption => 7,
         }
     }
 
@@ -249,6 +252,7 @@ impl MailboxMessageKind {
             4 => Some(Self::Acceptance),
             5 => Some(Self::EnrollmentRequest),
             6 => Some(Self::ApprovalNotice),
+            7 => Some(Self::CodeRedemption),
             _ => None,
         }
     }
@@ -256,7 +260,14 @@ impl MailboxMessageKind {
     /// Whether this build reads bodies of the kind. The others are refused until their formats
     /// exist.
     pub const fn is_readable(self) -> bool {
-        matches!(self, Self::ContactRequest | Self::ContactResponse)
+        matches!(
+            self,
+            Self::ContactRequest
+                | Self::ContactResponse
+                | Self::Invitation
+                | Self::Acceptance
+                | Self::CodeRedemption
+        )
     }
 }
 

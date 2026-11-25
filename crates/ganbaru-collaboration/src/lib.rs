@@ -1,6 +1,7 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
-//! a redeemed code, the trust scope checks on receipt, the limits, the list of scope kinds
-//! that may be shared, and the checks on contact requests and responses that arrive by mailbox.
+//! a redeemed code, the trust scope checks on receipt, the join state machine, the limits, the
+//! list of scope kinds that may be shared, and the checks on contact requests and responses that
+//! arrive by mailbox.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes
 //! under a fixed bound, refuses trailing bytes, and checks its signature against the key that
@@ -19,6 +20,7 @@ mod contact_mail;
 mod error;
 mod inbox;
 mod invitation;
+mod join;
 mod ledger;
 pub mod limits;
 mod message;
@@ -48,6 +50,7 @@ pub use invitation::{
     AnchorAddress, INVITATION_ID_BYTES, INVITATION_SIGNATURE_DOMAIN, INVITATION_TEXT_PREFIX,
     INVITATION_VERSION, Invitation, InvitationId, MAX_INVITATION_BYTES, SignedInvitation,
 };
+pub use join::{Join, JoinEnd, JoinError, JoinPhase, LogAnchor};
 pub use ledger::{
     InvitationDraft, InvitationLedger, InviteeStanding, InviterDevice, InviterStanding, Issued,
     IssuedInvitation, IssuedState, Revocation,

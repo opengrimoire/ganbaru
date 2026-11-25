@@ -1,0 +1,173 @@
+//! The join state machine: enrollment, import, the confirming exchange, and its ends.
+
+use super::fixtures::{DAY, NOW, World};
+use crate::join::{Join, JoinEnd, JoinError, JoinPhase, LogAnchor};
+use ganbaru_sync_contracts::SpaceId;
+
+fn anchor(id: &str, fingerprint: u8) -> LogAnchor {
+    LogAnchor {
+        device_id: id.to_string(),
+        tls_fingerprint: [fingerprint; 32],
+    }
+}
+
+fn accepted() -> Join {
+    let mut world = World::new();
+    let issued = world.issue();
+    Join::accepted(&issued.invitation)
+}
+
+/// A join whose import of the invited space committed, waiting for the confirming exchange.
+fn confirming(log_anchor: &LogAnchor) -> (Join, u32) {
+    let mut join = accepted();
+    let attempt = join.enrollment_seen().unwrap();
+    join.imported(attempt, join.space(), join.charter(), log_anchor.clone())
+        .unwrap();
+    let JoinPhase::Confirming { attempt, .. } = join.phase() else {
+        panic!("not confirming");
+    };
+    let attempt = *attempt;
+    (join, attempt)
+}
+
+#[test]
+fn a_join_is_usable_only_after_an_exchange_with_the_anchor_of_the_imported_log() {
+    let log_anchor = anchor("owner-desktop", 1);
+    let mut join = accepted();
+    assert!(!join.is_usable());
+    let attempt = join.enrollment_seen().unwrap();
+    join.imported(attempt, join.space(), join.charter(), log_anchor.clone())
+        .unwrap();
+    assert!(
+        !join.is_usable(),
+        "an imported checkpoint is not yet usable"
+    );
+    let JoinPhase::Confirming { attempt, .. } = *join.phase() else {
+        panic!("not confirming");
+    };
+    join.exchanged(attempt, &log_anchor).unwrap();
+    assert!(join.is_usable());
+    assert!(!join.needs_purge());
+}
+
+#[test]
+fn an_exchange_with_another_device_than_the_logged_anchor_does_not_confirm() {
+    let log_anchor = anchor("owner-desktop", 1);
+    let (mut join, attempt) = confirming(&log_anchor);
+    // The invitation's anchor address, or a stale manager, is not the anchor the log names.
+    assert_eq!(
+        join.exchanged(attempt, &anchor("stale-manager", 1)),
+        Err(JoinError::WrongAnchor)
+    );
+    assert_eq!(
+        join.exchanged(attempt, &anchor("owner-desktop", 2)),
+        Err(JoinError::WrongAnchor),
+        "the same id behind another certificate is not the anchor"
+    );
+    assert!(!join.is_usable());
+    join.exchanged(attempt, &log_anchor).unwrap();
+    assert!(join.is_usable());
+}
+
+#[test]
+fn an_import_of_another_space_or_charter_is_refused() {
+    let mut join = accepted();
+    let attempt = join.enrollment_seen().unwrap();
+    let other = SpaceId::personal("another-vault");
+    assert_eq!(
+        join.imported(attempt, other, join.charter(), anchor("a", 1)),
+        Err(JoinError::WrongSpace)
+    );
+    assert_eq!(
+        join.imported(attempt, join.space(), [9; 32], anchor("a", 1)),
+        Err(JoinError::WrongSpace)
+    );
+    assert_eq!(*join.phase(), JoinPhase::Importing { attempt });
+}
+
+#[test]
+fn a_result_of_an_earlier_attempt_cannot_move_a_retry() {
+    let mut join = accepted();
+    let first = join.enrollment_seen().unwrap();
+    let retry = join.failed(first, true).unwrap().unwrap();
+    assert_ne!(first, retry);
+    assert_eq!(
+        join.imported(first, join.space(), join.charter(), anchor("a", 1)),
+        Err(JoinError::Stale)
+    );
+    assert_eq!(join.failed(first, false), Err(JoinError::Stale));
+    join.imported(retry, join.space(), join.charter(), anchor("a", 1))
+        .unwrap();
+    let log_anchor = anchor("a", 1);
+    let JoinPhase::Confirming { attempt, .. } = *join.phase() else {
+        panic!("not confirming");
+    };
+    let moved = join.anchor_moved(anchor("b", 2)).unwrap();
+    assert_eq!(
+        join.exchanged(attempt, &log_anchor),
+        Err(JoinError::Stale),
+        "an exchange with the anchor before a handover no longer confirms"
+    );
+    join.exchanged(moved, &anchor("b", 2)).unwrap();
+    assert!(join.is_usable());
+}
+
+#[test]
+fn events_out_of_their_phase_are_refused() {
+    let mut join = accepted();
+    assert_eq!(
+        join.exchanged(0, &anchor("a", 1)),
+        Err(JoinError::OutOfOrder)
+    );
+    assert_eq!(
+        join.anchor_moved(anchor("a", 1)),
+        Err(JoinError::OutOfOrder)
+    );
+    assert_eq!(join.failed(0, true), Err(JoinError::OutOfOrder));
+    join.enrollment_seen().unwrap();
+    assert_eq!(join.enrollment_seen(), Err(JoinError::OutOfOrder));
+}
+
+#[test]
+fn an_enrollment_unseen_by_the_invitations_expiry_lapses() {
+    let mut join = accepted();
+    assert!(!join.lapse(NOW + DAY));
+    assert!(join.lapse(NOW + 8 * DAY));
+    assert_eq!(*join.phase(), JoinPhase::Ended(JoinEnd::Lapsed));
+    assert!(!join.needs_purge(), "a lapsed join imported nothing");
+    assert_eq!(join.enrollment_seen(), Err(JoinError::OutOfOrder));
+    let mut importing = accepted();
+    importing.enrollment_seen().unwrap();
+    assert!(
+        !importing.lapse(NOW + 8 * DAY),
+        "a sequenced enrollment is not undone by the invitation's expiry"
+    );
+}
+
+#[test]
+fn a_final_failure_removal_or_leave_ends_the_join_and_asks_for_a_purge() {
+    let log_anchor = anchor("owner-desktop", 1);
+    let (mut refused, attempt) = confirming(&log_anchor);
+    assert_eq!(refused.failed(attempt, false), Ok(None));
+    assert_eq!(*refused.phase(), JoinPhase::Ended(JoinEnd::Refused));
+    assert!(refused.needs_purge());
+
+    let (mut joined, attempt) = confirming(&log_anchor);
+    joined.exchanged(attempt, &log_anchor).unwrap();
+    joined.removed();
+    assert_eq!(*joined.phase(), JoinPhase::Ended(JoinEnd::Removed));
+    assert!(joined.needs_purge() && !joined.is_usable());
+    assert_eq!(joined.left(), Err(JoinError::OutOfOrder));
+
+    let (mut leaving, attempt) = confirming(&log_anchor);
+    leaving.exchanged(attempt, &log_anchor).unwrap();
+    leaving.left().unwrap();
+    assert_eq!(*leaving.phase(), JoinPhase::Ended(JoinEnd::Left));
+    assert!(leaving.needs_purge());
+    leaving.removed();
+    assert_eq!(
+        *leaving.phase(),
+        JoinPhase::Ended(JoinEnd::Left),
+        "an ended join keeps its end"
+    );
+}

@@ -154,6 +154,9 @@ async fn found(replicas: &mut [Replica], key: &str) -> Shared {
         .await
         .unwrap();
         install_bound_charter(&replica.engine, &mut replica.conn, &ctx, &charter).await;
+        if replica.device_id == ANCHOR_DEVICE_ID {
+            continue;
+        }
         let writer = Identity::new(
             seed(1, ctx.space, replica.index),
             &device_key(&person, replica.index),
@@ -197,6 +200,9 @@ async fn found(replicas: &mut [Replica], key: &str) -> Shared {
             .unwrap()
             .unwrap();
     }
+    // The anchor seals the space with the writer that sequences its log, so its device, the
+    // sharer's device that anchors the space, emits the baseline.
+    anchor.hold(ctx.clone(), log);
     Shared {
         ctx,
         charter,

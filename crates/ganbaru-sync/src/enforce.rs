@@ -244,6 +244,21 @@ impl Judge {
         })
     }
 
+    /// The judge of the person `key` as the owner of the shared space `space`, who holds every
+    /// capability: what the write rules leave the founder of a space whatever its log grants.
+    pub(crate) fn owner(space: SpaceId, key: PersonPublicKey) -> Self {
+        Self {
+            space,
+            personal: false,
+            person: Some(Person {
+                id: key.contact_id(),
+                key,
+                owner: true,
+            }),
+            held: authorization::OWNER_CAPABILITIES,
+        }
+    }
+
     /// The capabilities the judge's writer holds.
     pub(crate) fn held(&self) -> Capabilities {
         self.held

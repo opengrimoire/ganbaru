@@ -83,6 +83,7 @@ pub use authorization::{
     ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
     MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass,
     RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
+    UnenrolledDeadline,
 };
 pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
 pub use compact::{

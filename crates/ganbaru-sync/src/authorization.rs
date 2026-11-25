@@ -162,8 +162,24 @@ pub struct PersonAccessView {
     /// When the person's access ends; `None` for the owner, for access that never ends, and
     /// for a person who is not a member.
     pub expires_at_ms: Option<i64>,
+    /// Revision of the direct `PersonAdmit` behind the person's direct grant; `None` for the
+    /// owner, for a person holding only an inherited grant, and for a person who is not a
+    /// member. An unenrolled deadline names it, see [`UnenrolledDeadline`].
+    pub admitted_revision: Option<u64>,
     /// Ids of the person's enrolled devices that no sequenced removal names.
     pub devices: Vec<String>,
+}
+
+/// The deadline by which a person admitted directly must enroll a device, tied to the
+/// admission it was issued for. A deadline of an earlier admission never removes a person
+/// admitted again, and a person who enrolled any device under this admission is never removed
+/// by it, even after removing that device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnenrolledDeadline {
+    /// Revision of the direct `PersonAdmit` the deadline belongs to.
+    pub admitted_revision: u64,
+    /// The last moment a device may be enrolled, in Unix milliseconds of the anchor's clock.
+    pub deadline_ms: i64,
 }
 
 /// A device in derived state.
@@ -266,6 +282,11 @@ pub(crate) struct PersonState {
     pub(crate) admitted: u64,
     /// Revision of the entry that took the last grant away, while none is held.
     pub(crate) removed: Option<u64>,
+    /// Revision of the direct `PersonAdmit` that set the held direct grant, while one is held.
+    pub(crate) direct_admitted: Option<u64>,
+    /// Revision of the latest `PersonDevice` entry that enrolled a device of the person, whether
+    /// or not that device was removed since.
+    pub(crate) last_device_enrolled: Option<u64>,
     /// The effective capabilities from each revision that changed them.
     pub(crate) history: Vec<(u64, Capabilities)>,
 }
@@ -1030,6 +1051,11 @@ impl AuthState {
             } else {
                 None
             },
+            admitted_revision: self
+                .people
+                .get(person)
+                .filter(|_| member)
+                .and_then(|held| held.direct_admitted),
             devices: self.live_devices_of(person),
         }
     }
@@ -1325,6 +1351,9 @@ impl AuthState {
             state.inherited = grant;
         } else {
             state.direct = grant;
+            if grant.is_none() {
+                state.direct_admitted = None;
+            }
         }
         if state.live() && !was_live {
             state.admitted = revision;
@@ -1526,6 +1555,12 @@ impl AuthState {
                 let inherited = record.sequencing.inherited();
                 self.narrow(&admit.person_key, record);
                 self.set_grant(&admit.person_key, inherited, Some(grant), record.revision);
+                if !inherited
+                    && let Some(admitted) =
+                        Arc::make_mut(&mut self.people).get_mut(&admit.person_key)
+                {
+                    admitted.direct_admitted = Some(record.revision);
+                }
             }
             Entry::PersonAccess(access) => {
                 let grant = Grant {
@@ -1559,6 +1594,11 @@ impl AuthState {
                     &self.owner,
                 );
                 enrolled.certified_encryption_key = Some(certificate.encryption_key);
+                if let Some(person) =
+                    Arc::make_mut(&mut self.people).get_mut(&certificate.person_key)
+                {
+                    person.last_device_enrolled = Some(record.revision);
+                }
                 self.devices.insert(certificate.device_id.clone(), enrolled);
             }
             Entry::PersonDeviceRemove(remove) => {

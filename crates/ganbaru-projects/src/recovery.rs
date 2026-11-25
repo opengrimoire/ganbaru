@@ -420,9 +420,42 @@ async fn restore_row(
     if table == PROJECTS_TABLE {
         let name = row.required_text("name")?;
         insert_managed_working_folder(conn, None, &key, name.trim()).await?;
+        let old_key = row.old_key.clone();
+        restore_placement(conn, &old_key, &key).await?;
     }
     ids.0.insert((table, row.old_key.clone()), key.clone());
     Ok(Some(key))
+}
+
+/// Gives a restored project a placement of its own: the group of the placement the deleted project left behind
+/// while that group is still live (outside every group otherwise), after the existing siblings. The old
+/// placement row is removed once its group is copied.
+async fn restore_placement(
+    conn: &mut SqliteConnection,
+    old_key: &str,
+    key: &str,
+) -> Result<(), String> {
+    let group_id: Option<String> = sqlx::query_scalar(
+        "SELECT pl.group_id FROM collab_placements pl
+         JOIN project_groups g ON g.id = pl.group_id
+         WHERE pl.id = ?",
+    )
+    .bind(old_key)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("load the placement of a deleted project: {e}"))?;
+    let order_key = crate::placement::project_order(group_id.as_deref())
+        .place(conn, key, &OrderPlacement::End)
+        .await?;
+    crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await?;
+    if old_key != key {
+        sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+            .bind(old_key)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("remove the placement of a deleted project: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The row a missing required reference moves to: a task's first section or first status that is
@@ -548,11 +581,9 @@ async fn place(
                 row.set_text("status_order_key", order_key.as_str());
             }
         }
+        PROJECTS_TABLE => {}
         _ if is_root => {
-            let (column, value) = match row.spec.id {
-                PROJECTS_TABLE => ("group_id", row.text("group_id").map(str::to_string)),
-                _ => ("project_id", Some(row.required_text("project_id")?)),
-            };
+            let (column, value) = ("project_id", Some(row.required_text("project_id")?));
             let order_key = OrderGroup::new(row.spec.name, "order_key")
                 .filter(column, value.as_deref())
                 .place(conn, key, &end)

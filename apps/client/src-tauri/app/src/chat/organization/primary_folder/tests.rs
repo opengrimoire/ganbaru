@@ -27,9 +27,7 @@ async fn migrated_pool() -> SqlitePool {
         .unwrap();
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-primary', 'Primary', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key) VALUES
-             ('project-primary', 'group-primary', 'Primary', 'a0'),
-             ('project-other', 'group-primary', 'Other', 'a1');
+         INSERT INTO projects (id, name) VALUES ('project-primary', 'Primary'), ('project-other', 'Other'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-primary', 'group-primary', 'a0'), ('project-other', 'group-primary', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path) VALUES
              ('working-folder:project-primary', 'project-primary', 'Primary', 'managed',
@@ -197,8 +195,7 @@ async fn primary_working_folder_set_refuses_a_foreign_missing_or_archived_folder
 async fn project_without_a_folder_reads_no_primary() {
     let pool = migrated_pool().await;
     sqlx::raw_sql(
-        "INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-empty', 'group-primary', 'Empty', 'a2')",
+        "INSERT INTO projects (id, name) VALUES ('project-empty', 'Empty'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-primary', 'a2')",
     )
     .execute(&pool)
     .await

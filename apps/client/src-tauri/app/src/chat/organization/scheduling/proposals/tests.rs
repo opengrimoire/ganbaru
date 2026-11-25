@@ -39,8 +39,7 @@ async fn migrated_pool() -> SqlitePool {
 async fn seed_proposal(pool: &SqlitePool, agent_name: &str) -> ChatConversationItemId {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-proposals', 'P', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-proposals', 'Proposals', 'a0');"
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Proposals'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-proposals', 'a0');"
     )))
     .execute(pool)
     .await

@@ -2,10 +2,11 @@
 //! guarded transition per row kind.
 
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::models::ProjectsMutationRows;
 use super::mutations::{project_mutation, section_mutation};
+use super::placement::{PROJECT_ROW_SELECT, set_hidden};
 use super::validation::require_non_empty;
 
 /// Where a project or section sits in its visibility lifecycle.
@@ -18,7 +19,7 @@ pub enum Lifecycle {
 }
 
 impl Lifecycle {
-    /// The persisted name, as the `projects.status` column stores it.
+    /// The persisted name, as sections store it and projects present it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Active => "active",
@@ -46,37 +47,52 @@ pub struct ProjectLifecycleChange {
     pub next: Lifecycle,
 }
 
-/// Moves a project to `change.next`, guarded on the state the caller last read.
+/// Moves a project to `change.next`, guarded on the state the caller last read. Archiving is shared with everyone
+/// who has the project; hiding is the caller's own and never reaches anyone else. Hiding never touches the shared status, so
+/// hiding an archived project leaves it archived for everyone.
 pub async fn set_project_lifecycle(
     pool: &SqlitePool,
     change: ProjectLifecycleChange,
 ) -> Result<ProjectsMutationRows, String> {
     require_non_empty(&change.project_id, "project_id")?;
     let next = change.expected.transition(change.next)?;
-    let result = sqlx::query(
-        "UPDATE projects
-         SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND status = ?",
-    )
-    .bind(next.as_str())
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|e| format!("begin project status update: {e}"))?;
+    let current: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT status FROM ({}) WHERE id = ?",
+        PROJECT_ROW_SELECT
+    )))
     .bind(&change.project_id)
-    .bind(change.expected.as_str())
-    .execute(pool)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| format!("update project status: {e}"))?;
-    if result.rows_affected() == 0 {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE id = ?)")
-                .bind(&change.project_id)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| format!("load project status: {e}"))?;
-        return Err(if exists {
-            "the project status changed since it was read".to_string()
-        } else {
-            "project not found".to_string()
-        });
+    .map_err(|e| format!("load project status: {e}"))?;
+    match current.as_deref() {
+        None => return Err("project not found".to_string()),
+        Some(status) if status != change.expected.as_str() => {
+            return Err("the project status changed since it was read".to_string());
+        }
+        Some(_) => {}
     }
+    let archived = next == Lifecycle::Archived;
+    if next != Lifecycle::Hidden {
+        sqlx::query(
+            "UPDATE projects
+             SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ? AND status <> ?",
+        )
+        .bind(if archived { "archived" } else { "active" })
+        .bind(&change.project_id)
+        .bind(if archived { "archived" } else { "active" })
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("update project status: {e}"))?;
+    }
+    set_hidden(&mut tx, &change.project_id, next == Lifecycle::Hidden).await?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit project status update: {e}"))?;
     project_mutation(pool, &change.project_id).await
 }
 

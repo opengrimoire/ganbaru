@@ -146,8 +146,8 @@ fn project_icons_require_their_size_only_for_managed_files() {
         }
 
         let missing_size = sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-1', 'group-1', 'Launch', ?, 'a0')",
+            "INSERT INTO projects (id, name, icon)
+             VALUES ('project-1', 'Launch', ?)",
         )
         .bind(&reference)
         .execute(&pool)
@@ -165,8 +165,7 @@ fn project_views_allow_merged_hosted_views_and_cascade_their_preferences() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-1', 'group-1', 'Launch', 'lucide:folder', 'a0');
+             INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
              INSERT INTO project_views (id, project_id, view_type, order_key) VALUES
                 ('view-list-a', 'project-1', 'list', 'a0'),
                 ('view-list-b', 'project-1', 'list', 'a1'),
@@ -387,8 +386,7 @@ fn project_tables_store_order_keys_and_exact_numbers() {
 async fn insert_project_with_task(pool: &sqlx::SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-         INSERT INTO projects (id, group_id, name, icon, order_key)
-         VALUES ('project-1', 'group-1', 'Launch', 'lucide:folder', 'a0');
+         INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
          INSERT INTO project_sections (id, project_id, name, order_key)
          VALUES ('section-1', 'project-1', 'Now', 'a0');
          INSERT INTO project_statuses (id, project_id, name, category, order_key)
@@ -428,8 +426,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group-folders', 'Folders', 'a0');
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project-folders', 'group-folders', 'Folders', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-folders', 'Folders'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-folders', 'group-folders', 'a0');
              INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path)
              VALUES ('working-folder:project-folders', 'project-folders', 'Folders', 'managed',
@@ -467,8 +464,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
 
         let chat_rows_before = chat_row_count(&pool).await;
         sqlx::raw_sql(
-            "INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project-replicated', 'group-folders', 'Replicated', 'a1');
+            "INSERT INTO projects (id, name) VALUES ('project-replicated', 'Replicated'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-replicated', 'group-folders', 'a1');
              INSERT INTO project_primary_working_folders
                  (project_id, working_folder_id, created_at, updated_at)
              VALUES ('project-replicated', 'working-folder:not-yet-arrived',

@@ -205,10 +205,11 @@ impl Founder {
     /// Adds the project `id` and seals it into the personal log.
     async fn add_project(&self, id: &str) {
         sqlx::query(
-            "INSERT INTO projects (id, name, created_at, updated_at, order_key)
-             VALUES (?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)",
+            "INSERT INTO projects (id, name, created_at, updated_at)
+             VALUES (?1, ?1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+             INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+             VALUES (?1, ?2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
         )
-        .bind(id)
         .bind(id)
         .bind(OrderKey::rank(0).unwrap().into_string())
         .execute(&self.pool)

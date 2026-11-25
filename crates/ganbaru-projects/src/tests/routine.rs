@@ -13,12 +13,13 @@ fn built_in_routine_group_is_protected_and_loads_never_repair_routine_rows() {
                 .err(),
             Some("built-in Routine group cannot be deleted".to_string()),
         );
-        let seeded: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM projects WHERE group_id = ? ORDER BY order_key, id")
-                .bind(ROUTINE_GROUP_ID)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let seeded: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM collab_placements WHERE group_id = ? ORDER BY order_key, id",
+        )
+        .bind(ROUTINE_GROUP_ID)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert_eq!(seeded.len(), BUILT_IN_ROUTINE_PROJECTS.len());
 
         sqlx::query(
@@ -32,7 +33,7 @@ fn built_in_routine_group_is_protected_and_loads_never_repair_routine_rows() {
             .await
             .unwrap();
         let before: Vec<(String, String, String, String)> =
-            sqlx::query_as("SELECT id, name, icon, order_key FROM projects ORDER BY id")
+            sqlx::query_as("SELECT p.id, p.name, p.icon, COALESCE(pl.order_key, '') FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id ORDER BY p.id")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
@@ -41,7 +42,7 @@ fn built_in_routine_group_is_protected_and_loads_never_repair_routine_rows() {
         refresh_workspace(&pool, None).await.unwrap();
 
         let after: Vec<(String, String, String, String)> =
-            sqlx::query_as("SELECT id, name, icon, order_key FROM projects ORDER BY id")
+            sqlx::query_as("SELECT p.id, p.name, p.icon, COALESCE(pl.order_key, '') FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id ORDER BY p.id")
                 .fetch_all(&pool)
                 .await
                 .unwrap();

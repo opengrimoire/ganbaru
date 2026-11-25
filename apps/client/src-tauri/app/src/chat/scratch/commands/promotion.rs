@@ -540,8 +540,7 @@ mod tests {
         let conversation = destination_conversation();
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project:foreign', 'group-chat', 'Foreign', 'a2');
+             INSERT INTO projects (id, name) VALUES ('project:foreign', 'Foreign'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:foreign', 'group-chat', 'a2');
              INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path)
              VALUES ('folder:foreign', 'project:foreign', 'Foreign', 'managed',

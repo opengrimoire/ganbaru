@@ -136,7 +136,7 @@ fn dependency_cascade_reports_undated_invalid_and_foreign_endpoints() {
             ),
             (
                 // Local writes cannot move a task between projects, so the fixture writes as the applier.
-                "INSERT INTO projects(id, group_id, name, order_key) VALUES ('project-b', 'group-a', 'Other', 'a2');
+                "INSERT INTO projects(id, name) VALUES ('project-b', 'Other'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2');
                  UPDATE sync_apply_state SET applying = 1;
                  UPDATE project_tasks SET project_id = 'project-b' WHERE id = 'task-c';
                  UPDATE sync_apply_state SET applying = 0",

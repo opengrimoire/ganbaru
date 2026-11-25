@@ -30,8 +30,7 @@ fn now() -> UtcTimestamp {
 async fn insert_project_without_chat_rows(pool: &SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-defaults', 'Defaults', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-defaults', 'group-defaults', 'Defaults', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-defaults', 'Defaults'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-defaults', 'group-defaults', 'a0');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-defaults', 'project-defaults', 'Defaults', 'managed',
@@ -291,8 +290,7 @@ async fn all_project_defaults_cover_every_project_missing_chat_rows() {
     let pool = migrated_pool().await;
     insert_project_without_chat_rows(&pool).await;
     sqlx::raw_sql(
-        "INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-second', 'group-defaults', 'Second', 'a1');
+        "INSERT INTO projects (id, name) VALUES ('project-second', 'Second'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-second', 'group-defaults', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-second', 'project-second', 'Second', 'managed',

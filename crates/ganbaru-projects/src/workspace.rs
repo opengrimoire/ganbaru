@@ -1,4 +1,5 @@
-use sqlx::SqlitePool;
+use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
@@ -36,8 +37,10 @@ fn resolved_project_id(
         .iter()
         .filter(|project| project.status == "active")
         .min_by(|left, right| {
-            left.order_key
-                .cmp(&right.order_key)
+            right
+                .placed
+                .cmp(&left.placed)
+                .then_with(|| left.order_key.cmp(&right.order_key))
                 .then_with(|| left.id.cmp(&right.id))
         })
         .or_else(|| projects.first())
@@ -54,9 +57,9 @@ async fn load_projects_workspace(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project groups: {e}"))?;
-    let projects = sqlx::query_as::<_, ProjectRow>(
-        "SELECT * FROM projects ORDER BY group_id ASC, order_key ASC, id ASC",
-    )
+    let projects = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+        "{PROJECT_ROW_SELECT} {PROJECT_ROW_ORDER}"
+    )))
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load projects: {e}"))?;

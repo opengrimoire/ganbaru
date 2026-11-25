@@ -166,9 +166,7 @@ fn workspace_shell_can_include_cross_project_navigation_metadata() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('notes-navigation-test-group', 'Test group', 'a1');
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('notes-navigation-project-a', 'notes-navigation-test-group', 'Project A', 'a1'),
-                    ('notes-navigation-project-b', 'notes-navigation-test-group', 'Project B', 'a2');",
+             INSERT INTO projects (id, name) VALUES ('notes-navigation-project-a', 'Project A'), ('notes-navigation-project-b', 'Project B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('notes-navigation-project-a', 'notes-navigation-test-group', 'a1'), ('notes-navigation-project-b', 'notes-navigation-test-group', 'a2');",
         )
         .execute(&pool)
         .await

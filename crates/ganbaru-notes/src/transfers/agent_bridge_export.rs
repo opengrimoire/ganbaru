@@ -588,7 +588,8 @@ async fn load_projects(
                 project.status,
                 COALESCE(group_row.name, '') AS group_name
          FROM projects project
-         LEFT JOIN project_groups group_row ON group_row.id = project.group_id
+         LEFT JOIN collab_placements placement ON placement.id = project.id
+         LEFT JOIN project_groups group_row ON group_row.id = placement.group_id
          WHERE project.id IN ({})
          ORDER BY lower(group_row.name) ASC, lower(project.name) ASC, project.id ASC",
         placeholders(project_ids.len())

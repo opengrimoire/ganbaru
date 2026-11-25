@@ -36,8 +36,7 @@ pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, icon, order_key)
-         VALUES ('project-a', 'group-a', 'Project A', 'lucide:folder', 'a1')",
+        "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Project A', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
     )
     .execute(pool)
     .await
@@ -123,6 +122,7 @@ mod conversion;
 mod custom_fields;
 mod dependency_cascade;
 mod emojis;
+mod placement;
 mod project_lifecycle;
 mod project_working_folders;
 mod relationships;

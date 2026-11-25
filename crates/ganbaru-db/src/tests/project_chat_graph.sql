@@ -1,7 +1,6 @@
 INSERT INTO project_groups (id, name, icon, order_key)
 VALUES ('group-chat', 'Chat work', 'lucide:folder', 'a0');
-INSERT INTO projects (id, group_id, name, icon, order_key)
-VALUES ('project-chat', 'group-chat', 'Chat project', 'lucide:folder', 'a0');
+INSERT INTO projects (id, name, icon) VALUES ('project-chat', 'Chat project', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-chat', 'group-chat', 'a0');
 INSERT INTO project_working_folders
     (id, project_id, display_name, kind, managed_relative_path, created_at, updated_at)
 VALUES ('folder-managed', 'project-chat', 'Managed', 'managed', 'projects/project-chat',

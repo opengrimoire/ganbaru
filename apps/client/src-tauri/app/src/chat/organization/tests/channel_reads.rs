@@ -8,8 +8,7 @@ fn channel_unread_count_excludes_local_messages() {
         let pool = migrated_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group:unread', 'Unread', 'a1');
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project:unread', 'group:unread', 'Unread', 'a1');
+             INSERT INTO projects (id, name) VALUES ('project:unread', 'Unread'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:unread', 'group:unread', 'a1');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at,
                   created_at, updated_at)
@@ -69,8 +68,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key)
              VALUES ('group:thread-unread', 'Thread unread', 'a1');
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project:thread-unread', 'group:thread-unread', 'Thread unread', 'a1');
+             INSERT INTO projects (id, name) VALUES ('project:thread-unread', 'Thread unread'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:thread-unread', 'group:thread-unread', 'a1');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at,
                   created_at, updated_at)

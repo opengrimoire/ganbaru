@@ -181,7 +181,7 @@ fn scheduling_rejects_stale_archived_foreign_duplicate_and_oversized_selections(
     crate::test_support::block_on(async {
         let pool = seed().await;
         let base = serde_json::to_value(request("2099-05-10T09:00", "UTC")).unwrap();
-        sqlx::raw_sql("INSERT INTO projects (id, group_id, name, order_key) VALUES ('foreign', 'group', 'Foreign', 'a1');
+        sqlx::raw_sql("INSERT INTO projects (id, name) VALUES ('foreign', 'Foreign'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('foreign', 'group', 'a1');
             INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('foreign-section', 'foreign', 'General', 'a1');
             INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('foreign-status', 'foreign', 'Open', 'not_started', 'a1');
             INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key)

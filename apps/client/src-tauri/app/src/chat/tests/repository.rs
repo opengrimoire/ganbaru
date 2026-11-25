@@ -100,7 +100,7 @@ pub(crate) async fn pool_with_thread() -> sqlx::SqlitePool {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES ('project-chat', 'group-chat', 'Chat', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project-chat', 'Chat'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-chat', 'group-chat', 'a1')",
     )
     .execute(&pool)
     .await

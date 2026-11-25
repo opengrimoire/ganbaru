@@ -159,6 +159,8 @@ export interface Project {
   icon: string;
   color?: EventColor;
   orderKey: string;
+  /** False while the person has not arranged the project, which sorts it after every arranged one; absent means arranged. */
+  placed?: boolean;
   status: ProjectLifecycleStatus;
   defaultEventName: string | null;
   defaultEventTimeMode: ProjectDefaultEventTimeMode;

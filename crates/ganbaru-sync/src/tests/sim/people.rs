@@ -9,7 +9,7 @@ use ganbaru_sync_contracts::{
 
 use super::super::block_on;
 use super::super::people::{
-    admit, guest, mirror, person_device, person_row, propose_in_child, space_parent,
+    admit, guest, member_at, mirror, person_device, person_row, propose_in_child, space_parent,
 };
 use super::super::replica::{
     Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_key, person,
@@ -194,5 +194,51 @@ fn a_linked_child_stops_inheriting_from_a_parent_that_changed_hands() {
             (Some(i64::from(comment.bits())), None, None)
         );
         assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
+    });
+}
+
+/// A transfer moves ownership from its revision on: the new owner's operations sealed while they
+/// were an admitted member stay a member's, as a replica that judged them before the transfer
+/// judged them, and the previous owner is a member from the transfer on.
+#[test]
+fn a_new_owner_stays_a_member_at_revisions_before_the_transfer() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 641).await;
+        let mut space = keyed_space(&mut anchor, "project-transferred", 83).await;
+        let candidate = guest(0x84);
+        transfer(&mut anchor, &mut space, &candidate).await;
+        let id = space.ctx.space;
+        let revision = |sql: &'static str| {
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(id.as_bytes().to_vec())
+                .bind(candidate.public_key().as_bytes().to_vec())
+        };
+        let enrolled = revision(
+            "SELECT enrolled_revision FROM sync_devices WHERE space_id = ? AND person_key = ?",
+        )
+        .fetch_one(&mut anchor.conn)
+        .await
+        .unwrap();
+        let taken = revision(
+            "SELECT revision FROM sync_space_owners WHERE space_id = ? AND person_key = ?",
+        )
+        .fetch_one(&mut anchor.conn)
+        .await
+        .unwrap();
+        let (enrolled, taken) = (
+            u64::try_from(enrolled).unwrap(),
+            u64::try_from(taken).unwrap(),
+        );
+        assert!(enrolled < taken);
+        for revision in [enrolled, taken - 1, taken, taken + 1] {
+            assert!(
+                member_at(&mut anchor, id, CANDIDATE_DEVICE, revision).await,
+                "revision {revision}"
+            );
+        }
+        let previous = anchor.device_id.clone();
+        for revision in [taken - 1, taken] {
+            assert!(member_at(&mut anchor, id, &previous, revision).await);
+        }
     });
 }

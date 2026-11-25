@@ -154,10 +154,10 @@ pub(crate) async fn capabilities_at(
     })
 }
 
-/// Whether `person` is a member of `space` at `revision`: the owner, or a person admitted at or
-/// below the revision and not removed at or below it. A person who was never admitted, or who
-/// was removed, is not a member whatever capabilities a stale row shows. A person readmitted
-/// after the revision is judged as not yet admitted, which denies.
+/// Whether `person` is a member of `space` at `revision`: the owner at that revision, or a person
+/// whose latest access change at or below the revision left them a grant. It reads the access
+/// history the selected chain derives, so a later removal, readmission, or transfer of ownership
+/// never changes how an operation sealed at `revision` is judged.
 pub(crate) async fn member_at(
     conn: &mut SqliteConnection,
     space: SpaceId,
@@ -169,17 +169,16 @@ pub(crate) async fn member_at(
     }
     let revision = i64::try_from(revision).unwrap_or(i64::MAX);
     let member: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM sync_people
-         WHERE space_id = ? AND person_key = ? AND is_owner = 0 AND admitted_revision <= ?
-           AND (removed_revision IS NULL OR removed_revision > ?)",
+        "SELECT member FROM sync_person_access
+         WHERE space_id = ? AND person_key = ? AND revision <= ?
+         ORDER BY revision DESC LIMIT 1",
     )
     .bind(space.as_bytes().as_slice())
     .bind(person.key.as_bytes().as_slice())
     .bind(revision)
-    .bind(revision)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(member.is_some())
+    Ok(member == Some(1))
 }
 
 /// Which versions of a row a judged change saw.

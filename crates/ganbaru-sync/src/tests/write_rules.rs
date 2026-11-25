@@ -2,18 +2,22 @@
 //! author column naming someone else, a rewrite of another person's comment, and a change of
 //! another person's row are held on every replica that receives them, which converge; a
 //! deletion follows its parent's only when the parent is a real parent the writer may delete,
+//! deleting a row other people's rows hang from needs moderation,
 //! a message keeps the person who created it whoever writes its author column later, a row in
 //! an agent's name is denied, an honest writer drops what the rules deny at seal together with
 //! what depends on it and records them for recovery, an unknown capability bit grants nothing,
 //! and `can` answers what a device holds.
 
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
 use ganbaru_sync_contracts::{
     AccessLevel, Capabilities, Cause, Change, ChangeAction, Content, Envelope, RowKey, TableId,
     derived_key,
 };
 
+use super::authorization::{seal_after, view};
 use super::block_on;
+use super::groups::reseal_chain;
 use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
 use super::people::{admit, guest, join, propose};
 use super::projects::{PROJECT, project_sql, task_sql};
@@ -21,8 +25,9 @@ use super::replica::{
     Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
     rank, sealed_change,
 };
+use crate::apply::MAX_CASCADE_LOOKAHEAD;
 use crate::manifest::scopes::Capability;
-use crate::manifest::vault::chat::MESSAGES_TABLE;
+use crate::manifest::vault::chat::{ITEMS_TABLE, MESSAGES_TABLE};
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
@@ -576,11 +581,139 @@ fn a_deletion_follows_only_a_real_parent_the_writer_may_delete() {
                 .contains(&"comment-c".to_string())
         );
 
-        // A commenter that deletes the thread takes its comments with it.
-        let honest = forge_changes(&mut other, thread_deletion).await;
+        // A commenter may not delete the thread, which would take other people's comments.
+        let commenter = forge_changes(&mut other, thread_deletion.clone()).await;
         let mut replica = receiver(&mut anchor, 13).await;
-        assert_eq!(deliver(&mut replica, &honest).await, 0);
+        assert_eq!(deliver(&mut replica, &commenter).await, 1);
+        assert_eq!(texts(&mut replica, COMMENT_IDS).await, kept);
+
+        // A moderator, who may delete every comment, takes them with the thread.
+        let (_, mut moderator) = member(
+            &mut anchor,
+            0x6f,
+            14,
+            AccessLevel::FullAccess.capabilities(),
+        )
+        .await;
+        moderator
+            .exec(&format!(
+                "UPDATE notes_pages SET title = 'Moderated' WHERE id = {}",
+                quoted(PAGE)
+            ))
+            .await;
+        assert_eq!(seal(&mut moderator).await.changes, 1);
+        anchor.pull(&mut moderator).await;
+        let moderated = forge_changes(&mut moderator, thread_deletion).await;
+        let mut replica = receiver(&mut anchor, 15).await;
+        assert_eq!(deliver(&mut replica, &moderated).await, 0);
         assert!(texts(&mut replica, COMMENT_IDS).await.is_empty());
+    });
+}
+
+/// A chain of `editor` after its last sealed operation: `children` first, then `fillers`
+/// operations repeating `filler`, then `parent`, every operation but the last continuing.
+async fn spread_cascade(
+    editor: &mut Replica,
+    children: Vec<Change>,
+    filler: &[Change],
+    fillers: usize,
+    parent: Vec<Change>,
+) -> Vec<Vec<u8>> {
+    let revision = view(editor).await.revision;
+    let previous = editor.own_ops().await.pop().unwrap();
+    let contents = std::iter::once(children)
+        .chain(std::iter::repeat_n(filler.to_vec(), fillers))
+        .chain(std::iter::once(parent));
+    let mut ops: Vec<Vec<u8>> = Vec::new();
+    for changes in contents {
+        let after = ops.last().unwrap_or(&previous).clone();
+        ops.push(seal_after(
+            &after,
+            &editor.identity.key,
+            Content::Changes(changes),
+            revision,
+            editor.now_ms,
+        ));
+    }
+    let mut flags = vec![true; ops.len()];
+    *flags.last_mut().unwrap() = false;
+    reseal_chain(editor, &previous, &ops, &flags, |_, _| {})
+}
+
+#[test]
+fn a_cascade_over_two_chains_waits_for_its_parent_and_judges_alike_everywhere() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (author, mut writer) = member(&mut anchor, 0x5a, 1, commenting).await;
+        let author_id = author.public_key().contact_id();
+        writer
+            .exec(&comment_sql("comment-a", &author_id, "mine"))
+            .await;
+        seal(&mut writer).await;
+        anchor.pull(&mut writer).await;
+        let editing = AccessLevel::CanEdit.capabilities();
+        let (_, mut editor) = member(&mut anchor, 0x5b, 2, editing).await;
+        editor
+            .exec(&format!(
+                "UPDATE notes_pages SET title = 'Edited' WHERE id = {}",
+                quoted(PAGE)
+            ))
+            .await;
+        assert_eq!(seal(&mut editor).await.changes, 1);
+        anchor.pull(&mut editor).await;
+        let filler = last_op_changes(&mut editor).await;
+
+        // The real cascade of the block: the comment and thread first, the block last.
+        let mut source = forger_source(&mut anchor, 3).await;
+        source
+            .exec("DELETE FROM notes_blocks WHERE id = 'block-a'")
+            .await;
+        seal(&mut source).await;
+        let cascade = last_op_changes(&mut source).await;
+        let (parent, children): (Vec<Change>, Vec<Change>) = cascade
+            .into_iter()
+            .partition(|change| change.table == BLOCKS_TABLE);
+        assert!(children.iter().any(|change| change.table == COMMENTS_TABLE));
+
+        // The block's deletion lands past the first chain of the run.
+        let fillers = MAX_OPERATIONS_PER_CHAIN;
+        let spread = spread_cascade(
+            &mut editor,
+            children.clone(),
+            &filler,
+            fillers,
+            parent.clone(),
+        )
+        .await;
+        let (first_chain, rest) = spread.split_at(MAX_OPERATIONS_PER_CHAIN);
+        let mut whole = receiver(&mut anchor, 4).await;
+        whole.receive(&spread).await;
+        assert_eq!(held(&whole.apply_all().await.unwrap()), 0);
+        assert!(texts(&mut whole, COMMENT_IDS).await.is_empty());
+        let mut partial = receiver(&mut anchor, 5).await;
+        partial.receive(first_chain).await;
+        assert_eq!(held(&partial.apply_all().await.unwrap()), 0);
+        assert_eq!(texts(&mut partial, COMMENT_IDS).await, vec!["comment-a"]);
+        partial.receive(rest).await;
+        assert_eq!(held(&partial.apply_all().await.unwrap()), 0);
+        assert!(texts(&mut partial, COMMENT_IDS).await.is_empty());
+        partial.check_invariants().await;
+
+        // Past the look-ahead bound the parent no longer counts, on every replica alike.
+        let mut far = receiver(&mut anchor, 6).await;
+        let beyond = spread_cascade(
+            &mut editor,
+            children,
+            &filler,
+            MAX_CASCADE_LOOKAHEAD,
+            parent,
+        )
+        .await;
+        far.receive(&beyond).await;
+        assert_eq!(held(&far.apply_all().await.unwrap()), 1);
+        assert_eq!(texts(&mut far, COMMENT_IDS).await, vec!["comment-a"]);
     });
 }
 
@@ -712,6 +845,19 @@ fn a_message_keeps_its_creator_and_no_one_posts_as_an_agent() {
             assert_eq!(deliver(&mut replica, forged).await, 1, "case {index}");
             assert_eq!(texts(&mut replica, AUTHORS).await, expected, "case {index}");
         }
+
+        // Deleting the item of another person's message would take the message with it.
+        let mut source = forger_source(&mut anchor, 8).await;
+        source
+            .exec("DELETE FROM chat_conversation_items WHERE id = 'item-a'")
+            .await;
+        seal(&mut source).await;
+        let deletion = last_op_changes(&mut source).await;
+        assert!(deletion.iter().any(|change| change.table == ITEMS_TABLE));
+        let forged = forge_changes(&mut other, deletion).await;
+        let mut replica = receiver(&mut anchor, 9).await;
+        assert_eq!(deliver(&mut replica, &forged).await, 1);
+        assert_eq!(texts(&mut replica, AUTHORS).await, expected);
     });
 }
 

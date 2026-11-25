@@ -131,6 +131,8 @@ enum Outcome {
     Held,
     /// It touches rows with local captures and no writer can seal them first.
     PendingCaptures,
+    /// Its write rules read later operations of its writer that are not stored yet.
+    Waiting,
 }
 
 /// What [`apply_one`] needs to seal local captures before a remote operation changes them.
@@ -520,15 +522,27 @@ async fn envelope_bytes(
     Ok(bytes)
 }
 
-/// The tombstones of the operations of `writer` after `seq` up to the end of the chain `seq`
-/// continues, at most [`MAX_OPERATIONS_PER_CHAIN`] operations. A body that does not decode
+/// Operations past a judged one that its deletions may follow: a cascade the seal splits over
+/// several chains may delete a parent this many operations after its child.
+pub(crate) const MAX_CASCADE_LOOKAHEAD: usize = 2 * MAX_OPERATIONS_PER_CHAIN;
+
+/// The tombstones of the operations of `writer` after `seq` while each continues the one
+/// before, over chain bounds too, at most [`MAX_CASCADE_LOOKAHEAD`] operations and none past
+/// the writer's cutoff. `None` while one of those operations is not stored yet, so the judgment
+/// waits for it and reads the same operations on every replica that knows the same cutoff, as
+/// its stored chain does not decide what it reads. A body that does not decode
 /// ends the list, as apply holds that operation anyway.
 async fn later_tombstones(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     writer: WriterId,
     seq: Seq,
-) -> SyncResult<Vec<Change>> {
+) -> SyncResult<Option<Vec<Change>>> {
+    let cutoff = log::writer(conn, ctx.space, writer)
+        .await?
+        .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?
+        .state
+        .cutoff();
     let rows = sqlx::query(
         "SELECT seq, group_continues, envelope FROM sync_ops
          WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
@@ -536,16 +550,20 @@ async fn later_tombstones(
     .bind(ctx.space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())
     .bind(seq_i64(seq)?)
-    .bind(i64::try_from(MAX_OPERATIONS_PER_CHAIN).unwrap_or(i64::MAX))
+    .bind(i64::try_from(MAX_CASCADE_LOOKAHEAD).unwrap_or(i64::MAX))
     .fetch_all(&mut *conn)
     .await?;
     let mut tombstones = Vec::new();
     let mut expected = seq;
+    let mut continues = true;
     for row in &rows {
         let at = stored_u64(row.try_get(0)?, "sequence")?;
         expected += 1;
+        if cutoff.is_some_and(|cutoff| expected > cutoff) {
+            return Ok(Some(tombstones));
+        }
         if at != expected {
-            break;
+            return Ok(None);
         }
         let bytes: Option<Vec<u8>> = row.try_get(2)?;
         let Some(operation) = bytes
@@ -553,7 +571,7 @@ async fn later_tombstones(
             .and_then(|bytes| Envelope::decode(bytes).ok())
             .and_then(|envelope| envelope.operation().ok())
         else {
-            break;
+            return Ok(Some(tombstones));
         };
         if let Content::Changes(changes) = operation.content {
             tombstones.extend(
@@ -562,12 +580,16 @@ async fn later_tombstones(
                     .filter(|change| change.action == ChangeAction::Tombstone),
             );
         }
-        let continues: bool = row.try_get(1)?;
+        continues = row.try_get(1)?;
         if !continues {
             break;
         }
     }
-    Ok(tombstones)
+    // The run continues past what is stored, within the bound and before any cutoff.
+    let ended = !continues
+        || rows.len() >= MAX_CASCADE_LOOKAHEAD
+        || cutoff.is_some_and(|cutoff| expected >= cutoff);
+    Ok(ended.then_some(tombstones))
 }
 
 async fn hold_invalid(
@@ -976,10 +998,15 @@ async fn apply_one(
             };
             let mut denial =
                 enforce::first_denial(engine, conn, &judge, changes, &[], &bound, seen).await?;
-            // A cascade the seal split across a chain may delete a parent in a later
-            // operation of it, which every replica stores before the chain applies.
+            // A cascade the seal split over several operations, and several chains, may
+            // delete a parent in a later one. The judgment waits until every operation it may
+            // read is stored, so it reads the same ones on every replica.
             if denial.is_some() && candidate.continues {
-                let later = later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?;
+                let Some(later) =
+                    later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?
+                else {
+                    return Ok(Outcome::Waiting);
+                };
                 denial = enforce::first_denial(engine, conn, &judge, changes, &later, &bound, seen)
                     .await?;
             }
@@ -1759,12 +1786,8 @@ impl Engine {
                         Outcome::Authorized | Outcome::Excluded => {
                             return Err(corrupt("an authorization entry applied inside a group"));
                         }
-                        Outcome::Held => {
-                            failure = Some(Some(member.seq));
-                            break;
-                        }
-                        Outcome::PendingCaptures => {
-                            failure = Some(None);
+                        stop @ (Outcome::Held | Outcome::PendingCaptures | Outcome::Waiting) => {
+                            failure = Some((stop, member.seq));
                             break;
                         }
                     }
@@ -1774,16 +1797,17 @@ impl Engine {
                         savepoint.commit().await?;
                         heads.advance(&mut tx, ctx, writer, last).await?;
                     }
-                    Some(held) => {
+                    Some((stop, seq)) => {
                         savepoint.rollback().await?;
                         (batch, retention, report, sealed, advanced, taken, bytes) = saved;
                         slot.rewind(budget);
-                        match held {
-                            Some(seq) => {
+                        match stop {
+                            Outcome::Held => {
                                 hold_invalid(&mut tx, ctx, writer, seq).await?;
                                 report.held += 1;
                             }
-                            None => report.pending_captures = true,
+                            Outcome::PendingCaptures => report.pending_captures = true,
+                            _ => {}
                         }
                         blocked.insert(writer);
                     }
@@ -1861,6 +1885,9 @@ impl Engine {
                 }
                 Outcome::PendingCaptures => {
                     report.pending_captures = true;
+                    blocked.insert(candidate.writer);
+                }
+                Outcome::Waiting => {
                     blocked.insert(candidate.writer);
                 }
             }

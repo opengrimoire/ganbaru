@@ -314,7 +314,16 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
         joiner.enter(space);
         assert_eq!(joiner.applied_vector().await, imported.applied);
         joiner.exec(&task_sql("task-guest", "Review", 9)).await;
-        assert!(joiner.seal().await.unwrap().invalid_rows.is_empty());
+        // Until the anchor confirms the join, a seal keeps the capture.
+        let gated = joiner.seal().await.unwrap();
+        assert!(gated.joining, "{gated:?}");
+        assert_eq!(gated.changes, 0, "{gated:?}");
+        assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 1);
+        confirm(&mut joiner, space).await;
+        let sealed = joiner.seal().await.unwrap();
+        assert!(!sealed.joining && sealed.invalid_rows.is_empty(), "{sealed:?}");
+        assert_eq!(sealed.changes, 1, "{sealed:?}");
+        assert_eq!(joiner.count("SELECT count(*) FROM sync_capture").await, 0);
         let Shared { ctx, anchor, .. } = source.shared;
         source.founder.hold(ctx, anchor);
         source.founder.enter(space);
@@ -702,6 +711,24 @@ fn a_root_the_joiner_already_holds_aborts_the_import() {
     });
 }
 
+/// Confirms the join of `space` at the head its import recorded.
+async fn confirm(joiner: &mut Replica, space: SpaceId) {
+    let head = joiner
+            .engine
+        .joining_head(&mut joiner.conn, space)
+        .await
+        .unwrap()
+        .expect("the import leaves the space joining");
+    assert_eq!(
+        joiner
+            .engine
+            .confirm_join(&mut joiner.conn, space, &head)
+            .await
+            .unwrap(),
+        JoinConfirmation::Confirmed
+    );
+}
+
 /// Live rows with sync state in `space`, as `(table, key)`.
 async fn live_rows_in(replica: &mut Replica, space: SpaceId) -> Vec<(i64, String)> {
     sqlx::query_as(
@@ -826,6 +853,7 @@ fn a_space_bound_over_existing_rows_carries_them_to_a_joiner_without_the_parent_
             ),
         );
         joiner.enter(space);
+        confirm(&mut joiner, space).await;
         joiner
             .exec("UPDATE project_tasks SET title = 'Reviewed' WHERE id = 'task-1'")
             .await;

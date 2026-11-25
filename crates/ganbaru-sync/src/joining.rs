@@ -97,6 +97,17 @@ pub(crate) async fn record_joining(conn: &mut SqliteConnection, space: SpaceId) 
     Ok(())
 }
 
+/// Whether `space` is joining: imported from a checkpoint and not yet confirmed.
+pub(crate) async fn joining(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    Ok(
+        sqlx::query_scalar::<_, i64>("SELECT 1 FROM sync_space_joins WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(&mut *conn)
+            .await?
+            .is_some(),
+    )
+}
+
 impl Engine {
     /// The head of the log the import of `space` committed while the space is joining, or
     /// `None` once it is confirmed or for a space no checkpoint brought.

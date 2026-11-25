@@ -1132,13 +1132,25 @@ impl ServiceState {
         manager: &PairingManager,
         members_reachable: bool,
     ) -> Result<bool, String> {
-        if self.writer.is_none() || !session.anchors_here(manager).await? {
+        Self::writer_anchor_ready(session, manager, &mut self.writer, members_reachable).await
+    }
+
+    /// [`Self::anchor_ready`] for the space of `session` with its active `writer`, which a
+    /// shared space this desktop anchors checks against its own writer record.
+    #[cfg(desktop)]
+    async fn writer_anchor_ready(
+        session: &Session<'_, impl SyncHost>,
+        manager: &PairingManager,
+        writer: &mut Option<ActiveWriter>,
+        members_reachable: bool,
+    ) -> Result<bool, String> {
+        if writer.is_none() || !session.anchors_here(manager).await? {
             return Ok(true);
         }
         let window = u64::try_from(RESTORE_CATCH_UP_WINDOW.as_millis()).unwrap_or(u64::MAX);
         let mut rotated = false;
         let (recorded, now) = loop {
-            let Some(active) = self.writer.as_ref() else {
+            let Some(active) = writer.as_ref() else {
                 return Ok(false);
             };
             let check = {
@@ -1153,7 +1165,7 @@ impl ServiceState {
                 // The writer check retires a writer whose database is behind its log; a restore
                 // found while the writer was already active retires it here, once.
                 RestorePhase::Rotate { .. } if !rotated => {
-                    if !session.rotate_restored(&mut self.writer, now).await? {
+                    if !session.rotate_restored(writer, now).await? {
                         return Ok(false);
                     }
                     rotated = true;
@@ -1171,7 +1183,7 @@ impl ServiceState {
                 RestorePhase::HandOver { recorded } => break (recorded, now),
             }
         };
-        let Some(active) = self.writer.as_mut() else {
+        let Some(active) = writer.as_mut() else {
             return Ok(false);
         };
         let since = active
@@ -1227,7 +1239,7 @@ impl ServiceState {
         if !matches!(check, SequencedCheck::Restored { .. }) {
             return Ok(true);
         }
-        session.rotate_restored(&mut self.writer, since).await?;
+        session.rotate_restored(writer, since).await?;
         Ok(false)
     }
 

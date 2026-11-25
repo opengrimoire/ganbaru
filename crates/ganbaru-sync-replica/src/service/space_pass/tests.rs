@@ -1310,3 +1310,59 @@ fn only_proposals_of_spaces_no_pass_runs_are_refused_at_once() {
     assert!(!unknown_proposal_space(&personal, &personal, &none));
     assert!(unknown_proposal_space(&shared, &personal, &none));
 }
+
+#[test]
+fn a_shared_space_restored_behind_its_own_log_sequences_nothing_while_members_return_it() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("one", 0).await;
+        pair.settle().await;
+        let one = pair.share("one").await;
+        pair.settle().await;
+        let space = one.charter.space;
+        let before = view_of(&pair.coordinator, space).await;
+        // The space's writer record names entries past its log, as a database restored behind
+        // what this anchor sealed in the space leaves it, while the personal record matches.
+        let path = crate::service::sync_files(&pair.coordinator.host, VAULT_ID)
+            .expect("sync files")
+            .space(&space)
+            .record_path();
+        let mut record = crate::writer::read_record(&path)
+            .expect("read writer record")
+            .expect("writer record");
+        record
+            .sequenced
+            .as_mut()
+            .expect("the anchor recorded what it sealed")
+            .revision += 5;
+        crate::writer::write_record(&path, &record).expect("write writer record");
+        *pair.coordinator.state.lock().await = ServiceState::for_runtime(&pair.coordinator.runtime);
+
+        pair.coordinator.add_task("one", "one-task", 0).await;
+        for _ in 0..3 {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+        }
+        let status = pair
+            .coordinator
+            .runtime
+            .space_statuses()
+            .into_iter()
+            .find(|status| status.space == space)
+            .expect("space status");
+        assert!(
+            status
+                .problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("sequences nothing")),
+            "{status:?}"
+        );
+        let after = view_of(&pair.coordinator, space).await;
+        assert_eq!(
+            (after.epoch, after.revision),
+            (before.epoch, before.revision)
+        );
+        // The space's content still moves while its sequencing waits.
+        assert_eq!(pair.member.count("project_tasks", "one-task").await, 1);
+    });
+}

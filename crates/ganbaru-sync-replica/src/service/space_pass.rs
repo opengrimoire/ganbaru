@@ -441,7 +441,7 @@ impl Spaces {
             };
             let space = ctx.space;
             let session = shared_session(personal, ctx)?;
-            let pass = SpacePass {
+            let mut pass = SpacePass {
                 session: &session,
                 manager,
                 own_device_id: &own_device_id,
@@ -638,7 +638,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             .filter_map(|(link, answer)| answer.map(|in_step| (link, in_step)))
     }
 
-    async fn run(&self, state: &mut SpaceState) -> Result<SpaceOutcome, String> {
+    async fn run(&mut self, state: &mut SpaceState) -> Result<SpaceOutcome, String> {
         let session = self.session;
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
@@ -651,6 +651,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .is_some_and(|view| view.closed_revision.is_some());
         if !state.status.removed {
             session.ensure_writer(&mut state.writer).await?;
+        }
+        #[cfg(desktop)]
+        if self.may_sequence && self.moves_operations(state) {
+            self.may_sequence = self.restore_ready(state).await?;
         }
         if self.moves_operations(state) {
             match session
@@ -743,6 +747,39 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         self.refresh_status(state, exchanged || outcome.applied)
             .await?;
         Ok(outcome)
+    }
+
+    /// Whether this desktop may sequence the space after checking its own writer record against
+    /// the space's log, as the personal space checks its own: an anchor whose database holds
+    /// less of the space's log than it sealed sequences nothing while the members push back
+    /// what it lost, then continues the log in a new epoch. The personal space's readiness
+    /// never stands in for this check, since each space's records restore on their own.
+    #[cfg(desktop)]
+    async fn restore_ready(&self, state: &mut SpaceState) -> Result<bool, String> {
+        let session = self.session;
+        // Members that can return the log: the peers of this pass, or the devices linked to
+        // this coordinator, or the clients of a server.
+        let members_reachable = !self.links.is_empty()
+            || session.host.is_server()
+            || !self
+                .manager
+                .linked_peers_for(&session.files.vault_id)?
+                .is_empty();
+        let ready = super::ServiceState::writer_anchor_ready(
+            session,
+            self.manager,
+            &mut state.writer,
+            members_reachable,
+        )
+        .await?;
+        if !ready {
+            state.status.report(
+                "the database holds less of this space's authorization log than this anchor \
+                 sealed, so the space sequences nothing until its members return it"
+                    .to_string(),
+            );
+        }
+        Ok(ready)
     }
 
     /// Whether the space moves operations, keys, and files in this pass: its log has not

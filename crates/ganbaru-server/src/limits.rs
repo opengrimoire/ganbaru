@@ -241,6 +241,107 @@ pub struct FrameReservation {
     _permit: OwnedSemaphorePermit,
 }
 
+/// Mailbox requests one source may send in a burst before it is rate limited.
+pub const MAILBOX_RATE_BURST: u32 = 16;
+/// Time one more mailbox request is allowed after a burst, per source.
+pub const MAILBOX_RATE_REFILL: Duration = Duration::from_secs(2);
+/// Sources the mailbox rate limiter tracks at once. An IPv6 /64 is cheap to obtain, so the map
+/// is bounded and a new source is refused while every tracked source is still draining.
+pub const MAX_RATE_LIMITED_SOURCES: usize = 4096;
+
+#[derive(Clone, Copy, Debug)]
+struct Bucket {
+    tokens: u32,
+    updated: std::time::Instant,
+}
+
+/// A token bucket per source with a bounded number of tracked sources. Time is passed in, so
+/// tests drive it without sleeping.
+#[derive(Clone, Debug)]
+pub struct RateLimiter {
+    buckets: Arc<Mutex<HashMap<SourceKey, Bucket>>>,
+    burst: u32,
+    refill: Duration,
+    max_sources: usize,
+}
+
+impl RateLimiter {
+    /// A limiter allowing `burst` requests at once and one more every `refill`, tracking up to
+    /// `max_sources` sources.
+    pub fn new(burst: u32, refill: Duration, max_sources: usize) -> Self {
+        Self {
+            buckets: Arc::new(Mutex::new(HashMap::new())),
+            burst,
+            refill: refill.max(Duration::from_millis(1)),
+            max_sources,
+        }
+    }
+
+    /// Takes one request for `source` at `now`. Returns `false` when the source has spent its
+    /// burst, or when the limiter tracks its most sources and none of them has refilled.
+    pub fn try_take(&self, source: SourceKey, now: std::time::Instant) -> bool {
+        let mut buckets = self
+            .buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !buckets.contains_key(&source) && buckets.len() >= self.max_sources {
+            // A full bucket is the same as an untracked source, so dropping it loses nothing.
+            buckets.retain(|_, bucket| self.refilled(*bucket, now).tokens < self.burst);
+            if buckets.len() >= self.max_sources {
+                return false;
+            }
+        }
+        let bucket = buckets.get(&source).map_or(
+            Bucket {
+                tokens: self.burst,
+                updated: now,
+            },
+            |bucket| self.refilled(*bucket, now),
+        );
+        let Some(tokens) = bucket.tokens.checked_sub(1) else {
+            buckets.insert(source, bucket);
+            return false;
+        };
+        buckets.insert(
+            source,
+            Bucket {
+                tokens,
+                updated: bucket.updated,
+            },
+        );
+        true
+    }
+
+    /// Sources tracked now.
+    pub fn tracked(&self) -> usize {
+        self.buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+
+    fn refilled(&self, bucket: Bucket, now: std::time::Instant) -> Bucket {
+        let elapsed = now.saturating_duration_since(bucket.updated);
+        let added = elapsed.as_nanos() / self.refill.as_nanos();
+        let tokens = u128::from(bucket.tokens).saturating_add(added);
+        if tokens >= u128::from(self.burst) {
+            return Bucket {
+                tokens: self.burst,
+                updated: now,
+            };
+        }
+        // Below the burst, only whole refills are spent, so a partial one carries over.
+        let spent = self
+            .refill
+            .checked_mul(u32::try_from(added).unwrap_or(u32::MAX))
+            .unwrap_or(elapsed);
+        Bucket {
+            tokens: u32::try_from(tokens).unwrap_or(self.burst),
+            updated: bucket.updated + spent,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,5 +436,53 @@ mod tests {
             SourceKey::of(mapped.into()),
             SourceKey::of(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)))
         );
+    }
+
+    fn source(byte: u8) -> SourceKey {
+        SourceKey::V4([203, 0, 113, byte])
+    }
+
+    #[test]
+    fn rate_limiter_allows_a_burst_then_one_request_per_refill() {
+        let limiter = RateLimiter::new(3, Duration::from_secs(2), 16);
+        let start = std::time::Instant::now();
+        for _ in 0..3 {
+            assert!(limiter.try_take(source(1), start));
+        }
+        assert!(!limiter.try_take(source(1), start));
+        // Another source has its own bucket.
+        assert!(limiter.try_take(source(2), start));
+        // A partial refill earns nothing, and refusals do not reset the clock.
+        assert!(!limiter.try_take(source(1), start + Duration::from_millis(1999)));
+        assert!(limiter.try_take(source(1), start + Duration::from_millis(2000)));
+        assert!(!limiter.try_take(source(1), start + Duration::from_millis(2001)));
+        // The next refill counts from the last whole one, not from the refused request.
+        assert!(limiter.try_take(source(1), start + Duration::from_millis(4000)));
+        // A long pause refills only up to the burst.
+        let later = start + Duration::from_secs(3600);
+        for _ in 0..3 {
+            assert!(limiter.try_take(source(1), later));
+        }
+        assert!(!limiter.try_take(source(1), later));
+        // Time going backwards adds nothing.
+        assert!(!limiter.try_take(source(1), start));
+    }
+
+    #[test]
+    fn rate_limiter_bounds_tracked_sources_and_drops_refilled_ones() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(1), 2);
+        let start = std::time::Instant::now();
+        assert!(limiter.try_take(source(1), start));
+        assert!(limiter.try_take(source(2), start));
+        // Both tracked sources are still draining, so a third is refused and not tracked.
+        assert!(!limiter.try_take(source(3), start));
+        assert_eq!(limiter.tracked(), 2);
+        // Once a tracked source refilled, its entry makes room.
+        let later = start + Duration::from_secs(1);
+        assert!(limiter.try_take(source(3), later));
+        assert_eq!(limiter.tracked(), 1);
+        // A tracked source is never refused for the bound.
+        assert!(limiter.try_take(source(3), later));
+        assert!(!limiter.try_take(source(3), later));
     }
 }

@@ -91,6 +91,10 @@ A removed or demoted admin keeps relay admin authority until a live admin device
 
 An always-on anchor is outside this boundary, because it is a member that holds the keys and reads the whole vault. Revocation prevents future operations and key distribution but cannot erase plaintext already on an offline device or external provider. See [Synchronization](../sync.md).
 
+### Relay mailboxes
+
+**Implemented in source, not yet used by the app.** A relay can also hold contact mailboxes: a person creates one with a relay setup code and an owner key derived from the person secret, anyone holding the address deposits into it, and only the owner key polls, acknowledges, and removes. Each message is sealed with HPKE to the recipient's encryption key and signed by the sender's person key inside the seal, so the relay cannot read it or learn who sent it. The relay is untrusted: it sees the mailbox id, the recipient key id, and each deposit's size, timing, and source address, and the owner's polling address can link the mailbox to the spaces that address syncs. Deposits and polls are bounded and rate limited per source address, which bounds one address but not a sender with many, and a flood from many addresses can fill the limiter and delay new sources, the owner included, until it drains. Every polled message is therefore hostile input that the recipient opens, verifies, deduplicates, and caps per unknown sender before use.
+
 ## Sync security reviews
 
 By maintainer decision, internal reviews replaced an external review for anchored authority and LAN peer exchange. They covered formats and wire encoding, device, admin, and recovery keys with Android Keystore wrapping, chain selection with the record store admission gate, exclusion and late changes, the member listener, and each round of record exchange changes. Every critical, high, and medium finding they rated as a blocker was fixed before the work landed.

@@ -154,7 +154,7 @@ impl EncryptionPublicKey {
         KeyId(id)
     }
 
-    fn hpke_key(&self) -> Result<<X25519HkdfSha256 as Kem>::PublicKey, CryptoError> {
+    pub(crate) fn hpke_key(&self) -> Result<<X25519HkdfSha256 as Kem>::PublicKey, CryptoError> {
         <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&self.0)
             .map_err(|_| CryptoError::InvalidKey)
     }

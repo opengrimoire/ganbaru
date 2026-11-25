@@ -10,6 +10,7 @@ mod fixtures;
 mod golden;
 mod ids;
 mod key_entries;
+mod mailbox;
 mod mutation;
 mod order_keys;
 mod person_entries;

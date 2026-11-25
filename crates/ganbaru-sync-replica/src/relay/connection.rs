@@ -58,44 +58,12 @@ impl Connection {
         space: SpaceId,
         loopback: LoopbackPolicy,
     ) -> Result<Self, RelayError> {
-        let config = client_config(&target.certificate_fingerprint)?;
-        let mut last = "the relay has no reachable address".to_string();
-        for endpoint in &target.endpoints {
-            let addresses: Vec<SocketAddr> = match tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                tokio::net::lookup_host(endpoint),
-            )
-            .await
-            {
-                Ok(Ok(addresses)) => addresses.collect(),
-                Ok(Err(error)) => {
-                    last = format!("resolve relay address {endpoint}: {error}");
-                    continue;
-                }
-                Err(_) => {
-                    last = format!("resolving relay address {endpoint} timed out");
-                    continue;
-                }
-            };
-            for address in addresses {
-                if let Err(error) = authorize_server_dial_target(address, loopback) {
-                    last = format!("relay address {address} is not allowed: {error:?}");
-                    continue;
-                }
-                match tokio::time::timeout(CONNECT_TIMEOUT, connect(&config, address)).await {
-                    Ok(Ok((stream, exporter))) => {
-                        return Ok(Self {
-                            stream,
-                            exporter,
-                            space,
-                        });
-                    }
-                    Ok(Err(error)) => last = error,
-                    Err(_) => last = format!("connecting to relay address {address} timed out"),
-                }
-            }
-        }
-        Err(RelayError::new(RelayProblem::Unreachable, last))
+        let (stream, exporter) = dial(target, loopback).await?;
+        Ok(Self {
+            stream,
+            exporter,
+            space,
+        })
     }
 
     /// The signature context of this connection.
@@ -108,20 +76,7 @@ impl Connection {
 
     /// Sends one request and reads its answer.
     pub async fn request(&mut self, request: &RelayRequest) -> Result<RelayResponse, RelayError> {
-        let exchange = async {
-            write_frame(&mut self.stream, request).await?;
-            read_frame(&mut self.stream, MAX_CONTROL_BYTES).await
-        };
-        let timeout = REQUEST_TIMEOUT.max(RELAY_WAIT_TIMEOUT * 2);
-        tokio::time::timeout(timeout, exchange)
-            .await
-            .map_err(|_| {
-                RelayError::new(
-                    RelayProblem::Unreachable,
-                    "the relay did not answer in time",
-                )
-            })?
-            .map_err(|error| RelayError::new(RelayProblem::Unreachable, error))
+        exchange(&mut self.stream, request).await
     }
 
     /// Opens the exchange for the connection's space.
@@ -299,6 +254,67 @@ pub async fn remove_space(
         .admin(admin, 1, &RelayAdminCommand::RemoveSpace)
         .await?;
     Ok(())
+}
+
+/// The TLS stream of a relay connection.
+pub(super) type RelayStream = TlsStream<TcpStream>;
+
+/// Dials the target's endpoints in order and returns the first pinned TLS stream with its
+/// exporter bytes. Each resolved address passes the configured server dial rule first, see
+/// [`authorize_server_dial_target`].
+pub(super) async fn dial(
+    target: &RelayTarget,
+    loopback: LoopbackPolicy,
+) -> Result<(RelayStream, Zeroizing<[u8; RELAY_EXPORTER_BYTES]>), RelayError> {
+    let config = client_config(&target.certificate_fingerprint)?;
+    let mut last = "the relay has no reachable address".to_string();
+    for endpoint in &target.endpoints {
+        let addresses: Vec<SocketAddr> =
+            match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host(endpoint)).await {
+                Ok(Ok(addresses)) => addresses.collect(),
+                Ok(Err(error)) => {
+                    last = format!("resolve relay address {endpoint}: {error}");
+                    continue;
+                }
+                Err(_) => {
+                    last = format!("resolving relay address {endpoint} timed out");
+                    continue;
+                }
+            };
+        for address in addresses {
+            if let Err(error) = authorize_server_dial_target(address, loopback) {
+                last = format!("relay address {address} is not allowed: {error:?}");
+                continue;
+            }
+            match tokio::time::timeout(CONNECT_TIMEOUT, connect(&config, address)).await {
+                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = format!("connecting to relay address {address} timed out"),
+            }
+        }
+    }
+    Err(RelayError::new(RelayProblem::Unreachable, last))
+}
+
+/// Sends one request on `stream` and reads its answer, bounded in size and time.
+pub(super) async fn exchange(
+    stream: &mut RelayStream,
+    request: &RelayRequest,
+) -> Result<RelayResponse, RelayError> {
+    let exchange = async {
+        write_frame(stream, request).await?;
+        read_frame(stream, MAX_CONTROL_BYTES).await
+    };
+    let timeout = REQUEST_TIMEOUT.max(RELAY_WAIT_TIMEOUT * 2);
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| {
+            RelayError::new(
+                RelayProblem::Unreachable,
+                "the relay did not answer in time",
+            )
+        })?
+        .map_err(|error| RelayError::new(RelayProblem::Unreachable, error))
 }
 
 async fn connect(

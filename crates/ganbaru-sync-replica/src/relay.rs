@@ -10,6 +10,7 @@
 
 mod assets;
 mod connection;
+pub mod mailbox;
 
 pub use connection::{Connection, claim_space, probe, remove_space};
 
@@ -156,9 +157,10 @@ pub enum RelayProblem {
     Unreachable,
     /// The relay speaks another protocol version; one side needs an update.
     Incompatible,
-    /// The relay holds no space with this id: it was never claimed or an admin removed it.
+    /// The relay holds no space or mailbox with this id: it was never claimed or created, or it
+    /// was removed.
     NotClaimed,
-    /// The relay already holds this space, so a setup code cannot claim it again.
+    /// The relay already holds this space or mailbox, so a setup code cannot claim it again.
     AlreadyClaimed,
     /// The setup code is unknown, expired, or already used.
     SetupCodeRefused,
@@ -166,7 +168,7 @@ pub enum RelayProblem {
     AccessRefused,
     /// The relay refused an admin command of this device.
     AdminRefused,
-    /// The relay is at its connection budget.
+    /// The relay is at its connection budget or rate limit.
     Busy,
     /// The space holds the most writers the relay allows.
     WriterLimit,
@@ -204,8 +206,8 @@ impl RelayProblem {
     fn of_refusal(code: RelayRefusalCode) -> Self {
         match code {
             RelayRefusalCode::Version => Self::Incompatible,
-            RelayRefusalCode::UnknownSpace => Self::NotClaimed,
-            RelayRefusalCode::SpaceExists => Self::AlreadyClaimed,
+            RelayRefusalCode::UnknownSpace | RelayRefusalCode::UnknownMailbox => Self::NotClaimed,
+            RelayRefusalCode::SpaceExists | RelayRefusalCode::MailboxExists => Self::AlreadyClaimed,
             RelayRefusalCode::Token => Self::SetupCodeRefused,
             RelayRefusalCode::Unauthenticated
             | RelayRefusalCode::StaleEpoch
@@ -214,12 +216,13 @@ impl RelayProblem {
             RelayRefusalCode::AdminSignature
             | RelayRefusalCode::AdminCounter
             | RelayRefusalCode::AdminSet => Self::AdminRefused,
-            RelayRefusalCode::Busy => Self::Busy,
+            RelayRefusalCode::Busy | RelayRefusalCode::RateLimited => Self::Busy,
             RelayRefusalCode::WriterLimit => Self::WriterLimit,
             RelayRefusalCode::BadRequest
             | RelayRefusalCode::BadRecord
             | RelayRefusalCode::NotFound
-            | RelayRefusalCode::AssetMismatch => Self::Refused,
+            | RelayRefusalCode::AssetMismatch
+            | RelayRefusalCode::MailboxFull => Self::Refused,
         }
     }
 

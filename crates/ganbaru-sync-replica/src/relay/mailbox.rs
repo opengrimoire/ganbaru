@@ -1,0 +1,407 @@
+//! The device side of relay mailboxes: creating a mailbox, depositing a sealed message into
+//! someone else's mailbox, and the owner's poll, acknowledge, and remove.
+//!
+//! The relay is untrusted, so everything a poll returns is hostile input. Each entry is bounded
+//! before it is decoded, sequences must rise past the polled one, and a message reaches the
+//! application only through [`MailboxInbox::admit`], which opens the seal, verifies the sender's
+//! signature and the lifetime, drops message ids already admitted, and caps what one sender
+//! the application does not know may leave.
+//!
+//! The relay can serve a message again, before its owner acknowledged it or by misbehaving
+//! after, so the inbox is the replay check of one running installation and the application's
+//! own store, keyed by the request id, stays the durable one.
+
+use super::connection::{RelayStream, dial, exchange};
+use super::{RelayError, RelayProblem, RelayTarget, unexpected};
+use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_handoff::dial::LoopbackPolicy;
+use ganbaru_handoff::protocol::relay::{
+    MAX_RELAY_MAILBOX_PAGE_MESSAGES, MailboxBinding, RELAY_EXPORTER_BYTES,
+    RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION,
+    RelayDepositOutcome, RelayMailboxEntry, RelayRequest, RelayResponse, RelaySetupToken,
+    decode_relay_bytes, encode_relay_bytes,
+};
+use ganbaru_sync_contracts::mailbox::{
+    ContactRequestBody, ContactResponseBody, MAILBOX_MESSAGE_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES,
+    MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, SealedMailboxMessage,
+};
+use ganbaru_sync_contracts::{EncryptionKeyPair, MailboxOwnerKeyPair};
+use std::collections::HashMap;
+use std::fmt;
+use zeroize::Zeroizing;
+
+/// Most message ids one inbox remembers. Admitted messages are current, so ids lapse with the
+/// longest message lifetime; a hostile relay that fills the set only delays further messages.
+pub const MAX_INBOX_SEEN_MESSAGES: usize = 4096;
+/// Most messages one sender the application does not know may have admitted at once, within
+/// the longest message lifetime.
+pub const MAX_UNKNOWN_SENDER_MESSAGES: usize = 4;
+/// Most distinct senders the application does not know an inbox tracks at once.
+pub const MAX_UNKNOWN_SENDERS: usize = 256;
+
+/// One TLS connection to the relay, working on one mailbox.
+pub struct MailboxConnection {
+    stream: RelayStream,
+    exporter: Zeroizing<[u8; RELAY_EXPORTER_BYTES]>,
+    mailbox: MailboxId,
+}
+
+impl fmt::Debug for MailboxConnection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MailboxConnection")
+            .field("mailbox", &self.mailbox)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One page of a mailbox poll, oldest first.
+#[derive(Debug)]
+pub struct MailboxPage {
+    /// The polled entries.
+    pub entries: Vec<PolledMessage>,
+    /// Whether the relay holds more after the last entry.
+    pub more: bool,
+}
+
+impl MailboxPage {
+    /// The sequence to poll after and acknowledge through once the page is handled, or `None`
+    /// for an empty page.
+    pub fn last_seq(&self) -> Option<u64> {
+        self.entries.last().map(|entry| entry.seq)
+    }
+}
+
+/// One polled entry. An entry whose framing does not decode keeps its sequence, so the owner
+/// can still acknowledge past it.
+#[derive(Debug)]
+pub struct PolledMessage {
+    /// The relay's sequence of the entry.
+    pub seq: u64,
+    /// The sealed message, or why its framing was refused.
+    pub sealed: Result<SealedMailboxMessage, String>,
+}
+
+impl MailboxConnection {
+    /// Dials the target and opens the exchange for `mailbox`.
+    pub async fn open(
+        target: &RelayTarget,
+        mailbox: MailboxId,
+        loopback: LoopbackPolicy,
+    ) -> Result<Self, RelayError> {
+        let (stream, exporter) = dial(target, loopback).await?;
+        let mut connection = Self {
+            stream,
+            exporter,
+            mailbox,
+        };
+        let request = RelayRequest::MailboxHello {
+            protocol_version: RELAY_PROTOCOL_VERSION,
+            mailbox: mailbox.to_hex(),
+        };
+        match connection.request(&request).await? {
+            RelayResponse::Welcome { protocol_version }
+                if protocol_version == RELAY_PROTOCOL_VERSION =>
+            {
+                Ok(connection)
+            }
+            other => Err(unexpected("Welcome", &other)),
+        }
+    }
+
+    /// The signature context of this connection.
+    pub fn binding(&self) -> MailboxBinding {
+        MailboxBinding {
+            exporter: *self.exporter,
+            mailbox: self.mailbox,
+        }
+    }
+
+    async fn request(&mut self, request: &RelayRequest) -> Result<RelayResponse, RelayError> {
+        exchange(&mut self.stream, request).await
+    }
+
+    /// Creates the mailbox with a one-time setup token, owned by `owner`.
+    pub async fn create(
+        &mut self,
+        token: &RelaySetupToken,
+        owner: &MailboxOwnerKeyPair,
+    ) -> Result<(), RelayError> {
+        let payload = self.binding().payload();
+        let request = RelayRequest::MailboxCreate {
+            token: token.clone(),
+            owner_key: encode_relay_bytes(owner.public_key().as_bytes()),
+            signature: encode_relay_bytes(&owner.sign(RELAY_MAILBOX_CREATE_DOMAIN, &payload)),
+        };
+        match self.request(&request).await? {
+            RelayResponse::MailboxCreated => Ok(()),
+            other => Err(unexpected("MailboxCreated", &other)),
+        }
+    }
+
+    /// Leaves `message` in the mailbox.
+    pub async fn deposit(
+        &mut self,
+        message: &SealedMailboxMessage,
+    ) -> Result<RelayDepositOutcome, RelayError> {
+        let request = RelayRequest::MailboxDeposit {
+            message: encode_relay_bytes(&message.encode()),
+        };
+        match self.request(&request).await? {
+            RelayResponse::MailboxDeposited { outcome } => Ok(outcome),
+            other => Err(unexpected("MailboxDeposited", &other)),
+        }
+    }
+
+    /// Authenticates as the mailbox owner.
+    pub async fn authenticate(&mut self, owner: &MailboxOwnerKeyPair) -> Result<(), RelayError> {
+        let payload = self.binding().payload();
+        let request = RelayRequest::MailboxAuth {
+            signature: encode_relay_bytes(&owner.sign(RELAY_MAILBOX_AUTH_DOMAIN, &payload)),
+        };
+        match self.request(&request).await? {
+            RelayResponse::MailboxAuthenticated => Ok(()),
+            other => Err(unexpected("MailboxAuthenticated", &other)),
+        }
+    }
+
+    /// Fetches the page of messages after sequence `after`. Needs [`Self::authenticate`].
+    pub async fn poll(&mut self, after: u64) -> Result<MailboxPage, RelayError> {
+        match self.request(&RelayRequest::MailboxPoll { after }).await? {
+            RelayResponse::MailboxMessages { messages, more } => page_of(after, messages, more),
+            other => Err(unexpected("MailboxMessages", &other)),
+        }
+    }
+
+    /// Drops the messages up to sequence `through`. Needs [`Self::authenticate`].
+    pub async fn acknowledge(&mut self, through: u64) -> Result<(), RelayError> {
+        match self.request(&RelayRequest::MailboxAck { through }).await? {
+            RelayResponse::MailboxAcknowledged { through: dropped } if dropped == through => Ok(()),
+            other => Err(unexpected("MailboxAcknowledged", &other)),
+        }
+    }
+
+    /// Removes the mailbox and everything it holds; the relay closes the connection after.
+    /// Needs [`Self::authenticate`].
+    pub async fn remove(mut self) -> Result<(), RelayError> {
+        match self.request(&RelayRequest::MailboxRemove).await? {
+            RelayResponse::MailboxRemoved => Ok(()),
+            other => Err(unexpected("MailboxRemoved", &other)),
+        }
+    }
+}
+
+/// Checks a poll page the relay served: no more entries than a page holds and sequences that
+/// rise past `after`. Each entry's framing is decoded on its own, bounded first.
+fn page_of(
+    after: u64,
+    messages: Vec<RelayMailboxEntry>,
+    more: bool,
+) -> Result<MailboxPage, RelayError> {
+    if messages.len() > MAX_RELAY_MAILBOX_PAGE_MESSAGES {
+        return Err(RelayError::new(
+            RelayProblem::Refused,
+            "the relay served a mailbox page past its bound",
+        ));
+    }
+    let mut previous = after;
+    let mut entries = Vec::with_capacity(messages.len());
+    for entry in messages {
+        if entry.seq <= previous {
+            return Err(RelayError::new(
+                RelayProblem::Refused,
+                "the relay served mailbox sequences out of order",
+            ));
+        }
+        previous = entry.seq;
+        let sealed = decode_relay_bytes(
+            "relay mailbox message",
+            &entry.message,
+            MAX_MAILBOX_MESSAGE_BYTES,
+        )
+        .and_then(|bytes| {
+            SealedMailboxMessage::decode(&bytes)
+                .map_err(|error| format!("relay mailbox message is invalid: {error}"))
+        });
+        entries.push(PolledMessage {
+            seq: entry.seq,
+            sealed,
+        });
+    }
+    if more && entries.is_empty() {
+        return Err(RelayError::new(
+            RelayProblem::NoProgress,
+            "the relay reported more mailbox messages but sent none",
+        ));
+    }
+    Ok(MailboxPage { entries, more })
+}
+
+/// Creates `mailbox` on the relay `target` names, see [`MailboxConnection::create`].
+pub async fn create_mailbox(
+    target: &RelayTarget,
+    mailbox: MailboxId,
+    loopback: LoopbackPolicy,
+    token: &RelaySetupToken,
+    owner: &MailboxOwnerKeyPair,
+) -> Result<(), RelayError> {
+    let mut connection = MailboxConnection::open(target, mailbox, loopback).await?;
+    connection.create(token, owner).await
+}
+
+/// Leaves `message` in `mailbox` on the relay `target` names, see
+/// [`MailboxConnection::deposit`].
+pub async fn deposit_message(
+    target: &RelayTarget,
+    mailbox: MailboxId,
+    loopback: LoopbackPolicy,
+    message: &SealedMailboxMessage,
+) -> Result<RelayDepositOutcome, RelayError> {
+    let mut connection = MailboxConnection::open(target, mailbox, loopback).await?;
+    connection.deposit(message).await
+}
+
+/// Why the inbox refused a polled message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxRefusal {
+    /// The message does not open for this recipient, its signature or lifetime does not hold,
+    /// or its kind is not readable.
+    Unreadable(MailboxError),
+    /// The inbox already admitted this message id.
+    Replayed,
+    /// A sender the application does not know already left the most messages it may.
+    SenderOverQuota,
+    /// The inbox tracks the most message ids or unknown senders it may; the message waits for
+    /// tracked ones to lapse.
+    Saturated,
+}
+
+impl fmt::Display for InboxRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(error) => write!(formatter, "{error}"),
+            Self::Replayed => formatter.write_str("mailbox message was already handled"),
+            Self::SenderOverQuota => {
+                formatter.write_str("an unknown sender left too many mailbox messages")
+            }
+            Self::Saturated => formatter.write_str("mailbox inbox is full"),
+        }
+    }
+}
+
+impl std::error::Error for InboxRefusal {}
+
+/// The recipient's admission of polled messages for one mailbox: open, verify, drop replays,
+/// and cap unknown senders. Every set it keeps is bounded, and each entry lapses with the
+/// message that added it.
+#[derive(Debug)]
+pub struct MailboxInbox {
+    mailbox: MailboxId,
+    seen: HashMap<[u8; MAILBOX_MESSAGE_ID_BYTES], i64>,
+    unknown: HashMap<PersonPublicKey, Vec<i64>>,
+}
+
+impl MailboxInbox {
+    /// An empty inbox for `mailbox`.
+    pub fn new(mailbox: MailboxId) -> Self {
+        Self {
+            mailbox,
+            seen: HashMap::new(),
+            unknown: HashMap::new(),
+        }
+    }
+
+    /// Opens `sealed` with `pair` at `now_ms` and admits it once. `known_sender` tells whether
+    /// the application already trusts a sender; others are capped at
+    /// [`MAX_UNKNOWN_SENDER_MESSAGES`] each.
+    pub fn admit(
+        &mut self,
+        sealed: &SealedMailboxMessage,
+        pair: &EncryptionKeyPair,
+        now_ms: i64,
+        known_sender: impl Fn(&PersonPublicKey) -> bool,
+    ) -> Result<MailboxMessage, InboxRefusal> {
+        self.lapse(now_ms);
+        let message = sealed
+            .open(&self.mailbox, pair, now_ms)
+            .map_err(InboxRefusal::Unreadable)?;
+        if self.seen.contains_key(&message.message_id) {
+            return Err(InboxRefusal::Replayed);
+        }
+        if self.seen.len() >= MAX_INBOX_SEEN_MESSAGES {
+            return Err(InboxRefusal::Saturated);
+        }
+        if !known_sender(&message.sender) {
+            match self.unknown.get(&message.sender) {
+                Some(held) if held.len() >= MAX_UNKNOWN_SENDER_MESSAGES => {
+                    return Err(InboxRefusal::SenderOverQuota);
+                }
+                None if self.unknown.len() >= MAX_UNKNOWN_SENDERS => {
+                    return Err(InboxRefusal::Saturated);
+                }
+                _ => {}
+            }
+            self.unknown
+                .entry(message.sender)
+                .or_default()
+                .push(message.expires_at_ms);
+        }
+        self.seen.insert(message.message_id, message.expires_at_ms);
+        Ok(message)
+    }
+
+    /// Forgets ids and sender counts whose messages expired by `now_ms`.
+    fn lapse(&mut self, now_ms: i64) {
+        self.seen.retain(|_, expires| *expires > now_ms);
+        self.unknown.retain(|_, held| {
+            held.retain(|expires| *expires > now_ms);
+            !held.is_empty()
+        });
+    }
+
+    /// How many message ids the inbox tracks.
+    pub fn tracked(&self) -> usize {
+        self.seen.len()
+    }
+}
+
+/// The readable content of an admitted message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailboxContent {
+    /// A contact request, admitted by the application through its LAN request checks.
+    ContactRequest(ContactRequestBody),
+    /// The answer to a contact request.
+    ContactResponse(ContactResponseBody),
+}
+
+impl MailboxContent {
+    /// Decodes the body of `message` by its kind.
+    pub fn of(message: &MailboxMessage) -> Result<Self, MailboxError> {
+        match message.kind {
+            MailboxMessageKind::ContactRequest => {
+                ContactRequestBody::decode(&message.body).map(Self::ContactRequest)
+            }
+            MailboxMessageKind::ContactResponse => {
+                ContactResponseBody::decode(&message.body).map(Self::ContactResponse)
+            }
+            kind => Err(MailboxError::UnsupportedKind(kind)),
+        }
+    }
+
+    /// A message from `sender` carrying this content, created at `now_ms`, ready to seal with
+    /// [`MailboxMessage::seal`].
+    pub fn message(
+        &self,
+        sender: &PersonKeyPair,
+        now_ms: i64,
+    ) -> Result<MailboxMessage, MailboxError> {
+        let (kind, body) = match self {
+            Self::ContactRequest(body) => (MailboxMessageKind::ContactRequest, body.encode()?),
+            Self::ContactResponse(body) => (MailboxMessageKind::ContactResponse, body.encode()?),
+        };
+        MailboxMessage::new(kind, sender.public_key(), now_ms, body)
+    }
+}
+
+#[cfg(test)]
+mod tests;

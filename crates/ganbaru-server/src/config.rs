@@ -2,7 +2,8 @@
 //! through an argument parser dependency.
 
 use crate::store::{
-    DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE, MIN_QUOTA_BYTES, RetentionPolicy,
+    DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE, MIN_QUOTA_BYTES, MailboxPolicy,
+    RetentionPolicy,
 };
 use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
@@ -39,6 +40,7 @@ Anchor: an always-on copy of one vault. It can read the vault, so run it on hard
 
 Relay: holds encrypted changes for devices that are not online together. It cannot read them.
   ganbaru-server relay [--listen <address:port>] [--quota-mib <n>] [--max-age-days <n>]
+                       [--max-mailboxes <n>]
   ganbaru-server relay setup --endpoint <host:port> [--endpoint <host:port> ...]
   ganbaru-server relay spaces
   ganbaru-server relay remove-space --space <space id>
@@ -52,6 +54,7 @@ anchor setup         prints a setup code, valid for 10 minutes and one vault, to
                      one that adds this server, or a new one that joins through it.
 anchor backup        writes an encrypted backup that opens with the recovery kit. Stop the anchor first.
 relay                runs the relay on 0.0.0.0:43823 unless --listen is given. The quota applies to each vault.
+                     It holds up to 1024 contact mailboxes, each created with a setup code; 0 turns them off.
 relay setup          prints a one-time setup code that lets one desktop add this relay.
 relay spaces         lists the vaults this relay stores, with their epoch and stored bytes.
 relay remove-space   deletes one vault and everything stored for it. Stop the relay first.
@@ -68,6 +71,8 @@ pub struct ServeConfig {
     pub listen: SocketAddr,
     /// Storage limits of each space.
     pub retention: RetentionPolicy,
+    /// How many contact mailboxes and messages the relay holds.
+    pub mailboxes: MailboxPolicy,
 }
 
 /// Settings of the `relay setup` and `anchor setup` commands.
@@ -282,7 +287,13 @@ fn parse_anchor_backup(flags: Flags) -> Result<AnchorBackupConfig, String> {
 fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
     reject_unknown(
         &flags,
-        &["--data-dir", "--listen", "--quota-mib", "--max-age-days"],
+        &[
+            "--data-dir",
+            "--listen",
+            "--quota-mib",
+            "--max-age-days",
+            "--max-mailboxes",
+        ],
     )?;
     let listen = parse_listen(&flags)?;
     let quota_bytes = match single(&flags, "--quota-mib")? {
@@ -311,6 +322,10 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             MIN_MAX_AGE.as_secs() / SECONDS_PER_DAY
         ));
     }
+    let mut mailboxes = MailboxPolicy::default();
+    if let Some(value) = single(&flags, "--max-mailboxes")? {
+        mailboxes.max_mailboxes = parse_count("--max-mailboxes", &value)?;
+    }
     Ok(ServeConfig {
         data_dir: data_dir(&flags)?,
         listen,
@@ -318,6 +333,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             quota_bytes,
             max_age,
         },
+        mailboxes,
     })
 }
 
@@ -435,6 +451,14 @@ mod tests {
         assert_eq!(config.listen, default_listen());
         assert_eq!(config.retention.quota_bytes, DEFAULT_QUOTA_BYTES);
         assert_eq!(config.retention.max_age, DEFAULT_MAX_AGE);
+        assert_eq!(config.mailboxes, MailboxPolicy::default());
+        let Command::Relay(config) = parse_text("relay --data-dir d --max-mailboxes 0").unwrap()
+        else {
+            panic!("expected relay");
+        };
+        assert_eq!(config.mailboxes.max_mailboxes, 0);
+        assert!(parse_text("relay --data-dir d --max-mailboxes -1").is_err());
+        assert!(parse_text("anchor --data-dir d --max-mailboxes 4").is_err());
         let Command::Relay(config) = parse_text(
             "relay --data-dir d --listen 127.0.0.1:9000 --quota-mib 100 --max-age-days 7",
         )

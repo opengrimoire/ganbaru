@@ -1,5 +1,5 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
-//! a redeemed code, the trust scope checks on receipt, the limits, and the list of scope kinds
+//! a redeemed code, the trust scope checks on receipt, the limits, the list of scope kinds
 //! that may be shared, and the checks on contact requests and responses that arrive by mailbox.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes

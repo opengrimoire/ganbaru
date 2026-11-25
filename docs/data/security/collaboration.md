@@ -18,7 +18,7 @@ A code carries the inviter's card and a 128-bit one-time token, matched in const
 
 ## Receipt and trust
 
-An invitation from a blocked sender is dropped before it is decoded. One from a contact with an active invitation permission is presented, with a once permission consumed; any other is held for review. Nothing is accepted on receipt. Mailbox contact requests pass the LAN request checks (card and request signatures, the current card nonce, not from this person) and then the same admission as LAN requests in the contacts store: no automatic trust, one pending request per person, and the received pending cap.
+An invitation from a blocked sender is dropped before it is decoded. One from a contact with an active invitation permission is presented, with a once permission consumed; any other is held for review. Nothing is accepted on receipt. Mailbox contact requests pass the LAN request checks (card and request signatures, the current card nonce, not from this person). They must then go through the same admission as LAN requests in the contacts store (no automatic trust, a blocked requester dropped, one pending request per person, and the received pending cap); that routing is not wired yet.
 
 The relay inbox caps messages per unknown sender key, not per source, so one source with many keys can fill the unknown-sender set and block new contact requests for up to 8 days, the mailbox message lifetime with clock tolerance. Rotating the mailbox by issuing a new card is the mitigation.
 

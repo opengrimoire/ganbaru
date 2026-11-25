@@ -31,7 +31,8 @@ use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, mailbox_owner_key};
 use ganbaru_sync_contracts::{
     AdminPublicKey, Capabilities, DeviceCertificate, DeviceKind, EncryptionKeyPair, PersonRemove,
-    Proposal, ScopeKind, SignedProposal, sign_device_certificate, sign_device_proposal,
+    Proposal, ProposalRejection, ScopeKind, SignedProposal, sign_device_certificate,
+    sign_device_proposal,
 };
 use std::collections::BTreeSet;
 
@@ -945,5 +946,139 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
             bob.device.count("project_tasks", "task-alice").await == 1
         })
         .await;
+    });
+}
+
+/// A proposal Bob's device signs for `space` of the invitation `issued`.
+fn bob_proposal(bob: &Person, issued: &Issued, entry: Entry) -> SignedProposal {
+    let device = bob.device_key();
+    sign_device_proposal(
+        &Proposal {
+            space: issued.invitation.invitation.space(),
+            charter: issued.invitation.invitation.charter_digest(),
+            author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+            created_at_ms: now_ms(),
+            entry,
+        },
+        &device,
+    )
+    .expect("sign Bob's proposal")
+}
+
+/// Hands `proposal` to Alice's anchor pass, as her listener does with one Bob sends, and
+/// returns how the anchor answered.
+async fn propose_to(alice: &Person, proposal: SignedProposal) -> Result<u64, ProposalRejection> {
+    let answer = alice
+        .device
+        .runtime
+        .request_proposal(proposal)
+        .expect("queue proposal");
+    alice.device.pass().await;
+    answer
+        .await
+        .expect("the pass answered")
+        .expect("the proposal reached the anchor")
+}
+
+/// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's
+/// device publishes, and an edit Bob makes in the closed space never reaches Alice, while
+/// both keep the rows they hold.
+#[test]
+fn after_a_space_close_device_keys_and_remote_writes_are_refused() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        alice.device.add_task("shared", "task-alice", 0).await;
+        settle_until(alice, &bob, "Alice's task reaching Bob", || async {
+            bob.device.count("project_tasks", "task-alice").await == 1
+        })
+        .await;
+
+        alice
+            .device
+            .runtime
+            .request_stop_sharing(space)
+            .expect("request stop sharing");
+        settle_until(alice, &bob, "Bob learning of the close", || async {
+            bob.view(space).await.closed_revision.is_some()
+        })
+        .await;
+
+        let keys = bob.device.host.key_store().expect("key store");
+        let encryption = ensure_encryption_key(keys.as_ref(), BOB_VAULT).expect("encryption key");
+        let device_key = bob_proposal(
+            &bob,
+            &issued,
+            Entry::DeviceKey(ganbaru_sync_contracts::DeviceKey {
+                device_id: BOB.to_string(),
+                encryption_key: encryption.public_key(),
+            }),
+        );
+        // The pass refuses every proposal of a space that moves no operation before the engine
+        // sees it, so a closed space answers as one this device does not anchor.
+        assert_eq!(
+            propose_to(alice, device_key).await,
+            Err(ProposalRejection::NotAnchor)
+        );
+
+        bob.device.add_task("shared", "task-late", 1).await;
+        for _ in 0..3 {
+            bob.device.pass().await;
+            alice.device.pass().await;
+        }
+        assert_eq!(alice.device.count("project_tasks", "task-late").await, 0);
+        assert_eq!(bob.device.count("project_tasks", "task-alice").await, 1);
+        assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
+    });
+}
+
+/// Bob's device leaves the shared space through a `PersonDeviceRemove` signed by a device of
+/// his: the anchor sequences it, Alice's log no longer lists the device, and the device
+/// ends its join as removed, purges the space, and receives no later edit.
+#[test]
+fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+
+        let remove = bob_proposal(
+            &bob,
+            &issued,
+            Entry::PersonDeviceRemove(ganbaru_sync_contracts::PersonDeviceRemove {
+                person_key: bob_key,
+                device_id: BOB.to_string(),
+            }),
+        );
+        propose_to(alice, remove)
+            .await
+            .expect("the anchor sequences the device removal");
+        assert!(alice.access(space, &bob_key).await.devices.is_empty());
+
+        alice.device.add_task("shared", "task-after", 0).await;
+        for _ in 0..4 {
+            bob.device.pass().await;
+            alice.device.pass().await;
+        }
+        assert_eq!(bob.device.count("project_tasks", "task-after").await, 0);
+        // The removed device was the only one of Bob's in the space, so it ends the join as
+        // removed and purges what it held.
+        assert_eq!(
+            join_status(&bob, &issued.invitation.invitation.id).await,
+            JoinStatus::Ended(JoinEnd::Removed)
+        );
+        assert!(!holds(&bob, space).await);
     });
 }

@@ -43,10 +43,10 @@ mod founding;
 mod tests;
 mod transfer;
 
-#[cfg(desktop)]
-pub(super) use founding::SharedSpaceRequest;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use founding::install_shared_charter;
+#[cfg(desktop)]
+pub(super) use founding::{ChildOf, SharedSpaceRequest};
 pub use transfer::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 
 /// How often a space whose operation lanes are in step with the coordinator still exchanges
@@ -671,6 +671,12 @@ impl Spaces {
         }
         contexts.retain(|ctx| !ended.contains(&ctx.space));
         if contexts.is_empty() {
+            #[cfg(desktop)]
+            for request in runtime.take_founding_requests(|request| request.child_of.is_some()) {
+                let _ = request
+                    .reply
+                    .send(Err("this device holds no shared space".to_string()));
+            }
             refuse_unknown_proposals(personal, runtime, &BTreeSet::new());
             runtime.set_space_statuses(
                 self.states
@@ -702,6 +708,10 @@ impl Spaces {
         self.turn = turn + 1;
         let mut more = false;
         let mut applied = false;
+        // The spaces whose pass found them ready to sequence, which a child space founded in
+        // this pass may bind in.
+        #[cfg(desktop)]
+        let mut sequencing = BTreeSet::new();
         for (index, ctx) in contexts.into_iter().enumerate() {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
@@ -731,11 +741,23 @@ impl Spaces {
                 Ok(outcome) => {
                     more |= outcome.more;
                     applied |= outcome.applied;
+                    #[cfg(desktop)]
+                    if pass.may_sequence && pass.moves_operations(state) {
+                        sequencing.insert(space);
+                    }
                 }
                 Err(error) => {
                     eprintln!("sync: space {}: {error}", space.to_hex());
                     state.status.report(error);
                 }
+            }
+        }
+        #[cfg(desktop)]
+        {
+            let children = runtime.take_founding_requests(|request| request.child_of.is_some());
+            if !children.is_empty() {
+                self.found_children(personal, manager, options.records, &sequencing, children)
+                    .await;
             }
         }
         refuse_unknown_proposals(personal, runtime, &known);

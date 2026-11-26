@@ -106,6 +106,22 @@ pub(crate) fn root_table(engine: &Engine, kind: ScopeKind) -> Option<TableId> {
         })
 }
 
+impl Engine {
+    /// The space the merge state records `root` as a row of, or `None` for a root this replica
+    /// holds no row of or whose kind no table roots. A share of a root that lives in a shared
+    /// space founds a child space, which that space's log binds.
+    pub async fn root_home(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+    ) -> SyncResult<Option<SpaceId>> {
+        let Some(table) = root_table(self, root.kind) else {
+            return Ok(None);
+        };
+        merge::row_home(conn, table, root.key.as_str()).await
+    }
+}
+
 /// Whether the merge state records `root` as a row of `space`.
 async fn lives_in(
     engine: &Engine,

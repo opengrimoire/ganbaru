@@ -1,32 +1,60 @@
-//! Founds a shared space on the coordinator: the bind of a scope root in the personal log, the
-//! charter of the new space, and the enrollment of every linked device. The collaboration
-//! share command asks for it after checking that the build opens the scope kind.
+//! Founds a shared space on the coordinator: the bind of a scope root in the log the root lives
+//! in, the personal log or the log of a shared space this device anchors, the charter of the new
+//! space, and the enrollment of every linked device. The collaboration share command asks for it
+//! after checking that the build opens the scope kind.
 
 use super::{SpaceState, Spaces, shared_session};
-use crate::authority::{self, Enrollment, ensure_admin_key};
+use crate::authority::{self, Enrollment, ensure_admin_key, read_admin_key};
 use crate::now_ms;
 use crate::records::RecordExchange;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
 use crate::writer::{ActiveWriter, ensure_device_key};
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{AuthorizationView, SpaceContext};
 use ganbaru_sync_contracts::{
-    Charter, ChildSpace, Entry, ScopeRoot, SetRole, SignedCharter, SpaceKind, SpaceMembership,
-    sign_charter,
+    AdminKeyPair, Charter, ChildSpace, Digest32, Entry, ScopeRoot, SetRole, SignedCharter,
+    SignedProposal, SpaceId, SpaceKind, SpaceMembership, sign_charter,
 };
+use std::collections::BTreeSet;
 use tokio::sync::oneshot;
 
 /// A request to found a shared space rooted at one scope root, waiting for the anchor pass.
 pub(in crate::service) struct SharedSpaceRequest {
     /// The row the space is rooted at.
     pub(in crate::service) root: ScopeRoot,
+    /// The shared space the root lives in, for a child space; `None` founds a space under the
+    /// personal space.
+    pub(in crate::service) child_of: Option<ChildOf>,
     pub(in crate::service) reply: oneshot::Sender<Result<SignedCharter, String>>,
 }
 
+/// The shared space a child space hangs from, and how the child takes its people.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::service) struct ChildOf {
+    pub(in crate::service) parent: SpaceId,
+    pub(in crate::service) membership: SpaceMembership,
+}
+
+/// The log that sequences the bind of a new space: the personal log with its writer, or the
+/// log of a shared space this device anchors, whose writer the pass over shared spaces holds.
+enum BindIn<'w> {
+    Personal(&'w mut ActiveWriter),
+    Shared(ChildOf),
+}
+
+/// The log a bind is sequenced in, as [`Spaces::found`] reads it before anything is proposed.
+struct BindLog {
+    space: SpaceId,
+    charter: Digest32,
+    admin: AdminKeyPair,
+    membership: SpaceMembership,
+}
+
 impl Spaces {
-    /// Founds the requested shared spaces and answers each request with the charter of
-    /// its space.
+    /// Founds the requested shared spaces under the personal space and answers each request
+    /// with the charter of its space.
     pub(in crate::service) async fn found_requested<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -36,29 +64,175 @@ impl Spaces {
         requests: Vec<SharedSpaceRequest>,
     ) {
         for request in requests {
-            let outcome = self
-                .found(personal, manager, writer, records, &request.root)
-                .await;
+            let outcome = match writer.as_mut() {
+                Some(active) => {
+                    self.found(
+                        personal,
+                        manager,
+                        BindIn::Personal(active),
+                        records,
+                        &request.root,
+                    )
+                    .await
+                }
+                None => Err("founding a shared space waits for the sync writer".to_string()),
+            };
             let _ = request.reply.send(outcome);
         }
     }
 
-    /// Founds a shared space rooted at `root`, anchored by this device: sequences
-    /// the bind in the personal log, installs the charter, and enrolls every device the
-    /// personal log holds. The personal admin key signs the bind; the charter names an admin key
+    /// Founds the requested child spaces whose parent is among `ready`, the shared spaces this
+    /// pass may sequence in, and refuses the others.
+    pub(in crate::service) async fn found_children<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        manager: &PairingManager,
+        records: &RecordExchange,
+        ready: &BTreeSet<SpaceId>,
+        requests: Vec<SharedSpaceRequest>,
+    ) {
+        for request in requests {
+            let outcome = match request.child_of {
+                Some(child_of) if ready.contains(&child_of.parent) => {
+                    self.found(
+                        personal,
+                        manager,
+                        BindIn::Shared(child_of),
+                        records,
+                        &request.root,
+                    )
+                    .await
+                }
+                Some(_) => Err(
+                    "this device may not sequence in the shared space the scope lives in"
+                        .to_string(),
+                ),
+                None => Err(
+                    "a space under the personal space is founded by the personal pass".to_string(),
+                ),
+            };
+            let _ = request.reply.send(outcome);
+        }
+    }
+
+    /// The log `bind_in` names as it stands now: its space, charter, the admin key that signs
+    /// the bind, and the membership the bind gives. A shared log must name this device its
+    /// anchor and `person` its owner, and must not be closed, which is checked before any key
+    /// of the new space exists.
+    async fn bind_log<H: SyncHost>(
+        personal: &Session<'_, H>,
+        personal_view: &AuthorizationView,
+        own_device_id: &str,
+        person: &PersonPublicKey,
+        bind_in: &BindIn<'_>,
+    ) -> Result<BindLog, String> {
+        let child_of = match bind_in {
+            BindIn::Personal(_) => {
+                return Ok(BindLog {
+                    space: personal.ctx.space,
+                    charter: personal_view.charter,
+                    admin: personal.admin_key().await?,
+                    membership: SpaceMembership::Explicit,
+                });
+            }
+            BindIn::Shared(child_of) => *child_of,
+        };
+        let session = shared_session(
+            personal,
+            SpaceContext {
+                space: child_of.parent,
+                person_key: personal.ctx.person_key,
+            },
+        )?;
+        let view = {
+            let mut conn = acquire(&session.pool).await?;
+            session
+                .engine
+                .authorization(&mut conn, &session.ctx)
+                .await
+                .map_err(|error| format!("read the parent's authorization: {error}"))?
+                .ok_or_else(|| "the parent space has no selected log".to_string())?
+        };
+        if view.anchor_device_id != own_device_id {
+            return Err("this device does not anchor the parent space".to_string());
+        }
+        if view.closed_revision.is_some() {
+            return Err("the parent space is closed".to_string());
+        }
+        if view.owner != *person {
+            return Err("only the owner of the parent space founds a space inside it".to_string());
+        }
+        let keys = session.keys.clone();
+        let vault_id = session.files.vault_id.clone();
+        let parent = child_of.parent;
+        let admin = blocking(move || read_admin_key(keys.as_ref(), &vault_id, &parent))
+            .await?
+            .ok_or_else(|| "the admin key of the parent space is missing".to_string())?;
+        Ok(BindLog {
+            space: child_of.parent,
+            charter: view.charter,
+            admin,
+            membership: child_of.membership,
+        })
+    }
+
+    /// Sequences `bind` in the log `bind_in` names and records the commit of its writer.
+    async fn sequence_bind<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        bind_in: BindIn<'_>,
+        bind: &SignedProposal,
+        now: u64,
+    ) -> Result<(), String> {
+        let (session, active) = match bind_in {
+            BindIn::Personal(active) => (None, active),
+            BindIn::Shared(child_of) => {
+                let session = shared_session(
+                    personal,
+                    SpaceContext {
+                        space: child_of.parent,
+                        person_key: personal.ctx.person_key,
+                    },
+                )?;
+                let active = self
+                    .states
+                    .get_mut(&child_of.parent)
+                    .and_then(|state| state.writer.as_mut())
+                    .ok_or_else(|| "the parent space has no writer".to_string())?;
+                (Some(session), active)
+            }
+        };
+        let session = session.as_ref().unwrap_or(personal);
+        {
+            let mut conn = acquire(&session.pool).await?;
+            authority::sequence(
+                &session.engine,
+                &mut conn,
+                &session.ctx,
+                &mut active.local(),
+                bind,
+                now,
+            )
+            .await?
+            .map_err(|rejection| format!("bind the shared space: {rejection}"))?;
+        }
+        session.record_commit(active).await?;
+        Ok(())
+    }
+
+    /// Founds a shared space rooted at `root`, anchored by this device: sequences the bind in
+    /// the log `bind_in` names, installs the charter, and enrolls every device the personal log
+    /// holds. The admin key of the binding log signs the bind; the charter names an admin key
     /// derived from the new space's id, which leaves the admin key out, so a relay cannot link
     /// one person's spaces through a common key.
     async fn found<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
         manager: &PairingManager,
-        writer: &mut Option<ActiveWriter>,
+        bind_in: BindIn<'_>,
         records: &RecordExchange,
         root: &ScopeRoot,
     ) -> Result<SignedCharter, String> {
-        let Some(active) = writer.as_mut() else {
-            return Err("founding a shared space waits for the sync writer".to_string());
-        };
         let Some(person) = personal.host.person_key(&personal.ctx.person_key).await? else {
             return Err("the person key that founds a shared space is missing".to_string());
         };
@@ -74,7 +248,14 @@ impl Spaces {
                 .map_err(|error| format!("read sync authorization: {error}"))?
                 .ok_or_else(|| "the personal space has no selected log".to_string())?
         };
-        let personal_admin = personal.admin_key().await?;
+        let log = Self::bind_log(
+            personal,
+            &view,
+            &own_device_id,
+            &person.public_key(),
+            &bind_in,
+        )
+        .await?;
         let keys = personal.keys.clone();
         let vault_id = personal.files.vault_id.clone();
         let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
@@ -86,22 +267,22 @@ impl Spaces {
             let mut conn = acquire(&personal.pool).await?;
             personal
                 .engine
-                .check_shareable(&mut conn, personal.ctx.space, &root, &person.public_key())
+                .check_shareable(&mut conn, log.space, &root, &person.public_key())
                 .await
                 .map_err(|error| format!("share the scope: {error}"))?;
         }
         let mut charter = Charter {
-            space: personal.ctx.space,
+            space: log.space,
             founder: person.public_key(),
             kind: SpaceKind::Shared {
-                parent: personal.ctx.space,
+                parent: log.space,
                 root: root.clone(),
             },
             anchor_device_id: own_device_id.clone(),
             anchor_device_key: device.public_key(),
             anchor_tls_fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
             // Replaced below by the key of the new space, which the id does not depend on.
-            anchor_admin_key: personal_admin.public_key(),
+            anchor_admin_key: log.admin.public_key(),
             recovery_admin_key: view.kit_admin_key,
             discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
             created_at_ms: i64::try_from(now)
@@ -121,32 +302,19 @@ impl Spaces {
             space: charter.charter.space,
             person_key: personal.ctx.person_key,
         };
-        {
-            let mut conn = acquire(&personal.pool).await?;
-            let bind = authority::propose(
-                personal.ctx.space,
-                view.charter,
-                &personal_admin,
-                Entry::ChildSpace(ChildSpace {
-                    charter_digest: charter.hash(),
-                    space: ctx.space,
-                    root,
-                    membership: SpaceMembership::Explicit,
-                }),
-                now,
-            )?;
-            authority::sequence(
-                &personal.engine,
-                &mut conn,
-                &personal.ctx,
-                &mut active.local(),
-                &bind,
-                now,
-            )
-            .await?
-            .map_err(|rejection| format!("bind the shared space: {rejection}"))?;
-        }
-        personal.record_commit(active).await?;
+        let bind = authority::propose(
+            log.space,
+            log.charter,
+            &log.admin,
+            Entry::ChildSpace(ChildSpace {
+                charter_digest: charter.hash(),
+                space: ctx.space,
+                root,
+                membership: log.membership,
+            }),
+            now,
+        )?;
+        self.sequence_bind(personal, bind_in, &bind, now).await?;
         {
             let mut conn = acquire(&personal.pool).await?;
             personal

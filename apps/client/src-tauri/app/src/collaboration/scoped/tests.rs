@@ -139,6 +139,9 @@ fn code(error: CollaborationError) -> &'static str {
         CollaborationError::NotPermitted(_) => "not_permitted",
         CollaborationError::NoMailbox(_) => "no_mailbox",
         CollaborationError::HasChildSpaces(_) => "has_child_spaces",
+        CollaborationError::NotChildSpace(_) => "not_child_space",
+        CollaborationError::MembershipFixed(_) => "membership_fixed",
+        CollaborationError::ChildSpacesClosed(_) => "child_spaces_closed",
         CollaborationError::Refused(_) => "refused",
         CollaborationError::InvalidRequest(_) => "invalid_request",
         _ => "other",
@@ -298,23 +301,44 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
     let runtime = SyncRuntime::default();
     let released = ShareableScopes::released();
     assert_eq!(
-        share(&pool, &runtime, &project("p9"), &released)
-            .await
-            .map_err(code),
+        share(
+            &pool,
+            &runtime,
+            &project("p9"),
+            &person(1),
+            &released,
+            ChildSpaces::released()
+        )
+        .await
+        .map_err(code),
         Err("not_shareable")
     );
     assert_eq!(
-        share(&pool, &runtime, &project("p1"), &released)
-            .await
-            .map_err(code),
+        share(
+            &pool,
+            &runtime,
+            &project("p1"),
+            &person(1),
+            &released,
+            ChildSpaces::released()
+        )
+        .await
+        .map_err(code),
         Err("not_shareable")
     );
 
     let open = ShareableScopes::for_tests(&[ScopeKind::Project]);
     assert_eq!(
-        share(&pool, &runtime, &project("p1"), &open)
-            .await
-            .map_err(code),
+        share(
+            &pool,
+            &runtime,
+            &project("p1"),
+            &person(1),
+            &open,
+            ChildSpaces::open_for_tests()
+        )
+        .await
+        .map_err(code),
         Err("refused")
     );
     assert_eq!(runtime.answer_queued_for_tests("none", Ok(())).0, 0);
@@ -338,7 +362,18 @@ async fn a_share_the_pass_refuses_names_the_reason() {
         }
     };
     let target = project("p9");
-    let (shared, ()) = tokio::join!(share(&pool, &runtime, &target, &open), refuse);
+    let founder = person(1);
+    let (shared, ()) = tokio::join!(
+        share(
+            &pool,
+            &runtime,
+            &target,
+            &founder,
+            &open,
+            ChildSpaces::open_for_tests()
+        ),
+        refuse
+    );
     match shared {
         Err(CollaborationError::Refused(reason)) => {
             assert!(reason.contains("cannot restate"), "{reason}");
@@ -531,6 +566,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
             &project("p9"),
             &person(1),
             &PeopleSources::default(),
+            ChildSpaces::released(),
             NOW
         )
         .await
@@ -545,9 +581,16 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         .await
         .unwrap();
 
-    let view = access_view(&pool, &project("p1"), &person(1), &people, NOW)
-        .await
-        .unwrap();
+    let view = access_view(
+        &pool,
+        &project("p1"),
+        &person(1),
+        &people,
+        ChildSpaces::released(),
+        NOW,
+    )
+    .await
+    .unwrap();
     assert_eq!(view.sharing, "shared");
     assert!(view.is_owner);
     let by_key = |seed: u8| {
@@ -567,18 +610,188 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
     assert_eq!(by_key(2).name, None);
     assert_eq!(by_key(2).hue, key_hue(&person(2)));
 
-    let commenter = access_view(&pool, &project("p1"), &person(3), &people, NOW)
-        .await
-        .unwrap();
+    let commenter = access_view(
+        &pool,
+        &project("p1"),
+        &person(3),
+        &people,
+        ChildSpaces::released(),
+        NOW,
+    )
+    .await
+    .unwrap();
     assert!(!commenter.is_owner);
     assert_eq!(commenter.own_capabilities, vec!["comment"]);
     assert!(commenter.invitations.is_empty());
     assert_eq!(
-        access_view(&pool, &project("p1"), &person(5), &people, NOW)
-            .await
-            .map_err(code),
+        access_view(
+            &pool,
+            &project("p1"),
+            &person(5),
+            &people,
+            ChildSpaces::released(),
+            NOW
+        )
+        .await
+        .map_err(code),
         Err("not_permitted")
     );
+}
+
+/// A child space `p2` (space 3) of the shared project `p1`, owned by person 1, in which person
+/// 3 holds the comment capability inherited from the parent.
+async fn child_project(pool: &SqlitePool) {
+    insert_space(pool, space(3), Some(space(2)), false).await;
+    bind_scope(pool, "p2", space(3), "active").await;
+    let owner = Row {
+        owner: true,
+        ..Row::default()
+    };
+    insert_person(pool, space(3), &person(1), owner).await;
+    sqlx::query(
+        "INSERT INTO sync_people
+            (space_id, person_key, is_owner, inherited_capabilities, admitted_revision)
+         VALUES (?, ?, 0, ?, 1)",
+    )
+    .bind(space(3).as_bytes().as_slice())
+    .bind(person(3).as_bytes().as_slice())
+    .bind(i64::from(COMMENT))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_access_view_reports_a_child_space_its_mode_its_anchor_and_where_grants_come_from() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    child_project(&pool).await;
+    let people = PeopleSources::default();
+    let view = |root: &'static str| {
+        let pool = pool.clone();
+        let people = people.clone();
+        async move {
+            access_view(
+                &pool,
+                &project(root),
+                &person(1),
+                &people,
+                ChildSpaces::released(),
+                NOW,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let parent = view("p1").await;
+    assert!(!parent.is_child && !parent.restricted && parent.anchored_here);
+    let child = view("p2").await;
+    assert!(child.is_child && child.restricted && !child.anchored_here);
+    let inherited = |view: &ScopeAccessView| {
+        let member = view
+            .members
+            .iter()
+            .find(|member| member.person_key == person(3).to_text())
+            .unwrap();
+        (member.source, member.parent_title.clone())
+    };
+    assert_eq!(
+        inherited(&child),
+        ("inherited", None),
+        "a parent this vault holds no root row of has no title"
+    );
+
+    sqlx::query(
+        "INSERT INTO projects (id, name, created_at, updated_at)
+         VALUES ('p1', 'Launch', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let child = view("p2").await;
+    assert_eq!(inherited(&child), ("inherited", Some("Launch".to_string())));
+    let owner = child.members.iter().find(|member| member.is_self).unwrap();
+    assert_eq!(
+        (owner.source, owner.parent_title.as_deref()),
+        ("owner", None)
+    );
+    let wire = serde_json::to_value(&child).unwrap();
+    assert_eq!(wire["isChild"], true);
+    assert_eq!(wire["restricted"], true);
+    assert_eq!(wire["anchoredHere"], false);
+    assert_eq!(wire["childSpacesOpen"], false);
+    let wired = wire["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["personKey"] == person(3).to_text().as_str())
+        .unwrap();
+    assert_eq!(wired["source"], "inherited");
+    assert_eq!(wired["parentTitle"], "Launch");
+
+    sqlx::query("UPDATE sync_spaces SET membership = 'inherit' WHERE space_id = ?")
+        .bind(space(3).as_bytes().as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let following = view("p2").await;
+    assert!(following.is_child && !following.restricted);
+}
+
+#[tokio::test]
+async fn restricting_keeps_a_child_in_its_founded_mode_and_refuses_what_is_not_a_child() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    child_project(&pool).await;
+    let runtime = SyncRuntime::default();
+    let open = ShareableScopes::for_tests(&[ScopeKind::Project]);
+    let set = |root: &'static str, restricted: bool, seed: u8| {
+        let pool = pool.clone();
+        let runtime = &runtime;
+        let open = &open;
+        async move {
+            set_restricted(
+                &pool,
+                runtime,
+                &project(root),
+                restricted,
+                &person(seed),
+                open,
+                ChildSpaces::open_for_tests(),
+            )
+            .await
+            .map_err(code)
+        }
+    };
+
+    assert_eq!(set("p2", true, 1).await, Ok(()), "already restricted");
+    assert_eq!(set("p2", false, 1).await, Err("membership_fixed"));
+    assert_eq!(set("p2", true, 3).await, Err("not_permitted"));
+    assert_eq!(set("p1", true, 1).await, Err("not_child_space"));
+    assert_eq!(
+        set("p9", true, 1).await,
+        Err("not_child_space"),
+        "a scope in no shared space has no parent to follow"
+    );
+    assert_eq!(
+        set_restricted(
+            &pool,
+            &runtime,
+            &project("p9"),
+            true,
+            &person(1),
+            &ShareableScopes::released(),
+            ChildSpaces::released()
+        )
+        .await
+        .map_err(code),
+        Err("not_shareable")
+    );
+    insert_space(&pool, space(4), Some(space(2)), true).await;
+    bind_scope(&pool, "p8", space(4), "pending").await;
+    assert_eq!(set("p8", true, 1).await, Err("refused"));
+    assert_eq!(runtime.answer_queued_for_tests("none", Ok(())).0, 0);
 }
 
 #[test]

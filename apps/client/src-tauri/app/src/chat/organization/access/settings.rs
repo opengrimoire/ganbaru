@@ -215,7 +215,16 @@ pub async fn chat_add_channel_agent(
     request: AddChatChannelAgentCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
     let providers = read_device_providers(&app);
+    let device_id = this_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    let home = space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
+    space_guard::require_shareable_member(home, &request.agent_id)?;
     let conversation_id = channel_conversation_id(&pool, &request.channel_id).await?;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;

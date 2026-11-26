@@ -180,7 +180,8 @@ pub(crate) fn under(
 }
 
 /// The rows a layout change writes: the data source, and the database and view it is shown
-/// through when named, since a linked view lives in its own database's space.
+/// through when named. A view homes in its data source's space first, so a linked view of a
+/// data source in another space needs that space as well as its own database's.
 pub(crate) fn view_rows(
     data_source_id: &str,
     database_id: Option<&str>,
@@ -190,6 +191,32 @@ pub(crate) fn view_rows(
         .chain(database_id.map(Item::database))
         .chain(view_id.map(Item::view))
         .collect()
+}
+
+/// The rows creating a linked database view writes under: its placement, the source block it
+/// lands beside when no placement is named, and the source data source, since the new view
+/// row lives in the space of the data source it shows.
+pub(crate) async fn linked_database_rows(
+    pool: &SqlitePool,
+    request: &ganbaru_notes::models::NoteLinkedDatabaseCreate,
+) -> Result<Vec<Item>, String> {
+    let mut rows = database_placement(
+        request.parent.as_ref(),
+        request.after_block_id.as_deref(),
+        request.replace_block_id.as_deref(),
+    );
+    rows.push(Item::block(&request.source_block_id));
+    let data_source: Option<String> = sqlx::query_scalar(
+        "SELECT json_extract(json_patch(attrs, text), '$.data_source_id') FROM notes_blocks
+         WHERE id = ? AND type = 'child_database'",
+    )
+    .bind(request.source_block_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("read linked database source: {error}"))?
+    .flatten();
+    rows.extend(data_source.map(|id| Item::data_source(&id)));
+    Ok(rows)
 }
 
 /// The rows a page lives under, read from its stored parent columns, for a command that adds a
@@ -415,6 +442,10 @@ async fn is_space_root(conn: &mut sqlx::SqliteConnection, item: &Item) -> Result
 }
 
 /// Refuses unless `own` holds an active entry granting the capability in every space.
+///
+/// Expiry is judged against `now_ms`, this device's clock, so a grant near its expiry may pass
+/// here and still be refused by a member whose clock is ahead; the engine's check on receipt
+/// stays the authority.
 async fn check_needs(
     pool: &SqlitePool,
     needs: &[(SpaceId, Capabilities)],

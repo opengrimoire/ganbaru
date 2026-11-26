@@ -70,27 +70,40 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<writes::compound::NoteCompoundEditResult>, String>
 {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &compound_edit_pages(&request), NoteWrite::Content).await?;
+    let rows = compound_edit_rows(&pool, &request).await?;
+    guard::require(&pool, &rows, NoteWrite::Content).await?;
     let value = writes::compound::apply_compound_edit(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
 
-/// The pages a compound edit writes: its own page and both ends of each move between pages.
-/// The edit refuses any other block that lies outside these pages.
-fn compound_edit_pages(request: &writes::compound::NoteCompoundEdit) -> Vec<Item> {
-    let mut pages = vec![Item::page(&request.page_id)];
+/// The rows a compound edit writes under: its own page, both ends of each move between pages,
+/// the source block of each copied database, and for a linked database the source block and the data source its new view lives with. The
+/// edit refuses any other block that lies outside these pages.
+async fn compound_edit_rows(
+    pool: &SqlitePool,
+    request: &writes::compound::NoteCompoundEdit,
+) -> Result<Vec<Item>, String> {
+    let mut rows = vec![Item::page(&request.page_id)];
     for operation in &request.operations {
-        if let writes::compound::NoteEditOperation::MoveBetweenPages {
-            source_page_id,
-            destination_page_id,
-            ..
-        } = operation
-        {
-            pages.push(Item::page(source_page_id));
-            pages.push(Item::page(destination_page_id));
+        match operation {
+            writes::compound::NoteEditOperation::MoveBetweenPages {
+                source_page_id,
+                destination_page_id,
+                ..
+            } => {
+                rows.push(Item::page(source_page_id));
+                rows.push(Item::page(destination_page_id));
+            }
+            writes::compound::NoteEditOperation::CopyDatabase { request } => {
+                rows.push(Item::block(&request.source_block_id));
+            }
+            writes::compound::NoteEditOperation::LinkDatabase { request } => {
+                rows.extend(guard::linked_database_rows(pool, request).await?);
+            }
+            _ => {}
         }
     }
-    pages
+    Ok(rows)
 }
 
 /// Deletes the expired trashed pages this person may delete. A page in a shared space they
@@ -947,12 +960,8 @@ pub async fn notes_create_linked_database_view<R: Runtime>(
     request: NoteLinkedDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let placement = guard::database_placement(
-        request.parent.as_ref(),
-        request.after_block_id.as_deref(),
-        request.replace_block_id.as_deref(),
-    );
-    guard::require(&pool, &placement, NoteWrite::Content).await?;
+    let rows = guard::linked_database_rows(&pool, &request).await?;
+    guard::require(&pool, &rows, NoteWrite::Content).await?;
     let value = databases::create_linked_database_view(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }

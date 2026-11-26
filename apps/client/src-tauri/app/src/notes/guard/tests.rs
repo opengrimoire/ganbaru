@@ -286,6 +286,86 @@ async fn a_missing_row_in_a_vault_with_spaces_is_refused() {
     assert_eq!(refused, Err(UNRESOLVED.to_string()));
 }
 
+/// Inserts a `child_database` block `block` on `page` that shows the data source `ds`.
+async fn insert_database_block(pool: &SqlitePool, block: &str, page: &str, ds: &str, rank: u32) {
+    sqlx::query(
+        "INSERT INTO notes_blocks (id, page_id, parent_type, parent_page_id, type, attrs, order_key)
+         VALUES (?, ?, 'page_id', ?, 'child_database', json_object('data_source_id', ?), ?)",
+    )
+    .bind(block)
+    .bind(page)
+    .bind(page)
+    .bind(ds)
+    .bind(
+        ganbaru_sync_contracts::OrderKey::rank(rank)
+            .unwrap()
+            .into_string(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn linked_request(source: &str) -> ganbaru_notes::models::NoteLinkedDatabaseCreate {
+    ganbaru_notes::models::NoteLinkedDatabaseCreate {
+        id: "linked".to_string(),
+        view_id: "linked-view".to_string(),
+        source_block_id: source.to_string(),
+        title: None,
+        parent: None,
+        after_block_id: None,
+        replace_block_id: None,
+    }
+}
+
+#[tokio::test]
+async fn a_linked_view_without_a_placement_guards_the_page_of_its_source() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_database_block(&pool, "db1", "n2", "ds1", 2).await;
+    let rows = linked_database_rows(&pool, &linked_request("db1"))
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![Item::block("db1"), Item::data_source("ds1")]);
+    // The new block lands beside the source in the shared page.
+    let refused = check(&pool, &rows[..1], NoteWrite::Content, 1).await;
+    assert_eq!(refused, Err(NOT_PERMITTED.to_string()));
+    check(&pool, &rows[..1], NoteWrite::Content, 3)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_linked_view_needs_the_space_of_its_source_data_source() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    insert_database_block(&pool, "db1", "n2", "ds1", 2).await;
+    sqlx::query(
+        "INSERT INTO notes_databases (id, block_id, parent_type, parent_page_id)
+         VALUES ('database1', 'db1', 'page_id', 'n2')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO notes_data_sources (id, database_id) VALUES ('ds1', 'database1')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A personal linked view of the shared data source: the view homes with the data source.
+    insert_database_block(&pool, "personal-db", "mine", "ds1", 1).await;
+    let rows = linked_database_rows(&pool, &linked_request("personal-db"))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![Item::block("personal-db"), Item::data_source("ds1")]
+    );
+    let refused = check(&pool, &rows, NoteWrite::Content, 1).await;
+    assert_eq!(refused, Err(NOT_PERMITTED.to_string()));
+    check(&pool, &rows, NoteWrite::Content, 3).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_page_name_is_taken_only_within_its_own_space() {
     let pool = migrated_memory_pool().await;
@@ -373,6 +453,57 @@ async fn shared_roots_name_the_space_a_page_lives_in() {
         shared_roots_of(&pool, &Item::page("gone")).await,
         Err(UNRESOLVED.to_string())
     );
+}
+
+#[tokio::test]
+async fn name_resolution_groups_pages_by_the_engine_space() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "n3", None).await;
+    insert_page(&pool, "n4", Some("n3")).await;
+    // A pending folder space with a page in the folder, and a row page of a shared database.
+    insert_space(&pool, space(3), Some(space(1))).await;
+    sqlx::query(
+        "INSERT INTO projects (id, name) VALUES ('p1', 'Garden');
+         INSERT INTO notes_folders (id, project_id, name) VALUES ('f1', 'p1', 'Beds');
+         INSERT INTO notes_pages (id, parent_type, project_id, folder_id)
+         VALUES ('n5', 'workspace', 'p1', 'f1');
+         INSERT INTO notes_pages (id, parent_type, project_id) VALUES ('n6', 'workspace', 'p1');
+         INSERT INTO sync_scopes (scope_kind, root_key, space_id, state)
+         VALUES ('notes_folder', 'f1', x'03030303030303030303030303030303', 'pending');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    insert_database_block(&pool, "db1", "n2", "ds1", 2).await;
+    sqlx::query(
+        "INSERT INTO notes_databases (id, block_id, parent_type, parent_page_id)
+         VALUES ('database1', 'db1', 'page_id', 'n2');
+         INSERT INTO notes_data_sources (id, database_id) VALUES ('ds1', 'database1');
+         INSERT INTO notes_pages (id, parent_type, parent_data_source_id)
+         VALUES ('row1', 'data_source_id', 'ds1');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let spaces = ganbaru_notes::links::spaces::page_spaces(&pool)
+        .await
+        .unwrap();
+    let pages = ["n1", "n2", "n3", "n4", "n5", "n6", "row1"];
+    for page in pages {
+        assert!(
+            matches!(spaces.get(page), Some(Some(_))),
+            "{page} has a space"
+        );
+    }
+    for a in pages {
+        for b in pages {
+            let engine = shares_space_with(&pool, &Item::page(a), &[Item::page(b)])
+                .await
+                .unwrap();
+            assert_eq!(engine, spaces[a] == spaces[b], "{a} and {b}");
+        }
+    }
 }
 
 /// Every Notes command source, by file, for the guard coverage check.

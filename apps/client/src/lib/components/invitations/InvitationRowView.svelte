@@ -105,11 +105,11 @@
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if answerable}
       {#if desktopActions}
-        <button type="button" class={["contacts-row-action", trusted && "contacts-row-action-primary"]} disabled={busy} aria-busy={pending === "accept"} onclick={onAccept}>{@render spinner("accept")}{t("collaboration.inbox.row.accept")}</button>
+        <button type="button" class={["row-action", trusted && "row-action-primary"]} disabled={busy} aria-busy={pending === "accept"} onclick={onAccept}>{@render spinner("accept")}{t("collaboration.inbox.row.accept")}</button>
       {/if}
-      <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === "decline"} onclick={onDecline}>{@render spinner("decline")}{t("collaboration.inbox.row.decline")}</button>
+      <button type="button" class="row-action" disabled={busy} aria-busy={pending === "decline"} onclick={onDecline}>{@render spinner("decline")}{t("collaboration.inbox.row.decline")}</button>
     {:else if leavable}
-      <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === "leave"} onclick={onLeave}>{@render spinner("leave")}{t("collaboration.inbox.row.leave")}</button>
+      <button type="button" class="row-action" disabled={busy} aria-busy={pending === "leave"} onclick={onLeave}>{@render spinner("leave")}{t("collaboration.inbox.row.leave")}</button>
     {/if}
   {/snippet}
   {#snippet below()}

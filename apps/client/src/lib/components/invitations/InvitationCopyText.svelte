@@ -35,7 +35,7 @@
     <Notice message={t("collaboration.inbox.approvals.copyFailed")} copy={false} />
   {/if}
   <div class="flex justify-end">
-    <button type="button" class="contacts-row-action contacts-row-action-primary" onclick={() => void copyText()}>
+    <button type="button" class="row-action row-action-primary" onclick={() => void copyText()}>
       {copy === "copied" ? t("collaboration.inbox.approvals.copied") : t("collaboration.inbox.approvals.copy")}
     </button>
   </div>

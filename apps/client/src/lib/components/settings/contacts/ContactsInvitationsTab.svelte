@@ -280,7 +280,7 @@
                   {@render heading(section.heading)}
                   <button
                     type="button"
-                    class="contacts-row-action"
+                    class="row-action"
                     disabled={action !== null}
                     aria-busy={clearing}
                     onclick={() => invitations.act({ kind: "clearPast", ids: section.rows.map((row) => row.id) })}
@@ -327,10 +327,10 @@
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(offer)} hue={keyHue(offer.ownerKey)} size={AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     {@render unreadMark(`transfer:${offer.offerId}`)}
-                    <button type="button" class="contacts-row-action contacts-row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => void confirmTakeOwnership(offer)}>
+                    <button type="button" class="row-action row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => void confirmTakeOwnership(offer)}>
                       {#if pending === true}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.accept")}
                     </button>
-                    <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === false} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>
+                    <button type="button" class="row-action" disabled={busy} aria-busy={pending === false} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>
                       {#if pending === false}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.decline")}
                     </button>
                   {/snippet}
@@ -357,7 +357,7 @@
               >
                 {#snippet avatar()}<SharePersonAvatar personKey={entry.inviterKey} {name} hue={keyHue(entry.inviterKey)} size={AVATAR_SIZE} />{/snippet}
                 {#snippet trailing()}
-                  <button type="button" class="contacts-row-action" onclick={() => codes.removeWaiting(entry.inviterKey)}>{t("collaboration.inbox.redeem.removeWaiting")}</button>
+                  <button type="button" class="row-action" onclick={() => codes.removeWaiting(entry.inviterKey)}>{t("collaboration.inbox.redeem.removeWaiting")}</button>
                 {/snippet}
               </MemberRow>
             {/each}
@@ -399,7 +399,7 @@
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(offer)} hue={keyHue(offer.candidateKey)} size={AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     {#if offer.state === "open" && desktopActions}
-                      <button type="button" class="contacts-row-action" disabled={withdrawing || action !== null} aria-busy={withdrawing} onclick={() => void confirmWithdrawTransfer(offer)}>
+                      <button type="button" class="row-action" disabled={withdrawing || action !== null} aria-busy={withdrawing} onclick={() => void confirmWithdrawTransfer(offer)}>
                         {#if withdrawing}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.withdraw")}
                       </button>
                     {/if}
@@ -425,16 +425,12 @@
 
 <style>
   .inbox { container-type: inline-size; }
-  .inbox :global(.contacts-row-action) { display: inline-flex; height: 1.625rem; flex: 0 0 auto; align-items: center; gap: 0.25rem; border-radius: 0.375rem; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: calc(0.75rem * var(--type-scale)); font-weight: 500; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
-  .inbox :global(.contacts-row-action:hover:not(:disabled)) { background: var(--accent); color: var(--foreground); }
-  .inbox :global(.contacts-row-action:disabled) { opacity: 0.4; }
-  .inbox :global(.contacts-row-action-primary) { color: var(--foreground); }
   .inbox :global(.inbox-unread) { width: 0.5rem; height: 0.5rem; flex: 0 0 auto; margin-inline-end: 0.25rem; border-radius: 9999px; background: var(--primary); }
   .inbox :global(.inbox-row-below) { display: flex; flex-direction: column; gap: 0.25rem; padding-block-end: 0.375rem; padding-inline: calc(0.375rem + 28px + 0.6rem) 0.375rem; }
   /* A narrow inbox moves a row's answers under its text, so the title keeps its width. */
   @container (max-width: 26rem) {
-    .inbox :global(.member-item:has(.contacts-row-action) .member-row) { flex-wrap: wrap; }
-    .inbox :global(.member-item:has(.contacts-row-action) .member-trailing) { width: 100%; justify-content: flex-end; }
+    .inbox :global(.member-item:has(.row-action) .member-row) { flex-wrap: wrap; }
+    .inbox :global(.member-item:has(.row-action) .member-trailing) { width: 100%; justify-content: flex-end; }
     .inbox :global(.inbox-row-below) { padding-inline: 0.375rem; }
   }
 </style>

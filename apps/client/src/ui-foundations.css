@@ -154,6 +154,34 @@ html[data-shell="mobile"] {
   }
 }
 
+/* A quiet text action at the end of a list row, such as Accept or Unblock. */
+@utility row-action {
+  display: inline-flex;
+  height: 1.625rem;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--floating-item-radius);
+  padding-inline: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--panel-detail-font-size);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+  &:hover:not(:disabled) {
+    background-color: var(--accent);
+    color: var(--foreground);
+  }
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+/* The suggested action among a row's actions; pair it with `row-action`. */
+@utility row-action-primary {
+  color: var(--foreground);
+}
+
 /* A destructive row; pair it with `menu-item`. */
 @utility menu-item-destructive {
   color: var(--destructive);

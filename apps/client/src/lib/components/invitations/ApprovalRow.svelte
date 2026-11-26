@@ -55,12 +55,12 @@
   {#snippet trailing()}
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if waitingDelivery === null}
-      <button type="button" class="contacts-row-action contacts-row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => onAnswer(true)}>
+      <button type="button" class="row-action row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => onAnswer(true)}>
         {@render spinner(true)}{sending ? t("collaboration.inbox.approvals.sendAgain") : t("collaboration.inbox.approvals.approve")}
       </button>
     {/if}
     {#if approval.state === "redeemed"}
-      <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === false} onclick={() => onAnswer(false)}>
+      <button type="button" class="row-action" disabled={busy} aria-busy={pending === false} onclick={() => onAnswer(false)}>
         {@render spinner(false)}{t("collaboration.inbox.approvals.decline")}
       </button>
     {/if}

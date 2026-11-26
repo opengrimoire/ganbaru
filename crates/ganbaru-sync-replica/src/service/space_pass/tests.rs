@@ -1383,7 +1383,12 @@ async fn start_relay() -> TestRelay {
         listener,
         identity.server_config().expect("relay TLS"),
         store.clone(),
-        ConnectionLimits::default(),
+        // Every simulated person reaches the relay from the same loopback address, so the
+        // per-source mailbox rate of one real person would throttle the whole test.
+        ConnectionLimits {
+            mailbox_rate_burst: u32::MAX,
+            ..ConnectionLimits::default()
+        },
     );
     let address = server.local_addr().expect("relay address");
     TestRelay {

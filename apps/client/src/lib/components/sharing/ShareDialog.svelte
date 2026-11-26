@@ -255,6 +255,12 @@
     launcher.open("contacts", { contactsTab: "invitations" });
   }
 
+  /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
+  function reviewSent(): void {
+    invitations.showDirection("sent");
+    openInvitations();
+  }
+
   /** Closes a row's menu or editor before Escape reaches the dialog. */
   function handleEscape(): boolean {
     if (editor.kind === "none") return false;
@@ -408,6 +414,7 @@
           onRevoke={(code) => void revokeCode(code)}
           onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
           onRetryList={() => scopeCodes.refresh()}
+          onReview={reviewSent}
           onDismissRevoke={() => scopeCodes.dismissRevoke()}
         />
       {/if}

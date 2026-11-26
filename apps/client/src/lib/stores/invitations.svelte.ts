@@ -58,6 +58,8 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
  */
 
 type NotificationHandler = (notification: InboxNotification) => void;
+/** The two lists of the invitations inbox. */
+export type InboxDirection = "received" | "sent";
 
 /** The longest delay `setTimeout` accepts; a later expiry is checked again when this one fires. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -69,6 +71,8 @@ let nowMs = $state(Date.now());
 let seenState = $state.raw<SeenState>(EMPTY_SEEN_STATE);
 /** The invitation a notification opened, marked in the inbox until it is cleared. */
 let highlightedId = $state<string | null>(null);
+/** The inbox list a caller asked to open on, taken once by the inbox. */
+let requestedDirection = $state<InboxDirection | null>(null);
 let inboxVisible = false;
 let nextToken = 0;
 let reads: ReadSequence = EMPTY_READ_SEQUENCE;
@@ -88,6 +92,7 @@ onActiveVaultIdentityChange(() => {
   changedSinceRead = false;
   seenState = EMPTY_SEEN_STATE;
   highlightedId = null;
+  requestedDirection = null;
   clearExpiryTimer();
   if (wasStarted) start();
 });
@@ -303,6 +308,18 @@ function clearHighlight(id: string): void {
   if (highlightedId === id) highlightedId = null;
 }
 
+/** Asks the inbox to open on `direction` the next time it shows, for example after the Share dialog sends someone to Sent. */
+function showDirection(direction: InboxDirection): void {
+  requestedDirection = direction;
+}
+
+/** Takes the requested list, so it applies once. */
+function takeRequestedDirection(): InboxDirection | null {
+  const direction = requestedDirection;
+  requestedDirection = null;
+  return direction;
+}
+
 /** Invitations inbox state and the actions that change it. */
 export function getInvitations() {
   return {
@@ -321,6 +338,8 @@ export function getInvitations() {
     isUnread(key: string): boolean { return seenState.unread.has(key); },
     /** The invitation a notification opened, or null. */
     get highlightedId(): string | null { return highlightedId; },
+    /** The list a caller asked the inbox to open on, or null. */
+    get requestedDirection(): InboxDirection | null { return requestedDirection; },
     start,
     act,
     retry,
@@ -329,5 +348,7 @@ export function getInvitations() {
     onNotification,
     highlight,
     clearHighlight,
+    showDirection,
+    takeRequestedDirection,
   };
 }

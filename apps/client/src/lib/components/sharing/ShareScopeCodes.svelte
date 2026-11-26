@@ -8,7 +8,8 @@
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with: each says whether it is
-   * still unused or waits for approval, with Revoke. The parent confirms a revoke before calling it. A refused revoke
+   * still unused or waits for approval, with Revoke, and a code that waits offers Review. The parent confirms a revoke
+   * before calling it. A refused revoke
    * offers no retry, since the fresh list already shows what became of that code.
    */
   let {
@@ -18,6 +19,7 @@
     onRetryRevoke,
     onRetryList,
     onDismissRevoke,
+    onReview,
   }: {
     state: Extract<ScopeCodesState, { phase: "open" }>;
     disabled: boolean;
@@ -26,6 +28,8 @@
     onRetryRevoke: (codeId: string) => void;
     onRetryList: () => void;
     onDismissRevoke: () => void;
+    /** Opens the Sent invitations, where a code that waits for approval is answered. */
+    onReview: () => void;
   } = $props();
 
   const localization = getLocalization();
@@ -59,6 +63,9 @@
         <li class="flex flex-col gap-1">
           <div class="flex min-w-0 items-center gap-2">
             <p class="min-w-0 flex-1 text-panel-detail text-muted-foreground" dir="auto">{caption(code)}</p>
+            {#if code.state === "redeemed"}
+              <button type="button" class="menu-item -me-2 w-auto shrink-0" onclick={onReview}>{t("collaboration.share.codes.review")}</button>
+            {/if}
             <button type="button" class="menu-item menu-item-destructive -me-2 w-auto shrink-0" disabled={disabled || state.revoke.kind === "revoking"} aria-busy={revoking} onclick={() => onRevoke(code)}>
               {#if revoking}<Loading layout="inline" delay={0} />{/if}
               <span>{t("collaboration.share.codes.revoke")}</span>

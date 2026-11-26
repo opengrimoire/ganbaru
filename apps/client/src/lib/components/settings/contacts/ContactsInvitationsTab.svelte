@@ -29,7 +29,7 @@
   import { stillWaiting } from "$lib/components/invitations/code-flows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
-  import { getInvitations } from "$lib/stores/invitations.svelte";
+  import { getInvitations, type InboxDirection } from "$lib/stores/invitations.svelte";
   import { cn } from "$lib/utils";
 
   /**
@@ -37,7 +37,7 @@
    * entered that wait for approval; Sent holds the people who used your codes and the ownership offers you made. Each
    * toggle counts what waits on it, and every failure shows on the row it belongs to.
    */
-  type Direction = "received" | "sent";
+  type Direction = InboxDirection;
 
   const AVATAR_SIZE = 28;
   /** How long a row a notification opened stays marked. */
@@ -73,6 +73,13 @@
     invitations.start();
     invitations.setInboxVisible(true);
     return () => invitations.setInboxVisible(false);
+  });
+
+  /** Opens on the list a caller asked for, once. */
+  $effect(() => {
+    if (invitations.requestedDirection === null) return;
+    const requested = invitations.takeRequestedDirection();
+    if (requested !== null) direction = requested;
   });
 
   /** Shows the invitation a notification opened: Received, scrolled into view, and marked for a moment. */

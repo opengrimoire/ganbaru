@@ -23,3 +23,26 @@ export function pendingCodeAnswer(action: InboxAction | null, codeId: string): b
 export function pendingTransferAnswer(action: InboxAction | null, offerId: string): boolean | null {
   return action !== null && action.kind === "answerTransfer" && action.offerId === offerId ? action.accept : null;
 }
+
+const DAY_MS = 86_400_000;
+
+/** Local calendar days from `nowMs` to `expiresMs`: 0 for later today, 1 for tomorrow, whatever the hour. */
+export function calendarDaysUntil(expiresMs: number, nowMs: number): number {
+  const startOfDay = (ms: number): number => {
+    const date = new Date(ms);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  };
+  return Math.round((startOfDay(expiresMs) - startOfDay(nowMs)) / DAY_MS);
+}
+
+/**
+ * How many Sent items wait on the person: codes redeemed and not yet answered, plus approvals that did not reach the
+ * other person, each counted once even when the store still lists both for one code.
+ */
+export function sentAttentionCount(
+  approvals: readonly { codeId: string; state: string }[],
+  undelivered: readonly { codeId: string }[],
+): number {
+  const redeemed = new Set(approvals.filter((approval) => approval.state === "redeemed").map((approval) => approval.codeId));
+  return redeemed.size + undelivered.filter((entry) => !redeemed.has(entry.codeId)).length;
+}

@@ -244,6 +244,13 @@ export const collaboration = {
       decline: "Rechazar",
       unknownPerson: "Alguien",
       unknownItem: "este elemento",
+      item: {
+        project: "este proyecto",
+        notes_folder: "esta carpeta de Notas",
+        notes_page: "esta página de Notas",
+        chat_channel: "este canal de Chat",
+        chat_conversation: "esta conversación",
+      },
     },
     empty: {
       receivedTitle: "Sin invitaciones",

@@ -7,7 +7,7 @@
   import { formatRelativeDays } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { canAnswer, canLeave, type InvitationProgress, type InvitationRow } from "./inbox-model";
-  import type { InboxRowFailure } from "./inbox-row";
+  import { calendarDaysUntil, type InboxRowFailure } from "./inbox-row";
 
   /**
    * One received invitation, laid out like a Contacts row: the inviter's avatar, the item's title, and one line saying
@@ -39,7 +39,6 @@
     onLeave: () => void;
   } = $props();
 
-  const DAY_MS = 86_400_000;
   const AVATAR_SIZE = 28;
   const { t } = getLocalization();
 
@@ -50,8 +49,8 @@
   const busy = $derived(pending !== null || disabled);
 
   function expiryText(): string {
-    const days = Math.ceil((Date.parse(row.expiresAt) - nowMs) / DAY_MS);
-    return days <= 1 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
+    const days = calendarDaysUntil(Date.parse(row.expiresAt), nowMs);
+    return days <= 0 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
   }
 
   const caption = $derived.by(() => {

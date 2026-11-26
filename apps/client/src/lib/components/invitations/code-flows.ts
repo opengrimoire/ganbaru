@@ -1,4 +1,4 @@
-import type { CollaborationErrorCode, RedeemedCode } from "$lib/api/collaboration";
+import type { CollaborationErrorCode, ReceivedInvitation, RedeemedCode } from "$lib/api/collaboration";
 
 /**
  * Redeeming an invitation code someone handed over: one state type with one transition function, and every request
@@ -72,4 +72,27 @@ export function redeemTransition(state: RedeemState, event: RedeemEvent): Redeem
     case "failed":
       return state.phase === "redeeming" && state.token === event.token ? { phase: "entering", text: state.text, error: event.error } : state;
   }
+}
+
+/** A redeemed code that waits for the inviter's approval, with the invitations that were listed when it was redeemed. */
+export interface WaitingCode {
+  result: RedeemedCode;
+  /** Invitation ids listed at redeem time, or null when the inbox had not loaded yet. */
+  knownInvitationIds: readonly string[] | null;
+}
+
+/**
+ * The waiting codes still worth listing: one disappears once a new invitation from its inviter arrives. An invitation
+ * that was already listed when the code was redeemed, such as an old declined one, does not count; when nothing was
+ * listed yet, only an open invitation does.
+ */
+export function stillWaiting(waiting: readonly WaitingCode[], invitations: readonly ReceivedInvitation[]): WaitingCode[] {
+  return waiting.filter(
+    (entry) =>
+      !invitations.some(
+        (invitation) =>
+          invitation.inviterKey === entry.result.inviterKey &&
+          (entry.knownInvitationIds === null ? invitation.state === "pending" : !entry.knownInvitationIds.includes(invitation.id)),
+      ),
+  );
 }

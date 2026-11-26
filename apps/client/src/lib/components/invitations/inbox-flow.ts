@@ -113,6 +113,8 @@ export function transition(state: InboxState, event: InboxEvent): InboxState {
       if (state.phase === "ready" && state.token === event.token) return { phase: "ready", token: state.token, data: event.data };
       return state;
     case "act":
+      // A new action from a failed inbox with lists on screen replaces the old failure, so no row stays silently dead.
+      if (state.phase === "failed" && state.data !== null) return { phase: "acting", token: event.token, data: state.data, action: event.action };
       if (state.phase !== "ready") return state;
       return { phase: "acting", token: event.token, data: state.data, action: event.action };
     case "failed": {

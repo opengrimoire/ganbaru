@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pendingCodeAnswer, pendingInvitationAnswer, pendingTransferAnswer } from "./inbox-row";
+import { calendarDaysUntil, pendingCodeAnswer, pendingInvitationAnswer, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
 
 describe("pending answers", () => {
   it("names the answer running for one invitation only", () => {
@@ -15,5 +15,29 @@ describe("pending answers", () => {
     expect(pendingCodeAnswer({ kind: "answerCode", codeId: "c", approve: true }, "d")).toBeNull();
     expect(pendingTransferAnswer({ kind: "answerTransfer", offerId: "o", accept: true }, "o")).toBe(true);
     expect(pendingTransferAnswer({ kind: "answerCode", codeId: "o", approve: true }, "o")).toBeNull();
+  });
+});
+
+describe("calendarDaysUntil", () => {
+  it("counts calendar days, not 24 hour spans", () => {
+    const evening = new Date(2026, 10, 20, 22, 0).getTime();
+    expect(calendarDaysUntil(new Date(2026, 10, 20, 23, 30).getTime(), evening)).toBe(0);
+    expect(calendarDaysUntil(new Date(2026, 10, 21, 8, 0).getTime(), evening)).toBe(1);
+    expect(calendarDaysUntil(new Date(2026, 10, 23, 0, 30).getTime(), evening)).toBe(3);
+  });
+
+  it("crosses a month end", () => {
+    expect(calendarDaysUntil(new Date(2026, 11, 1, 9).getTime(), new Date(2026, 10, 30, 9).getTime())).toBe(1);
+  });
+});
+
+describe("sentAttentionCount", () => {
+  it("counts unanswered redemptions and undelivered approvals once each", () => {
+    const approvals = [
+      { codeId: "a", state: "redeemed" },
+      { codeId: "b", state: "approved" },
+    ];
+    expect(sentAttentionCount(approvals, [{ codeId: "a" }, { codeId: "b" }, { codeId: "c" }])).toBe(3);
+    expect(sentAttentionCount([], [])).toBe(0);
   });
 });

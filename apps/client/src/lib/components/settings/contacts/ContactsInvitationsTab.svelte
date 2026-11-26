@@ -13,9 +13,11 @@
   import { sameActionTarget, type InboxAction } from "$lib/components/invitations/inbox-flow";
   import { buildInvitationSections, openReceivedTransfers, sentTransfers, type InvitationRow } from "$lib/components/invitations/inbox-model";
   import {
+    calendarDaysUntil,
     pendingCodeAnswer,
     pendingInvitationAnswer,
     pendingTransferAnswer,
+    sentAttentionCount,
     type InboxRowFailure,
   } from "$lib/components/invitations/inbox-row";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
@@ -25,6 +27,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { isRetryableCollaborationError } from "$lib/api/collaboration";
   import { formatRelativeDays } from "$lib/i18n/formatters";
+  import { stillWaiting } from "$lib/components/invitations/code-flows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
@@ -37,7 +40,6 @@
    */
   type Direction = "received" | "sent";
 
-  const DAY_MS = 86_400_000;
   const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const invitations = getInvitations();
@@ -49,10 +51,10 @@
   const sections = $derived(data === null ? null : buildInvitationSections(data.invitations, invitations.now));
   const receivedTransfers = $derived(data === null ? [] : openReceivedTransfers(data.transfers, invitations.now));
   const sent = $derived(data === null ? [] : sentTransfers(data.transfers));
-  /** Codes entered here whose invitation has not arrived; one that arrived replaces its waiting entry. */
-  const waiting = $derived(codes.waiting.filter((entry) => !(data?.invitations ?? []).some((invitation) => invitation.inviterKey === entry.inviterKey)));
+  /** Codes entered here whose invitation has not arrived; a new invitation from that inviter replaces its entry. */
+  const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map((entry) => entry.result));
   const receivedCount = $derived((sections?.offered.length ?? 0) + receivedTransfers.length);
-  const sentCount = $derived((data?.approvals.length ?? 0) + invitations.undelivered.length);
+  const sentCount = $derived(sentAttentionCount(data?.approvals ?? [], invitations.undelivered));
   const receivedEmpty = $derived(
     sections !== null && sections.offered.length + sections.active.length + sections.past.length + receivedTransfers.length + waiting.length === 0,
   );
@@ -103,8 +105,18 @@
     return offer.otherName ?? t("collaboration.inbox.transfers.unknownPerson");
   }
 
+  function transferItem(offer: TransferOffer): string {
+    return offer.scopeKind === null ? t("collaboration.inbox.transfers.unknownItem") : t(`collaboration.inbox.transfers.item.${offer.scopeKind}`);
+  }
+
+  function transferTitle(offer: TransferOffer): string {
+    return offer.scopeKind === null
+      ? t("collaboration.inbox.transfers.receivedUnknownItem", transferName(offer))
+      : t("collaboration.inbox.transfers.received", transferName(offer), transferItem(offer));
+  }
+
   async function confirmTakeOwnership(offer: TransferOffer): Promise<void> {
-    const item = t("collaboration.inbox.transfers.unknownItem");
+    const item = transferItem(offer);
     const confirmed = await requestConfirmation({
       title: t("collaboration.inbox.transfers.confirm", item),
       message: t("collaboration.inbox.transfers.confirmMessage", item),
@@ -117,8 +129,8 @@
 
   function transferExpiry(offer: TransferOffer): string | null {
     if (offer.expiresAt === null) return null;
-    const days = Math.ceil((Date.parse(offer.expiresAt) - invitations.now) / DAY_MS);
-    return days <= 1 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
+    const days = calendarDaysUntil(Date.parse(offer.expiresAt), invitations.now);
+    return days <= 0 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
   }
 </script>
 
@@ -212,7 +224,7 @@
                 {@const pending = pendingTransferAnswer(action, offer.offerId)}
                 {@const busy = pending !== null || waitsOnOther(pending)}
                 {@const offerFailure = rowFailure({ kind: "answerTransfer", offerId: offer.offerId, accept: true })}
-                <MemberRow name={t("collaboration.inbox.transfers.receivedUnknownItem", transferName(offer))} detail={transferExpiry(offer)} stacked>
+                <MemberRow name={transferTitle(offer)} detail={transferExpiry(offer)} stacked>
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(offer)} hue={keyHue(offer.ownerKey)} size={AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     {@render unreadMark(`transfer:${offer.offerId}`)}

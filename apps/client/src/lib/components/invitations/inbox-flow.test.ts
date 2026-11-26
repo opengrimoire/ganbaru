@@ -63,6 +63,12 @@ describe("inbox transitions", () => {
     expect(inboxData(failed)).toBe(DATA);
   });
 
+  it("starts a new action from a failed inbox with lists, replacing the old failure", () => {
+    const failed = transition(transition(ready(), { type: "act", token: 2, action: ACCEPT }), { type: "failed", token: 2, error: { code: "not_permitted" } });
+    const decline = { kind: "decline", id: "b" } as const;
+    expect(transition(failed, { type: "act", token: 3, action: decline })).toEqual({ phase: "acting", token: 3, data: DATA, action: decline });
+  });
+
   it("ignores a failure for an earlier token", () => {
     const acting = transition(ready(), { type: "act", token: 2, action: ACCEPT });
     expect(transition(acting, { type: "failed", token: 1, error: { code: "relay_unavailable" } })).toBe(acting);

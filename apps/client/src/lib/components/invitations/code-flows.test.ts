@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RedeemedCode } from "$lib/api/collaboration";
+import type { ReceivedInvitation, RedeemedCode } from "$lib/api/collaboration";
 import {
   CLOSED_REDEEM_STATE,
   MAX_CODE_TEXT_LENGTH,
@@ -7,6 +7,7 @@ import {
   isCodeTextTooLong,
   normalizeCodeText,
   redeemTransition,
+  stillWaiting,
   type RedeemState,
 } from "./code-flows";
 
@@ -70,5 +71,43 @@ describe("redeemTransition", () => {
   it("ignores edits while redeeming", () => {
     const redeeming = redeemTransition(entering("AB"), { type: "submit", token: 2 });
     expect(redeemTransition(redeeming, { type: "edit", text: "zz" })).toBe(redeeming);
+  });
+});
+
+describe("stillWaiting", () => {
+  const ANA: RedeemedCode = { inviterKey: "ana", inviterName: "Ana", verificationCode: "111111" };
+
+  function received(id: string, state: ReceivedInvitation["state"]): ReceivedInvitation {
+    return {
+      id,
+      title: "Garden",
+      inviterKey: "ana",
+      inviterName: "Ana",
+      scopeKind: "project",
+      capabilities: ["comment"],
+      accessEndsAt: null,
+      expiresAt: "2026-12-01T00:00:00.000Z",
+      state,
+      held: false,
+      verificationCode: null,
+      join: null,
+    };
+  }
+
+  it("keeps a code waiting while only invitations listed at redeem time exist", () => {
+    const waiting = [{ result: ANA, knownInvitationIds: ["old"] }];
+    expect(stillWaiting(waiting, [received("old", "declined")])).toEqual(waiting);
+    expect(stillWaiting(waiting, [received("old", "declined"), received("new", "pending")])).toEqual([]);
+  });
+
+  it("counts only an open invitation when nothing was listed at redeem time", () => {
+    const waiting = [{ result: ANA, knownInvitationIds: null }];
+    expect(stillWaiting(waiting, [received("old", "declined")])).toEqual(waiting);
+    expect(stillWaiting(waiting, [received("new", "pending")])).toEqual([]);
+  });
+
+  it("ignores invitations from someone else", () => {
+    const waiting = [{ result: ANA, knownInvitationIds: [] }];
+    expect(stillWaiting(waiting, [{ ...received("x", "pending"), inviterKey: "bob" }])).toEqual(waiting);
   });
 });

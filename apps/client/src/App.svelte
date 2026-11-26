@@ -50,6 +50,7 @@
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
   import { invitationNoticeText, joinedNoticeText } from "$lib/components/invitations/notification-text";
   import { createNoticeClaimRunner, type NoticeClaimRunner } from "$lib/components/invitations/notice-claims";
   import {
@@ -350,6 +351,7 @@
     if (!isMainWindow) return;
     const invitations = getInvitations();
     invitations.start();
+    getSharedScopes().start();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,
       show: (notice) => showCollaborationNotification({

@@ -3,6 +3,7 @@
   import ChevronsLeft from "@lucide/svelte/icons/chevrons-left";
   import ChevronsRight from "@lucide/svelte/icons/chevrons-right";
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
+  import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { projectListKey } from "$lib/projects/lists";
@@ -123,6 +124,17 @@
     onSelectView(view);
   }
 
+  /** Selects a project someone shares with the person, from the "Shared with me" section. */
+  async function openSharedProject(projectId: string): Promise<void> {
+    try {
+      await projects.selectProject(projectId);
+    } catch (error: unknown) {
+      console.error("Failed to select a shared project from the sidebar", error);
+      return;
+    }
+    if (projects.selectedProjectId === projectId) onProjectSelected();
+  }
+
   function openViewInNewTab(view: ProjectView, intent: OpenInNewTabIntent): void {
     tabs.openLocation("item", {
       kind: "projects",
@@ -164,6 +176,9 @@
         {searching ? t("projects.sidebar.noResults") : t("projects.navigator.empty")}
       </p>
     {/each}
+    {#if !searching}
+      <SharedWithMeSection kinds={["project"]} onOpen={(row) => void openSharedProject(row.rootKey)} />
+    {/if}
   </nav>
 {/snippet}
 

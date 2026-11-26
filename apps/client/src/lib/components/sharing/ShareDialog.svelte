@@ -7,7 +7,7 @@
   import { DEFAULT_INVITE_LEVEL, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import { floatPanel } from "$lib/components/contacts/float-panel";
   import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { activeConfirmation, requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -458,11 +458,15 @@
 {/snippet}
 
 {#if mobileLayout}
-  <ProjectPickerMobileDialog label={t("collaboration.share.dialogLabel", title)} closeLabel={t("collaboration.share.close")} {onClose}>
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden" data-floating-root data-share-dialog>
-      {@render content(true)}
-    </div>
-  </ProjectPickerMobileDialog>
+  <BottomSheet
+    label={t("collaboration.share.dialogLabel", title)}
+    {onClose}
+    onEscape={handleEscape}
+    onKeydown={handleKeydown}
+    rootAttributes={{ "data-floating-root": true, "data-share-dialog": true }}
+  >
+    {@render content(true)}
+  </BottomSheet>
 {:else if anchor}
   <div
     class="surface-floating fixed z-80 flex flex-col overflow-hidden outline-none"

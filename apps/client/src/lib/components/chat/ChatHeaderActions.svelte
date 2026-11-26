@@ -9,6 +9,7 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
+  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
 
   let {
@@ -87,6 +88,15 @@
     <button type="button" class={cn(iconButtonClass, detachBlock !== null && "cursor-not-allowed opacity-40")} aria-label={t("chat.detach")} aria-disabled={detachBlock !== null} title={detachTitle} onclick={() => { if (detachBlock === null) detachThread(); }}>
       <SquareArrowOutUpRight size={actionIconSize} strokeWidth={1.75} />
     </button>
+  {/if}
+  {#if chat.selectedChannel && !replyThreadTab}
+    <ShareEntry
+      scope={{ kind: "chat_channel", rootKey: chat.selectedChannel.id }}
+      title={chat.selectedChannel.name}
+      mobileLayout={mobilePresentation}
+      iconSize={actionIconSize}
+      buttonClass={(open) => cn(iconButtonClass, open && "bg-accent text-foreground")}
+    />
   {/if}
   {#if projectName && !replyThreadTab}
     <button

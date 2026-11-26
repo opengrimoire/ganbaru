@@ -47,6 +47,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
+  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
@@ -586,6 +587,7 @@
           />
         {/if}
         <span class="min-w-0 flex-1 truncate" use:overflowTooltip={title}>{title}</span>
+        <SharedBadge scope={{ kind: "notes_page", rootKey: page.id }} />
         {#if parentStatus}
           <TriangleAlert
             class="size-3.5 shrink-0 text-destructive"

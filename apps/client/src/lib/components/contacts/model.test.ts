@@ -2,11 +2,49 @@ import { describe, expect, it } from "vitest";
 import {
   CONTACT_CARD_MATRIX_SIZE,
   CONTACT_CARD_PLACEHOLDER_LENGTH,
+  GRANTABLE_ACCESS_LEVELS,
   MEMBER_CAPABILITIES,
+  capabilitiesForLevel,
   capabilitiesForRole,
+  levelForCapabilities,
+  readGrantableLevel,
   contactCardPlaceholderCode,
   placeholderCardMatrix,
 } from "./model";
+
+describe("access ladder", () => {
+  it("grants nested capability sets from view to full access", () => {
+    const sizes = GRANTABLE_ACCESS_LEVELS.map((level) => capabilitiesForLevel(level).length);
+    expect(sizes).toEqual([0, 1, 3, 7]);
+    for (let index = 1; index < GRANTABLE_ACCESS_LEVELS.length; index += 1) {
+      const wider = new Set(capabilitiesForLevel(GRANTABLE_ACCESS_LEVELS[index]));
+      for (const capability of capabilitiesForLevel(GRANTABLE_ACCESS_LEVELS[index - 1])) {
+        expect(wider.has(capability)).toBe(true);
+      }
+    }
+  });
+
+  it("gives the owner every capability", () => {
+    expect(capabilitiesForLevel("owner")).toEqual(capabilitiesForLevel("full_access"));
+  });
+
+  it("maps each preset back to its level regardless of order", () => {
+    for (const level of GRANTABLE_ACCESS_LEVELS) {
+      expect(levelForCapabilities(capabilitiesForLevel(level).reverse())).toBe(level);
+    }
+  });
+
+  it("treats a set that matches no preset as custom", () => {
+    expect(levelForCapabilities(["comment", "invite"])).toBeNull();
+    expect(levelForCapabilities(["edit_notes"])).toBeNull();
+  });
+
+  it("reads only grantable levels from text", () => {
+    expect(readGrantableLevel("can_edit")).toBe("can_edit");
+    expect(readGrantableLevel("owner")).toBeNull();
+    expect(readGrantableLevel("admin")).toBeNull();
+  });
+});
 
 describe("capabilitiesForRole", () => {
   it("nests the presets so each role narrows the one above it", () => {

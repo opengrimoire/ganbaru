@@ -276,6 +276,8 @@ export interface ScopeAccess {
   members: ScopeMember[];
   /** Listed only for a member who may invite or manage members. */
   invitations: ScopeInvitation[];
+  /** Whether the scope holds an explicit list of people instead of inheriting its parent space's. Absent from a response that predates the field, which reads as inheriting. */
+  restricted: boolean;
 }
 
 const MAX_HUE = 359;
@@ -327,6 +329,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     isOwner: readBoolean(record.isOwner, "scope access.isOwner"),
     members: readArray(record.members, "scope access.members", readScopeMember),
     invitations: readArray(record.invitations, "scope access.invitations", readScopeInvitation),
+    restricted: record.restricted === undefined ? false : readBoolean(record.restricted, "scope access.restricted"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");
@@ -352,6 +355,13 @@ export function setMemberAccess(
 ): Promise<void> {
   return invokeCollaboration("collaboration_set_access", () => undefined, {
     request: { scope: scopeArg(scope), personKey, capabilities, accessEndsAt },
+  });
+}
+
+/** Makes the scope hold an explicit list of people (restricted) or inherit its parent space's again. Returns the scope's access afterwards. */
+export function setScopeRestricted(scope: ScopeRef, restricted: boolean): Promise<ScopeAccess> {
+  return invokeCollaboration("collaboration_set_restricted", parseScopeAccess, {
+    request: { scope: scopeArg(scope), restricted },
   });
 }
 

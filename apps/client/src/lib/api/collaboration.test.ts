@@ -157,6 +157,20 @@ describe("scoped collaboration client", () => {
     expect(() => parseScopeAccess(value)).toThrow();
   });
 
+  it("sets a scope restricted and returns its access", async () => {
+    invokeMock.mockResolvedValue({ ...sharedAccess, restricted: true });
+    const { setScopeRestricted } = await import("./collaboration");
+    const access = await setScopeRestricted(scope, true);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_restricted", { request: { scope, restricted: true } });
+    expect(access.restricted).toBe(true);
+  });
+
+  it("reads a response without the restricted field as inheriting", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess(sharedAccess).restricted).toBe(false);
+    expect(() => parseScopeAccess({ ...sharedAccess, restricted: "yes" })).toThrow();
+  });
+
   it("sends member changes with the scope and the person", async () => {
     invokeMock.mockResolvedValue(null);
     const { removeMember, setMemberAccess, withdrawInvitation } = await import("./collaboration");

@@ -651,6 +651,16 @@ fn sync_hook_recomputes_derived_columns_queues_history_and_drops_index_fingerpri
             reasons,
             vec![page_history::REMOTE_CHANGE_REASON.to_string()]
         );
+        // No merge state names who wrote these rows, so the snapshots name no one, and never
+        // this vault's person.
+        let authors: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT created_by FROM notes_page_history_snapshots WHERE reason = ?",
+        )
+        .bind(page_history::REMOTE_CHANGE_REASON)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(authors, vec![page_history::UNATTRIBUTED_AUTHOR.to_string()]);
     });
 }
 
@@ -933,5 +943,148 @@ fn purging_a_former_parent_keeps_a_moved_out_page_and_parks_its_published_block(
                 .await
                 .unwrap();
         assert_eq!(block, (PAGE_C.to_string(), 0));
+    });
+}
+
+/// Homes `key` of `table` in a shared space, recording a personal space first as a vault that
+/// holds a shared space does.
+async fn home_in_shared_space(
+    pool: &SqlitePool,
+    table: ganbaru_sync_contracts::TableId,
+    key: &str,
+) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (X'01010101010101010101010101010101', 'vault', 'shared', zeroblob(16), 0)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, X'01010101010101010101010101010101', 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn asset_rows(pool: &SqlitePool) -> Vec<(String, String, String)> {
+    sqlx::query_as("SELECT id, source_type, storage_state FROM notes_assets ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+async fn block_reference_count(pool: &SqlitePool, block_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM notes_asset_references WHERE block_id = ?")
+        .bind(block_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A page whose image block names the asset row of `digest`, with that row removed as on a
+/// vault that received the block from another person.
+async fn image_block_without_its_asset_row(pool: &SqlitePool, digest: &str) -> String {
+    let asset_path = format!("notes/files/{digest}.png");
+    create_page(pool, PAGE_A, BLOCK_A).await;
+    writes::append_block_children(
+        pool,
+        NoteAppendBlockChildren {
+            parent: page_parent(PAGE_A),
+            after: Some(BLOCK_A.to_string()),
+            children: vec![block(
+                BLOCK_D,
+                "image",
+                local_media_payload(&asset_path, "image/png", 12, digest, "Diagram", None),
+            )],
+        },
+    )
+    .await
+    .unwrap();
+    set_applying(pool, true).await;
+    sqlx::query("DELETE FROM notes_assets")
+        .execute(pool)
+        .await
+        .unwrap();
+    set_applying(pool, false).await;
+    asset_path
+}
+
+async fn refresh_block(pool: &SqlitePool, block_id: &str) {
+    let mut conn = pool.acquire().await.unwrap();
+    refresh_after_apply(&mut conn, BLOCKS_TABLE, &[block_id.to_string()])
+        .await
+        .unwrap();
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_the_asset_row_its_file_names() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        let digest = "a".repeat(64);
+        let asset_path = image_block_without_its_asset_row(&pool, &digest).await;
+
+        refresh_block(&pool, BLOCK_D).await;
+        assert!(
+            asset_rows(&pool).await.is_empty(),
+            "a personal row references only asset rows that replicated"
+        );
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+
+        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
+        refresh_block(&pool, BLOCK_D).await;
+        let id = crate::assets::managed_asset_id(&asset_path, &digest).unwrap();
+        assert_eq!(
+            asset_rows(&pool).await,
+            vec![(id, "imported".to_string(), "available".to_string())]
+        );
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 1);
+    });
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_an_invalid_file() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        image_block_without_its_asset_row(&pool, &"b".repeat(64)).await;
+        // A remote writer seals a content type Notes refuses.
+        set_applying(&pool, true).await;
+        sqlx::query(
+            "UPDATE notes_blocks
+             SET attrs = replace(attrs, 'image/png', 'image/svg+xml'),
+                 text = replace(text, 'image/png', 'image/svg+xml')
+             WHERE id = ?",
+        )
+        .bind(BLOCK_D)
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_applying(&pool, false).await;
+        let attrs: String =
+            sqlx::query_scalar("SELECT json_patch(attrs, text) FROM notes_blocks WHERE id = ?")
+                .bind(BLOCK_D)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(
+            attrs.contains("image/svg+xml"),
+            "the forged type is stored: {attrs}"
+        );
+
+        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
+        refresh_block(&pool, BLOCK_D).await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
     });
 }

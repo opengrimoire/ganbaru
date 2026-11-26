@@ -177,9 +177,14 @@ pub async fn flush_pending_remote_snapshots(pool: &SqlitePool) -> Result<i64, St
             .begin()
             .await
             .map_err(|e| format!("begin queued notes page history snapshot: {e}"))?;
-        record_page_snapshot_tx(&mut tx, &page_id, REMOTE_CHANGE_REASON)
-            .await
-            .map_err(|e| format!("snapshot notes page {page_id} changed on another device: {e}"))?;
+        record_snapshot_tx(
+            &mut tx,
+            &page_id,
+            REMOTE_CHANGE_REASON,
+            SnapshotAuthor::Remote,
+        )
+        .await
+        .map_err(|e| format!("snapshot notes page {page_id} changed on another device: {e}"))?;
         sqlx::query("DELETE FROM notes_page_history_pending WHERE page_id = ?")
             .bind(&page_id)
             .execute(&mut *tx)
@@ -193,10 +198,63 @@ pub async fn flush_pending_remote_snapshots(pool: &SqlitePool) -> Result<i64, St
     Ok(flushed)
 }
 
+/// Author of a remote change snapshot whose newest version no authorization chain ties to a
+/// person. It is no contact id, so views show it as an unknown person and never as the viewer.
+pub const UNATTRIBUTED_AUTHOR: &str = "unattributed";
+
+/// Who a snapshot names as its author.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SnapshotAuthor {
+    /// The person of this vault, for a change made here.
+    Local,
+    /// The person behind the newest replicated version of the page, its blocks, or its values,
+    /// for a change another device made.
+    Remote,
+}
+
+/// Takes a history snapshot of a page changed on this device, attributed to this vault's
+/// person. Returns the snapshot id, or `None` when history is off or nothing changed.
 pub async fn record_page_snapshot_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     reason: &str,
+) -> Result<Option<String>, String> {
+    record_snapshot_tx(tx, page_id, reason, SnapshotAuthor::Local).await
+}
+
+/// The contact id of the person behind the newest replicated version of the page row, its
+/// blocks, or its property values, as the chain of the row's space names the writing device,
+/// or [`UNATTRIBUTED_AUTHOR`] when no chain names one.
+async fn remote_author(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    blocks: &[NoteBlockRow],
+) -> Result<String, String> {
+    use ganbaru_sync::manifest::vault::notes::{BLOCKS_TABLE, PAGES_TABLE, VALUES_TABLE};
+    let values: Vec<String> =
+        sqlx::query_scalar("SELECT sync_key FROM notes_page_property_values WHERE page_id = ?")
+            .bind(page_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| format!("read notes page value keys for history: {e}"))?;
+    let rows = std::iter::once((PAGES_TABLE, page_id))
+        .chain(blocks.iter().map(|block| (BLOCKS_TABLE, block.id.as_str())))
+        .chain(values.iter().map(|key| (VALUES_TABLE, key.as_str())))
+        .collect::<Vec<_>>();
+    let person = ganbaru_sync::provenance::latest_version_person(tx, &rows)
+        .await
+        .map_err(|e| format!("read notes page history author: {e}"))?;
+    Ok(person.map_or_else(
+        || UNATTRIBUTED_AUTHOR.to_string(),
+        |person| person.contact_id(),
+    ))
+}
+
+async fn record_snapshot_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    reason: &str,
+    author: SnapshotAuthor,
 ) -> Result<Option<String>, String> {
     let page_id = normalize_uuid(page_id, "page_id")?;
     let reason = normalize_reason(reason)?;
@@ -223,7 +281,10 @@ pub async fn record_page_snapshot_tx(
     if recent_edit_session_snapshot_exists(tx, &page.id, &reason).await? {
         return Ok(None);
     }
-    let local_user = local_user::current_local_user_tx(tx).await?;
+    let created_by = match author {
+        SnapshotAuthor::Local => local_user::current_local_user_tx(tx).await?.id,
+        SnapshotAuthor::Remote => remote_author(tx, &page.id, &blocks).await?,
+    };
     let snapshot_id = new_note_id(tx, &mut HashSet::new()).await?;
     let block_bundle_hash =
         crate::project_history::store_page_history_blocks_tx(tx, &blocks_payload).await?;
@@ -283,7 +344,7 @@ pub async fn record_page_snapshot_tx(
     .bind(&block_bundle_hash)
     .bind(blocks.len() as i64)
     .bind(&reason)
-    .bind(&local_user.id)
+    .bind(&created_by)
     .bind(&page.created_time)
     .bind(&page.last_edited_time)
     .bind(&asset_ids)

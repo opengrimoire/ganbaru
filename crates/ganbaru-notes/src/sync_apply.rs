@@ -16,6 +16,7 @@
 //! every changed row under its table name. It writes only device-local rows and hook-derived
 //! columns, which sync never captures.
 
+use crate::assets::AssetRecording;
 use crate::block_storage::compose_block_content;
 use crate::validation::plain_text_from_payload;
 use ganbaru_sync::manifest::TableSpec;
@@ -350,6 +351,7 @@ async fn refresh_comments(
         .filter(|comment| !comment.deleted && !comment.page_id.is_empty())
         .map(|comment| comment.id.as_str())
         .collect();
+    let shared = shared_rows(conn, COMMENTS_TABLE, comment_ids).await?;
     let mut tx = conn
         .begin()
         .await
@@ -378,6 +380,7 @@ async fn refresh_comments(
             &comment.page_id,
             &comment.id,
             &attachments,
+            AssetRecording::synced(shared.contains(&comment.id)),
         )
         .await?;
         crate::mention_notifications::sync_comment_tx(
@@ -647,6 +650,10 @@ async fn refresh_asset_references(
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("load synced Notes comment attachments: {error}"))?;
+    let shared_pages = shared_rows(conn, PAGES_TABLE, &owners.pages).await?;
+    let shared_blocks = shared_rows(conn, BLOCKS_TABLE, &owners.blocks).await?;
+    let shared_comments = shared_rows(conn, COMMENTS_TABLE, &owners.comments).await?;
+    let shared_sources = shared_rows(conn, DATA_SOURCES_TABLE, &owners.data_sources).await?;
     let mut tx = conn
         .begin()
         .await
@@ -663,6 +670,7 @@ async fn refresh_asset_references(
             page_id,
             icon.as_ref(),
             cover.as_ref(),
+            AssetRecording::synced(shared_pages.contains(page_id)),
         )
         .await?;
     }
@@ -677,6 +685,7 @@ async fn refresh_asset_references(
             &block.page_id,
             &block.block_type,
             &payload,
+            AssetRecording::synced(shared_blocks.contains(&block.id)),
         )
         .await?;
     }
@@ -687,6 +696,7 @@ async fn refresh_asset_references(
             page_id,
             comment_id,
             &attachments,
+            AssetRecording::synced(shared_comments.contains(comment_id)),
         )
         .await?;
     }
@@ -694,6 +704,7 @@ async fn refresh_asset_references(
         crate::assets::refresh_synced_data_source_property_asset_references_tx(
             &mut tx,
             data_source_id,
+            AssetRecording::synced(shared_sources.contains(data_source_id)),
         )
         .await?;
     }
@@ -791,6 +802,18 @@ async fn refresh_asset_owners(
 
 fn keys_json(keys: &[String]) -> Result<String, String> {
     serde_json::to_string(keys).map_err(|error| format!("encode Notes sync keys: {error}"))
+}
+
+/// The keys of `keys` whose row of `table` is homed in a shared space, whose asset references
+/// record the asset rows they name, see [`AssetRecording::Shared`].
+async fn shared_rows(
+    conn: &mut SqliteConnection,
+    table: ganbaru_sync_contracts::TableId,
+    keys: &[String],
+) -> Result<BTreeSet<String>, String> {
+    ganbaru_sync::provenance::shared_rows(conn, table, keys)
+        .await
+        .map_err(|error| format!("load synced Notes row spaces: {error}"))
 }
 
 /// Sets the parent columns of `page_ids` from replicated placement: a row page sits in its data

@@ -96,10 +96,11 @@ describe("notes block edit conflict view", () => {
 });
 
 const device = { deviceId: "device-a", deviceLabel: "Phone", ownDevice: false };
+const person = { name: "Ana", hue: 120, own: false };
 
 function fieldConflict(target: NotesConflictTarget, id: string, displayedFirst = true): NotesFieldConflict {
-  const shown = { version: `${id}-shown`, device, editedAtMs: 1, displayed: true, text: "Shown" };
-  const other = { version: `${id}-other`, device, editedAtMs: 2, displayed: false, text: "Other" };
+  const shown = { version: `${id}-shown`, device, person, editedAtMs: 1, displayed: true, text: "Shown" };
+  const other = { version: `${id}-other`, device, person, editedAtMs: 2, displayed: false, text: "Other" };
   return { target, id, versions: displayedFirst ? [shown, other] : [other, shown] };
 }
 

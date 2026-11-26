@@ -1,5 +1,6 @@
 import type { NotesPageHistorySettings, NotesPageHistorySnapshot } from "../contracts/history";
 import { readTolerantNotesCover, readTolerantNotesIcon } from "./assets";
+import { mapNotesPersonLabel } from "../people";
 import { parseNotesPartialUser } from "./collaboration";
 import { readDisplayString, readInteger, readRecord, readString } from "./readers";
 
@@ -23,6 +24,7 @@ export function parseNotesPageHistorySnapshot(value: unknown): NotesPageHistoryS
       record.created_by,
       "page history snapshot.created_by",
     ),
+    author: record.author == null ? null : mapNotesPersonLabel(record.author, "page history snapshot.author"),
     created_time: readString(record.created_time, "page history snapshot.created_time"),
     page_last_edited_time: readString(
       record.page_last_edited_time,

@@ -20,7 +20,7 @@ use ganbaru_sync::manifest::vault::notes as tables;
 use ganbaru_sync::manifest::vault::projects::PROJECTS_TABLE;
 use ganbaru_sync::scope::{Home, Resolver};
 use ganbaru_sync_contracts::{Capabilities, ScopeKind, SpaceId, TableId};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 /// Refusal for a person whose access in the space does not allow the change.
 pub(crate) const NOT_PERMITTED: &str = "your access to this shared space does not allow the change";
@@ -291,9 +291,10 @@ pub(crate) async fn allows(
 /// such as page names. A space still binding counts as the space it binds, and a row of
 /// `others` whose home cannot be confirmed counts as elsewhere, since the engine's repair
 /// still keeps one value per space once it resolves. Refuses when `item` itself cannot be
-/// placed.
+/// placed. Reads through `conn`, so a write transaction can check the rule it keeps before it
+/// writes.
 pub(crate) async fn shares_space_with(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     item: &Item,
     others: &[Item],
 ) -> Result<bool, String> {
@@ -302,13 +303,9 @@ pub(crate) async fn shares_space_with(
     }
     let engine = Engine::vault();
     let mut resolver = Resolver::new();
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| format!("open Notes space check: {error}"))?;
     let mut space_of = async |item: &Item| {
         resolver
-            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .resolve_materialized(&engine, &mut *conn, item.table, &item.key)
             .await
             .map(|home| match home {
                 Home::Personal => Some(None),
@@ -326,6 +323,24 @@ pub(crate) async fn shares_space_with(
         }
     }
     Ok(false)
+}
+
+/// The shared space `item` lives in, for choosing whose names a view shows: `None` for a
+/// personal row and for a row whose home cannot be confirmed, since a view never writes.
+pub(crate) async fn home_space(pool: &SqlitePool, item: &Item) -> Result<Option<SpaceId>, String> {
+    let engine = Engine::vault();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes space read: {error}"))?;
+    let home = Resolver::new()
+        .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+        .await
+        .map_err(|error| format!("resolve Notes space: {error}"))?;
+    Ok(match home {
+        Home::Space(space) | Home::Pending(space) => Some(space),
+        Home::Personal | Home::Unresolved(_) => None,
+    })
 }
 
 /// A shared root a row lives under, as the frontend capability guard names it.

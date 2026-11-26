@@ -99,10 +99,10 @@
   }
 
   function snapshotAuthorName(snapshot: NotesPageHistorySnapshot): string {
-    if (notes.localUser?.id === snapshot.created_by.id) {
-      return notesLocalUserDisplayName(notes.localUser.display_name);
+    if (notes.localUser?.id === snapshot.created_by.id || snapshot.author?.own) {
+      return notesLocalUserDisplayName(notes.localUser?.display_name ?? "");
     }
-    return snapshot.created_by.id;
+    return snapshot.author?.name ?? t("notes.pageHistoryUnknownAuthor");
   }
 
   async function openSnapshot(snapshotId: string): Promise<void> {

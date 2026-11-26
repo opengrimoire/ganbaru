@@ -26,6 +26,7 @@ const ASSET_SOURCE_TYPES: &[&str] = &[
 ];
 const ASSET_STORAGE_STATES: &[&str] = &["available", "missing"];
 
+#[derive(Clone, Copy)]
 pub struct ManagedAssetWrite<'a> {
     pub relative_path: &'a str,
     pub original_name: Option<&'a str>,
@@ -125,22 +126,77 @@ pub enum AssetRecording {
     /// A sync apply: references only asset rows that already exist and skips a malformed
     /// reference, since asset rows replicate on their own and a remote row is never refused.
     Existing,
+    /// A sync apply on a row homed in a shared space: as [`AssetRecording::Existing`], and a
+    /// valid reference to an asset row this vault lacks records that row, marked imported. The
+    /// asset row of another person's vault never replicates into this one, while its bytes
+    /// travel by the space's reach and are verified against the same digest, type, and size.
+    Shared,
 }
 
 impl AssetRecording {
     /// `parsed`, or nothing when a sync apply meets a malformed reference.
     fn lenient<T: Default>(self, parsed: Result<T, String>) -> Result<T, String> {
         match (self, parsed) {
-            (Self::Existing, Err(_)) => Ok(T::default()),
+            (Self::Existing | Self::Shared, Err(_)) => Ok(T::default()),
             (_, parsed) => parsed,
         }
     }
+
+    /// How a sync apply records the references of a row, by whether its home is a shared space.
+    pub fn synced(shared: bool) -> Self {
+        if shared { Self::Shared } else { Self::Existing }
+    }
+}
+
+/// Records the asset row a shared-space reference names when this vault holds no row under its
+/// id or path. A reference that fails validation records nothing.
+async fn derive_shared_asset_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    asset: &ManagedAssetWrite<'_>,
+) -> Result<(), String> {
+    let derived = ManagedAssetWrite {
+        source_type: ASSET_SOURCE_IMPORTED,
+        storage_state: ASSET_STATE_AVAILABLE,
+        missing_at: None,
+        ..*asset
+    };
+    let Ok(kind) = validate_managed_asset(&derived) else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO notes_assets (
+            id, asset_path, kind, source_type, original_name, content_type, byte_size, sha256,
+            storage_state, missing_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(derived.relative_path.trim())
+    .bind(kind)
+    .bind(derived.source_type)
+    .bind(
+        derived
+            .original_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty()),
+    )
+    .bind(derived.content_type.trim())
+    .bind(derived.byte_size)
+    .bind(derived.sha256.trim())
+    .bind(derived.storage_state)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| format!("record shared notes asset: {e}"))?;
+    Ok(())
 }
 
 /// The asset row `asset` names, recorded first on a local write. A sync apply resolves only a
 /// row that exists, by the id its reference derives, and only when that row's own path and
 /// digest derive the same id, so a replicated row whose id disagrees with its content is never
-/// referenced.
+/// referenced. On a shared-space row the apply first records a missing row, see
+/// [`AssetRecording::Shared`].
 async fn record_asset_tx(
     tx: &mut Transaction<'_, Sqlite>,
     asset: ManagedAssetWrite<'_>,
@@ -152,6 +208,9 @@ async fn record_asset_tx(
     let Ok(id) = managed_asset_id(asset.relative_path, asset.sha256) else {
         return Ok(None);
     };
+    if recording == AssetRecording::Shared {
+        derive_shared_asset_tx(tx, &id, &asset).await?;
+    }
     let row: Option<(String, String, String)> =
         sqlx::query_as("SELECT id, asset_path, sha256 FROM notes_assets WHERE id = ?")
             .bind(&id)
@@ -376,8 +435,8 @@ pub async fn refresh_synced_page_asset_references_tx(
     page_id: &str,
     icon: Option<&Value>,
     cover: Option<&Value>,
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    let recording = AssetRecording::Existing;
     replace_page_asset_reference_tx(tx, page_id, PageAsset::Icon, icon, recording).await?;
     replace_page_asset_reference_tx(tx, page_id, PageAsset::Cover, cover, recording).await
 }
@@ -407,16 +466,9 @@ pub async fn refresh_synced_block_asset_reference_tx(
     page_id: &str,
     block_type: &str,
     payload: &Value,
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    record_block_asset_reference_tx(
-        tx,
-        block_id,
-        page_id,
-        block_type,
-        payload,
-        AssetRecording::Existing,
-    )
-    .await
+    record_block_asset_reference_tx(tx, block_id, page_id, block_type, payload, recording).await
 }
 
 async fn record_block_asset_reference_tx(
@@ -502,6 +554,7 @@ pub async fn sync_current_data_source_property_asset_references_tx(
 pub async fn refresh_synced_data_source_property_asset_references_tx(
     tx: &mut Transaction<'_, Sqlite>,
     data_source_id: &str,
+    recording: AssetRecording,
 ) -> Result<(), String> {
     let schema_properties =
         crate::property_storage::load_active_data_source_properties(tx, data_source_id.trim())
@@ -511,7 +564,7 @@ pub async fn refresh_synced_data_source_property_asset_references_tx(
         tx,
         data_source_id,
         &schema_properties,
-        AssetRecording::Existing,
+        recording,
     )
     .await
 }
@@ -624,15 +677,9 @@ pub async fn refresh_synced_comment_asset_references_tx(
     page_id: &str,
     comment_id: &str,
     attachments: &[Value],
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    record_comment_asset_references_tx(
-        tx,
-        page_id,
-        comment_id,
-        attachments,
-        AssetRecording::Existing,
-    )
-    .await
+    record_comment_asset_references_tx(tx, page_id, comment_id, attachments, recording).await
 }
 
 async fn record_comment_asset_references_tx(

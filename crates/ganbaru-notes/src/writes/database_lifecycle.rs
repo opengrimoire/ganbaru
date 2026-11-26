@@ -52,6 +52,107 @@ pub(super) async fn set_page_trash(
     set_graph_trash(tx, TrashObject::Page(id.to_string()), in_trash).await
 }
 
+/// The root of a trash or restore a caller asks to check before it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteTrashRoot {
+    /// A page, with its nested pages and owned database rows.
+    Page(String),
+    /// A block, with its child blocks and the pages nested through them.
+    Block(String),
+}
+
+/// The pages and blocks a trash or restore changes, so a caller can check every one before
+/// it writes, not only the row it names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteTrashCascade {
+    /// Pages the operation moves into or out of the trash.
+    pub pages: Vec<String>,
+    /// Blocks the operation moves into or out of the trash.
+    pub blocks: Vec<String>,
+}
+
+/// The rows `set_page_trash` or `set_block_trash` would change for `root`, read in a
+/// transaction that is rolled back. A root already in the requested state changes nothing.
+pub async fn trash_cascade(
+    pool: &sqlx::SqlitePool,
+    root: &NoteTrashRoot,
+    in_trash: bool,
+) -> Result<NoteTrashCascade, String> {
+    let object = match root {
+        NoteTrashRoot::Page(id) => TrashObject::Page(id.trim().to_string()),
+        NoteTrashRoot::Block(id) => TrashObject::Block(id.trim().to_string()),
+    };
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin Notes trash cascade read: {e}"))?;
+    let journal = graph_to_change(&mut tx, &object, in_trash).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end Notes trash cascade read: {e}"))?;
+    let (_, _, id) = root_location(&object);
+    let root_page = matches!(object, TrashObject::Page(_)).then(|| id.to_string());
+    let root_block = matches!(object, TrashObject::Block(_)).then(|| id.to_string());
+    let mut cascade = match journal {
+        Some(journal) => NoteTrashCascade {
+            pages: journal.pages,
+            blocks: journal.blocks,
+        },
+        None => NoteTrashCascade {
+            pages: root_page.into_iter().collect(),
+            blocks: root_block.into_iter().collect(),
+        },
+    };
+    cascade.pages.sort();
+    cascade.pages.dedup();
+    cascade.blocks.sort();
+    cascade.blocks.dedup();
+    Ok(cascade)
+}
+
+/// The graph `set_graph_trash` changes for `root`: the active graph for a trash, the journal
+/// or owner graph for a restore, and `None` when a restore touches only the root itself.
+async fn graph_to_change(
+    tx: &mut Transaction<'_, Sqlite>,
+    root: &TrashObject,
+    in_trash: bool,
+) -> Result<Option<TrashJournal>, String> {
+    let (table, column, id) = root_location(root);
+    let state: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT in_trash FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| format!("load Notes trash root: {e}"))?
+    .ok_or_else(|| "Notes trash target not found".to_string())?;
+    if in_trash {
+        if state != 0 {
+            return Ok(Some(TrashJournal::default()));
+        }
+        return collect_graph(tx, root.clone(), None).await.map(Some);
+    }
+    if let Some(column) = column {
+        let journal = read_metadata(tx, table, column, id)
+            .await?
+            .get(JOURNAL_KEY)
+            .cloned()
+            .map(serde_json::from_value::<TrashJournal>)
+            .transpose()
+            .map_err(|e| format!("parse Notes trash journal: {e}"))?;
+        if let Some(journal) = journal {
+            validate_journal(&journal)?;
+            return Ok(Some(journal));
+        }
+    }
+    match root_trash_owner(tx, root).await? {
+        Some(token) => collect_graph(tx, root.clone(), Some(&token))
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
 async fn set_graph_trash(
     tx: &mut Transaction<'_, Sqlite>,
     root: TrashObject,

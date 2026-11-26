@@ -39,6 +39,7 @@ function snapshot(): NotesPageHistorySnapshot {
     block_count: 2,
     reason: "edit",
     created_by: { object: "user", id: "user-1" },
+    author: null,
     created_time: "2026-11-20T10:00:00.000Z",
     page_last_edited_time: "2026-11-20T10:00:00.000Z",
   };

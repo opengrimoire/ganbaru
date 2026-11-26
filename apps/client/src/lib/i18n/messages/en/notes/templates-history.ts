@@ -33,6 +33,7 @@ export const templatesHistory = {
   pageHistoryVersionLabel: (time: string) => `Version from ${time}`,
   loadPageHistoryVersionFailed: "This version could not be loaded.",
   pageHistoryActionFailed: "Note history could not be updated.",
+  pageHistoryUnknownAuthor: "Unknown person",
   copyPageHistoryBlocks: "Copy blocks",
   restorePageHistoryVersion: "Restore",
   restorePageHistoryConfirmTitle: "Restore this version?",

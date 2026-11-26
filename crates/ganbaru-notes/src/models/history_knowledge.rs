@@ -11,6 +11,9 @@ pub struct NotePageHistorySnapshotDto {
     block_count: i64,
     reason: String,
     created_by: NotePartialUserDto,
+    /// How a view names the author, filled by [`Self::with_author`]; `None` until a caller
+    /// resolves it.
+    author: Option<crate::people::NotesPersonLabel>,
     created_time: String,
     page_last_edited_time: String,
 }
@@ -27,9 +30,21 @@ impl NotePageHistorySnapshotDto {
             block_count: row.block_count,
             reason: row.reason,
             created_by: NotePartialUserDto::new(row.created_by),
+            author: None,
             created_time: row.created_time,
             page_last_edited_time: row.page_last_edited_time,
         })
+    }
+
+    /// The contact id the snapshot names as its author.
+    pub fn created_by_id(&self) -> &str {
+        self.created_by.id()
+    }
+
+    /// Names the author through `people`.
+    pub fn with_author(mut self, people: crate::people::NotesPeople<'_>) -> Self {
+        self.author = Some(people(self.created_by.id()));
+        self
     }
 }
 

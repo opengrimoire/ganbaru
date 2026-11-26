@@ -394,32 +394,53 @@ async fn a_page_name_is_taken_only_within_its_own_space() {
     // The shared child sees the name its space root holds, and a personal page the name of
     // another personal page, but neither sees the other space's.
     assert!(
-        shares_space_with(&pool, &Item::page("n2"), &holders[..1])
-            .await
-            .unwrap()
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n2"),
+            &holders[..1]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n2"), &holders[1..])
-            .await
-            .unwrap()
+        !shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n2"),
+            &holders[1..]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        shares_space_with(&pool, &Item::page("n4"), &holders)
-            .await
-            .unwrap()
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n4"),
+            &holders
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n4"), &holders[..1])
-            .await
-            .unwrap()
+        !shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n4"),
+            &holders[..1]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n4"), &[])
+        !shares_space_with(&mut pool.acquire().await.unwrap(), &Item::page("n4"), &[])
             .await
             .unwrap()
     );
     assert_eq!(
-        shares_space_with(&pool, &Item::page("gone"), &holders).await,
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("gone"),
+            &holders
+        )
+        .await,
         Err(UNRESOLVED.to_string())
     );
 }
@@ -498,9 +519,13 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
     }
     for a in pages {
         for b in pages {
-            let engine = shares_space_with(&pool, &Item::page(a), &[Item::page(b)])
-                .await
-                .unwrap();
+            let engine = shares_space_with(
+                &mut pool.acquire().await.unwrap(),
+                &Item::page(a),
+                &[Item::page(b)],
+            )
+            .await
+            .unwrap();
             assert_eq!(engine, spaces[a] == spaces[b], "{a} and {b}");
         }
     }

@@ -471,7 +471,8 @@ impl RuntimeState {
     /// log sequences the bind with `membership`: [`SpaceMembership::Inherit`] gives the child
     /// every person of the parent, [`SpaceMembership::Explicit`] only the people the child
     /// admits itself. The answer is the charter of the child. A pass that does not hold
-    /// `parent`, or that may not sequence in it, answers with an error.
+    /// `parent`, or that may not sequence in it, answers with an error. A closed `child_spaces`
+    /// switch, which every release build has, refuses before anything is queued.
     ///
     /// [`SpaceMembership::Inherit`]: ganbaru_sync_contracts::SpaceMembership::Inherit
     /// [`SpaceMembership::Explicit`]: ganbaru_sync_contracts::SpaceMembership::Explicit
@@ -481,8 +482,12 @@ impl RuntimeState {
         root: ganbaru_sync_contracts::ScopeRoot,
         parent: SpaceId,
         membership: ganbaru_sync_contracts::SpaceMembership,
+        child_spaces: ganbaru_collaboration::ChildSpaces,
     ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
     {
+        if !child_spaces.is_open() {
+            return Err("this build founds no space inside a shared space".to_string());
+        }
         self.queue_founding(root, Some(space_pass::ChildOf { parent, membership }))
     }
 

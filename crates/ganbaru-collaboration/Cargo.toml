@@ -17,6 +17,9 @@ workspace = true
 # Opens `ShareableScopes::for_tests` to other crates' tests. Only a dev-dependency may enable it;
 # a release build refuses to compile with it, so no shipped binary shares a scope kind early.
 test-shareable-scopes = []
+# Opens `ChildSpaces::open_for_tests` to other crates' tests under the same rule: dev-dependencies
+# only, refused in a release build, so no shipped binary founds a space inside a shared space.
+test-child-spaces = []
 
 [dependencies]
 base64 = { workspace = true }

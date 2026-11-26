@@ -16,7 +16,7 @@ use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::vault::handoff::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
-use ganbaru_collaboration::{IssuedState, ShareableScopes};
+use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::mailbox::MailboxId;
@@ -149,9 +149,16 @@ async fn access(
     let people = people_sources(pool, Some((own, "Alice".to_string())), found, now)
         .await
         .expect("read people sources");
-    let view = access_view(pool, target, &own, &people, now)
-        .await
-        .expect("read the scope access");
+    let view = access_view(
+        pool,
+        target,
+        &own,
+        &people,
+        ChildSpaces::open_for_tests(),
+        now,
+    )
+    .await
+    .expect("read the scope access");
     serde_json::to_value(view).expect("serialize the scope access")
 }
 
@@ -184,7 +191,14 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     with_passes(
         &host,
         &runtime,
-        share(&pool, &runtime, &target, &alice.public_key(), &scopes),
+        share(
+            &pool,
+            &runtime,
+            &target,
+            &alice.public_key(),
+            &scopes,
+            ChildSpaces::open_for_tests(),
+        ),
     )
     .await
     .expect("share the project");
@@ -195,7 +209,15 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     .await;
     assert_eq!(shared["sharing"], "shared", "{shared}");
     assert_eq!(shared["isOwner"], true, "{shared}");
-    let again = share(&pool, &runtime, &target, &alice.public_key(), &scopes).await;
+    let again = share(
+        &pool,
+        &runtime,
+        &target,
+        &alice.public_key(),
+        &scopes,
+        ChildSpaces::open_for_tests(),
+    )
+    .await;
     assert!(matches!(again, Err(CollaborationError::Refused(_))));
 
     let mailbox = PersonMailbox {
@@ -362,13 +384,29 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     // Before the project is shared the folders live in the personal space, so restricting one
     // has no parent to follow.
     assert!(matches!(
-        set_restricted(&pool, &runtime, &folder("folder-b"), true, &own, &scopes).await,
+        set_restricted(
+            &pool,
+            &runtime,
+            &folder("folder-b"),
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await,
         Err(CollaborationError::NotChildSpace(_))
     ));
     with_passes(
         &host,
         &runtime,
-        share(&pool, &runtime, &project, &own, &scopes),
+        share(
+            &pool,
+            &runtime,
+            &project,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests(),
+        ),
     )
     .await
     .expect("share the project");
@@ -380,10 +418,75 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(project_view["isChild"], false, "{project_view}");
     assert_eq!(project_view["anchoredHere"], true, "{project_view}");
 
+    // The released switch founds no child space, whichever kinds are open: both founding paths
+    // refuse before the pass is asked, so no space row appears and the folders stay private.
+    let shared_spaces = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sync_spaces WHERE kind = 'shared'")
+            .fetch_one(&pool)
+            .await
+            .expect("count the shared spaces")
+    };
+    let spaces_before = shared_spaces().await;
+    assert!(matches!(
+        share(
+            &pool,
+            &runtime,
+            &folder("folder-a"),
+            &own,
+            &scopes,
+            ChildSpaces::released()
+        )
+        .await,
+        Err(CollaborationError::ChildSpacesClosed(_))
+    ));
+    assert!(matches!(
+        set_restricted(
+            &pool,
+            &runtime,
+            &folder("folder-b"),
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::released()
+        )
+        .await,
+        Err(CollaborationError::ChildSpacesClosed(_))
+    ));
+    run_pass(&host, &runtime)
+        .await
+        .expect("pass after the refusals");
+    assert_eq!(shared_spaces().await, spaces_before, "no child space row");
+    let now = chrono::Utc::now().timestamp_millis();
+    let people = people_sources(&pool, Some((own, "Alice".to_string())), None, now)
+        .await
+        .expect("read people sources");
+    let closed = serde_json::to_value(
+        access_view(
+            &pool,
+            &folder("folder-a"),
+            &own,
+            &people,
+            ChildSpaces::released(),
+            now,
+        )
+        .await
+        .expect("read the folder's access"),
+    )
+    .expect("serialize the folder's access");
+    assert_eq!(closed["sharing"], "private", "{closed}");
+    assert_eq!(closed["childSpacesOpen"], false, "{closed}");
+
     with_passes(
         &host,
         &runtime,
-        share(&pool, &runtime, &folder("folder-a"), &own, &scopes),
+        share(
+            &pool,
+            &runtime,
+            &folder("folder-a"),
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests(),
+        ),
     )
     .await
     .expect("share the folder inside the project");
@@ -399,6 +502,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(following["isChild"], true, "{following}");
     assert_eq!(following["restricted"], false, "{following}");
     assert_eq!(following["anchoredHere"], true, "{following}");
+    assert_eq!(following["childSpacesOpen"], true, "{following}");
     assert_eq!(following["isOwner"], true, "{following}");
     assert_eq!(
         serde_json::to_value(
@@ -414,7 +518,15 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     with_passes(
         &host,
         &runtime,
-        set_restricted(&pool, &runtime, &folder("folder-b"), true, &own, &scopes),
+        set_restricted(
+            &pool,
+            &runtime,
+            &folder("folder-b"),
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests(),
+        ),
     )
     .await
     .expect("found the folder as a restricted space");
@@ -431,17 +543,43 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(restricted["restricted"], true, "{restricted}");
 
     assert!(
-        set_restricted(&pool, &runtime, &folder("folder-b"), true, &own, &scopes)
-            .await
-            .is_ok(),
+        set_restricted(
+            &pool,
+            &runtime,
+            &folder("folder-b"),
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await
+        .is_ok(),
         "a child already restricted stays as it is"
     );
     assert!(matches!(
-        set_restricted(&pool, &runtime, &folder("folder-a"), true, &own, &scopes).await,
+        set_restricted(
+            &pool,
+            &runtime,
+            &folder("folder-a"),
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await,
         Err(CollaborationError::MembershipFixed(_))
     ));
     assert!(matches!(
-        set_restricted(&pool, &runtime, &project, true, &own, &scopes).await,
+        set_restricted(
+            &pool,
+            &runtime,
+            &project,
+            true,
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await,
         Err(CollaborationError::NotChildSpace(_))
     ));
     let stranger = PersonKeyPair::generate()
@@ -455,7 +593,8 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             true,
             &stranger,
-            &scopes
+            &scopes,
+            ChildSpaces::open_for_tests()
         )
         .await,
         Err(CollaborationError::NotPermitted(_))

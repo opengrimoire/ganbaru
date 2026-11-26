@@ -14,7 +14,7 @@ use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
-    AnchorAddress, CollaborationRecords, GrantSource, InvitationDraft, InvitationId,
+    AnchorAddress, ChildSpaces, CollaborationRecords, GrantSource, InvitationDraft, InvitationId,
     InviteeStanding, InviterDevice, InviterStanding, IssuedState, Member, MemberStatus,
     PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes, SignedInvitation,
     invitation_message, invitations_of_space, key_hue, members_of_space, space_of_scope,
@@ -334,6 +334,10 @@ pub struct ScopeAccessView {
     /// Whether this device anchors the scope's space, so invitations, stopping, and transfer
     /// run here.
     anchored_here: bool,
+    /// Whether this build founds a space inside a shared space, so the interface can explain a
+    /// closed build instead of offering to share or restrict a scope inside one. Set whatever
+    /// the scope's sharing.
+    child_spaces_open: bool,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
 }
@@ -434,6 +438,7 @@ pub(super) async fn access_view(
     scope: &ScopeTarget,
     caller: &PersonPublicKey,
     people: &PeopleSources,
+    child_spaces: ChildSpaces,
     now_ms: i64,
 ) -> Result<ScopeAccessView, CollaborationError> {
     let found = space_of_scope(pool, scope.kind, &scope.root_key)
@@ -452,6 +457,7 @@ pub(super) async fn access_view(
             is_child: false,
             restricted: false,
             anchored_here: false,
+            child_spaces_open: child_spaces.is_open(),
             members: Vec::new(),
             invitations: Vec::new(),
         });
@@ -515,6 +521,7 @@ pub(super) async fn access_view(
         is_child: tree.child_membership.is_some(),
         restricted: tree.child_membership == Some(SpaceMembership::Explicit),
         anchored_here: tree.anchored_here,
+        child_spaces_open: child_spaces.is_open(),
         members,
         invitations,
     })
@@ -734,7 +741,15 @@ pub async fn collaboration_scope_access<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?
         .map(|found| found.space);
     let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
-    access_view(&pool, &target, &own, &people, now_ms).await
+    access_view(
+        &pool,
+        &target,
+        &own,
+        &people,
+        ChildSpaces::released(),
+        now_ms,
+    )
+    .await
 }
 
 /// What sharing a scope shares, counted before or after it is shared.
@@ -931,10 +946,10 @@ pub(super) fn plan_withdraw(
         .map_err(|error| CollaborationError::Refused(error.to_string()))
 }
 
-/// Shares a scope as a new space anchored by this device. A scope whose root lives in a shared
-/// space becomes a child space of it whose members follow the parent's. Founding is decided by
-/// the shareable scope kinds, which open none in a release build, so the command refuses there
-/// before anything is written.
+/// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
+/// scope kinds, which open none in a release build, so the command refuses there before anything
+/// is written. A scope whose root lives in a shared space would become a child space of it, which
+/// no build founds yet: see [`ChildSpaces`].
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
@@ -949,6 +964,7 @@ pub async fn collaboration_share<R: Runtime>(
         &target,
         &own,
         &ShareableScopes::released(),
+        ChildSpaces::released(),
     )
     .await;
     emit_changed(&app);
@@ -957,15 +973,16 @@ pub async fn collaboration_share<R: Runtime>(
 
 /// The share: a kind the build does not open is not shareable and a scope that already belongs
 /// to a space is refused, both before anything is asked. A root in the personal space founds a
-/// top-level space; a root in a shared space founds an `inherit` child of it, see
-/// [`found_child`]. The coordinator's sync pass founds the space, refusing a root whose rows its
-/// baseline cannot restate.
+/// top-level space; a root in a shared space founds an `inherit` child of it when
+/// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
+/// refusing a root whose rows its baseline cannot restate.
 pub(super) async fn share(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
     target: &ScopeTarget,
     caller: &PersonPublicKey,
     scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
     match shared_parent(pool, &root).await? {
@@ -983,6 +1000,7 @@ pub(super) async fn share(
                 &parent,
                 caller,
                 SpaceMembership::Inherit,
+                child_spaces,
             )
             .await
         }
@@ -1074,6 +1092,11 @@ async fn shared_parent(
 /// there, which the owner holds. A parent member who is not its owner cannot found one: the
 /// replica refuses a founder other than the parent's owner
 /// (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`, `bind_log`).
+///
+/// A closed `child_spaces` switch, which every release build has, is [`ChildSpacesClosed`]
+/// before anything is checked, asked, or written.
+///
+/// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
 async fn found_child(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1081,7 +1104,13 @@ async fn found_child(
     parent: &SharedParent,
     caller: &PersonPublicKey,
     membership: SpaceMembership,
+    child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
+    if !child_spaces.is_open() {
+        return Err(CollaborationError::ChildSpacesClosed(
+            "a scope inside a shared space cannot be shared on its own in this build".to_string(),
+        ));
+    }
     let standing = require_capability(
         pool,
         &parent.scope,
@@ -1100,7 +1129,7 @@ async fn found_child(
             "a space inside a shared space is founded on the device that anchors it".to_string(),
         ));
     }
-    let founded = runtime.request_child_space(root, parent.space, membership)?;
+    let founded = runtime.request_child_space(root, parent.space, membership, child_spaces)?;
     let charter = pass_answer(founded, "found the child space").await?;
     publish_context(pool, &charter).await;
     Ok(())
@@ -1117,8 +1146,9 @@ async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
 }
 
 /// Makes a scope inside a shared space restricted, so only the people its own list names reach
-/// it, or back to following the parent's members. A scope that is not yet a child space is
-/// founded as one with the requested membership. Returns the scope access afterwards.
+/// it, or back to following the parent's members. A scope that is not yet a child space would
+/// be founded as one with the requested membership, which no build does yet: see
+/// [`ChildSpaces`]. Returns the scope access afterwards.
 #[tauri::command]
 pub async fn collaboration_set_restricted<R: Runtime>(
     app: AppHandle<R>,
@@ -1134,6 +1164,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         request.restricted,
         &own,
         &ShareableScopes::released(),
+        ChildSpaces::released(),
     )
     .await;
     emit_changed(&app);
@@ -1144,7 +1175,15 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?
         .map(|found| found.space);
     let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
-    access_view(&pool, &target, &own, &people, now_ms).await
+    access_view(
+        &pool,
+        &target,
+        &own,
+        &people,
+        ChildSpaces::released(),
+        now_ms,
+    )
+    .await
 }
 
 /// A request to make a scope restricted or have it follow its parent's members.
@@ -1158,10 +1197,12 @@ pub struct ScopeRestrictedRequest {
 /// The membership change: a scope already a child space in the requested mode is left as it
 /// is, a child space in the other mode is [`MembershipFixed`], and a top-level shared space or
 /// a scope in no shared space is [`NotChildSpace`]. A scope inside a shared space that is not
-/// yet a space of its own is founded as a child with the requested membership.
+/// yet a space of its own is founded as a child with the requested membership when
+/// `child_spaces` is open, and is [`ChildSpacesClosed`] otherwise.
 ///
 /// [`MembershipFixed`]: CollaborationError::MembershipFixed
 /// [`NotChildSpace`]: CollaborationError::NotChildSpace
+/// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
 pub(super) async fn set_restricted(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1169,6 +1210,7 @@ pub(super) async fn set_restricted(
     restricted: bool,
     caller: &PersonPublicKey,
     scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
     let wanted = if restricted {
         SpaceMembership::Explicit
@@ -1207,7 +1249,7 @@ pub(super) async fn set_restricted(
             "the scope does not live in a shared space".to_string(),
         ));
     };
-    found_child(pool, runtime, root, &parent, caller, wanted).await
+    found_child(pool, runtime, root, &parent, caller, wanted, child_spaces).await
 }
 
 /// How a held space sits in the space tree, as this device records it.

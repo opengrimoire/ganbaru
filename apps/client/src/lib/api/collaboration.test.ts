@@ -196,6 +196,7 @@ describe("scoped collaboration client", () => {
 
   it.each([
     ["not_shareable", "shareScope"],
+    ["child_spaces_closed", "shareScope"],
     ["no_mailbox", "issueInvitation"],
     ["has_child_spaces", "transferOwnership"],
     ["not_permitted", "stopSharingScope"],

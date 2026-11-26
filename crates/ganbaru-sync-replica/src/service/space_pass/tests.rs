@@ -19,6 +19,7 @@ use crate::service::status::{SyncState, SyncStatusView};
 use crate::service::transport::{DialFuture, SyncDialer};
 use crate::service::{Next, ServiceState, SyncRuntime, acquire, ensure_device_key, sync_hub};
 use crate::writer::{MemoryKeyStore, SyncKeyStore};
+use ganbaru_collaboration::ChildSpaces;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_handoff::dial::LoopbackPolicy;
@@ -1272,6 +1273,14 @@ async fn recorded_membership(device: &Device, space: SpaceId) -> Option<(SpaceId
     })
 }
 
+/// How many shared spaces the replica of `device` records.
+async fn shared_space_count(device: &Device) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_spaces WHERE kind = 'shared'")
+        .fetch_one(&device.pool)
+        .await
+        .expect("count the shared spaces")
+}
+
 #[test]
 fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
     block_on(|| async {
@@ -1297,6 +1306,25 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
             kind: ganbaru_sync_contracts::ScopeKind::NotesFolder,
             key: ganbaru_sync_contracts::RowKey::new(key.to_string()).expect("row key"),
         };
+        // The released switch founds no child space and queues nothing.
+        let closed = pair.coordinator.runtime.request_child_space(
+            folder_root("folder-a"),
+            parent,
+            SpaceMembership::Inherit,
+            ChildSpaces::released(),
+        );
+        assert!(closed.is_err(), "a closed switch refuses the request");
+        pair.coordinator.pass().await;
+        assert_eq!(
+            view_of(&pair.coordinator, parent).await.revision,
+            before.revision,
+            "a refused child founding binds nothing"
+        );
+        assert_eq!(
+            shared_space_count(&pair.coordinator).await,
+            1,
+            "no child space row exists"
+        );
         for (folder, membership, stored) in [
             ("folder-a", SpaceMembership::Inherit, "inherit"),
             ("folder-b", SpaceMembership::Explicit, "explicit"),
@@ -1304,7 +1332,12 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
             let answer = pair
                 .coordinator
                 .runtime
-                .request_child_space(folder_root(folder), parent, membership)
+                .request_child_space(
+                    folder_root(folder),
+                    parent,
+                    membership,
+                    ChildSpaces::open_for_tests(),
+                )
                 .expect("request a child space");
             pair.coordinator.pass().await;
             let child = answer
@@ -1346,7 +1379,12 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
         let answer = pair
             .coordinator
             .runtime
-            .request_child_space(folder_root("folder-c"), parent, SpaceMembership::Inherit)
+            .request_child_space(
+                folder_root("folder-c"),
+                parent,
+                SpaceMembership::Inherit,
+                ChildSpaces::open_for_tests(),
+            )
             .expect("request a child space");
         pair.coordinator.pass().await;
         let refusal = answer
@@ -1362,6 +1400,7 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
                 folder_root("folder-c"),
                 SpaceId::from_bytes([0x5a; 16]),
                 SpaceMembership::Inherit,
+                ChildSpaces::open_for_tests(),
             )
             .expect("request a child space");
         pair.coordinator.pass().await;

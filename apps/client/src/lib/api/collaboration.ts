@@ -27,6 +27,9 @@ export const COLLABORATION_ERROR_CODES = [
   "not_permitted",
   "no_mailbox",
   "has_child_spaces",
+  "not_child_space",
+  "membership_fixed",
+  "child_spaces_closed",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];

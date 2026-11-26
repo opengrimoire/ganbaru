@@ -73,6 +73,9 @@ pub enum CollaborationError {
     /// The child space keeps the membership it was founded with: the authorization log binds
     /// a space once and records its parent once, so `inherit` and `restricted` cannot change.
     MembershipFixed(String),
+    /// The build founds no space inside a shared space, so a scope inside one cannot be shared
+    /// on its own until the parent's other members can be enrolled into it.
+    ChildSpacesClosed(String),
     /// Any other failure, with its context.
     Failed(String),
 }

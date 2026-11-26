@@ -45,6 +45,7 @@ function access(restricted = false): ScopeAccess {
     invitations: [],
     restricted,
     anchoredHere: true,
+    childSpacesOpen: true,
     isChild: false,
   };
 }
@@ -176,6 +177,22 @@ describe("sharing store", () => {
     await settle();
     expect(api.shareScope).toHaveBeenCalledWith(insideGarden.scope);
     expect(api.setScopeRestricted).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("explains and does not share a scope inside a shared space while founding is closed", async () => {
+    api.loadScopeAccess.mockResolvedValue({ ...privateAccess(), childSpacesOpen: false });
+    api.shareSummary.mockResolvedValue(counts);
+    const store = await sharing();
+    store.open(insideGarden);
+    await settle();
+    expect(store.choice).toEqual({ kind: "closed" });
+    store.chooseMembership("restricted");
+    store.submit({ kind: "share", membership: "inherit" });
+    await settle();
+    expect(api.shareScope).not.toHaveBeenCalled();
+    expect(api.setScopeRestricted).not.toHaveBeenCalled();
+    expect(store.state.phase).toBe("summary");
     store.close();
   });
 

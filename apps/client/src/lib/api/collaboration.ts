@@ -29,6 +29,7 @@ export const COLLABORATION_ERROR_CODES = [
   "has_child_spaces",
   "not_child_space",
   "membership_fixed",
+  "child_spaces_closed",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
@@ -286,6 +287,8 @@ export interface ScopeAccess {
   anchoredHere: boolean;
   /** Whether the scope hangs from a parent space whose members it can inherit. Absent from a response that predates the field, which reads as false. */
   isChild: boolean;
+  /** Whether this build lets a scope inside a shared space be founded as a child space of its own. Absent from a response that predates the field, which reads as closed. */
+  childSpacesOpen: boolean;
 }
 
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
@@ -351,6 +354,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     restricted: record.restricted === undefined ? false : readBoolean(record.restricted, "scope access.restricted"),
     anchoredHere: record.anchoredHere === undefined ? true : readBoolean(record.anchoredHere, "scope access.anchoredHere"),
     isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
+    childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");

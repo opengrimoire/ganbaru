@@ -141,25 +141,30 @@ export function shareNotice(state: ShareState): ShareNotice | null {
 export type FoundingChoice =
   /** The scope is not inside a shared space, so sharing it makes a top-level space. */
   | { kind: "none" }
+  /** The scope sits in a shared space and this build does not found child spaces, so it already follows that space. */
+  | { kind: "closed" }
   /** The viewer may pick between everyone in the parent space and only people added. */
   | { kind: "choose"; parentTitle: string | null }
   /** The scope sits in a shared space this viewer cannot found a child of from this device. */
   | { kind: "blocked"; parentTitle: string | null };
 
-export function foundingChoice(target: ShareTarget): FoundingChoice {
+/** What the dialog offers for a scope, from the surface's view of its parent and the backend's founding switch. */
+export function foundingChoice(target: ShareTarget, access: ScopeAccess | null): FoundingChoice {
   const parent = target.parent ?? null;
   if (parent === null) return { kind: "none" };
+  if (access === null || !access.childSpacesOpen) return { kind: "closed" };
   return parent.foundable ? { kind: "choose", parentTitle: parent.title } : { kind: "blocked", parentTitle: parent.title };
 }
 
 /** Whether a request may start for this target; sharing follows the founding choice and no request ever flips a child's membership. */
-function isAllowed(target: ShareTarget, request: ShareRequest): boolean {
+function isAllowed(target: ShareTarget, access: ScopeAccess | null, request: ShareRequest): boolean {
   if (request.kind !== "share") return true;
-  switch (foundingChoice(target).kind) {
+  switch (foundingChoice(target, access).kind) {
     case "none":
       return request.membership === "inherit";
     case "choose":
       return true;
+    case "closed":
     case "blocked":
       return false;
   }
@@ -203,7 +208,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       return { phase: "summary", target: state.target, token: state.token, access: state.access, summary: event.summary, membership: "inherit" };
     case "chooseMembership":
       if (state.phase !== "summary" || state.token !== event.token) return state;
-      if (event.membership === "restricted" && foundingChoice(state.target).kind !== "choose") return state;
+      if (event.membership === "restricted" && foundingChoice(state.target, state.access).kind !== "choose") return state;
       return { ...state, membership: event.membership };
     case "refreshed":
       if (state.phase === "ready" && state.token === event.token) {
@@ -216,7 +221,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       }
       return state;
     case "submit": {
-      if (state.phase === "closed" || !isAllowed(state.target, event.request)) return state;
+      if (state.phase === "closed" || !isAllowed(state.target, shareAccess(state), event.request)) return state;
       if (state.phase === "ready") {
         return { phase: "submitting", target: state.target, token: event.token, access: state.access, summary: null, request: event.request };
       }

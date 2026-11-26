@@ -189,6 +189,9 @@ describe("scoped collaboration client", () => {
     const access = parseScopeAccess(sharedAccess);
     expect(access.anchoredHere).toBe(true);
     expect(access.isChild).toBe(false);
+    expect(access.childSpacesOpen).toBe(false);
+    expect(parseScopeAccess({ ...sharedAccess, childSpacesOpen: true }).childSpacesOpen).toBe(true);
+    expect(() => parseScopeAccess({ ...sharedAccess, childSpacesOpen: "yes" })).toThrow();
     expect(() => parseScopeAccess({ ...sharedAccess, anchoredHere: 1 })).toThrow();
     expect(() => parseScopeAccess({ ...sharedAccess, members: [{ ...member, parentTitle: 4 }] })).toThrow();
   });
@@ -254,6 +257,8 @@ describe("scoped collaboration client", () => {
     ["has_child_spaces", "transferOwnership"],
     ["not_child_space", "setScopeRestricted"],
     ["membership_fixed", "setScopeRestricted"],
+    ["child_spaces_closed", "setScopeRestricted"],
+    ["child_spaces_closed", "shareScope"],
     ["not_permitted", "stopSharingScope"],
   ] as const)("surfaces the %s refusal of %s", async (code, name) => {
     invokeMock.mockRejectedValueOnce({ code, message: "refused" });

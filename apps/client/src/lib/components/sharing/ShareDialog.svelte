@@ -68,7 +68,7 @@
   const canDismiss = $derived(access !== null && (access.sharing === "shared" || summary !== null));
   const choice = $derived(sharing.choice);
   const membership = $derived(sharing.membership);
-  const parentTitle = $derived(choice !== null && choice.kind !== "none" ? choice.parentTitle : (view?.parentTitle ?? null));
+  const parentTitle = $derived(choice !== null && "parentTitle" in choice ? choice.parentTitle : (view?.parentTitle ?? null));
   const inheritLabel = $derived(parentTitle === null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", parentTitle));
   const foundingOptions = $derived([
     { value: GENERAL_INHERIT, label: inheritLabel, summary: t("collaboration.share.generalAccess.inheritSummary") },
@@ -156,13 +156,15 @@
               class="w-full"
               onChange={chooseMembership}
             />
+          {:else if choice !== null && choice.kind === "closed"}
+            <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.foundingClosed")}</p>
           {:else if choice !== null && choice.kind === "blocked"}
             <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.foundingBlocked")}</p>
           {/if}
           <button
             type="button"
             class="inline-flex h-(--control-height) w-fit items-center gap-1.5 rounded-floating-item bg-primary px-3 text-panel-detail font-medium text-primary-foreground disabled:opacity-40"
-            disabled={sharing.busy || summary === null || choice?.kind === "blocked"}
+            disabled={sharing.busy || summary === null || choice?.kind === "blocked" || choice?.kind === "closed"}
             aria-busy={flow.phase === "submitting"}
             onclick={() => request({ kind: "share", membership })}
           >

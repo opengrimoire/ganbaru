@@ -31,6 +31,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     invitations: [],
     restricted: false,
     anchoredHere: true,
+    childSpacesOpen: true,
     isChild: false,
     ...partial,
   };
@@ -183,6 +184,7 @@ describe("buildAccessView", () => {
     const view = buildAccessView(
       access({
         anchoredHere: false,
+        childSpacesOpen: true,
         members: [member({ personKey: "me", isSelf: true, accessEndsAt: "2026-12-05T00:00:00.000Z" })],
       }),
     );

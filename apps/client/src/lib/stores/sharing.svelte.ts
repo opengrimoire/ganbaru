@@ -215,7 +215,7 @@ export function getSharing() {
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get notice(): ShareNotice | null { return shareNotice(state); },
     get membership(): ChildMembership { return shareMembership(state); },
-    get choice(): FoundingChoice | null { return state.phase === "closed" ? null : foundingChoice(state.target); },
+    get choice(): FoundingChoice | null { return state.phase === "closed" ? null : foundingChoice(state.target, shareAccess(state)); },
     open,
     close,
     submit,

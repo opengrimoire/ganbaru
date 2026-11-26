@@ -26,6 +26,7 @@ function access(label: string): ScopeAccess {
     invitations: [],
     restricted: label === "restricted",
     anchoredHere: true,
+    childSpacesOpen: true,
     isChild: false,
   };
 }
@@ -41,9 +42,9 @@ const shareRestricted: ShareRequest = { kind: "share", membership: "restricted" 
 const insideFoundable: ShareTarget = { ...target, parent: { title: "Garden", foundable: true } };
 const insideBlocked: ShareTarget = { ...target, parent: { title: "Garden", foundable: false } };
 
-function summaryOf(shown: ShareTarget): ShareState {
+function summaryOf(shown: ShareTarget, loaded: ScopeAccess = privateAccess()): ShareState {
   return transition(
-    transition(transition(CLOSED_SHARE_STATE, { type: "open", target: shown, token: 1 }), { type: "loaded", token: 1, access: privateAccess() }),
+    transition(transition(CLOSED_SHARE_STATE, { type: "open", target: shown, token: 1 }), { type: "loaded", token: 1, access: loaded }),
     { type: "summarized", token: 1, summary },
   );
 }
@@ -212,12 +213,39 @@ describe("share dialog transitions", () => {
 });
 
 
+
+describe("closed child space founding", () => {
+  const closedAccess: ScopeAccess = { ...privateAccess(), childSpacesOpen: false };
+
+  it("explains instead of offering the choice for a scope inside a shared space", () => {
+    expect(foundingChoice(insideFoundable, closedAccess)).toEqual({ kind: "closed" });
+    expect(foundingChoice(insideBlocked, closedAccess)).toEqual({ kind: "closed" });
+    expect(foundingChoice(insideFoundable, null)).toEqual({ kind: "closed" });
+    expect(foundingChoice(target, closedAccess)).toEqual({ kind: "none" });
+  });
+
+  it("refuses to share or to choose while founding is closed", () => {
+    const shown = summaryOf(insideFoundable, closedAccess);
+    expect(transition(shown, { type: "submit", token: 2, request: share })).toBe(shown);
+    expect(transition(shown, { type: "submit", token: 2, request: shareRestricted })).toBe(shown);
+    expect(transition(shown, { type: "chooseMembership", token: 1, membership: "restricted" })).toBe(shown);
+  });
+
+  it("still shares a top-level scope", () => {
+    expect(transition(summaryOf(target, closedAccess), { type: "submit", token: 2, request: share }).phase).toBe("submitting");
+  });
+
+  it("offers the choice again once the backend opens founding", () => {
+    expect(foundingChoice(insideFoundable, { ...closedAccess, childSpacesOpen: true })).toEqual({ kind: "choose", parentTitle: "Garden" });
+  });
+});
+
 describe("membership of a scope founded inside a shared space", () => {
   it("offers the choice only to a parent's owner on the anchoring device", () => {
-    expect(foundingChoice(target)).toEqual({ kind: "none" });
-    expect(foundingChoice({ ...target, parent: null })).toEqual({ kind: "none" });
-    expect(foundingChoice(insideFoundable)).toEqual({ kind: "choose", parentTitle: "Garden" });
-    expect(foundingChoice(insideBlocked)).toEqual({ kind: "blocked", parentTitle: "Garden" });
+    expect(foundingChoice(target, privateAccess())).toEqual({ kind: "none" });
+    expect(foundingChoice({ ...target, parent: null }, privateAccess())).toEqual({ kind: "none" });
+    expect(foundingChoice(insideFoundable, privateAccess())).toEqual({ kind: "choose", parentTitle: "Garden" });
+    expect(foundingChoice(insideBlocked, privateAccess())).toEqual({ kind: "blocked", parentTitle: "Garden" });
   });
 
   it("starts as everyone in the parent and keeps the choice while the summary shows", () => {

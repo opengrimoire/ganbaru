@@ -33,6 +33,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     anchoredHere: true,
     childSpacesOpen: true,
     isChild: false,
+    shareBlock: null,
     ...partial,
   };
 }

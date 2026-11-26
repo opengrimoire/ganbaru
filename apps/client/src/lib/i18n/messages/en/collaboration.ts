@@ -128,6 +128,14 @@ export const collaboration = {
       confirmMessage: "Nobody can use it to join after this.",
     },
     desktopOnly: "Continue on a computer to share this or change who has access",
+    /** Why a private item can't be shared from here, shown before anything is asked. */
+    block: {
+      not_shareable: "This item can't be shared",
+      desktop_only: "Continue on a computer to share this or change who has access",
+      child_spaces_closed: "Everyone in the parent has access, so this can't be shared separately",
+      not_parent_owner: "Only the owner of the parent can share this separately",
+      parent_anchored_elsewhere: "Share this from the computer that shared the parent",
+    },
     code: {
       label: "Invite code",
       notCopied: "Couldn't copy. Select the code and copy it yourself.",

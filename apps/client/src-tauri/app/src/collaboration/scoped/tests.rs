@@ -566,6 +566,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
             &project("p9"),
             &person(1),
             &PeopleSources::default(),
+            &ShareableScopes::released(),
             ChildSpaces::released(),
             NOW
         )
@@ -586,6 +587,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         &project("p1"),
         &person(1),
         &people,
+        &ShareableScopes::released(),
         ChildSpaces::released(),
         NOW,
     )
@@ -615,6 +617,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         &project("p1"),
         &person(3),
         &people,
+        &ShareableScopes::released(),
         ChildSpaces::released(),
         NOW,
     )
@@ -629,6 +632,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
             &project("p1"),
             &person(5),
             &people,
+            &ShareableScopes::released(),
             ChildSpaces::released(),
             NOW
         )
@@ -676,6 +680,7 @@ async fn the_access_view_reports_a_child_space_its_mode_its_anchor_and_where_gra
                 &project(root),
                 &person(1),
                 &people,
+                &ShareableScopes::released(),
                 ChildSpaces::released(),
                 NOW,
             )

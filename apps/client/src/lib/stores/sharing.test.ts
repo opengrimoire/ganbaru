@@ -52,6 +52,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     anchoredHere: true,
     childSpacesOpen: true,
     isChild: false,
+    shareBlock: null,
     ...overrides,
   };
 }

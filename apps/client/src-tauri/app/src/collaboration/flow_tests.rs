@@ -154,6 +154,7 @@ async fn access(
         target,
         &own,
         &people,
+        &ShareableScopes::for_tests(&[target.kind]),
         ChildSpaces::open_for_tests(),
         now,
     )
@@ -470,6 +471,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             &own,
             &people,
+            &scopes,
             ChildSpaces::released(),
             now,
         )
@@ -479,6 +481,108 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     .expect("serialize the folder's access");
     assert_eq!(closed["sharing"], "private", "{closed}");
     assert_eq!(closed["childSpacesOpen"], false, "{closed}");
+    assert_eq!(closed["shareBlock"], "child_spaces_closed", "{closed}");
+    let block = |scopes: ShareableScopes, child_spaces: ChildSpaces| {
+        let pool = pool.clone();
+        let people = people.clone();
+        async move {
+            serde_json::to_value(
+                access_view(
+                    &pool,
+                    &folder("folder-a"),
+                    &own,
+                    &people,
+                    &scopes,
+                    child_spaces,
+                    now,
+                )
+                .await
+                .expect("read the folder's access"),
+            )
+            .expect("serialize the folder's access")["shareBlock"]
+                .clone()
+        }
+    };
+    assert_eq!(
+        block(ShareableScopes::released(), ChildSpaces::open_for_tests()).await,
+        "not_shareable",
+        "a kind the build does not open is named before the parent"
+    );
+    assert_eq!(
+        block(scopes.clone(), ChildSpaces::open_for_tests()).await,
+        serde_json::Value::Null,
+        "an open build lets the owner on the anchoring device share it"
+    );
+
+    // A person who does not own the parent, and a parent another device anchors, are named in
+    // the view and refused by the share with the matching error, before the pass is asked.
+    let stranger = PersonKeyPair::generate()
+        .expect("stranger key")
+        .1
+        .public_key();
+    let stranger_view = serde_json::to_value(
+        access_view(
+            &pool,
+            &folder("folder-a"),
+            &stranger,
+            &people,
+            &scopes,
+            ChildSpaces::open_for_tests(),
+            now,
+        )
+        .await
+        .expect("read the folder's access as a stranger"),
+    )
+    .expect("serialize the folder's access");
+    assert_eq!(
+        stranger_view["shareBlock"], "not_parent_owner",
+        "{stranger_view}"
+    );
+    assert!(matches!(
+        share(
+            &pool,
+            &runtime,
+            &folder("folder-a"),
+            &stranger,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await,
+        Err(CollaborationError::NotPermitted(_))
+    ));
+    let set_local_device = |device: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE sync_spaces SET local_device_id = ? WHERE kind = 'shared'")
+                .bind(device)
+                .execute(&pool)
+                .await
+                .expect("move the anchor");
+        }
+    };
+    let local_device: String =
+        sqlx::query_scalar("SELECT local_device_id FROM sync_spaces WHERE kind = 'shared' LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .expect("read the local device");
+    set_local_device("another.desktop".to_string()).await;
+    assert_eq!(
+        block(scopes.clone(), ChildSpaces::open_for_tests()).await,
+        "parent_anchored_elsewhere"
+    );
+    assert!(matches!(
+        share(
+            &pool,
+            &runtime,
+            &folder("folder-a"),
+            &own,
+            &scopes,
+            ChildSpaces::open_for_tests()
+        )
+        .await,
+        Err(CollaborationError::Refused(_))
+    ));
+    set_local_device(local_device).await;
 
     with_passes(
         &host,

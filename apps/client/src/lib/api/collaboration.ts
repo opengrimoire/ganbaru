@@ -386,6 +386,14 @@ export function parseCollaborationNotificationOpen(value: unknown): string | nul
 export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
 export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
+/**
+ * Why a private scope cannot be shared from this build and device: its kind is not open in this build (or its shared
+ * parent is closed), sharing starts on a computer, the build founds no space inside a shared one, the viewer does not
+ * own the shared parent, or another device anchors it.
+ */
+export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"] as const;
+export type ShareBlock = (typeof SHARE_BLOCKS)[number];
+
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 
@@ -452,6 +460,8 @@ export interface ScopeAccess {
   isChild: boolean;
   /** Whether this build lets a scope inside a shared space be founded as a child space of its own. Absent from a response that predates the field, which reads as closed. */
   childSpacesOpen: boolean;
+  /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
+  shareBlock: ShareBlock | null;
 }
 
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
@@ -518,6 +528,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     anchoredHere: record.anchoredHere === undefined ? true : readBoolean(record.anchoredHere, "scope access.anchoredHere"),
     isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
+    shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");

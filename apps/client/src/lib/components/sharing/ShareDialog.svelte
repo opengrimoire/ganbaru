@@ -75,6 +75,8 @@
   const choice = $derived(sharing.choice);
   const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");
+  /** Why a private item can't be shared from here; the dialog says it instead of offering the invite field. */
+  const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
   const localName = $derived(preferences.profileDisplayName.trim() || t("collaboration.share.you"));
   const itemName = $derived(t(`collaboration.share.thisItem.${kind}`));
   const inviteLevel = $derived.by<GrantableAccessLevel>(() => {
@@ -88,7 +90,7 @@
   const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
   const codeShown = $derived(flow.phase === "ready" && flow.result.kind === "codeShown" ? flow.result : null);
   const canStartInvite = $derived(
-    desktopActions && view !== null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
+    desktopActions && view !== null && shareBlock === null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
   );
   const sentOffers = $derived(new Set(
     (invitations.data?.transfers ?? [])
@@ -299,7 +301,7 @@
         copy={false}
       />
     {:else if view !== null && access !== null}
-      {#if desktopActions && isPrivate && summaryRead !== null && choice !== null}
+      {#if desktopActions && isPrivate && shareBlock === null && summaryRead !== null && choice !== null}
         <ShareFirstShare
           summary={summaryRead}
           {choice}
@@ -312,6 +314,8 @@
 
       {#if access.sharing === "pending"}
         <Loading layout="inline" delay={0} label={t("collaboration.share.finishing")} showLabel />
+      {:else if shareBlock !== null}
+        <p class="text-panel-detail text-muted-foreground">{t(`collaboration.share.block.${shareBlock}`)}</p>
       {:else if !desktopActions}
         <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
       {:else if view.canInvite && !view.anchoredHere}

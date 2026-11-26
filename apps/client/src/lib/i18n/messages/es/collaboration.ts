@@ -130,6 +130,14 @@ export const collaboration = {
       confirmMessage: "Nadie podrá usarlo para unirse después de esto.",
     },
     desktopOnly: "Continúa en una computadora para compartir esto o cambiar quién tiene acceso",
+    /** Why a private item can't be shared from here, shown before anything is asked. */
+    block: {
+      not_shareable: "Este elemento no se puede compartir",
+      desktop_only: "Continúa en una computadora para compartir esto o cambiar quién tiene acceso",
+      child_spaces_closed: "Todos en el elemento superior tienen acceso, así que esto no se puede compartir por separado",
+      not_parent_owner: "Solo el propietario del elemento superior puede compartir esto por separado",
+      parent_anchored_elsewhere: "Comparte esto desde la computadora que compartió el elemento superior",
+    },
     code: {
       label: "Código de invitación",
       notCopied: "No se pudo copiar. Selecciona el código y cópialo tú.",

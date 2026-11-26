@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ShareSummary } from "$lib/api/collaboration";
 import {
+  offersShareEntry,
   CLOSED_SHARE_STATE,
   canRetry,
   changeFailure,
@@ -35,6 +36,7 @@ function shared(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     anchoredHere: true,
     childSpacesOpen: true,
     isChild: false,
+    shareBlock: null,
     ...overrides,
   };
 }
@@ -129,6 +131,16 @@ describe("share dialog transitions", () => {
     expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);
     const closed = privateReady(insideFoundable, shared({ sharing: "private", childSpacesOpen: false }));
     expect(transition(closed, { type: "submit", token: 2, request: invite("inherit") })).toBe(closed);
+  });
+
+  it("starts no first invite or code for a scope the backend says cannot be shared here", () => {
+    for (const shareBlock of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"] as const) {
+      const blocked = privateReady(target, shared({ sharing: "private", shareBlock }));
+      expect(blocked).toMatchObject({ phase: "ready", summary: { status: "none" } });
+      expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);
+      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: "inherit" } })).toBe(blocked);
+    }
+    expect(transition(privateReady(), { type: "submit", token: 2, request: invite("inherit") }).phase).toBe("submitting");
   });
 
   it("ignores a second change while one runs", () => {
@@ -228,5 +240,18 @@ describe("founding choice", () => {
     expect(foundingChoice(insideFoundable, privateAccess)).toEqual({ kind: "choose", parentTitle: "Garden" });
     expect(foundingChoice(insideBlocked, privateAccess)).toEqual({ kind: "blocked", parentTitle: "Garden" });
     expect(foundingChoice(insideFoundable, shared({ sharing: "private", childSpacesOpen: false }))).toEqual({ kind: "closed", parentTitle: "Garden" });
+  });
+});
+
+describe("offersShareEntry", () => {
+  it("offers Share for a shared or finishing scope and for a private scope nothing blocks", () => {
+    expect(offersShareEntry(shared())).toBe(true);
+    expect(offersShareEntry(shared({ sharing: "pending" }))).toBe(true);
+    expect(offersShareEntry(privateAccess)).toBe(true);
+  });
+
+  it("hides Share for a private scope the backend says cannot be shared here", () => {
+    expect(offersShareEntry(shared({ sharing: "private", shareBlock: "desktop_only" }))).toBe(false);
+    expect(offersShareEntry(shared({ sharing: "private", shareBlock: "not_shareable" }))).toBe(false);
   });
 });

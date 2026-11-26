@@ -230,9 +230,9 @@ export function foundingChoice(target: ShareTarget, access: ScopeAccess | null):
   return parent.foundable ? { kind: "choose", parentTitle: parent.title } : { kind: "blocked", parentTitle: parent.title };
 }
 
-/** Whether a first share with this membership may start: it follows the founding choice and needs the summary shown. */
+/** Whether a first share with this membership may start: nothing blocks it here, it follows the founding choice, and the summary is shown. */
 function mayShare(target: ShareTarget, access: ScopeAccess, summary: SummaryRead, membership: ChildMembership): boolean {
-  if (access.sharing !== "private" || summary.status !== "loaded") return false;
+  if (access.sharing !== "private" || access.shareBlock !== null || summary.status !== "loaded") return false;
   switch (foundingChoice(target, access).kind) {
     case "none":
       return membership === "inherit";
@@ -253,9 +253,9 @@ function isAllowed(target: ShareTarget, access: ScopeAccess, summary: SummaryRea
   return access.sharing === "shared";
 }
 
-/** The summary read that goes with an access list: kept when the scope stays private, dropped once it is shared. */
+/** The summary read that goes with an access list: kept while the scope stays private and shareable here, dropped otherwise. */
 function summaryFor(access: ScopeAccess, previous: SummaryRead, token: number): SummaryRead {
-  if (access.sharing !== "private") return { status: "none" };
+  if (access.sharing !== "private" || access.shareBlock !== null) return { status: "none" };
   return previous.status === "none" ? { status: "loading", token } : previous;
 }
 
@@ -345,4 +345,9 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       if (state.phase !== "ready" || state.result.kind === "none") return state;
       return { ...state, result: { kind: "none" } };
   }
+}
+
+/** Whether a surface offers its Share entry for this access: the scope is shared or finishing, or nothing blocks a first share here. */
+export function offersShareEntry(access: ScopeAccess): boolean {
+  return access.sharing !== "private" || access.shareBlock === null;
 }

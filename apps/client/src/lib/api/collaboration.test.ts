@@ -130,6 +130,7 @@ const sharedAccess = {
   isOwner: false,
   members: [member],
   invitations: [issued],
+  shareBlock: null,
 };
 
 const scope = { kind: "project", rootKey: "p1" } as const;
@@ -189,6 +190,17 @@ describe("scoped collaboration client", () => {
     expect(access.anchoredHere).toBe(false);
     expect(access.isChild).toBe(true);
     expect(access.members[0].parentTitle).toBe("Garden");
+  });
+
+  it("reads why a private scope cannot be shared and refuses an unknown or missing reason", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
+    expect(parseScopeAccess(unshared).shareBlock).toBeNull();
+    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"]) {
+      expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
+    }
+    expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
+    expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
   });
 
   it("reads a response without the newer fields with safe defaults", async () => {

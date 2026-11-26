@@ -463,7 +463,7 @@ impl Inviter {
         let answer = alice
             .device
             .runtime
-            .request_shared_space("shared".to_string())
+            .request_shared_space(super::project_root("shared"))
             .expect("request shared space");
         alice.device.pass().await;
         let charter = answer

@@ -12,16 +12,19 @@ use super::commands::{capability_names, invitation_id_text, parse_invitation_id,
 use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
+use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
-    CollaborationRecords, GrantSource, InvitationId, IssuedState, Member, MemberStatus,
-    PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes, invitations_of_space,
-    key_hue, members_of_space, space_of_scope,
+    AnchorAddress, CollaborationRecords, GrantSource, InvitationDraft, InvitationId,
+    InviteeStanding, InviterDevice, InviterStanding, IssuedState, Member, MemberStatus,
+    PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes, SignedInvitation,
+    invitation_message, invitations_of_space, key_hue, members_of_space, space_of_scope,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
+use ganbaru_sync::{AuthorizationView, Engine};
 use ganbaru_sync_contracts::{
-    AccessLevel, Capabilities, DeviceKeyPair, Entry, PersonAccess, PersonRemove, ScopeKind,
-    SignedProposal, SpaceId, derived_key,
+    AccessLevel, Capabilities, DeviceKeyPair, Entry, PersonAccess, PersonRemove, RowKey, ScopeKind,
+    ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, derived_key,
 };
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
@@ -751,8 +754,9 @@ pub(super) fn plan_withdraw(
         .map_err(|error| CollaborationError::Refused(error.to_string()))
 }
 
-/// Shares a scope as a new space. Founding is decided by the shareable scope kinds, which
-/// open none in a release build, so the command refuses there before anything is written.
+/// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
+/// scope kinds, which open none in a release build, so the command refuses there before
+/// anything is written.
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
@@ -760,14 +764,23 @@ pub async fn collaboration_share<R: Runtime>(
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    share(&pool, &target, &ShareableScopes::released()).await
+    let shared = share(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        &target,
+        &ShareableScopes::released(),
+    )
+    .await;
+    emit_changed(&app);
+    shared
 }
 
-/// The share decision: a kind the build does not open is not shareable, a scope that already
-/// belongs to a space is refused, and founding is otherwise unavailable until the sync service
-/// has a production founding path.
+/// The share: a kind the build does not open is not shareable and a scope that already belongs
+/// to a space is refused, both before anything is asked; otherwise the coordinator's sync pass
+/// founds the space, refusing a root whose rows its baseline cannot restate.
 pub(super) async fn share(
     pool: &SqlitePool,
+    runtime: &SyncRuntime,
     target: &ScopeTarget,
     scopes: &ShareableScopes,
 ) -> Result<(), CollaborationError> {
@@ -786,43 +799,288 @@ pub(super) async fn share(
             "the scope is already shared".to_string(),
         ));
     }
-    Err(CollaborationError::Unavailable(
-        "founding a shared space is not available yet".to_string(),
-    ))
+    let root = ScopeRoot {
+        kind: target.kind,
+        key: RowKey::new(target.root_key.clone())
+            .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?,
+    };
+    let founded = runtime.request_shared_space(root)?;
+    pass_answer(founded, "found the shared space").await?;
+    Ok(())
 }
 
-/// Issues an invitation for the scope. Only the desktop that polls the person mailbox issues,
-/// since only it receives the acceptance.
+/// Waits for the sync pass to answer a request: the pass's own refusal is [`Refused`], and a
+/// pass that never answers in [`PASS_ANSWER_TIMEOUT`] fails.
+///
+/// [`Refused`]: CollaborationError::Refused
+async fn pass_answer<T>(
+    receiver: tokio::sync::oneshot::Receiver<Result<T, String>>,
+    what: &str,
+) -> Result<T, CollaborationError> {
+    match tokio::time::timeout(PASS_ANSWER_TIMEOUT, receiver).await {
+        Ok(Ok(Ok(value))) => Ok(value),
+        Ok(Ok(Err(reason))) => Err(CollaborationError::Refused(format!("{what}: {reason}"))),
+        Ok(Err(_)) => Err(CollaborationError::Failed(format!(
+            "{what}: the sync service stopped"
+        ))),
+        Err(_) => Err(CollaborationError::Failed(format!(
+            "{what}: the sync service did not answer in time"
+        ))),
+    }
+}
+
+/// How long a command waits for the sync pass to found a space or place a proposal. The pass
+/// wakes on the request, so this bounds a stalled or offline service, not a normal pass.
+const PASS_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A request to invite one person to a scope.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeInviteRequest {
+    scope: ScopeRequest,
+    person_key: String,
+    /// The scope's name as the invitee sees it before joining.
+    title: String,
+    capabilities: Vec<String>,
+    access_ends_at: Option<String>,
+}
+
+/// An issued invitation: whether it reached the invitee's mailbox, and its pasteable text for
+/// a code or QR when it did not.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedInvitationView {
+    id: String,
+    expires_at: Option<String>,
+    delivered: bool,
+    text: String,
+}
+
+/// What the invitation offers, parsed from a request.
+#[derive(Debug, Clone)]
+pub(super) struct InvitationOffer {
+    pub target: ScopeTarget,
+    pub invitee: PersonPublicKey,
+    pub title: String,
+    pub capabilities: Capabilities,
+    pub access_end_ms: Option<i64>,
+}
+
+/// This device as the inviter: the person key, the sync device key, the certificate the person
+/// signed for it, and the endpoints its sync listener answers at.
+pub(super) struct InvitingDevice<'a> {
+    pub person: &'a ganbaru_contacts::PersonKeyPair,
+    pub device: &'a DeviceKeyPair,
+    pub certificate: SignedDeviceCertificate,
+    pub endpoints: Vec<String>,
+}
+
+/// Issues an invitation for the scope, sends it to the invitee's mailbox when their card names
+/// one, and returns it either way. Only the desktop that polls the person mailbox and anchors
+/// the space issues, since only it answers the acceptance.
 #[tauri::command]
 pub async fn collaboration_issue_invitation<R: Runtime>(
     app: AppHandle<R>,
-    request: ScopePersonRequest,
-) -> Result<(), CollaborationError> {
+    request: ScopeInviteRequest,
+) -> Result<IssuedInvitationView, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
-    parse_person_key(&request.person_key)?;
+    let invitee = parse_person_key(&request.person_key)?;
+    let capabilities = parse_capabilities(&request.capabilities)?;
+    let now_ms = now_ms();
+    let access_end_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    issue_invitation(&pool, &target, &own, now_ms()).await
+    let identity = crate::contacts::identity::load_identity(&app, &pool)
+        .await?
+        .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
+    let person = identity
+        .signing_key()
+        .map_err(|error| CollaborationError::KeyUnavailable(error.into_message()))?;
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    let (device, encryption_key) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
+    let (device_id, tls) = app
+        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .identity()?;
+    let certificate = super::commands::desktop_certificate(
+        person,
+        device_id,
+        &device,
+        tls.certificate.as_ref(),
+        encryption_key,
+        now_ms,
+    )?;
+    let offer = InvitationOffer {
+        target,
+        invitee,
+        title: request.title,
+        capabilities,
+        access_end_ms,
+    };
+    let inviter = InvitingDevice {
+        person,
+        device: &device,
+        certificate,
+        endpoints: crate::vault::handoff::sync_listener_endpoints(&app)?,
+    };
+    let invitation = issue_invitation(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        &vault_id,
+        &offer,
+        inviter,
+        &ShareableScopes::released(),
+        now_ms,
+    )
+    .await?;
+    emit_changed(&app);
+    let delivered = deliver_invitation(&pool, person, &invitation, now_ms).await;
+    Ok(IssuedInvitationView {
+        id: invitation_id_text(&invitation.invitation.id),
+        expires_at: time_text(invitation.invitation.expires_at_ms),
+        delivered,
+        text: invitation.to_text(),
+    })
 }
 
-/// The issue decision: no mailbox on this device refuses first, then the caller needs the
-/// invite capability; issuing itself is unavailable until a signed anchor address for the
-/// space exists.
+/// The issue: no mailbox on this device refuses first, then the caller needs the invite
+/// capability, and this device must anchor the space. The ledger checks the grant against the
+/// caller's standing; the admission it signs is placed in the space's outbox before the issued
+/// record is saved, so a saved invitation always has its admission on the way to the log.
 pub(super) async fn issue_invitation(
     pool: &SqlitePool,
-    target: &ScopeTarget,
-    own: &PersonPublicKey,
+    runtime: &SyncRuntime,
+    vault_id: &str,
+    offer: &InvitationOffer,
+    inviter: InvitingDevice<'_>,
+    scopes: &ShareableScopes,
     now_ms: i64,
-) -> Result<(), CollaborationError> {
+) -> Result<SignedInvitation, CollaborationError> {
     if super::mailbox::load(pool).await?.is_none() {
         return Err(CollaborationError::NoMailbox(
             "invitations are issued on the device that polls the person mailbox".to_string(),
         ));
     }
-    require_capability(pool, target, own, Capabilities::INVITE, now_ms).await?;
-    Err(CollaborationError::Unavailable(
-        "issuing invitations is not available yet".to_string(),
-    ))
+    let own = inviter.person.public_key();
+    let caller =
+        require_capability(pool, &offer.target, &own, Capabilities::INVITE, now_ms).await?;
+    let (view, charter) = space_authorization(pool, vault_id, caller.space).await?;
+    let own_device_id = &inviter.certificate.certificate.device_id;
+    if view.anchor_device_id != *own_device_id {
+        return Err(CollaborationError::Refused(
+            "invitations to this scope are issued on the device that anchors it".to_string(),
+        ));
+    }
+    let anchor = view
+        .devices
+        .iter()
+        .find(|device| device.device_id == view.anchor_device_id)
+        .ok_or_else(|| CollaborationError::Failed("the log enrolls no anchor".to_string()))?;
+    let anchor = AnchorAddress {
+        device_id: anchor.device_id.clone(),
+        device_key: anchor.device_key,
+        tls_fingerprint: anchor.tls_fingerprint,
+        endpoints: inviter
+            .endpoints
+            .into_iter()
+            .take(MAX_ANCHOR_ENDPOINTS)
+            .collect(),
+    };
+    let standing = InviterStanding {
+        capabilities: caller.member.capabilities,
+        access_end_ms: caller.member.access_end_ms,
+    };
+    let invitee_standing = match caller.member_of(&offer.invitee).map(|member| member.status) {
+        None => InviteeStanding::New,
+        Some(MemberStatus::Active) => InviteeStanding::Admitted,
+        Some(MemberStatus::Removed | MemberStatus::Expired | MemberStatus::Pending) => {
+            InviteeStanding::Removed
+        }
+    };
+    let mut records = records_store::load(pool).await?;
+    let issued = records
+        .ledger
+        .issue(
+            InvitationDraft {
+                charter,
+                title: offer.title.clone(),
+                anchor,
+                relay: view.server.clone(),
+                capabilities: offer.capabilities,
+                access_end_ms: offer.access_end_ms,
+                invitee: offer.invitee,
+                lifetime_ms: MAX_INVITATION_LIFETIME_MS,
+            },
+            standing,
+            invitee_standing,
+            InviterDevice {
+                device: inviter.device,
+                certificate: inviter.certificate,
+            },
+            scopes,
+            now_ms,
+        )
+        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
+    let placed =
+        runtime.request_space_proposal(caller.space, SpaceProposal::Signed(issued.admit))?;
+    pass_answer(placed, "queue the admission").await?;
+    records_store::save(pool, &records).await?;
+    Ok(issued.invitation)
+}
+
+/// The selected authorization view and charter of the shared space `space` in this vault.
+async fn space_authorization(
+    pool: &SqlitePool,
+    vault_id: &str,
+    space: SpaceId,
+) -> Result<(AuthorizationView, SignedCharter), CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let ctx = ganbaru_sync::local::space_contexts(&mut conn, vault_id)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the sync spaces: {error}")))?
+        .into_iter()
+        .find(|ctx| ctx.space == space)
+        .ok_or_else(|| CollaborationError::NotShared("the space is not held here".to_string()))?;
+    let engine = Engine::vault();
+    let view = engine
+        .authorization(&mut conn, &ctx)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space log: {error}")))?
+        .ok_or_else(|| CollaborationError::NotShared("the space has no log yet".to_string()))?;
+    let charter = engine
+        .charter(&mut conn, &ctx)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
+        .ok_or_else(|| CollaborationError::NotShared("the space has no charter".to_string()))?;
+    Ok((view, charter))
+}
+
+/// Sends `invitation` to its invitee's mailbox and returns whether it arrived. An invitee
+/// without a reachable mailbox gets the invitation as a code or QR instead, so a failed
+/// delivery is not an error.
+pub(super) async fn deliver_invitation(
+    pool: &SqlitePool,
+    person: &ganbaru_contacts::PersonKeyPair,
+    invitation: &SignedInvitation,
+    now_ms: i64,
+) -> bool {
+    let message = match invitation_message(invitation, now_ms) {
+        Ok(message) => message,
+        Err(error) => {
+            eprintln!("collaboration: wrap the invitation: {error}");
+            return false;
+        }
+    };
+    match super::pass::deposit_for_contact(pool, person, &invitation.invitation.invitee, &message)
+        .await
+    {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("collaboration: deliver the invitation: {error}");
+            false
+        }
+    }
 }
 
 /// Stops sharing the scope: the owner asks the anchoring device's sync pass to close the

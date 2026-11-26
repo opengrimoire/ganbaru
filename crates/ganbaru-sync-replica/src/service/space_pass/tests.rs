@@ -645,7 +645,7 @@ impl Pair {
         let answer = self
             .coordinator
             .runtime
-            .request_shared_space(project.to_string())
+            .request_shared_space(project_root(project))
             .expect("request shared space");
         self.coordinator.pass().await;
         let charter = answer
@@ -1231,7 +1231,7 @@ fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
         let answer = pair
             .coordinator
             .runtime
-            .request_shared_space("one".to_string())
+            .request_shared_space(project_root("one"))
             .expect("request shared space");
         pair.coordinator.pass().await;
         let refusal = answer
@@ -1870,4 +1870,12 @@ fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
         pair.member.pass().await;
         assert_eq!(pair.member.status().state(), SyncState::Idle);
     });
+}
+
+/// The scope root of the project row `key`.
+fn project_root(key: &str) -> ganbaru_sync_contracts::ScopeRoot {
+    ganbaru_sync_contracts::ScopeRoot {
+        kind: ganbaru_sync_contracts::ScopeKind::Project,
+        key: ganbaru_sync_contracts::RowKey::new(key).expect("project row key"),
+    }
 }

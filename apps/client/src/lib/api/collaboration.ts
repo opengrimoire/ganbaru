@@ -375,10 +375,42 @@ export function shareScope(scope: ScopeRef): Promise<void> {
   return invokeCollaboration("collaboration_share", () => undefined, { scope: scopeArg(scope) });
 }
 
-/** Invites a person to the scope. Refused with `no_mailbox` on a device that polls no person mailbox. */
-export function issueInvitation(scope: ScopeRef, personKey: string): Promise<void> {
-  return invokeCollaboration("collaboration_issue_invitation", () => undefined, {
-    request: { scope: scopeArg(scope), personKey },
+/** What the invitation offers the invitee. */
+export interface InvitationOffer {
+  /** The scope's name as the invitee sees it before joining. */
+  title: string;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+}
+
+/** An issued invitation, with its pasteable text for a code or QR when it did not reach the invitee's mailbox. */
+export interface IssuedInvitation {
+  id: string;
+  expiresAt: UtcTimestamp | null;
+  delivered: boolean;
+  text: string;
+}
+
+export function parseIssuedInvitation(value: unknown): IssuedInvitation {
+  const record = readRecord(value, "issued invitation");
+  return {
+    id: readInvitationId(record.id, "issued invitation.id"),
+    expiresAt: readNullable(record.expiresAt, "issued invitation.expiresAt", readUtcTimestamp),
+    delivered: readBoolean(record.delivered, "issued invitation.delivered"),
+    text: readString(record.text, "issued invitation.text"),
+  };
+}
+
+/** Invites a person to the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
+export function issueInvitation(scope: ScopeRef, personKey: string, offer: InvitationOffer): Promise<IssuedInvitation> {
+  return invokeCollaboration("collaboration_issue_invitation", parseIssuedInvitation, {
+    request: {
+      scope: scopeArg(scope),
+      personKey,
+      title: offer.title,
+      capabilities: offer.capabilities,
+      accessEndsAt: offer.accessEndsAt,
+    },
   });
 }
 

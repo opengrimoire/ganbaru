@@ -282,38 +282,86 @@ async fn removal_lets_anyone_leave_but_needs_manage_members_for_others_and_spare
 async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, true).await;
+    let runtime = SyncRuntime::default();
     let released = ShareableScopes::released();
     assert_eq!(
-        share(&pool, &project("p9"), &released).await.map_err(code),
+        share(&pool, &runtime, &project("p9"), &released)
+            .await
+            .map_err(code),
         Err("not_shareable")
     );
     assert_eq!(
-        share(&pool, &project("p1"), &released).await.map_err(code),
+        share(&pool, &runtime, &project("p1"), &released)
+            .await
+            .map_err(code),
         Err("not_shareable")
     );
 
     let open = ShareableScopes::for_tests(&[ScopeKind::Project]);
     assert_eq!(
-        share(&pool, &project("p1"), &open).await.map_err(code),
+        share(&pool, &runtime, &project("p1"), &open)
+            .await
+            .map_err(code),
         Err("refused")
     );
-    assert_eq!(
-        share(&pool, &project("p9"), &open).await.map_err(code),
-        Err("unavailable")
-    );
+    assert_eq!(runtime.answer_queued_for_tests("none", Ok(())).0, 0);
+}
+
+#[tokio::test]
+async fn a_share_the_pass_refuses_names_the_reason() {
+    let pool = migrated_memory_pool().await;
+    let runtime = SyncRuntime::default();
+    let open = ShareableScopes::for_tests(&[ScopeKind::Project]);
+    let refuse = async {
+        loop {
+            if runtime
+                .answer_queued_for_tests("the root has rows it cannot restate", Ok(()))
+                .0
+                > 0
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let target = project("p9");
+    let (shared, ()) = tokio::join!(share(&pool, &runtime, &target, &open), refuse);
+    match shared {
+        Err(CollaborationError::Refused(reason)) => {
+            assert!(reason.contains("cannot restate"), "{reason}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
 }
 
 #[tokio::test]
 async fn issuing_needs_the_mailbox_device_and_the_invite_capability() {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, true).await;
-    let owner = person(1);
-    assert_eq!(
-        issue_invitation(&pool, &project("p1"), &owner, NOW)
+    let runtime = SyncRuntime::default();
+    let open = ShareableScopes::for_tests(&[ScopeKind::Project]);
+    let commenter = PersonKeyPair::from_seed(&[3; 32]).unwrap();
+    let owner = PersonKeyPair::from_seed(&[1; 32]).unwrap();
+    let device = DeviceKeyPair::generate().unwrap().1;
+    let issue = async |key: &PersonKeyPair| {
+        let offer = InvitationOffer {
+            target: project("p1"),
+            invitee: person(7),
+            title: "Shared".to_string(),
+            capabilities: Capabilities::COMMENT,
+            access_end_ms: None,
+        };
+        let inviter = InvitingDevice {
+            person: key,
+            device: &device,
+            certificate: certificate(key, &device),
+            endpoints: Vec::new(),
+        };
+        issue_invitation(&pool, &runtime, "vault-2", &offer, inviter, &open, NOW)
             .await
-            .map_err(code),
-        Err("no_mailbox")
-    );
+            .map_err(code)
+    };
+    assert_eq!(issue(&owner).await, Err("no_mailbox"));
     let created = PersonMailbox {
         relay: RelayAddress::parse("relay.example.org:7443").unwrap(),
         relay_pin: [9; 32],
@@ -322,18 +370,27 @@ async fn issuing_needs_the_mailbox_device_and_the_invite_capability() {
         seen: Vec::new(),
     };
     assert!(mailbox::insert(&pool, &created).await.unwrap());
+    assert_eq!(issue(&commenter).await, Err("not_permitted"));
     assert_eq!(
-        issue_invitation(&pool, &project("p1"), &person(3), NOW)
-            .await
-            .map_err(code),
-        Err("not_permitted")
+        issue(&owner).await,
+        Err("not_shared"),
+        "a space with no log here is not issued for"
     );
-    assert_eq!(
-        issue_invitation(&pool, &project("p1"), &owner, NOW)
-            .await
-            .map_err(code),
-        Err("unavailable")
-    );
+}
+
+/// A certificate `person` signs for `device`, as the issue command builds one.
+fn certificate(person: &PersonKeyPair, device: &DeviceKeyPair) -> SignedDeviceCertificate {
+    crate::collaboration::commands::desktop_certificate(
+        person,
+        "anchor.desktop".to_string(),
+        device,
+        b"tls certificate",
+        ganbaru_sync_contracts::EncryptionKeyPair::generate()
+            .unwrap()
+            .public_key(),
+        NOW,
+    )
+    .unwrap()
 }
 
 #[tokio::test]

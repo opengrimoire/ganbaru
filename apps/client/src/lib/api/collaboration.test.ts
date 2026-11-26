@@ -174,6 +174,26 @@ describe("scoped collaboration client", () => {
     });
   });
 
+  it("sends the offer of an invitation and reads back whether it was delivered", async () => {
+    const answer = { id: issued.id, expiresAt: issued.expiresAt, delivered: false, text: "ganbaru-invite:abc" };
+    invokeMock.mockResolvedValue(answer);
+    const { issueInvitation } = await import("./collaboration");
+    const offer = { title: "Plans", capabilities: ["comment" as const], accessEndsAt: null };
+    await expect(issueInvitation(scope, member.personKey, offer)).resolves.toEqual(answer);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_issue_invitation", {
+      request: { scope, personKey: member.personKey, title: "Plans", capabilities: ["comment"], accessEndsAt: null },
+    });
+  });
+
+  it.each([
+    ["a malformed id", { id: "XYZ", expiresAt: null, delivered: true, text: "t" }],
+    ["a missing delivery flag", { id: issued.id, expiresAt: null, text: "t" }],
+    ["a missing text", { id: issued.id, expiresAt: null, delivered: true }],
+  ])("refuses an issued invitation with %s", async (_label, value) => {
+    const { parseIssuedInvitation } = await import("./collaboration");
+    expect(() => parseIssuedInvitation(value)).toThrow();
+  });
+
   it.each([
     ["not_shareable", "shareScope"],
     ["no_mailbox", "issueInvitation"],
@@ -185,7 +205,9 @@ describe("scoped collaboration client", () => {
     const call =
       name === "shareScope" || name === "stopSharingScope"
         ? client[name](scope)
-        : client[name](scope, member.personKey);
+        : name === "issueInvitation"
+          ? client.issueInvitation(scope, member.personKey, { title: "Plans", capabilities: [], accessEndsAt: null })
+          : client[name](scope, member.personKey);
     await expect(call).rejects.toMatchObject({ code });
   });
 });

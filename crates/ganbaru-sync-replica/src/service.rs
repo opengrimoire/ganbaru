@@ -192,8 +192,8 @@ pub struct RuntimeState {
     /// space.
     #[cfg(desktop)]
     checkpoint_uploads: Mutex<Vec<checkpoint_upload::CheckpointUploadRequest>>,
-    /// Requests of tests to found a shared space, waiting for the anchor pass.
-    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    /// Requests to found a shared space, waiting for the anchor pass.
+    #[cfg(desktop)]
     shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
     /// Shared spaces this device was asked to stop sharing, until each closes.
     #[cfg(desktop)]
@@ -201,7 +201,7 @@ pub struct RuntimeState {
     /// Person entries the collaboration commands asked to propose, waiting for the pass of
     /// their space.
     #[cfg(desktop)]
-    space_proposals: Mutex<Vec<(SpaceId, SpaceProposal)>>,
+    space_proposals: Mutex<Vec<(SpaceId, QueuedSpaceProposal)>>,
     /// What the last pass found of each shared space.
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
@@ -255,7 +255,7 @@ impl Default for RuntimeState {
             authority: Mutex::default(),
             #[cfg(desktop)]
             checkpoint_uploads: Mutex::default(),
-            #[cfg(all(desktop, any(test, feature = "test-support")))]
+            #[cfg(desktop)]
             shared_spaces: Mutex::default(),
             #[cfg(desktop)]
             stopping: Mutex::default(),
@@ -442,14 +442,16 @@ impl RuntimeState {
         }
     }
 
-    /// Asks the anchor pass of the coordinator to found a shared space rooted at the project
-    /// row `root`, anchored by this device, with every linked device enrolled, and wakes the
-    /// service. The answer is the charter of the space, which each linked device installs
-    /// with [`install_shared_charter`] once its personal log holds the bind.
-    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    /// Asks the anchor pass of the coordinator to found a shared space rooted at `root`,
+    /// anchored by this device, with every linked device enrolled, and wakes the service. The
+    /// answer is the charter of the space. A device whose pass cannot found one, because it
+    /// does not coordinate or its personal writer is not ready, answers with an error. The
+    /// caller checks that the build opens the root's kind; the founding refuses a root whose
+    /// rows the baseline cannot restate.
+    #[cfg(desktop)]
     pub fn request_shared_space(
         &self,
-        root: String,
+        root: ganbaru_sync_contracts::ScopeRoot,
     ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
     {
         let (reply, receiver) = oneshot::channel();
@@ -493,27 +495,30 @@ impl RuntimeState {
     /// Asks the pass of the shared space `space` to place `proposal` in the space's outbox,
     /// where the anchor's own pass or the next exchange with it sequences it, and wakes the
     /// service. Only the device-signed person entries a member change needs are accepted:
-    /// `PersonAccess` and `PersonRemove`. The anchor judges the signer's capabilities when it
-    /// sequences the entry; a request the pass cannot place, because this device is not live in
-    /// the space's selected log, waits for a later pass.
+    /// `PersonAccess`, `PersonRemove`, and an already signed `PersonAdmit` an issued
+    /// invitation carries. The anchor judges the signer's capabilities when it sequences the
+    /// entry; a request the pass cannot place, because this device is not live in the space's
+    /// selected log, waits for a later pass. The receiver answers once the proposal is in the
+    /// outbox, which survives a restart, or with why the pass dropped it.
     #[cfg(desktop)]
     pub fn request_space_proposal(
         &self,
         space: SpaceId,
         proposal: SpaceProposal,
-    ) -> Result<(), String> {
+    ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
         proposal.check(space)?;
+        let (reply, receiver) = oneshot::channel();
         self.space_proposals
             .lock()
             .map_err(|_| "sync space proposal lock is unavailable".to_string())?
-            .push((space, proposal));
+            .push((space, QueuedSpaceProposal { proposal, reply }));
         self.now.notify_one();
-        Ok(())
+        Ok(receiver)
     }
 
     /// Takes the proposals waiting for the pass of `space`.
     #[cfg(desktop)]
-    fn take_space_proposals(&self, space: SpaceId) -> Vec<SpaceProposal> {
+    fn take_space_proposals(&self, space: SpaceId) -> Vec<QueuedSpaceProposal> {
         let Ok(mut waiting) = self.space_proposals.lock() else {
             return Vec::new();
         };
@@ -526,13 +531,51 @@ impl RuntimeState {
 
     /// Puts proposals the pass of `space` could not place back in the queue.
     #[cfg(desktop)]
-    fn return_space_proposals(&self, space: SpaceId, proposals: Vec<SpaceProposal>) {
+    fn return_space_proposals(&self, space: SpaceId, proposals: Vec<QueuedSpaceProposal>) {
         if let Ok(mut waiting) = self.space_proposals.lock() {
             waiting.extend(proposals.into_iter().map(|proposal| (space, proposal)));
         }
     }
 
-    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    /// Answers every waiting founding request with `reason`, for a pass that cannot found a
+    /// space, so no caller waits on a request no pass takes.
+    #[cfg(desktop)]
+    fn refuse_shared_space_requests(&self, reason: &str) {
+        for request in self.take_shared_space_requests() {
+            let _ = request.reply.send(Err(reason.to_string()));
+        }
+    }
+
+    /// Answers every queued founding request with `reason` and every queued space proposal with
+    /// `proposals`, returning how many founding requests it refused and the proposals it
+    /// answered, for tests that stand in for the pass.
+    #[cfg(all(desktop, feature = "test-support"))]
+    pub fn answer_queued_for_tests(
+        &self,
+        reason: &str,
+        proposals: Result<(), String>,
+    ) -> (usize, Vec<(SpaceId, SpaceProposal)>) {
+        let founding = self.take_shared_space_requests();
+        let refused = founding.len();
+        for request in founding {
+            let _ = request.reply.send(Err(reason.to_string()));
+        }
+        let waiting = self
+            .space_proposals
+            .lock()
+            .map(|mut waiting| std::mem::take(&mut *waiting))
+            .unwrap_or_default();
+        let answered = waiting
+            .into_iter()
+            .map(|(space, queued)| {
+                let _ = queued.reply.send(proposals.clone());
+                (space, queued.proposal)
+            })
+            .collect();
+        (refused, answered)
+    }
+
+    #[cfg(desktop)]
     fn take_shared_space_requests(&self) -> Vec<space_pass::SharedSpaceRequest> {
         self.shared_spaces
             .lock()
@@ -716,15 +759,22 @@ impl SpaceProposal {
         }
     }
 
-    /// Refuses an entry other than a person access change or removal, and a signed proposal
-    /// for another space.
+    /// Refuses an entry other than a person access change or removal or a signed admit, and a
+    /// signed proposal for another space.
     fn check(&self, space: SpaceId) -> Result<(), String> {
         use ganbaru_sync_contracts::Entry;
-        if !matches!(
-            self.entry(),
-            Entry::PersonAccess(_) | Entry::PersonRemove(_)
-        ) {
-            return Err("only a person access change or removal may be requested".to_string());
+        let allowed = match self {
+            Self::Sign(entry) => matches!(entry, Entry::PersonAccess(_) | Entry::PersonRemove(_)),
+            Self::Signed(signed) => matches!(
+                signed.proposal.entry,
+                Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::PersonAdmit(_)
+            ),
+        };
+        if !allowed {
+            return Err(
+                "only a person access change, removal, or signed admit may be requested"
+                    .to_string(),
+            );
         }
         if let Self::Signed(signed) = self
             && signed.proposal.space != space
@@ -733,6 +783,13 @@ impl SpaceProposal {
         }
         Ok(())
     }
+}
+
+/// A person entry waiting for the pass of its space, with where the placement answer goes.
+#[cfg(desktop)]
+struct QueuedSpaceProposal {
+    proposal: SpaceProposal,
+    reply: oneshot::Sender<Result<(), String>>,
 }
 
 /// A proposal a linked device sent through the hub, with where its answer goes.
@@ -1464,12 +1521,7 @@ impl ServiceState {
             for request in runtime.take_authority_requests() {
                 request.answer(Err("sync is not ready on this device".to_string()));
             }
-            #[cfg(any(test, feature = "test-support"))]
-            for request in runtime.take_shared_space_requests() {
-                let _ = request
-                    .reply
-                    .send(Err("sync is not ready on this device".to_string()));
-            }
+            runtime.refuse_shared_space_requests("sync is not ready on this device");
         }
         self.publish(host, runtime, view);
         runtime
@@ -1878,7 +1930,7 @@ impl ServiceState {
                         &VersionVector::new(),
                     )
                     .await;
-                #[cfg(all(desktop, any(test, feature = "test-support")))]
+                #[cfg(desktop)]
                 self.spaces
                     .found_requested(
                         &session,
@@ -1896,6 +1948,10 @@ impl ServiceState {
                 for request in runtime.take_proposal_requests(|_| true) {
                     let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
                 }
+                #[cfg(desktop)]
+                runtime.refuse_shared_space_requests(
+                    "this device is not ready to anchor a new shared space",
+                );
             }
             #[cfg(desktop)]
             session
@@ -1909,6 +1965,9 @@ impl ServiceState {
             #[cfg(desktop)]
             {
                 runtime.stability.clear();
+                runtime.refuse_shared_space_requests(
+                    "a shared space is founded on the device that coordinates the vault",
+                );
                 // A linked anchor sequences what members proposed to its listener directly,
                 // also while the coordinator is away.
                 let ready = match linked_anchor_ready {

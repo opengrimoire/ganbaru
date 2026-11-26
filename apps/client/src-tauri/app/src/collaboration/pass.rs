@@ -396,7 +396,7 @@ async fn send_acceptance(
 ) -> Result<(), String> {
     let message =
         acceptance_message(&pending.acceptance, now_ms).map_err(|error| error.to_string())?;
-    deposit_for_contact(context, &pending.inviter, &message).await
+    deposit_for_contact(context.pool, context.key, &pending.inviter, &message).await
 }
 
 /// Has the sync service upload the checkpoint of the enrolled `device` that accepted through
@@ -427,21 +427,22 @@ async fn send_checkpoint_grant(
     let now_ms = Utc::now().timestamp_millis();
     let message =
         checkpoint_grant_message(&grant, invitation, now_ms).map_err(|error| error.to_string())?;
-    deposit_for_contact(context, &invitation.invitee, &message).await?;
+    deposit_for_contact(context.pool, context.key, &invitation.invitee, &message).await?;
     resends::record_grant(context.pool, &id, now_ms).await
 }
 
 /// Seals `message` for the contact `person` and leaves it in the mailbox their card names.
-async fn deposit_for_contact(
-    context: &PassContext<'_>,
+pub(super) async fn deposit_for_contact(
+    pool: &SqlitePool,
+    key: &PersonKeyPair,
     person: &PersonPublicKey,
     message: &MailboxMessage,
 ) -> Result<(), String> {
-    let address = contact_address(context.pool, person)
+    let address = contact_address(pool, person)
         .await
         .map_err(|error| error.into_message())?;
     let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
-    let sealed = seal_for_contact(message, context.key, &mailbox, &address.encryption_key)
+    let sealed = seal_for_contact(message, key, &mailbox, &address.encryption_key)
         .map_err(|error| format!("seal the message: {error}"))?;
     let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
     deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed)

@@ -37,12 +37,12 @@ use std::time::{Duration, Instant};
 mod enrollment;
 #[cfg(desktop)]
 mod follow_anchor;
-#[cfg(all(desktop, any(test, feature = "test-support")))]
+#[cfg(desktop)]
 mod founding;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(desktop, any(test, feature = "test-support")))]
+#[cfg(desktop)]
 pub(super) use founding::SharedSpaceRequest;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use founding::install_shared_charter;
@@ -1357,12 +1357,22 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         {
             let space = self.session.ctx.space;
             let requested = self.runtime.take_space_proposals(space);
-            if !requested.is_empty()
-                && let Err(error) =
-                    enrollment::place_requested(self.session, &view, requested.clone()).await
-            {
-                self.runtime.return_space_proposals(space, requested);
-                return Err(error);
+            if !requested.is_empty() {
+                let proposals = requested
+                    .iter()
+                    .map(|queued| queued.proposal.clone())
+                    .collect();
+                match enrollment::place_requested(self.session, &view, proposals).await {
+                    Ok(outcomes) => {
+                        for (queued, outcome) in requested.into_iter().zip(outcomes) {
+                            let _ = queued.reply.send(outcome);
+                        }
+                    }
+                    Err(error) => {
+                        self.runtime.return_space_proposals(space, requested);
+                        return Err(error);
+                    }
+                }
             }
         }
         #[cfg(desktop)]

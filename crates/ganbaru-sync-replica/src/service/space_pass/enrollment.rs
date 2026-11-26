@@ -520,13 +520,14 @@ pub(super) async fn remove_dropped<H: SyncHost>(
 /// Places the person entries the collaboration commands requested for the space whose selected
 /// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
 /// log's charter, and an entry the outbox already holds is not queued twice. A signed proposal
-/// for another charter is dropped, since the anchor would refuse it.
+/// for another charter is dropped, since the anchor would refuse it. Returns the outcome of each
+/// request in order: placed or already queued, or why it was dropped.
 #[cfg(desktop)]
 pub(super) async fn place_requested<H: SyncHost>(
     session: &Session<'_, H>,
     view: &AuthorizationView,
     requested: Vec<crate::service::SpaceProposal>,
-) -> Result<(), String> {
+) -> Result<Vec<Result<(), String>>, String> {
     use crate::service::SpaceProposal;
     let keys = session.keys.clone();
     let vault_id = session.files.vault_id.clone();
@@ -538,18 +539,22 @@ pub(super) async fn place_requested<H: SyncHost>(
     let path = session.space_files.outbox_path();
     blocking(move || {
         let mut outbox = Outbox::load(&path)?;
+        let mut outcomes = Vec::with_capacity(requested.len());
         for request in requested {
             if outbox
                 .entries()
                 .iter()
                 .any(|queued| queued.proposal.proposal.entry == *request.entry())
             {
+                outcomes.push(Ok(()));
                 continue;
             }
             let proposal = match request {
                 SpaceProposal::Signed(signed) => {
                     if signed.proposal.charter != charter {
-                        eprintln!("sync: a requested proposal names another charter; dropped");
+                        outcomes.push(Err(
+                            "the proposal names another charter of the space".to_string()
+                        ));
                         continue;
                     }
                     signed
@@ -567,8 +572,9 @@ pub(super) async fn place_requested<H: SyncHost>(
                 .map_err(|error| format!("sign the requested person entry: {error}"))?,
             };
             outbox.add(proposal)?;
+            outcomes.push(Ok(()));
         }
-        Ok(())
+        Ok(outcomes)
     })
     .await
 }

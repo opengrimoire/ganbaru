@@ -463,11 +463,45 @@ impl RuntimeState {
         root: ganbaru_sync_contracts::ScopeRoot,
     ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
     {
+        self.queue_founding(root, None)
+    }
+
+    /// Asks the pass of the shared space `parent`, which this device anchors, to found a child
+    /// space rooted at `root`, a row that lives in `parent`, and wakes the service. The parent's
+    /// log sequences the bind with `membership`: [`SpaceMembership::Inherit`] gives the child
+    /// every person of the parent, [`SpaceMembership::Explicit`] only the people the child
+    /// admits itself. The answer is the charter of the child. A pass that does not hold
+    /// `parent`, or that may not sequence in it, answers with an error.
+    ///
+    /// [`SpaceMembership::Inherit`]: ganbaru_sync_contracts::SpaceMembership::Inherit
+    /// [`SpaceMembership::Explicit`]: ganbaru_sync_contracts::SpaceMembership::Explicit
+    #[cfg(desktop)]
+    pub fn request_child_space(
+        &self,
+        root: ganbaru_sync_contracts::ScopeRoot,
+        parent: SpaceId,
+        membership: ganbaru_sync_contracts::SpaceMembership,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
+        self.queue_founding(root, Some(space_pass::ChildOf { parent, membership }))
+    }
+
+    #[cfg(desktop)]
+    fn queue_founding(
+        &self,
+        root: ganbaru_sync_contracts::ScopeRoot,
+        child_of: Option<space_pass::ChildOf>,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
         let (reply, receiver) = oneshot::channel();
         self.shared_spaces
             .lock()
             .map_err(|_| "sync shared space lock is unavailable".to_string())?
-            .push(space_pass::SharedSpaceRequest { root, reply });
+            .push(space_pass::SharedSpaceRequest {
+                root,
+                child_of,
+                reply,
+            });
         self.now.notify_one();
         Ok(receiver)
     }
@@ -680,9 +714,24 @@ impl RuntimeState {
 
     #[cfg(desktop)]
     fn take_shared_space_requests(&self) -> Vec<space_pass::SharedSpaceRequest> {
+        self.take_founding_requests(|_| true)
+    }
+
+    /// Takes the queued founding requests `wanted` selects and leaves the others queued.
+    #[cfg(desktop)]
+    fn take_founding_requests(
+        &self,
+        wanted: impl Fn(&space_pass::SharedSpaceRequest) -> bool,
+    ) -> Vec<space_pass::SharedSpaceRequest> {
         self.shared_spaces
             .lock()
-            .map(|mut requests| std::mem::take(&mut *requests))
+            .map(|mut requests| {
+                let (taken, kept) = std::mem::take(&mut *requests)
+                    .into_iter()
+                    .partition(|request| wanted(request));
+                *requests = kept;
+                taken
+            })
             .unwrap_or_default()
     }
 
@@ -2040,7 +2089,7 @@ impl ServiceState {
                         &manager,
                         &mut self.writer,
                         &self.records,
-                        runtime.take_shared_space_requests(),
+                        runtime.take_founding_requests(|request| request.child_of.is_none()),
                     )
                     .await;
             } else {

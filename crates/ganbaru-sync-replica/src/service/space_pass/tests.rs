@@ -33,7 +33,9 @@ use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
 use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
-use ganbaru_sync_contracts::{OrderKey, SignedCharter, SpaceId, SpaceKind, sign_charter};
+use ganbaru_sync_contracts::{
+    OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, sign_charter,
+};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -1251,6 +1253,129 @@ fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
         assert!(refusal.contains("message-a"), "{refusal}");
         let after = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
         assert_eq!(after.revision, before.revision, "nothing was proposed");
+    });
+}
+
+/// The membership the replica of `device` records for `space`, from the bind that founded it.
+async fn recorded_membership(device: &Device, space: SpaceId) -> Option<(SpaceId, String)> {
+    let row: Option<(Option<Vec<u8>>, String)> =
+        sqlx::query_as("SELECT parent_space_id, membership FROM sync_spaces WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(&device.pool)
+            .await
+            .expect("read the space");
+    row.and_then(|(parent, membership)| {
+        Some((
+            SpaceId::from_slice(&parent?).expect("parent id"),
+            membership,
+        ))
+    })
+}
+
+#[test]
+fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("one", 0).await;
+        for folder in ["folder-a", "folder-b"] {
+            sqlx::query(
+                "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
+                 VALUES (?1, 'one', ?1, ?2, ?2)",
+            )
+            .bind(folder)
+            .bind(TIMESTAMP)
+            .execute(&pair.coordinator.pool)
+            .await
+            .expect("insert a notes folder");
+        }
+        pair.settle().await;
+        let project = pair.share("one").await;
+        pair.settle().await;
+        let parent = project.charter.space;
+        let before = view_of(&pair.coordinator, parent).await;
+        let folder_root = |key: &str| ganbaru_sync_contracts::ScopeRoot {
+            kind: ganbaru_sync_contracts::ScopeKind::NotesFolder,
+            key: ganbaru_sync_contracts::RowKey::new(key.to_string()).expect("row key"),
+        };
+        for (folder, membership, stored) in [
+            ("folder-a", SpaceMembership::Inherit, "inherit"),
+            ("folder-b", SpaceMembership::Explicit, "explicit"),
+        ] {
+            let answer = pair
+                .coordinator
+                .runtime
+                .request_child_space(folder_root(folder), parent, membership)
+                .expect("request a child space");
+            pair.coordinator.pass().await;
+            let child = answer
+                .await
+                .expect("founding answered")
+                .expect("found the child space");
+            assert!(
+                matches!(
+                    &child.charter.kind,
+                    SpaceKind::Shared { parent: named, .. } if *named == parent
+                ),
+                "the child's charter names the shared space as its parent"
+            );
+            pair.settle().await;
+            assert_eq!(
+                recorded_membership(&pair.coordinator, child.charter.space).await,
+                Some((parent, stored.to_string())),
+                "the parent's log binds {folder} with its membership"
+            );
+        }
+        let after = view_of(&pair.coordinator, parent).await;
+        assert!(
+            after.revision >= before.revision + 2,
+            "the shared log sequenced both binds"
+        );
+        let personal = view_of(&pair.coordinator, SpaceId::personal(VAULT_ID)).await;
+
+        // A root that lives in the personal space is not a child of the shared space.
+        pair.coordinator.add_project("two", 1).await;
+        sqlx::query(
+            "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
+             VALUES ('folder-c', 'two', 'folder-c', ?1, ?1)",
+        )
+        .bind(TIMESTAMP)
+        .execute(&pair.coordinator.pool)
+        .await
+        .expect("insert a notes folder");
+        pair.settle().await;
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_child_space(folder_root("folder-c"), parent, SpaceMembership::Inherit)
+            .expect("request a child space");
+        pair.coordinator.pass().await;
+        let refusal = answer
+            .await
+            .expect("founding answered")
+            .expect_err("a root outside the parent is refused");
+        assert!(refusal.contains("bind the shared space"), "{refusal}");
+        // A parent this device holds no log of is refused without waiting.
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_child_space(
+                folder_root("folder-c"),
+                SpaceId::from_bytes([0x5a; 16]),
+                SpaceMembership::Inherit,
+            )
+            .expect("request a child space");
+        pair.coordinator.pass().await;
+        answer
+            .await
+            .expect("founding answered")
+            .expect_err("an unknown parent is refused");
+        assert_eq!(
+            view_of(&pair.coordinator, SpaceId::personal(VAULT_ID))
+                .await
+                .revision,
+            personal.revision,
+            "a child founding proposes nothing in the personal log"
+        );
     });
 }
 

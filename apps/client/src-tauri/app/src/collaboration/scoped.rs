@@ -826,7 +826,13 @@ pub(super) async fn share(
             .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?,
     };
     let founded = runtime.request_shared_space(root)?;
-    pass_answer(founded, "found the shared space").await?;
+    let charter = pass_answer(founded, "found the shared space").await?;
+    // The space exists either way; a context the write misses follows on the next pass.
+    if let Err(error) =
+        super::scope_context::publish_space_context(pool, &charter.charter.space).await
+    {
+        eprintln!("collaboration: scope context of the shared space: {error}");
+    }
     Ok(())
 }
 

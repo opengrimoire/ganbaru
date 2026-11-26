@@ -11,6 +11,8 @@ pub(crate) mod mailbox;
 #[cfg(desktop)]
 mod pass;
 #[cfg(desktop)]
+mod scope_context;
+#[cfg(desktop)]
 pub(crate) mod scoped;
 
 #[cfg(desktop)]
@@ -177,14 +179,67 @@ pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Publishes this person's member directory rows from the current profile. It runs with every
-/// mailbox pass and join change, so a profile rename reaches the shared spaces within one pass
-/// interval, and a new join gets its row once the join pass reports it.
+/// Publishes this person's member directory rows from the current profile, then the scope
+/// context of the spaces they manage and the shells of the spaces they joined. It runs with
+/// every mailbox pass and join change, so a profile or ancestor rename reaches the shared
+/// spaces within one pass interval, and a new join gets its row and shell once the join pass
+/// reports it.
 #[cfg(desktop)]
 async fn publish_member_rows<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = scoped::reconcile_member_rows(app).await {
         eprintln!("collaboration: publish member rows: {error}");
     }
+    reconcile_scope_context(app).await;
+}
+
+/// Refreshes the scope context this person manages and the shells of their joined spaces.
+#[cfg(desktop)]
+async fn reconcile_scope_context<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+        return;
+    };
+    match crate::contacts::identity::load_identity_row(&pool).await {
+        Ok(Some(identity)) => {
+            if let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
+                && let Err(error) = scope_context::refresh_scope_context(
+                    &pool,
+                    &own,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+                .await
+            {
+                eprintln!("collaboration: publish scope context: {error}");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("collaboration: read the person identity: {error}"),
+    }
+    fill_member_shells(app, &pool).await;
+}
+
+/// Fills or refreshes the shells of the person's joined spaces, and tells windows when one
+/// changed.
+#[cfg(desktop)]
+async fn fill_member_shells<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool) {
+    match scope_context::fill_member_shells(pool).await {
+        Ok(true) => emit_changed(app),
+        Ok(false) => {}
+        Err(error) => eprintln!("collaboration: fill shared root shells: {error}"),
+    }
+}
+
+/// Refreshes the shells of joined spaces after a sync pass applied scope context rows.
+#[cfg(desktop)]
+pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String]) {
+    if !scope_context::applied_scope_context(tables) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(pool) = crate::contacts::contacts_pool(&app).await {
+            fill_member_shells(&app, &pool).await;
+        }
+    });
 }
 
 /// Creates the person mailbox on the relay a setup code names and stores it as the one this

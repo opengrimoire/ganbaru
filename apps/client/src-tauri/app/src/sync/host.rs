@@ -590,6 +590,8 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     fn emit_applied(&self, tables: Vec<String>) {
         crate::distractions::rule_store::on_sync_changes(self, &tables);
         crate::chat::authority_epoch::on_sync_changes(self, &tables);
+        #[cfg(desktop)]
+        crate::collaboration::on_sync_changes(self, &tables);
         emit_applied(self, tables);
     }
 

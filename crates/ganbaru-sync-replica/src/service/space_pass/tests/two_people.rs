@@ -9,14 +9,15 @@
 //! driven from here, since no service step runs it yet.
 
 use super::*;
+use crate::authority;
 use crate::keys::ensure_encryption_key;
 use crate::relay::fetch_relay_checkpoint;
 use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
-use crate::service::SpaceProposal;
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
 use crate::service::resends;
+use crate::service::{SpaceProposal, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::limits::MIN_REGRANT_SPACING_MS;
 use ganbaru_collaboration::{
@@ -199,7 +200,7 @@ impl NetworkDialer {
         loop {
             tokio::select! {
                 answer = &mut response => return Ok(answer),
-                () = target.runtime.now.notified() => target.pass().await,
+                () = target.runtime.now.notified() => target.pass_unless_running().await,
             }
         }
     }
@@ -1575,5 +1576,282 @@ fn a_left_join_names_no_anchor_endpoint_to_dial() {
                 .iter()
                 .all(|dial| dial.fingerprint != alice_fingerprint)
         );
+    });
+}
+
+const BOB_ENDPOINT: &str = "192.168.50.3:43821";
+
+/// Bob's desktop admin key for `space`, the key his accepted answer names.
+async fn taking_key(bob: &Person, space: SpaceId) -> AdminPublicKey {
+    crate::service::ensure_space_admin_key(&bob.device.host, bob.vault_id, space)
+        .await
+        .expect("Bob's admin key of the space")
+}
+
+/// The offer Alice's anchor acts on for Bob's desktop, ending at `expires_at_ms`.
+fn offer_to(bob: &Person, admin_key: AdminPublicKey, expires_at_ms: i64) -> TransferRequest {
+    TransferRequest::Offer {
+        candidate: bob.key().public_key(),
+        device_id: BOB.to_string(),
+        admin_key,
+        endpoints: vec![BOB_ENDPOINT.to_string()],
+        expires_at_ms,
+    }
+}
+
+/// Changes what `person` holds in `space` through the pass of `by`, which signs the entry.
+async fn set_access(
+    by: &Person,
+    space: SpaceId,
+    person: PersonPublicKey,
+    capabilities: Capabilities,
+) {
+    by.device
+        .runtime
+        .request_space_proposal(
+            space,
+            SpaceProposal::Sign(Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+                person_key: person,
+                capabilities,
+                expires_at_ms: None,
+            })),
+        )
+        .expect("request the access change");
+    by.device.pass().await;
+}
+
+/// Alice offers her space to Bob, who joined with full access, and Bob takes it: Alice's anchor
+/// makes his desktop an admin with the key his answer named, his desktop seals the take, and
+/// Alice learns it by dialing him at the endpoint the answer carried. Bob then owns and
+/// anchors the space and sequences a later sharing change himself, and Alice is a member with
+/// full access.
+#[test]
+fn an_accepted_transfer_moves_ownership_to_the_candidate_desktop() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join(&inviter, &mut bob, &relay, Capabilities::ALL).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let alice_key = alice.key().public_key();
+        let bob_key = bob.key().public_key();
+        let admin_key = taking_key(&bob, space).await;
+        let expires_at_ms = now_ms() + DAY_MS;
+
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, expires_at_ms))
+            .expect("request the offer");
+        bob.device
+            .runtime
+            .request_transfer(space, TransferRequest::Take { expires_at_ms })
+            .expect("request the take");
+        settle_until(alice, &bob, "Alice's log naming Bob as owner", || async {
+            alice.view(space).await.owner == bob_key
+        })
+        .await;
+
+        let view = alice.view(space).await;
+        assert_eq!(view.anchor_device_id, BOB);
+        let access = alice.access(space, &alice_key).await;
+        assert!(access.member);
+        assert_eq!(access.capabilities, Capabilities::ALL);
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Completed)
+        );
+        assert_eq!(
+            bob.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Completed)
+        );
+        assert!(
+            network
+                .dials()
+                .iter()
+                .any(|dial| dial.reached(&fingerprint_of(&bob.device), BOB_ENDPOINT))
+        );
+
+        let commenting = capabilities(&[Capabilities::COMMENT]);
+        set_access(&bob, space, alice_key, commenting).await;
+        assert_eq!(bob.view(space).await.anchor_device_id, BOB);
+        assert_eq!(bob.access(space, &alice_key).await.capabilities, commenting);
+        settle_until(alice, &bob, "Bob's change at Alice", || async {
+            alice.access(space, &alice_key).await.capabilities == commenting
+        })
+        .await;
+    });
+}
+
+/// An offer that expired is never sequenced, and one sequenced before its expiry is withdrawn
+/// once the expiry and the take grace passed: Alice's anchor demotes Bob's desktop, and Bob's
+/// take of an expired offer never seals.
+#[test]
+fn an_expired_transfer_offer_lapses_before_and_after_it_was_sequenced() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join(&inviter, &mut bob, &relay, Capabilities::ALL).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let alice_key = alice.key().public_key();
+        let admin_key = taking_key(&bob, space).await;
+
+        let expired = now_ms() - 1;
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, expired))
+            .expect("request the expired offer");
+        alice.device.pass().await;
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Lapsed)
+        );
+        assert!(!authority::is_admin(
+            &alice.view(space).await,
+            BOB,
+            &admin_key
+        ));
+
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, now_ms() + DAY_MS))
+            .expect("request the offer");
+        alice.device.pass().await;
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Offered)
+        );
+        assert!(authority::is_admin(
+            &alice.view(space).await,
+            BOB,
+            &admin_key
+        ));
+        settle_until(alice, &bob, "the offer at Bob", || async {
+            authority::is_admin(&bob.view(space).await, BOB, &admin_key)
+        })
+        .await;
+
+        let within_grace = now_ms() - 1;
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, within_grace))
+            .expect("request the offer within its grace");
+        alice.device.pass().await;
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Offered)
+        );
+
+        let past_grace = now_ms() - TAKE_GRACE_MS - 1;
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, past_grace))
+            .expect("request the offer past its grace");
+        bob.device
+            .runtime
+            .request_transfer(
+                space,
+                TransferRequest::Take {
+                    expires_at_ms: past_grace,
+                },
+            )
+            .expect("request the take");
+        settle_until(alice, &bob, "the demotion at Bob", || async {
+            !authority::is_admin(&bob.view(space).await, BOB, &admin_key)
+                && alice.device.runtime.transfer_progress(space) == Some(TransferProgress::Lapsed)
+        })
+        .await;
+        assert_eq!(
+            bob.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Lapsed)
+        );
+        let view = alice.view(space).await;
+        assert_eq!(view.owner, alice_key);
+        assert_eq!(view.anchor_device_id, ALICE);
+    });
+}
+
+/// A candidate narrowed before the offer is never offered the space, and one narrowed after it
+/// loses the offer: Alice's anchor demotes Bob's desktop, and his take never seals.
+#[test]
+fn a_narrowed_candidate_is_refused_before_and_after_the_offer() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join(&inviter, &mut bob, &relay, Capabilities::ALL).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let alice_key = alice.key().public_key();
+        let bob_key = bob.key().public_key();
+        let admin_key = taking_key(&bob, space).await;
+        let expires_at_ms = now_ms() + DAY_MS;
+        let commenting = capabilities(&[Capabilities::COMMENT]);
+        // The outbox takes an entry equal to one it holds as already placed, so the second
+        // narrowing differs from the first.
+        let editing = capabilities(&[Capabilities::COMMENT, Capabilities::EDIT_NOTES]);
+
+        set_access(alice, space, bob_key, commenting).await;
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, expires_at_ms))
+            .expect("request the offer");
+        alice.device.pass().await;
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Lapsed)
+        );
+        assert!(!authority::is_admin(
+            &alice.view(space).await,
+            BOB,
+            &admin_key
+        ));
+
+        set_access(alice, space, bob_key, Capabilities::ALL).await;
+        alice.device.runtime.end_transfer(space);
+        alice
+            .device
+            .runtime
+            .request_transfer(space, offer_to(&bob, admin_key, expires_at_ms))
+            .expect("request the offer again");
+        alice.device.pass().await;
+        assert_eq!(
+            alice.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Offered)
+        );
+
+        set_access(alice, space, bob_key, editing).await;
+        alice.device.pass().await;
+        settle_until(alice, &bob, "the narrowing and demotion at Bob", || async {
+            let view = bob.view(space).await;
+            !authority::is_admin(&view, BOB, &admin_key)
+                && bob.access(space, &bob_key).await.capabilities == editing
+                && alice.device.runtime.transfer_progress(space) == Some(TransferProgress::Lapsed)
+        })
+        .await;
+        bob.device
+            .runtime
+            .request_transfer(space, TransferRequest::Take { expires_at_ms })
+            .expect("request the take");
+        bob.device.pass().await;
+        alice.device.pass().await;
+        assert_ne!(
+            bob.device.runtime.transfer_progress(space),
+            Some(TransferProgress::Completed)
+        );
+        let view = alice.view(space).await;
+        assert_eq!(view.owner, alice_key);
+        assert_eq!(view.anchor_device_id, ALICE);
     });
 }

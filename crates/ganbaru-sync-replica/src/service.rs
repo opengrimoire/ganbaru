@@ -46,6 +46,7 @@ pub use hubs::{member_admission_source, member_hub};
 pub use space_pass::SpaceStatus;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use space_pass::install_shared_charter;
+pub use space_pass::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 use status::{DegradedReasons, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;
 
@@ -77,7 +78,7 @@ use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, Write
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
 use sqlx::SqlitePool;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -202,6 +203,10 @@ pub struct RuntimeState {
     /// their space.
     #[cfg(desktop)]
     space_proposals: Mutex<Vec<(SpaceId, QueuedSpaceProposal)>>,
+    /// Ownership transfers the collaboration pass asked for, by space, with where the last
+    /// pass of the space left each.
+    #[cfg(desktop)]
+    transfers: Mutex<BTreeMap<SpaceId, (TransferRequest, Option<TransferProgress>)>>,
     /// What the last pass found of each shared space.
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
@@ -261,6 +266,8 @@ impl Default for RuntimeState {
             stopping: Mutex::default(),
             #[cfg(desktop)]
             space_proposals: Mutex::default(),
+            #[cfg(desktop)]
+            transfers: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
             collaboration_changes: watch::Sender::new(0),
@@ -461,6 +468,70 @@ impl RuntimeState {
             .push(space_pass::SharedSpaceRequest { root, reply });
         self.now.notify_one();
         Ok(receiver)
+    }
+
+    /// Asks every pass of the shared space `space` to act on an accepted ownership transfer,
+    /// replacing an earlier request for the space, and wakes the service when the request is new
+    /// or changed. The request is not
+    /// durable: the caller keeps the accepted transfer and asks again after a restart, and
+    /// ends the request with [`Self::end_transfer`] once [`Self::transfer_progress`] reports it
+    /// completed or lapsed.
+    #[cfg(desktop)]
+    pub fn request_transfer(&self, space: SpaceId, request: TransferRequest) -> Result<(), String> {
+        request.check()?;
+        let mut transfers = self
+            .transfers
+            .lock()
+            .map_err(|_| "sync transfer lock is unavailable".to_string())?;
+        if transfers
+            .get(&space)
+            .is_some_and(|(kept, _)| *kept == request)
+        {
+            return Ok(());
+        }
+        transfers.insert(space, (request, None));
+        drop(transfers);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Where the last pass of `space` left its transfer request, `None` before a pass acted on
+    /// it or without a request.
+    #[cfg(desktop)]
+    pub fn transfer_progress(&self, space: SpaceId) -> Option<TransferProgress> {
+        self.transfers
+            .lock()
+            .ok()?
+            .get(&space)
+            .and_then(|(_, progress)| *progress)
+    }
+
+    /// Forgets the transfer request of `space`.
+    #[cfg(desktop)]
+    pub fn end_transfer(&self, space: SpaceId) {
+        if let Ok(mut transfers) = self.transfers.lock() {
+            transfers.remove(&space);
+        }
+    }
+
+    /// The transfer request waiting for the pass of `space`.
+    #[cfg(desktop)]
+    fn transfer_request(&self, space: SpaceId) -> Option<TransferRequest> {
+        self.transfers
+            .lock()
+            .ok()?
+            .get(&space)
+            .map(|(request, _)| request.clone())
+    }
+
+    /// Records what the pass of `space` did with its transfer request.
+    #[cfg(desktop)]
+    fn record_transfer_progress(&self, space: SpaceId, progress: TransferProgress) {
+        if let Ok(mut transfers) = self.transfers.lock()
+            && let Some((_, kept)) = transfers.get_mut(&space)
+        {
+            *kept = Some(progress);
+        }
     }
 
     /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
@@ -2687,6 +2758,23 @@ pub async fn ensure_admin_key<H: SyncHost>(
     blocking(move || {
         ensure_stored_admin_key(keys.as_ref(), &vault_id, &SpaceId::personal(&vault_id))
             .map(|admin| admin.public_key())
+    })
+    .await
+}
+
+/// The public half of this desktop's admin key for the shared space `space` of `vault_id`,
+/// created once. An accepted ownership transfer names it, so the owner's anchor offers the
+/// space to the key the take signs with.
+#[cfg(desktop)]
+pub async fn ensure_space_admin_key<H: SyncHost>(
+    host: &H,
+    vault_id: &str,
+    space: SpaceId,
+) -> Result<ganbaru_sync_contracts::AdminPublicKey, String> {
+    let keys = host.key_store()?;
+    let vault_id = vault_id.to_string();
+    blocking(move || {
+        ensure_stored_admin_key(keys.as_ref(), &vault_id, &space).map(|admin| admin.public_key())
     })
     .await
 }

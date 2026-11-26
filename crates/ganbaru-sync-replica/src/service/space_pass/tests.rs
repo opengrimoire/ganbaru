@@ -384,6 +384,15 @@ impl Device {
         self.pass_next().await;
     }
 
+    /// Runs one pass unless one already runs here, as when the pass of the device this one
+    /// dialed dials back; a service runs one pass at a time and its hub answers that dial
+    /// without one.
+    async fn pass_unless_running(&self) {
+        if let Ok(mut state) = self.state.try_lock() {
+            state.pass(&self.host, &self.runtime, &self.gate).await;
+        }
+    }
+
     /// Runs one pass and returns what the service waits for after it.
     async fn pass_next(&self) -> Next {
         let mut state = self.state.lock().await;

@@ -72,6 +72,16 @@ pub(crate) async fn ensure_admin_key<R: Runtime>(
     replica::ensure_admin_key(&AppHost::of(app), vault_id).await
 }
 
+/// The admin key this desktop holds for shared `space` of `vault_id`, created on first use.
+#[cfg(desktop)]
+pub(crate) async fn ensure_space_admin_key<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_id: &str,
+    space: ganbaru_sync_contracts::SpaceId,
+) -> Result<AdminPublicKey, String> {
+    replica::ensure_space_admin_key(&AppHost::of(app), vault_id, space).await
+}
+
 /// The admin key this desktop holds for `vault_id`, if any.
 #[cfg(desktop)]
 pub(crate) async fn stored_admin_key<R: Runtime>(

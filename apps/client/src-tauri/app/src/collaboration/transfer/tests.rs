@@ -34,6 +34,7 @@ fn taking() -> TakingDevice {
     TakingDevice {
         device_id: "candidate.desktop".to_string(),
         admin_key: AdminKeyPair::from_seed(&[8; 32]).unwrap().public_key(),
+        endpoints: vec!["192.168.1.20:43821".to_string()],
     }
 }
 
@@ -306,4 +307,56 @@ async fn an_expired_offer_is_dropped_and_cannot_be_answered() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn an_accepted_offer_stays_until_the_sync_service_reports_it_past_its_expiry() {
+    let owner_pool = shared_project(true).await;
+    let candidate_pool = shared_project(false).await;
+    let (offer, message) = offer_to_three(&owner_pool).await;
+    assert!(receive(&candidate_pool, 3, &message, NOW).await);
+    let pending = answer_offer(
+        &candidate_pool,
+        &key(3).public_key(),
+        &offer.id,
+        Some(taking()),
+        NOW + 1,
+    )
+    .await
+    .unwrap();
+    assert!(receive(&owner_pool, 1, &pending.message, NOW + 2).await);
+
+    let person = key(1);
+    let identity = LocalIdentity {
+        public_key: person.public_key(),
+        card_nonce: Some([7; 16]),
+        card_revision: 1,
+        key: None,
+    };
+    let runtime = SyncRuntime::default();
+    let scopes = ShareableScopes::released();
+    let pass_at = |now_ms| PassContext {
+        pool: &owner_pool,
+        identity: &identity,
+        key: &person,
+        runtime: &runtime,
+        device_id: "this.desktop",
+        scopes: &scopes,
+        now: at(now_ms),
+    };
+    let lapsed = offer.expires_at_ms + 1;
+    assert!(!carry_out_transfers(&pass_at(lapsed)).await.unwrap());
+    assert_eq!(
+        runtime.transfer_progress(offer.space),
+        None,
+        "the request waits for a pass of the space"
+    );
+    assert_eq!(
+        states(&owner_pool, lapsed).await,
+        [("sent", "accepted")],
+        "an accepted offer outlives its expiry so the service can still report or demote"
+    );
+    let retained = offer.expires_at_ms + ACCEPTED_RETENTION_MS;
+    assert!(!carry_out_transfers(&pass_at(retained)).await.unwrap());
+    assert!(states(&owner_pool, retained).await.is_empty());
 }

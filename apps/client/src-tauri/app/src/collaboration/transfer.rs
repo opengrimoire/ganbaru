@@ -23,6 +23,9 @@ use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync_contracts::ids::hex;
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{AdminPublicKey, SpaceId};
+use ganbaru_sync_replica::service::{
+    MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Runtime, State};
@@ -124,13 +127,22 @@ fn failed(context: &str) -> impl Fn(sqlx::Error) -> String + '_ {
     move |error| format!("{context}: {error}")
 }
 
-/// Deletes offers that lapsed by `now_ms`.
+/// How long an accepted offer outlives its expiry, so the sync service can still report the
+/// take or the lapse, and demote a candidate it promoted, before the row goes.
+const ACCEPTED_RETENTION_MS: i64 = 2 * TAKE_GRACE_MS;
+
+/// Deletes open offers that lapsed by `now_ms`, and accepted ones past their retention.
 async fn prune(pool: &SqlitePool, now_ms: i64) -> Result<(), String> {
-    sqlx::query("DELETE FROM collaboration_transfer_offers WHERE expires_at_ms <= ?")
-        .bind(now_ms)
-        .execute(pool)
-        .await
-        .map_err(failed("prune transfer offers"))?;
+    sqlx::query(
+        "DELETE FROM collaboration_transfer_offers
+         WHERE (state = 'open' AND expires_at_ms <= ?)
+            OR (state = 'accepted' AND expires_at_ms <= ?)",
+    )
+    .bind(now_ms)
+    .bind(now_ms.saturating_sub(ACCEPTED_RETENTION_MS))
+    .execute(pool)
+    .await
+    .map_err(failed("prune transfer offers"))?;
     Ok(())
 }
 
@@ -180,6 +192,17 @@ fn key_column(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<[u8; 32], S
         .map_err(|_| format!("stored offer {column} is malformed"))
 }
 
+/// The taking desktop's endpoints, an empty list when none were stored.
+fn endpoints_column(row: &sqlx::sqlite::SqliteRow) -> Result<Vec<String>, String> {
+    row.get::<Option<String>, _>("taking_endpoints")
+        .map(|text| {
+            serde_json::from_str::<Vec<String>>(&text)
+                .map_err(|_| "stored offer endpoints are malformed".to_string())
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 fn stored_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<StoredOffer, String> {
     let malformed = |what: &str| format!("stored offer {what} is malformed");
     let id = <[u8; 16]>::try_from(row.get::<Vec<u8>, _>("offer_id").as_slice())
@@ -192,6 +215,7 @@ fn stored_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<StoredOffer, String>
         Some(device_id) => Some(TakingDevice {
             device_id,
             admin_key: AdminPublicKey::from_bytes(key_column(row, "taking_admin_key")?),
+            endpoints: endpoints_column(row)?,
         }),
         None => None,
     };
@@ -242,13 +266,17 @@ async fn mark_accepted(
     id: &TransferOfferId,
     taking: &TakingDevice,
 ) -> Result<(), String> {
+    let endpoints = serde_json::to_string(&taking.endpoints)
+        .map_err(|error| format!("encode the taking endpoints: {error}"))?;
     sqlx::query(
         "UPDATE collaboration_transfer_offers
-         SET state = 'accepted', taking_device_id = ?, taking_admin_key = ?
+         SET state = 'accepted', taking_device_id = ?, taking_admin_key = ?,
+             taking_endpoints = ?
          WHERE offer_id = ? AND state = 'open'",
     )
     .bind(&taking.device_id)
     .bind(taking.admin_key.as_bytes().as_slice())
+    .bind(endpoints)
     .bind(id.as_bytes().as_slice())
     .execute(pool)
     .await
@@ -475,6 +503,69 @@ pub(super) async fn list_offers(
     Ok(views)
 }
 
+/// What the sync service carries out for one accepted offer: the owner's anchor offers the
+/// space to the taking desktop, and the taking desktop takes it.
+fn transfer_request(stored: &StoredOffer, taking: &TakingDevice) -> TransferRequest {
+    match stored.direction {
+        Direction::Sent => TransferRequest::Offer {
+            candidate: stored.offer.candidate,
+            device_id: taking.device_id.clone(),
+            admin_key: taking.admin_key,
+            endpoints: taking
+                .endpoints
+                .iter()
+                .take(MAX_TRANSFER_ENDPOINTS)
+                .cloned()
+                .collect(),
+            expires_at_ms: stored.offer.expires_at_ms,
+        },
+        Direction::Received => TransferRequest::Take {
+            expires_at_ms: stored.offer.expires_at_ms,
+        },
+    }
+}
+
+/// Asks the sync service to carry out every accepted offer this device holds, and forgets each
+/// one the service reports completed or lapsed. The service refuses on its own an offer that
+/// expired or whose candidate was narrowed or removed, so a stored row never moves ownership by
+/// itself. Returns whether an offer was forgotten.
+pub(super) async fn carry_out_transfers(context: &PassContext<'_>) -> Result<bool, String> {
+    let now_ms = context.now.timestamp_millis();
+    prune(context.pool, now_ms).await?;
+    let rows = sqlx::query(
+        "SELECT * FROM collaboration_transfer_offers WHERE state = 'accepted' ORDER BY offer_id",
+    )
+    .fetch_all(context.pool)
+    .await
+    .map_err(failed("list accepted transfer offers"))?;
+    let mut changed = false;
+    for row in &rows {
+        let stored = stored_from_row(row)?;
+        let Some(taking) = &stored.taking else {
+            continue;
+        };
+        let space = stored.offer.space;
+        // The request goes first: a changed request drops the progress of an earlier one, so
+        // the progress read next always belongs to this offer.
+        if let Err(error) = context
+            .runtime
+            .request_transfer(space, transfer_request(&stored, taking))
+        {
+            eprintln!("collaboration: carry out an ownership transfer: {error}");
+            continue;
+        }
+        if matches!(
+            context.runtime.transfer_progress(space),
+            Some(TransferProgress::Completed | TransferProgress::Lapsed)
+        ) {
+            remove(context.pool, &stored.offer.id).await?;
+            context.runtime.end_transfer(space);
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 async fn deliver(
     pool: &SqlitePool,
     key: &PersonKeyPair,
@@ -529,18 +620,26 @@ pub async fn collaboration_answer_transfer<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let identity = load_identity(&app, &pool).await?;
     let key = person_key(&identity)?;
+    let now_ms = Utc::now().timestamp_millis();
     let taking = if request.accept {
+        let space = load(&pool, &id, Direction::Received, now_ms)
+            .await?
+            .map(|stored| stored.offer.space)
+            .ok_or_else(|| CollaborationError::Refused("no open offer has this id".to_string()))?;
         let vault_id = crate::vault::active_vault_id(&app)?;
+        let mut endpoints = crate::vault::handoff::sync_listener_endpoints(&app)
+            .map_err(CollaborationError::Failed)?;
+        endpoints.truncate(MAX_TRANSFER_ENDPOINTS);
         Some(TakingDevice {
             device_id: own_device_id(&app)?,
-            admin_key: crate::sync::ensure_admin_key(&app, &vault_id)
+            admin_key: crate::sync::ensure_space_admin_key(&app, &vault_id, space)
                 .await
                 .map_err(CollaborationError::Failed)?,
+            endpoints,
         })
     } else {
         None
     };
-    let now_ms = Utc::now().timestamp_millis();
     let pending = answer_offer(&pool, &identity.public_key, &id, taking, now_ms).await?;
     deliver(&pool, key, &pending.owner, &pending.message).await?;
     record_answer(&pool, &pending.answer).await?;

@@ -466,7 +466,7 @@ pub(super) async fn post_message(
         Capability::Comment,
     )
     .await?;
-    space_guard::require_shareable_references(home, &request.references)?;
+    space_guard::require_shareable_references(&pool, home, &request.references).await?;
     let writers = chat_writers(&app, &pool).await?;
     let posted = match write_post(
         &pool,
@@ -1293,8 +1293,8 @@ pub async fn chat_search_messages(
     search_messages(&pool, fts_query, project_id.as_deref(), limit).await
 }
 
-/// Searches organizational messages, keeping results whose author participant is gone under the
-/// message's author label snapshot.
+/// Searches organizational messages. A result whose author has no local participant shows the
+/// author label snapshot in the personal space and the verified author's name in a shared one.
 async fn search_messages(
     pool: &sqlx::SqlitePool,
     fts_query: String,
@@ -1336,7 +1336,8 @@ async fn search_messages(
     .fetch_all(pool)
     .await
     .map_err(persistence_error)?;
-    rows.into_iter()
+    let mut results = rows
+        .into_iter()
         .map(|row| {
             Ok(ChatMessageSearchResultRead {
                 project_id: row.try_get("project_id").map_err(persistence_error)?,
@@ -1387,7 +1388,21 @@ async fn search_messages(
                 created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
             })
         })
-        .collect()
+        .collect::<ChatResult<Vec<_>>>()?;
+    for result in &mut results {
+        if result.author_participant_id.is_some() {
+            continue;
+        }
+        if let Some(author) = crate::chat::shared_authors::shared_message_author(
+            pool,
+            result.message_item_id.as_str(),
+        )
+        .await?
+        {
+            result.author_display_name = author.display_name.unwrap_or_default();
+        }
+    }
+    Ok(results)
 }
 
 /// Cancels active work from any linked device. The settled state replicates, and the executing

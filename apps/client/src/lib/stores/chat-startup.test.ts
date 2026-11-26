@@ -68,7 +68,7 @@ function message(channelId: string): ChatMessageRead {
       id: "local-user", kind: "local_user", displayName: "User",
       avatar: { schemaVersion: 1, value: {} }, revision: 1, archivedAt: null,
     },
-    authorLabelSnapshot: "User", normalizedMarkdown: "Saved local history",
+    authorLabelSnapshot: "User", sharedAuthor: null, normalizedMarkdown: "Saved local history",
     richContent: { schemaVersion: 1, value: {} }, attachmentIds: [], references: [],
     replyThread: null, orderKey: "c001", awaitingDelivery: false, editedAt: null,
     createdAt: "2026-09-22T12:00:00Z",

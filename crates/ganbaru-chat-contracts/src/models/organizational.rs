@@ -1331,7 +1331,12 @@ pub struct ChatMessageRead {
     pub revision: u64,
     /// Author identity, absent when the message carries only its author label snapshot.
     pub author: Option<ChatParticipantRead>,
+    /// The name the author posted under, as the writer claimed it. Shown only for a message of
+    /// the personal space, whose writers are this person's own devices.
     pub author_label_snapshot: String,
+    /// The verified author of a message that lives in a shared space, which readers show
+    /// instead of the snapshot; `None` for a message of the personal space.
+    pub shared_author: Option<ChatSharedAuthorRead>,
     pub normalized_markdown: String,
     pub rich_content: VersionedJson,
     pub attachment_ids: Vec<ChatAttachmentId>,
@@ -1346,6 +1351,19 @@ pub struct ChatMessageRead {
     /// Whether the message is a reply waiting for running work, or one cancelled before it
     /// reached a run. The timeline leaves it out; the queue of its work lists a waiting one.
     pub awaiting_delivery: bool,
+}
+
+/// The author of a shared-space message as the signed log binds it, never as the message row
+/// names it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSharedAuthorRead {
+    /// The person whose device created the message, or that person's published agent. `None`
+    /// when no creating writer is known on this device.
+    pub participant_id: Option<String>,
+    /// The name this device knows for that participant: a contact's own name first, then the
+    /// name the person or agent published in the space. `None` when neither is known.
+    pub display_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -1573,7 +1591,9 @@ pub struct ChatMessageSearchResultRead {
     pub author_participant_id: Option<ChatParticipantId>,
     /// Author kind, absent together with the author identity.
     pub author_kind: Option<ChatParticipantKind>,
-    /// Author display name, or the author label snapshot when the identity is absent.
+    /// Author display name. Without a local identity it is the author label snapshot in the
+    /// personal space and the verified author's known name in a shared space, empty when this
+    /// device knows none.
     pub author_display_name: String,
     pub excerpt: String,
     pub created_at: UtcTimestamp,

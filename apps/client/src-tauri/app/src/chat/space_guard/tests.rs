@@ -234,8 +234,28 @@ async fn an_unknown_channel_is_not_found() {
     assert_eq!(refused.code, ChatErrorCode::NotFound);
 }
 
-#[test]
-fn a_shared_space_names_people_and_published_agents_but_never_a_local_agent() {
+/// A reference of `kind` carrying `target`, the fields of that kind's target.
+fn reference(kind: &str, target: serde_json::Value) -> ChatMessageReference {
+    let mut value = serde_json::json!({
+        "kind": kind,
+        "metadata": {
+            "referenceId": "reference-2",
+            "labelSnapshot": "#private",
+            "startOffset": 0,
+            "endOffset": 8,
+            "plainTextProjection": "#private",
+        },
+    });
+    value
+        .as_object_mut()
+        .unwrap()
+        .extend(target.as_object().unwrap().clone());
+    serde_json::from_value(value).unwrap()
+}
+
+#[tokio::test]
+async fn a_shared_space_names_people_and_published_agents_but_never_a_local_agent() {
+    let pool = migrated_memory_pool().await;
     let shared = ConversationHome::Shared(space(2));
     let person_id = person(1).contact_id();
     let published = published_agent_key(&person_id, "agent:0123456789abcdef0123456789abcdef")
@@ -244,12 +264,15 @@ fn a_shared_space_names_people_and_published_agents_but_never_a_local_agent() {
     let built_in = "agent:codex";
 
     for allowed in [&person_id, &published] {
-        require_shareable_references(shared, &[mention(allowed, "human")]).unwrap();
+        require_shareable_references(&pool, shared, &[mention(allowed, "human")])
+            .await
+            .unwrap();
         require_shareable_member(shared, &participant(allowed)).unwrap();
     }
     for refused in [local, built_in] {
-        let error =
-            require_shareable_references(shared, &[mention(refused, "ai_agent")]).unwrap_err();
+        let error = require_shareable_references(&pool, shared, &[mention(refused, "ai_agent")])
+            .await
+            .unwrap_err();
         assert_eq!(error.code, ChatErrorCode::Permission);
         let error = require_shareable_member(shared, &participant(refused)).unwrap_err();
         assert_eq!(error.code, ChatErrorCode::Permission);
@@ -258,8 +281,241 @@ fn a_shared_space_names_people_and_published_agents_but_never_a_local_agent() {
     assert!(require_shareable_member(shared, &participant(&truncated)).is_err());
 
     for any in [local, built_in] {
-        require_shareable_references(ConversationHome::Personal, &[mention(any, "ai_agent")])
+        let references = [mention(any, "ai_agent")];
+        require_shareable_references(&pool, ConversationHome::Personal, &references)
+            .await
             .unwrap();
         require_shareable_member(ConversationHome::Personal, &participant(any)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_shared_space_never_names_a_local_environment_or_a_channel_outside_it() {
+    let pool = migrated_memory_pool().await;
+    let shared = ConversationHome::Shared(space(2));
+    let environment = reference(
+        "executionEnvironment",
+        serde_json::json!({ "executionEnvironmentId": "environment-1" }),
+    );
+    let personal_channel = reference(
+        "channel",
+        serde_json::json!({ "channelId": "channel-private" }),
+    );
+    for refused in [&environment, &personal_channel] {
+        let error = require_shareable_references(&pool, shared, std::slice::from_ref(refused))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ChatErrorCode::Permission);
+        require_shareable_references(
+            &pool,
+            ConversationHome::Personal,
+            std::slice::from_ref(refused),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// Sources of the runtimes, which register every command.
+const COMMAND_SOURCES: &[&str] = &[
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/runtime/desktop.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/runtime/mobile.rs"
+    )),
+];
+
+/// Sources of the Chat modules whose commands write organizational rows.
+const GUARD_SOURCES: &[&str] = &[
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/chat/channels.rs")),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/conflicts.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/access/settings.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/assignments.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/push_requests.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/scheduling.rs"
+    )),
+];
+
+/// Modules whose registered commands the coverage test judges.
+const ORGANIZATIONAL_MODULES: &[&str] = &[
+    "chat::channels",
+    "chat::conflicts",
+    "chat::organization",
+    "chat::organization::access",
+];
+
+/// Commands that write rows a shared space holds, each with the function that guards it: the
+/// command itself, or the helper it delegates to.
+const GUARDED: &[(&str, &str)] = &[
+    ("chat_create_channel", "chat_create_channel"),
+    ("chat_update_channel_details", "chat_update_channel_details"),
+    ("chat_archive_channel", "set_channel_archived"),
+    ("chat_restore_channel", "set_channel_archived"),
+    ("chat_resolve_conflict", "chat_resolve_conflict"),
+    ("chat_post_message", "post_message"),
+    ("chat_create_channel_note", "chat_create_channel_note"),
+    ("chat_update_channel_note", "chat_update_channel_note"),
+    ("chat_delete_channel_note", "chat_delete_channel_note"),
+    ("chat_accept_note_proposal", "chat_accept_note_proposal"),
+    ("chat_dismiss_note_proposal", "chat_dismiss_note_proposal"),
+    ("chat_add_channel_agent", "chat_add_channel_agent"),
+    ("chat_remove_channel_agent", "chat_remove_channel_agent"),
+    (
+        "chat_update_channel_agent_settings",
+        "chat_update_channel_agent_settings",
+    ),
+    (
+        "chat_update_project_agent_settings",
+        "chat_update_project_agent_settings",
+    ),
+    ("chat_review_assignment", "review_assignment"),
+    ("chat_confirm_push_request", "answer_push_request"),
+    (
+        "chat_send_scheduled_message_now",
+        "send_scheduled_message_now",
+    ),
+    (
+        "chat_dispatch_due_scheduled_messages",
+        "dispatch_due_scheduled_messages",
+    ),
+];
+
+/// Commands that only read, or write only personal rows (participants, agents, vault settings,
+/// cursors, scheduled messages, assignments with their inputs, and approvals), which a shared
+/// space never holds. The primary working folder is a Projects row the Projects write rules
+/// judge.
+const UNGUARDED: &[&str] = &[
+    "chat_list_channels",
+    "chat_list_navigation_channels",
+    "chat_read_channel",
+    "chat_read_local_participant_id",
+    "chat_set_channel_read",
+    "chat_conflicts",
+    "chat_list_assignment_targets",
+    "chat_preview_channel_membership_removal",
+    "chat_read_app_agent_settings",
+    "chat_read_channel_agent_settings",
+    "chat_read_channel_roster",
+    "chat_read_project_agent_settings",
+    "chat_update_app_agent_settings",
+    "chat_archive_agent",
+    "chat_cancel_assignment",
+    "chat_cancel_assignment_input",
+    "chat_cancel_scheduled_message",
+    "chat_confirm_schedule_proposal",
+    "chat_create_agent",
+    "chat_dismiss_schedule_proposal",
+    "chat_edit_assignment_input",
+    "chat_list_agents",
+    "chat_list_assignment_inputs",
+    "chat_list_channel_notes",
+    "chat_list_push_approvals",
+    "chat_list_remembered_approvals",
+    "chat_list_review_queue",
+    "chat_list_scheduled_messages",
+    "chat_read_agent",
+    "chat_read_channel_page",
+    "chat_read_mobile_channel_roster",
+    "chat_read_note_proposal_states",
+    "chat_read_project_primary_working_folder",
+    "chat_read_push_request_states",
+    "chat_read_reply_thread_page",
+    "chat_read_schedule_proposal_states",
+    "chat_recover_assignment_dispatch_jobs",
+    "chat_remove_custom_agent",
+    "chat_reorder_assignment_inputs",
+    "chat_restore_custom_agent",
+    "chat_retry_assignment",
+    "chat_retry_scheduled_message",
+    "chat_revoke_push_approval",
+    "chat_revoke_remembered_approval",
+    "chat_schedule_message",
+    "chat_search_messages",
+    "chat_set_agent_policy",
+    "chat_set_assignment_input_held",
+    "chat_set_project_primary_working_folder",
+    "chat_start_mentioned_assignment",
+    "chat_steer_assignment_input",
+    "chat_update_scheduled_message",
+];
+
+/// The registered commands of the organizational Chat modules.
+fn organizational_commands() -> std::collections::BTreeSet<String> {
+    COMMAND_SOURCES
+        .iter()
+        .flat_map(|source| source.lines())
+        .map(|line| line.trim().trim_end_matches(','))
+        .filter_map(|path| {
+            let (module, command) = path.rsplit_once("::")?;
+            (command.starts_with("chat_") && ORGANIZATIONAL_MODULES.contains(&module))
+                .then(|| command.to_owned())
+        })
+        .collect()
+}
+
+/// The body of function `name` in the guard sources, from its signature to its closing brace.
+fn function_body(name: &str) -> &'static str {
+    let signature = format!("fn {name}(");
+    GUARD_SOURCES
+        .iter()
+        .find_map(|source| {
+            let start = source.find(&signature)?;
+            let end = start + source[start..].find("\n}\n")?;
+            Some(&source[start..end])
+        })
+        .unwrap_or_else(|| panic!("function {name} is in a guard source"))
+}
+
+#[test]
+fn every_organizational_chat_command_is_guarded_or_writes_nothing_shared() {
+    let commands = organizational_commands();
+    let mut classified = std::collections::BTreeSet::new();
+    for command in GUARDED.iter().map(|(command, _)| command).chain(UNGUARDED) {
+        assert!(classified.insert(*command), "{command} is classified twice");
+    }
+    let unclassified: Vec<_> = commands
+        .iter()
+        .filter(|command| !classified.contains(command.as_str()))
+        .collect();
+    assert!(
+        unclassified.is_empty(),
+        "classify these Chat commands as guarded or unguarded: {unclassified:?}"
+    );
+    let stale: Vec<_> = classified
+        .iter()
+        .filter(|command| !commands.contains(**command))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "unregistered commands are classified: {stale:?}"
+    );
+
+    for (command, guard) in GUARDED {
+        let body = function_body(guard);
+        assert!(
+            body.contains("space_guard::") || body.contains("post_message("),
+            "{command} writes shared rows without a space guard in {guard}"
+        );
     }
 }

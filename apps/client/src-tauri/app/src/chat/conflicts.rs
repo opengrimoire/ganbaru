@@ -473,7 +473,15 @@ pub async fn chat_resolve_conflict(
 ) -> ChatResult<()> {
     let vault_id = crate::vault::active_vault_id(&app).map_err(vault_error)?;
     let now_ms = crate::sync::now_ms().map_err(vault_error)?;
+    let device_id = crate::chat::space_guard::guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    crate::chat::space_guard::require_row_write(
+        &pool,
+        &device_id,
+        resolution.target.table().id,
+        &resolution.id,
+    )
+    .await?;
     resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
 }
 

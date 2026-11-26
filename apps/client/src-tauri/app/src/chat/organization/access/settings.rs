@@ -91,7 +91,16 @@ pub async fn chat_update_project_agent_settings(
     db_url: String,
     request: UpdateChatProjectAgentSettingsCommand,
 ) -> ChatResult<ChatProjectAgentSettingsRead> {
+    let device_id = this_device_id(&app)?;
     let pool = chat_pool(app.clone(), db_url).await?;
+    let home = space_guard::require_project_capability(
+        &pool,
+        &device_id,
+        &request.project_id,
+        Capability::ManageSpace,
+    )
+    .await?;
+    space_guard::require_personal_instructions(home, &request.instructions)?;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let settings = save_project_settings(&mut transaction, &request, &now).await?;
@@ -167,7 +176,16 @@ pub async fn chat_update_channel_agent_settings(
     request: UpdateChatChannelAgentSettingsCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
     let providers = read_device_providers(&app);
+    let device_id = this_device_id(&app)?;
     let pool = chat_pool(app.clone(), db_url).await?;
+    let home = space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
+    space_guard::require_personal_instructions(home, &request.instructions)?;
     let conversation_id = channel_conversation_id(&pool, &request.channel_id).await?;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
@@ -249,7 +267,15 @@ pub async fn chat_remove_channel_agent(
     request: RemoveChatChannelAgentCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
     let providers = read_device_providers(&app);
+    let device_id = this_device_id(&app)?;
     let pool = chat_pool(app.clone(), db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
     let conversation_id = channel_conversation_id(&pool, &request.channel_id).await?;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;

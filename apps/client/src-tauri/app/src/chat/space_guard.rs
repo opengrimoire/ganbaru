@@ -11,7 +11,10 @@ use ganbaru_chat_contracts::models::{
 };
 use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::scopes::Capability;
-use ganbaru_sync::manifest::vault::{chat::CONVERSATIONS_TABLE, projects::PROJECTS_TABLE};
+use ganbaru_sync::manifest::vault::{
+    chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE},
+    projects::PROJECTS_TABLE,
+};
 use ganbaru_sync::scope::{Home, Resolver, Unresolved};
 use ganbaru_sync_contracts::{SpaceId, TableId, chat_agents::participant_person};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -129,6 +132,24 @@ pub(crate) async fn require_item_capability(
     Ok(())
 }
 
+/// Refuses unless this device's person may write row `key` of `table` where it lives: the
+/// capability the table's write rule names, in its shared space. A personal table, or a row
+/// with no merge state, is personal.
+pub(crate) async fn require_row_write(
+    pool: &SqlitePool,
+    device_id: &str,
+    table: TableId,
+    key: &str,
+) -> ChatResult<ConversationHome> {
+    let engine = Engine::vault();
+    let Some(rule) = engine.manifest().scope(table).and_then(|scope| scope.write) else {
+        return Ok(ConversationHome::Personal);
+    };
+    let mut conn = pool.acquire().await.map_err(guard_error)?;
+    let home = resolve_unsealed(&engine, &mut conn, &mut Resolver::new(), table, key).await?;
+    require_in_home(&engine, &mut conn, home, device_id, rule.capability).await
+}
+
 /// Refuses unless this device's person holds `capability` where project `project_id` lives,
 /// for a conversation created under it.
 pub(crate) async fn require_project_capability(
@@ -151,30 +172,64 @@ pub(crate) async fn require_project_capability(
     require_in_home(&engine, &mut conn, home, device_id, capability).await
 }
 
-/// Refuses a post into a shared space that names a participant no other person's device can
-/// trust: a device-local or built-in agent. A person and a published agent are allowed, as the
-/// mention rule of the space allows them.
-pub(crate) fn require_shareable_references(
+/// Refuses a post into a shared space that names what no other person of the space can
+/// resolve or may read: a device-local or built-in agent, an execution environment of this
+/// device, or a channel outside the space. A person, a published agent, a channel of the same
+/// space, and working folder and workspace path references are allowed, as the write rules of
+/// the space allow them.
+pub(crate) async fn require_shareable_references(
+    pool: &SqlitePool,
     home: ConversationHome,
     references: &[ChatMessageReference],
 ) -> ChatResult<()> {
-    if home == ConversationHome::Personal {
+    let ConversationHome::Shared(space) = home else {
         return Ok(());
-    }
-    let local_agent = references.iter().any(|reference| match reference {
-        ChatMessageReference::Participant { participant_id, .. } => {
-            !is_shareable_participant(participant_id)
+    };
+    for reference in references {
+        match reference {
+            ChatMessageReference::Participant { participant_id, .. }
+                if !is_shareable_participant(participant_id) =>
+            {
+                return Err(ChatError::new(
+                    ChatErrorCode::Permission,
+                    "Agents cannot be mentioned in a shared channel yet",
+                    false,
+                ));
+            }
+            ChatMessageReference::ExecutionEnvironment { .. } => {
+                return Err(ChatError::new(
+                    ChatErrorCode::Permission,
+                    "Environments of this device cannot be referenced in a shared channel",
+                    false,
+                ));
+            }
+            ChatMessageReference::Channel { channel_id, .. }
+                if channel_home(pool, channel_id.as_str()).await? != Home::Space(space) =>
+            {
+                return Err(ChatError::new(
+                    ChatErrorCode::Permission,
+                    "Only channels of this shared space can be referenced here",
+                    false,
+                ));
+            }
+            _ => {}
         }
-        _ => false,
-    });
-    if local_agent {
-        return Err(ChatError::new(
-            ChatErrorCode::Permission,
-            "Agents cannot be mentioned in a shared channel yet",
-            false,
-        ));
     }
     Ok(())
+}
+
+/// The home of channel `channel_id`, or the personal space for a channel with no merge state.
+async fn channel_home(pool: &SqlitePool, channel_id: &str) -> ChatResult<Home> {
+    let engine = Engine::vault();
+    let mut conn = pool.acquire().await.map_err(guard_error)?;
+    resolve_unsealed(
+        &engine,
+        &mut conn,
+        &mut Resolver::new(),
+        CHANNELS_TABLE,
+        channel_id,
+    )
+    .await
 }
 
 /// Refuses adding agent `agent_id` to a conversation in a shared space, where only people and
@@ -190,6 +245,24 @@ pub(crate) fn require_shareable_member(
     Err(ChatError::new(
         ChatErrorCode::Permission,
         "Agents cannot join a shared channel yet",
+        false,
+    ))
+}
+
+/// Refuses agent instructions for a channel or project in a shared space. Instructions steer
+/// agents that run on one person's device, so like assignment instructions they stay personal,
+/// and the write rules of a shared space accept only empty ones.
+#[cfg(any(desktop, test))]
+pub(crate) fn require_personal_instructions(
+    home: ConversationHome,
+    instructions: &str,
+) -> ChatResult<()> {
+    if home == ConversationHome::Personal || instructions.is_empty() {
+        return Ok(());
+    }
+    Err(ChatError::new(
+        ChatErrorCode::Permission,
+        "Agent instructions cannot be shared in a shared channel yet",
         false,
     ))
 }

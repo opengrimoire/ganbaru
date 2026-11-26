@@ -1134,6 +1134,7 @@ export const chat = {
   timeline: {
     sessionBoundary: (ordinal: string) => `Sesión de IA ${ordinal}`,
     you: "Tú",
+    unknownAuthor: "Miembro desconocido",
     code: "Código",
     wrapCode: "Ajustar",
     copyCode: "Copiar código",

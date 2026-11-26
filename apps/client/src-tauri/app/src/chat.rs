@@ -64,6 +64,7 @@ pub mod send_commands;
 pub(crate) mod settings;
 #[cfg(desktop)]
 pub mod settings_commands;
+pub(crate) mod shared_authors;
 #[cfg(desktop)]
 pub mod source_control;
 pub(crate) mod space_guard;

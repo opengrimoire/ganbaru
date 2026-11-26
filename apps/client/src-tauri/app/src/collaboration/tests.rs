@@ -691,3 +691,63 @@ fn withdrawing_revokes_a_pending_invitation_of_the_space_once_and_names_its_invi
         "already revoked"
     );
 }
+
+/// Answers the queued space proposals with `outcome` once the command has queued one.
+async fn answer_proposals(
+    runtime: &SyncRuntime,
+    outcome: Result<(), String>,
+) -> Vec<(SpaceId, ganbaru_sync_replica::service::SpaceProposal)> {
+    loop {
+        let (_, answered) = runtime.answer_queued_for_tests("no pass", outcome.clone());
+        if !answered.is_empty() {
+            return answered;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_invitation_is_saved_revoked_only_after_its_removal_is_queued() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    records_store::save(&pool, &records).await.unwrap();
+    let state = |records: &CollaborationRecords| records.ledger.get(&id).unwrap().state;
+    let runtime = SyncRuntime::default();
+
+    let mut withdrawn = records.clone();
+    let remove =
+        super::scoped::plan_withdraw(&mut withdrawn, &id, space, &world.owner_device.key, NOW_MS)
+            .unwrap();
+    let (refused, answered) = tokio::join!(
+        super::scoped::withdraw(&pool, &runtime, space, &withdrawn, remove.clone()),
+        answer_proposals(&runtime, Err("not live in the space".to_string())),
+    );
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+    assert_eq!(answered.len(), 1);
+    let stored = records_store::load(&pool).await.unwrap();
+    assert_eq!(
+        state(&stored),
+        ganbaru_collaboration::IssuedState::Pending,
+        "a removal the pass did not place leaves the invitation pending"
+    );
+
+    let (placed, answered) = tokio::join!(
+        super::scoped::withdraw(&pool, &runtime, space, &withdrawn, remove.clone()),
+        answer_proposals(&runtime, Ok(())),
+    );
+    placed.unwrap();
+    assert!(matches!(
+        answered.as_slice(),
+        [(of, ganbaru_sync_replica::service::SpaceProposal::Signed(queued))]
+            if *of == space && *queued == remove
+    ));
+    let stored = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        state(&stored),
+        ganbaru_collaboration::IssuedState::Revoked { .. }
+    ));
+}

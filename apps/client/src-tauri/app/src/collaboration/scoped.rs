@@ -718,13 +718,34 @@ pub async fn collaboration_withdraw_invitation<R: Runtime>(
     let vault_id = crate::vault::active_vault_id(&app)?;
     let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
     let remove = plan_withdraw(&mut records, &id, caller.space, &device, now_ms)?;
-    // The revoked record comes first: a crash before the removal is queued still refuses the
-    // acceptance, and the admission stays in the log without a device until a manager removes
-    // the person.
-    records_store::save(&pool, &records).await?;
-    app.state::<SyncRuntime>()
-        .request_space_proposal(caller.space, SpaceProposal::Signed(remove))?;
+    withdraw(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        caller.space,
+        &records,
+        remove,
+    )
+    .await?;
     emit_changed(&app);
+    Ok(())
+}
+
+/// Places the removal of a withdrawn invitee in the space's outbox, then saves the `records`
+/// that hold the invitation revoked. The removal comes first: once the revoked record is saved
+/// the invitation no longer counts as pending, so a restart between the two must not leave the
+/// invitee admitted with nothing proposing their removal. A crash before the save leaves the
+/// invitation pending with its removal queued, and withdrawing again finds the removal already
+/// in the outbox.
+pub(super) async fn withdraw(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    space: SpaceId,
+    records: &CollaborationRecords,
+    remove: SignedProposal,
+) -> Result<(), CollaborationError> {
+    let placed = runtime.request_space_proposal(space, SpaceProposal::Signed(remove))?;
+    pass_answer(placed, "queue the removal").await?;
+    records_store::save(pool, records).await?;
     Ok(())
 }
 

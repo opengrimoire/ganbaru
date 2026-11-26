@@ -34,7 +34,8 @@ fn validate_member(group: GroupId, value: &Value) -> Result<(), AdapterError> {
 
 /// Checks a scope context row: the kind is one the device shell knows and the title passes the
 /// display text checks, so a manager's row that no shell could store or show never replicates.
-/// The value rules already bound the icon and the color slot.
+/// The value rules bound the trimmed title, the icon, and the color slot; the shell bounds the
+/// title with its padding, so the padded length is checked here.
 fn validate_context(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group != context_group::ANCESTOR {
         return Ok(());
@@ -44,6 +45,9 @@ fn validate_context(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     };
     if !CONTEXT_KINDS.contains(&kind.as_str()) {
         return Err(AdapterError("scope context kind"));
+    }
+    if title.chars().count() > MAX_SCOPE_CONTEXT_TITLE_CHARS {
+        return Err(AdapterError("scope context title is too long"));
     }
     validate_display_text(title, 4 * MAX_SCOPE_CONTEXT_TITLE_CHARS)
         .map_err(|_| AdapterError("scope context title is not displayable"))
@@ -244,6 +248,11 @@ mod tests {
         assert!(ancestor("project", "   ").is_err(), "blank title");
         let too_long = "\u{1F600}".repeat(MAX_SCOPE_CONTEXT_TITLE_CHARS + 1);
         assert!(ancestor("project", &too_long).is_err());
+        let padded = format!(" {} ", "a".repeat(MAX_SCOPE_CONTEXT_TITLE_CHARS));
+        assert!(
+            ancestor("project", &padded).is_err(),
+            "the shell bounds padding too"
+        );
         assert!(
             adapter
                 .validate(

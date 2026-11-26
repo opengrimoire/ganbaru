@@ -49,6 +49,8 @@
   import { MAIN_WINDOW_LABEL, createWorkspaceTabWindows, parseTabWindowSearch } from "$lib/windows/tab-windows";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
+  import { notificationText } from "$lib/components/invitations/notification-text";
   import { ensureDbUrl } from "$lib/api/db";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
   import "$lib/stores/app-session";
@@ -332,6 +334,18 @@
    */
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
+
+  onMount(() => {
+    if (!isMainWindow) return;
+    const invitations = getInvitations();
+    invitations.start();
+    return invitations.onNotification((notification) => {
+      const { title, body } = notificationText(notification, t);
+      void invoke("show_event_notification", { title, body, openCalendar: false }).catch((error: unknown) => {
+        console.error("[notifications] invitation notification failed:", error);
+      });
+    });
+  });
 
   onMount(() => {
     perfMark("boot.app-mount");

@@ -181,7 +181,6 @@
     agents={chat.agents}
     memberAgentIds={summary.agentIds}
     includeAgents
-    space={{ kind: "channel", id: channel.id, name: channel.name }}
     onConfirm={addAgents}
     onClose={() => { pickerOpen = false; }}
     onNewAgent={setUpProvider}

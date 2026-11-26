@@ -1,6 +1,5 @@
 <script lang="ts">
   import Bot from "@lucide/svelte/icons/bot";
-  import MailPlus from "@lucide/svelte/icons/mail-plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
@@ -16,13 +15,10 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import AddContactDialog from "./AddContactDialog.svelte";
   import { floatPanel } from "./float-panel";
-  import InvitePersonDialog from "./InvitePersonDialog.svelte";
-  import type { InvitationSpaceSummary } from "./model";
 
   /**
    * The one member picker: contacts and agents in one searchable list with multi-selection chips, the way
-   * messaging apps build a group. Each group label carries its own creation action and invitations sit beside the
-   * title, so the list holds only participants. Desktop anchors it to its trigger; the mobile shell shows it as a sheet.
+   * messaging apps build a group. Each group label carries its own creation action, so the list holds only participants. Desktop anchors it to its trigger; the mobile shell shows it as a sheet.
    */
   let {
     anchor = null,
@@ -31,7 +27,6 @@
     memberAgentIds = new Set<string>(),
     includeContacts = true,
     includeAgents = false,
-    space = null,
     horizontalAlign = "end",
     confirmLabel = null,
     onConfirm,
@@ -46,8 +41,6 @@
     memberAgentIds?: ReadonlySet<string>;
     includeContacts?: boolean;
     includeAgents?: boolean;
-    /** Enables "Invite someone" for spaces that accept invitations. */
-    space?: InvitationSpaceSummary | null;
     horizontalAlign?: "start" | "end";
     confirmLabel?: string | null;
     /** Receives the selected agent IDs; when absent the confirmation stays unavailable. */
@@ -65,7 +58,6 @@
 
   let query = $state("");
   let selectedIds = $state<ReadonlySet<string>>(new Set());
-  let inviteOpen = $state(false);
   let addContactOpen = $state(false);
   let confirming = $state(false);
 
@@ -75,7 +67,7 @@
     !normalizedQuery
     || agent.participant.displayName.toLocaleLowerCase().includes(normalizedQuery)));
   const selectedAgents = $derived(candidates.filter((agent) => selectedIds.has(agent.participant.id)));
-  const nestedOpen = $derived(inviteOpen || addContactOpen);
+  const nestedOpen = $derived(addContactOpen);
   const confirmText = $derived(selectedIds.size > 0 ? t("contacts.picker.confirmCount", selectedIds.size) : (confirmLabel ?? t("contacts.picker.confirm")));
 
   function agentDetail(agent: ChatAiAgentRead): string {
@@ -112,9 +104,6 @@
 {#snippet content(mobileLayout: boolean)}
   <div class={cn("flex items-center justify-between gap-2", mobileLayout ? "min-h-14 border-b border-border/70 px-2" : "px-3 pt-2.5 pb-1.5")}>
     <h2 class={cn("min-w-0 flex-1 truncate", mobileLayout ? "px-2 text-base font-semibold" : "text-panel-detail font-medium text-muted-foreground")}>{title}</h2>
-    {#if space}
-      {@render headingAction(t("contacts.picker.inviteSomeone"), MailPlus, mobileLayout, () => { inviteOpen = true; })}
-    {/if}
     {#if mobileLayout}
       <button type="button" class="flex min-h-12 min-w-12 items-center justify-center rounded-xl active:bg-accent" aria-label={t("contacts.picker.close")} onclick={onClose}><X size={18} /></button>
     {/if}
@@ -198,9 +187,6 @@
   </div>
 {/if}
 
-{#if inviteOpen && space}
-  <InvitePersonDialog {space} showHistory={space.kind === "channel" || space.kind === "project" || space.kind === "group"} onClose={() => { inviteOpen = false; }} />
-{/if}
 {#if addContactOpen}
   <AddContactDialog onClose={() => { addContactOpen = false; }} />
 {/if}

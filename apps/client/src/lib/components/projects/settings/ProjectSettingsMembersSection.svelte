@@ -1,6 +1,6 @@
 <script lang="ts">
   import MailPlus from "@lucide/svelte/icons/mail-plus";
-  import InvitePersonDialog from "$lib/components/contacts/InvitePersonDialog.svelte";
+  import ShareDialog from "$lib/components/sharing/ShareDialog.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
@@ -23,6 +23,7 @@
   const preferences = getPreferences();
 
   let inviteOpen = $state(false);
+  let inviteButton = $state<HTMLButtonElement | null>(null);
 
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
   const localDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
@@ -32,6 +33,7 @@
   <div class="flex items-center justify-between gap-2">
     <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} count={OWNER_COUNT} inlineCount />
     <button
+      bind:this={inviteButton}
       type="button"
       class="flex min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground"
       aria-haspopup="dialog"
@@ -52,5 +54,5 @@
 </section>
 
 {#if inviteOpen}
-  <InvitePersonDialog space={{ kind: "project", id: projectId, name: projectName }} onClose={() => { inviteOpen = false; }} />
+  <ShareDialog anchor={inviteButton} target={{ scope: { kind: "project", rootKey: projectId }, title: projectName }} onClose={() => { inviteOpen = false; }} />
 {/if}

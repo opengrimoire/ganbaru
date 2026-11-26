@@ -33,7 +33,6 @@
     guestCanSeeOtherGuests = $bindable(true),
     organizer,
     selfEmail,
-    eventTitle = "",
     description,
     readOnly = false,
     locationReadOnly = false,
@@ -56,8 +55,6 @@
     guestCanSeeOtherGuests: boolean;
     organizer?: EventOrganizer;
     selfEmail?: string;
-    /** Names the event when guests are picked from contacts or invited. */
-    eventTitle?: string;
     description: string;
     readOnly?: boolean;
     /** Keeps the location unchanged while it may be a shortened window value. */
@@ -103,7 +100,6 @@
   const canEditGuests = $derived(!readOnly && !organizer);
   let attendeePickerButton = $state<HTMLButtonElement | null>(null);
   let attendeePickerOpen = $state(false);
-  const attendeePickerSpace = $derived({ kind: "event" as const, name: eventTitle.trim() || t("calendar.event.noTitle") });
   const surfaceStatus = $derived.by<EventSurfaceStatus | undefined>(() => {
     if (!enabled) return undefined;
     if (selfAttendee) return selfAttendee.status;
@@ -474,7 +470,6 @@
     title={t("calendar.meeting.pickAttendees")}
     includeContacts
     includeAgents={false}
-    space={attendeePickerSpace}
     onClose={() => { attendeePickerOpen = false; }}
   />
 {/if}

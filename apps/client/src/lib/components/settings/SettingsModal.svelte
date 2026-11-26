@@ -11,6 +11,7 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import {
@@ -73,6 +74,7 @@
   const viewport = getViewport();
   const mobileBackStack = getMobileBackStack();
   const { t } = getLocalization();
+  const invitations = getInvitations();
   /** Icon and chevron size, in pixels, of the mobile category rows; the mobile header aligns to it. */
   const MOBILE_CATEGORY_ICON_SIZE = 19;
   const mobilePresentation = $derived(
@@ -408,6 +410,12 @@
   });
 </script>
 
+{#snippet attentionBadge(sectionId: SectionId)}
+  {#if sectionId === "contacts" && invitations.attention > 0}
+    <span class="ms-auto inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[0.65rem] font-semibold leading-4 text-primary-foreground" title={t("collaboration.inbox.badge", invitations.attention)} aria-label={t("collaboration.inbox.badge", invitations.attention)}>{invitations.attention}</span>
+  {/if}
+{/snippet}
+
 {#if mobilePresentation}
   <div
     bind:this={modalPanel}
@@ -531,6 +539,7 @@
                 <Icon size={MOBILE_CATEGORY_ICON_SIZE} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <span class="min-w-0 flex-1">{t(section.labelKey)}</span>
+              {@render attentionBadge(section.id)}
               <ChevronRight size={MOBILE_CATEGORY_ICON_SIZE} class="shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           {/each}
@@ -588,6 +597,7 @@
             >
               <Icon size={14} strokeWidth={1.75} class="shrink-0" />
               <span>{t(section.labelKey)}</span>
+              {@render attentionBadge(section.id)}
             </button>
           {/each}
         </nav>
@@ -644,7 +654,8 @@
             >
               <Icon size={15} strokeWidth={1.75} class="shrink-0" />
               {#if !useIconRail}
-                <span>{t(section.labelKey)}</span>
+                <span class="min-w-0 flex-1">{t(section.labelKey)}</span>
+                {@render attentionBadge(section.id)}
               {/if}
             </button>
           {/each}

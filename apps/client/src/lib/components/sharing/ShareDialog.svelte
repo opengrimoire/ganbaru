@@ -17,6 +17,8 @@
   import { getSharing } from "$lib/stores/sharing.svelte";
   import { cn } from "$lib/utils";
   import { buildAccessView, listedPersonKeys } from "./access-list";
+  import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
+  import ShareCodePanel from "$lib/components/invitations/ShareCodePanel.svelte";
   import ShareAccessRow from "./ShareAccessRow.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import { formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
@@ -181,6 +183,13 @@
             ownAccessEndsAt={view.ownAccessEndsAt}
             onRequest={request}
           />
+          <ShareCodePanel
+            scope={target.scope}
+            {title}
+            anchoredHere={view.anchoredHere}
+            grantableLevels={view.grantableLevels}
+            ownAccessEndsAt={view.ownAccessEndsAt}
+          />
         {/if}
 
         <div class="menu-label -mx-2">{t("collaboration.share.people")}</div>
@@ -202,6 +211,8 @@
             </li>
           {/each}
         </ul>
+
+        <ConnectivityLine />
 
         {#if notice !== null && noticeName !== null}
           <p class="flex items-start gap-2 text-panel-detail text-muted-foreground" role="status">

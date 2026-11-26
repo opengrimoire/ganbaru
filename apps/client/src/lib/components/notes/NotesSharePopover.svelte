@@ -134,7 +134,6 @@
     title={t("contacts.picker.addPeople")}
     includeContacts
     includeAgents={false}
-    space={{ kind: "page", name: pageTitle }}
     onClose={() => { pickerOpen = false; }}
   />
 {/if}

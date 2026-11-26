@@ -10,6 +10,7 @@ import {
   readUtcTimestamp,
 } from "$lib/utils/readers";
 import type { UtcTimestamp } from "$lib/chat/contracts";
+import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 
 export { COLLABORATION_CHANGED_EVENT, onCollaborationChanged } from "$lib/api/collaboration-events";
@@ -259,7 +260,11 @@ export function parsePersonMailbox(value: unknown): PersonMailboxStatus | null {
   });
 }
 
-async function invokeCollaboration<T>(
+/** Whether a command only reads collaboration state or changes it, which this window's subscribers must hear about. */
+type CollaborationCommandKind = "read" | "change";
+
+async function runCollaborationCommand<T>(
+  kind: CollaborationCommandKind,
   command: string,
   parse: (value: unknown) => T,
   args?: Record<string, unknown>,
@@ -270,12 +275,30 @@ async function invokeCollaboration<T>(
   } catch (error) {
     throw normalizeCollaborationError(error);
   }
+  if (kind === "change") notifyCollaborationChanged();
   try {
     return parse(value);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new CollaborationError("failed", `${command} returned an unexpected response: ${detail}`);
   }
+}
+
+/** Runs a command that only reads collaboration state. */
+function invokeCollaboration<T>(command: string, parse: (value: unknown) => T, args?: Record<string, unknown>): Promise<T> {
+  return runCollaborationCommand("read", command, parse, args);
+}
+
+/**
+ * Runs a command that changes collaboration state and, once Rust accepted it, tells this window's subscribers, so a
+ * platform without the Rust change event still refreshes right after a local change.
+ */
+function invokeCollaborationChange<T>(
+  command: string,
+  parse: (value: unknown) => T,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  return runCollaborationCommand("change", command, parse, args);
 }
 
 /** The mailbox this device polls, or null when it has none. */
@@ -285,7 +308,7 @@ export function loadPersonMailbox(): Promise<PersonMailboxStatus | null> {
 
 /** Creates the person mailbox on the relay a setup code names. The code must not be the one a sync server was added with. */
 export function createPersonMailbox(code: string): Promise<void> {
-  return invokeCollaboration("collaboration_create_mailbox", () => undefined, { code });
+  return invokeCollaborationChange("collaboration_create_mailbox", () => undefined, { code });
 }
 
 /** Received invitations with the join each accepted one started. */
@@ -295,21 +318,21 @@ export function listInvitations(): Promise<ReceivedInvitation[]> {
 
 /** Accepts a pending invitation on this device and sends the acceptance to the inviter. */
 export function acceptInvitation(id: string): Promise<ReceivedInvitation[]> {
-  return invokeCollaboration("collaboration_accept", parseReceivedInvitations, { request: { id } });
+  return invokeCollaborationChange("collaboration_accept", parseReceivedInvitations, { request: { id } });
 }
 
 export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
-  return invokeCollaboration("collaboration_decline", parseReceivedInvitations, { request: { id } });
+  return invokeCollaborationChange("collaboration_decline", parseReceivedInvitations, { request: { id } });
 }
 
 /** Leaves the space this device joined through the invitation. */
 export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
-  return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
+  return invokeCollaborationChange("collaboration_leave", parseReceivedInvitations, { request: { id } });
 }
 
 /** Clears finished invitations from the inbox on this device; the records stay, so a copy that arrives again is still refused. */
 export function hideInvitations(ids: readonly string[]): Promise<void> {
-  return invokeCollaboration("collaboration_hide_invitations", () => undefined, { ids: [...ids] });
+  return invokeCollaborationChange("collaboration_hide_invitations", () => undefined, { ids: [...ids] });
 }
 
 /** Emitted with `{ invitationId }` when the person opens an invitation notification. */
@@ -575,28 +598,28 @@ export function setMemberAccess(
   capabilities: CollaborationCapability[],
   accessEndsAt: UtcTimestamp | null,
 ): Promise<void> {
-  return invokeCollaboration("collaboration_set_access", () => undefined, {
+  return invokeCollaborationChange("collaboration_set_access", () => undefined, {
     request: { scope: scopeArg(scope), personKey, capabilities, accessEndsAt },
   });
 }
 
 /** Makes the scope hold an explicit list of people (restricted) or inherit its parent space's again. Returns the scope's access afterwards. */
 export function setScopeRestricted(scope: ScopeRef, restricted: boolean): Promise<ScopeAccess> {
-  return invokeCollaboration("collaboration_set_restricted", parseScopeAccess, {
+  return invokeCollaborationChange("collaboration_set_restricted", parseScopeAccess, {
     request: { scope: scopeArg(scope), restricted },
   });
 }
 
 /** Proposes removing a person from the scope; a person may always remove themselves. */
 export function removeMember(scope: ScopeRef, personKey: string): Promise<void> {
-  return invokeCollaboration("collaboration_remove_person", () => undefined, {
+  return invokeCollaborationChange("collaboration_remove_person", () => undefined, {
     request: { scope: scopeArg(scope), personKey },
   });
 }
 
 /** Withdraws a pending invitation issued for the scope. */
 export function withdrawInvitation(scope: ScopeRef, id: string): Promise<void> {
-  return invokeCollaboration("collaboration_withdraw_invitation", () => undefined, {
+  return invokeCollaborationChange("collaboration_withdraw_invitation", () => undefined, {
     request: { scope: scopeArg(scope), id },
   });
 }
@@ -648,7 +671,7 @@ export function listSharedScopes(): Promise<SharedScope[]> {
 
 /** Shares the scope as a new space. Release builds refuse with `not_shareable`. */
 export function shareScope(scope: ScopeRef): Promise<void> {
-  return invokeCollaboration("collaboration_share", () => undefined, { scope: scopeArg(scope) });
+  return invokeCollaborationChange("collaboration_share", () => undefined, { scope: scopeArg(scope) });
 }
 
 /** What the invitation offers the invitee. */
@@ -679,7 +702,7 @@ export function parseIssuedInvitation(value: unknown): IssuedInvitation {
 
 /** Invites a person to the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
 export function issueInvitation(scope: ScopeRef, personKey: string, offer: InvitationOffer): Promise<IssuedInvitation> {
-  return invokeCollaboration("collaboration_issue_invitation", parseIssuedInvitation, {
+  return invokeCollaborationChange("collaboration_issue_invitation", parseIssuedInvitation, {
     request: {
       scope: scopeArg(scope),
       personKey,
@@ -692,12 +715,12 @@ export function issueInvitation(scope: ScopeRef, personKey: string, offer: Invit
 
 /** Stops sharing the scope; only the owner on the anchoring device may, and not while other spaces hang from it. */
 export function stopSharingScope(scope: ScopeRef): Promise<void> {
-  return invokeCollaboration("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
+  return invokeCollaborationChange("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
 }
 
 /** Offers ownership to another active member through their mailbox; the member accepts or declines with `answerTransferOffer`. Refused with `has_child_spaces` when other spaces hang from the scope, and offered only from the device that anchors it. */
 export function transferOwnership(scope: ScopeRef, personKey: string): Promise<void> {
-  return invokeCollaboration("collaboration_transfer_ownership", () => undefined, {
+  return invokeCollaborationChange("collaboration_transfer_ownership", () => undefined, {
     request: { scope: scopeArg(scope), personKey },
   });
 }
@@ -802,7 +825,7 @@ export function parsePendingApprovals(value: unknown): PendingApproval[] {
 
 /** Issues an invitation code for the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
 export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): Promise<IssuedCode> {
-  return invokeCollaboration("collaboration_create_code", parseIssuedCode, {
+  return invokeCollaborationChange("collaboration_create_code", parseIssuedCode, {
     request: {
       scope: scopeArg(scope),
       title: offer.title,
@@ -814,7 +837,7 @@ export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): P
 
 /** Redeems a pasted invitation code; the inviter sees the redemption and decides whether to invite. Refused with `invalid_code` for text that is not a current code. */
 export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
-  return invokeCollaboration("collaboration_redeem_code", parseRedeemedCode, { request: { text } });
+  return invokeCollaborationChange("collaboration_redeem_code", parseRedeemedCode, { request: { text } });
 }
 
 /** The most waiting codes and known invitations per code the native side keeps; a longer list is not one it sent. */
@@ -853,7 +876,7 @@ export function listWaitingRedemptions(): Promise<WaitingRedemption[]> {
 
 /** Stops listing the codes redeemed from `inviterKey` as waiting. */
 export function forgetWaitingRedemption(inviterKey: string): Promise<void> {
-  return invokeCollaboration("collaboration_forget_waiting_code", () => undefined, { inviterKey });
+  return invokeCollaborationChange("collaboration_forget_waiting_code", () => undefined, { inviterKey });
 }
 
 /** Redemptions of codes this device issued that wait for a decision. */
@@ -910,7 +933,7 @@ export function listScopeCodes(scope: ScopeRef): Promise<ScopeCode[]> {
 
 /** Revokes an outstanding code this device issued. Refused with `refused` when it is unknown, issued elsewhere, or no longer outstanding. */
 export function revokeInvitationCode(codeId: string): Promise<void> {
-  return invokeCollaboration("collaboration_revoke_code", () => undefined, { request: { codeId } });
+  return invokeCollaborationChange("collaboration_revoke_code", () => undefined, { request: { codeId } });
 }
 
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;
@@ -981,14 +1004,14 @@ export function listTransferOffers(): Promise<TransferOffer[]> {
 
 /** Accepts or declines a received ownership offer and sends the answer to the owner. An acceptance names this desktop as the one that takes the space. */
 export function answerTransferOffer(offerId: string, accept: boolean): Promise<void> {
-  return invokeCollaboration("collaboration_answer_transfer", () => undefined, {
+  return invokeCollaborationChange("collaboration_answer_transfer", () => undefined, {
     request: { offerId, accept },
   });
 }
 
 /** Withdraws an open ownership offer this device sent; a later answer to it is ignored. Refused with `refused` once the offer was accepted. */
 export function withdrawTransferOffer(offerId: string): Promise<void> {
-  return invokeCollaboration("collaboration_withdraw_transfer", () => undefined, {
+  return invokeCollaborationChange("collaboration_withdraw_transfer", () => undefined, {
     request: { offerId },
   });
 }

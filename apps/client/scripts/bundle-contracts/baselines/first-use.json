@@ -95,7 +95,8 @@
     "forbiddenModules": [
       "src/lib/components/notes/transfer/NotesHtmlImportDialog.svelte",
       "src/lib/components/notes/transfer/NotesJsonGraphExportDialog.svelte",
-      "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte"
+      "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte",
+      "src/lib/components/sharing/ShareDialog.svelte"
     ]
   },
   "chatShell": {

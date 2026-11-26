@@ -24,8 +24,19 @@ function stop(): void {
 }
 
 /**
+ * Tells every subscriber in this window that a local collaboration command changed state. Subscribers run in a
+ * microtask, outside the command's call stack.
+ */
+export function notifyCollaborationChanged(): void {
+  queueMicrotask(() => {
+    for (const handler of [...handlers]) handler();
+  });
+}
+
+/**
  * Calls `handler` whenever collaboration state may have changed. The mobile bundle keeps the Tauri event module out,
- * so every subscriber shares one timer that fires while the app is visible, plus a call each time it becomes visible.
+ * so every subscriber shares one timer that fires while the app is visible, a call each time it becomes visible, and
+ * a call after each local command that changed state.
  *
  * @param handler - Called with no arguments when collaboration state should be read again.
  * @returns A promise of the function that stops; the shared timer ends with the last subscriber.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { onCollaborationChanged } from "./collaboration-events.mobile";
+import { notifyCollaborationChanged, onCollaborationChanged } from "./collaboration-events.mobile";
 
 function setVisibility(state: DocumentVisibilityState): void {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -64,6 +64,21 @@ describe("mobile collaboration change listener", () => {
     expect(vi.getTimerCount()).toBe(0);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(kept).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls every subscriber after a local change without waiting for the timer", async () => {
+    const handler = vi.fn();
+    const stop = await onCollaborationChanged(handler);
+
+    notifyCollaborationChanged();
+    expect(handler).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    stop();
+    notifyCollaborationChanged();
+    await Promise.resolve();
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a handler subscribed twice as two subscriptions", async () => {

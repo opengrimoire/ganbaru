@@ -12,3 +12,6 @@ export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
 export function onCollaborationChanged(handler: () => void): Promise<() => void> {
   return listen(COLLABORATION_CHANGED_EVENT, () => handler());
 }
+
+/** Does nothing on desktop, where every collaboration command that changes state emits the Rust change event. */
+export function notifyCollaborationChanged(): void {}

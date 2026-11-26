@@ -385,8 +385,9 @@ impl Device {
     }
 
     /// Runs one pass unless one already runs here, as when the pass of the device this one
-    /// dialed dials back; a service runs one pass at a time and its hub answers that dial
-    /// without one.
+    /// dialed dials back. A service runs one pass at a time, and its listener answers each
+    /// connection on a task of its own that waits on the pass only for a proposal, and then
+    /// at most `DELEGATED_PASS_TIMEOUT`.
     async fn pass_unless_running(&self) {
         if let Ok(mut state) = self.state.try_lock() {
             state.pass(&self.host, &self.runtime, &self.gate).await;

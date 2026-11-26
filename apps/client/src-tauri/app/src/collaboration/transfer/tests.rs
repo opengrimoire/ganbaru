@@ -358,5 +358,56 @@ async fn an_accepted_offer_stays_until_the_sync_service_reports_it_past_its_expi
     );
     let retained = offer.expires_at_ms + ACCEPTED_RETENTION_MS;
     assert!(!carry_out_transfers(&pass_at(retained)).await.unwrap());
+    assert_eq!(
+        states(&owner_pool, retained).await,
+        [("sent", "accepted")],
+        "a sent offer stays past any retention, since only its request demotes the desktop"
+    );
+    assert!(
+        matches!(
+            offer_transfer(
+                &owner_pool,
+                &key(1).public_key(),
+                &project(),
+                &key(3).public_key(),
+                NOW + 3
+            )
+            .await,
+            Err(CollaborationError::Refused(_))
+        ),
+        "a new offer waits until the accepted one is carried out"
+    );
+
+    runtime.record_transfer_progress_for_tests(offer.space, TransferProgress::Lapsed);
+    assert!(carry_out_transfers(&pass_at(retained)).await.unwrap());
     assert!(states(&owner_pool, retained).await.is_empty());
+    assert_eq!(runtime.transfer_progress(offer.space), None);
+}
+
+#[tokio::test]
+async fn an_accepted_received_offer_goes_after_its_retention() {
+    let candidate_pool = shared_project(false).await;
+    let owner_pool = shared_project(true).await;
+    let (offer, message) = offer_to_three(&owner_pool).await;
+    assert!(receive(&candidate_pool, 3, &message, NOW).await);
+    let pending = answer_offer(
+        &candidate_pool,
+        &key(3).public_key(),
+        &offer.id,
+        Some(taking()),
+        NOW + 1,
+    )
+    .await
+    .unwrap();
+    record_answer(&candidate_pool, &pending.answer)
+        .await
+        .unwrap();
+    let before = offer.expires_at_ms + ACCEPTED_RETENTION_MS - 1;
+    prune(&candidate_pool, before).await.unwrap();
+    assert_eq!(
+        states(&candidate_pool, before).await,
+        [("received", "accepted")]
+    );
+    prune(&candidate_pool, before + 1).await.unwrap();
+    assert!(states(&candidate_pool, before + 1).await.is_empty());
 }

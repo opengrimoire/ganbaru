@@ -536,6 +536,12 @@ impl RuntimeState {
         }
     }
 
+    /// Records transfer progress as a pass of `space` would, for tests of callers.
+    #[cfg(all(desktop, feature = "test-support"))]
+    pub fn record_transfer_progress_for_tests(&self, space: SpaceId, progress: TransferProgress) {
+        self.record_transfer_progress(space, progress);
+    }
+
     /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
     /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
     /// takes one bounded step until the space closes; its status then reports it closed.

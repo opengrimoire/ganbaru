@@ -127,16 +127,18 @@ fn failed(context: &str) -> impl Fn(sqlx::Error) -> String + '_ {
     move |error| format!("{context}: {error}")
 }
 
-/// How long an accepted offer outlives its expiry, so the sync service can still report the
-/// take or the lapse, and demote a candidate it promoted, before the row goes.
+/// How long an accepted received offer outlives its expiry, so the sync service can still
+/// report a take sealed just before it.
 const ACCEPTED_RETENTION_MS: i64 = 2 * TAKE_GRACE_MS;
 
-/// Deletes open offers that lapsed by `now_ms`, and accepted ones past their retention.
+/// Deletes open offers that lapsed by `now_ms` and accepted received ones past their
+/// retention. An accepted sent offer goes only once the sync service reports it completed or
+/// lapsed, since only that request makes the anchor demote a desktop it promoted.
 async fn prune(pool: &SqlitePool, now_ms: i64) -> Result<(), String> {
     sqlx::query(
         "DELETE FROM collaboration_transfer_offers
          WHERE (state = 'open' AND expires_at_ms <= ?)
-            OR (state = 'accepted' AND expires_at_ms <= ?)",
+            OR (state = 'accepted' AND direction = 'received' AND expires_at_ms <= ?)",
     )
     .bind(now_ms)
     .bind(now_ms.saturating_sub(ACCEPTED_RETENTION_MS))
@@ -284,8 +286,10 @@ async fn mark_accepted(
     Ok(())
 }
 
-/// Checks the transfer through [`transfer_ownership`], stores a fresh offer that replaces any
-/// earlier one this owner sent for the space, and returns the message for the candidate.
+/// Checks the transfer through [`transfer_ownership`], stores a fresh offer that replaces an
+/// earlier open one this owner sent for the space, and returns the message for the candidate.
+/// Refuses while an accepted offer of the space is still being carried out, so the anchor
+/// can still demote the desktop it promoted for it.
 pub(super) async fn offer_transfer(
     pool: &SqlitePool,
     own: &PersonPublicKey,
@@ -294,6 +298,19 @@ pub(super) async fn offer_transfer(
     now_ms: i64,
 ) -> Result<(TransferOffer, MailboxMessage), CollaborationError> {
     let space = transfer_ownership(pool, target, own, candidate, now_ms).await?;
+    let in_progress: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM collaboration_transfer_offers
+         WHERE space_id = ? AND direction = 'sent' AND state = 'accepted'",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_one(pool)
+    .await
+    .map_err(failed("read accepted transfer offers"))?;
+    if in_progress > 0 {
+        return Err(CollaborationError::Refused(
+            "an accepted ownership transfer of this space is still in progress".to_string(),
+        ));
+    }
     let offer = TransferOffer::new(space, *candidate, MAX_TRANSFER_OFFER_LIFETIME_MS, now_ms)
         .map_err(engine_error)?;
     let message = transfer_offer_message(&offer, *own, now_ms).map_err(engine_error)?;

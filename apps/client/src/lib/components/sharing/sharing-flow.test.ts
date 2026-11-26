@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { ScopeAccess } from "$lib/api/collaboration";
+import type { ScopeAccess, ShareSummary } from "$lib/api/collaboration";
 import {
   CLOSED_SHARE_STATE,
   isShareBusy,
   shareAccess,
+  shareNotice,
+  shareSummaryOf,
   transition,
   type ShareRequest,
   type ShareState,
@@ -21,13 +23,21 @@ function access(label: string): ScopeAccess {
     members: [],
     invitations: [],
     restricted: label === "restricted",
+    anchoredHere: true,
+    isChild: false,
   };
 }
+
+function privateAccess(): ScopeAccess {
+  return { ...access("a"), sharing: "private", isOwner: false };
+}
+
+const summary: ShareSummary = { pages: 2, tasks: 5, channels: 1, files: 0, assetBytes: 0 };
 
 const remove: ShareRequest = { kind: "remove", personKey: "k" };
 
 function ready(token = 1, value = access("a")): ShareState {
-  return { phase: "ready", target, token, access: value };
+  return { phase: "ready", target, token, access: value, notice: null };
 }
 
 describe("share dialog transitions", () => {
@@ -111,6 +121,70 @@ describe("share dialog transitions", () => {
     expect(transition(failed, { type: "dismissError" })).toBe(failed);
     expect(transition(failed, { type: "submit", token: 2, request: remove })).toBe(failed);
     expect(transition(ready(), { type: "retry", token: 2 })).toEqual(ready());
+  });
+
+  it("reads the summary of a private scope before the Share action is active", () => {
+    const loading = transition(CLOSED_SHARE_STATE, { type: "open", target, token: 1 });
+    const summarizing = transition(loading, { type: "loaded", token: 1, access: privateAccess() });
+    expect(summarizing.phase).toBe("summarizing");
+    expect(isShareBusy(summarizing)).toBe(true);
+    expect(transition(summarizing, { type: "submit", token: 2, request: { kind: "share" } })).toBe(summarizing);
+    expect(transition(summarizing, { type: "summarized", token: 9, summary })).toBe(summarizing);
+    const shown = transition(summarizing, { type: "summarized", token: 1, summary });
+    expect(shown.phase).toBe("summary");
+    expect(shareSummaryOf(shown)).toEqual(summary);
+    const sharing = transition(shown, { type: "submit", token: 2, request: { kind: "share" } });
+    expect(sharing).toMatchObject({ phase: "submitting", summary });
+    expect(transition(sharing, { type: "submitted", token: 2, access: access("a") }).phase).toBe("ready");
+  });
+
+  it("shows a failed summary in place and loads again on retry", () => {
+    const summarizing = transition(transition(CLOSED_SHARE_STATE, { type: "open", target, token: 1 }), {
+      type: "loaded",
+      token: 1,
+      access: privateAccess(),
+    });
+    const failed = transition(summarizing, { type: "failed", token: 1, error: { code: "failed" } });
+    expect(failed).toMatchObject({ phase: "failed", retry: null, summary: null });
+    expect(shareAccess(failed)).not.toBeNull();
+    expect(transition(failed, { type: "submit", token: 2, request: { kind: "share" } })).toBe(failed);
+    expect(transition(failed, { type: "dismissError" })).toBe(failed);
+    expect(transition(failed, { type: "retry", token: 2 }).phase).toBe("loading");
+  });
+
+  it("keeps the summary on screen when the first share fails and can dismiss back to it", () => {
+    const shown = transition(
+      transition(transition(CLOSED_SHARE_STATE, { type: "open", target, token: 1 }), { type: "loaded", token: 1, access: privateAccess() }),
+      { type: "summarized", token: 1, summary },
+    );
+    const failed = transition(transition(shown, { type: "submit", token: 2, request: { kind: "share" } }), {
+      type: "failed",
+      token: 2,
+      error: { code: "not_shareable" },
+    });
+    expect(shareSummaryOf(failed)).toEqual(summary);
+    expect(failed).toMatchObject({ retry: { kind: "share" } });
+    expect(transition(failed, { type: "dismissError" })).toMatchObject({ phase: "summary", summary });
+  });
+
+  it("returns to the summary when a change leaves the scope private again", () => {
+    const submitting = transition(ready(1), { type: "submit", token: 2, request: { kind: "stopSharing" } });
+    expect(transition(submitting, { type: "submitted", token: 2, access: privateAccess() }).phase).toBe("summarizing");
+  });
+
+  it("retries only the reload when the command already succeeded", () => {
+    const submitting = transition(ready(1), { type: "submit", token: 2, request: { kind: "stopSharing" } });
+    const failed = transition(submitting, { type: "failed", token: 2, error: { code: "relay_unavailable" }, retry: { kind: "reload" } });
+    expect(failed).toMatchObject({ phase: "failed", retry: { kind: "reload" } });
+    expect(transition(failed, { type: "retry", token: 3 })).toMatchObject({ phase: "submitting", request: { kind: "reload" } });
+  });
+
+  it("notes that an ownership offer was sent and clears the note on the next change", () => {
+    const submitting = transition(ready(1), { type: "submit", token: 2, request: { kind: "transferOwnership", personKey: "k" } });
+    const done = transition(submitting, { type: "submitted", token: 2, access: access("a") });
+    expect(shareNotice(done)).toEqual({ kind: "ownershipOffered", personKey: "k" });
+    expect(shareNotice(transition(done, { type: "refreshed", token: 2, access: access("a") }))).not.toBeNull();
+    expect(shareNotice(transition(done, { type: "submit", token: 3, request: remove }))).toBeNull();
   });
 
   it("refreshes a ready list quietly and drops a refresh that started before a change", () => {

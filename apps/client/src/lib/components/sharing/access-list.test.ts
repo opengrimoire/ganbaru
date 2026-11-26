@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView } from "./access-list";
+import { buildAccessView, clampEndsAt, grantableLevelsFor } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -9,6 +9,7 @@ function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMem
     nameSource: "contact",
     status: "active",
     source: "direct",
+    parentTitle: null,
     level: "can_edit",
     capabilities: ["comment", "edit_tasks", "edit_notes"],
     accessEndsAt: null,
@@ -29,6 +30,8 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     members: [],
     invitations: [],
     restricted: false,
+    anchoredHere: true,
+    isChild: false,
     ...partial,
   };
 }
@@ -75,9 +78,9 @@ describe("buildAccessView", () => {
       }),
     );
     const byKey = Object.fromEntries(view.rows.map((row) => [row.personKey, row.actions]));
-    expect(byKey.direct).toEqual({ setLevel: true, setEndDate: true, remove: true, withdraw: false });
-    expect(byKey.owner).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false });
-    expect(byKey.inherited).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false });
+    expect(byKey.direct).toEqual({ setLevel: true, setEndDate: true, remove: true, withdraw: false, transfer: false });
+    expect(byKey.owner).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, transfer: false });
+    expect(byKey.inherited).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, transfer: false });
   });
 
   it("gives a member who cannot manage no actions except leaving", () => {
@@ -88,7 +91,7 @@ describe("buildAccessView", () => {
       }),
     );
     const byKey = Object.fromEntries(view.rows.map((row) => [row.personKey, row.actions]));
-    expect(byKey.me).toEqual({ setLevel: false, setEndDate: false, remove: true, withdraw: false });
+    expect(byKey.me).toEqual({ setLevel: false, setEndDate: false, remove: true, withdraw: false, transfer: false });
     expect(byKey.other.remove).toBe(false);
     expect(view.canInvite).toBe(false);
     expect(view.canManageMembers).toBe(false);
@@ -130,5 +133,68 @@ describe("buildAccessView", () => {
     expect(buildAccessView(access({ members: [member({ personKey: "a" })] })).showGeneralAccess).toBe(false);
     expect(buildAccessView(access({ members: [member({ personKey: "a", source: "inherited" })] })).showGeneralAccess).toBe(true);
     expect(buildAccessView(access({ restricted: true })).showGeneralAccess).toBe(true);
+  });
+
+  it("captions an inherited person with the parent title and keeps null when it is unknown", () => {
+    const view = buildAccessView(
+      access({
+        members: [
+          member({ personKey: "a", source: "inherited", parentTitle: "Garden" }),
+          member({ personKey: "b", source: "inherited", parentTitle: null }),
+          member({ personKey: "c", parentTitle: "Ignored" }),
+        ],
+      }),
+    );
+    const byKey = Object.fromEntries(view.rows.map((row) => [row.personKey, row.parentTitle]));
+    expect(byKey).toEqual({ a: "Garden", b: null, c: null });
+    expect(view.parentTitle).toBe("Garden");
+    expect(buildAccessView(access({ members: [member({ personKey: "b", source: "inherited" })] })).parentTitle).toBeNull();
+  });
+
+  it("shows general access on a child scope even with nobody inherited yet", () => {
+    expect(buildAccessView(access({ isChild: true })).showGeneralAccess).toBe(true);
+  });
+
+  it("offers ownership transfer only to the owner, only for direct people with full access", () => {
+    const members = [
+      member({ personKey: "full", level: "full_access", capabilities: ["comment"] }),
+      member({ personKey: "edit" }),
+      member({ personKey: "inheritedFull", source: "inherited", level: "full_access" }),
+      member({ personKey: "me", level: "full_access", isSelf: true }),
+    ];
+    const asOwner = buildAccessView(access({ isOwner: true, ownCapabilities: [], members }));
+    const transferable = asOwner.rows.filter((row) => row.actions.transfer).map((row) => row.personKey);
+    expect(transferable).toEqual(["full"]);
+    expect(asOwner.canTransfer).toBe(true);
+    const asManager = buildAccessView(access({ members }));
+    expect(asManager.rows.some((row) => row.actions.transfer)).toBe(false);
+    expect(asManager.canTransfer).toBe(false);
+  });
+
+  it("limits the grantable levels to the viewer's own capabilities", () => {
+    expect(grantableLevelsFor(access({ isOwner: true, ownCapabilities: [] }))).toEqual(["can_view", "can_comment", "can_edit", "full_access"]);
+    expect(grantableLevelsFor(access({ ownCapabilities: ["comment", "manage_members"] }))).toEqual(["can_view", "can_comment"]);
+    expect(grantableLevelsFor(access({ ownCapabilities: [] }))).toEqual(["can_view"]);
+  });
+
+  it("reports the viewer's own end date and the anchoring flag", () => {
+    const view = buildAccessView(
+      access({
+        anchoredHere: false,
+        members: [member({ personKey: "me", isSelf: true, accessEndsAt: "2026-12-05T00:00:00.000Z" })],
+      }),
+    );
+    expect(view.ownAccessEndsAt).toBe("2026-12-05T00:00:00.000Z");
+    expect(view.anchoredHere).toBe(false);
+    expect(buildAccessView(access({ isOwner: true })).ownAccessEndsAt).toBeNull();
+  });
+
+  it("never lets a granted end outlast the viewer's own end", () => {
+    const own = "2026-12-05T00:00:00.000Z";
+    expect(clampEndsAt(null, null)).toBeNull();
+    expect(clampEndsAt("2027-01-01T00:00:00.000Z", null)).toBe("2027-01-01T00:00:00.000Z");
+    expect(clampEndsAt(null, own)).toBe(own);
+    expect(clampEndsAt("2027-01-01T00:00:00.000Z", own)).toBe(own);
+    expect(clampEndsAt("2026-12-01T00:00:00.000Z", own)).toBe("2026-12-01T00:00:00.000Z");
   });
 });

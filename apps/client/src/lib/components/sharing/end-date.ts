@@ -30,3 +30,13 @@ export function timestampToEndDate(endsAt: UtcTimestamp, timeZone: string): stri
 export function earliestEndDate(nowMs: number, timeZone: string): string {
   return Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(timeZone).toPlainDate().toString();
 }
+
+/** The epoch milliseconds of the start of a calendar date in `timeZone`, for formatting that date; null for text that is not a valid date. */
+export function endDateToDisplayMs(dateText: string, timeZone: string): number | null {
+  if (!DATE_TEXT.test(dateText)) return null;
+  try {
+    return Temporal.PlainDate.from(dateText, { overflow: "reject" }).toZonedDateTime(timeZone).epochMilliseconds;
+  } catch {
+    return null;
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { earliestEndDate, endDateToTimestamp, timestampToEndDate } from "./end-date";
+import { earliestEndDate, endDateToDisplayMs, endDateToTimestamp, timestampToEndDate } from "./end-date";
 
 describe("access end dates", () => {
   it("ends access at the start of the day after the chosen date in the given zone", () => {
@@ -26,6 +26,32 @@ describe("access end dates", () => {
       expect(stamp).not.toBeNull();
       expect(timestampToEndDate(stamp ?? "", zone)).toBe("2027-03-14");
     }
+  });
+
+  it("keeps the chosen date across a clock change in either direction", () => {
+    expect(endDateToTimestamp("2026-10-31", "America/New_York")).toBe("2026-11-01T04:00:00.000Z");
+    expect(endDateToTimestamp("2026-11-01", "America/New_York")).toBe("2026-11-02T05:00:00.000Z");
+    expect(endDateToTimestamp("2027-03-13", "America/New_York")).toBe("2027-03-14T05:00:00.000Z");
+    expect(endDateToTimestamp("2027-03-14", "America/New_York")).toBe("2027-03-15T04:00:00.000Z");
+    for (const date of ["2026-10-31", "2026-11-01", "2027-03-13", "2027-03-14"]) {
+      expect(timestampToEndDate(endDateToTimestamp(date, "America/New_York") ?? "", "America/New_York")).toBe(date);
+    }
+  });
+
+  it("reads a day that starts after midnight because the clock skips it", () => {
+    const stamp = endDateToTimestamp("2027-03-13", "America/Havana");
+    expect(stamp).toBe("2027-03-14T05:00:00.000Z");
+    expect(timestampToEndDate(stamp ?? "", "America/Havana")).toBe("2027-03-13");
+  });
+
+  it("formats the last day, not the instant access ends", () => {
+    const stamp = endDateToTimestamp("2026-12-04", "America/Mexico_City") ?? "";
+    const lastDay = timestampToEndDate(stamp, "America/Mexico_City") ?? "";
+    expect(lastDay).toBe("2026-12-04");
+    const shown = new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", dateStyle: "medium" });
+    expect(shown.format(endDateToDisplayMs(lastDay, "America/Mexico_City") ?? 0)).toBe("Dec 4, 2026");
+    expect(shown.format(Date.parse(stamp))).toBe("Dec 5, 2026");
+    expect(endDateToDisplayMs("nope", "UTC")).toBeNull();
   });
 
   it("returns null when a stored timestamp cannot be read", () => {

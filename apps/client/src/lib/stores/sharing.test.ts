@@ -9,7 +9,9 @@ const api = vi.hoisted(() => ({
   setMemberAccess: vi.fn(),
   setScopeRestricted: vi.fn(),
   shareScope: vi.fn(),
+  shareSummary: vi.fn(),
   stopSharingScope: vi.fn(),
+  transferOwnership: vi.fn(),
   withdrawInvitation: vi.fn(),
 }));
 
@@ -35,8 +37,23 @@ function deferred<T>(): Deferred<T> {
 }
 
 function access(restricted = false): ScopeAccess {
-  return { sharing: "shared", ownCapabilities: [], isOwner: true, members: [], invitations: [], restricted };
+  return {
+    sharing: "shared",
+    ownCapabilities: [],
+    isOwner: true,
+    members: [],
+    invitations: [],
+    restricted,
+    anchoredHere: true,
+    isChild: false,
+  };
 }
+
+function privateAccess(): ScopeAccess {
+  return { ...access(), sharing: "private", isOwner: false };
+}
+
+const counts = { pages: 1, tasks: 2, channels: 0, files: 0, assetBytes: 0 };
 
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
 const projectTwo = { scope: { kind: "project", rootKey: "p2" }, title: "Kitchen" } as const;
@@ -209,5 +226,104 @@ describe("sharing store", () => {
     await settle();
     expect(store.state.phase).toBe("closed");
     expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads what a first share would share before Share becomes active, then shares", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValueOnce(access());
+    api.shareSummary.mockResolvedValue(counts);
+    api.shareScope.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    expect(api.shareSummary).toHaveBeenCalledWith(projectOne.scope);
+    expect(store.state.phase).toBe("summary");
+    expect(store.summary).toEqual(counts);
+    store.submit({ kind: "share" });
+    await settle();
+    expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope);
+    expect(store.state.phase).toBe("ready");
+    store.close();
+  });
+
+  it("shows a failed summary in place and reads it again on retry", async () => {
+    api.loadScopeAccess.mockResolvedValue(privateAccess());
+    api.shareSummary.mockRejectedValueOnce({ code: "failed", message: "x" }).mockResolvedValueOnce(counts);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    expect(store.state).toMatchObject({ phase: "failed", error: { code: "failed" } });
+    store.submit({ kind: "share" });
+    expect(api.shareScope).not.toHaveBeenCalled();
+    store.retry();
+    await settle();
+    expect(store.state.phase).toBe("summary");
+    store.close();
+  });
+
+  it("does not repeat a command that succeeded when only the reload failed", async () => {
+    api.loadScopeAccess
+      .mockResolvedValueOnce(access())
+      .mockRejectedValueOnce({ code: "relay_unavailable", message: "down" })
+      .mockResolvedValueOnce(access(true));
+    api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    store.submit({ kind: "invite", personKey: "k", level: "can_view", accessEndsAt: null });
+    await settle();
+    expect(store.state).toMatchObject({ phase: "failed", retry: { kind: "reload" } });
+    store.retry();
+    await settle();
+    expect(api.issueInvitation).toHaveBeenCalledTimes(1);
+    expect(store.state.phase).toBe("ready");
+    expect(store.access?.restricted).toBe(true);
+    store.close();
+  });
+
+  it("sends an end date with the capabilities the person holds, even a custom set", async () => {
+    api.loadScopeAccess.mockResolvedValue(access());
+    api.setMemberAccess.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    store.submit({ kind: "setEndDate", personKey: "k", capabilities: ["comment", "invite"], accessEndsAt: "2026-12-05T00:00:00.000Z" });
+    await settle();
+    expect(api.setMemberAccess).toHaveBeenCalledWith(projectOne.scope, "k", ["comment", "invite"], "2026-12-05T00:00:00.000Z");
+    store.close();
+  });
+
+  it("offers ownership and notes that the offer was sent", async () => {
+    api.loadScopeAccess.mockResolvedValue(access());
+    api.transferOwnership.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    store.submit({ kind: "transferOwnership", personKey: "k" });
+    await settle();
+    expect(api.transferOwnership).toHaveBeenCalledWith(projectOne.scope, "k");
+    expect(store.notice).toEqual({ kind: "ownershipOffered", personKey: "k" });
+    store.close();
+  });
+
+  it("lets only the latest quiet refresh land when reads finish out of order", async () => {
+    let notify: () => void = () => undefined;
+    api.onCollaborationChanged.mockImplementation(async (handler: () => void) => {
+      notify = handler;
+      return () => undefined;
+    });
+    const older = deferred<ScopeAccess>();
+    const newer = deferred<ScopeAccess>();
+    api.loadScopeAccess.mockResolvedValueOnce(access()).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    notify();
+    notify();
+    newer.resolve(access(true));
+    await settle();
+    older.resolve(access(false));
+    await settle();
+    expect(store.access?.restricted).toBe(true);
+    store.close();
   });
 });

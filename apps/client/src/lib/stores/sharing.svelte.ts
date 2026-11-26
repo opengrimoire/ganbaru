@@ -8,9 +8,12 @@ import {
   setMemberAccess,
   setScopeRestricted,
   shareScope,
+  shareSummary,
   stopSharingScope,
+  transferOwnership,
   withdrawInvitation,
   type ScopeAccess,
+  type ShareSummary,
 } from "$lib/api/collaboration";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import {
@@ -18,8 +21,11 @@ import {
   isShareBusy,
   shareAccess,
   transition,
+  shareNotice,
+  shareSummaryOf,
   type ShareEvent,
   type ShareFailure,
+  type ShareNotice,
   type ShareRequest,
   type ShareState,
   type ShareTarget,
@@ -34,6 +40,8 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 let state = $state.raw<ShareState>(CLOSED_SHARE_STATE);
 let nextToken = 0;
+/** Orders quiet refreshes: only the latest one started may land, whatever order the reads finish in. */
+let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
 
 onActiveVaultIdentityChange(() => close());
@@ -45,43 +53,59 @@ function newToken(): number {
 
 function dispatch(event: ShareEvent): void {
   state = transition(state, event);
+  if (state.phase === "summarizing") void loadSummary(state.target, state.token);
 }
 
 function toFailure(error: unknown): ShareFailure {
   return { code: normalizeCollaborationError(error).code };
 }
 
-/** Runs one request and returns the scope's access afterwards. */
-async function execute(target: ShareTarget, request: ShareRequest): Promise<ScopeAccess> {
+/** Reads what sharing a private scope would share. */
+async function loadSummary(target: ShareTarget, token: number): Promise<void> {
+  try {
+    dispatch({ type: "summarized", token, summary: await shareSummary(target.scope) });
+  } catch (error) {
+    dispatch({ type: "failed", token, error: toFailure(error) });
+  }
+}
+
+/** Runs the command of one request. Returns the scope's access when the command itself returns it, otherwise null. */
+async function runCommand(target: ShareTarget, request: ShareRequest): Promise<ScopeAccess | null> {
   const { scope, title } = target;
   switch (request.kind) {
     case "share":
       await shareScope(scope);
-      break;
+      return null;
     case "invite":
       await issueInvitation(scope, request.personKey, {
         title,
         capabilities: capabilitiesForLevel(request.level),
         accessEndsAt: request.accessEndsAt,
       });
-      break;
+      return null;
     case "setLevel":
-    case "setEndDate":
       await setMemberAccess(scope, request.personKey, capabilitiesForLevel(request.level), request.accessEndsAt);
-      break;
+      return null;
+    case "setEndDate":
+      await setMemberAccess(scope, request.personKey, [...request.capabilities], request.accessEndsAt);
+      return null;
     case "remove":
       await removeMember(scope, request.personKey);
-      break;
+      return null;
     case "withdraw":
       await withdrawInvitation(scope, request.invitationId);
-      break;
+      return null;
     case "setRestricted":
       return setScopeRestricted(scope, request.restricted);
+    case "transferOwnership":
+      await transferOwnership(scope, request.personKey);
+      return null;
     case "stopSharing":
       await stopSharingScope(scope);
-      break;
+      return null;
+    case "reload":
+      return null;
   }
-  return loadScopeAccess(scope);
 }
 
 async function load(target: ShareTarget, token: number): Promise<void> {
@@ -92,20 +116,34 @@ async function load(target: ShareTarget, token: number): Promise<void> {
   }
 }
 
+/**
+ * Runs one request, then reads the list. A command that succeeded is never repeated: when only the read fails, the
+ * retry is a reload.
+ */
 async function run(target: ShareTarget, token: number, request: ShareRequest): Promise<void> {
+  let returned: ScopeAccess | null;
   try {
-    dispatch({ type: "submitted", token, access: await execute(target, request) });
+    returned = await runCommand(target, request);
   } catch (error) {
     dispatch({ type: "failed", token, error: toFailure(error) });
+    return;
+  }
+  try {
+    dispatch({ type: "submitted", token, access: returned ?? (await loadScopeAccess(target.scope)) });
+  } catch (error) {
+    dispatch({ type: "failed", token, error: toFailure(error), retry: { kind: "reload" } });
   }
 }
 
 /** Reads the list again after another device or the anchor changed it, without a loading phase. */
 async function refreshQuietly(): Promise<void> {
-  if (state.phase !== "ready") return;
+  if (state.phase !== "ready" && state.phase !== "summary") return;
   const { target, token } = state;
+  latestRefresh += 1;
+  const refresh = latestRefresh;
   try {
-    dispatch({ type: "refreshed", token, access: await loadScopeAccess(target.scope) });
+    const access = await loadScopeAccess(target.scope);
+    if (refresh === latestRefresh) dispatch({ type: "refreshed", token, access });
   } catch {
     // The list on screen stays; the next change event or an explicit action reads it again.
   }
@@ -165,6 +203,8 @@ export function getSharing() {
     get state(): ShareState { return state; },
     get access(): ScopeAccess | null { return shareAccess(state); },
     get busy(): boolean { return isShareBusy(state); },
+    get summary(): ShareSummary | null { return shareSummaryOf(state); },
+    get notice(): ShareNotice | null { return shareNotice(state); },
     open,
     close,
     submit,

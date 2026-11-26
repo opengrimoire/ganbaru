@@ -30,6 +30,7 @@ Exclusion at build time, rather than hiding controls in the UI, reduces artifact
 | Pomodoro | Canonical accepted runs, history and recovery in `ganbaru-pomodoro` | Commitment reminders, accepted-phase deadline alarms and ongoing notification |
 | Music | Canonical library, playlists, assignments, player state | Selected document tree and Media3 local audio; no desktop soundscape engine |
 | Distraction blocker | Shared rule and usage-limit intent | Selected packages, Usage Access, Accessibility Home action, native journal, linked-device combined usage |
+| Contacts and sharing | Person identity, contacts, received invitations, shared space access | Contacts, received invitations and their decline, and a scope's access list and share summary; accepting, leaving, inviting, codes, access changes, sharing, and ownership transfer answer `desktop_only` because they need the desktop mailbox pass or a space proposal only the desktop sync service takes |
 | Settings | Shared portable preferences | Platform equivalents and direct special-access recovery |
 | Updates | Version and release information | Distribution source owns installation and updates; desktop updater absent |
 

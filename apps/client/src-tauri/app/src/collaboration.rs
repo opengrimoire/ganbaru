@@ -4,33 +4,39 @@
 //! Durable collaboration state lives in the vault: the replicated collaboration records and the
 //! device-local mailbox row, regrant budget, and kept acceptances. The authority over shared
 //! spaces stays in the sync service, which these commands only ask.
+//!
+//! Android registers the reads and the record-only answers: received invitations, decline,
+//! the mailbox row, a scope's access list, and share summaries. Everything that signs an
+//! acceptance or a space proposal, issues or delivers an invitation, or needs the mailbox pass
+//! runs on the desktop that polls the mailbox; [`mobile`] answers those commands with
+//! [`CollaborationError::DesktopOnly`].
 
 #[cfg(desktop)]
 pub(crate) mod codes;
-#[cfg(desktop)]
 pub(crate) mod commands;
 pub(crate) mod mailbox;
+#[cfg(mobile)]
+pub(crate) mod mobile;
+pub(crate) mod notices;
 #[cfg(desktop)]
 mod pass;
 #[cfg(desktop)]
 mod scope_context;
-#[cfg(desktop)]
 pub(crate) mod scoped;
 #[cfg(desktop)]
 pub(crate) mod transfer;
 
-#[cfg(desktop)]
 use serde::Serialize;
 #[cfg(desktop)]
 use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Runtime};
 #[cfg(desktop)]
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{Manager, State};
 #[cfg(desktop)]
 use tokio::sync::Notify;
 
 /// Emitted with no payload whenever collaboration records, received invitations, or contacts
 /// changed through the mailbox pass or a collaboration command.
-#[cfg(desktop)]
 pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 
 /// How long the mailbox pass waits between polls when nothing wakes it.
@@ -38,7 +44,7 @@ pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Stable collaboration failure codes the frontend branches on.
-#[cfg(desktop)]
+#[cfg_attr(mobile, allow(dead_code))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "code", content = "message", rename_all = "snake_case")]
 pub enum CollaborationError {
@@ -76,11 +82,13 @@ pub enum CollaborationError {
     /// The build founds no space inside a shared space, so a scope inside one cannot be shared
     /// on its own until the parent's other members can be enrolled into it.
     ChildSpacesClosed(String),
+    /// The command runs only on a desktop: this device cannot sign, queue, or deliver it.
+    #[cfg_attr(desktop, allow(dead_code))]
+    DesktopOnly(String),
     /// Any other failure, with its context.
     Failed(String),
 }
 
-#[cfg(desktop)]
 impl From<String> for CollaborationError {
     fn from(message: String) -> Self {
         Self::Failed(message)
@@ -183,7 +191,6 @@ async fn run_pass<R: Runtime>(
 }
 
 /// Tells every window that collaboration state changed.
-#[cfg(desktop)]
 pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = app.emit(COLLABORATION_CHANGED_EVENT, ()) {
         eprintln!("collaboration: emit the change event: {error}");

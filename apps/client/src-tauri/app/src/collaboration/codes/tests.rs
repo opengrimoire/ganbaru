@@ -3,12 +3,19 @@
 
 use super::*;
 use crate::collaboration::mailbox::{self, PersonMailbox};
+use crate::collaboration::tests::Device;
 use crate::contacts::identity::LocalIdentity;
 use crate::contacts::tests::migrated_memory_pool;
 use chrono::TimeZone;
+use ganbaru_collaboration::{
+    AnchorAddress, InvitationDraft, InviteeStanding, InviterDevice, InviterStanding,
+};
 use ganbaru_contacts::{CardMailbox, ContactCard, RelayAddress, sign_card};
-use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::mailbox::MailboxId;
+use ganbaru_sync_contracts::{
+    AdminKeyPair, Charter, RowKey, ScopeRoot, SpaceId, SpaceKind, sign_charter,
+};
+use std::cell::Cell;
 
 const NOW: i64 = 1_800_000_000_000;
 const DEVICE: &str = "anchor.desktop";
@@ -450,4 +457,467 @@ async fn redeeming_refuses_text_that_is_not_a_code() {
     )
     .await;
     assert_eq!(refused.map_err(code), Err("invalid_code"));
+}
+
+/// Issues an invitation to `redeemer` under `offer` into the ledger from person 1's anchoring
+/// device and saves it, as [`issue_invitation`] does once the anchor queued the admission.
+async fn issue_into_ledger(
+    pool: &SqlitePool,
+    redeemer: PersonPublicKey,
+    offer: CodeOffer,
+    now_ms: i64,
+) -> Result<SignedInvitation, CollaborationError> {
+    let owner = key(1);
+    let device = Device::of(&owner, DEVICE);
+    let parent = SpaceId::personal("vault-1");
+    let mut charter = Charter {
+        space: parent,
+        founder: owner.public_key(),
+        kind: SpaceKind::Shared {
+            parent,
+            root: ScopeRoot {
+                kind: offer.target.kind,
+                key: RowKey::new(&offer.target.root_key).unwrap(),
+            },
+        },
+        anchor_device_id: DEVICE.to_string(),
+        anchor_device_key: device.key.public_key(),
+        anchor_tls_fingerprint: device.certificate.certificate.tls_fingerprint,
+        anchor_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
+        recovery_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
+        discovery_key: [0xd1; 32],
+        created_at_ms: now_ms - 1_000,
+    };
+    charter.space = charter.shared_space_id().unwrap();
+    let mut records = records_store::load(pool).await?;
+    let issued = records
+        .ledger
+        .issue(
+            InvitationDraft {
+                charter: sign_charter(&charter, &owner).unwrap(),
+                title: offer.title,
+                anchor: AnchorAddress {
+                    device_id: DEVICE.to_string(),
+                    device_key: device.key.public_key(),
+                    tls_fingerprint: device.certificate.certificate.tls_fingerprint,
+                    endpoints: vec!["192.168.1.20:43821".to_string()],
+                },
+                relay: None,
+                capabilities: offer.capabilities,
+                access_end_ms: offer.access_end_ms,
+                invitee: redeemer,
+                lifetime_ms: MAX_INVITATION_LIFETIME_MS,
+            },
+            InviterStanding {
+                capabilities: Capabilities::ALL,
+                access_end_ms: None,
+            },
+            InviteeStanding::New,
+            InviterDevice {
+                device: &device.key,
+                certificate: device.certificate.clone(),
+            },
+            &ShareableScopes::for_tests(&[ScopeKind::Project]),
+            now_ms,
+        )
+        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
+    records_store::save(pool, &records).await?;
+    Ok(issued.invitation)
+}
+
+/// A pool whose code was redeemed by person 4 and waits for person 1's decision.
+async fn redeemed_code() -> (SqlitePool, InvitationCode) {
+    let (pool, issued) = issued_code().await;
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
+    (pool, issued)
+}
+
+/// Approves the code as person 1 at `now_ms`, counting issues in `issues` and answering every
+/// delivery with `delivered`.
+async fn approve_at(
+    pool: &SqlitePool,
+    id: &CodeId,
+    now_ms: i64,
+    issues: &Cell<u32>,
+    delivered: bool,
+) -> Result<Option<ApprovedInvitation>, CollaborationError> {
+    let issue = async |redeemer: PersonPublicKey, offer: CodeOffer| {
+        issues.set(issues.get() + 1);
+        issue_into_ledger(pool, redeemer, offer, now_ms).await
+    };
+    let deliver = async |_: &SignedInvitation| delivered;
+    approve_redemption(
+        pool,
+        &key(1).public_key(),
+        DEVICE,
+        id,
+        true,
+        at(now_ms),
+        issue,
+        deliver,
+    )
+    .await
+}
+
+async fn ledger_size(pool: &SqlitePool) -> usize {
+    records_store::load(pool)
+        .await
+        .unwrap()
+        .ledger
+        .records()
+        .count()
+}
+
+#[tokio::test]
+async fn a_failed_delivery_keeps_the_invitation_and_a_repeated_approval_never_issues_twice() {
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    let first = approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.delivered);
+    assert_eq!(issues.get(), 1);
+    assert!(
+        load_offer(&pool, &issued.id, NOW + 2_000)
+            .await
+            .unwrap()
+            .is_some(),
+        "an undelivered invitation keeps its offer"
+    );
+    let owner = key(1).public_key();
+    let pending = pending_approvals(&pool, &owner, DEVICE, NOW + 2_000)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].state, "approved");
+    let shown = pending[0].invitation.as_ref().unwrap();
+    assert_eq!(
+        shown.id,
+        invitation_id_text(&first.invitation.invitation.id)
+    );
+    assert_eq!(shown.text, first.invitation.to_text());
+
+    let again = approve_at(&pool, &issued.id, NOW + 3_000, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.invitation, first.invitation,
+        "the same invitation is retried"
+    );
+    assert_eq!(issues.get(), 1);
+    assert_eq!(ledger_size(&pool).await, 1, "one admission, never a second");
+
+    let delivered = approve_at(&pool, &issued.id, NOW + 4_000, &issues, true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(delivered.delivered);
+    assert_eq!(delivered.invitation, first.invitation);
+    assert_eq!(
+        load_offer(&pool, &issued.id, NOW + 4_000).await.unwrap(),
+        None
+    );
+    assert!(
+        pending_approvals(&pool, &owner, DEVICE, NOW + 4_000)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let after = approve_at(&pool, &issued.id, NOW + 5_000, &issues, true).await;
+    assert_eq!(after.map_err(code), Err("refused"));
+    assert_eq!(issues.get(), 1);
+}
+
+#[tokio::test]
+async fn an_issue_saved_before_the_offer_learned_of_it_is_found_instead_of_issued_again() {
+    let (pool, issued) = redeemed_code().await;
+    let owner = key(1).public_key();
+    let decision = decide(&pool, &owner, DEVICE, &issued.id, true, at(NOW + 2_000))
+        .await
+        .unwrap();
+    let CodeDecision::Invite { redeemer, offer } = decision else {
+        panic!("the approval asks for an invitation");
+    };
+    let orphan = issue_into_ledger(&pool, redeemer, offer, NOW + 2_000)
+        .await
+        .unwrap();
+    let issues = Cell::new(0);
+    let found = approve_at(&pool, &issued.id, NOW + 3_000, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.invitation, orphan);
+    assert_eq!(issues.get(), 0);
+    assert_eq!(
+        offer_invitation(&pool, &issued.id).await.unwrap(),
+        Some(orphan.invitation.id)
+    );
+}
+
+#[tokio::test]
+async fn an_undelivered_invitation_outlives_the_code_and_ends_with_the_invitation() {
+    let (pool, issued) = redeemed_code().await;
+    let lapses = issued.expires_at_ms + MAX_INVITATION_LIFETIME_MS;
+    let issues = Cell::new(0);
+    // The last moment the redemption made at `NOW + 1_000` can still be approved.
+    let last_approval = NOW + 1_000 + MAX_INVITATION_LIFETIME_MS - 10;
+    let late = approve_at(&pool, &issued.id, last_approval, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let expires = late.invitation.invitation.expires_at_ms;
+    assert!(expires > lapses);
+    assert!(
+        load_offer(&pool, &issued.id, lapses + 5)
+            .await
+            .unwrap()
+            .is_some(),
+        "the offer waits for the invitation, not the code"
+    );
+    let owner = key(1).public_key();
+    let waiting = decide(&pool, &owner, DEVICE, &issued.id, true, at(expires - 1));
+    assert!(matches!(
+        waiting.await.unwrap(),
+        CodeDecision::Deliver { .. }
+    ));
+    assert_eq!(load_offer(&pool, &issued.id, expires).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_withdrawn_invitation_ends_the_approval_instead_of_being_offered_again() {
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    let approved = approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let owner = key(1);
+    let device = Device::of(&owner, DEVICE);
+    let mut records = records_store::load(&pool).await.unwrap();
+    records
+        .ledger
+        .revoke(&approved.invitation.invitation.id, &device.key, NOW + 3_000)
+        .unwrap();
+    records_store::save(&pool, &records).await.unwrap();
+    assert!(
+        pending_approvals(&pool, &owner.public_key(), DEVICE, NOW + 3_000)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a withdrawn invitation is no longer offered for copying"
+    );
+    let refused = approve_at(&pool, &issued.id, NOW + 3_000, &issues, true).await;
+    assert_eq!(refused.map_err(code), Err("refused"));
+    assert_eq!(issues.get(), 1);
+}
+
+#[tokio::test]
+async fn the_pass_redelivers_nothing_it_cannot_and_forgets_ended_invitations() {
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    let approved = approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let owner = key(1);
+    let identity = LocalIdentity {
+        public_key: owner.public_key(),
+        card_nonce: Some([7; 16]),
+        card_revision: 1,
+        key: None,
+    };
+    let runtime = SyncRuntime::default();
+    let scopes = ShareableScopes::released();
+    let expires = approved.invitation.invitation.expires_at_ms;
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &owner,
+        runtime: &runtime,
+        device_id: DEVICE,
+        scopes: &scopes,
+        now: at(expires),
+    };
+    assert!(redeliver_invitations(&context).await.unwrap());
+    assert_eq!(offer_invitation(&pool, &issued.id).await.unwrap(), None);
+    assert!(!redeliver_invitations(&context).await.unwrap());
+}
+
+#[tokio::test]
+async fn dismissing_an_issued_approval_forgets_the_offer_and_leaves_the_invitation() {
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap();
+    let owner = key(1).public_key();
+    let dismissed = decide(&pool, &owner, DEVICE, &issued.id, false, at(NOW + 3_000));
+    assert_eq!(dismissed.await.unwrap(), CodeDecision::Closed);
+    assert_eq!(
+        load_offer(&pool, &issued.id, NOW + 3_000).await.unwrap(),
+        None
+    );
+    let records = records_store::load(&pool).await.unwrap();
+    assert!(
+        records
+            .ledger
+            .records()
+            .all(|record| record.is_open(NOW + 3_000)),
+        "the issued invitation stays pending until withdrawn"
+    );
+}
+
+#[test]
+fn an_undelivered_invitation_is_left_out_of_the_wire_until_one_exists() {
+    let view = PendingApprovalView {
+        code_id: "00".to_string(),
+        state: "approved",
+        redeemer_key: "k".to_string(),
+        redeemer_name: None,
+        verification_code: None,
+        scope_kind: "project",
+        root_key: "p1".to_string(),
+        title: "Plans".to_string(),
+        capabilities: Vec::new(),
+        access_ends_at: None,
+        invitation: None,
+    };
+    let json = serde_json::to_value(&view).unwrap();
+    assert!(json.get("invitation").is_none());
+}
+
+fn listed(views: &[ScopeCodeView]) -> Vec<serde_json::Value> {
+    views
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_scope_lists_the_codes_this_device_issued_while_they_are_outstanding() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 10).await.unwrap());
+    assert_eq!(
+        views,
+        [serde_json::json!({
+            "id": code_id_text(&issued.id),
+            "state": "issued",
+            "issuedAt": time_text(issued.issued_at_ms).unwrap(),
+            "expiresAt": time_text(issued.expires_at_ms).unwrap(),
+            "redeemerName": null,
+        })]
+    );
+    let other_scope = ScopeTarget {
+        kind: ScopeKind::Project,
+        root_key: "p2".to_string(),
+    };
+    assert!(
+        scope_codes(&pool, &other_scope, DEVICE, NOW)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        scope_codes(&pool, &target, "other.desktop", NOW)
+            .await
+            .unwrap()
+            .is_empty(),
+        "another device of the person keeps no offer for the code"
+    );
+    assert!(
+        scope_codes(&pool, &target, DEVICE, issued.expires_at_ms)
+            .await
+            .unwrap()
+            .is_empty(),
+        "an expired code is no longer outstanding"
+    );
+
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
+    let views = listed(
+        &scope_codes(&pool, &target, DEVICE, NOW + 2_000)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(views[0]["state"], "redeemed");
+    assert_eq!(views[0]["redeemerName"], "Bo");
+    let records = records_store::load(&pool).await.unwrap();
+    let CodeState::Redeemed { redeemed_at_ms, .. } = records.codes.records().next().unwrap().state
+    else {
+        panic!("the code must be redeemed");
+    };
+    assert_eq!(
+        views[0]["expiresAt"],
+        time_text(redeemed_at_ms + MAX_INVITATION_LIFETIME_MS).unwrap()
+    );
+
+    let issues = Cell::new(0);
+    approve_at(&pool, &issued.id, NOW + 3_000, &issues, false)
+        .await
+        .unwrap();
+    assert!(
+        scope_codes(&pool, &target, DEVICE, NOW + 4_000)
+            .await
+            .unwrap()
+            .is_empty(),
+        "an approved code is followed by its invitation instead"
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_code_closes_it_and_forgets_its_offer() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let elsewhere = revoke_code(&pool, "other.desktop", &issued.id, NOW + 10).await;
+    assert_eq!(elsewhere.map_err(code), Err("refused"));
+    let unknown_id = CodeId::from_bytes([0xee; CODE_ID_BYTES]);
+    let unknown = revoke_code(&pool, DEVICE, &unknown_id, NOW).await;
+    assert_eq!(unknown.map_err(code), Err("refused"));
+
+    revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
+        .await
+        .unwrap();
+    assert_eq!(load_offer(&pool, &issued.id, NOW + 10).await.unwrap(), None);
+    let records = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        records.codes.records().next().unwrap().state,
+        CodeState::Revoked
+    ));
+    assert!(
+        scope_codes(&pool, &target, DEVICE, NOW + 20)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let again = revoke_code(&pool, DEVICE, &issued.id, NOW + 30).await;
+    assert_eq!(again.map_err(code), Err("refused"));
+
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(
+        !receive_as(&pool, DEVICE, &message, NOW + 1_000).await,
+        "a redemption of a revoked code is dropped"
+    );
+}
+
+#[tokio::test]
+async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
+    let (pool, issued) = redeemed_code().await;
+    revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
+        .await
+        .unwrap();
+    let owner = key(1).public_key();
+    let approval = decide(&pool, &owner, DEVICE, &issued.id, true, at(NOW + 3_000));
+    assert_eq!(approval.await.map_err(code), Err("refused"));
+
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap();
+    let revoked = revoke_code(&pool, DEVICE, &issued.id, NOW + 3_000).await;
+    assert_eq!(revoked.map_err(code), Err("refused"));
 }

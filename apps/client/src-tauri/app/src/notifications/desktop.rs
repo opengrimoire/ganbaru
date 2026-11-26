@@ -417,6 +417,64 @@ pub fn show_chat_notification(
     Ok(())
 }
 
+/// Payload of `collaboration-notification-open`: the received invitation to show.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollaborationNotificationOpenPayload {
+    invitation_id: String,
+}
+
+/// Whether `id` is a received invitation id: 32 lowercase hex digits.
+fn is_invitation_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Shows a notice of one received invitation, claimed with
+/// `collaboration_claim_invitation_notices`. Labels come from the frontend catalog; opening it
+/// emits `collaboration-notification-open` with the invitation id and raises the main window.
+#[tauri::command]
+pub fn show_collaboration_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    open_label: String,
+    invitation_id: String,
+    play_sound: bool,
+    app_sounds: State<'_, AppSoundState>,
+) -> Result<(), String> {
+    if !is_invitation_id(&invitation_id) {
+        return Err("Collaboration notification names no invitation id".to_owned());
+    }
+    if play_sound {
+        app_sounds.play(AppSound::EventNotification);
+    }
+    let open_label =
+        bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
+    let mut notification = notification_with_text(&title, "Invitation", Some(&body));
+    notification.appname("Ganbaru").timeout(15_000);
+    if !open_label.is_empty() {
+        notification.action("open", &open_label);
+    }
+    apply_linux_notification_hints(&mut notification, Some("im.received"), true, true);
+    spawn_notification(
+        notification,
+        "Failed to show collaboration notification",
+        move |action| {
+            if action == "open" || action == "default" {
+                let _ = app.emit(
+                    "collaboration-notification-open",
+                    CollaborationNotificationOpenPayload { invitation_id },
+                );
+                focus_main_window(app);
+            }
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_project_task_notification(
     app: tauri::AppHandle,

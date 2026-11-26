@@ -11,6 +11,7 @@ import {
   readUtcTimestamp,
 } from "$lib/chat/validation/readers";
 import type { UtcTimestamp } from "$lib/chat/contracts";
+import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 
 /** Emitted with no payload whenever collaboration records or received invitations change. */
 export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
@@ -94,6 +95,18 @@ export interface ReceivedInvitation {
   inviterKey: string;
   /** The inviter's name from contacts, absent for a sender who is not a contact. */
   inviterName: string | null;
+  /** Whether the inviter is an active contact. */
+  inviterKnown?: boolean;
+  /** The invitation trust granted to the inviter; null when not a contact or unreadable. */
+  inviterTrust?: ContactTrustKind | null;
+  /** When that trust lapses; null for a grant without an end. */
+  inviterTrustExpiresAt?: UtcTimestamp | null;
+  /** Whether that trust still permits invitations now. */
+  inviterTrustActive?: boolean;
+  /** The inviter's verification code, compared out of band. */
+  inviterVerificationCode?: string;
+  /** Whether accepting makes content from before the acceptance readable. */
+  includesHistory?: boolean;
   /** Absent for a personal space, which is never offered, or a kind this build does not know. */
   scopeKind: SharedScopeKind | null;
   capabilities: CollaborationCapability[];
@@ -155,6 +168,46 @@ function readJoin(value: unknown, label: string): InvitationJoin {
   return { status, end, onThisDevice: readBoolean(record.onThisDevice, `${label}.onThisDevice`) };
 }
 
+type InviterTrustFields = Pick<
+  ReceivedInvitation,
+  | "inviterKnown"
+  | "inviterTrust"
+  | "inviterTrustExpiresAt"
+  | "inviterTrustActive"
+  | "inviterVerificationCode"
+  | "includesHistory"
+>;
+
+/** Reads the inviter trust signals, each optional so a response without them still parses. */
+function readInviterTrust(record: Record<string, unknown>, label: string): InviterTrustFields {
+  const fields: InviterTrustFields = {};
+  if (record.inviterKnown !== undefined) {
+    fields.inviterKnown = readBoolean(record.inviterKnown, `${label}.inviterKnown`);
+  }
+  if (record.inviterTrust !== undefined) {
+    fields.inviterTrust = readNullable(record.inviterTrust, `${label}.inviterTrust`, (item, itemLabel) =>
+      readEnum(item, CONTACT_TRUST_KINDS, itemLabel),
+    );
+  }
+  if (record.inviterTrustExpiresAt !== undefined) {
+    fields.inviterTrustExpiresAt = readNullable(
+      record.inviterTrustExpiresAt,
+      `${label}.inviterTrustExpiresAt`,
+      readUtcTimestamp,
+    );
+  }
+  if (record.inviterTrustActive !== undefined) {
+    fields.inviterTrustActive = readBoolean(record.inviterTrustActive, `${label}.inviterTrustActive`);
+  }
+  if (record.inviterVerificationCode !== undefined) {
+    fields.inviterVerificationCode = readString(record.inviterVerificationCode, `${label}.inviterVerificationCode`);
+  }
+  if (record.includesHistory !== undefined) {
+    fields.includesHistory = readBoolean(record.includesHistory, `${label}.includesHistory`);
+  }
+  return fields;
+}
+
 function readInvitation(value: unknown, label: string): ReceivedInvitation {
   const record = readRecord(value, label);
   return {
@@ -162,6 +215,7 @@ function readInvitation(value: unknown, label: string): ReceivedInvitation {
     title: readString(record.title, `${label}.title`),
     inviterKey: readString(record.inviterKey, `${label}.inviterKey`),
     inviterName: readNullable(record.inviterName, `${label}.inviterName`, readString),
+    ...readInviterTrust(record, label),
     scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
       readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
     ),
@@ -236,7 +290,43 @@ export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
 }
 
-export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
+/** Emitted with `{ invitationId }` when the person opens an invitation notification. */
+export const COLLABORATION_NOTIFICATION_OPEN_EVENT = "collaboration-notification-open";
+
+/** One received invitation to announce; names are null when notification content is hidden. */
+export interface InvitationNotice {
+  id: string;
+  title: string | null;
+  inviterName: string | null;
+  scopeKind: SharedScopeKind | null;
+}
+
+function readInvitationNotice(value: unknown, label: string): InvitationNotice {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    title: readNullable(record.title, `${label}.title`, readString),
+    inviterName: readNullable(record.inviterName, `${label}.inviterName`, readString),
+    scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
+      readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
+    ),
+  };
+}
+
+/** Parses the notices `collaboration_claim_invitation_notices` returns. */
+export function parseInvitationNotices(value: unknown): InvitationNotice[] {
+  return readArray(value, "invitation notices", readInvitationNotice);
+}
+
+/**
+ * Claims the invitations this device has not announced yet, marking them announced. Returns none
+ * during Focus or when invitation notifications are off; refuses with `desktop_only` on Android.
+ */
+export function claimInvitationNotices(): Promise<InvitationNotice[]> {
+  return invokeCollaboration("collaboration_claim_invitation_notices", parseInvitationNotices);
+}
+
+export const SCOPE_SHARING_STATES =["private", "pending", "shared"] as const;
 export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
@@ -523,6 +613,24 @@ export interface PendingApproval {
   title: string;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** The invitation an approval issued that has not reached the redeemer's mailbox yet, with its pasteable text; absent before it is issued. */
+  invitation?: UndeliveredInvitation;
+}
+
+/** An issued invitation still waiting for delivery; the mailbox pass keeps retrying it. */
+export interface UndeliveredInvitation {
+  id: string;
+  expiresAt: UtcTimestamp | null;
+  text: string;
+}
+
+function readUndeliveredInvitation(value: unknown, label: string): UndeliveredInvitation {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+    text: readString(record.text, `${label}.text`),
+  };
 }
 
 export function parseIssuedCode(value: unknown): IssuedCode {
@@ -560,6 +668,12 @@ function readPendingApproval(value: unknown, label: string): PendingApproval {
   if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
     throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);
   }
+  if (record.invitation !== undefined) {
+    if (approval.state !== "approved") {
+      throw new Error(`${label}.invitation is only set on an approved redemption`);
+    }
+    approval.invitation = readUndeliveredInvitation(record.invitation, `${label}.invitation`);
+  }
   return approval;
 }
 
@@ -596,6 +710,49 @@ export function answerCodeRedemption(codeId: string, approve: boolean): Promise<
     (value) => readNullable(value, "code answer", (item) => parseIssuedInvitation(item)),
     { request: { codeId, approve } },
   );
+}
+
+export const SCOPE_CODE_STATES = ["issued", "redeemed"] as const;
+export type ScopeCodeState = (typeof SCOPE_CODE_STATES)[number];
+
+/** An outstanding code this device issued for a scope. Its pasteable text is never shown again. */
+export interface ScopeCode {
+  id: string;
+  state: ScopeCodeState;
+  issuedAt: UtcTimestamp;
+  /** When the code stops being redeemable, or, once redeemed, when its approval lapses. */
+  expiresAt: UtcTimestamp;
+  /** The redeemer's name once redeemed, when it is fit to show. */
+  redeemerName: string | null;
+}
+
+function readScopeCode(value: unknown, label: string): ScopeCode {
+  const record = readRecord(value, label);
+  const code: ScopeCode = {
+    id: readInvitationId(record.id, `${label}.id`),
+    state: readEnum(record.state, SCOPE_CODE_STATES, `${label}.state`),
+    issuedAt: readUtcTimestamp(record.issuedAt, `${label}.issuedAt`),
+    expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
+    redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+  };
+  if (code.state === "issued" && code.redeemerName !== null) {
+    throw new Error(`${label}.redeemerName is only set on a redeemed code`);
+  }
+  return code;
+}
+
+export function parseScopeCodes(value: unknown): ScopeCode[] {
+  return readArray(value, "scope codes", readScopeCode);
+}
+
+/** The outstanding codes this device issued for the scope, oldest first; refused with `desktop_only` on Android. */
+export function listScopeCodes(scope: ScopeRef): Promise<ScopeCode[]> {
+  return invokeCollaboration("collaboration_scope_codes", parseScopeCodes, { request: { scope: scopeArg(scope) } });
+}
+
+/** Revokes an outstanding code this device issued. Refused with `refused` when it is unknown, issued elsewhere, or no longer outstanding. */
+export function revokeInvitationCode(codeId: string): Promise<void> {
+  return invokeCollaboration("collaboration_revoke_code", () => undefined, { request: { codeId } });
 }
 
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;

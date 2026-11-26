@@ -522,6 +522,53 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             contacts::contacts_remove,
             contacts::contacts_update_trust,
             contacts::contacts_sync_requests,
+            crate::collaboration::commands::collaboration_mailbox,
+            crate::collaboration::commands::collaboration_invitations,
+            crate::collaboration::commands::collaboration_decline,
+            crate::collaboration::scoped::collaboration_scope_access,
+            crate::collaboration::scoped::collaboration_share_summary,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_mailbox,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_accept,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_leave,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_access,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_restricted,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_remove_person,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_withdraw_invitation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_share,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_issue_invitation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_stop_sharing,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_transfer_ownership,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_transfer_offers,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_answer_transfer,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_redeem_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_pending_approvals,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_approve,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_scope_codes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_revoke_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_claim_invitation_notices,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::show_collaboration_notification,
             profile_images::profile_image_asset_data_url,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_delete_file,

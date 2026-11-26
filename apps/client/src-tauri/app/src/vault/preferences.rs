@@ -45,7 +45,11 @@ pub(crate) const CHAT_DEVICE_ENTRY: &str = "chat";
 pub(crate) const AUTOMATIC_BACKUP_DEVICE_ENTRY: &str = "automaticBackup";
 /// Device file entries that native commands own. The registry never routes a patch to them and
 /// the composed view leaves them out.
-const NATIVE_DEVICE_ENTRIES: &[&str] = &[CHAT_DEVICE_ENTRY, AUTOMATIC_BACKUP_DEVICE_ENTRY];
+const NATIVE_DEVICE_ENTRIES: &[&str] = &[
+    CHAT_DEVICE_ENTRY,
+    AUTOMATIC_BACKUP_DEVICE_ENTRY,
+    crate::collaboration::notices::NOTICES_DEVICE_ENTRY,
+];
 
 /// Managed cache of the active vault's effective preference view.
 #[derive(Default)]

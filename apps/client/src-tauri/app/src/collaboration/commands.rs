@@ -3,8 +3,14 @@
 //! These act on the person's own records and joins, not on a shared scope, so no space
 //! capability guards them: accepting needs the invitation addressed to this person, and a
 //! person may always leave a space they joined.
+//!
+//! Accepting and leaving run on a desktop: the acceptance names a desktop certificate and the
+//! desktop pass delivers it, and only the device that accepted drives the join.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use super::{CollaborationError, CollaborationPass, emit_changed};
+#[cfg(desktop)]
+use super::CollaborationPass;
+use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -12,6 +18,7 @@ use ganbaru_collaboration::{
     AcceptingDevice, CollaborationRecords, INVITATION_ID_BYTES, InvitationId, JoinEnd, JoinStatus,
     Receipt, ReceivedInvitation, ReceivedState, read_acceptance,
 };
+use ganbaru_contacts::TrustKind;
 use ganbaru_sync_contracts::{
     Capabilities, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionPublicKey, ScopeKind,
     SignedDeviceCertificate, sign_device_certificate, tls_fingerprint,
@@ -45,6 +52,19 @@ pub struct InvitationView {
     title: String,
     inviter_key: String,
     inviter_name: Option<String>,
+    /// Whether the inviter is an active contact of this person.
+    inviter_known: bool,
+    /// The invitation trust granted to the inviter, as a trust kind name; `None` when the
+    /// inviter is no active contact or the stored grant does not decode.
+    inviter_trust: Option<&'static str>,
+    /// When that trust lapses, or `None` for a grant without an end.
+    inviter_trust_expires_at: Option<String>,
+    /// Whether that trust still permits invitations now.
+    inviter_trust_active: bool,
+    /// The inviter's verification code, which both people compare out of band.
+    inviter_verification_code: String,
+    /// Whether accepting makes the space's content from before the acceptance readable.
+    includes_history: bool,
     scope_kind: Option<&'static str>,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
@@ -52,6 +72,54 @@ pub struct InvitationView {
     state: &'static str,
     held: bool,
     join: Option<InvitationJoinView>,
+}
+
+/// The inviter's standing with this person, as an invitation shows it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InviterTrust {
+    pub(super) known: bool,
+    pub(super) kind: Option<&'static str>,
+    pub(super) expires_at: Option<String>,
+    pub(super) active: bool,
+}
+
+/// Reads the invitation trust of `contact`, an active contact or none, at `now_ms`. A grant
+/// whose kind or end does not decode shows no kind and is inactive, as the mailbox pass then
+/// holds the sender's invitations.
+pub(super) fn inviter_trust(
+    contact: Option<&contact_store::ContactRow>,
+    now_ms: i64,
+) -> InviterTrust {
+    let Some(contact) = contact else {
+        return InviterTrust {
+            known: false,
+            kind: None,
+            expires_at: None,
+            active: false,
+        };
+    };
+    let kind = TrustKind::parse(&contact.invite_trust);
+    let expires = contact
+        .invite_trust_expires_at
+        .as_deref()
+        .map(|text| DateTime::parse_from_rfc3339(text).map(|time| time.to_utc()))
+        .transpose();
+    let (Some(kind), Ok(expires)) = (kind, expires) else {
+        return InviterTrust {
+            known: true,
+            kind: None,
+            expires_at: None,
+            active: false,
+        };
+    };
+    let active = DateTime::<Utc>::from_timestamp_millis(now_ms)
+        .is_some_and(|now| kind.is_active(expires, now));
+    InviterTrust {
+        known: true,
+        kind: Some(kind.as_str()),
+        expires_at: expires.and_then(|time| time_text(time.timestamp_millis())),
+        active,
+    }
 }
 
 /// The mailbox this device polls, as the interface shows it.
@@ -86,7 +154,7 @@ pub(super) fn invitation_id_text(id: &InvitationId) -> String {
         .collect()
 }
 
-fn scope_kind_name(kind: ScopeKind) -> &'static str {
+pub(super) fn scope_kind_name(kind: ScopeKind) -> &'static str {
     match kind {
         ScopeKind::Project => "project",
         ScopeKind::NotesFolder => "notes_folder",
@@ -148,12 +216,26 @@ pub(super) fn join_view(status: &JoinStatus, on_this_device: bool) -> Invitation
     }
 }
 
+/// The contact row of `person` while that person is an active contact.
+pub(super) async fn active_contact(
+    pool: &SqlitePool,
+    person: &ganbaru_contacts::PersonPublicKey,
+) -> Result<Option<contact_store::ContactRow>, String> {
+    Ok(contact_store::contact_by_key(pool, &person.to_text())
+        .await?
+        .filter(|contact| {
+            contact_store::ContactState::parse(&contact.state)
+                == Some(contact_store::ContactState::Active)
+        }))
+}
+
 /// Every received invitation the person may see, newest expiry first. Invitations dropped
 /// because their sender is blocked are never listed.
 pub(super) async fn invitation_views(
     pool: &SqlitePool,
     records: &CollaborationRecords,
     device_id: &str,
+    now_ms: i64,
 ) -> Result<Vec<InvitationView>, String> {
     let mut entries: Vec<&ReceivedInvitation> = records
         .inbox
@@ -165,13 +247,9 @@ pub(super) async fn invitation_views(
     for entry in entries {
         let offered = &entry.invitation.invitation;
         let inviter = offered.inviter();
-        let inviter_name = contact_store::contact_by_key(pool, &inviter.to_text())
-            .await?
-            .filter(|contact| {
-                contact_store::ContactState::parse(&contact.state)
-                    == Some(contact_store::ContactState::Active)
-            })
-            .map(|contact| contact.display_name);
+        let contact = active_contact(pool, &inviter).await?;
+        let trust = inviter_trust(contact.as_ref(), now_ms);
+        let inviter_name = contact.map(|contact| contact.display_name);
         let expires_at = time_text(offered.expires_at_ms);
         let access_ends_at = offered.access_end_ms.map(time_text);
         let (Some(expires_at), None | Some(Some(_))) = (expires_at, &access_ends_at) else {
@@ -185,6 +263,12 @@ pub(super) async fn invitation_views(
             title: offered.title.clone(),
             inviter_key: inviter.to_text(),
             inviter_name,
+            inviter_known: trust.known,
+            inviter_trust: trust.kind,
+            inviter_trust_expires_at: trust.expires_at,
+            inviter_trust_active: trust.active,
+            inviter_verification_code: inviter.verification_code(),
+            includes_history: offered.includes_history(),
             scope_kind: offered.scope_kind().map(scope_kind_name),
             capabilities: capability_names(offered.capabilities),
             access_ends_at: access_ends_at.flatten(),
@@ -217,7 +301,8 @@ async fn current_views<R: Runtime>(
 ) -> Result<Vec<InvitationView>, CollaborationError> {
     let device_id = own_device_id(app)?;
     let records = records_store::load(pool).await?;
-    Ok(invitation_views(pool, &records, &device_id).await?)
+    let now_ms = crate::vault::now_utc().timestamp_millis();
+    Ok(invitation_views(pool, &records, &device_id, now_ms).await?)
 }
 
 /// The mailbox this device polls, or `None` when it created none.
@@ -271,6 +356,7 @@ pub(super) fn desktop_certificate(
 /// Accepts a pending invitation as this device: signs the acceptance with a certificate for
 /// this device, records the join, and keeps the acceptance so the mailbox pass sends it to
 /// the inviter and resends it until a grant answers or the join ends.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_accept<R: Runtime>(
     app: AppHandle<R>,
@@ -353,6 +439,7 @@ pub async fn collaboration_decline<R: Runtime>(
 
 /// Leaves the space this device joined through invitation `id`. The sync service removes the
 /// person's own grant and purges the space on its next pass.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_leave<R: Runtime>(
     app: AppHandle<R>,

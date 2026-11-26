@@ -413,7 +413,10 @@ async fn an_accepted_received_offer_goes_after_its_retention() {
 }
 
 /// The owner's offer to person 3 made at `now_ms`.
-async fn offer_to_three_at(owner_pool: &SqlitePool, now_ms: i64) -> (TransferOffer, MailboxMessage) {
+async fn offer_to_three_at(
+    owner_pool: &SqlitePool,
+    now_ms: i64,
+) -> (TransferOffer, MailboxMessage) {
     offer_transfer(
         owner_pool,
         &key(1).public_key(),
@@ -455,9 +458,15 @@ async fn the_candidate_holds_one_offer_per_space_and_a_replay_never_brings_one_b
         "an older offer never replaces a newer one"
     );
 
-    let pending = answer_offer(&candidate_pool, &key(3).public_key(), &newer.id, None, later)
-        .await
-        .unwrap();
+    let pending = answer_offer(
+        &candidate_pool,
+        &key(3).public_key(),
+        &newer.id,
+        None,
+        later,
+    )
+    .await
+    .unwrap();
     record_answer(&candidate_pool, &pending.answer)
         .await
         .unwrap();

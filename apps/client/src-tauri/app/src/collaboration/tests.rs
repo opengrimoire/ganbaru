@@ -20,7 +20,7 @@ use ganbaru_collaboration::{
     acceptance_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
-use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage};
+use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{
     AdminKeyPair, Capabilities, Charter, DeviceCertificate, DeviceKeyPair, DeviceKind,
     EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCharter, SignedDeviceCertificate,
@@ -785,4 +785,28 @@ async fn a_withdrawn_invitation_is_saved_revoked_only_after_its_removal_is_queue
         state(&stored),
         ganbaru_collaboration::IssuedState::Revoked { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_contact_response_is_refused_without_touching_contacts_or_records() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let sender = PersonKeyPair::generate().unwrap().1;
+    let message = MailboxMessage::new(
+        MailboxMessageKind::ContactResponse,
+        sender.public_key(),
+        NOW_MS,
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    assert!(!route_as(&pool, &world.owner, "owner-desktop", &message).await);
+    let contacts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM contacts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(contacts, 0);
+    assert_eq!(
+        records_store::load(&pool).await.unwrap(),
+        CollaborationRecords::default()
+    );
 }

@@ -215,7 +215,13 @@ pub(super) async fn route(
             context.runtime.sync_now();
             Ok(false)
         }
-        _ => Ok(false),
+        MailboxMessageKind::ContactResponse => {
+            eprintln!(
+                "collaboration: contact response refused: this build does not read contact responses yet"
+            );
+            Ok(false)
+        }
+        MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
     }
 }
 

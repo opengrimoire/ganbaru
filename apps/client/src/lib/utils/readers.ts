@@ -86,3 +86,35 @@ export function readEnum<const T extends readonly string[]>(value: unknown, valu
   }
   return candidate as T[number];
 }
+
+/** Reads an RFC 3339 timestamp in UTC whose date and time fields name a real instant, such as `2026-01-31T09:30:00Z`. */
+export function readUtcTimestamp(value: unknown, label: string): string {
+  const timestamp = readString(value, label);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]00:00)$/.exec(timestamp);
+  if (!match) {
+    throw new Error(`${label} must be an RFC 3339 UTC timestamp`);
+  }
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const [year, month, day, hour, minute, second] = [
+    yearText,
+    monthText,
+    dayText,
+    hourText,
+    minuteText,
+    secondText,
+  ].map(Number);
+  const parsed = new Date(0);
+  parsed.setUTCFullYear(year, month - 1, day);
+  parsed.setUTCHours(hour, minute, second, 0);
+  if (
+    parsed.getUTCFullYear() !== year
+    || parsed.getUTCMonth() !== month - 1
+    || parsed.getUTCDate() !== day
+    || parsed.getUTCHours() !== hour
+    || parsed.getUTCMinutes() !== minute
+    || parsed.getUTCSeconds() !== second
+  ) {
+    throw new Error(`${label} must be an RFC 3339 UTC timestamp`);
+  }
+  return timestamp;
+}

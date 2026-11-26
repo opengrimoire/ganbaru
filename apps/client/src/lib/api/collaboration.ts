@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   readArray,
   readBoolean,
@@ -9,12 +8,11 @@ import {
   readRecord,
   readString,
   readUtcTimestamp,
-} from "$lib/chat/validation/readers";
+} from "$lib/utils/readers";
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 
-/** Emitted with no payload whenever collaboration records or received invitations change. */
-export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
+export { COLLABORATION_CHANGED_EVENT, onCollaborationChanged } from "$lib/api/collaboration-events";
 
 export const COLLABORATION_ERROR_CODES = [
   "invalid_code",
@@ -993,9 +991,4 @@ export function withdrawTransferOffer(offerId: string): Promise<void> {
   return invokeCollaboration("collaboration_withdraw_transfer", () => undefined, {
     request: { offerId },
   });
-}
-
-/** Calls `handler` whenever collaboration state changes. */
-export function onCollaborationChanged(handler: () => void): Promise<UnlistenFn> {
-  return listen(COLLABORATION_CHANGED_EVENT, () => handler());
 }

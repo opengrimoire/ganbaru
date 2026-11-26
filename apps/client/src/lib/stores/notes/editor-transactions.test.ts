@@ -1328,6 +1328,26 @@ describe("Notes editing with delayed persistence", () => {
     expect(h.error).not.toHaveBeenCalled();
   });
 
+  it("opens a toggle for a reader without writing, recording Undo, or holding the block as an edit", async () => {
+    const root = fromWrite(createBlockWrite(firstId, "toggle", "Details"));
+    const child = { ...fromWrite(createBlockWrite("child", "paragraph", "Hidden")),
+      parent: { type: "block_id", block_id: firstId } as const };
+    const h = editor([root, child]);
+    const visibleIds = () => h.projection.flatBlockOutlines.map(({ outline }) => outline.id);
+
+    await h.actions.updateToggleOpen(firstId, false, false);
+    expect(visibleIds()).toEqual([firstId]);
+    await h.actions.updateToggleOpen(firstId, true, false);
+    expect(visibleIds()).toEqual([firstId, child.id]);
+    h.release();
+    await h.persistence.flushPendingBlockSaves();
+    expect(api.updateNotesBlock).not.toHaveBeenCalled();
+    expect(h.persistence.hasLocalChanges(firstId)).toBe(false);
+    await h.undo.undo();
+    expect(visibleIds()).toEqual([firstId, child.id]);
+    expect(h.error).not.toHaveBeenCalled();
+  });
+
   it("hides toggle child placeholders once a closed parent body hydrates", () => {
     const root = fromWrite(createBlockWrite(firstId, "toggle", "Details"));
     if (root.type !== "toggle") throw new Error("Expected toggle");

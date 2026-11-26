@@ -66,7 +66,9 @@ Comment and suggestion mutations write their rows directly with explicit state t
 
 ## Access
 
-**Planned:** shared collaboration can grant group-wide, project-wide, folder-subtree, page, comment, or task-context access. Project membership alone does not imply access to every Note. A page's Share action, and a database view's for its containing page, opens the Share dialog from [Contacts and invitations](../collaboration/README.md#share-dialog) with the levels Can view, Can comment, Can edit, and Full access.
+**Planned:** shared collaboration can grant group-wide, project-wide, folder-subtree, page, comment, or task-context access. Project membership alone does not imply access to every Note. A page's Share action in its header or row menu, a folder's in its row menu, and a database view's for its containing page open the Share dialog from [Contacts and invitations](../collaboration/README.md#share-dialog) with the levels Can view, Can comment, Can edit, and Full access.
+
+Implemented in source behind the empty list of shareable kinds: a page never moves between spaces, such as from a personal folder into a shared one. Dropping it there offers a copy instead, after a confirmation that names who gains and who loses access and says comments and history do not move; the copy is a duplicate of the page and its subpages in the destination, keeping only the person's own comments and starting without history, and the original moves to the trash only once the copy lands. Links in a shared page that point outside its space show as "No access" to members who cannot read the target.
 
 Search, backlinks, mentions, notifications, history, templates, imports, exports, Chat links, reports, and AI context packages enforce the same effective access as direct page reads.
 

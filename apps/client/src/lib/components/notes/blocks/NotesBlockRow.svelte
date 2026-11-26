@@ -721,7 +721,6 @@
         class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={toggleButtonLabel()}
         aria-expanded={isToggleOpen}
-        disabled={!editable}
         onclick={() => {
           onToggleOpen(block.id, !isToggleOpen);
         }}
@@ -737,7 +736,6 @@
         class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={toggleButtonLabel()}
         aria-expanded={headingOpen}
-        disabled={!editable}
         onclick={() => {
           onToggleOpen(block.id, !headingOpen);
         }}

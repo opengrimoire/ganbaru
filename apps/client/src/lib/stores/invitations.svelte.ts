@@ -24,22 +24,54 @@ import {
   type InboxFailure,
   type InboxState,
 } from "$lib/components/invitations/inbox-flow";
-import { attentionCount, diffInbox, type InboxNotification, type InboxSnapshot } from "$lib/components/invitations/inbox-model";
+import {
+  attentionKeys,
+  diffInbox,
+  nextExpiryMs,
+  type InboxNotification,
+  type InboxSnapshot,
+} from "$lib/components/invitations/inbox-model";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
  * Runtime state of the invitations inbox. The inbox is one `InboxState` value whose every move goes through
  * `transition`; each read or action carries a token, so a late result for an earlier phase never lands. Started once
  * per window, it keeps listening for changes so the launcher badge and notifications stay current.
+ *
+ * Every read of the lists (first load, after an action, or quiet) takes the next number of one read sequence, and only
+ * the newest read that finished is compared with the previous one, so an older read never brings back an invitation
+ * that was already announced. A change reported while no quiet read can run is remembered and read once the inbox is
+ * ready again.
  */
 
 type NotificationHandler = (notification: InboxNotification) => void;
 
+/** An approval whose invitation could not reach the person, kept with its text so it can be sent by hand. */
+export interface UndeliveredApproval {
+  codeId: string;
+  redeemerName: string | null;
+  title: string;
+  text: string;
+}
+
+/** The longest delay `setTimeout` accepts; a later expiry is checked again when this one fires. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 let state = $state.raw<InboxState>(IDLE_INBOX_STATE);
-/** The clock the badge counts against; moved forward by the listener and by every read. */
+/** The clock the badge and the rows count against; moved by reads, the expiry timer, and opening the inbox. */
 let nowMs = $state(Date.now());
+/** Badge keys the person has seen in the open inbox; the badge counts the others. */
+let seenKeys = $state.raw<ReadonlySet<string>>(new Set());
+/** Keys that were new when the inbox was last opened, so their rows keep an unread mark while it stays open. */
+let unreadKeys = $state.raw<ReadonlySet<string>>(new Set());
+let undelivered = $state.raw<readonly UndeliveredApproval[]>([]);
+let inboxVisible = false;
 let nextToken = 0;
-let latestRefresh = 0;
+let readSequence = 0;
+let appliedRead = 0;
+/** A change event arrived after the last read started, and no quiet read could run then. */
+let changedSinceRead = false;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let changeListener: Promise<UnlistenFn> | null = null;
 let snapshot: InboxSnapshot | null = null;
 let started = false;
@@ -49,6 +81,12 @@ onActiveVaultIdentityChange(() => {
   const wasStarted = started;
   dispatch({ type: "reset" });
   snapshot = null;
+  appliedRead = readSequence;
+  changedSinceRead = false;
+  seenKeys = new Set();
+  unreadKeys = new Set();
+  undelivered = [];
+  clearExpiryTimer();
   if (wasStarted) start();
 });
 
@@ -59,35 +97,97 @@ function newToken(): number {
 
 function dispatch(event: InboxEvent): void {
   state = transition(state, event);
+  if (state.phase === "ready" && changedSinceRead) {
+    changedSinceRead = false;
+    void refreshQuietly();
+  }
 }
 
 function toFailure(error: unknown): InboxFailure {
   return { code: normalizeCollaborationError(error).code };
 }
 
-async function readAll(): Promise<InboxData> {
+/** Reads every list under the next sequence number. */
+async function readAll(): Promise<{ sequence: number; data: InboxData }> {
+  readSequence += 1;
+  const sequence = readSequence;
+  changedSinceRead = false;
   const [invitations, approvals, transfers] = await Promise.all([listInvitations(), listPendingApprovals(), listTransferOffers()]);
-  return { invitations, approvals, transfers };
+  return { sequence, data: { invitations, approvals, transfers } };
 }
 
-/** Compares a read with the one before it and tells the handlers what is new. */
-function observe(data: InboxData): void {
+/**
+ * Takes a finished read. Returns the data to show: the read itself when it is the newest, or what is already shown when
+ * a newer read landed first. Only the newest read is compared with the last one, so nothing is announced twice.
+ */
+function observe(sequence: number, data: InboxData): InboxData {
+  const shown = inboxData(state);
+  if (sequence < appliedRead && shown !== null) return shown;
+  appliedRead = sequence;
   nowMs = Date.now();
   const result = diffInbox(snapshot, data.invitations, nowMs);
   snapshot = result.snapshot;
   for (const notification of result.notifications) {
+    // A join the person watches finish in the open inbox needs no notification.
+    if (notification.kind === "joined" && inboxVisible) continue;
     for (const handler of notificationHandlers) handler(notification);
   }
+  scheduleExpiry(data);
+  if (inboxVisible) markSeen(data);
+  return data;
+}
+
+function clearExpiryTimer(): void {
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  expiryTimer = null;
+}
+
+/** Moves the clock when the next open item expires, so the badge and the Accept buttons never outlive it. */
+function scheduleExpiry(data: InboxData): void {
+  clearExpiryTimer();
+  const next = nextExpiryMs(data.invitations, data.transfers, Date.now());
+  if (next === null) return;
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    nowMs = Date.now();
+    const shown = inboxData(state);
+    if (shown !== null) scheduleExpiry(shown);
+  }, Math.min(Math.max(next - Date.now(), 0) + 1, MAX_TIMER_DELAY_MS));
+}
+
+function currentKeys(data: InboxData): string[] {
+  return attentionKeys(data.invitations, data.approvals, data.transfers, nowMs);
+}
+
+/** Records everything waiting now as seen; keys that were new keep their unread mark until the inbox opens again. */
+function markSeen(data: InboxData): void {
+  const keys = currentKeys(data);
+  const fresh = keys.filter((key) => !seenKeys.has(key));
+  if (fresh.length === 0) return;
+  seenKeys = new Set([...seenKeys, ...fresh]);
+  unreadKeys = new Set([...unreadKeys, ...fresh]);
 }
 
 async function load(token: number): Promise<void> {
   try {
-    const data = await readAll();
-    observe(data);
-    dispatch({ type: "loaded", token, data });
+    const { sequence, data } = await readAll();
+    dispatch({ type: "loaded", token, data: observe(sequence, data) });
   } catch (error) {
     dispatch({ type: "failed", token, error: toFailure(error) });
   }
+}
+
+/** Keeps the text of an approval that could not reach the person, so the inbox can offer it for copying. */
+function keepUndelivered(action: InboxAction, text: string): void {
+  if (action.kind !== "answerCode") return;
+  const approval = inboxData(state)?.approvals.find((entry) => entry.codeId === action.codeId);
+  const entry: UndeliveredApproval = {
+    codeId: action.codeId,
+    redeemerName: approval?.redeemerName ?? null,
+    title: approval?.title ?? "",
+    text,
+  };
+  undelivered = [...undelivered.filter((existing) => existing.codeId !== action.codeId), entry];
 }
 
 async function runCommand(action: InboxAction): Promise<void> {
@@ -101,9 +201,12 @@ async function runCommand(action: InboxAction): Promise<void> {
     case "leave":
       await leaveSharedSpace(action.id);
       return;
-    case "answerCode":
-      await answerCodeRedemption(action.codeId, action.approve);
+    case "answerCode": {
+      const issued = await answerCodeRedemption(action.codeId, action.approve);
+      if (issued !== null && !issued.delivered) keepUndelivered(action, issued.text);
+      else undelivered = undelivered.filter((entry) => entry.codeId !== action.codeId);
       return;
+    }
     case "answerTransfer":
       await answerTransferOffer(action.offerId, action.accept);
       return;
@@ -119,9 +222,8 @@ async function run(token: number, action: InboxAction): Promise<void> {
     return;
   }
   try {
-    const data = await readAll();
-    observe(data);
-    dispatch({ type: "loaded", token, data });
+    const { sequence, data } = await readAll();
+    dispatch({ type: "loaded", token, data: observe(sequence, data) });
   } catch (error) {
     dispatch({ type: "failed", token, error: toFailure(error), retry: { kind: "reload" } });
   }
@@ -129,24 +231,25 @@ async function run(token: number, action: InboxAction): Promise<void> {
 
 /** Reads the lists again after the native side reported a change, without a loading phase. */
 async function refreshQuietly(): Promise<void> {
-  if (state.phase !== "ready") return;
+  if (state.phase !== "ready") {
+    changedSinceRead = true;
+    return;
+  }
   const { token } = state;
-  latestRefresh += 1;
-  const refresh = latestRefresh;
   try {
-    const data = await readAll();
-    if (refresh !== latestRefresh) return;
-    observe(data);
-    dispatch({ type: "refreshed", token, data });
-  } catch {
+    const { sequence, data } = await readAll();
+    dispatch({ type: "refreshed", token, data: observe(sequence, data) });
+  } catch (error) {
     // The lists on screen stay; the next change event or an explicit action reads them again.
+    console.warn("[invitations] quiet refresh failed:", error);
   }
 }
 
 function startListening(): void {
   if (changeListener) return;
   changeListener = onCollaborationChanged(() => void refreshQuietly());
-  changeListener.catch(() => {
+  changeListener.catch((error: unknown) => {
+    console.warn("[invitations] change listener failed:", error);
     changeListener = null;
   });
 }
@@ -184,9 +287,21 @@ function dismissError(): void {
   dispatch({ type: "dismissError" });
 }
 
-/** Moves the badge clock; the inbox calls it when it opens so an invitation that lapsed since the last read stops counting. */
-function refreshClock(): void {
+/**
+ * Tells the store whether the inbox is on screen. Opening it moves the clock, clears the badge, and marks what was new;
+ * while it stays open, a join that finishes is not notified.
+ */
+function setInboxVisible(visible: boolean): void {
+  inboxVisible = visible;
+  if (!visible) return;
   nowMs = Date.now();
+  unreadKeys = new Set();
+  const data = inboxData(state);
+  if (data !== null) markSeen(data);
+}
+
+function dismissUndelivered(codeId: string): void {
+  undelivered = undelivered.filter((entry) => entry.codeId !== codeId);
 }
 
 /** Calls `handler` for every invitation that arrives or finishes joining after the first read. Returns a function that stops it. */
@@ -204,16 +319,21 @@ export function getInvitations() {
     get action(): InboxAction | null { return inboxActionInFlight(state); },
     get failure(): { error: InboxFailure; action: InboxAction | null } | null { return inboxFailure(state); },
     get now(): number { return nowMs; },
-    /** What the launcher badge counts. */
+    /** What the launcher badge counts: waiting items the person has not seen in the inbox. */
     get attention(): number {
       const data = inboxData(state);
-      return data === null ? 0 : attentionCount(data.invitations, data.approvals, data.transfers, nowMs);
+      return data === null ? 0 : currentKeys(data).filter((key) => !seenKeys.has(key)).length;
     },
+    /** Approvals whose invitation did not reach the person, with the text to send by hand. */
+    get undelivered(): readonly UndeliveredApproval[] { return undelivered; },
+    /** Whether the row with this badge key was new when the inbox opened. */
+    isUnread(key: string): boolean { return unreadKeys.has(key); },
     start,
     act,
     retry,
     dismissError,
-    refreshClock,
+    setInboxVisible,
+    dismissUndelivered,
     onNotification,
   };
 }

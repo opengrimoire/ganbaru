@@ -5,62 +5,132 @@
   import type { TransferOffer } from "$lib/api/collaboration";
   import ContactsEmptyState from "$lib/components/contacts/ContactsEmptyState.svelte";
   import ContactsHeadingAction from "$lib/components/contacts/ContactsHeadingAction.svelte";
+  import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ApprovalRow from "$lib/components/invitations/ApprovalRow.svelte";
   import InvitationRowView from "$lib/components/invitations/InvitationRowView.svelte";
   import RedeemCodeDialog from "$lib/components/invitations/RedeemCodeDialog.svelte";
+  import UndeliveredApprovalRow from "$lib/components/invitations/UndeliveredApprovalRow.svelte";
   import { sameActionTarget, type InboxAction } from "$lib/components/invitations/inbox-flow";
-  import { buildInvitationSections, openReceivedTransfers, sentTransfers } from "$lib/components/invitations/inbox-model";
+  import { buildInvitationSections, openReceivedTransfers, sentTransfers, type InvitationRow } from "$lib/components/invitations/inbox-model";
+  import {
+    pendingCodeAnswer,
+    pendingInvitationAnswer,
+    pendingTransferAnswer,
+    type InboxRowFailure,
+  } from "$lib/components/invitations/inbox-row";
+  import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
+  import { keyHue } from "$lib/components/sharing/person-color";
+  import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { isRetryableCollaborationError } from "$lib/api/collaboration";
+  import { formatRelativeDays } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { cn } from "$lib/utils";
 
   /**
-   * The invitations inbox. Received holds invitations with their join progress, ownership offers to answer, and the
-   * redeem action; Sent holds the people who used a code and wait for approval and the ownership offers made.
+   * The invitations inbox. Received holds new invitations, what is shared with you, ownership offers, and the codes you
+   * entered that wait for approval; Sent holds the people who used your codes and the ownership offers you made. Each
+   * toggle counts what waits on it, and every failure shows on the row it belongs to.
    */
   type Direction = "received" | "sent";
 
+  const DAY_MS = 86_400_000;
+  const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const invitations = getInvitations();
   const codes = getInvitationCodes();
-  const directions: readonly { id: Direction; label: () => string }[] = [
-    { id: "received", label: () => t("contacts.invitations.received") },
-    { id: "sent", label: () => t("contacts.invitations.sent") },
-  ];
   let direction = $state<Direction>("received");
 
   const data = $derived(invitations.data);
+  const action = $derived(invitations.action);
   const sections = $derived(data === null ? null : buildInvitationSections(data.invitations, invitations.now));
   const receivedTransfers = $derived(data === null ? [] : openReceivedTransfers(data.transfers, invitations.now));
   const sent = $derived(data === null ? [] : sentTransfers(data.transfers));
+  /** Codes entered here whose invitation has not arrived; one that arrived replaces its waiting entry. */
+  const waiting = $derived(codes.waiting.filter((entry) => !(data?.invitations ?? []).some((invitation) => invitation.inviterKey === entry.inviterKey)));
+  const receivedCount = $derived((sections?.offered.length ?? 0) + receivedTransfers.length);
+  const sentCount = $derived((data?.approvals.length ?? 0) + invitations.undelivered.length);
   const receivedEmpty = $derived(
-    sections !== null && sections.offered.length + sections.active.length + sections.past.length + receivedTransfers.length === 0,
+    sections !== null && sections.offered.length + sections.active.length + sections.past.length + receivedTransfers.length + waiting.length === 0,
   );
-  const sentEmpty = $derived(data !== null && data.approvals.length === 0 && sent.length === 0);
+  const sentEmpty = $derived(data !== null && data.approvals.length + sent.length + invitations.undelivered.length === 0);
   const failure = $derived(invitations.failure);
-  const failureText = $derived(failure === null ? null : t(`collaboration.share.error.${failure.error.code}`));
-  const sentWaiting = $derived((data?.approvals ?? []).length + sent.length);
+  const directions = $derived<readonly { id: Direction; label: string; count: number }[]>([
+    { id: "received", label: t("contacts.invitations.received"), count: receivedCount },
+    { id: "sent", label: t("contacts.invitations.sent"), count: sentCount },
+  ]);
 
   onMount(() => {
     invitations.start();
-    invitations.refreshClock();
+    invitations.setInboxVisible(true);
+    return () => invitations.setInboxVisible(false);
   });
 
-  /** The failure text for a row, shown only on the row the failed action targeted. */
-  function rowFailure(action: InboxAction): string | null {
-    if (failure === null || failure.action === null) return null;
-    return sameActionTarget(failure.action, action) ? failureText : null;
+  function failureText(): string {
+    return failure === null ? "" : t(`collaboration.share.error.${failure.error.code}`);
+  }
+
+  /** The failure for a row, shown only on the row the failed action targeted, with a retry only when one can succeed. */
+  function rowFailure(target: InboxAction): InboxRowFailure | null {
+    if (failure === null || failure.action === null || !sameActionTarget(failure.action, target)) return null;
+    return {
+      message: failureText(),
+      onRetry: isRetryableCollaborationError(failure.error.code) ? () => invitations.retry() : undefined,
+      onDismiss: () => invitations.dismissError(),
+    };
+  }
+
+  /** Whether another row's action runs, so this one waits. */
+  function waitsOnOther(own: unknown): boolean {
+    return action !== null && own === null;
+  }
+
+  async function confirmLeave(row: InvitationRow): Promise<void> {
+    const confirmed = await requestConfirmation({
+      title: t("collaboration.inbox.row.confirmLeave", row.title),
+      message: t("collaboration.inbox.row.confirmLeaveMessage"),
+      confirmLabel: t("collaboration.inbox.row.leave"),
+      danger: true,
+    });
+    // The list may have moved on while the dialog was open; leave only what is still listed.
+    if (confirmed && invitations.data?.invitations.some((invitation) => invitation.id === row.id)) invitations.act({ kind: "leave", id: row.id });
   }
 
   function transferName(offer: TransferOffer): string {
     return offer.otherName ?? t("collaboration.inbox.transfers.unknownPerson");
   }
+
+  async function confirmTakeOwnership(offer: TransferOffer): Promise<void> {
+    const item = t("collaboration.inbox.transfers.unknownItem");
+    const confirmed = await requestConfirmation({
+      title: t("collaboration.inbox.transfers.confirm", item),
+      message: t("collaboration.inbox.transfers.confirmMessage", item),
+      confirmLabel: t("collaboration.inbox.transfers.accept"),
+    });
+    if (confirmed && invitations.data?.transfers.some((entry) => entry.offerId === offer.offerId && entry.state === "open")) {
+      invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: true });
+    }
+  }
+
+  function transferExpiry(offer: TransferOffer): string | null {
+    if (offer.expiresAt === null) return null;
+    const days = Math.ceil((Date.parse(offer.expiresAt) - invitations.now) / DAY_MS);
+    return days <= 1 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
+  }
 </script>
 
-<section class="flex flex-col gap-4">
+{#snippet heading(text: string)}
+  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{text}</h2>
+{/snippet}
+
+{#snippet unreadMark(key: string)}
+  {#if invitations.isUnread(key)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
+{/snippet}
+
+<section class="inbox flex flex-col gap-4">
   <div class="flex items-center gap-2 px-1">
     <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("contacts.invitations.heading")}</h2>
     <ContactsHeadingAction label={t("collaboration.inbox.redeem.action")} expanded={codes.redeem.phase !== "closed"} onclick={() => codes.openRedeem()} />
@@ -80,15 +150,23 @@
             )}
             onclick={() => { direction = entry.id; }}
           >
-            <span>{entry.label()}{#if entry.id === "sent" && sentWaiting > 0}<span class="ms-1.5 text-primary">{sentWaiting}</span>{/if}</span>
+            <span>{entry.label}{#if entry.count > 0}<span class="ms-1.5 text-primary">{entry.count}</span>{/if}</span>
           </button>
         {/each}
       </div>
     </div>
 
-    <div class="flex flex-col gap-3 px-1">
+    <div class="flex flex-col gap-4">
       {#if failure !== null && failure.action === null}
-        <Notice message={failureText ?? ""} onRetry={() => invitations.retry()} retryLabel={t("collaboration.inbox.retry")} onDismiss={data === null ? undefined : () => invitations.dismissError()} copy={false} />
+        <div class="px-1">
+          <Notice
+            message={failureText()}
+            onRetry={isRetryableCollaborationError(failure.error.code) ? () => invitations.retry() : undefined}
+            retryLabel={t("collaboration.inbox.retry")}
+            onDismiss={data === null ? undefined : () => invitations.dismissError()}
+            copy={false}
+          />
+        </div>
       {/if}
 
       {#if data === null}
@@ -105,38 +183,72 @@
           { id: "past", heading: t("collaboration.inbox.section.past"), rows: sections.past },
         ] as section (section.id)}
           {#if section.rows.length > 0}
-            <div class="menu-label -mx-2">{section.heading}</div>
-            <ul class="grid divide-y divide-border/60">
-              {#each section.rows as row (row.id)}
-                <InvitationRowView
-                  {row}
-                  busy={invitations.busy}
-                  failureText={rowFailure({ kind: "accept", id: row.id }) ?? rowFailure({ kind: "leave", id: row.id })}
-                  onAccept={() => invitations.act({ kind: "accept", id: row.id })}
-                  onDecline={() => invitations.act({ kind: "decline", id: row.id })}
-                  onLeave={() => invitations.act({ kind: "leave", id: row.id })}
-                  onRetry={() => invitations.retry()}
-                  onDismissFailure={() => invitations.dismissError()}
-                />
-              {/each}
-            </ul>
+            <div class="flex flex-col gap-1">
+              {@render heading(section.heading)}
+              <ul class="grid">
+                {#each section.rows as row (row.id)}
+                  {@const pending = pendingInvitationAnswer(action, row.id)}
+                  <InvitationRowView
+                    {row}
+                    nowMs={invitations.now}
+                    unread={invitations.isUnread(`invitation:${row.id}`)}
+                    {pending}
+                    disabled={waitsOnOther(pending)}
+                    failure={rowFailure({ kind: "accept", id: row.id })}
+                    onAccept={() => invitations.act({ kind: "accept", id: row.id })}
+                    onDecline={() => invitations.act({ kind: "decline", id: row.id })}
+                    onLeave={() => void confirmLeave(row)}
+                  />
+                {/each}
+              </ul>
+            </div>
           {/if}
         {/each}
         {#if receivedTransfers.length > 0}
-          <div class="menu-label -mx-2">{t("collaboration.inbox.transfers.receivedHeading")}</div>
-          <ul class="grid divide-y divide-border/60">
-            {#each receivedTransfers as offer (offer.offerId)}
-              {@const failureForOffer = rowFailure({ kind: "answerTransfer", offerId: offer.offerId, accept: true })}
-              <li class="flex flex-col gap-2 py-2">
-                <p class="truncate text-panel font-medium" dir="auto">{t("collaboration.inbox.transfers.received", transferName(offer))}</p>
-                {#if failureForOffer !== null}
-                  <Notice message={failureForOffer} onRetry={() => invitations.retry()} retryLabel={t("collaboration.inbox.retry")} onDismiss={() => invitations.dismissError()} copy={false} />
-                {/if}
-                <div class="flex flex-wrap gap-2">
-                  <button type="button" class="inline-flex h-(--control-height) items-center rounded-floating-item bg-primary px-3 text-panel-detail font-medium text-primary-foreground disabled:opacity-40" disabled={invitations.busy} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: true })}>{t("collaboration.inbox.transfers.accept")}</button>
-                  <button type="button" class="inline-flex h-(--control-height) items-center rounded-floating-item border border-border px-3 text-panel-detail font-medium disabled:opacity-40" disabled={invitations.busy} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>{t("collaboration.inbox.transfers.decline")}</button>
-                </div>
-              </li>
+          <div class="flex flex-col gap-1">
+            {@render heading(t("collaboration.inbox.transfers.receivedHeading"))}
+            <ul class="grid">
+              {#each receivedTransfers as offer (offer.offerId)}
+                {@const pending = pendingTransferAnswer(action, offer.offerId)}
+                {@const busy = pending !== null || waitsOnOther(pending)}
+                {@const offerFailure = rowFailure({ kind: "answerTransfer", offerId: offer.offerId, accept: true })}
+                <MemberRow name={t("collaboration.inbox.transfers.receivedUnknownItem", transferName(offer))} detail={transferExpiry(offer)} stacked>
+                  {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(offer)} hue={keyHue(offer.ownerKey)} size={AVATAR_SIZE} />{/snippet}
+                  {#snippet trailing()}
+                    {@render unreadMark(`transfer:${offer.offerId}`)}
+                    <button type="button" class="contacts-row-action contacts-row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => void confirmTakeOwnership(offer)}>
+                      {#if pending === true}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.accept")}
+                    </button>
+                    <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === false} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>
+                      {#if pending === false}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.decline")}
+                    </button>
+                  {/snippet}
+                  {#snippet below()}
+                    {#if offerFailure !== null}
+                      <div class="inbox-row-below">
+                        <Notice message={offerFailure.message} onRetry={offerFailure.onRetry} retryLabel={t("collaboration.inbox.retry")} onDismiss={offerFailure.onDismiss} copy={false} />
+                      </div>
+                    {/if}
+                  {/snippet}
+                </MemberRow>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if waiting.length > 0}
+          <ul class="grid">
+            {#each waiting as entry (entry.inviterKey)}
+              {@const name = entry.inviterName ?? t("collaboration.inbox.approvals.unknownPerson")}
+              <MemberRow
+                name={entry.inviterName === null ? t("collaboration.inbox.redeem.waitingUnknown") : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
+                detail={t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
+                stacked
+              >
+                {#snippet avatar()}<SharePersonAvatar personKey={entry.inviterKey} {name} hue={keyHue(entry.inviterKey)} size={AVATAR_SIZE} />{/snippet}
+                {#snippet trailing()}
+                  <button type="button" class="contacts-row-action" onclick={() => codes.removeWaiting(entry.inviterKey)}>{t("collaboration.inbox.redeem.removeWaiting")}</button>
+                {/snippet}
+              </MemberRow>
             {/each}
           </ul>
         {/if}
@@ -146,33 +258,43 @@
             {#snippet icon()}<Send size={24} strokeWidth={1.5} />{/snippet}
           </ContactsEmptyState>
         {/if}
-        {#if data.approvals.length > 0}
-          <div class="menu-label -mx-2">{t("collaboration.inbox.approvals.heading")}</div>
-          <p class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.approvals.description")}</p>
-          <ul class="grid divide-y divide-border/60">
-            {#each data.approvals as approval (approval.codeId)}
-              <ApprovalRow
-                {approval}
-                busy={invitations.busy}
-                failureText={rowFailure({ kind: "answerCode", codeId: approval.codeId, approve: true })}
-                onAnswer={(approve) => invitations.act({ kind: "answerCode", codeId: approval.codeId, approve })}
-                onRetry={() => invitations.retry()}
-                onDismissFailure={() => invitations.dismissError()}
-              />
+        {#if invitations.undelivered.length > 0}
+          <ul class="grid gap-2">
+            {#each invitations.undelivered as entry (entry.codeId)}
+              <UndeliveredApprovalRow {entry} onDismiss={() => invitations.dismissUndelivered(entry.codeId)} />
             {/each}
           </ul>
         {/if}
+        {#if data.approvals.length > 0}
+          <div class="flex flex-col gap-1">
+            {@render heading(t("collaboration.inbox.approvals.heading"))}
+            <p class="px-1 text-panel-detail text-muted-foreground">{t("collaboration.inbox.approvals.description")}</p>
+            <ul class="grid">
+              {#each data.approvals as approval (approval.codeId)}
+                {@const pending = pendingCodeAnswer(action, approval.codeId)}
+                <ApprovalRow
+                  {approval}
+                  unread={invitations.isUnread(`approval:${approval.codeId}`)}
+                  {pending}
+                  disabled={waitsOnOther(pending)}
+                  failure={rowFailure({ kind: "answerCode", codeId: approval.codeId, approve: true })}
+                  onAnswer={(approve) => invitations.act({ kind: "answerCode", codeId: approval.codeId, approve })}
+                />
+              {/each}
+            </ul>
+          </div>
+        {/if}
         {#if sent.length > 0}
-          <div class="menu-label -mx-2">{t("collaboration.inbox.transfers.sentHeading")}</div>
-          <ul class="grid divide-y divide-border/60">
-            {#each sent as offer (offer.offerId)}
-              <li class="py-2">
-                <p class="truncate text-panel" dir="auto">
-                  {offer.state === "accepted" ? t("collaboration.inbox.transfers.accepted", transferName(offer)) : t("collaboration.inbox.transfers.sent", transferName(offer))}
-                </p>
-              </li>
-            {/each}
-          </ul>
+          <div class="flex flex-col gap-1">
+            {@render heading(t("collaboration.inbox.transfers.sentHeading"))}
+            <ul class="grid">
+              {#each sent as offer (offer.offerId)}
+                <MemberRow name={offer.state === "accepted" ? t("collaboration.inbox.transfers.accepted", transferName(offer)) : t("collaboration.inbox.transfers.sent", transferName(offer))}>
+                  {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(offer)} hue={keyHue(offer.candidateKey)} size={AVATAR_SIZE} />{/snippet}
+                </MemberRow>
+              {/each}
+            </ul>
+          </div>
         {/if}
       {/if}
     </div>
@@ -180,3 +302,19 @@
 </section>
 
 <RedeemCodeDialog />
+
+<style>
+  .inbox { container-type: inline-size; }
+  .inbox :global(.contacts-row-action) { display: inline-flex; height: 1.625rem; flex: 0 0 auto; align-items: center; gap: 0.25rem; border-radius: 0.375rem; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: calc(0.75rem * var(--type-scale)); font-weight: 500; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
+  .inbox :global(.contacts-row-action:hover:not(:disabled)) { background: var(--accent); color: var(--foreground); }
+  .inbox :global(.contacts-row-action:disabled) { opacity: 0.4; }
+  .inbox :global(.contacts-row-action-primary) { color: var(--foreground); }
+  .inbox :global(.inbox-unread) { width: 0.5rem; height: 0.5rem; flex: 0 0 auto; margin-inline-end: 0.25rem; border-radius: 9999px; background: var(--primary); }
+  .inbox :global(.inbox-row-below) { display: flex; flex-direction: column; gap: 0.25rem; padding-block-end: 0.375rem; padding-inline: calc(0.375rem + 28px + 0.6rem) 0.375rem; }
+  /* A narrow inbox moves a row's answers under its text, so the title keeps its width. */
+  @container (max-width: 26rem) {
+    .inbox :global(.member-item:has(.contacts-row-action) .member-row) { flex-wrap: wrap; }
+    .inbox :global(.member-item:has(.contacts-row-action) .member-trailing) { width: 100%; justify-content: flex-end; }
+    .inbox :global(.inbox-row-below) { padding-inline: 0.375rem; }
+  }
+</style>

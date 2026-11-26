@@ -38,6 +38,13 @@ describe("collaboration client", () => {
     expect(invitations).toHaveLength(2);
     expect(invitations[0].join).toEqual({ status: "waiting", end: null, onThisDevice: true });
     expect(invitations[1].inviterName).toBeNull();
+    expect(invitations[0].verificationCode).toBeNull();
+  });
+
+  it("reads the verification code a received invitation carries", async () => {
+    invokeMock.mockResolvedValue([{ ...invitation, verificationCode: "482913" }]);
+    const { listInvitations } = await import("./collaboration");
+    expect((await listInvitations())[0].verificationCode).toBe("482913");
   });
 
   it("sends the invitation id in the request of accept, decline, and leave", async () => {

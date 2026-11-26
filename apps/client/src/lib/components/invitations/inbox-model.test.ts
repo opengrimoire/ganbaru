@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
 import {
-  approvalsForScope,
-  attentionCount,
   buildInvitationSections,
   canAnswer,
   canLeave,
   diffInbox,
   invitationProgress,
-  offeredCount,
+  attentionKeys,
+  nextExpiryMs,
   openReceivedTransfers,
   sentTransfers,
   type InboxSnapshot,
@@ -29,6 +28,7 @@ function invitation(partial: Partial<ReceivedInvitation> & { id: string }): Rece
     expiresAt: FUTURE,
     state: "pending",
     held: false,
+    verificationCode: null,
     join: null,
     ...partial,
   };
@@ -99,7 +99,7 @@ describe("invitationProgress", () => {
 });
 
 describe("buildInvitationSections", () => {
-  it("splits offers, active joins, and the past, with the soonest expiry first", () => {
+  it("splits offers, active joins, and the past, with the soonest offer and the latest past row first", () => {
     const sections = buildInvitationSections(
       [
         invitation({ id: "late", expiresAt: "2026-12-20T00:00:00.000Z" }),
@@ -112,7 +112,7 @@ describe("buildInvitationSections", () => {
     );
     expect(sections.offered.map((row) => row.id)).toEqual(["soon", "late"]);
     expect(sections.active.map((row) => row.id)).toEqual(["joined"]);
-    expect(sections.past.map((row) => row.id)).toEqual(["lapsed", "no"]);
+    expect(sections.past.map((row) => row.id)).toEqual(["no", "lapsed"]);
   });
 
   it("names the preset a capability set equals and leaves a custom set without one", () => {
@@ -143,12 +143,7 @@ describe("row actions", () => {
   });
 });
 
-describe("counts", () => {
-  it("leaves held and expired invitations out of the offered count", () => {
-    const list = [invitation({ id: "a" }), invitation({ id: "b", held: true }), invitation({ id: "c", expiresAt: PAST })];
-    expect(offeredCount(list, NOW)).toBe(1);
-  });
-
+describe("waiting items", () => {
   it("keeps only open ownership offers the person received", () => {
     const list = [
       offer({ offerId: "a" }),
@@ -161,21 +156,21 @@ describe("counts", () => {
     expect(sentTransfers(list).map((entry) => entry.offerId)).toEqual(["b"]);
   });
 
-  it("adds offers, redeemed codes waiting for a decision, and open ownership offers", () => {
-    const total = attentionCount(
-      [invitation({ id: "a" })],
+  it("keys open invitations, held ones included, redemptions waiting for a decision, and open offers", () => {
+    const keys = attentionKeys(
+      [invitation({ id: "a" }), invitation({ id: "h", held: true }), invitation({ id: "old", expiresAt: PAST }), invitation({ id: "no", state: "declined" })],
       [approval({ codeId: "x" }), approval({ codeId: "y", state: "approved" })],
-      [offer({ offerId: "o" })],
+      [offer({ offerId: "o" }), offer({ offerId: "s", direction: "sent" })],
       NOW,
     );
-    expect(total).toBe(3);
+    expect(keys).toEqual(["invitation:a", "invitation:h", "approval:x", "transfer:o"]);
   });
-});
 
-describe("approvalsForScope", () => {
-  it("lists only the redemptions of one scope", () => {
-    const list = [approval({ codeId: "a" }), approval({ codeId: "b", rootKey: "p2" }), approval({ codeId: "c", scopeKind: "chat_channel" })];
-    expect(approvalsForScope(list, "project", "p1").map((entry) => entry.codeId)).toEqual(["a"]);
+  it("finds the next open expiry and ignores what already expired or is closed", () => {
+    const soon = "2026-11-21T00:00:00.000Z";
+    expect(nextExpiryMs([invitation({ id: "a" }), invitation({ id: "b", expiresAt: PAST })], [offer({ offerId: "o", expiresAt: soon })], NOW)).toBe(Date.parse(soon));
+    expect(nextExpiryMs([invitation({ id: "a", state: "declined" })], [offer({ offerId: "o", expiresAt: null })], NOW)).toBeNull();
+    expect(nextExpiryMs([], [], NOW)).toBeNull();
   });
 });
 

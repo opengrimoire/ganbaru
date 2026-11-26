@@ -102,6 +102,8 @@ export interface ReceivedInvitation {
   state: ReceivedInvitationState;
   /** Kept for review without a prompt, because the sender was not trusted to invite. */
   held: boolean;
+  /** The code the inviter also sees, so the person can check who sent it; absent when the inviter sends none. */
+  verificationCode: string | null;
   join: InvitationJoin | null;
 }
 
@@ -170,6 +172,7 @@ function readInvitation(value: unknown, label: string): ReceivedInvitation {
     expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
     state: readEnum(record.state, RECEIVED_INVITATION_STATES, `${label}.state`),
     held: readBoolean(record.held, `${label}.held`),
+    verificationCode: record.verificationCode === undefined ? null : readNullable(record.verificationCode, `${label}.verificationCode`, readString),
     join: readNullable(record.join, `${label}.join`, readJoin),
   };
 }

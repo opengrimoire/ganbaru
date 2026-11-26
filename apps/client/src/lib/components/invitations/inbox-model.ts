@@ -41,6 +41,8 @@ export interface InvitationRow {
   expiresAt: UtcTimestamp;
   /** Kept for review without a prompt because the sender was not trusted to invite. */
   held: boolean;
+  /** The code the inviter also sees, for a sender who is not a contact; null when the inviter sent none. */
+  verificationCode: string | null;
   progress: InvitationProgress;
 }
 
@@ -79,11 +81,12 @@ function toRow(invitation: ReceivedInvitation, nowMs: number): InvitationRow {
     accessEndsAt: invitation.accessEndsAt,
     expiresAt: invitation.expiresAt,
     held: invitation.held,
+    verificationCode: invitation.verificationCode,
     progress: invitationProgress(invitation, nowMs),
   };
 }
 
-/** Splits the invitations into the inbox sections; open offers list the soonest expiry first. */
+/** Splits the invitations into the inbox sections; open offers list the soonest expiry first, past rows the latest first. */
 export function buildInvitationSections(invitations: readonly ReceivedInvitation[], nowMs: number): InvitationSections {
   const sections: InvitationSections = { offered: [], active: [], past: [] };
   for (const invitation of invitations) {
@@ -101,6 +104,8 @@ export function buildInvitationSections(invitations: readonly ReceivedInvitation
     }
   }
   sections.offered.sort((a, b) => expiryMs(a.expiresAt) - expiryMs(b.expiresAt));
+  // Past rows carry no change time; the latest expiry is the closest stand-in for the newest change.
+  sections.past.sort((a, b) => expiryMs(b.expiresAt) - expiryMs(a.expiresAt));
   return sections;
 }
 
@@ -112,11 +117,6 @@ export function canAnswer(row: InvitationRow): boolean {
 /** Whether the person can leave the space from this device: only the device that drives the join can. */
 export function canLeave(row: InvitationRow): boolean {
   return (row.progress.kind === "joining" || row.progress.kind === "joined") && row.progress.here;
-}
-
-/** How many open invitations were not held back. */
-export function offeredCount(invitations: readonly ReceivedInvitation[], nowMs: number): number {
-  return invitations.filter((invitation) => !invitation.held && invitationProgress(invitation, nowMs).kind === "offered").length;
 }
 
 /** Ownership offers this person holds as the candidate and can still answer. */
@@ -131,23 +131,31 @@ export function sentTransfers(transfers: readonly TransferOffer[]): TransferOffe
   return transfers.filter((offer) => offer.direction === "sent");
 }
 
-/** Everything the launcher badge counts: open invitations, open ownership offers, and code redemptions waiting for a decision. */
-export function attentionCount(
+/**
+ * Stable keys of everything that waits for this person: open invitations (held ones included, since nothing else
+ * announces them), code redemptions waiting for a decision, and open ownership offers. The badge counts the keys the
+ * person has not seen yet.
+ */
+export function attentionKeys(
   invitations: readonly ReceivedInvitation[],
   approvals: readonly PendingApproval[],
   transfers: readonly TransferOffer[],
   nowMs: number,
-): number {
-  return (
-    offeredCount(invitations, nowMs) +
-    approvals.filter((approval) => approval.state === "redeemed").length +
-    openReceivedTransfers(transfers, nowMs).length
-  );
+): string[] {
+  return [
+    ...invitations.filter((invitation) => invitationProgress(invitation, nowMs).kind === "offered").map((invitation) => `invitation:${invitation.id}`),
+    ...approvals.filter((approval) => approval.state === "redeemed").map((approval) => `approval:${approval.codeId}`),
+    ...openReceivedTransfers(transfers, nowMs).map((offer) => `transfer:${offer.offerId}`),
+  ];
 }
 
-/** Code redemptions of one scope, so the Share dialog lists only its own. */
-export function approvalsForScope(approvals: readonly PendingApproval[], kind: SharedScopeKind, rootKey: string): PendingApproval[] {
-  return approvals.filter((approval) => approval.scopeKind === kind && approval.rootKey === rootKey);
+/** The next moment an open invitation or ownership offer expires after `nowMs`, or null when nothing open expires. */
+export function nextExpiryMs(invitations: readonly ReceivedInvitation[], transfers: readonly TransferOffer[], nowMs: number): number | null {
+  const moments = [
+    ...invitations.filter((invitation) => invitation.state === "pending").map((invitation) => expiryMs(invitation.expiresAt)),
+    ...openReceivedTransfers(transfers, nowMs).flatMap((offer) => (offer.expiresAt === null ? [] : [Date.parse(offer.expiresAt)])),
+  ].filter((moment) => Number.isFinite(moment) && moment > nowMs);
+  return moments.length === 0 ? null : Math.min(...moments);
 }
 
 /** What a notification tells the person. */

@@ -11,3 +11,10 @@ export function personColor(contactColor: EventColor | null, hue: number): Event
   const turn = ((hue % FULL_TURN) + FULL_TURN) % FULL_TURN;
   return Math.floor((turn / FULL_TURN) * PALETTE_SIZE);
 }
+
+/** A steady hue for a person known only by their public key, so the same stranger keeps one color everywhere. */
+export function keyHue(personKey: string): number {
+  let hash = 0;
+  for (let index = 0; index < personKey.length; index += 1) hash = (hash * 31 + personKey.charCodeAt(index)) >>> 0;
+  return hash % FULL_TURN;
+}

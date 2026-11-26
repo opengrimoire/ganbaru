@@ -1,15 +1,15 @@
 import type { Translate } from "$lib/i18n/translator.svelte";
 import type { InboxNotification } from "./inbox-model";
 
-/** The title and body a desktop notification shows for an inbox change. */
+/**
+ * The title and body a desktop notification shows for an inbox change. An invitation from a sender with no contact
+ * name shows only that one arrived, so a stranger's text never reaches the lock screen.
+ */
 export function notificationText(notification: InboxNotification, t: Translate): { title: string; body: string } {
   if (notification.kind === "received") {
-    return {
-      title: t("collaboration.notify.received"),
-      body: notification.inviterName === null
-        ? t("collaboration.notify.receivedBodyUnknown", notification.title)
-        : t("collaboration.notify.receivedBody", notification.inviterName, notification.title),
-    };
+    return notification.inviterName === null
+      ? { title: t("collaboration.notify.newInvitation"), body: "" }
+      : { title: t("collaboration.notify.received", notification.inviterName), body: notification.title };
   }
-  return { title: t("collaboration.notify.joined"), body: t("collaboration.notify.joinedBody", notification.title) };
+  return { title: t("collaboration.notify.ready", notification.title), body: "" };
 }

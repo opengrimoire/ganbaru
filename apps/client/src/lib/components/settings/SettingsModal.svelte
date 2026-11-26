@@ -75,6 +75,7 @@
   const mobileBackStack = getMobileBackStack();
   const { t } = getLocalization();
   const invitations = getInvitations();
+  const ATTENTION_DESCRIPTION_ID = `settings-attention-${crypto.randomUUID()}`;
   /** Icon and chevron size, in pixels, of the mobile category rows; the mobile header aligns to it. */
   const MOBILE_CATEGORY_ICON_SIZE = 19;
   const mobilePresentation = $derived(
@@ -412,7 +413,17 @@
 
 {#snippet attentionBadge(sectionId: SectionId)}
   {#if sectionId === "contacts" && invitations.attention > 0}
-    <span class="ms-auto inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[0.65rem] font-semibold leading-4 text-primary-foreground" title={t("collaboration.inbox.badge", invitations.attention)} aria-label={t("collaboration.inbox.badge", invitations.attention)}>{invitations.attention}</span>
+    <span class="ms-auto inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-panel-detail leading-4 font-semibold text-primary-foreground tabular-nums" title={t("collaboration.inbox.badge", invitations.attention)}>
+      <span aria-hidden="true">{invitations.attention}</span>
+      <span class="sr-only">{t("collaboration.inbox.badge", invitations.attention)}</span>
+    </span>
+  {/if}
+{/snippet}
+
+<!-- The icon rail has no room for a count, so it shows a dot; the rail button names the count through `aria-describedby`, since its own label hides its content. -->
+{#snippet attentionDot(sectionId: SectionId)}
+  {#if sectionId === "contacts" && invitations.attention > 0}
+    <span class="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true"></span>
   {/if}
 {/snippet}
 
@@ -643,9 +654,10 @@
                 selectSection(section.id);
               }}
               aria-label={t(section.labelKey)}
+              aria-describedby={section.id === "contacts" && invitations.attention > 0 ? ATTENTION_DESCRIPTION_ID : undefined}
               data-app-tooltip-disabled="true"
               class={cn(
-                "flex items-center rounded-md text-left text-[0.866667rem] font-medium",
+                "relative flex items-center rounded-md text-left text-[0.866667rem] font-medium",
                 useIconRail ? "h-9 justify-center px-0" : "gap-2.5 px-3 py-1.5",
                 activeSection === section.id
                   ? "bg-accent text-accent-foreground"
@@ -656,6 +668,11 @@
               {#if !useIconRail}
                 <span class="min-w-0 flex-1">{t(section.labelKey)}</span>
                 {@render attentionBadge(section.id)}
+              {:else}
+                {@render attentionDot(section.id)}
+              {/if}
+              {#if section.id === "contacts" && invitations.attention > 0}
+                <span id={ATTENTION_DESCRIPTION_ID} class="sr-only">{t("collaboration.inbox.badge", invitations.attention)}</span>
               {/if}
             </button>
           {/each}

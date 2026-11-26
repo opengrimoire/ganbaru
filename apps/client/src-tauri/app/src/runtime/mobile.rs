@@ -528,6 +528,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::scoped::collaboration_scope_access,
             crate::collaboration::scoped::collaboration_share_summary,
+            crate::collaboration::shared::collaboration_shared_scopes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
             #[cfg(mobile)]

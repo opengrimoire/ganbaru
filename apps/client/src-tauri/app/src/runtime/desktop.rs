@@ -1040,6 +1040,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::scoped::collaboration_withdraw_invitation,
             crate::collaboration::scoped::collaboration_share,
             crate::collaboration::scoped::collaboration_share_summary,
+            crate::collaboration::shared::collaboration_shared_scopes,
             crate::collaboration::scoped::collaboration_issue_invitation,
             crate::collaboration::scoped::collaboration_stop_sharing,
             crate::collaboration::transfer::collaboration_transfer_ownership,

@@ -6,10 +6,10 @@
 //! spaces stays in the sync service, which these commands only ask.
 //!
 //! Android registers the reads and the record-only answers: received invitations, decline,
-//! the mailbox row, a scope's access list, and share summaries. Everything that signs an
-//! acceptance or a space proposal, issues or delivers an invitation, or needs the mailbox pass
-//! runs on the desktop that polls the mailbox; [`mobile`] answers those commands with
-//! [`CollaborationError::DesktopOnly`].
+//! the mailbox row, a scope's access list, share summaries, and the shared roots list.
+//! Everything that signs an acceptance or a space proposal, issues or delivers an invitation,
+//! or needs the mailbox pass runs on the desktop that polls the mailbox; [`mobile`] answers
+//! those commands with [`CollaborationError::DesktopOnly`].
 
 #[cfg(desktop)]
 pub(crate) mod codes;
@@ -24,6 +24,7 @@ mod pass;
 #[cfg(desktop)]
 mod scope_context;
 pub(crate) mod scoped;
+pub(crate) mod shared;
 #[cfg(desktop)]
 pub(crate) mod transfer;
 #[cfg(desktop)]

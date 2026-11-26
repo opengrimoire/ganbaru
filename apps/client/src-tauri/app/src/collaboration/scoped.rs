@@ -750,7 +750,7 @@ pub(super) async fn publish_member_rows(
 }
 
 /// The caller's person key and profile name, refused without a person identity.
-async fn own_person<R: Runtime>(
+pub(super) async fn own_person<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<(PersonPublicKey, Option<String>), CollaborationError> {

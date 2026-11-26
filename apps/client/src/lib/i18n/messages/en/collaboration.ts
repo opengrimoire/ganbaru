@@ -291,6 +291,29 @@ export const collaboration = {
     },
     badge: (count: number) => `${count} waiting`,
   },
+  indicators: {
+    /** A row's badge for an item the person shares, by how many others hold access. */
+    sharedByYou: (count: number, text: string) => (count === 0 ? "Shared" : count === 1 ? `Shared with ${text} person` : `Shared with ${text} people`),
+    sharedWithYou: "Shared with you",
+    finishing: "Finishing sharing",
+    morePeople: (text: string) => `+${text}`,
+    sharedWithMe: "Shared with me",
+    joining: "Joining",
+    ended: "Access ended",
+    loadFailed: "Couldn't load what's shared with you",
+    peopleWithAccess: "People with access",
+    /** The Share button's place after its access read failed; the text names the failure. */
+    retryShare: (message: string) => `${message}; select to try again`,
+    /** Names a shared item whose title this device does not hold. */
+    untitled: {
+      project: "Shared project",
+      notes_folder: "Shared folder",
+      notes_page: "Shared page",
+      chat_channel: "Shared channel",
+      chat_conversation: "Shared conversation",
+    },
+    inContext: (title: string) => `In ${title}`,
+  },
   notify: {
     received: (name: string) => `${name} invited you`,
     newInvitation: "New invitation",

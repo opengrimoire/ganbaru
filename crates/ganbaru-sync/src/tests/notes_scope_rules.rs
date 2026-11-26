@@ -2,8 +2,9 @@
 //! comments and suggestions but not blocks, an editor renames, restyles, and edits inside the
 //! page or folder that roots the space but moves, archives, or trashes the root only with
 //! manage, a suggestion is accepted or rejected only with edit and names its own decider, and a
-//! thread names its own resolver. A page or folder holding rows of other people is not
-//! shareable on its own, and a command reads the home of a row it has not sealed yet.
+//! thread names its own resolver, as a copied comment or resolved thread names its writer. A
+//! page or folder holding rows of other people is not shareable on its own, and a command reads
+//! the home of a row it has not sealed yet.
 
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
@@ -383,6 +384,66 @@ fn a_thread_names_its_own_resolver() {
         assert_eq!(
             judged(&mut anchor, owner(), AccessLevel::CanView, &resolve).await,
             Some(CAPABILITY)
+        );
+    });
+}
+
+/// A duplicated block carries its comment threads as new rows its writer creates, so a copy is
+/// accepted only when it names its writer as each comment's author and as the resolver of a
+/// thread copied resolved; Notes copies only such rows, and every replica judges a copy alike.
+#[test]
+fn a_copied_comment_or_resolved_thread_names_its_writer() {
+    block_on(async {
+        let mut anchor = fixture().await;
+        let owner = owner();
+        let stranger = guest(0x85).public_key();
+        let copy = |thread: &str, resolver: &PersonPublicKey, author: &PersonPublicKey| {
+            format!(
+                "INSERT INTO notes_comment_threads
+                     (id, page_id, parent_type, parent_block_id, status, resolved_at,
+                      resolved_by, created_time, last_edited_time)
+                 VALUES ({thread}, {page}, 'block_id', {block}, 'resolved', {edited},
+                         {resolver}, {created}, {created});
+                 INSERT INTO notes_comments
+                     (id, thread_id, rich_text, plain_text, created_by, created_time,
+                      last_edited_time)
+                 VALUES ({comment}, {thread}, '[]', 'Copied', {author}, {created}, {created});",
+                thread = quoted(thread),
+                comment = quoted(&format!("{thread}-comment")),
+                page = quoted(PAGE),
+                block = quoted(BLOCK_A),
+                edited = quoted(EDITED),
+                created = quoted(CREATED),
+                resolver = quoted(&resolver.contact_id()),
+                author = quoted(&author.contact_id()),
+            )
+        };
+        let own = "thread-own-copy";
+        let theirs = "thread-their-copy";
+        anchor.exec(&copy(own, &owner, &owner)).await;
+        anchor.exec(&copy(theirs, &stranger, &stranger)).await;
+        anchor.seal().await.unwrap();
+        let own_thread = last_change(&mut anchor, THREADS_TABLE, own).await;
+        let own_comment = last_change(&mut anchor, COMMENTS_TABLE, &format!("{own}-comment")).await;
+        let their_thread = last_change(&mut anchor, THREADS_TABLE, theirs).await;
+        let their_comment =
+            last_change(&mut anchor, COMMENTS_TABLE, &format!("{theirs}-comment")).await;
+        root(&mut anchor, "notes_page", PAGE).await;
+
+        for change in [&own_thread, &own_comment] {
+            assert_eq!(
+                judged(&mut anchor, owner, AccessLevel::CanComment, change).await,
+                None,
+                "{change:?}"
+            );
+        }
+        assert_eq!(
+            judged(&mut anchor, owner, AccessLevel::CanComment, &their_thread).await,
+            Some(EDITOR)
+        );
+        assert_eq!(
+            judged(&mut anchor, owner, AccessLevel::CanComment, &their_comment).await,
+            Some(AUTHOR)
         );
     });
 }

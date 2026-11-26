@@ -30,3 +30,16 @@ describe("share dialog text", () => {
     }
   });
 });
+
+describe("share dialog summary text", () => {
+  it.each(catalogs)("words the first-share summary and the ownership offer in %s", (_language, share) => {
+    for (const text of [share.summary.includes, share.summary.empty, share.summary.personal, share.transfer.description]) {
+      expect(text.endsWith(".")).toBe(true);
+      expect(text.slice(0, -1)).not.toContain(". ");
+    }
+    expect(share.summary.size("1 MB")).toContain("1 MB");
+    expect(share.status.inheritedFrom("Garden")).toContain("Garden");
+    expect(share.generalAccess.inheritNamed("Garden")).toContain("Garden");
+    expect(share.transfer.sent("Ana")).toContain("Ana");
+  });
+});

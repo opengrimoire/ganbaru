@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import Check from "@lucide/svelte/icons/check";
   import Share2 from "@lucide/svelte/icons/share-2";
   import X from "@lucide/svelte/icons/x";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
@@ -10,6 +11,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import Select from "$lib/components/ui/Select.svelte";
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
@@ -17,6 +19,7 @@
   import { buildAccessView, listedPersonKeys } from "./access-list";
   import ShareAccessRow from "./ShareAccessRow.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
+  import { formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
   import type { ShareRequest, ShareTarget } from "./sharing-flow";
 
   /**
@@ -38,7 +41,8 @@
 
   const GENERAL_INHERIT = "inherit";
   const GENERAL_RESTRICTED = "restricted";
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   const preferences = getPreferences();
   const sharing = getSharing();
 
@@ -54,8 +58,18 @@
   const failureText = $derived(failure === null ? null : t(`collaboration.share.error.${failure.code}`));
   const retryLabel = $derived(t("collaboration.share.retry"));
   const localName = $derived(preferences.profileDisplayName.trim() || t("collaboration.share.you"));
+  const summary = $derived(sharing.summary);
+  const notice = $derived(sharing.notice);
+  const noticeName = $derived.by(() => {
+    if (notice === null || view === null) return null;
+    const row = view.rows.find((candidate) => candidate.personKey === notice.personKey);
+    return row?.name ?? t("collaboration.share.unknownPerson");
+  });
+  const canDismiss = $derived(access !== null && (access.sharing === "shared" || summary !== null));
   const generalOptions = $derived([
-    { value: GENERAL_INHERIT, label: t("collaboration.share.generalAccess.inherit"), summary: t("collaboration.share.generalAccess.inheritSummary") },
+    {
+      value: GENERAL_INHERIT,
+      label: view?.parentTitle == null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", view.parentTitle), summary: t("collaboration.share.generalAccess.inheritSummary") },
     { value: GENERAL_RESTRICTED, label: t("collaboration.share.generalAccess.restricted"), summary: t("collaboration.share.generalAccess.restrictedSummary") },
   ]);
 
@@ -78,24 +92,26 @@
 
 {#snippet failureNotice()}
   {#if failureText !== null}
-    <Notice message={failureText} onRetry={() => sharing.retry()} {retryLabel} onDismiss={access === null ? undefined : () => sharing.dismissError()} copy={false} />
+    <Notice message={failureText} onRetry={() => sharing.retry()} {retryLabel} onDismiss={canDismiss ? () => sharing.dismissError() : undefined} copy={false} />
   {/if}
 {/snippet}
 
 {#snippet content(mobile: boolean)}
   <header class={cn("flex items-start gap-2", mobile ? "min-h-14 border-b border-border/70 px-4 py-2" : "px-3 pt-3 pb-2")}>
     <div class="min-w-0 flex-1">
-      <h2 class="text-[0.933333rem] font-semibold">{t("collaboration.share.title")}</h2>
+      <h2 class="text-panel font-semibold">{t("collaboration.share.title")}</h2>
       <p class="truncate text-panel-detail text-muted-foreground" dir="auto">{title}</p>
     </div>
     {#if mobile}
-      <button type="button" class="share-close" aria-label={t("collaboration.share.close")} onclick={onClose}><X size={18} /></button>
+      <button type="button" class="grid size-12 shrink-0 place-items-center rounded-floating-item active:bg-accent" aria-label={t("collaboration.share.close")} onclick={onClose}><X size={18} /></button>
     {/if}
   </header>
 
   <div class={cn("flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto", mobile ? "px-4 py-3" : "px-3 pb-3")} aria-busy={sharing.busy}>
     {#if flow.phase === "loading"}
       <Loading layout="rows" rows={3} label={t("collaboration.share.loading")} />
+    {:else if flow.phase === "summarizing"}
+      <Loading layout="rows" rows={3} label={t("collaboration.share.summary.loading")} />
     {:else if view === null || access === null}
       {@render failureNotice()}
     {:else}
@@ -104,22 +120,62 @@
       {#if access.sharing !== "shared"}
         <div class="flex flex-col gap-2 py-1">
           <div>
-            <h3 class="text-[0.866667rem] font-medium">{t("collaboration.share.privateHeading")}</h3>
+            <h3 class="text-panel font-medium">{t("collaboration.share.privateHeading")}</h3>
             <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.privateDescription")}</p>
           </div>
-          <button type="button" class="share-action" disabled={sharing.busy} onclick={() => request({ kind: "share" })}>
+          {#if summary !== null}
+            <section class="flex flex-col gap-1" aria-label={t("collaboration.share.summary.heading")}>
+              <div class="menu-label -mx-2">{t("collaboration.share.summary.heading")}</div>
+              {#if summaryIsEmpty(summary)}
+                <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.empty")}</p>
+              {:else}
+                <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.includes")}</p>
+                <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-panel">
+                  {#each summaryItems(summary) as item (item.kind)}
+                    <dt>{t(`collaboration.share.summary.${item.kind}`)}</dt>
+                    <dd class="text-end tabular-nums">{formatNumber(localization.locale, item.count)}</dd>
+                  {/each}
+                </dl>
+                {#if formatAssetBytes(localization.locale, summary.assetBytes) !== null}
+                  <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.size", formatAssetBytes(localization.locale, summary.assetBytes) ?? "")}</p>
+                {/if}
+              {/if}
+              <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.personal")}</p>
+            </section>
+          {/if}
+          <button
+            type="button"
+            class="inline-flex h-(--control-height) w-fit items-center gap-1.5 rounded-floating-item bg-primary px-3 text-panel-detail font-medium text-primary-foreground disabled:opacity-40"
+            disabled={sharing.busy || summary === null}
+            aria-busy={flow.phase === "submitting"}
+            onclick={() => request({ kind: "share" })}
+          >
             <Share2 size={14} /><span>{t("collaboration.share.shareAction")}</span>
           </button>
         </div>
       {:else}
         {#if view.canInvite}
-          <ShareInvitePanel listedKeys={listedPersonKeys(view)} busy={sharing.busy} onRequest={request} />
+          <ShareInvitePanel
+            listedKeys={listedPersonKeys(view)}
+            busy={sharing.busy}
+            anchoredHere={view.anchoredHere}
+            grantableLevels={view.grantableLevels}
+            ownAccessEndsAt={view.ownAccessEndsAt}
+            onRequest={request}
+          />
         {/if}
 
         <div class="menu-label -mx-2">{t("collaboration.share.people")}</div>
         <ul class="-mx-2 grid">
           {#each view.rows as row (row.key)}
-            <ShareAccessRow {row} busy={sharing.busy} onRequest={request} />
+            <ShareAccessRow
+              {row}
+              busy={sharing.busy}
+              anchoredHere={view.anchoredHere}
+              grantableLevels={view.grantableLevels}
+              ownAccessEndsAt={view.ownAccessEndsAt}
+              onRequest={request}
+            />
           {:else}
             <li class="flex min-h-9 items-center gap-2.5 px-1.5">
               <LocalPersonAvatar size={26} />
@@ -128,6 +184,12 @@
             </li>
           {/each}
         </ul>
+
+        {#if notice !== null && noticeName !== null}
+          <p class="flex items-start gap-2 text-panel-detail text-muted-foreground" role="status">
+            <Check size={14} class="mt-0.5 shrink-0" aria-hidden="true" /><span>{t("collaboration.share.transfer.sent", noticeName)}</span>
+          </p>
+        {/if}
 
         {#if view.showGeneralAccess}
           <div class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</div>
@@ -146,14 +208,14 @@
         {#if view.canStopSharing}
           {#if confirmingStop}
             <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button type="button" class="share-danger" disabled={sharing.busy} onclick={() => request({ kind: "stopSharing" })}>{t("collaboration.share.stop.confirm")}</button>
+              <button type="button" class="menu-item menu-item-destructive w-auto" disabled={sharing.busy || !view.anchoredHere} onclick={() => request({ kind: "stopSharing" })}>{t("collaboration.share.stop.confirm")}</button>
               <button type="button" class="menu-item w-auto" onclick={() => { confirmingStop = false; }}>{t("collaboration.share.stop.cancel")}</button>
             </div>
           {:else}
-            <button type="button" class="menu-item -mx-2 text-destructive" disabled={sharing.busy} onclick={() => { confirmingStop = true; }}>
+            <button type="button" class="menu-item menu-item-destructive -mx-2" disabled={sharing.busy || !view.anchoredHere} onclick={() => { confirmingStop = true; }}>
               <span class="flex min-w-0 flex-col text-start">
                 <span>{t("collaboration.share.stop.action")}</span>
-                <span class="text-panel-detail text-muted-foreground">{t("collaboration.share.stop.description")}</span>
+                <span class="text-panel-detail text-muted-foreground">{view.anchoredHere ? t("collaboration.share.stop.description") : t("collaboration.share.anchoredElsewhere")}</span>
               </span>
             </button>
           {/if}
@@ -165,7 +227,7 @@
 
 {#if mobileLayout}
   <ProjectPickerMobileDialog label={t("collaboration.share.dialogLabel", title)} closeLabel={t("collaboration.share.close")} {onClose}>
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-share-dialog>
+    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden" data-floating-root data-share-dialog>
       {@render content(true)}
     </div>
   </ProjectPickerMobileDialog>
@@ -184,11 +246,3 @@
   </div>
 {/if}
 
-<style>
-  .share-close { display: grid; min-width: 3rem; min-height: 3rem; flex: 0 0 auto; place-items: center; border-radius: 0.75rem; }
-  .share-close:active { background: var(--accent); }
-  .share-action { display: inline-flex; min-height: 2rem; width: fit-content; align-items: center; gap: 0.375rem; border-radius: 0.375rem; background: var(--primary); color: var(--primary-foreground); padding-inline: 0.75rem; font-size: var(--panel-detail-font-size); font-weight: 500; }
-  .share-action:disabled { opacity: 0.5; }
-  .share-danger { min-height: 2rem; border-radius: 0.375rem; background: var(--destructive); color: var(--destructive-foreground, white); padding-inline: 0.75rem; font-size: var(--panel-detail-font-size); font-weight: 500; }
-  .share-danger:disabled { opacity: 0.5; }
-</style>

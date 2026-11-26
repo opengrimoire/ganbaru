@@ -69,6 +69,19 @@ pub struct UnrestatableRow {
     pub reason: String,
 }
 
+/// What a scope holds: the live rows whose walk passes its root, and the managed assets those
+/// rows reference. A share of the scope moves exactly these rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScopeContents {
+    /// Every live row of the scope, the root included, as table name and key, ordered by
+    /// table id and key.
+    pub rows: Vec<(&'static str, String)>,
+    /// Every distinct managed asset the rows reference, ordered by class name, digest, content
+    /// type, and size. Empty while the reach index is not built under the engine's asset
+    /// groups.
+    pub assets: Vec<crate::assets::AssetRef>,
+}
+
 /// Rows `r` homed in a shared space that no writer of that space created. A row waiting for a
 /// creation an exclusion dropped is not uncovered: its space's log holds that state too.
 const UNCOVERED: &str = "r.creation_pending = 0
@@ -773,28 +786,7 @@ impl Engine {
         root: &ScopeRoot,
         sharer: &PersonPublicKey,
     ) -> SyncResult<Vec<UnrestatableRow>> {
-        let Some(root_table) = bind::root_table(self, root.kind) else {
-            return Err(SyncError::InvalidRequest(
-                "a share of an unknown scope kind",
-            ));
-        };
-        let root_row = (root_table, root.key.as_str().to_string());
-        let homed: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT table_id, row_key FROM sync_rows WHERE space_id = ? AND state = 'live'
-             ORDER BY table_id, row_key",
-        )
-        .bind(parent.as_bytes().as_slice())
-        .fetch_all(&mut *conn)
-        .await?;
-        let overlay = Overlay::from_changes(std::iter::empty());
-        let mut moved = Vec::new();
-        for (table, key) in homed {
-            let id = table_spec(self, table)?.id;
-            let path = crate::scope::planned_path(self, conn, &overlay, id, &key).await?;
-            if path.contains(&root_row) {
-                moved.push((table, key));
-            }
-        }
+        let moved = self.rows_under(conn, parent, root).await?;
         let verdicts =
             judge_rows(self, conn, (None, parent), sharer, moved, BTreeSet::new()).await?;
         Ok(verdicts
@@ -807,5 +799,62 @@ impl Engine {
                 })
             })
             .collect())
+    }
+
+    /// What the scope of `root` holds, read from the space the merge state records its root
+    /// row in, so the same rows whether the scope is shared yet or not. `None` when the root
+    /// row is not homed on this replica. Rows of a space founded below the scope are not
+    /// counted: they live in that space.
+    pub async fn scope_contents(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+    ) -> SyncResult<Option<ScopeContents>> {
+        let Some(space) = self.root_home(conn, root).await? else {
+            return Ok(None);
+        };
+        let rows = self.rows_under(conn, space, root).await?;
+        let assets = self.row_assets(conn, &rows).await?;
+        let mut named = Vec::with_capacity(rows.len());
+        for (table, key) in rows {
+            named.push((table_spec(self, table)?.name, key));
+        }
+        Ok(Some(ScopeContents {
+            rows: named,
+            assets,
+        }))
+    }
+
+    /// The live rows homed in `space` whose planned walk passes the root row of `root`, the
+    /// root included, ordered by table and key.
+    async fn rows_under(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        root: &ScopeRoot,
+    ) -> SyncResult<Vec<(i64, String)>> {
+        let Some(root_table) = bind::root_table(self, root.kind) else {
+            return Err(SyncError::InvalidRequest(
+                "a share of an unknown scope kind",
+            ));
+        };
+        let root_row = (root_table, root.key.as_str().to_string());
+        let homed: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT table_id, row_key FROM sync_rows WHERE space_id = ? AND state = 'live'
+             ORDER BY table_id, row_key",
+        )
+        .bind(space.as_bytes().as_slice())
+        .fetch_all(&mut *conn)
+        .await?;
+        let overlay = Overlay::from_changes(std::iter::empty());
+        let mut under = Vec::new();
+        for (table, key) in homed {
+            let id = table_spec(self, table)?.id;
+            let path = crate::scope::planned_path(self, conn, &overlay, id, &key).await?;
+            if path.contains(&root_row) {
+                under.push((table, key));
+            }
+        }
+        Ok(under)
     }
 }

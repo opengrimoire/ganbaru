@@ -411,3 +411,103 @@ async fn an_accepted_received_offer_goes_after_its_retention() {
     prune(&candidate_pool, before + 1).await.unwrap();
     assert!(states(&candidate_pool, before + 1).await.is_empty());
 }
+
+/// The owner's offer to person 3 made at `now_ms`.
+async fn offer_to_three_at(owner_pool: &SqlitePool, now_ms: i64) -> (TransferOffer, MailboxMessage) {
+    offer_transfer(
+        owner_pool,
+        &key(1).public_key(),
+        &project(),
+        &key(3).public_key(),
+        now_ms,
+    )
+    .await
+    .unwrap()
+}
+
+/// The ids of the received offers the candidate holds at `now_ms`.
+async fn received_ids(pool: &SqlitePool, now_ms: i64) -> Vec<String> {
+    list_offers(pool, now_ms)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|view| view.direction == "received")
+        .map(|view| view.offer_id)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_candidate_holds_one_offer_per_space_and_a_replay_never_brings_one_back() {
+    let owner_pool = shared_project(true).await;
+    let candidate_pool = shared_project(false).await;
+    let (older, older_message) = offer_to_three_at(&owner_pool, NOW).await;
+    let (newer, newer_message) = offer_to_three_at(&owner_pool, NOW + 1).await;
+    let later = NOW + 2;
+    assert!(receive(&candidate_pool, 3, &older_message, later).await);
+    assert!(receive(&candidate_pool, 3, &newer_message, later).await);
+    assert_eq!(
+        received_ids(&candidate_pool, later).await,
+        [hex(newer.id.as_bytes())],
+        "a newer offer replaces the open one"
+    );
+    assert!(
+        !receive(&candidate_pool, 3, &older_message, later).await,
+        "an older offer never replaces a newer one"
+    );
+
+    let pending = answer_offer(&candidate_pool, &key(3).public_key(), &newer.id, None, later)
+        .await
+        .unwrap();
+    record_answer(&candidate_pool, &pending.answer)
+        .await
+        .unwrap();
+    assert!(received_ids(&candidate_pool, later).await.is_empty());
+    for replayed in [&newer_message, &older_message] {
+        assert!(!receive(&candidate_pool, 3, replayed, later).await);
+    }
+    assert!(
+        received_ids(&candidate_pool, later).await.is_empty(),
+        "a declined offer stays declined"
+    );
+    assert!(
+        load(&candidate_pool, &older.id, Direction::Received, later)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // A later offer is held again, and none replaces it once it was accepted.
+    let (accepted, accepted_message) = offer_to_three_at(&owner_pool, NOW + 3).await;
+    assert!(receive(&candidate_pool, 3, &accepted_message, NOW + 3).await);
+    let pending = answer_offer(
+        &candidate_pool,
+        &key(3).public_key(),
+        &accepted.id,
+        Some(taking()),
+        NOW + 3,
+    )
+    .await
+    .unwrap();
+    record_answer(&candidate_pool, &pending.answer)
+        .await
+        .unwrap();
+    let (_, next_message) = offer_to_three_at(&owner_pool, NOW + 4).await;
+    assert!(!receive(&candidate_pool, 3, &next_message, NOW + 4).await);
+    assert_eq!(
+        states(&candidate_pool, NOW + 4).await,
+        [("received", "accepted")]
+    );
+
+    // The declined marker goes once every offer made before it has expired.
+    let forget = newer.offered_at_ms + MAX_TRANSFER_OFFER_LIFETIME_MS;
+    prune(&candidate_pool, forget - 1).await.unwrap();
+    let declined = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM collaboration_declined_transfer_offers")
+            .fetch_one(&candidate_pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(declined().await, 1);
+    prune(&candidate_pool, forget).await.unwrap();
+    assert_eq!(declined().await, 0);
+}

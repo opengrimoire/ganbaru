@@ -145,26 +145,121 @@ async fn prune(pool: &SqlitePool, now_ms: i64) -> Result<(), String> {
     .execute(pool)
     .await
     .map_err(failed("prune transfer offers"))?;
+    sqlx::query("DELETE FROM collaboration_declined_transfer_offers WHERE forget_at_ms <= ?")
+        .bind(now_ms)
+        .execute(pool)
+        .await
+        .map_err(failed("prune declined transfer offers"))?;
     Ok(())
 }
 
-async fn save(
-    pool: &SqlitePool,
-    stored: &StoredOffer,
-    replace_space: bool,
-) -> Result<bool, String> {
-    let mut transaction = pool.begin().await.map_err(failed("save transfer offer"))?;
-    if replace_space {
-        sqlx::query(
-            "DELETE FROM collaboration_transfer_offers WHERE space_id = ? AND direction = ?",
-        )
-        .bind(stored.offer.space.as_bytes().as_slice())
-        .bind(stored.direction.as_str())
+/// Stores an offer received from the mailbox as the one open offer of its space, and returns
+/// whether it did. The candidate holds at most one open offer per space, whatever the owner
+/// sends: a newer offer replaces an open one, while an offer already held in any state, one
+/// not newer than the offer held or declined for the space, and anything once an accepted
+/// offer is being carried out are dropped, so a replay neither multiplies offers nor brings
+/// back a declined or replaced one.
+async fn save_received(pool: &SqlitePool, stored: &StoredOffer) -> Result<bool, String> {
+    let space = stored.offer.space.as_bytes().as_slice();
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(failed("save received transfer offer"))?;
+    let superseded: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM collaboration_transfer_offers
+             WHERE offer_id = ?
+                OR (space_id = ? AND direction = 'received'
+                    AND (state = 'accepted' OR offered_at_ms >= ?))
+         ) OR EXISTS (
+             SELECT 1 FROM collaboration_declined_transfer_offers
+             WHERE space_id = ? AND offered_at_ms >= ?
+         )",
+    )
+    .bind(stored.offer.id.as_bytes().as_slice())
+    .bind(space)
+    .bind(stored.offer.offered_at_ms)
+    .bind(space)
+    .bind(stored.offer.offered_at_ms)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(failed("read held transfer offers"))?;
+    if superseded {
+        return Ok(false);
+    }
+    sqlx::query(
+        "DELETE FROM collaboration_transfer_offers
+         WHERE space_id = ? AND direction = 'received' AND state = 'open'",
+    )
+    .bind(space)
+    .execute(&mut *transaction)
+    .await
+    .map_err(failed("replace received transfer offers"))?;
+    let inserted = insert(&mut transaction, stored).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(failed("save received transfer offer"))?;
+    Ok(inserted)
+}
+
+/// Forgets the received offer `id` the candidate declined and remembers the space's newest
+/// declined offer until every offer made at or before it has expired.
+async fn decline_received(pool: &SqlitePool, id: &TransferOfferId) -> Result<(), String> {
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(failed("record the declined transfer offer"))?;
+    sqlx::query(
+        "INSERT INTO collaboration_declined_transfer_offers
+            (space_id, offered_at_ms, forget_at_ms)
+         SELECT space_id, offered_at_ms, offered_at_ms + ?
+         FROM collaboration_transfer_offers
+         WHERE offer_id = ? AND direction = 'received'
+         ON CONFLICT (space_id) DO UPDATE SET
+            offered_at_ms = excluded.offered_at_ms,
+            forget_at_ms = excluded.forget_at_ms
+         WHERE excluded.offered_at_ms > offered_at_ms",
+    )
+    .bind(MAX_TRANSFER_OFFER_LIFETIME_MS)
+    .bind(id.as_bytes().as_slice())
+    .execute(&mut *transaction)
+    .await
+    .map_err(failed("record the declined transfer offer"))?;
+    sqlx::query("DELETE FROM collaboration_transfer_offers WHERE offer_id = ?")
+        .bind(id.as_bytes().as_slice())
         .execute(&mut *transaction)
         .await
-        .map_err(failed("replace transfer offers"))?;
-    }
-    let inserted = sqlx::query(
+        .map_err(failed("delete transfer offer"))?;
+    transaction
+        .commit()
+        .await
+        .map_err(failed("record the declined transfer offer"))
+}
+
+/// Stores an offer this owner sent in place of every earlier one it sent for the space.
+async fn save_sent(pool: &SqlitePool, stored: &StoredOffer) -> Result<(), String> {
+    let mut transaction = pool.begin().await.map_err(failed("save transfer offer"))?;
+    sqlx::query(
+        "DELETE FROM collaboration_transfer_offers WHERE space_id = ? AND direction = 'sent'",
+    )
+    .bind(stored.offer.space.as_bytes().as_slice())
+    .execute(&mut *transaction)
+    .await
+    .map_err(failed("replace transfer offers"))?;
+    insert(&mut transaction, stored).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(failed("save transfer offer"))
+}
+
+/// Inserts `stored` as an open offer unless its id is already held, and returns whether it did.
+async fn insert(
+    connection: &mut sqlx::SqliteConnection,
+    stored: &StoredOffer,
+) -> Result<bool, String> {
+    Ok(sqlx::query(
         "INSERT OR IGNORE INTO collaboration_transfer_offers
             (offer_id, direction, space_id, owner_key, candidate_key, offered_at_ms,
              expires_at_ms, state)
@@ -177,16 +272,11 @@ async fn save(
     .bind(stored.offer.candidate.as_bytes().as_slice())
     .bind(stored.offer.offered_at_ms)
     .bind(stored.offer.expires_at_ms)
-    .execute(&mut *transaction)
+    .execute(connection)
     .await
     .map_err(failed("save transfer offer"))?
     .rows_affected()
-        == 1;
-    transaction
-        .commit()
-        .await
-        .map_err(failed("save transfer offer"))?;
-    Ok(inserted)
+        == 1)
 }
 
 fn key_column(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<[u8; 32], String> {
@@ -315,7 +405,7 @@ pub(super) async fn offer_transfer(
         .map_err(engine_error)?;
     let message = transfer_offer_message(&offer, *own, now_ms).map_err(engine_error)?;
     prune(pool, now_ms).await?;
-    save(
+    save_sent(
         pool,
         &StoredOffer {
             offer: offer.clone(),
@@ -323,7 +413,6 @@ pub(super) async fn offer_transfer(
             owner: *own,
             taking: None,
         },
-        true,
     )
     .await?;
     Ok((offer, message))
@@ -383,7 +472,7 @@ pub(super) async fn receive_offer(
         return Ok(false);
     }
     prune(context.pool, now_ms).await?;
-    save(
+    save_received(
         context.pool,
         &StoredOffer {
             offer,
@@ -391,7 +480,6 @@ pub(super) async fn receive_offer(
             owner: message.sender,
             taking: None,
         },
-        false,
     )
     .await
 }
@@ -460,14 +548,14 @@ pub(super) async fn answer_offer(
     })
 }
 
-/// Records a delivered answer: a decline forgets the offer, an acceptance keeps the taking
-/// desktop until the space log names the new owner.
+/// Records a delivered answer: a decline forgets the offer and keeps the mailbox from bringing
+/// it back, an acceptance keeps the taking desktop until the space log names the new owner.
 pub(super) async fn record_answer(
     pool: &SqlitePool,
     answer: &TransferAnswer,
 ) -> Result<(), CollaborationError> {
     match &answer.accept {
-        None => remove(pool, &answer.offer).await,
+        None => decline_received(pool, &answer.offer).await,
         Some(taking) => mark_accepted(pool, &answer.offer, taking).await,
     }?;
     Ok(())

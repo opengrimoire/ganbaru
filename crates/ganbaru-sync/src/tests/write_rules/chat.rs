@@ -8,12 +8,12 @@ use ganbaru_sync_contracts::chat_agents::published_agent_key;
 use ganbaru_sync_contracts::{AccessLevel, Capabilities, derived_key};
 
 use super::super::block_on;
-use super::super::notes::CREATED;
+use super::super::notes::{CREATED, EDITED};
 use super::super::people::guest;
 use super::super::projects::project_sql;
 use super::super::replica::{Replica, forge_changes, quoted, rank};
 use super::{
-    AGENT, AUTHORS, CONVERSATION, SALT, conversation_sql, deliver, denied, forger_source,
+    AGENT, AUTHORS, CONVERSATION, SALT, conversation_sql, deliver, denied, forger_source, held,
     last_change, last_op_changes, member, message_sql, participant_sql, receiver, seal, texts,
 };
 use crate::manifest::vault::chat::{
@@ -341,5 +341,384 @@ fn a_personal_chat_row_forged_into_a_shared_space_is_held() {
                 .await,
             0
         );
+    });
+}
+
+/// SQL posting message `item` by `author` in [`CONVERSATION`] as the post command writes it:
+/// the item in reply thread `thread` when given, the message, its first revision, a mention of
+/// `target`, and the conversation's activity.
+fn post_sql(item: &str, author: &str, thread: Option<&str>, target: &str, at: &str) -> String {
+    let revision = format!("{item}:0");
+    let reference = format!("{item}:mention");
+    format!(
+        "INSERT INTO chat_conversation_items
+            (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
+         VALUES ({item}, {conversation}, {thread}, 'message', {order_key}, {at});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ({item}, {author}, {at}, 'Someone');
+         INSERT INTO chat_communication_message_revisions
+            (id, message_item_id, normalized_markdown, created_at)
+         VALUES ({revision}, {item}, '@Someone look', {at});
+         INSERT INTO chat_message_references
+            (id, message_revision_id, reference_kind, label_snapshot, plain_text_projection,
+             start_offset, end_offset, ordinal, created_at)
+         VALUES ({reference}, {revision}, 'participant', '@Someone', '@Someone', 0, 8, 0, {at});
+         INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
+         VALUES ({reference}, {target});
+         UPDATE chat_communication_messages SET current_revision_id = {revision}
+         WHERE item_id = {item};
+         UPDATE chat_conversations SET last_activity_at = {at}, updated_at = {at}
+         WHERE id = {conversation};",
+        item = quoted(item),
+        conversation = quoted(CONVERSATION),
+        thread = thread.map_or_else(|| "NULL".to_string(), quoted),
+        order_key = quoted(&rank(at.len() as u32 + item.len() as u32)),
+        author = quoted(author),
+        revision = quoted(&revision),
+        reference = quoted(&reference),
+        target = quoted(target),
+        at = quoted(at),
+    )
+}
+
+/// The reply thread under timeline item `root`.
+fn thread_of(root: &str) -> String {
+    derived_key(REPLY_THREAD_KEY_PREFIX, &[root])
+        .unwrap()
+        .into_string()
+}
+
+/// SQL opening the reply thread under `root` in [`CONVERSATION`].
+fn open_thread_sql(root: &str, at: &str) -> String {
+    format!(
+        "INSERT INTO chat_reply_threads
+            (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
+         VALUES ({thread}, {conversation}, {root}, {at}, {at}, {at});",
+        thread = quoted(&thread_of(root)),
+        conversation = quoted(CONVERSATION),
+        root = quoted(root),
+        at = quoted(at),
+    )
+}
+
+/// SQL marking activity in the reply thread under `root`, as a later reply does.
+fn bump_thread_sql(root: &str, at: &str) -> String {
+    format!(
+        "UPDATE chat_reply_threads SET last_activity_at = {at}, updated_at = {at}
+         WHERE id = {thread};",
+        thread = quoted(&thread_of(root)),
+        at = quoted(at),
+    )
+}
+
+/// SQL saving note `id` in the shared channel from `source` proposed by `proposer`, edited by
+/// `editor`.
+fn note_sql(id: &str, source: &str, proposer: &str, editor: &str) -> String {
+    format!(
+        "INSERT INTO chat_channel_notes
+            (id, channel_id, source_item_id, proposed_by_participant_id, body,
+             edited_by_participant_id, created_at, updated_at)
+         VALUES ({id}, 'channel-shared', {source}, {proposer}, 'Remember this', {editor},
+                 {created}, {created});",
+        id = quoted(id),
+        source = quoted(source),
+        proposer = quoted(proposer),
+        editor = quoted(editor),
+        created = quoted(CREATED),
+    )
+}
+
+/// Operations `to` holds after storing and applying what `from` has and it lacks.
+async fn pull_held(to: &mut Replica, from: &mut Replica) -> usize {
+    let known = to.stored_vector().await;
+    let ops = from.ops_since(&known).await;
+    to.receive(&ops).await;
+    held(&to.apply_all().await.unwrap())
+}
+
+const ITEMS: &str = "SELECT id || ':' || coalesce(reply_thread_id, '') FROM chat_conversation_items
+     ORDER BY id";
+const NOTES: &str = "SELECT id || ':' || body || ':' || coalesce(edited_by_participant_id, '')
+     FROM chat_channel_notes ORDER BY id";
+
+#[test]
+fn commenters_post_mention_reply_in_each_others_threads_and_keep_notes() {
+    block_on(async {
+        let ana = guest(0x80).public_key().contact_id();
+        let bob = guest(0x81).public_key().contact_id();
+        let mut anchor = chat_anchor(&[(&ana, "human"), (&bob, "human")]).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (_, mut ana_device) = member(&mut anchor, 0x80, 1, commenting).await;
+        let (_, mut bob_device) = member(&mut anchor, 0x81, 2, commenting).await;
+
+        ana_device
+            .exec(&post_sql("item-ana", &ana, None, &bob, CREATED))
+            .await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+        assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
+
+        // Bob opens a thread under Ana's message, and Ana replies in it.
+        let thread = thread_of("item-ana");
+        bob_device
+            .exec(&format!(
+                "{}{}",
+                open_thread_sql("item-ana", EDITED),
+                post_sql("item-bob", &bob, Some(&thread), &ana, EDITED)
+            ))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut bob_device).await, 0);
+        assert_eq!(pull_held(&mut ana_device, &mut anchor).await, 0);
+        let later = "2027-01-03T00:00:00.000Z";
+        ana_device
+            .exec(&format!(
+                "{}{}",
+                bump_thread_sql("item-ana", later),
+                post_sql("item-ana-2", &ana, Some(&thread), &bob, later)
+            ))
+            .await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+
+        // Bob keeps a note from his message, and Ana edits it.
+        assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
+        bob_device
+            .exec(&note_sql("note-a", "item-bob", &bob, &bob))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut bob_device).await, 0);
+        assert_eq!(pull_held(&mut ana_device, &mut anchor).await, 0);
+        ana_device
+            .exec(&format!(
+                "UPDATE chat_channel_notes SET body = 'Remember that',
+                    edited_by_participant_id = {ana}, updated_at = {later}
+                 WHERE id = 'note-a'",
+                ana = quoted(&ana),
+                later = quoted(later),
+            ))
+            .await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+
+        let mut fresh = Replica::new(3, SALT).await;
+        assert_eq!(pull_held(&mut fresh, &mut anchor).await, 0);
+        let items = vec![
+            "item-ana:".to_string(),
+            format!("item-ana-2:{thread}"),
+            format!("item-bob:{thread}"),
+        ];
+        assert_eq!(texts(&mut fresh, ITEMS).await, items);
+        assert_eq!(texts(&mut fresh, MENTIONS).await.len(), 3);
+        assert_eq!(
+            texts(&mut fresh, NOTES).await,
+            vec![format!("note-a:Remember that:{ana}")]
+        );
+    });
+}
+
+/// Asserts that `writer` seals none of what `sql` writes, and that the same changes, forged as
+/// `writer`'s, are held on a receiver. `index` and the next index name the forging and the
+/// receiving installations.
+async fn refused_everywhere(anchor: &mut Replica, writer: &mut Replica, sql: &str, index: usize) {
+    writer.exec(sql).await;
+    assert!(seal(writer).await.denied_changes >= 1, "{sql}");
+    anchor.pull(writer).await;
+    let mut source = forger_source(anchor, index).await;
+    source.exec(sql).await;
+    seal(&mut source).await;
+    let forged = forge_changes(writer, last_op_changes(&mut source).await).await;
+    let mut replica = receiver(anchor, index + 1).await;
+    assert_eq!(deliver(&mut replica, &forged).await, 1, "{sql}");
+}
+
+/// SQL adding to revision `revision` a reference `reference` of `kind`, followed by `target`.
+fn reference_sql(reference: &str, revision: &str, kind: &str, target: &str) -> String {
+    format!(
+        "INSERT INTO chat_message_references
+            (id, message_revision_id, reference_kind, label_snapshot, plain_text_projection,
+             start_offset, end_offset, ordinal, created_at)
+         VALUES ({reference}, {revision}, {kind}, '#x', '#x', 0, 2, 5, {created});
+         {target}",
+        reference = quoted(reference),
+        revision = quoted(revision),
+        kind = quoted(kind),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL targeting `reference` at participant `participant`.
+fn participant_target_sql(reference: &str, participant: &str) -> String {
+    format!(
+        "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
+         VALUES ({}, {});",
+        quoted(reference),
+        quoted(participant)
+    )
+}
+
+/// SQL targeting `reference` at channel `channel` with conversation `conversation`.
+fn channel_target_sql(reference: &str, channel: &str, conversation: &str) -> String {
+    format!(
+        "INSERT INTO chat_channel_reference_targets
+            (reference_id, channel_id, source_conversation_id, destination_conversation_id)
+         VALUES ({}, {}, {}, {});",
+        quoted(reference),
+        quoted(channel),
+        quoted(conversation),
+        quoted(CONVERSATION)
+    )
+}
+
+/// An anchor holding Ana's message `item-ana` and the reply thread she opened under it, and
+/// the installation of Bob, a commenter who pulled both.
+async fn ana_posted(ana: &str, bob: &str) -> (Replica, Replica) {
+    let mut anchor = chat_anchor(&[(ana, "human"), (bob, "human")]).await;
+    let commenting = AccessLevel::CanComment.capabilities();
+    let (_, mut ana_device) = member(&mut anchor, 0x90, 1, commenting).await;
+    let (_, mut bob_device) = member(&mut anchor, 0x91, 2, commenting).await;
+    ana_device
+        .exec(&format!(
+            "{}{}",
+            post_sql("item-ana", ana, None, bob, CREATED),
+            open_thread_sql("item-ana", CREATED)
+        ))
+        .await;
+    assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+    assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+    assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
+    (anchor, bob_device)
+}
+
+/// Ana and Bob, the people [`ana_posted`] admits.
+fn ana_and_bob() -> (String, String) {
+    (
+        guest(0x90).public_key().contact_id(),
+        guest(0x91).public_key().contact_id(),
+    )
+}
+
+#[test]
+fn only_the_author_adds_parts_to_a_chat_message() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut bob_device) = ana_posted(&ana, &bob).await;
+
+        // Bob mentions Ana's agent in Ana's revision, appends a revision to her message, and
+        // removes her mention.
+        let target = participant_target_sql("ref-bob", &agent_of(&ana));
+        let mention = reference_sql("ref-bob", "item-ana:0", "participant", &target);
+        refused_everywhere(&mut anchor, &mut bob_device, &mention, 10).await;
+        let revision = "INSERT INTO chat_communication_message_revisions
+                (id, message_item_id, normalized_markdown, created_at)
+             VALUES ('item-ana:1', 'item-ana', 'Bob was here', '2027-01-05T00:00:00.000Z')";
+        refused_everywhere(&mut anchor, &mut bob_device, revision, 12).await;
+        let removal = "DELETE FROM chat_message_references WHERE id = 'item-ana:mention'";
+        refused_everywhere(&mut anchor, &mut bob_device, removal, 14).await;
+
+        assert_eq!(texts(&mut anchor, MENTIONS).await, vec![bob.clone()]);
+    });
+}
+
+#[test]
+fn a_chat_reference_names_only_rows_of_its_space() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut bob_device) = ana_posted(&ana, &bob).await;
+        let post = |item: &str| post_sql(item, &bob, None, &ana, EDITED);
+
+        // A channel of the space may be referenced, an execution environment may not. A
+        // channel of another space is covered by the containment tests, since this vault is
+        // one space.
+        let shared = channel_target_sql("ref-shared", "channel-shared", CONVERSATION);
+        bob_device
+            .exec(&format!(
+                "{}{}",
+                post("item-bob"),
+                reference_sql("ref-shared", "item-bob:0", "channel", &shared)
+            ))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        bob_device
+            .exec(&format!(
+                "{}{}",
+                post("item-bob-3"),
+                reference_sql(
+                    "ref-environment",
+                    "item-bob-3:0",
+                    "execution_environment",
+                    ""
+                )
+            ))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        anchor.pull(&mut bob_device).await;
+        let environment = "INSERT INTO chat_execution_environment_reference_targets
+                (reference_id, execution_environment_id)
+             VALUES ('ref-environment', 'worktree-local')";
+        refused_everywhere(&mut anchor, &mut bob_device, environment, 12).await;
+    });
+}
+
+#[test]
+fn a_chat_note_is_proposed_only_in_its_writers_name() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut bob_device) = ana_posted(&ana, &bob).await;
+
+        // Bob keeps a note from Ana's message in his own name, never in hers.
+        bob_device
+            .exec(&note_sql("note-own", "item-ana", &bob, &bob))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        let forged = note_sql("note-ana", "item-ana", &ana, &bob);
+        refused_everywhere(&mut anchor, &mut bob_device, &forged, 10).await;
+    });
+}
+
+#[test]
+fn only_the_creator_reorders_or_moves_chat_timeline_rows() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut bob_device) = ana_posted(&ana, &bob).await;
+
+        let reorder = format!(
+            "UPDATE chat_conversation_items SET order_key = {}, created_at = {}
+             WHERE id = 'item-ana'",
+            quoted(&rank(1)),
+            quoted("2026-06-01T00:00:00.000Z")
+        );
+        refused_everywhere(&mut anchor, &mut bob_device, &reorder, 10).await;
+        let backdate = format!(
+            "UPDATE chat_reply_threads SET created_at = '2026-06-01T00:00:00.000Z' WHERE id = {}",
+            quoted(&thread_of("item-ana"))
+        );
+        refused_everywhere(&mut anchor, &mut bob_device, &backdate, 12).await;
+
+        // Marking activity in Ana's thread stays open to every commenter.
+        bob_device
+            .exec(&bump_thread_sql("item-ana", "2027-02-01T00:00:00.000Z"))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+    });
+}
+
+#[test]
+fn channel_agent_instructions_stay_out_of_a_shared_space() {
+    block_on(async {
+        let manager = guest(0x92).public_key().contact_id();
+        let mut anchor = chat_anchor(&[(&manager, "human")]).await;
+        let managing = Capabilities::MANAGE_CHANNELS.union(AccessLevel::CanComment.capabilities());
+        let (_, mut manager_device) = member(&mut anchor, 0x92, 1, managing).await;
+
+        // A channel manager renames the channel, but its instructions stay personal.
+        manager_device
+            .exec("UPDATE chat_channels SET name = 'review' WHERE id = 'channel-shared'")
+            .await;
+        assert_eq!(seal(&mut manager_device).await.denied_changes, 0);
+        let instructions = "UPDATE chat_channels SET agent_instructions = 'Use my keys'
+             WHERE id = 'channel-shared'";
+        refused_everywhere(&mut anchor, &mut manager_device, instructions, 10).await;
     });
 }

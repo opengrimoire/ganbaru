@@ -29,10 +29,10 @@ use ganbaru_sync_contracts::{
 use sqlx::SqliteConnection;
 
 use crate::error::{SyncResult, corrupt};
-use crate::manifest::scopes::{Capability, MAX_SCOPE_DEPTH, ScopeRule, WriteRule};
+use crate::manifest::scopes::{Capability, MAX_SCOPE_DEPTH, Parent, ScopeRule, WriteRule};
 use crate::manifest::{MergeKind, OnDelete, TableSpec};
 use crate::merge::{self, Version};
-use crate::scope::column_position;
+use crate::scope::{Home, Resolver, column_position};
 use crate::{Engine, authorization};
 
 /// Why a change is denied.
@@ -56,6 +56,12 @@ const EDITOR: Denial = "editor column names another person";
 /// A participant column naming an agent that is not published, or another person's agent where
 /// only the writer's own may stand.
 const PARTICIPANT: Denial = "participant column names an agent the writer does not speak for";
+/// A row of a table whose rows hold device-local values, in a shared space.
+const DEVICE_LOCAL: Denial = "device-local row in a shared space";
+/// A column naming a row that does not live in the row's space.
+const OUTSIDE_SPACE: Denial = "names a row outside the space";
+/// A column a shared space holds only empty, written with a value.
+const WITHHELD: Denial = "personal value in a shared space";
 
 /// The capability bit of a manifest capability.
 pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
@@ -347,7 +353,7 @@ impl Judge {
             Err(denial) => return Ok(Some(denial)),
         };
         let Some(denial) = self
-            .bindings(engine, conn, table, rule, change, seen, bound)
+            .bindings(engine, conn, table, rule, change, siblings, seen, bound)
             .await?
         else {
             return Ok(None);
@@ -384,12 +390,16 @@ impl Judge {
                 Err(OWNER_ONLY)
             });
         };
-        let required = match rule.at_root {
-            Some(at_root)
+        if rule.device_local {
+            return Ok(Err(DEVICE_LOCAL));
+        }
+        let required = match (rule.at_root, rule.activity) {
+            (Some(at_root), _)
                 if roots_space(conn, scope.map(|scope| scope.rule), self.space, change).await? =>
             {
                 at_root
             }
+            (_, Some((capability, columns))) if writes_only(table, change, columns) => capability,
             _ => rule.capability,
         };
         if !self.grants(required) {
@@ -398,7 +408,8 @@ impl Judge {
         Ok(Ok((table, rule)))
     }
 
-    /// Why the rule's append-only flag, author, or editor column denies `change`.
+    /// Why the rule's append-only flag, author, editor, participant, creator, parent author, or
+    /// in-space columns, or its withheld columns, deny `change`.
     #[allow(clippy::too_many_arguments)]
     async fn bindings(
         &self,
@@ -407,6 +418,7 @@ impl Judge {
         table: &TableSpec,
         rule: WriteRule,
         change: &Change,
+        siblings: Siblings<'_>,
         seen: Seen<'_>,
         bound: bool,
     ) -> SyncResult<Option<Denial>> {
@@ -449,7 +461,7 @@ impl Judge {
                     && self.grants(rule.deletion.unwrap_or(Capability::ManageSpace));
                 if bound && !moderates {
                     let creator = self
-                        .creator(engine, conn, table, change, column, seen)
+                        .creator(engine, conn, table, change.row.as_str(), column, seen)
                         .await?;
                     if !creator
                         .as_deref()
@@ -475,63 +487,173 @@ impl Judge {
                 Some(_) => return Ok(Some(PARTICIPANT)),
             }
         }
+        // An attribution names the writer, or keeps what the row held, as clearing the source
+        // item of a note keeps its proposer.
+        for column in rule.attributed {
+            let Some(value) = written(table, change, column) else {
+                continue;
+            };
+            let kept = change.action != ChangeAction::Create
+                && (!bound
+                    || seen_field(engine, conn, table, change.row.as_str(), column, seen)
+                        .await?
+                        .as_ref()
+                        == Some(value));
+            if *value != Field::Null && !names(value, &person.id, true) && !kept {
+                return Ok(Some(PARTICIPANT));
+            }
+        }
+        for column in rule.withheld {
+            match written(table, change, column) {
+                None | Some(Field::Null) => {}
+                Some(Field::Text(text)) if text.is_empty() => {}
+                Some(_) => return Ok(Some(WITHHELD)),
+            }
+        }
+        if !bound {
+            return Ok(None);
+        }
+        if change.action == ChangeAction::Write
+            && rule
+                .creator_columns
+                .iter()
+                .any(|column| written(table, change, column).is_some())
+            && !self.grants(rule.deletion.unwrap_or(Capability::ManageSpace))
+            && !self
+                .created_by(engine, conn, table, change.row.as_str(), seen)
+                .await?
+                .is_some_and(|creator| creator == person.id)
+        {
+            return Ok(Some(AUTHOR));
+        }
+        if rule.parent_author
+            && !self
+                .speaks_for_parent(engine, conn, table, change, siblings, seen)
+                .await?
+        {
+            return Ok(Some(AUTHOR));
+        }
+        if !rule.in_space.is_empty() {
+            let mut resolver = Resolver::new();
+            for (column, target) in rule.in_space {
+                let key = match written(table, change, column) {
+                    None | Some(Field::Null) => continue,
+                    Some(Field::Text(key)) => key,
+                    Some(_) => return Ok(Some(OUTSIDE_SPACE)),
+                };
+                let inside = match resolver.resolve(engine, conn, *target, key).await? {
+                    Home::Space(space) => space == self.space,
+                    Home::Personal => self.personal,
+                    Home::Pending(_) | Home::Unresolved(_) => false,
+                };
+                if !inside {
+                    return Ok(Some(OUTSIDE_SPACE));
+                }
+            }
+        }
         Ok(None)
     }
 
-    /// The person who created the row of `change`, as every replica that applies the change
+    /// The person who created row `key` of `table`, as every replica that applies the change
     /// derives it: the author column's value when its group is fixed at creation, otherwise
-    /// the person behind the writer of the winning version of the row's first group fixed at
-    /// creation, both among the versions `seen` covers. Versions of those groups are never
-    /// pruned, unlike register versions a later write supersedes.
+    /// the person behind the writer of the row's create, see [`Self::created_by`], both among
+    /// the versions `seen` covers. Versions of those groups are never pruned, unlike register
+    /// versions a later write supersedes.
     async fn creator(
         &self,
         engine: &Engine,
         conn: &mut SqliteConnection,
         table: &TableSpec,
-        change: &Change,
+        key: &str,
         column: &str,
         seen: Seen<'_>,
     ) -> SyncResult<Option<String>> {
         if column == table.key_column {
-            return Ok(Some(change.row.as_str().to_string()));
+            return Ok(Some(key.to_string()));
         }
-        let Some((group, index)) = column_position(table, column) else {
+        let Some((group, _)) = column_position(table, column) else {
             return Ok(None);
-        };
-        let versions = merge::versions(engine, conn, table.id, change.row.as_str()).await?;
-        let created = |group| {
-            merge::winner(
-                engine,
-                table,
-                group,
-                versions
-                    .iter()
-                    .filter(|version| version.group == group.id && seen.covers(version)),
-            )
         };
         if group.kind == MergeKind::Immutable {
-            return Ok(created(group).and_then(|version| {
-                match version.value.fields().get(index) {
-                    Some(Field::Text(text)) => Some(text.clone()),
+            return Ok(
+                match seen_field(engine, conn, table, key, column, seen).await? {
+                    Some(Field::Text(text)) => Some(text),
                     _ => None,
-                }
-            }));
+                },
+            );
         }
-        let Some(writer) = table
-            .groups
-            .iter()
-            .find(|group| group.kind == MergeKind::Immutable)
-            .and_then(created)
-            .map(|version| version.writer)
-        else {
-            return Ok(None);
+        self.created_by(engine, conn, table, key, seen).await
+    }
+
+    /// The person behind the writer of the winning version of the first group fixed at
+    /// creation of row `key` of `table`, among the versions `seen` covers.
+    async fn created_by(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: &TableSpec,
+        key: &str,
+        seen: Seen<'_>,
+    ) -> SyncResult<Option<String>> {
+        creating_person(engine, conn, self.space, table, key, seen).await
+    }
+
+    /// Whether the writer speaks for the creator of the first parent of the row of `change`,
+    /// walking up through parents that are themselves bound to their parent, at most
+    /// [`MAX_SCOPE_DEPTH`] rows. A parent the writer creates in the same operation stands for
+    /// itself, as its own rule judges that create; any other parent is read from the versions
+    /// `seen` covers, so a parent the writer has not seen binds nothing to the writer.
+    async fn speaks_for_parent(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: &TableSpec,
+        change: &Change,
+        siblings: Siblings<'_>,
+        seen: Seen<'_>,
+    ) -> SyncResult<bool> {
+        let Some(person) = &self.person else {
+            return Ok(false);
         };
-        let Some(writer) = crate::log::writer(conn, self.space, writer).await? else {
-            return Ok(None);
-        };
-        Ok(device_person(conn, self.space, &writer.device_id)
-            .await?
-            .map(|person| person.id))
+        let mut current = (table, change.row.as_str().to_string());
+        let mut written_by = Some(change);
+        for _ in 0..MAX_SCOPE_DEPTH {
+            let (table, key) = &current;
+            let Some((parent, parent_key)) =
+                first_parent(engine, conn, table, key, written_by, seen).await?
+            else {
+                return Ok(false);
+            };
+            let rule = engine
+                .manifest()
+                .scope(parent.id)
+                .and_then(|scope| scope.write);
+            let Some(rule) = rule else {
+                return Ok(false);
+            };
+            let versions = merge::versions(engine, conn, parent.id, &parent_key).await?;
+            if !versions.iter().any(|version| seen.covers(version)) {
+                return Ok(siblings.own.iter().any(|sibling| {
+                    sibling.action == ChangeAction::Create
+                        && sibling.table == parent.id
+                        && sibling.row.as_str() == parent_key
+                }));
+            }
+            if let Some(column) = rule.author {
+                let creator = self
+                    .creator(engine, conn, parent, &parent_key, column, seen)
+                    .await?;
+                return Ok(
+                    creator.is_some_and(|creator| speaks_for(&creator, &person.id, rule.on_behalf))
+                );
+            }
+            if !rule.parent_author {
+                return Ok(false);
+            }
+            current = (parent, parent_key);
+            written_by = None;
+        }
+        Ok(false)
     }
 
     /// Whether `change` is a tombstone that follows the deletion of its parent. It names a
@@ -574,7 +696,7 @@ impl Judge {
                 Err(_) => return Ok(false),
             };
             if self
-                .bindings(engine, conn, table, rule, next, seen, bound)
+                .bindings(engine, conn, table, rule, next, siblings, seen, bound)
                 .await?
                 .is_none()
             {
@@ -628,6 +750,77 @@ async fn fixed_parents(
     Ok(parents)
 }
 
+/// The value of `column` of row `key` of `table` in the winning version of its group among the
+/// versions `seen` covers.
+async fn seen_field(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    key: &str,
+    column: &str,
+    seen: Seen<'_>,
+) -> SyncResult<Option<Field>> {
+    let Some((group, index)) = column_position(table, column) else {
+        return Ok(None);
+    };
+    let versions = merge::versions(engine, conn, table.id, key).await?;
+    let winner = merge::winner(
+        engine,
+        table,
+        group,
+        versions
+            .iter()
+            .filter(|version| version.group == group.id && seen.covers(version)),
+    );
+    Ok(winner.and_then(|version| version.value.fields().get(index).cloned()))
+}
+
+/// The first parent the scope rule of `table` names for row `key`: its key parent, or the row
+/// its first parent column names, read from `change` when it writes the column and otherwise
+/// from the versions `seen` covers.
+async fn first_parent(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    key: &str,
+    change: Option<&Change>,
+    seen: Seen<'_>,
+) -> SyncResult<Option<(&'static TableSpec, String)>> {
+    let manifest = engine.manifest();
+    let Some(ScopeRule::Under { parents, .. }) = manifest.scope(table.id).map(|scope| scope.rule)
+    else {
+        return Ok(None);
+    };
+    let (parent, parent_key) = match parents.first() {
+        Some(Parent::Key) => match table.key_parent {
+            Some(parent) => (parent, key.to_string()),
+            None => return Ok(None),
+        },
+        Some(Parent::Column(column)) => {
+            let Some((group, index)) = column_position(table, column) else {
+                return Ok(None);
+            };
+            let Some(parent) = table
+                .references()
+                .find(|(other, field, _)| other.id == group.id && *field == index)
+                .map(|(_, _, reference)| reference.table)
+            else {
+                return Ok(None);
+            };
+            let value = match change.and_then(|change| written(table, change, column)) {
+                Some(value) => Some(value.clone()),
+                None => seen_field(engine, conn, table, key, column, seen).await?,
+            };
+            let Some(Field::Text(parent_key)) = value else {
+                return Ok(None);
+            };
+            (parent, parent_key)
+        }
+        _ => return Ok(None),
+    };
+    Ok(manifest.table(parent).map(|parent| (parent, parent_key)))
+}
+
 /// Whether a tombstone `seen` covers deletes the row.
 async fn tombstoned(
     conn: &mut SqliteConnection,
@@ -672,8 +865,6 @@ async fn roots_space(
     Ok(rooted.is_some())
 }
 
-/// The field `change` writes for `column`: `None` for the key column and when the change does
-/// not write the column's group.
 /// Whether `change` deletes its row: a tombstone, or a write that records a removal in the
 /// existence group of a table whose row key is derived from its content, since such a row is
 /// never tombstoned.
@@ -687,6 +878,27 @@ fn deletes(table: &TableSpec, change: &Change) -> bool {
         })
 }
 
+/// Whether `change` is a write of existing groups whose columns are all among `columns`.
+fn writes_only(table: &TableSpec, change: &Change, columns: &[&str]) -> bool {
+    change.action == ChangeAction::Write
+        && !change.groups.is_empty()
+        && change.groups.iter().all(|value| {
+            table
+                .groups
+                .iter()
+                .find(|group| group.id == value.group)
+                .is_some_and(|group| {
+                    !group.columns().is_empty()
+                        && group
+                            .columns()
+                            .iter()
+                            .all(|column| columns.contains(&column.name))
+                })
+        })
+}
+
+/// The field `change` writes for `column`: `None` for the key column and when the change does
+/// not write the column's group.
 fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'c Field> {
     if column == table.key_column {
         return None;
@@ -701,6 +913,43 @@ fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'
 
 /// Whether a field names the person with contact id `person_id`, or with `on_behalf` an agent
 /// that person published, see [`speaks_for`].
+/// The person behind the writer of the winning version of the first group fixed at creation of
+/// row `key` of `table` in `space`, among the versions `seen` covers.
+async fn creating_person(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: &TableSpec,
+    key: &str,
+    seen: Seen<'_>,
+) -> SyncResult<Option<String>> {
+    let Some(group) = table
+        .groups
+        .iter()
+        .find(|group| group.kind == MergeKind::Immutable)
+    else {
+        return Ok(None);
+    };
+    let versions = merge::versions(engine, conn, table.id, key).await?;
+    let Some(writer) = merge::winner(
+        engine,
+        table,
+        group,
+        versions
+            .iter()
+            .filter(|version| version.group == group.id && seen.covers(version)),
+    )
+    .map(|version| version.writer) else {
+        return Ok(None);
+    };
+    let Some(writer) = crate::log::writer(conn, space, writer).await? else {
+        return Ok(None);
+    };
+    Ok(device_person(conn, space, &writer.device_id)
+        .await?
+        .map(|person| person.id))
+}
+
 fn names(field: &Field, person_id: &str, on_behalf: bool) -> bool {
     matches!(field, Field::Text(text) if speaks_for(text, person_id, on_behalf))
 }
@@ -764,5 +1013,41 @@ impl Engine {
         let revision = authorization::selected_revision(conn, space).await?;
         let judge = Judge::load(conn, space, device_id, revision).await?;
         Ok(judge.grants(capability))
+    }
+
+    /// The verified author of row `key` of `table` in the shared space `space`, for display:
+    /// the person whose writer created the row, read from the signed log rather than from any
+    /// column, or that person's published agent when the merged author column of the table's
+    /// write rule names one of theirs. `None` when the rule binds no author or no creating
+    /// writer of the row is known here.
+    pub async fn verified_author(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Option<String>> {
+        let manifest = self.manifest();
+        let Some(column) = manifest
+            .scope(table)
+            .and_then(|scope| scope.write)
+            .and_then(|rule| rule.author)
+        else {
+            return Ok(None);
+        };
+        let Some(spec) = manifest.table(table) else {
+            return Ok(None);
+        };
+        let Some(person) = creating_person(self, conn, space, spec, key, Seen::Local).await? else {
+            return Ok(None);
+        };
+        if column != spec.key_column
+            && let Some(Field::Text(named)) =
+                seen_field(self, conn, spec, key, column, Seen::Local).await?
+            && published_agent_owner(&named).is_some_and(|owner| owner == person)
+        {
+            return Ok(Some(named));
+        }
+        Ok(Some(person))
     }
 }

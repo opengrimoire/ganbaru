@@ -38,7 +38,7 @@ export const contacts = {
     enable: "Avisarme de invitaciones",
     enableDescription: "Muestra una notificación cuando alguien te invita, en todas tus computadoras vinculadas",
     includeContent: "Mostrar nombres en las notificaciones",
-    includeContentDescription: "Muestra quién te invitó y qué compartió, solo en esta computadora",
+    includeContentDescription: "Las notificaciones en esta computadora no muestran quién te invitó ni qué compartió hasta que lo actives",
   },
   trust: {
     heading: "Confianza predeterminada",

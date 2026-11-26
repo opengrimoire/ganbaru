@@ -35,7 +35,7 @@ export const contacts = {
     enable: "Notify me about invitations",
     enableDescription: "Shows a notification when someone invites you, on every linked computer",
     includeContent: "Show names in notifications",
-    includeContentDescription: "Shows who invited you and what they shared, on this computer only",
+    includeContentDescription: "Notifications on this computer leave out who invited you and what they shared until you turn this on",
   },
   trust: {
     heading: "Trust defaults",

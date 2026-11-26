@@ -24,12 +24,15 @@ use tauri::{AppHandle, Runtime};
 
 /// The device preference entry that holds the announced invitation ids.
 pub(crate) const NOTICES_DEVICE_ENTRY: &str = "collaborationNotices";
-/// The portable preference that turns invitation notifications on or off. On by default.
+/// The portable preference that turns invitation notifications on or off.
 pub(crate) const NOTIFY_INVITATIONS_PATH: &str =
     "preferences.collaborationInvitationNotificationsEnabled";
-/// The device preference that lets a notice show the scope title and the inviter's name. On by
-/// default.
+/// Invitation notifications are on until turned off.
+const NOTIFY_INVITATIONS_DEFAULT: bool = true;
+/// The device preference that lets a notice show the scope title and the inviter's name.
 pub(crate) const INCLUDE_CONTENT_PATH: &str = "preferences.collaborationNotificationIncludeContent";
+/// A notice names nobody until this device opts in, so a locked screen never shows who invited.
+const INCLUDE_CONTENT_DEFAULT: bool = false;
 
 /// Version of the ledger shape. A stored ledger of another version is replaced.
 const LEDGER_VERSION: u64 = 1;
@@ -209,11 +212,12 @@ pub(crate) fn claim(
     notices
 }
 
-/// Reads an on-by-default notification preference at `path` from the preference view.
-fn enabled(view: &Value, path: &str) -> bool {
+/// Reads a notification preference at `path` from the preference view, or `default` when it is
+/// unset or not a boolean.
+fn preference(view: &Value, path: &str, default: bool) -> bool {
     crate::vault::preferences::value_at(view, path)
         .and_then(Value::as_bool)
-        .unwrap_or(true)
+        .unwrap_or(default)
 }
 
 /// The received invitations this device has not announced yet, recorded as announced. The
@@ -237,7 +241,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
         candidates.push(candidate_of(entry, name));
     }
     let view = crate::vault::preferences::effective_view(&app).await?;
-    let gate = if !enabled(&view, NOTIFY_INVITATIONS_PATH) {
+    let gate = if !preference(&view, NOTIFY_INVITATIONS_PATH, NOTIFY_INVITATIONS_DEFAULT) {
         NoticeGate::Disabled
     } else if crate::pomodoro::native_runtime::focus_phase_activity(&app)
         .await
@@ -246,7 +250,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
         NoticeGate::Focus
     } else {
         NoticeGate::Open {
-            include_content: enabled(&view, INCLUDE_CONTENT_PATH),
+            include_content: preference(&view, INCLUDE_CONTENT_PATH, INCLUDE_CONTENT_DEFAULT),
         }
     };
     crate::vault::preferences::update_native_device_entry(
@@ -298,6 +302,35 @@ mod tests {
         let next = claim(&mut restored, &later, OPEN, NOW + 2);
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].id, "c".repeat(32));
+    }
+
+    #[test]
+    fn an_unset_view_notifies_without_names_until_the_device_opts_in() {
+        let unset = json!({});
+        assert!(preference(
+            &unset,
+            NOTIFY_INVITATIONS_PATH,
+            NOTIFY_INVITATIONS_DEFAULT
+        ));
+        assert!(!preference(
+            &unset,
+            INCLUDE_CONTENT_PATH,
+            INCLUDE_CONTENT_DEFAULT
+        ));
+        let malformed =
+            json!({ "preferences": { "collaborationNotificationIncludeContent": "yes" } });
+        assert!(!preference(
+            &malformed,
+            INCLUDE_CONTENT_PATH,
+            INCLUDE_CONTENT_DEFAULT
+        ));
+        let opted_in =
+            json!({ "preferences": { "collaborationNotificationIncludeContent": true } });
+        assert!(preference(
+            &opted_in,
+            INCLUDE_CONTENT_PATH,
+            INCLUDE_CONTENT_DEFAULT
+        ));
     }
 
     #[test]

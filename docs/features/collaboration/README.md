@@ -55,7 +55,7 @@ An invitation is pending until it is accepted, declined, revoked by the sender, 
 
 A received invitation shows whether its sender is a contact, the invitation trust they hold and whether it is still in effect, the sender's verification code to compare out of band, and whether accepting makes content from before the acceptance readable.
 
-A desktop announces each presented invitation with one system notification, once per device, including invitations that arrived while the app was closed; opening it shows the invitation. Invitation notifications are a portable on or off choice, whether a notice names the scope and the inviter is a device choice, and nothing is announced during a Focus phase on that device until it ends. Held invitations are never announced. Android shows no invitation notifications yet.
+A desktop announces each presented invitation with one system notification, once per device, including invitations that arrived while the app was closed; opening it shows the invitation. Invitation notifications are a portable on or off choice, whether a notice names the scope and the inviter is a device choice that starts off, and nothing is announced during a Focus phase on that device until it ends. Held invitations are never announced. Android shows no invitation notifications yet.
 
 Acceptance depends on the space, because consent is given once at the level where it matters:
 

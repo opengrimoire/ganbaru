@@ -62,7 +62,9 @@ Notification previews and deep links obey the same effective page access as dire
 
 ## Collaboration operations
 
-Comment and suggestion mutations write their rows directly with explicit state transitions, and resolve, reopen, accept, and reject validate the version they were based on. Across devices, comment threads, comments, reactions, and suggestions replicate as described in [Notes and Projects](../../data/schema/notes-and-projects.md#sync): concurrent edits, resolves, and deletes of one comment all apply, an accepted suggestion outranks a concurrent reject, and two devices editing one comment body or one discussion's status surface a conflict on the page. Read and mute state stays on each device.
+Comment and suggestion mutations write their rows directly with explicit state transitions, and resolve, reopen, accept, and reject validate the version they were based on. Across devices, comment threads, comments, reactions, and suggestions replicate as described in [Notes and Projects](../../data/schema/notes-and-projects.md#sync): concurrent edits, resolves, and deletes of one comment all apply, an accepted suggestion outranks a concurrent reject, and two devices editing one comment body or one discussion's status surface a conflict on the page. Conflict cards and history versions name the person behind each version from the viewer's own identity, contacts, and the space's members, and show an unknown person otherwise; no name is stored in a replicated row. Read and mute state stays on each device.
+
+In a shared space, every command checks each row it changes: a trash, restore, or permanent delete checks every nested page, block, and database row it cascades into, and adding a page alias refuses a name another page of the space holds, checked inside the write. A Notion API import into a shared space names the importing person as the author of imported comments. **Limits:** a commenter cannot withdraw their own suggestion, since deciding a suggestion needs Can edit in the sync write rules, and inline anchors carry no author binding.
 
 ## Access
 

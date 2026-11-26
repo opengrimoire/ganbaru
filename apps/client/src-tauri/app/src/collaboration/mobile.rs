@@ -75,6 +75,12 @@ desktop_only!(
     collaboration_scope_codes,
     /// Revoking a code, which only the issuing desktop may do.
     collaboration_revoke_code,
+    /// Withdrawing an ownership offer, which only a desktop sends.
+    collaboration_withdraw_transfer,
+    /// Listing redeemed codes that wait, which only a desktop redeems.
+    collaboration_waiting_codes,
+    /// Forgetting a waiting code, which only a desktop keeps.
+    collaboration_forget_waiting_code,
     /// Claiming invitation notices, which only a desktop shows.
     collaboration_claim_invitation_notices,
     /// Showing an invitation notice: the Android notifications plugin has no collaboration

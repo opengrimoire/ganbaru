@@ -887,3 +887,40 @@ async fn a_contact_response_is_refused_without_touching_contacts_or_records() {
         CollaborationRecords::default()
     );
 }
+
+#[tokio::test]
+async fn only_a_finished_invitation_is_hidden_and_its_record_stays() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    let id = invitation_id_text(&invitation.invitation.id);
+    let ids = vec![id.clone(), "fedcba9876543210fedcba9876543210".to_string()];
+
+    let mut records = records_store::load(&pool).await.unwrap();
+    let mut hidden = super::hidden::HiddenInvitations::default();
+    assert_eq!(
+        hidden.hide(&records, &ids, NOW_MS),
+        0,
+        "an open offer stays"
+    );
+    let expires_at_ms = invitation.invitation.expires_at_ms;
+    assert_eq!(
+        hidden.hide(&records, &ids, expires_at_ms),
+        1,
+        "an offer past its expiry is finished"
+    );
+
+    let mut declined = super::hidden::HiddenInvitations::default();
+    records.inbox.decline(&invitation.invitation.id).unwrap();
+    assert_eq!(declined.hide(&records, &ids, NOW_MS), 1);
+    assert!(declined.hides(&id));
+    assert!(
+        records.inbox.get(&invitation.invitation.id).is_some(),
+        "hiding never forgets the record"
+    );
+    declined.prune(expires_at_ms);
+    assert!(!declined.hides(&id));
+}

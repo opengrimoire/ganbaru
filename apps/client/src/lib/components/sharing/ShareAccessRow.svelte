@@ -4,6 +4,7 @@
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
+  import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { formatDateLabel } from "$lib/i18n/formatters";
@@ -84,7 +85,6 @@
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
   );
   const endDate = $derived(row.accessEndsAt === null ? null : timestampToEndDate(row.accessEndsAt, timeZone));
-  const latestEndDate = $derived(ownAccessEndsAt === null ? null : timestampToEndDate(ownAccessEndsAt, timeZone));
   const earliest = $derived(earliestEndDate(Date.now(), timeZone));
 
   function dateText(dateOnly: string | null): string | null {
@@ -126,7 +126,7 @@
   );
   const transferReason = $derived.by(() => {
     if (row.actions.transfer === "needsFullAccess") return t("collaboration.share.row.transferNeedsFull");
-    if (!anchoredHere) return t("collaboration.share.anchoredElsewhere");
+    if (!anchoredHere) return t("collaboration.share.row.transferElsewhere");
     return null;
   });
   const draft = $derived(editor.kind === "endDate" ? editor.draft : "");
@@ -226,17 +226,23 @@
   {#snippet below()}
     {#if editor.kind === "endDate"}
       <form class="share-row-below share-row-editor" onsubmit={applyEndDate}>
-        <label class="text-panel-detail text-muted-foreground" for={`end-date-${row.key}`}>{t("collaboration.share.row.endDateLabel")}</label>
-        <input
-          id={`end-date-${row.key}`}
-          class="field share-row-date"
-          type="date"
-          min={earliest}
-          max={latestEndDate ?? undefined}
-          value={draft}
-          aria-invalid={draft !== "" && !draftAllowed}
-          oninput={(event) => onEditorChange({ kind: "endDate", draft: event.currentTarget.value })}
-        />
+        <span id={`end-date-${row.key}`} class="text-panel-detail text-muted-foreground">
+          {t("collaboration.share.row.endDateLabel")}{#if dateText(draft) !== null}: <span class="text-foreground">{dateText(draft)}</span>{/if}
+        </span>
+        <div class="share-row-date" role="group" aria-labelledby={`end-date-${row.key}`}>
+          <MiniDatePicker
+            selectedDate={draft === "" ? earliest : draft}
+            minDate={earliest}
+            small
+            highlightToday={false}
+            activeHighlight="primary"
+            onSelect={(dateStr) => onEditorChange({ kind: "endDate", draft: dateStr })}
+            onCancel={() => void closeEditor()}
+          />
+        </div>
+        {#if draft !== "" && !draftAllowed}
+          <span class="text-panel-detail text-destructive" role="status">{t("collaboration.share.row.endDateTooLate")}</span>
+        {/if}
         <span class="flex items-center gap-1">
           <button type="submit" class="menu-item w-auto" disabled={!draftAllowed || disabled}>{t("collaboration.share.row.applyEndDate")}</button>
           {#if canClearEndDate}
@@ -261,5 +267,5 @@
   .share-row-icon:disabled { opacity: 0.4; }
   .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 28px + 0.6rem); }
   .share-row-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .share-row-date { width: auto; min-width: 9rem; }
+  .share-row-date { width: 100%; max-width: 16rem; }
 </style>

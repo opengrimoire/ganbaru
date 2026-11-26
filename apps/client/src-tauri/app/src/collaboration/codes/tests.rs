@@ -69,6 +69,9 @@ fn code(error: CollaborationError) -> &'static str {
         CollaborationError::Refused(_) => "refused",
         CollaborationError::InvalidRequest(_) => "invalid_request",
         CollaborationError::InvalidCode(_) => "invalid_code",
+        CollaborationError::CodeExpired(_) => "code_expired",
+        CollaborationError::CodeAlreadyUsed(_) => "code_already_used",
+        CollaborationError::OwnCode(_) => "own_code",
         CollaborationError::NotShared(_) => "not_shared",
         _ => "other",
     }
@@ -453,10 +456,57 @@ async fn redeeming_refuses_text_that_is_not_a_code() {
         &redeemer,
         &card(&redeemer, "Bo"),
         "GANBC-not-a-code",
+        &WaitingLedger::default(),
         at(NOW),
     )
     .await;
-    assert_eq!(refused.map_err(code), Err("invalid_code"));
+    assert_eq!(refused.map_err(code).err(), Some("invalid_code"));
+}
+
+#[tokio::test]
+async fn redeeming_names_an_expired_code_ones_own_code_and_a_code_this_device_already_redeemed() {
+    let (pool, issued) = issued_code().await;
+    let text = issued.to_text();
+    let redeemer = key(4);
+    let redeemer_card = card(&redeemer, "Bo");
+    let none = WaitingLedger::default();
+    let expired = redeem_code(
+        &pool,
+        &redeemer,
+        &redeemer_card,
+        &text,
+        &none,
+        at(issued.expires_at_ms),
+    )
+    .await;
+    assert_eq!(expired.map_err(code).err(), Some("code_expired"));
+
+    let owner = key(1);
+    let own = redeem_code(
+        &pool,
+        &owner,
+        &card(&owner, "Ada"),
+        &text,
+        &none,
+        at(NOW + 1),
+    )
+    .await;
+    assert_eq!(own.map_err(code).err(), Some("own_code"));
+
+    let mut waiting = WaitingLedger::default();
+    let records = records_store::load(&pool).await.unwrap();
+    let entry = waiting::entry_for(&records, &owner.public_key(), None, NOW);
+    waiting.record(code_id_text(&issued.id), entry, NOW);
+    let again = redeem_code(
+        &pool,
+        &redeemer,
+        &redeemer_card,
+        &text,
+        &waiting,
+        at(NOW + 1),
+    )
+    .await;
+    assert_eq!(again.map_err(code).err(), Some("code_already_used"));
 }
 
 /// Issues an invitation to `redeemer` under `offer` into the ledger from person 1's anchoring

@@ -49,6 +49,8 @@ const NATIVE_DEVICE_ENTRIES: &[&str] = &[
     CHAT_DEVICE_ENTRY,
     AUTOMATIC_BACKUP_DEVICE_ENTRY,
     crate::collaboration::notices::NOTICES_DEVICE_ENTRY,
+    crate::collaboration::WAITING_DEVICE_ENTRY,
+    crate::collaboration::hidden::HIDDEN_DEVICE_ENTRY,
 ];
 
 /// Managed cache of the active vault's effective preference view.

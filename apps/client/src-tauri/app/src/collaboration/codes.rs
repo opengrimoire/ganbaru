@@ -15,6 +15,7 @@ use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeRequest, ScopeTarget, anchors_space, deliver_invitation,
     issue_invitation, parse_capabilities, require_capability,
 };
+use super::waiting::{self, WaitingEntry, WaitingLedger};
 use super::{CollaborationError, CollaborationPass, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::requests::{check_pinned_key, pinned_card};
@@ -583,21 +584,50 @@ pub(super) async fn adopt_card_contact(
         .map_err(|error| CollaborationError::Failed(format!("save the contact: {error}")))
 }
 
+/// A code redeemed on this device: what the person sees, and the trace that lists it as
+/// waiting until the inviter answers.
+pub(super) struct Redeemed {
+    pub(super) view: RedeemedCodeView,
+    pub(super) code_id: String,
+    pub(super) waiting: WaitingEntry,
+}
+
+/// The typed refusal of a code the redeemer cannot use: past its expiry or their own.
+fn redemption_refusal(error: ganbaru_collaboration::CollaborationError) -> CollaborationError {
+    match error {
+        ganbaru_collaboration::CollaborationError::Expired => {
+            CollaborationError::CodeExpired(error.to_string())
+        }
+        ganbaru_collaboration::CollaborationError::NamesOwner => {
+            CollaborationError::OwnCode(error.to_string())
+        }
+        other => CollaborationError::Refused(other.to_string()),
+    }
+}
+
 /// Redeems the code `text` as `person` with `own_card`: the inviter becomes a contact allowed
 /// one invitation, so the invitation that follows an approval is presented and its acceptance
-/// can be sent, and the signed redemption goes to the mailbox the code's card names.
+/// can be sent, and the signed redemption goes to the mailbox the code's card names. A code in
+/// `waiting`, which this device already redeemed, is refused before anything is sent.
 pub(super) async fn redeem_code(
     pool: &SqlitePool,
     person: &PersonKeyPair,
     own_card: &SignedCard,
     text: &str,
+    waiting: &WaitingLedger,
     now: DateTime<Utc>,
-) -> Result<RedeemedCodeView, CollaborationError> {
+) -> Result<Redeemed, CollaborationError> {
     let now_ms = now.timestamp_millis();
     let code = InvitationCode::from_text(text.trim())
         .map_err(|error| CollaborationError::InvalidCode(error.to_string()))?;
-    let redemption = Redemption::create(&code, own_card, person, now_ms)
-        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
+    let code_id = code_id_text(&code.id);
+    let redemption =
+        Redemption::create(&code, own_card, person, now_ms).map_err(redemption_refusal)?;
+    if waiting.holds(&code_id, now_ms) {
+        return Err(CollaborationError::CodeAlreadyUsed(
+            "this device already redeemed the code".to_string(),
+        ));
+    }
     let inviter = code.inviter();
     let address = ContactAddress::from_card(&code.inviter_card, &inviter, None)
         .map_err(|error| CollaborationError::Refused(error.to_string()))?;
@@ -608,10 +638,16 @@ pub(super) async fn redeem_code(
         .await
         .map_err(CollaborationError::RelayUnavailable)?;
     let name = &code.inviter_card.card.display_name;
-    Ok(RedeemedCodeView {
-        inviter_key: inviter.to_text(),
-        inviter_name: shows_name(name).then(|| name.clone()),
-        verification_code: code.inviter_card.verification_code(),
+    let inviter_name = shows_name(name).then(|| name.clone());
+    let records = records_store::load(pool).await?;
+    Ok(Redeemed {
+        waiting: waiting::entry_for(&records, &inviter, inviter_name.clone(), now_ms),
+        view: RedeemedCodeView {
+            inviter_key: inviter.to_text(),
+            inviter_name,
+            verification_code: code.inviter_card.verification_code(),
+        },
+        code_id,
     })
 }
 
@@ -1045,10 +1081,20 @@ pub async fn collaboration_redeem_code<R: Runtime>(
     let identity = load_identity(&app, &pool).await?;
     let person = person_key(&identity)?;
     let card = own_card(&app, &identity).await?;
-    let view = redeem_code(&pool, person, &card, &request.text, Utc::now()).await?;
+    let now = Utc::now();
+    let waiting = waiting::load(&app)?;
+    let redeemed = redeem_code(&pool, person, &card, &request.text, &waiting, now).await?;
+    let now_ms = now.timestamp_millis();
+    let recorded = waiting::update(&app, now_ms, |ledger| {
+        ledger.record(redeemed.code_id, redeemed.waiting, now_ms);
+    });
+    if let Err(error) = recorded {
+        // The redemption is already on its way; only the trace that lists it as waiting is lost.
+        eprintln!("collaboration: record the redeemed code: {error:?}");
+    }
     pass.wake();
     emit_changed(&app);
-    Ok(view)
+    Ok(redeemed.view)
 }
 
 /// Redemptions of codes this device issued that wait for a decision.

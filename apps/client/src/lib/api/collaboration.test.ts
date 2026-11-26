@@ -63,6 +63,13 @@ describe("collaboration client", () => {
     }
   });
 
+  it("sends the ids of the finished invitations to clear", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { hideInvitations } = await import("./collaboration");
+    await hideInvitations([invitation.id]);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_hide_invitations", { ids: [invitation.id] });
+  });
+
   it.each([
     ["an id that is not 32 hex digits", { ...invitation, id: "0123" }],
     ["an unknown capability", { ...invitation, capabilities: ["own_everything"] }],
@@ -378,6 +385,51 @@ describe("invitation codes", () => {
     const { redeemInvitationCode } = await import("./collaboration");
     await expect(redeemInvitationCode("nonsense")).rejects.toMatchObject({ code: "invalid_code" });
   });
+
+  it.each(["code_expired", "code_already_used", "own_code"])("surfaces %s as its own refusal", async (code) => {
+    invokeMock.mockRejectedValueOnce({ code, message: "refused" });
+    const { redeemInvitationCode } = await import("./collaboration");
+    await expect(redeemInvitationCode("GANBC-abc")).rejects.toMatchObject({ code });
+  });
+});
+
+describe("waiting redemptions", () => {
+  const entry = {
+    codeId: "0123456789abcdef0123456789abcdef",
+    inviterKey: "a".repeat(43),
+    inviterName: "Ada",
+    verificationCode: "1234 5678",
+    knownInvitationIds: ["fedcba9876543210fedcba9876543210"],
+  };
+
+  it("reads the codes this device redeemed and forgets one by inviter", async () => {
+    invokeMock.mockResolvedValueOnce([entry]).mockResolvedValueOnce(null);
+    const { forgetWaitingRedemption, listWaitingRedemptions } = await import("./collaboration");
+    await expect(listWaitingRedemptions()).resolves.toEqual([
+      {
+        codeId: entry.codeId,
+        result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
+        knownInvitationIds: entry.knownInvitationIds,
+      },
+    ]);
+    await forgetWaitingRedemption(entry.inviterKey);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_forget_waiting_code", { inviterKey: entry.inviterKey });
+  });
+
+  it.each([
+    ["a malformed code id", { ...entry, codeId: "XYZ" }],
+    ["a malformed known invitation", { ...entry, knownInvitationIds: ["nope"] }],
+    ["too many known invitations", { ...entry, knownInvitationIds: Array.from({ length: 65 }, () => entry.codeId) }],
+    ["no verification code", { ...entry, verificationCode: undefined }],
+  ])("refuses a waiting code with %s", async (_label, value) => {
+    const { parseWaitingRedemptions } = await import("./collaboration");
+    expect(() => parseWaitingRedemptions([value])).toThrow();
+  });
+
+  it("refuses a list longer than the native side keeps", async () => {
+    const { parseWaitingRedemptions } = await import("./collaboration");
+    expect(() => parseWaitingRedemptions(Array.from({ length: 65 }, () => entry))).toThrow();
+  });
 });
 
 describe("ownership transfer offers", () => {
@@ -390,6 +442,7 @@ describe("ownership transfer offers", () => {
     rootKey: "p1",
     ownerKey: "a".repeat(43),
     candidateKey: "b".repeat(43),
+    title: "Trip plans",
     otherName: "Ada",
     offeredAt: "2026-11-25T10:00:00.000Z",
     expiresAt: "2026-12-02T10:00:00.000Z",
@@ -414,6 +467,8 @@ describe("ownership transfer offers", () => {
     ["a root key without its scope kind", { ...received, scopeKind: null }],
     ["a scope kind without its root key", { ...received, rootKey: null }],
     ["a missing owner key", { ...received, ownerKey: undefined }],
+    ["a missing title", { ...received, title: undefined }],
+    ["a title past its bound", { ...received, title: "é".repeat(81) }],
   ])("refuses an offer with %s", async (_label, value) => {
     const { parseTransferOffers } = await import("./collaboration");
     expect(() => parseTransferOffers([value])).toThrow();
@@ -430,6 +485,9 @@ describe("ownership transfer offers", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_answer_transfer", {
       request: { offerId: received.offerId, accept: false },
     });
+    const { withdrawTransferOffer } = await import("./collaboration");
+    await withdrawTransferOffer(received.offerId);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_withdraw_transfer", { request: { offerId: received.offerId } });
   });
 });
 

@@ -11,6 +11,8 @@ import {
   listTransferOffers,
   normalizeCollaborationError,
   onCollaborationChanged,
+  withdrawTransferOffer,
+  hideInvitations,
 } from "$lib/api/collaboration";
 import {
   IDLE_INBOX_STATE,
@@ -34,17 +36,18 @@ import {
 } from "$lib/components/invitations/inbox-model";
 import {
   EMPTY_READ_SEQUENCE,
-  EMPTY_SEEN_STATE,
   applyRead,
   markSeen,
   openInbox,
+  parseSeen,
   resetReads,
+  serializeSeen,
   startRead,
   unseenCount,
   type ReadSequence,
   type SeenState,
 } from "$lib/components/invitations/inbox-reads";
-import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
+import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
  * Runtime state of the invitations inbox. The inbox is one `InboxState` value whose every move goes through
@@ -64,11 +67,45 @@ export type InboxDirection = "received" | "sent";
 /** The longest delay `setTimeout` accepts; a later expiry is checked again when this one fires. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
+/** Where each vault keeps what the person has seen in its inbox on this device, so the badge survives a restart. */
+const SEEN_STORAGE_PREFIX = "ganbaru:invitations-seen";
+
+function seenStorageKey(): string | null {
+  const vaultId = activeVaultIdentity();
+  return vaultId === null ? null : `${SEEN_STORAGE_PREFIX}:${vaultId}`;
+}
+
+/** What the active vault's inbox showed before; nothing seen when storage is unavailable. */
+function readStoredSeen(): SeenState {
+  const key = seenStorageKey();
+  if (key === null || typeof localStorage === "undefined") return parseSeen(null);
+  try {
+    return parseSeen(localStorage.getItem(key));
+  } catch (error) {
+    console.warn("Couldn't read the seen invitations", error);
+    return parseSeen(null);
+  }
+}
+
+/** Sets what was seen and stores the keys still waiting in `data`. */
+function updateSeen(next: SeenState, data: InboxData | null): void {
+  if (next === seenState) return;
+  seenState = next;
+  const key = seenStorageKey();
+  if (key === null || data === null || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(key, serializeSeen(next, currentKeys(data)));
+  } catch (error) {
+    console.warn("Couldn't save the seen invitations", error);
+  }
+}
+
+
 let state = $state.raw<InboxState>(IDLE_INBOX_STATE);
 /** The clock the badge and the rows count against; moved by reads, the expiry timer, and opening the inbox. */
 let nowMs = $state(Date.now());
 /** What the person has seen in the open inbox and what was new when it opened; the badge counts the rest. */
-let seenState = $state.raw<SeenState>(EMPTY_SEEN_STATE);
+let seenState = $state.raw<SeenState>(readStoredSeen());
 /** The invitation a notification opened, marked in the inbox until it is cleared. */
 let highlightedId = $state<string | null>(null);
 /** The inbox list a caller asked to open on, taken once by the inbox. */
@@ -90,7 +127,7 @@ onActiveVaultIdentityChange(() => {
   snapshot = null;
   reads = resetReads(reads);
   changedSinceRead = false;
-  seenState = EMPTY_SEEN_STATE;
+  seenState = readStoredSeen();
   highlightedId = null;
   requestedDirection = null;
   clearExpiryTimer();
@@ -141,7 +178,7 @@ function observe(number: number, data: InboxData): InboxData | null {
     for (const handler of notificationHandlers) handler(notification);
   }
   scheduleExpiry(data);
-  if (inboxVisible) seenState = markSeen(seenState, currentKeys(data));
+  if (inboxVisible) updateSeen(markSeen(seenState, currentKeys(data)), data);
   return data;
 }
 
@@ -200,6 +237,12 @@ async function runCommand(action: InboxAction): Promise<void> {
       return;
     case "answerTransfer":
       await answerTransferOffer(action.offerId, action.accept);
+      return;
+    case "withdrawTransfer":
+      await withdrawTransferOffer(action.offerId);
+      return;
+    case "clearPast":
+      await hideInvitations(action.ids);
       return;
   }
 }
@@ -289,7 +332,7 @@ function setInboxVisible(visible: boolean): void {
   if (!visible) return;
   nowMs = Date.now();
   const data = inboxData(state);
-  seenState = openInbox(seenState, data === null ? null : currentKeys(data));
+  updateSeen(openInbox(seenState, data === null ? null : currentKeys(data)), data);
 }
 
 /** Calls `handler` for every join that finishes on this device after the first read. Returns a function that stops it. */

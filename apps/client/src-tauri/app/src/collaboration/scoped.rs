@@ -589,7 +589,10 @@ pub(super) async fn access_view(
 /// The title of the scope `space` shares as this vault holds it: a project's or channel's
 /// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
 /// space, its title is empty, or the scope is a conversation, which has no title.
-async fn space_title(pool: &SqlitePool, space: &SpaceId) -> Result<Option<String>, String> {
+pub(super) async fn space_title(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<String>, String> {
     let Some((kind, root_key)) = ganbaru_collaboration::scope_of_space(pool, space)
         .await
         .map_err(|error| format!("read the parent scope: {error}"))?

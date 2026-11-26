@@ -59,6 +59,7 @@ function offer(partial: Partial<TransferOffer> & { offerId: string }): TransferO
     rootKey: "p1",
     ownerKey: "owner",
     candidateKey: "me",
+    title: "Plans",
     otherName: "Ana",
     offeredAt: null,
     expiresAt: FUTURE,

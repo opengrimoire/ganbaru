@@ -520,3 +520,65 @@ async fn the_candidate_holds_one_offer_per_space_and_a_replay_never_brings_one_b
     prune(&candidate_pool, forget).await.unwrap();
     assert_eq!(declined().await, 0);
 }
+
+#[tokio::test]
+async fn a_withdrawn_offer_ignores_a_later_acceptance_and_an_accepted_one_cannot_be_withdrawn() {
+    let owner_pool = shared_project(true).await;
+    let candidate_pool = shared_project(false).await;
+    let (offer, message) = offer_to_three(&owner_pool).await;
+    assert!(receive(&candidate_pool, 3, &message, NOW).await);
+    assert_eq!(
+        withdraw_offer(&candidate_pool, &offer.id)
+            .await
+            .map_err(code),
+        Err("refused"),
+        "the candidate cannot withdraw an offer it received"
+    );
+    withdraw_offer(&owner_pool, &offer.id).await.unwrap();
+    assert!(states(&owner_pool, NOW).await.is_empty());
+    let pending = answer_offer(
+        &candidate_pool,
+        &key(3).public_key(),
+        &offer.id,
+        Some(taking()),
+        NOW + 1,
+    )
+    .await
+    .unwrap();
+    assert!(!receive(&owner_pool, 1, &pending.message, NOW + 1).await);
+    assert!(states(&owner_pool, NOW + 1).await.is_empty());
+
+    // A fresh candidate vault, since the first one still holds its answered copy of the withdrawn offer.
+    let candidate_pool = shared_project(false).await;
+    let (second, message) = offer_to_three(&owner_pool).await;
+    let pending = {
+        assert!(receive(&candidate_pool, 3, &message, NOW + 2).await);
+        answer_offer(
+            &candidate_pool,
+            &key(3).public_key(),
+            &second.id,
+            Some(taking()),
+            NOW + 2,
+        )
+        .await
+        .unwrap()
+    };
+    assert!(receive(&owner_pool, 1, &pending.message, NOW + 2).await);
+    assert_eq!(
+        withdraw_offer(&owner_pool, &second.id).await.map_err(code),
+        Err("refused"),
+        "an accepted offer is being carried out"
+    );
+}
+
+#[tokio::test]
+async fn an_offer_names_no_title_for_an_item_this_vault_does_not_hold_and_cuts_a_long_one() {
+    let owner_pool = shared_project(true).await;
+    offer_to_three(&owner_pool).await;
+    let listed = list_offers(&owner_pool, NOW).await.unwrap();
+    assert_eq!(listed[0].title, None);
+    let long = "é".repeat(MAX_TITLE_BYTES);
+    let cut = bounded_title(&long);
+    assert!(cut.len() <= MAX_TITLE_BYTES && long.starts_with(&cut));
+    assert_eq!(bounded_title("Plans"), "Plans");
+}

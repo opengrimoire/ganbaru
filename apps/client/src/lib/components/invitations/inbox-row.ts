@@ -24,6 +24,11 @@ export function pendingTransferAnswer(action: InboxAction | null, offerId: strin
   return action !== null && action.kind === "answerTransfer" && action.offerId === offerId ? action.accept : null;
 }
 
+/** Whether the withdrawal of the sent ownership offer `offerId` runs. */
+export function isTransferWithdrawing(action: InboxAction | null, offerId: string): boolean {
+  return action !== null && action.kind === "withdrawTransfer" && action.offerId === offerId;
+}
+
 const DAY_MS = 86_400_000;
 
 /** Local calendar days from `nowMs` to `expiresMs`: 0 for later today, 1 for tomorrow, whatever the hour. */

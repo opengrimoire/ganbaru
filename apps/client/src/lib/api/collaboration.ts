@@ -18,6 +18,9 @@ export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
 
 export const COLLABORATION_ERROR_CODES = [
   "invalid_code",
+  "code_expired",
+  "code_already_used",
+  "own_code",
   "invalid_request",
   "key_unavailable",
   "mailbox_exists",
@@ -304,6 +307,11 @@ export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
 /** Leaves the space this device joined through the invitation. */
 export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
+}
+
+/** Clears finished invitations from the inbox on this device; the records stay, so a copy that arrives again is still refused. */
+export function hideInvitations(ids: readonly string[]): Promise<void> {
+  return invokeCollaboration("collaboration_hide_invitations", () => undefined, { ids: [...ids] });
 }
 
 /** Emitted with `{ invitationId }` when the person opens an invitation notification. */
@@ -766,6 +774,45 @@ export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
   return invokeCollaboration("collaboration_redeem_code", parseRedeemedCode, { request: { text } });
 }
 
+/** The most waiting codes and known invitations per code the native side keeps; a longer list is not one it sent. */
+const MAX_WAITING_CODES = 64;
+const MAX_KNOWN_INVITATIONS = 64;
+
+/** A code this device redeemed that waits for the inviter's approval, kept across restarts until it lapses or is removed. */
+export interface WaitingRedemption {
+  codeId: string;
+  result: RedeemedCode;
+  /** Invitations from the inviter already listed when the code was redeemed; a new one ends the wait. */
+  knownInvitationIds: string[];
+}
+
+function readWaitingRedemption(value: unknown, label: string): WaitingRedemption {
+  const record = readRecord(value, label);
+  const known = readArray(record.knownInvitationIds, `${label}.knownInvitationIds`, readInvitationId);
+  if (known.length > MAX_KNOWN_INVITATIONS) throw new Error(`${label}.knownInvitationIds lists more than ${MAX_KNOWN_INVITATIONS} invitations`);
+  return {
+    codeId: readInvitationId(record.codeId, `${label}.codeId`),
+    result: parseRedeemedCode(record),
+    knownInvitationIds: known,
+  };
+}
+
+export function parseWaitingRedemptions(value: unknown): WaitingRedemption[] {
+  const waiting = readArray(value, "waiting codes", readWaitingRedemption);
+  if (waiting.length > MAX_WAITING_CODES) throw new Error(`waiting codes lists more than ${MAX_WAITING_CODES} codes`);
+  return waiting;
+}
+
+/** Codes this device redeemed that still wait for approval. Refused with `desktop_only` on a phone. */
+export function listWaitingRedemptions(): Promise<WaitingRedemption[]> {
+  return invokeCollaboration("collaboration_waiting_codes", parseWaitingRedemptions);
+}
+
+/** Stops listing the codes redeemed from `inviterKey` as waiting. */
+export function forgetWaitingRedemption(inviterKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_forget_waiting_code", () => undefined, { inviterKey });
+}
+
 /** Redemptions of codes this device issued that wait for a decision. */
 export function listPendingApprovals(): Promise<PendingApproval[]> {
   return invokeCollaboration("collaboration_pending_approvals", parsePendingApprovals);
@@ -839,10 +886,21 @@ export interface TransferOffer {
   rootKey: string | null;
   ownerKey: string;
   candidateKey: string;
+  /** The item's title as this vault holds it, null for a conversation or an item not held here. */
+  title: string | null;
   /** The other person's contact name, when one is stored. */
   otherName: string | null;
   offeredAt: UtcTimestamp | null;
   expiresAt: UtcTimestamp | null;
+}
+
+/** The longest item title the native side sends with an offer, in UTF-8 bytes, matching the invitation title bound. */
+const MAX_TRANSFER_TITLE_BYTES = 160;
+
+function readTransferTitle(value: unknown, label: string): string {
+  const title = readString(value, label);
+  if (new TextEncoder().encode(title).length > MAX_TRANSFER_TITLE_BYTES) throw new Error(`${label} is longer than ${MAX_TRANSFER_TITLE_BYTES} bytes`);
+  return title;
 }
 
 function readTransferOffer(value: unknown, label: string): TransferOffer {
@@ -858,6 +916,7 @@ function readTransferOffer(value: unknown, label: string): TransferOffer {
     rootKey: readNullable(record.rootKey, `${label}.rootKey`, readString),
     ownerKey: readString(record.ownerKey, `${label}.ownerKey`),
     candidateKey: readString(record.candidateKey, `${label}.candidateKey`),
+    title: readNullable(record.title, `${label}.title`, readTransferTitle),
     otherName: readNullable(record.otherName, `${label}.otherName`, readString),
     offeredAt: readNullable(record.offeredAt, `${label}.offeredAt`, readUtcTimestamp),
     expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
@@ -881,6 +940,13 @@ export function listTransferOffers(): Promise<TransferOffer[]> {
 export function answerTransferOffer(offerId: string, accept: boolean): Promise<void> {
   return invokeCollaboration("collaboration_answer_transfer", () => undefined, {
     request: { offerId, accept },
+  });
+}
+
+/** Withdraws an open ownership offer this device sent; a later answer to it is ignored. Refused with `refused` once the offer was accepted. */
+export function withdrawTransferOffer(offerId: string): Promise<void> {
+  return invokeCollaboration("collaboration_withdraw_transfer", () => undefined, {
+    request: { offerId },
   });
 }
 

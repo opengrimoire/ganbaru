@@ -3,9 +3,12 @@ import {
   EMPTY_READ_SEQUENCE,
   EMPTY_SEEN_STATE,
   applyRead,
+  MAX_STORED_SEEN,
   markSeen,
   openInbox,
+  parseSeen,
   resetReads,
+  serializeSeen,
   startRead,
   unseenCount,
 } from "./inbox-reads";
@@ -55,5 +58,29 @@ describe("seen state", () => {
     expect([...reopened.unread]).toEqual(["c"]);
     expect([...reopened.seen].sort()).toEqual(["a", "c"]);
     expect(openInbox(visited, null).unread.size).toBe(0);
+  });
+});
+
+describe("stored seen keys", () => {
+  it("keeps only the keys still waiting and reads them back without unread marks", () => {
+    const state = markSeen(EMPTY_SEEN_STATE, ["invitation:a", "transfer:b", "code:gone"]);
+    const restored = parseSeen(serializeSeen(state, ["invitation:a", "transfer:b", "invitation:new"]));
+    expect([...restored.seen]).toEqual(["invitation:a", "transfer:b"]);
+    expect(restored.unread.size).toBe(0);
+    expect(unseenCount(restored, ["invitation:a", "invitation:new"])).toBe(1);
+  });
+
+  it.each([
+    ["nothing stored", null],
+    ["text that is not JSON", "{"],
+    ["an array", "[]"],
+    ["another version", JSON.stringify({ version: 2, keys: ["a"] })],
+    ["keys that are not a list", JSON.stringify({ version: 1, keys: "a" })],
+    ["a key that is not text", JSON.stringify({ version: 1, keys: [3] })],
+    ["an empty key", JSON.stringify({ version: 1, keys: [""] })],
+    ["an overlong key", JSON.stringify({ version: 1, keys: ["k".repeat(97)] })],
+    ["too many keys", JSON.stringify({ version: 1, keys: Array.from({ length: MAX_STORED_SEEN + 1 }, (_, index) => `k${index}`) })],
+  ])("reads %s as nothing seen", (_label, raw) => {
+    expect(parseSeen(raw).seen.size).toBe(0);
   });
 });

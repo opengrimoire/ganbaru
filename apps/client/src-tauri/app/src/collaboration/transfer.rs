@@ -9,11 +9,11 @@
 use super::codes::{load_identity, own_device_id, person_key};
 use super::commands::time_text;
 use super::pass::{PassContext, deposit_for_contact, sender_standing};
-use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key, transfer_ownership};
+use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key, space_title, transfer_ownership};
 use super::{CollaborationError, CollaborationPass, emit_changed};
 use crate::contacts::store as contact_store;
 use chrono::Utc;
-use ganbaru_collaboration::limits::MAX_TRANSFER_OFFER_LIFETIME_MS;
+use ganbaru_collaboration::limits::{MAX_TITLE_BYTES, MAX_TRANSFER_OFFER_LIFETIME_MS};
 use ganbaru_collaboration::{
     GrantSource, MemberStatus, SenderStanding, TakingDevice, TransferAnswer, TransferOffer,
     TransferOfferId, members_of_space, read_transfer_answer, read_transfer_offer, scope_of_space,
@@ -46,6 +46,13 @@ pub struct AnswerTransferRequest {
     accept: bool,
 }
 
+/// A request withdrawing one sent offer.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WithdrawTransferRequest {
+    offer_id: String,
+}
+
 /// One offer this device sent or holds, as the interface shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +68,9 @@ pub struct TransferOfferView {
     root_key: Option<String>,
     owner_key: String,
     candidate_key: String,
+    /// The item's title as this vault holds it, cut to the invitation title bound; absent for
+    /// a conversation or an item this vault does not hold.
+    title: Option<String>,
     /// The other person's contact name, when one is stored.
     other_name: Option<String>,
     offered_at: Option<String>,
@@ -105,6 +115,15 @@ pub(super) struct StoredOffer {
 /// source produces here.
 fn engine_error(error: ganbaru_collaboration::CollaborationError) -> CollaborationError {
     CollaborationError::Failed(error.to_string())
+}
+
+/// `title` cut at a character boundary to the bound an invitation title has.
+fn bounded_title(title: &str) -> String {
+    let mut end = title.len().min(MAX_TITLE_BYTES);
+    while !title.is_char_boundary(end) {
+        end -= 1;
+    }
+    title[..end].to_string()
 }
 
 fn parse_offer_id(text: &str) -> Result<TransferOfferId, CollaborationError> {
@@ -561,6 +580,30 @@ pub(super) async fn record_answer(
     Ok(())
 }
 
+/// Withdraws an open offer this device sent: the offer is forgotten, so a later answer to it
+/// finds nothing and the space is never offered to the candidate's desktop. An accepted offer
+/// is already being carried out and cannot be withdrawn.
+pub(super) async fn withdraw_offer(
+    pool: &SqlitePool,
+    id: &TransferOfferId,
+) -> Result<(), CollaborationError> {
+    let removed = sqlx::query(
+        "DELETE FROM collaboration_transfer_offers
+         WHERE offer_id = ? AND direction = 'sent' AND state = 'open'",
+    )
+    .bind(id.as_bytes().as_slice())
+    .execute(pool)
+    .await
+    .map_err(failed("withdraw transfer offer"))?
+    .rows_affected();
+    if removed == 0 {
+        return Err(CollaborationError::Refused(
+            "no open offer this device sent has this id".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Every current offer this device sent or holds, newest first.
 pub(super) async fn list_offers(
     pool: &SqlitePool,
@@ -583,6 +626,10 @@ pub(super) async fn list_offers(
         let scope = scope_of_space(pool, &stored.offer.space)
             .await
             .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+        let title = space_title(pool, &stored.offer.space)
+            .await
+            .map_err(CollaborationError::Failed)?
+            .map(|title| bounded_title(&title));
         let other_name = contact_store::contact_by_key(pool, &other.to_text())
             .await?
             .map(|contact| contact.display_name)
@@ -600,6 +647,7 @@ pub(super) async fn list_offers(
             root_key: scope.map(|(_, root_key)| root_key),
             owner_key: stored.owner.to_text(),
             candidate_key: stored.offer.candidate.to_text(),
+            title,
             other_name,
             offered_at: time_text(stored.offer.offered_at_ms),
             expires_at: time_text(stored.offer.expires_at_ms),
@@ -749,6 +797,19 @@ pub async fn collaboration_answer_transfer<R: Runtime>(
     deliver(&pool, key, &pending.owner, &pending.message).await?;
     record_answer(&pool, &pending.answer).await?;
     pass.wake();
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Withdraws an open ownership offer this device sent.
+#[tauri::command]
+pub async fn collaboration_withdraw_transfer<R: Runtime>(
+    app: AppHandle<R>,
+    request: WithdrawTransferRequest,
+) -> Result<(), CollaborationError> {
+    let id = parse_offer_id(&request.offer_id)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    withdraw_offer(&pool, &id).await?;
     emit_changed(&app);
     Ok(())
 }

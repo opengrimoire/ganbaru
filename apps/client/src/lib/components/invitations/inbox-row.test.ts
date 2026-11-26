@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDaysUntil, pendingCodeAnswer, pendingInvitationAnswer, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+import { calendarDaysUntil, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
 
 describe("pending answers", () => {
   it("names the answer running for one invitation only", () => {
@@ -15,6 +15,10 @@ describe("pending answers", () => {
     expect(pendingCodeAnswer({ kind: "answerCode", codeId: "c", approve: true }, "d")).toBeNull();
     expect(pendingTransferAnswer({ kind: "answerTransfer", offerId: "o", accept: true }, "o")).toBe(true);
     expect(pendingTransferAnswer({ kind: "answerCode", codeId: "o", approve: true }, "o")).toBeNull();
+    expect(pendingTransferAnswer({ kind: "withdrawTransfer", offerId: "o" }, "o")).toBeNull();
+    expect(isTransferWithdrawing({ kind: "withdrawTransfer", offerId: "o" }, "o")).toBe(true);
+    expect(isTransferWithdrawing({ kind: "withdrawTransfer", offerId: "o" }, "p")).toBe(false);
+    expect(isTransferWithdrawing({ kind: "answerTransfer", offerId: "o", accept: false }, "o")).toBe(false);
   });
 });
 

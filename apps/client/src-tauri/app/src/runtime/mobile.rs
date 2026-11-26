@@ -524,6 +524,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             contacts::contacts_sync_requests,
             crate::collaboration::commands::collaboration_mailbox,
             crate::collaboration::commands::collaboration_invitations,
+            crate::collaboration::hidden::collaboration_hide_invitations,
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::scoped::collaboration_scope_access,
             crate::collaboration::scoped::collaboration_share_summary,
@@ -565,6 +566,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::mobile::collaboration_scope_codes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_revoke_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_withdraw_transfer,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_waiting_codes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_forget_waiting_code,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_claim_invitation_notices,
             #[cfg(mobile)]

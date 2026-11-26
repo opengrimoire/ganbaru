@@ -302,7 +302,11 @@ async fn current_views<R: Runtime>(
     let device_id = own_device_id(app)?;
     let records = records_store::load(pool).await?;
     let now_ms = crate::vault::now_utc().timestamp_millis();
-    Ok(invitation_views(pool, &records, &device_id, now_ms).await?)
+    // A finished invitation the person cleared stays on record and leaves only the view.
+    let hidden = super::hidden::load(app, now_ms)?;
+    let mut views = invitation_views(pool, &records, &device_id, now_ms).await?;
+    views.retain(|view| !hidden.hides(&view.id));
+    Ok(views)
 }
 
 /// The mailbox this device polls, or `None` when it created none.

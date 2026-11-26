@@ -57,3 +57,37 @@ export function openInbox(state: SeenState, keys: readonly string[] | null): See
 export function unseenCount(state: SeenState, keys: readonly string[]): number {
   return keys.filter((key) => !state.seen.has(key)).length;
 }
+
+/** Version of the stored seen keys; a stored value of another version reads as nothing seen. */
+const SEEN_STORE_VERSION = 1;
+/** Most seen keys kept, well above what the inbox can list at once. */
+export const MAX_STORED_SEEN = 512;
+/** The longest key kept: a kind prefix and an id of at most 64 hex digits. */
+const MAX_SEEN_KEY_LENGTH = 96;
+
+/** The stored form of what was seen, keeping only `current` keys so the stored value stays bounded by the inbox. */
+export function serializeSeen(state: SeenState, current: readonly string[]): string {
+  const keys = current.filter((key) => state.seen.has(key)).slice(0, MAX_STORED_SEEN);
+  return JSON.stringify({ version: SEEN_STORE_VERSION, keys });
+}
+
+/** Reads stored seen keys; anything malformed, oversized, or of another version reads as nothing seen. */
+export function parseSeen(raw: string | null): SeenState {
+  if (raw === null) return EMPTY_SEEN_STATE;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return EMPTY_SEEN_STATE;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return EMPTY_SEEN_STATE;
+  const record = value as Record<string, unknown>;
+  const keys = record.keys;
+  if (record.version !== SEEN_STORE_VERSION || !Array.isArray(keys) || keys.length > MAX_STORED_SEEN) return EMPTY_SEEN_STATE;
+  const seen = new Set<string>();
+  for (const key of keys) {
+    if (typeof key !== "string" || key.length === 0 || key.length > MAX_SEEN_KEY_LENGTH) return EMPTY_SEEN_STATE;
+    seen.add(key);
+  }
+  return { seen, unread: new Set() };
+}

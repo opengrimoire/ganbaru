@@ -24,7 +24,11 @@ export type InboxAction =
   | { kind: "leave"; id: string }
   /** Approving again re-drives an approval whose invitation was not issued. */
   | { kind: "answerCode"; codeId: string; approve: boolean }
-  | { kind: "answerTransfer"; offerId: string; accept: boolean };
+  | { kind: "answerTransfer"; offerId: string; accept: boolean }
+  /** Withdraws an open ownership offer this device sent. */
+  | { kind: "withdrawTransfer"; offerId: string }
+  /** Clears the finished invitations `ids` from the inbox on this device. */
+  | { kind: "clearPast"; ids: readonly string[] };
 
 /** What a failed phase runs again: the action, or only the read after an action that already succeeded. */
 export type InboxRetry = { kind: "load" } | { kind: "reload" } | { kind: "action"; action: InboxAction };
@@ -95,6 +99,10 @@ export function sameActionTarget(first: InboxAction, second: InboxAction): boole
       return second.kind === "answerCode" && second.codeId === first.codeId;
     case "answerTransfer":
       return second.kind === "answerTransfer" && second.offerId === first.offerId;
+    case "withdrawTransfer":
+      return second.kind === "withdrawTransfer" && second.offerId === first.offerId;
+    case "clearPast":
+      return second.kind === "clearPast";
   }
 }
 

@@ -16,6 +16,7 @@
     pendingCodeAnswer,
     pendingInvitationAnswer,
     pendingTransferAnswer,
+    isTransferWithdrawing,
     sentAttentionCount,
     type InboxRowFailure,
   } from "$lib/components/invitations/inbox-row";
@@ -68,9 +69,26 @@
     { id: "received", label: t("contacts.invitations.received"), count: receivedCount },
     { id: "sent", label: t("contacts.invitations.sent"), count: sentCount },
   ]);
+  const directionTabs: HTMLButtonElement[] = $state([]);
+
+  /** Moves between Received and Sent with the arrow, Home, and End keys, as in a tab list. */
+  function moveDirection(event: KeyboardEvent): void {
+    const current = directions.findIndex((entry) => entry.id === direction);
+    const last = directions.length - 1;
+    const next = event.key === "ArrowRight" || event.key === "ArrowDown"
+      ? (current + 1) % directions.length
+      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? (current + last) % directions.length
+        : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+    if (next === null) return;
+    event.preventDefault();
+    direction = directions[next].id;
+    void tick().then(() => directionTabs[next]?.focus());
+  }
 
   onMount(() => {
     invitations.start();
+    codes.startWaiting();
     invitations.setInboxVisible(true);
     return () => invitations.setInboxVisible(false);
   });
@@ -138,14 +156,36 @@
     return offer.otherName ?? t("collaboration.inbox.transfers.unknownPerson");
   }
 
+  /** The offered item by its title, or by its kind when this vault holds no title for it. */
   function transferItem(offer: TransferOffer): string {
+    if (offer.title !== null) return offer.title;
     return offer.scopeKind === null ? t("collaboration.inbox.transfers.unknownItem") : t(`collaboration.inbox.transfers.item.${offer.scopeKind}`);
   }
 
   function transferTitle(offer: TransferOffer): string {
-    return offer.scopeKind === null
+    return offer.title === null && offer.scopeKind === null
       ? t("collaboration.inbox.transfers.receivedUnknownItem", transferName(offer))
       : t("collaboration.inbox.transfers.received", transferName(offer), transferItem(offer));
+  }
+
+  function sentTransferTitle(offer: TransferOffer): string {
+    if (offer.state === "accepted") return t("collaboration.inbox.transfers.accepted", transferName(offer));
+    return offer.title === null
+      ? t("collaboration.inbox.transfers.sentUnknownItem", transferName(offer))
+      : t("collaboration.inbox.transfers.sent", offer.title, transferName(offer));
+  }
+
+  async function confirmWithdrawTransfer(offer: TransferOffer): Promise<void> {
+    const confirmed = await requestConfirmation({
+      title: t("collaboration.inbox.transfers.confirmWithdraw", transferItem(offer)),
+      message: t("collaboration.inbox.transfers.confirmWithdrawMessage", transferName(offer)),
+      confirmLabel: t("collaboration.inbox.transfers.withdraw"),
+      danger: true,
+    });
+    // The offer may have been answered while the dialog was open; withdraw only one still open.
+    if (confirmed && invitations.data?.transfers.some((entry) => entry.offerId === offer.offerId && entry.direction === "sent" && entry.state === "open")) {
+      invitations.act({ kind: "withdrawTransfer", offerId: offer.offerId });
+    }
   }
 
   async function confirmTakeOwnership(offer: TransferOffer): Promise<void> {
@@ -184,13 +224,15 @@
   </div>
   <div class="flex flex-col gap-3">
     <div class="px-1">
-      <div class="inline-grid grid-cols-2 gap-1 rounded-md border border-border bg-card p-1 dark:bg-transparent" role="tablist" aria-label={t("contacts.invitations.heading")}>
-        {#each directions as entry (entry.id)}
+      <div class="inline-grid grid-cols-2 gap-1 rounded-md border border-border bg-card p-1 dark:bg-transparent" role="tablist" tabindex="-1" aria-label={t("contacts.invitations.heading")} onkeydown={moveDirection}>
+        {#each directions as entry, index (entry.id)}
           {@const active = direction === entry.id}
           <button
+            bind:this={directionTabs[index]}
             type="button"
             role="tab"
             aria-selected={active}
+            tabindex={active ? 0 : -1}
             class={cn(
               "flex min-h-(--control-height) items-center justify-center rounded-sm px-3 text-center text-[0.8rem] font-medium text-muted-foreground",
               active && "bg-background text-foreground dark:bg-foreground/5",
@@ -231,7 +273,27 @@
         ] as section (section.id)}
           {#if section.rows.length > 0}
             <div class="flex flex-col gap-1">
-              {@render heading(section.heading)}
+              {#if section.id === "past"}
+                {@const clearing = action?.kind === "clearPast"}
+                {@const clearFailure = rowFailure({ kind: "clearPast", ids: [] })}
+                <div class="flex items-center justify-between gap-2">
+                  {@render heading(section.heading)}
+                  <button
+                    type="button"
+                    class="contacts-row-action"
+                    disabled={action !== null}
+                    aria-busy={clearing}
+                    onclick={() => invitations.act({ kind: "clearPast", ids: section.rows.map((row) => row.id) })}
+                  >
+                    {#if clearing}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.clearPast")}
+                  </button>
+                </div>
+                {#if clearFailure !== null}
+                  <Notice message={clearFailure.message} onRetry={clearFailure.onRetry} retryLabel={t("collaboration.inbox.retry")} onDismiss={clearFailure.onDismiss} copy={false} />
+                {/if}
+              {:else}
+                {@render heading(section.heading)}
+              {/if}
               <ul class="grid">
                 {#each section.rows as row (row.id)}
                   {@const pending = pendingInvitationAnswer(action, row.id)}
@@ -331,8 +393,24 @@
             {@render heading(t("collaboration.inbox.transfers.sentHeading"))}
             <ul class="grid">
               {#each sent as offer (offer.offerId)}
-                <MemberRow name={offer.state === "accepted" ? t("collaboration.inbox.transfers.accepted", transferName(offer)) : t("collaboration.inbox.transfers.sent", transferName(offer))}>
+                {@const withdrawing = isTransferWithdrawing(action, offer.offerId)}
+                {@const withdrawFailure = rowFailure({ kind: "withdrawTransfer", offerId: offer.offerId })}
+                <MemberRow name={sentTransferTitle(offer)} detail={offer.state === "open" ? transferExpiry(offer) : null} stacked>
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(offer)} hue={keyHue(offer.candidateKey)} size={AVATAR_SIZE} />{/snippet}
+                  {#snippet trailing()}
+                    {#if offer.state === "open" && desktopActions}
+                      <button type="button" class="contacts-row-action" disabled={withdrawing || action !== null} aria-busy={withdrawing} onclick={() => void confirmWithdrawTransfer(offer)}>
+                        {#if withdrawing}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.withdraw")}
+                      </button>
+                    {/if}
+                  {/snippet}
+                  {#snippet below()}
+                    {#if withdrawFailure !== null}
+                      <div class="inbox-row-below">
+                        <Notice message={withdrawFailure.message} onRetry={withdrawFailure.onRetry} retryLabel={t("collaboration.inbox.retry")} onDismiss={withdrawFailure.onDismiss} copy={false} />
+                      </div>
+                    {/if}
+                  {/snippet}
                 </MemberRow>
               {/each}
             </ul>

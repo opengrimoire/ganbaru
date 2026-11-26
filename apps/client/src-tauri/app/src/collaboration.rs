@@ -14,6 +14,7 @@
 #[cfg(desktop)]
 pub(crate) mod codes;
 pub(crate) mod commands;
+pub(crate) mod hidden;
 pub(crate) mod mailbox;
 #[cfg(mobile)]
 pub(crate) mod mobile;
@@ -25,6 +26,8 @@ mod scope_context;
 pub(crate) mod scoped;
 #[cfg(desktop)]
 pub(crate) mod transfer;
+#[cfg(desktop)]
+pub(crate) mod waiting;
 
 use serde::Serialize;
 #[cfg(desktop)]
@@ -39,6 +42,10 @@ use tokio::sync::Notify;
 /// changed through the mailbox pass or a collaboration command.
 pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 
+/// The device preference entry that holds the codes this desktop redeemed and that wait for
+/// approval. It is native-owned on every platform, though only a desktop writes it.
+pub(crate) const WAITING_DEVICE_ENTRY: &str = "collaborationWaitingCodes";
+
 /// How long the mailbox pass waits between polls when nothing wakes it.
 #[cfg(desktop)]
 const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -48,8 +55,14 @@ const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 #[derive(Debug, Serialize)]
 #[serde(tag = "code", content = "message", rename_all = "snake_case")]
 pub enum CollaborationError {
-    /// The pasted relay setup code does not decode.
+    /// The pasted relay setup code or invitation code does not decode.
     InvalidCode(String),
+    /// The pasted invitation code is past its expiry.
+    CodeExpired(String),
+    /// This device already redeemed the pasted invitation code, and it still waits for approval.
+    CodeAlreadyUsed(String),
+    /// The pasted invitation code is the person's own.
+    OwnCode(String),
     /// The request is malformed, for example an invitation id that is not 32 lowercase hex
     /// digits.
     InvalidRequest(String),

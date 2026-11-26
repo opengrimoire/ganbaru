@@ -15,6 +15,7 @@
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import {
     getNotesDataSourceSchema,
     getNotesDatabaseReference,
@@ -94,6 +95,9 @@
   } = $props();
 
   const localization = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  /** A page the person may not edit keeps its database layout, title, and placement as they are. */
+  const pageEditable = $derived(pageAccess().edit);
   const { t } = localization;
 
   let titleInput: HTMLInputElement | null = $state(null);
@@ -116,6 +120,7 @@
   /** The data source whose property a column's Edit property submenu shows. */
   let propertyEditorSourceId = $state<string | null>(null);
   let editingLocked = $state(untrack(() => block.child_database.editing_locked ?? false));
+  const layoutLocked = $derived(editingLocked || !pageEditable);
   /** A property deletion waiting for confirmation, with the callback that answers it. */
   let pendingDelete = $state<{ name: string; resolve: (confirmed: boolean) => void } | null>(null);
   let pendingSaves = $state(0);
@@ -230,7 +235,7 @@
    * A locked layout rejects the save without queueing it.
    */
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    if (editingLocked) return Promise.reject(new LocalizedError(t("notes.databaseEditingLockDescription")));
+    if (layoutLocked) return Promise.reject(new LocalizedError(t("notes.databaseEditingLockDescription")));
     pendingSaves += 1;
     const result = saveQueue.then(task);
     saveQueue = result.then(() => undefined, () => undefined);
@@ -252,7 +257,7 @@
 
   /** Open the property list from view settings, reading the newest saved schema. */
   function openProperties(anchor?: HTMLElement | null, scope?: NotesDatabaseSourceEditingScope): void {
-    if (editingLocked) return;
+    if (layoutLocked) return;
     schemaAnchor = anchor ?? titleInput;
     expanded = true;
     void loadSchema(scope);
@@ -261,7 +266,7 @@
   /** Load the schema a column's Edit property submenu edits. */
   function preparePropertyEditor(_propertyId: string, scope?: NotesDatabaseSourceEditingScope): void {
     propertyEditorSourceId = scope?.dataSourceId ?? schemaDataSourceId;
-    if (editingLocked) return;
+    if (layoutLocked) return;
     const request = ++schemaRequestId;
     if (schema && (!scope || scope.dataSourceId === editorSourceId)) {
       loading = false;
@@ -341,7 +346,7 @@
   async function saveTitle(): Promise<void> {
     const renamedDatabaseId = databaseId;
     const acknowledgeTitle = onTitleSaved;
-    if (!renamedDatabaseId || titleSaving || editingLocked) return;
+    if (!renamedDatabaseId || titleSaving || layoutLocked) return;
     const nextTitle = titleDraft.trim();
     if (nextTitle === savedTitle) return;
     titleSaving = true;
@@ -359,7 +364,7 @@
   }
 
   async function createLinkedView(): Promise<void> {
-    if (linking) return;
+    if (linking || !pageEditable) return;
     linking = true;
     linkedViewError = null;
     try {
@@ -521,7 +526,7 @@
         aria-label={t("notes.databaseTitle")}
         placeholder={t("notes.databaseTitlePlaceholder")}
         bind:value={titleDraft}
-        disabled={titleSaving || editingLocked}
+        disabled={titleSaving || layoutLocked}
         onfocus={() => onFocusBlock(block.id)}
         onblur={() => { void saveTitle(); }}
         onkeydown={(event) => {
@@ -543,7 +548,7 @@
           <CollectionMenuItem icon={ArrowUpRight} label={t("notes.databaseOpen")} onclick={() => void openDatabase(block.id)} />
         {/if}
         <CollectionMenuItem icon={Copy} label={t("notes.databaseCopyLink")} onclick={() => void copyDatabaseLink()} />
-        {#if onDeleteDatabase}
+        {#if onDeleteDatabase && pageEditable}
           <CollectionMenuSeparator />
           <CollectionMenuItem icon={Trash2} label={t("notes.databaseMoveToTrash")} destructive onclick={() => void deleteDatabase()} />
         {/if}
@@ -573,7 +578,8 @@
       onPropertyAction={applyPropertyAction}
       onCopyViewLink={copyDatabaseLink}
       onOpenFullPage={onOpenDatabase ? () => void openDatabase(block.id) : undefined}
-      {editingLocked}
+      editingLocked={layoutLocked}
+      lockEditable={pageEditable}
       onEditingLockChange={(locked) => { lockRevision += 1; editingLocked = locked; if (reference) reference = { ...reference, editing_locked: locked }; }}
       reloadKeys={{
         table: tableReloadKey,
@@ -589,7 +595,7 @@
 
 {#snippet schemaEditor(property: NotesDataSourceSchemaPropertyDraft)}
   <NotesDatabasePropertySchemaEditor {property} {properties} dataSources={relationDataSources()} dataSourceId={schemaDataSourceId}
-    disabled={loading || editingLocked}
+    disabled={loading || layoutLocked}
     onUpdate={(update) => editProperty(property.id, update)}
     onOptionEdit={(edit) => editOptions(property.id, edit)} />
 {/snippet}
@@ -613,10 +619,10 @@
 {/snippet}
 
 {#snippet propertyPage(property: NotesDataSourceSchemaPropertyDraft)}
-  {@const unavailable = loading || editingLocked}
+  {@const unavailable = loading || layoutLocked}
   <div class="grid min-w-0 gap-0" data-schema-property-id={property.id}>
     <CollectionPropertyNameField propertyId={property.id} name={property.name} kind={notesPropertyKind(property.type)} icon={property.icon}
-      editable={!editingLocked} maxLength={NOTES_DATA_SOURCE_PROPERTY_NAME_MAX_CHARACTERS}
+      editable={!layoutLocked} maxLength={NOTES_DATA_SOURCE_PROPERTY_NAME_MAX_CHARACTERS}
       onRename={(name) => withEditorScope((scope) => renameProperty(property.id, name, scope))}
       onIconChange={(icon) => withEditorScope((scope) => changePropertyIcon(property.id, icon, scope))} />
     {#if notesPropertyHasSchemaOptions(property.type)}
@@ -649,7 +655,7 @@
         {@render propertyPage(property)}
       </CollectionMenu>
     {/each}
-    {#if schema && !editingLocked}
+    {#if schema && !layoutLocked}
       <CollectionMenuSeparator />
       <CollectionPropertyCreator types={propertyTypeOptions} pending={saving}
         onCreate={(type) => runPanelAction((scope) => addPropertyFromView(type, "", null, scope))} />

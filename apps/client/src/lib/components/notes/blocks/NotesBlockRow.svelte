@@ -318,6 +318,7 @@
   const notes = getNotesEditor();
   const pageAccess = getNotesPageAccess();
   const editable = $derived(pageAccess().edit);
+  const commentable = $derived(pageAccess().comment);
 
   function breadcrumbStatusLabel(crumb: NotesPageBreadcrumbItem): string | null {
     switch (crumb.status) {
@@ -642,7 +643,7 @@
   let contextMenuRequestId = 0;
 
   function openBlockContextMenu(event: MouseEvent): void {
-    if (!editable) return;
+    if (!editable && !commentable) return;
     const point = notesBlockContextMenuPoint(event);
     if (point) contextMenuRequest = { ...point, id: ++contextMenuRequestId };
   }
@@ -677,9 +678,11 @@
     {#if visualDepth > 0}
       <div class="notes-block-indent shrink-0"></div>
     {/if}
-    {#if editable}
+    {#if editable || commentable}
     <NotesBlockHandle
       {contextMenuRequest}
+      {editable}
+      {commentable}
       onTurnInto={openTurnIntoMenu}
       canTurnInto={block.type !== "child_database"}
       canSetColor={blockSupportsColor}
@@ -718,6 +721,7 @@
         class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={toggleButtonLabel()}
         aria-expanded={isToggleOpen}
+        disabled={!editable}
         onclick={() => {
           onToggleOpen(block.id, !isToggleOpen);
         }}
@@ -733,6 +737,7 @@
         class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={toggleButtonLabel()}
         aria-expanded={headingOpen}
+        disabled={!editable}
         onclick={() => {
           onToggleOpen(block.id, !headingOpen);
         }}
@@ -744,7 +749,13 @@
         {/if}
       </button>
     {:else if block.type === "callout"}
-      {#if CalloutIconPicker}
+      {#if !editable}
+        <div class="notes-callout-icon flex size-6 shrink-0 items-center justify-center rounded">
+          {#if block.callout.icon}
+            <NotesPageIcon icon={block.callout.icon} size={16} class="notes-callout-icon-glyph" />
+          {/if}
+        </div>
+      {:else if CalloutIconPicker}
         <CalloutIconPicker
           icon={block.callout.icon}
           initiallyOpen={calloutIconPickerRequested}
@@ -779,7 +790,7 @@
           class="my-2 h-5 w-full rounded-sm px-1 focus-visible:outline-none"
           aria-label={t("notes.blockType.divider")}
           onkeydown={handleKeydown}
-          onclick={() => onConvert(block.id, "paragraph", true)}
+          onclick={() => { if (editable) onConvert(block.id, "paragraph", true); }}
         >
           <span class="block border-t border-border"></span>
         </button>

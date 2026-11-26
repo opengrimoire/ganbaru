@@ -74,4 +74,12 @@ describe("notesReadOnlyKeyAllowed", () => {
     }
     expect(notesReadOnlyKeyAllowed(key("c", { ctrlKey: true, altKey: true }))).toBe(false);
   });
+
+  it("lets Enter and Space activate a button or link, but not with a modifier or other keys", () => {
+    expect(notesReadOnlyKeyAllowed(key("Enter"), true)).toBe(true);
+    expect(notesReadOnlyKeyAllowed(key(" "), true)).toBe(true);
+    expect(notesReadOnlyKeyAllowed(key("Enter", { ctrlKey: true }), true)).toBe(false);
+    expect(notesReadOnlyKeyAllowed(key("Backspace"), true)).toBe(false);
+    expect(notesReadOnlyKeyAllowed(key("a"), true)).toBe(false);
+  });
 });

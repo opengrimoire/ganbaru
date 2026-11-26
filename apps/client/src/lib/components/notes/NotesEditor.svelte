@@ -1909,7 +1909,7 @@
           </div>
         {/if}
 
-        <div class="contents" use:notesReadOnlyFence={() => !pageAccess.edit} data-notes-read-only={pageAccess.edit ? undefined : "true"}>
+        <div class="contents" use:notesReadOnlyFence={() => pageAccess} data-notes-read-only={pageAccess.edit ? undefined : "true"}>
           <NotesBlockList
             items={notes.flatBlocks}
             pageId={page.id}

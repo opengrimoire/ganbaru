@@ -205,6 +205,7 @@
   const notesEditor = getNotesEditor();
   const pageAccess = getNotesPageAccess();
   const editable = $derived(pageAccess().edit);
+  const commentable = $derived(pageAccess().comment);
   const controller = createNotesTextEditorController({
     block: () => block,
     previousBlockType: () => previousBlockType,
@@ -315,6 +316,7 @@
         contentAlign="start"
         class="w-36 min-w-0"
         ariaLabel={t("notes.codeLanguage")}
+        disabled={!editable}
         value={String(block.code.language ?? "")}
         options={[{ value: "plain text", label: t("notes.codeLanguagePlainText") },
           { value: "typescript", label: "TypeScript" },
@@ -331,7 +333,7 @@
       <span class="h-7 px-2 text-[0.8rem] text-muted-foreground" aria-busy="true">{block.code.language}</span>
     {/if}
   </div>
-{:else if block.type === "template"}
+{:else if block.type === "template" && editable}
   {#if controller.templateControlsOpen && controlLoadStates["template-controls"]?.status === "ready" && controlLoadStates["template-controls"].component.kind === "template-controls"}
     {@const NotesTemplateBlockControls = controlLoadStates["template-controls"].component.component}
     <NotesTemplateBlockControls
@@ -346,7 +348,7 @@
   {:else}
     <button class="mb-1 min-h-8 rounded-md border border-border px-2 text-[0.8rem] text-foreground hover:bg-accent" type="button" onclick={controller.openTemplateControls}>{t("notes.blockType.template")}</button>
   {/if}
-{:else if block.type === "button"}
+{:else if block.type === "button" && editable}
   {#if controller.buttonControlsOpen && controlLoadStates["button-controls"]?.status === "ready" && controlLoadStates["button-controls"].component.kind === "button-controls"}
     {@const NotesButtonBlockControls = controlLoadStates["button-controls"].component.component}
     <NotesButtonBlockControls
@@ -402,7 +404,7 @@
   oncopy={controller.handleCopy}
   oncut={(event) => { if (editable) controller.handleCopy(event); else event.preventDefault(); }}
   onpointerdown={controller.captureContextMenuSelection}
-  oncontextmenu={(event) => { if (editable) controller.openContextMenu(event); }}
+  oncontextmenu={(event) => { if (editable || commentable) controller.openContextMenu(event); }}
   onkeyup={(event) => syncTextSelection(event.currentTarget)}
   onclick={(event) => { syncTextSelection(event.currentTarget); controller.handleLinkClick(event); }}
   onpointerover={controller.handleLinkPointerOver}
@@ -423,6 +425,7 @@
       hasSelection={hasTextSelection}
       {canFormatSelection}
       canOpenLink={canOpenLinkEditor}
+      {editable}
       onToggleAnnotation={toggleTextAnnotation}
       onColorSelect={applyTextColor}
       canSetCalloutBackground={calloutBackgroundTargetId !== null}

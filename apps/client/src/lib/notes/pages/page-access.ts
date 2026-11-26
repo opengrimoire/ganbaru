@@ -26,12 +26,22 @@ const READ_ONLY_NAVIGATION_KEYS: ReadonlySet<string> = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Tab", "Escape",
   "Shift", "Control", "Alt", "Meta", "CapsLock",
 ]);
+/** The keys that activate a focused button or link. */
+const READ_ONLY_ACTIVATION_KEYS: ReadonlySet<string> = new Set(["Enter", " "]);
 /** The shortcuts a read-only page still answers with the command or control key: copy and select all. */
 const READ_ONLY_SHORTCUT_KEYS: ReadonlySet<string> = new Set(["c", "a"]);
 
-/** Whether a key press only reads a page, so a read-only page lets it through to the editor's handlers. */
-export function notesReadOnlyKeyAllowed(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): boolean {
+/**
+ * Whether a key press only reads a page, so a read-only page lets it through to the editor's handlers. Enter and Space
+ * also pass when `onControl` says the press lands on a button or link outside editable text, so keyboard users can
+ * open, expand, and follow what a read-only page shows.
+ */
+export function notesReadOnlyKeyAllowed(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
+  onControl = false,
+): boolean {
   if (READ_ONLY_NAVIGATION_KEYS.has(event.key)) return true;
+  if (onControl && !event.ctrlKey && !event.metaKey && !event.altKey && READ_ONLY_ACTIVATION_KEYS.has(event.key)) return true;
   if ((event.ctrlKey || event.metaKey) && !event.altKey) return READ_ONLY_SHORTCUT_KEYS.has(event.key.toLowerCase());
   return false;
 }

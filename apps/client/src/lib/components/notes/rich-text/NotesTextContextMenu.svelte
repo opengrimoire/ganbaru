@@ -51,6 +51,7 @@
     canSetCalloutBackground = false,
     calloutBackgroundColor,
     canOpenLink,
+    editable = true,
     onToggleAnnotation,
     onColorSelect,
     onCreateEquation,
@@ -75,6 +76,8 @@
     canSetCalloutBackground?: boolean;
     calloutBackgroundColor?: NotesColor;
     canOpenLink: boolean;
+    /** False on a page the person may only comment on: the menu offers copying, comments, and suggestions only. */
+    editable?: boolean;
     onToggleAnnotation: (name: NotesRichTextAnnotationName) => void;
     onColorSelect: (color: NotesColor) => void;
     onCreateEquation: () => void;
@@ -315,15 +318,18 @@
   onmousedown={(event) => event.preventDefault()}
 >
   <div class="surface-floating-body min-h-0 flex-1 overflow-y-auto" use:scrollEdgeFadeAction>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" disabled={!canOpenLink} onmouseenter={hoverPlainRow} onclick={() => runAction(onOpenLink)}>
     <LinkIcon class="size-4 shrink-0" aria-hidden="true" />
     <span class="flex-1">{t("notes.openLinkEditor")}</span>
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" onmouseenter={hoverPlainRow} onclick={() => runAction(onCopyBlockLink)}>
     <LinkIcon class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.copyBlockLink")}</span>
   </button>
   <div class="menu-separator" role="separator"></div>
+  {#if editable}
   <button
     class={itemClass}
     type="button"
@@ -364,6 +370,7 @@
     <span class="flex-1">{t("notes.contextMenuInsert")}</span>
     <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" disabled={!canFormatSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCreateComment)}>
     <MessageSquare class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.inlineComment")}</span>
@@ -373,14 +380,17 @@
     <span>{t("notes.inlineSuggestion")}</span>
   </button>
   <div class="menu-separator" role="separator"></div>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" disabled={!hasSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCut)}>
     <Scissors class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.cutSelection")}</span>
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" disabled={!hasSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCopy)}>
     <Copy class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.copySelection")}</span>
   </button>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" onmouseenter={hoverPlainRow} onclick={() => runAction(onPaste)}>
     <ClipboardPaste class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.pasteSelection")}</span>
@@ -389,6 +399,7 @@
     <ClipboardPaste class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.contextMenuPastePlainText")}</span>
   </button>
+  {/if}
   {#if actionError}
     <div class="px-2 py-1 text-panel-detail text-destructive" role="alert">{actionError}</div>
   {/if}

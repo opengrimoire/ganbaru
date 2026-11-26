@@ -738,9 +738,16 @@ fn page_cover_metadata_survives_templates_duplication_history_and_exports() {
         .await
         .unwrap();
 
-        let duplicate = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
-            .await
-            .unwrap();
+        let duplicate = writes::duplicate_page(
+            &pool,
+            PAGE_A,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(
             serde_json::to_value(duplicate).unwrap()["page"]["cover"],
             cover

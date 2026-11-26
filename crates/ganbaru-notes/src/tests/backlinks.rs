@@ -477,7 +477,11 @@ fn outside_link_targets_count_links_that_leave_the_page_set() {
                 .await
                 .unwrap()
         };
-        assert_eq!(count(&[PAGE_A]).await, 1, "two links to one page count once");
+        assert_eq!(
+            count(&[PAGE_A]).await,
+            1,
+            "two links to one page count once"
+        );
         assert_eq!(count(&[PAGE_A, PAGE_B]).await, 0, "a link inside the set");
         assert_eq!(count(&[PAGE_B]).await, 0, "a backlink into the set");
         assert_eq!(count(&[]).await, 0, "an empty set");

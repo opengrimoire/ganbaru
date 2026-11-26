@@ -337,8 +337,7 @@ pub async fn duplicate_page(
         None => None,
     };
     if let Some(snapshot_page_id) = snapshot_page_id {
-        page_history::record_page_snapshot_tx(&mut tx, &snapshot_page_id, "duplicate_page")
-            .await?;
+        page_history::record_page_snapshot_tx(&mut tx, &snapshot_page_id, "duplicate_page").await?;
     }
     let root_parent = request
         .destination
@@ -537,8 +536,7 @@ async fn resolve_root_destination(
         }
     }
     let project_id =
-        super::page_lifecycle::workspace_move_project_tx(tx, page_id, folder_id.as_deref())
-            .await?;
+        super::page_lifecycle::workspace_move_project_tx(tx, page_id, folder_id.as_deref()).await?;
     let parent_target =
         super::page_lifecycle::resolve_page_move_parent(tx, page_id, &destination.parent).await?;
     Ok(RootDestination {
@@ -641,7 +639,10 @@ pub(super) async fn insert_duplicated_page(
         &plan.duplicate_id,
     ))
     .bind(folder_id)
-    .bind(crate::structure::stored_page_project(parent_type, project_id))
+    .bind(crate::structure::stored_page_project(
+        parent_type,
+        project_id,
+    ))
     .bind(&plan.duplicate_title)
     .bind(&plan.source_page.icon)
     .bind(&plan.source_page.cover)

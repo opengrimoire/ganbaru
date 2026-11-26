@@ -295,9 +295,13 @@ pub async fn notes_page_move_spaces<R: Runtime>(
 ) -> Result<Option<guard::MoveSpaces>, String> {
     let pool = connect_notes(app, db_url).await?;
     let page = Item::page(&page_id);
-    let under =
-        guard::page_destination(&pool, &page_id, &request.parent, request.folder_id.as_deref())
-            .await?;
+    let under = guard::page_destination(
+        &pool,
+        &page_id,
+        &request.parent,
+        request.folder_id.as_deref(),
+    )
+    .await?;
     guard::move_spaces(&pool, &page, &under).await
 }
 
@@ -1273,9 +1277,13 @@ pub async fn notes_move_page<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
-    let under =
-        guard::page_destination(&pool, &page_id, &request.parent, request.folder_id.as_deref())
-            .await?;
+    let under = guard::page_destination(
+        &pool,
+        &page_id,
+        &request.parent,
+        request.folder_id.as_deref(),
+    )
+    .await?;
     guard::require(&pool, &under, NoteWrite::Content).await?;
     guard::refuse_move_across_spaces(&pool, &Item::page(&page_id), &under).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;

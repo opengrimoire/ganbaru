@@ -186,9 +186,16 @@ fn folder_page_moves_keep_notion_parent_and_child_page_block_consistent() {
         assert_eq!(moved_back["page"]["folder_id"], FOLDER_A);
         assert!(reads::get_block(&pool, PAGE_A, false).await.is_err());
 
-        let duplicate = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
-            .await
-            .unwrap();
+        let duplicate = writes::duplicate_page(
+            &pool,
+            PAGE_A,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .unwrap();
         let duplicate = serde_json::to_value(duplicate).unwrap();
         assert_eq!(duplicate["page"]["parent"]["type"], "workspace");
         assert_eq!(duplicate["page"]["folder_id"], FOLDER_A);
@@ -256,7 +263,10 @@ fn duplicate_page_places_the_copy_at_a_destination_and_leaves_the_original() {
         .unwrap();
         let other_id = other_project["page"]["id"].as_str().unwrap();
         assert_eq!(
-            reads::page_project_id(&pool, other_id).await.unwrap().as_deref(),
+            reads::page_project_id(&pool, other_id)
+                .await
+                .unwrap()
+                .as_deref(),
             Some(PROJECT_B)
         );
 
@@ -265,7 +275,10 @@ fn duplicate_page_places_the_copy_at_a_destination_and_leaves_the_original() {
         assert_eq!(original["page"]["parent"]["type"], "workspace");
         assert!(original["page"]["folder_id"].is_null());
         assert_eq!(
-            reads::page_project_id(&pool, PAGE_A).await.unwrap().as_deref(),
+            reads::page_project_id(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .as_deref(),
             Some(PROJECT_A)
         );
 

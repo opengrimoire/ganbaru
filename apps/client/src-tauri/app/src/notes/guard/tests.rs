@@ -759,7 +759,9 @@ async fn a_move_across_a_space_boundary_is_refused_and_a_root_moves_freely() {
     insert_page(&pool, "mine", None).await;
     insert_page(&pool, "mine-child", Some("mine")).await;
     let crosses = async |item: Item, destination: &[Item]| {
-        moves_across_spaces(&pool, &item, destination).await.unwrap()
+        moves_across_spaces(&pool, &item, destination)
+            .await
+            .unwrap()
     };
     assert!(crosses(Item::page("n2"), &[Item::page("mine")]).await);
     assert!(crosses(Item::page("n2"), &[]).await);

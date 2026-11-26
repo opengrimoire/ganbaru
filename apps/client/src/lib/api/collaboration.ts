@@ -11,6 +11,7 @@ import {
   readUtcTimestamp,
 } from "$lib/chat/validation/readers";
 import type { UtcTimestamp } from "$lib/chat/contracts";
+import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 
 /** Emitted with no payload whenever collaboration records or received invitations change. */
 export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
@@ -81,6 +82,18 @@ export interface ReceivedInvitation {
   inviterKey: string;
   /** The inviter's name from contacts, absent for a sender who is not a contact. */
   inviterName: string | null;
+  /** Whether the inviter is an active contact. */
+  inviterKnown?: boolean;
+  /** The invitation trust granted to the inviter; null when not a contact or unreadable. */
+  inviterTrust?: ContactTrustKind | null;
+  /** When that trust lapses; null for a grant without an end. */
+  inviterTrustExpiresAt?: UtcTimestamp | null;
+  /** Whether that trust still permits invitations now. */
+  inviterTrustActive?: boolean;
+  /** The inviter's verification code, compared out of band. */
+  inviterVerificationCode?: string;
+  /** Whether accepting makes content from before the acceptance readable. */
+  includesHistory?: boolean;
   /** Absent for a personal space, which is never offered, or a kind this build does not know. */
   scopeKind: SharedScopeKind | null;
   capabilities: CollaborationCapability[];
@@ -140,6 +153,46 @@ function readJoin(value: unknown, label: string): InvitationJoin {
   return { status, end, onThisDevice: readBoolean(record.onThisDevice, `${label}.onThisDevice`) };
 }
 
+type InviterTrustFields = Pick<
+  ReceivedInvitation,
+  | "inviterKnown"
+  | "inviterTrust"
+  | "inviterTrustExpiresAt"
+  | "inviterTrustActive"
+  | "inviterVerificationCode"
+  | "includesHistory"
+>;
+
+/** Reads the inviter trust signals, each optional so a response without them still parses. */
+function readInviterTrust(record: Record<string, unknown>, label: string): InviterTrustFields {
+  const fields: InviterTrustFields = {};
+  if (record.inviterKnown !== undefined) {
+    fields.inviterKnown = readBoolean(record.inviterKnown, `${label}.inviterKnown`);
+  }
+  if (record.inviterTrust !== undefined) {
+    fields.inviterTrust = readNullable(record.inviterTrust, `${label}.inviterTrust`, (item, itemLabel) =>
+      readEnum(item, CONTACT_TRUST_KINDS, itemLabel),
+    );
+  }
+  if (record.inviterTrustExpiresAt !== undefined) {
+    fields.inviterTrustExpiresAt = readNullable(
+      record.inviterTrustExpiresAt,
+      `${label}.inviterTrustExpiresAt`,
+      readUtcTimestamp,
+    );
+  }
+  if (record.inviterTrustActive !== undefined) {
+    fields.inviterTrustActive = readBoolean(record.inviterTrustActive, `${label}.inviterTrustActive`);
+  }
+  if (record.inviterVerificationCode !== undefined) {
+    fields.inviterVerificationCode = readString(record.inviterVerificationCode, `${label}.inviterVerificationCode`);
+  }
+  if (record.includesHistory !== undefined) {
+    fields.includesHistory = readBoolean(record.includesHistory, `${label}.includesHistory`);
+  }
+  return fields;
+}
+
 function readInvitation(value: unknown, label: string): ReceivedInvitation {
   const record = readRecord(value, label);
   return {
@@ -147,6 +200,7 @@ function readInvitation(value: unknown, label: string): ReceivedInvitation {
     title: readString(record.title, `${label}.title`),
     inviterKey: readString(record.inviterKey, `${label}.inviterKey`),
     inviterName: readNullable(record.inviterName, `${label}.inviterName`, readString),
+    ...readInviterTrust(record, label),
     scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
       readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
     ),

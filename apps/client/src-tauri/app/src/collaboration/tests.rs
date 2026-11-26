@@ -3,8 +3,8 @@
 
 use super::CollaborationError;
 use super::commands::{
-    capability_names, invitation_id_text, invitation_views, join_view, parse_invitation_id,
-    time_text,
+    capability_names, invitation_id_text, invitation_views, inviter_trust, join_view,
+    parse_invitation_id, time_text,
 };
 use super::mailbox::{self, PersonMailbox};
 use super::pass::{PassContext, resend_acceptances, route, sender_standing};
@@ -543,7 +543,7 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
     assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
 
     let records = records_store::load(&pool).await.unwrap();
-    let views = invitation_views(&pool, &records, "guest-desktop")
+    let views = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
         .await
         .unwrap();
     assert_eq!(views.len(), 1);
@@ -555,6 +555,15 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
     assert_eq!(view["capabilities"], serde_json::json!(["comment"]));
     assert_eq!(view["state"], "pending");
     assert_eq!(view["held"], false);
+    assert_eq!(view["inviterKnown"], true);
+    assert_eq!(view["inviterTrust"], "until_revoked");
+    assert!(view["inviterTrustExpiresAt"].is_null());
+    assert_eq!(view["inviterTrustActive"], true);
+    assert_eq!(
+        view["inviterVerificationCode"],
+        world.owner.public_key().verification_code()
+    );
+    assert_eq!(view["includesHistory"], true);
     assert!(view["join"].is_null());
     assert!(view["accessEndsAt"].is_null());
     let expires = view["expiresAt"].as_str().unwrap();
@@ -580,7 +589,7 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
             NOW_MS + DAY_MS / 24,
         )
         .unwrap();
-    let here = invitation_views(&pool, &records, "guest-desktop")
+    let here = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
         .await
         .unwrap();
     let here = serde_json::to_value(&here[0]).unwrap();
@@ -589,7 +598,7 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
         here["join"],
         serde_json::json!({ "status": "waiting", "end": null, "onThisDevice": true })
     );
-    let elsewhere = invitation_views(&pool, &records, "guest-laptop")
+    let elsewhere = invitation_views(&pool, &records, "guest-laptop", NOW_MS)
         .await
         .unwrap();
     assert_eq!(
@@ -601,13 +610,81 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
         .execute(&pool)
         .await
         .unwrap();
-    let blocked = invitation_views(&pool, &records, "guest-desktop")
+    let blocked = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
         .await
         .unwrap();
+    let blocked = serde_json::to_value(&blocked[0]).unwrap();
     assert!(
-        serde_json::to_value(&blocked[0]).unwrap()["inviterName"].is_null(),
+        blocked["inviterName"].is_null(),
         "a blocked sender shows no contact name"
     );
+    assert_eq!(blocked["inviterKnown"], false);
+    assert!(blocked["inviterTrust"].is_null());
+    assert_eq!(blocked["inviterTrustActive"], false);
+    assert_eq!(
+        blocked["inviterVerificationCode"],
+        world.owner.public_key().verification_code(),
+        "the verification code derives from the key alone"
+    );
+}
+
+fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::contacts::store::ContactRow {
+    let stored = "2026-11-01T00:00:00.000Z".to_owned();
+    crate::contacts::store::ContactRow {
+        id: "contact-ada".to_owned(),
+        public_key: "ada".to_owned(),
+        display_name: "Ada".to_owned(),
+        color: 0,
+        state: "active".to_owned(),
+        invite_trust: kind.to_owned(),
+        invite_trust_expires_at: expires_at.map(str::to_owned),
+        message_trust: "not_allowed".to_owned(),
+        message_trust_expires_at: None,
+        accepted_at: None,
+        blocked_at: None,
+        revision: 1,
+        created_at: stored.clone(),
+        updated_at: stored,
+    }
+}
+
+#[test]
+fn inviter_trust_reports_a_lapsed_grant_as_inactive() {
+    let ends = "2026-09-21T13:33:20.000Z";
+    let ends_ms = chrono::DateTime::parse_from_rfc3339(ends)
+        .unwrap()
+        .timestamp_millis();
+    let contact = contact_with_trust("seven_days", Some(ends));
+    let before = inviter_trust(Some(&contact), ends_ms - 1);
+    assert_eq!(
+        (
+            before.known,
+            before.kind,
+            before.expires_at.as_deref(),
+            before.active
+        ),
+        (true, Some("seven_days"), Some(ends), true)
+    );
+    let after = inviter_trust(Some(&contact), ends_ms + 1);
+    assert_eq!((after.kind, after.active), (Some("seven_days"), false));
+}
+
+#[test]
+fn inviter_trust_shows_no_kind_for_a_grant_that_does_not_decode() {
+    for contact in [
+        contact_with_trust("forever", None),
+        contact_with_trust("seven_days", Some("next week")),
+    ] {
+        let trust = inviter_trust(Some(&contact), NOW_MS);
+        assert_eq!(
+            (trust.known, trust.kind, trust.expires_at, trust.active),
+            (true, None, None, false)
+        );
+    }
+    let blocked = inviter_trust(Some(&contact_with_trust("not_allowed", None)), NOW_MS);
+    assert_eq!((blocked.kind, blocked.active), (Some("not_allowed"), false));
+    let stranger = inviter_trust(None, NOW_MS);
+    assert!(!stranger.known && stranger.kind.is_none() && !stranger.active);
 }
 
 #[test]
@@ -646,7 +723,7 @@ async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
 
     let records = records_store::load(&pool).await.unwrap();
     assert_eq!(records.inbox.entries().count(), 2);
-    let views = invitation_views(&pool, &records, "guest-desktop")
+    let views = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
         .await
         .unwrap();
     let ids: Vec<_> = views

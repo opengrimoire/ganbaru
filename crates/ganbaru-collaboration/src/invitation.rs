@@ -165,6 +165,13 @@ impl Invitation {
         self.inviter_device.certificate.person_key
     }
 
+    /// Whether accepting makes the space's content from before the acceptance readable. Always
+    /// true: an invitation carries no history boundary, so every joiner receives the space's
+    /// full current content. A boundary that starts at acceptance needs a new field here.
+    pub const fn includes_history(&self) -> bool {
+        true
+    }
+
     /// Checks every rule that does not depend on the receiver or the clock.
     pub(crate) fn validate(&self) -> Result<(), CollaborationError> {
         if self.charter.charter.shared_space_id().is_none() {

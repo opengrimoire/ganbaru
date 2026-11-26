@@ -43,6 +43,7 @@ fn accepting(offer: &TransferOffer, device_id: &str) -> TransferAnswer {
         accept: Some(TakingDevice {
             device_id: device_id.to_string(),
             admin_key: AdminKeyPair::from_seed(&[7; 32]).unwrap().public_key(),
+            endpoints: vec!["192.168.1.20:43821".to_string()],
         }),
     }
 }
@@ -110,11 +111,11 @@ fn answers_round_trip_and_refuse_malformed_bodies() {
     );
     let longest = accepting(&offer, &"d".repeat(MAX_DEVICE_ID_BYTES));
     let bytes = longest.encode().unwrap();
-    assert_eq!(bytes.len(), MAX_TRANSFER_ANSWER_BYTES);
+    assert!(bytes.len() <= MAX_TRANSFER_ANSWER_BYTES);
     assert_eq!(TransferAnswer::decode(&bytes).unwrap(), longest);
 
     let mut padded = bytes;
-    padded.push(0);
+    padded.resize(MAX_TRANSFER_ANSWER_BYTES + 1, 0);
     assert_eq!(
         TransferAnswer::decode(&padded),
         Err(CodecError::Bounds("transfer answer").into())
@@ -248,4 +249,54 @@ fn an_answer_counts_only_from_the_candidate_for_its_offer() {
     let mut mislabeled = message;
     mislabeled.kind = MailboxMessageKind::TransferOffer;
     assert!(transfer_answer_offer(&mislabeled).is_err());
+}
+
+#[test]
+fn an_answer_carries_a_bounded_list_of_dialable_endpoints() {
+    let Parties { offer, .. } = parties();
+    let with = |endpoints: Vec<String>| {
+        let mut answer = accepting(&offer, "me.desktop");
+        if let Some(taking) = answer.accept.as_mut() {
+            taking.endpoints = endpoints;
+        }
+        answer
+    };
+    let four: Vec<String> = (1..=4)
+        .map(|host| format!("192.168.1.{host}:43821"))
+        .collect();
+    let most = with(four.clone());
+    assert_eq!(
+        TransferAnswer::decode(&most.encode().unwrap()).unwrap(),
+        most
+    );
+    let none = with(Vec::new());
+    assert_eq!(
+        TransferAnswer::decode(&none.encode().unwrap()).unwrap(),
+        none
+    );
+
+    let mut five = four;
+    five.push("192.168.1.5:43821".to_string());
+    assert_eq!(with(five).encode(), Err(CollaborationError::Endpoint));
+    assert_eq!(
+        with(vec!["not an endpoint".to_string()]).encode(),
+        Err(CollaborationError::Endpoint)
+    );
+
+    let mut counted = none.encode().unwrap();
+    let count = counted.len() - 1;
+    counted[count] = 5;
+    assert_eq!(
+        TransferAnswer::decode(&counted),
+        Err(CodecError::Bounds("endpoints").into())
+    );
+    let mut malformed = none.encode().unwrap();
+    let count = malformed.len() - 1;
+    malformed[count] = 1;
+    malformed.push(3);
+    malformed.extend_from_slice(b"bad");
+    assert_eq!(
+        TransferAnswer::decode(&malformed),
+        Err(CollaborationError::Endpoint)
+    );
 }

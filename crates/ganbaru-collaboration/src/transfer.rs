@@ -6,7 +6,8 @@
 //!
 //! Answer: version (1) | offer id (16) | space id (16) | decision (1), then for an acceptance
 //! the candidate's desktop id (u8 length, 1 to the device id bound) and the admin public key
-//! that desktop takes the space with (32).
+//! that desktop takes the space with (32), and its endpoints (u8 count up to the anchor endpoint
+//! bound, each a u8 length and a `host:port` address).
 //!
 //! Both travel only inside sealed mailbox messages, whose signature proves the sender. The
 //! offer's reader requires it to name the reading person and to be current; that its sender
@@ -17,9 +18,11 @@
 
 use crate::contact_mail::check_message;
 use crate::error::CollaborationError;
-use crate::limits::{CLOCK_TOLERANCE_MS, MAX_TRANSFER_OFFER_LIFETIME_MS};
+use crate::invitation::{ENDPOINT_LIST_BYTES, read_endpoints, write_endpoints};
+use crate::limits::{CLOCK_TOLERANCE_MS, MAX_ANCHOR_ENDPOINTS, MAX_TRANSFER_OFFER_LIFETIME_MS};
 use crate::wire::random_array;
 use ganbaru_contacts::{PUBLIC_KEY_BYTES, PersonPublicKey};
+use ganbaru_sync_contracts::authorization::validate_server_endpoint;
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_ID_BYTES;
 use ganbaru_sync_contracts::codec::{Reader, Writer};
 use ganbaru_sync_contracts::ids::ID_BYTES;
@@ -35,7 +38,8 @@ pub const TRANSFER_OFFER_BYTES: usize =
 /// Length of an encoded declining answer.
 pub const TRANSFER_DECLINE_BYTES: usize = 1 + TRANSFER_OFFER_ID_BYTES + ID_BYTES + 1;
 /// Longest encoded transfer answer.
-pub const MAX_TRANSFER_ANSWER_BYTES: usize = TRANSFER_DECLINE_BYTES + 1 + MAX_DEVICE_ID_BYTES + 32;
+pub const MAX_TRANSFER_ANSWER_BYTES: usize =
+    TRANSFER_DECLINE_BYTES + 1 + MAX_DEVICE_ID_BYTES + 32 + ENDPOINT_LIST_BYTES;
 
 const DECLINE: u8 = 0;
 const ACCEPT: u8 = 1;
@@ -158,6 +162,9 @@ pub struct TakingDevice {
     pub device_id: String,
     /// The admin key that desktop holds for the space.
     pub admin_key: AdminPublicKey,
+    /// LAN addresses of the desktop as `host:port`, at most [`MAX_ANCHOR_ENDPOINTS`], where the
+    /// owner's device dials it while it holds the offer and once it anchors the space.
+    pub endpoints: Vec<String>,
 }
 
 /// The candidate's answer to one offer.
@@ -182,16 +189,18 @@ impl TransferAnswer {
             None => writer.u8(DECLINE),
             Some(taking) => {
                 check_device_id(&taking.device_id)?;
+                check_endpoints(&taking.endpoints)?;
                 writer.u8(ACCEPT);
                 writer.bytes_u8(taking.device_id.as_bytes());
                 writer.raw(taking.admin_key.as_bytes());
+                write_endpoints(&mut writer, &taking.endpoints);
             }
         }
         Ok(writer.into_bytes())
     }
 
     /// Decodes an answer, refusing an unknown version or decision, a device id that is empty,
-    /// too long, or not UTF-8, and trailing bytes.
+    /// too long, or not UTF-8, too many or malformed endpoints, and trailing bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, CollaborationError> {
         if bytes.len() > MAX_TRANSFER_ANSWER_BYTES {
             return Err(CodecError::Bounds("transfer answer").into());
@@ -211,9 +220,13 @@ impl TransferAnswer {
                 .map_err(|_| CodecError::Malformed("transfer device id"))?
                 .to_string();
                 check_device_id(&device_id)?;
+                let admin_key = AdminPublicKey::from_bytes(reader.array()?);
+                let endpoints = read_endpoints(&mut reader, MAX_ANCHOR_ENDPOINTS)?;
+                check_endpoints(&endpoints)?;
                 Some(TakingDevice {
                     device_id,
-                    admin_key: AdminPublicKey::from_bytes(reader.array()?),
+                    admin_key,
+                    endpoints,
                 })
             }
             _ => return Err(CodecError::Malformed("transfer decision").into()),
@@ -225,6 +238,17 @@ impl TransferAnswer {
             accept,
         })
     }
+}
+
+fn check_endpoints(endpoints: &[String]) -> Result<(), CollaborationError> {
+    if endpoints.len() > MAX_ANCHOR_ENDPOINTS
+        || !endpoints
+            .iter()
+            .all(|endpoint| validate_server_endpoint(endpoint))
+    {
+        return Err(CollaborationError::Endpoint);
+    }
+    Ok(())
 }
 
 fn check_device_id(device_id: &str) -> Result<(), CollaborationError> {

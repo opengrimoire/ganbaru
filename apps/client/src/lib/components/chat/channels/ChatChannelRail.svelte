@@ -980,7 +980,7 @@
           </section>
         {/each}
         {#if !query}
-          <SharedWithMeSection kinds={["chat_channel"]} onOpen={(row) => void selectChannel(row.rootKey)} />
+          <SharedWithMeSection kinds={["chat_channel"]} canOpen={(row) => chat.activeChannels.some((channel) => channel.id === row.rootKey)} onOpen={(row) => void selectChannel(row.rootKey)} />
         {/if}
       </div>
 {/snippet}

@@ -1502,9 +1502,16 @@
     {#if !search.trim()}
       <SharedWithMeSection
         kinds={["notes_folder", "notes_page"]}
+        canOpen={(row) => row.kind === "notes_page"
+          ? projectPages.some((page) => page.id === row.rootKey)
+          : projectFolders.some((folder) => folder.id === row.rootKey)}
         onOpen={(row) => {
-          if (row.kind === "notes_page") void selectPrimaryPage(row.rootKey);
-          else onCreationFolderChange(row.rootKey);
+          if (row.kind === "notes_page") {
+            void selectPrimaryPage(row.rootKey);
+            return;
+          }
+          notes.setFolderCollapsed(row.rootKey, false);
+          onCreationFolderChange(row.rootKey);
         }}
       />
     {/if}

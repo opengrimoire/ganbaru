@@ -20,13 +20,18 @@
 
   let {
     kinds,
+    canOpen,
     onOpen,
   }: {
     /** The kinds this sidebar lists. */
     kinds: readonly SharedScopeKind[];
-    /** Opens a row this vault holds; joining rows have nothing to open yet. */
-    onOpen: (row: SharedWithMeRow & { rootKey: string }) => void;
+    /** Whether this surface can show the root now, so a row never leads to something it cannot open. */
+    canOpen: (row: OpenableRow) => boolean;
+    /** Opens a joined row that `canOpen` accepted. */
+    onOpen: (row: OpenableRow) => void;
   } = $props();
+
+  type OpenableRow = SharedWithMeRow & { rootKey: string };
 
   const KIND_ICONS = {
     project: FolderKanban,
@@ -40,10 +45,8 @@
   const shared = getSharedScopes();
   const invitations = getInvitations();
 
-  onMount(() => {
-    shared.start();
-    invitations.start();
-  });
+  // The main window starts the invitations read; a sidebar starts the shared list, which the phone shell needs.
+  onMount(() => shared.start());
 
   const rows = $derived(sharedWithMe(shared.roots, invitations.data?.invitations ?? [], kinds));
   const failed = $derived(shared.state.phase === "failed");
@@ -58,8 +61,11 @@
     return row.contextTitle === null ? null : t("collaboration.indicators.inContext", row.contextTitle);
   }
 
-  function open(row: SharedWithMeRow): void {
-    if (row.rootKey !== null) onOpen({ ...row, rootKey: row.rootKey });
+  /** Only a joined root this surface can show opens; joining and ended rows stay informational. */
+  function openable(row: SharedWithMeRow): OpenableRow | null {
+    if (row.status !== "joined" || row.rootKey === null) return null;
+    const candidate = { ...row, rootKey: row.rootKey };
+    return canOpen(candidate) ? candidate : null;
   }
 </script>
 
@@ -73,12 +79,13 @@
       {@const Icon = KIND_ICONS[row.kind]}
       {@const title = rowTitle(row)}
       {@const detail = rowDetail(row)}
+      {@const target = openable(row)}
       <div class="explorer-row flex min-w-0 items-center" data-shared-row={row.status}>
         <button
           type="button"
           class="explorer-row-label flex min-w-0 flex-1 items-center gap-1.5 self-stretch px-2 text-left text-inherit disabled:cursor-default"
-          disabled={row.rootKey === null}
-          onclick={() => open(row)}
+          disabled={target === null}
+          onclick={() => { if (target) onOpen(target); }}
         >
           <Icon class="explorer-row-icon" aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate" dir="auto" use:overflowTooltip={title}>{title}</span>

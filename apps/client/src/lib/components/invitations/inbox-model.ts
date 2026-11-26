@@ -1,0 +1,185 @@
+import type {
+  CollaborationCapability,
+  JoinEnd,
+  PendingApproval,
+  ReceivedInvitation,
+  SharedScopeKind,
+  TransferOffer,
+} from "$lib/api/collaboration";
+import type { UtcTimestamp } from "$lib/chat/contracts";
+import { levelForCapabilities, type GrantableAccessLevel } from "$lib/components/contacts/model";
+
+/**
+ * Presentation models of the invitations inbox: what each received invitation, code redemption, and ownership offer
+ * offers the person right now. Everything here is pure and takes the current time as an argument, so late and
+ * expired entries are decided in one place.
+ */
+
+/** Where a received invitation stands, from the person's side. */
+export type InvitationProgress =
+  /** Waiting for an answer, and still open. */
+  | { kind: "offered" }
+  /** Never answered, and past its expiry. */
+  | { kind: "expired" }
+  | { kind: "declined" }
+  /** Accepted; the join runs on this device (`here`) or on another device of the person. */
+  | { kind: "joining"; here: boolean }
+  | { kind: "joined"; here: boolean }
+  | { kind: "ended"; end: JoinEnd };
+
+export interface InvitationRow {
+  id: string;
+  title: string;
+  inviterKey: string;
+  /** The inviter's contact name, null for a sender who is not a contact. */
+  inviterName: string | null;
+  scopeKind: SharedScopeKind | null;
+  /** The preset the capabilities equal, or null for a custom set. */
+  level: GrantableAccessLevel | null;
+  capabilities: readonly CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+  expiresAt: UtcTimestamp;
+  /** Kept for review without a prompt because the sender was not trusted to invite. */
+  held: boolean;
+  progress: InvitationProgress;
+}
+
+/** The rows of the inbox in the order they are shown: open offers, then joins in progress or done, then the past. */
+export interface InvitationSections {
+  offered: InvitationRow[];
+  active: InvitationRow[];
+  past: InvitationRow[];
+}
+
+function expiryMs(expiresAt: UtcTimestamp): number {
+  return Date.parse(expiresAt);
+}
+
+/** Where `invitation` stands at `nowMs`. An accepted invitation without a join record reads as joining elsewhere. */
+export function invitationProgress(invitation: ReceivedInvitation, nowMs: number): InvitationProgress {
+  if (invitation.state === "declined") return { kind: "declined" };
+  if (invitation.state === "pending") {
+    return expiryMs(invitation.expiresAt) <= nowMs ? { kind: "expired" } : { kind: "offered" };
+  }
+  const join = invitation.join;
+  if (join === null) return { kind: "joining", here: false };
+  if (join.status === "ended") return { kind: "ended", end: join.end ?? "lapsed" };
+  return { kind: join.status === "joined" ? "joined" : "joining", here: join.onThisDevice };
+}
+
+function toRow(invitation: ReceivedInvitation, nowMs: number): InvitationRow {
+  return {
+    id: invitation.id,
+    title: invitation.title,
+    inviterKey: invitation.inviterKey,
+    inviterName: invitation.inviterName,
+    scopeKind: invitation.scopeKind,
+    level: levelForCapabilities(invitation.capabilities),
+    capabilities: invitation.capabilities,
+    accessEndsAt: invitation.accessEndsAt,
+    expiresAt: invitation.expiresAt,
+    held: invitation.held,
+    progress: invitationProgress(invitation, nowMs),
+  };
+}
+
+/** Splits the invitations into the inbox sections; open offers list the soonest expiry first. */
+export function buildInvitationSections(invitations: readonly ReceivedInvitation[], nowMs: number): InvitationSections {
+  const sections: InvitationSections = { offered: [], active: [], past: [] };
+  for (const invitation of invitations) {
+    const row = toRow(invitation, nowMs);
+    switch (row.progress.kind) {
+      case "offered":
+        sections.offered.push(row);
+        break;
+      case "joining":
+      case "joined":
+        sections.active.push(row);
+        break;
+      default:
+        sections.past.push(row);
+    }
+  }
+  sections.offered.sort((a, b) => expiryMs(a.expiresAt) - expiryMs(b.expiresAt));
+  return sections;
+}
+
+/** Whether the row can be accepted or declined now. */
+export function canAnswer(row: InvitationRow): boolean {
+  return row.progress.kind === "offered";
+}
+
+/** Whether the person can leave the space from this device: only the device that drives the join can. */
+export function canLeave(row: InvitationRow): boolean {
+  return (row.progress.kind === "joining" || row.progress.kind === "joined") && row.progress.here;
+}
+
+/** How many open invitations were not held back. */
+export function offeredCount(invitations: readonly ReceivedInvitation[], nowMs: number): number {
+  return invitations.filter((invitation) => !invitation.held && invitationProgress(invitation, nowMs).kind === "offered").length;
+}
+
+/** Ownership offers this person holds as the candidate and can still answer. */
+export function openReceivedTransfers(transfers: readonly TransferOffer[], nowMs: number): TransferOffer[] {
+  return transfers.filter(
+    (offer) => offer.direction === "received" && offer.state === "open" && (offer.expiresAt === null || Date.parse(offer.expiresAt) > nowMs),
+  );
+}
+
+/** Ownership offers this person sent. */
+export function sentTransfers(transfers: readonly TransferOffer[]): TransferOffer[] {
+  return transfers.filter((offer) => offer.direction === "sent");
+}
+
+/** Everything the launcher badge counts: open invitations, open ownership offers, and code redemptions waiting for a decision. */
+export function attentionCount(
+  invitations: readonly ReceivedInvitation[],
+  approvals: readonly PendingApproval[],
+  transfers: readonly TransferOffer[],
+  nowMs: number,
+): number {
+  return (
+    offeredCount(invitations, nowMs) +
+    approvals.filter((approval) => approval.state === "redeemed").length +
+    openReceivedTransfers(transfers, nowMs).length
+  );
+}
+
+/** Code redemptions of one scope, so the Share dialog lists only its own. */
+export function approvalsForScope(approvals: readonly PendingApproval[], kind: SharedScopeKind, rootKey: string): PendingApproval[] {
+  return approvals.filter((approval) => approval.scopeKind === kind && approval.rootKey === rootKey);
+}
+
+/** What a notification tells the person. */
+export type InboxNotification =
+  | { kind: "received"; id: string; title: string; inviterName: string | null }
+  | { kind: "joined"; id: string; title: string };
+
+/** What the previous read of the inbox looked like, kept so the next one reports only what changed. */
+export type InboxSnapshot = ReadonlyMap<string, InvitationProgress["kind"]>;
+
+/**
+ * Compares a read of the inbox with the one before it. The first read after the store starts or the vault changes
+ * (no previous snapshot) reports nothing. A held invitation never notifies, and a join notifies only when it turns
+ * from joining to joined on this device, not when another device completes it.
+ */
+export function diffInbox(
+  previous: InboxSnapshot | null,
+  invitations: readonly ReceivedInvitation[],
+  nowMs: number,
+): { snapshot: InboxSnapshot; notifications: InboxNotification[] } {
+  const snapshot = new Map<string, InvitationProgress["kind"]>();
+  const notifications: InboxNotification[] = [];
+  for (const invitation of invitations) {
+    const progress = invitationProgress(invitation, nowMs);
+    snapshot.set(invitation.id, progress.kind);
+    if (previous === null) continue;
+    const before = previous.get(invitation.id);
+    if (before === undefined && progress.kind === "offered" && !invitation.held) {
+      notifications.push({ kind: "received", id: invitation.id, title: invitation.title, inviterName: invitation.inviterName });
+    } else if (before === "joining" && progress.kind === "joined" && progress.here) {
+      notifications.push({ kind: "joined", id: invitation.id, title: invitation.title });
+    }
+  }
+  return { snapshot, notifications };
+}

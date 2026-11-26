@@ -19,6 +19,7 @@
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
   import { cn } from "$lib/utils";
+  import { moveMenuFocus } from "$lib/utils/menu-keyboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
@@ -261,10 +262,14 @@
     return true;
   }
 
-  function handlePointerDown(event: PointerEvent): void {
-    if (editor.kind !== "menu") return;
-    if (event.target instanceof Element && event.target.closest("[data-share-row-menu]")) return;
-    editor = NO_ROW_EDITOR;
+  /** The dialog's keyboard layer stops keys before they reach elements, so an open row menu takes its keys here. */
+  function handleKeydown(event: KeyboardEvent): void {
+    if (editor.kind === "menu") {
+      const menu = document.querySelector<HTMLElement>("[data-share-row-menu]");
+      if (menu !== null && moveMenuFocus(menu, event.key)) event.preventDefault();
+      return;
+    }
+    invitePanel?.handleKeydown(event);
   }
 </script>
 
@@ -447,13 +452,11 @@
 
 {#if mobileLayout}
   <ProjectPickerMobileDialog label={t("collaboration.share.dialogLabel", title)} closeLabel={t("collaboration.share.close")} {onClose}>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden" data-floating-root data-share-dialog onpointerdown={handlePointerDown}>
+    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden" data-floating-root data-share-dialog>
       {@render content(true)}
     </div>
   </ProjectPickerMobileDialog>
 {:else if anchor}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     class="surface-floating fixed z-80 flex flex-col overflow-hidden outline-none"
     role="dialog"
@@ -462,7 +465,6 @@
     data-floating-root
     data-app-floating-surface
     data-share-dialog
-    onpointerdown={handlePointerDown}
     use:floatPanel={{
       anchor,
       width: FLOATING_WIDTH.lg,
@@ -470,7 +472,7 @@
       dismissEnabled,
       onDismiss: onClose,
       onEscape: handleEscape,
-      onKeydown: (event) => invitePanel?.handleKeydown(event),
+      onKeydown: handleKeydown,
     }}
   >
     {@render content(false)}

@@ -8,6 +8,9 @@
   import Select from "$lib/components/ui/Select.svelte";
   import { formatDateLabel } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { anchoredPopover } from "$lib/utils/anchored-popover";
+  import { focusFirstMenuItem } from "$lib/utils/menu-keyboard";
+  import { portal } from "$lib/utils/portal";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
   import { earliestEndDate, endDateToDisplayMs, endDateToTimestamp, timestampToEndDate } from "./end-date";
@@ -61,6 +64,21 @@
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   let menuButton = $state<HTMLButtonElement | null>(null);
+  let menuElement = $state<HTMLDivElement | null>(null);
+
+  /** An opened menu takes the keyboard on its first row; the Share dialog routes arrows, Home, End, and Escape to it. */
+  $effect(() => {
+    const menu = menuElement;
+    if (menu === null) return;
+    focusFirstMenuItem(menu);
+    return () => {
+      // A menu closed by Escape or a row action leaves focus nowhere; hand it back to the row's button.
+      const active = document.activeElement;
+      if (active === null || active === document.body || menu.contains(active)) {
+        if (menuButton?.isConnected) menuButton.focus({ preventScroll: true });
+      }
+    };
+  });
 
   const currentLevel = $derived<GrantableAccessLevel | null>(
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
@@ -169,10 +187,19 @@
       <span class="share-row-level">{levelLabel}</span>
     {/if}
     {#if hasMenu}
-      <span class="relative" data-share-row-menu>
-        <button bind:this={menuButton} type="button" class="share-row-icon" aria-label={t("collaboration.share.row.actions", displayName)} aria-haspopup="menu" aria-expanded={editor.kind === "menu"} {disabled} onclick={toggleMenu}><Ellipsis size={16} /></button>
-        {#if editor.kind === "menu"}
-          <div class="surface-floating surface-floating-body absolute top-full right-0 z-20 mt-1 flex min-w-44 flex-col" role="menu">
+      <button bind:this={menuButton} type="button" class="share-row-icon" aria-label={t("collaboration.share.row.actions", displayName)} aria-haspopup="menu" aria-expanded={editor.kind === "menu"} data-share-row-menu-trigger {disabled} onclick={toggleMenu}><Ellipsis size={16} /></button>
+      {#if editor.kind === "menu" && menuButton !== null}
+        <div
+          bind:this={menuElement}
+          use:portal={menuButton.closest<HTMLElement>("[data-floating-root]") ?? "body"}
+          use:anchoredPopover={{ anchor: menuButton, horizontalAlign: "end", onOutside: () => onEditorChange({ kind: "none" }) }}
+          class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
+          role="menu"
+          tabindex="-1"
+          aria-label={t("collaboration.share.row.actions", displayName)}
+          data-share-row-menu
+        >
+          <div class="surface-floating-body flex min-h-0 flex-col overflow-y-auto">
             {#if row.actions.restore}
               <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{t("collaboration.share.row.restore")}</button>
             {/if}
@@ -192,8 +219,8 @@
               <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => closeMenuThen(() => onAction({ kind: "remove" }))}>{row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.row.remove")}</button>
             {/if}
           </div>
-        {/if}
-      </span>
+        </div>
+      {/if}
     {/if}
   {/snippet}
   {#snippet below()}

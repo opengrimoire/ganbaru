@@ -93,6 +93,16 @@ const NO_ACTIONS: AccessRowActions = {
   transfer: "none",
 };
 
+/**
+ * The row without any change it could offer, for a platform that only shows who has access.
+ *
+ * @param row The row to show.
+ * @returns The same row with every action off.
+ */
+export function readOnlyRow(row: AccessRow): AccessRow {
+  return { ...row, actions: NO_ACTIONS };
+}
+
 /** The levels whose capabilities the viewer holds in full; the owner may grant every level. */
 export function grantableLevelsFor(access: ScopeAccess): GrantableAccessLevel[] {
   if (access.sharing === "private") return [...GRANTABLE_ACCESS_LEVELS];

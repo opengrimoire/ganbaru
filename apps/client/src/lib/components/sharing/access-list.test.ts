@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView, clampEndsAt, grantableLevelsFor } from "./access-list";
+import { buildAccessView, clampEndsAt, grantableLevelsFor, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -219,5 +219,17 @@ describe("buildAccessView", () => {
     expect(clampEndsAt(null, own)).toBe(own);
     expect(clampEndsAt("2027-01-01T00:00:00.000Z", own)).toBe(own);
     expect(clampEndsAt("2026-12-01T00:00:00.000Z", own)).toBe("2026-12-01T00:00:00.000Z");
+  });
+});
+
+describe("readOnlyRow", () => {
+  it("turns off every change a row offered and keeps what it shows", () => {
+    const view = buildAccessView(access({ isOwner: true, members: [member({ personKey: "ana" })] }));
+    const row = view.rows.find((entry) => entry.personKey === "ana");
+    expect(row?.actions.remove).toBe(true);
+    if (row === undefined) return;
+    const shown = readOnlyRow(row);
+    expect(shown.actions).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" });
+    expect(shown.level).toBe(row.level);
   });
 });

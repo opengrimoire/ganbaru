@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import Link from "@lucide/svelte/icons/link";
+  import Ticket from "@lucide/svelte/icons/ticket";
   import X from "@lucide/svelte/icons/x";
-  import type { CollaborationErrorCode, ScopeRef } from "$lib/api/collaboration";
+  import type { CollaborationErrorCode, ScopeCode, ScopeRef } from "$lib/api/collaboration";
   import { DEFAULT_INVITE_LEVEL, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import { floatPanel } from "$lib/components/contacts/float-panel";
   import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
@@ -14,22 +15,27 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getScopeCodes } from "$lib/stores/scope-codes.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { buildAccessView, clampEndsAt, listedPersonKeys, type AccessRow } from "./access-list";
+  import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
   import ShareAccessRow from "./ShareAccessRow.svelte";
   import ShareFirstShare from "./ShareFirstShare.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
+  import ShareScopeCodes from "./ShareScopeCodes.svelte";
+  import { sameScope } from "./scope-codes";
   import { requestPlace, samePlace, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
    * The one Share dialog, for every kind of shared item, modelled on the Google Docs and Notion share panels: an "Add
    * people" field at the top, the people with access below it, and a footer with the invite code, the connectivity
    * hint, and Stop sharing. A private item shows what sharing it includes above the same field, and the first invite
-   * shares it. Every change shows its spinner and its error in the place it was asked from.
+   * shares it. Every change shows its spinner and its error in the place it was asked from. The footer lists the invite
+   * codes this computer made for the item while any is outstanding. A phone shows who has access and says changes
+   * happen on a computer.
    */
   let {
     anchor = null,
@@ -49,10 +55,16 @@
   const sharing = getSharing();
   const invitations = getInvitations();
   const launcher = getSettingsLauncher();
+  const scopeCodes = getScopeCodes();
+  /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
+  const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
 
   let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
   let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
   let invitePanel = $state<ReturnType<typeof ShareInvitePanel> | null>(null);
+  let codesExpanded = $state(false);
+  /** Whether a code request was running at the last check, so its end reads the code list again. */
+  let issuing = false;
 
   const kind = $derived(target.scope.kind);
   const rootKey = $derived(target.scope.rootKey);
@@ -76,7 +88,7 @@
   const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
   const codeShown = $derived(flow.phase === "ready" && flow.result.kind === "codeShown" ? flow.result : null);
   const canStartInvite = $derived(
-    view !== null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
+    desktopActions && view !== null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
   );
   const sentOffers = $derived(new Set(
     (invitations.data?.transfers ?? [])
@@ -98,6 +110,25 @@
     if (next !== untrack(() => editor)) editor = next;
   });
 
+  const codesState = $derived(scopeCodes.state.phase === "open" ? scopeCodes.state : null);
+  const codeCount = $derived(scopeCodes.codes.length);
+  /** The codes section shows while it is expanded and holds codes, or on its own when the list could not be read. */
+  const showCodes = $derived(codesState !== null && ((codesExpanded && codeCount > 0) || codesState.list.kind === "failed"));
+
+  $effect(() => {
+    if (!desktopActions) return;
+    const scope: ScopeRef = { kind, rootKey };
+    codesExpanded = false;
+    untrack(() => scopeCodes.open(scope));
+    return () => scopeCodes.close();
+  });
+
+  // A code request that ends may have made a new code, so the list reads again.
+  $effect(() => {
+    const running = isAt(pendingPlace, { kind: "code" });
+    if (issuing && !running) untrack(() => scopeCodes.refresh());
+    issuing = running;
+  });
   onMount(() => { invitations.start(); });
 
   function errorText(code: CollaborationErrorCode): string {
@@ -189,6 +220,21 @@
     }
   }
 
+  /** Asks before revoking a code, then revokes it only while the dialog still lists it for the same item. */
+  async function revokeCode(code: ScopeCode): Promise<void> {
+    const scope: ScopeRef = { kind, rootKey };
+    const confirmed = await requestConfirmation({
+      title: t("collaboration.share.codes.confirm"),
+      message: t("collaboration.share.codes.confirmMessage"),
+      confirmLabel: t("collaboration.share.codes.revoke"),
+      danger: true,
+    });
+    const current = scopeCodes.state;
+    if (!confirmed || current.phase !== "open" || !sameScope(current.scope, scope)) return;
+    if (!scopeCodes.codes.some((entry) => entry.id === code.id)) return;
+    void scopeCodes.revoke(code.id);
+  }
+
   function stopSharing(): void {
     void confirmThen(
       { title: t("collaboration.share.confirm.stop"), message: t("collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
@@ -253,7 +299,7 @@
         copy={false}
       />
     {:else if view !== null && access !== null}
-      {#if isPrivate && summaryRead !== null && choice !== null}
+      {#if desktopActions && isPrivate && summaryRead !== null && choice !== null}
         <ShareFirstShare
           summary={summaryRead}
           {choice}
@@ -266,6 +312,8 @@
 
       {#if access.sharing === "pending"}
         <Loading layout="inline" delay={0} label={t("collaboration.share.finishing")} showLabel />
+      {:else if !desktopActions}
+        <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
       {:else if view.canInvite && !view.anchoredHere}
         <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
       {:else if canStartInvite}
@@ -289,7 +337,7 @@
         <ul class="-mx-2 grid">
           {#each view.rows as row (row.key)}
             <ShareAccessRow
-              {row}
+              row={desktopActions ? row : readOnlyRow(row)}
               displayName={rowName(row)}
               grantableLevels={view.grantableLevels}
               ownAccessEndsAt={view.ownAccessEndsAt}
@@ -339,6 +387,16 @@
           <button type="button" class="menu-item w-auto self-end" onclick={() => sharing.dismissResult()}>{t("collaboration.share.code.done")}</button>
         </div>
       {/if}
+      {#if showCodes && codesState !== null}
+        <ShareScopeCodes
+          state={codesState}
+          disabled={sharing.busy}
+          onRevoke={(code) => void revokeCode(code)}
+          onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
+          onRetryList={() => scopeCodes.refresh()}
+          onDismissRevoke={() => scopeCodes.dismissRevoke()}
+        />
+      {/if}
       {@render placeFailure({ kind: "code" })}
       {@render placeFailure({ kind: "stop" })}
     {/if}
@@ -346,16 +404,23 @@
 
   {#if view !== null && access !== null && flow.phase !== "loadFailed"}
     {@const showCode = canStartInvite}
-    {@const showStop = view.canStopSharing && view.anchoredHere}
-    {#if showCode || showStop || access.sharing === "shared"}
+    {@const showStop = desktopActions && view.canStopSharing && view.anchoredHere}
+    {@const showCodesAction = desktopActions && codeCount > 0}
+    {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
         {#if access.sharing === "shared"}<ConnectivityLine onBeforeOpen={onClose} />{/if}
-        {#if showCode || showStop}
+        {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}
               <button type="button" class="menu-item -mx-2 w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "code" })} onclick={copyCode}>
                 {#if isAt(pendingPlace, { kind: "code" })}<Loading layout="inline" delay={0} />{:else}<Link size={14} aria-hidden="true" />{/if}
                 <span>{t("collaboration.share.invite.copyCode")}</span>
+              </button>
+            {/if}
+            {#if showCodesAction}
+              <button type="button" class="menu-item -mx-2 w-auto" aria-expanded={codesExpanded} onclick={() => { codesExpanded = !codesExpanded; }}>
+                <Ticket size={14} aria-hidden="true" />
+                <span>{t("collaboration.share.codes.action", codeCount)}</span>
               </button>
             {/if}
             {#if showStop}

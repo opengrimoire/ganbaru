@@ -240,6 +240,13 @@ pub(super) fn plan_set_access(
             "the access is wider than the caller's own".to_string(),
         ));
     }
+    if let Some(end) = caller.member.access_end_ms
+        && expires_at_ms.is_none_or(|grant_end| grant_end > end)
+    {
+        return Err(CollaborationError::NotPermitted(
+            "the access outlasts the caller's own".to_string(),
+        ));
+    }
     Ok(Entry::PersonAccess(PersonAccess {
         person_key: *target,
         capabilities,

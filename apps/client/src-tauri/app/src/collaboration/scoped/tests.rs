@@ -241,6 +241,20 @@ async fn access_changes_mirror_the_anchor_rules_and_stay_within_the_callers_acce
         plan_set_access(&commenter, &person(4), comment, None).map_err(code),
         Err("not_permitted")
     );
+
+    // A manager whose own access ends grants nothing that outlasts it.
+    let mut ending = manager.clone();
+    ending.member.access_end_ms = Some(NOW + 100);
+    let until = |expires_at_ms: Option<i64>| {
+        plan_set_access(&ending, &person(3), comment, expires_at_ms).map_err(code)
+    };
+    assert_eq!(until(None).unwrap_err(), "not_permitted", "no end");
+    assert_eq!(
+        until(Some(NOW + 101)).unwrap_err(),
+        "not_permitted",
+        "past the caller's end"
+    );
+    assert!(until(Some(NOW + 100)).is_ok());
 }
 
 #[tokio::test]

@@ -6,12 +6,14 @@ use super::channels::{
     chat_pool, i64_value, identifier_error, now_timestamp, optional_timestamp, persistence_error,
     timestamp, u64_value,
 };
+use super::space_guard;
 pub use channel_notes::{
     AcceptChatNoteProposalCommand, ChatNoteProposalStateRead, CreateChatChannelNoteCommand,
     DeleteChatChannelNoteCommand, DismissChatNoteProposalCommand, UpdateChatChannelNoteCommand,
 };
 pub use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat_contracts::models::*;
+use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 #[cfg(desktop)]
@@ -457,6 +459,14 @@ pub(super) async fn post_message(
     let dispatch_db_url = db_url.clone();
     let device_id = this_device_id(&app)?;
     let pool = chat_pool(app.clone(), db_url).await?;
+    let home = space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    space_guard::require_shareable_references(&pool, home, &request.references).await?;
     let writers = chat_writers(&app, &pool).await?;
     let posted = match write_post(
         &pool,
@@ -1021,7 +1031,16 @@ pub async fn chat_create_channel_note(
     db_url: String,
     request: CreateChatChannelNoteCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    channel_notes::create_channel_note(&chat_pool(app, db_url).await?, &request).await
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    channel_notes::create_channel_note(&pool, &request).await
 }
 
 /// Rewords a channel note at the revision the person saw.
@@ -1031,7 +1050,16 @@ pub async fn chat_update_channel_note(
     db_url: String,
     request: UpdateChatChannelNoteCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    channel_notes::update_channel_note(&chat_pool(app, db_url).await?, &request).await
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    space_guard::require_note_capability(
+        &pool,
+        &device_id,
+        request.note_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    channel_notes::update_channel_note(&pool, &request).await
 }
 
 /// Deletes a channel note at the revision the person saw.
@@ -1041,7 +1069,16 @@ pub async fn chat_delete_channel_note(
     db_url: String,
     request: DeleteChatChannelNoteCommand,
 ) -> ChatResult<()> {
-    channel_notes::delete_channel_note(&chat_pool(app, db_url).await?, &request).await
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    space_guard::require_note_capability(
+        &pool,
+        &device_id,
+        request.note_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    channel_notes::delete_channel_note(&pool, &request).await
 }
 
 /// Saves an agent's note proposal as a channel note, as suggested or with the person's text.
@@ -1051,7 +1088,16 @@ pub async fn chat_accept_note_proposal(
     db_url: String,
     request: AcceptChatNoteProposalCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    channel_notes::accept_note_proposal(&chat_pool(app, db_url).await?, &request).await
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    space_guard::require_item_capability(
+        &pool,
+        &device_id,
+        request.item_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    channel_notes::accept_note_proposal(&pool, &request).await
 }
 
 /// Dismisses an agent's note proposal so no device saves it.
@@ -1061,7 +1107,16 @@ pub async fn chat_dismiss_note_proposal(
     db_url: String,
     request: DismissChatNoteProposalCommand,
 ) -> ChatResult<()> {
-    channel_notes::dismiss_note_proposal(&chat_pool(app, db_url).await?, &request).await
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    space_guard::require_item_capability(
+        &pool,
+        &device_id,
+        request.item_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    channel_notes::dismiss_note_proposal(&pool, &request).await
 }
 
 /// Reads whether each note proposal is pending, saved, or dismissed on every linked device.
@@ -1238,8 +1293,8 @@ pub async fn chat_search_messages(
     search_messages(&pool, fts_query, project_id.as_deref(), limit).await
 }
 
-/// Searches organizational messages, keeping results whose author participant is gone under the
-/// message's author label snapshot.
+/// Searches organizational messages. A result whose author has no local participant shows the
+/// author label snapshot in the personal space and the verified author's name in a shared one.
 async fn search_messages(
     pool: &sqlx::SqlitePool,
     fts_query: String,
@@ -1281,7 +1336,8 @@ async fn search_messages(
     .fetch_all(pool)
     .await
     .map_err(persistence_error)?;
-    rows.into_iter()
+    let mut results = rows
+        .into_iter()
         .map(|row| {
             Ok(ChatMessageSearchResultRead {
                 project_id: row.try_get("project_id").map_err(persistence_error)?,
@@ -1332,7 +1388,21 @@ async fn search_messages(
                 created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
             })
         })
-        .collect()
+        .collect::<ChatResult<Vec<_>>>()?;
+    for result in &mut results {
+        if result.author_participant_id.is_some() {
+            continue;
+        }
+        if let Some(author) = crate::chat::shared_authors::shared_message_author(
+            pool,
+            result.message_item_id.as_str(),
+        )
+        .await?
+        {
+            result.author_display_name = author.display_name.unwrap_or_default();
+        }
+    }
+    Ok(results)
 }
 
 /// Cancels active work from any linked device. The settled state replicates, and the executing

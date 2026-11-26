@@ -12,9 +12,12 @@ use ganbaru_chat_contracts::models::{
     ChatChannelId, ChatChannelRead, ChatConversationId, ChatError, ChatErrorCode, ChatResult,
     ChatWorkAssignmentState, UtcTimestamp,
 };
+use ganbaru_sync::manifest::scopes::Capability;
 use serde::Deserialize;
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
+
+use super::space_guard::{self, guard_device_id};
 
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
@@ -200,7 +203,15 @@ pub async fn chat_create_channel(
     validate_project_id(&request.project_id)?;
     let name = normalized_channel_name(&request.name)?;
     let topic = normalized_topic(&request.topic)?;
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    space_guard::require_project_capability(
+        &pool,
+        &device_id,
+        &request.project_id,
+        Capability::ManageChannels,
+    )
+    .await?;
     require_unique_name(&pool, &request.project_id, &name, None).await?;
     require_active_project(&pool, &request.project_id).await?;
     let now = now_timestamp()?;
@@ -262,7 +273,15 @@ pub async fn chat_update_channel_details(
     db_url: String,
     request: UpdateChatChannelDetailsCommand,
 ) -> ChatResult<ChatChannelRead> {
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
     let current = read_channel(&pool, &request.channel_id).await?;
     let name = normalized_channel_name(&request.name)?;
     if current.is_default && name != "general" {
@@ -658,7 +677,15 @@ async fn set_channel_archived(
     expected_revision: u64,
     archived: bool,
 ) -> ChatResult<ChatChannelRead> {
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
     let current = read_channel(&pool, &channel_id).await?;
     if archived && current.is_default {
         return Err(ChatError::validation(

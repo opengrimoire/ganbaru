@@ -665,6 +665,14 @@ export interface ChatReplyThreadSummaryRead {
   workState: ChatWorkAssignmentState | null;
 }
 
+/** The author of a shared-space message as the signed log binds it, never as the message row names it. */
+export interface ChatSharedAuthorRead {
+  /** The person whose device created the message, or that person's published agent; null when unknown here. */
+  participantId: string | null;
+  /** A contact's own name first, then the name published in the space; null when neither is known. */
+  displayName: string | null;
+}
+
 export interface ChatMessageRead {
   itemId: ChatConversationItemId;
   conversationId: ChatConversationId;
@@ -673,7 +681,10 @@ export interface ChatMessageRead {
   revision: number;
   /** Author identity, null when the message carries only its author label snapshot. */
   author: ChatParticipantRead | null;
+  /** The name the author posted under, as the writer claimed it; shown only for a message of the personal space. */
   authorLabelSnapshot: string;
+  /** The verified author of a message in a shared space, shown instead of the snapshot; null or absent in the personal space. */
+  sharedAuthor?: ChatSharedAuthorRead | null;
   normalizedMarkdown: string;
   richContent: VersionedJson;
   attachmentIds: ChatAttachmentId[];

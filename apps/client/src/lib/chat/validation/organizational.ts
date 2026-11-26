@@ -44,6 +44,7 @@ import {
   type ChatDelegatedChildRead,
   type ChatExecutionTarget,
   type ChatMessageRead,
+  type ChatSharedAuthorRead,
   type ChatMessageReference,
   type ChatMessageSearchResultRead,
   type ChatParticipantRead,
@@ -820,6 +821,14 @@ export function parseChatReplyThreadSummary(
   };
 }
 
+function parseChatSharedAuthor(value: unknown, label: string): ChatSharedAuthorRead {
+  const record = readRecord(value, label);
+  return {
+    participantId: readNullable(record.participantId, `${label}.participantId`, readIdentifier),
+    displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+  };
+}
+
 export function parseChatMessage(value: unknown, label = "Chat message"): ChatMessageRead {
   const record = readRecord(value, label);
   const normalizedMarkdown = readString(record.normalizedMarkdown, `${label}.normalizedMarkdown`);
@@ -831,6 +840,7 @@ export function parseChatMessage(value: unknown, label = "Chat message"): ChatMe
     revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),
     author: readNullable(record.author, `${label}.author`, parseChatParticipant),
     authorLabelSnapshot: readString(record.authorLabelSnapshot, `${label}.authorLabelSnapshot`),
+    sharedAuthor: readNullable(record.sharedAuthor, `${label}.sharedAuthor`, parseChatSharedAuthor),
     normalizedMarkdown,
     richContent: readVersionedJson(record.richContent, `${label}.richContent`),
     attachmentIds: readArray(record.attachmentIds, `${label}.attachmentIds`, readIdentifier),

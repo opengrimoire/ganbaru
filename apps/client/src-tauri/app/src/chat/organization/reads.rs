@@ -406,6 +406,8 @@ pub(super) async fn read_message(
         author_label_snapshot: row
             .try_get("author_label_snapshot")
             .map_err(persistence_error)?,
+        shared_author: crate::chat::shared_authors::shared_message_author(pool, item_id.as_str())
+            .await?,
         normalized_markdown: row
             .try_get("normalized_markdown")
             .map_err(persistence_error)?,

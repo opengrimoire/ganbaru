@@ -30,13 +30,22 @@ fn regrants_are_spaced_and_bounded() {
     regrants.record(NOW);
     assert!(!regrants.permits(NOW + MIN_REGRANT_SPACING_MS - 1));
     let mut at = NOW;
-    for _ in 0..MAX_REGRANTS {
+    for _ in 1..MAX_REGRANTS {
         at += MIN_REGRANT_SPACING_MS;
         assert!(regrants.permits(at));
         regrants.record(at);
     }
-    assert_eq!(regrants.sent, MAX_REGRANTS + 1);
+    assert_eq!(regrants.sent, MAX_REGRANTS);
     assert!(!regrants.permits(at + 100 * MIN_REGRANT_SPACING_MS));
+}
+
+#[test]
+fn a_failed_grant_attempt_waits_the_spacing_without_spending_the_budget() {
+    let mut regrants = Regrants::default();
+    regrants.attempt(NOW);
+    assert_eq!(regrants.sent, 0);
+    assert!(!regrants.permits(NOW + MIN_REGRANT_SPACING_MS - 1));
+    assert!(regrants.permits(NOW + MIN_REGRANT_SPACING_MS));
 }
 
 #[test]

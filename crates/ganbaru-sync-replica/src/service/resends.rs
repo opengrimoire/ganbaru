@@ -47,7 +47,8 @@ impl AcceptanceAnswer {
 
 /// Honors `acceptance` in `records` at `now_ms` and decides whether it is forwarded or answered
 /// with a grant within the regrant budget stored for the invitation. The caller saves `records`
-/// and, only once a grant is sent, calls [`record_grant`].
+/// and, before a grant is uploaded, calls [`record_grant_attempt`], then, only once it is
+/// sent, [`record_grant`].
 ///
 /// The invitee must hold access in the invitation's space as this device's selected log leaves
 /// it, so a person removed after admission, or never admitted, gets no enrollment forwarded and
@@ -139,10 +140,32 @@ pub async fn load_regrants(pool: &SqlitePool, id: &InvitationId) -> Result<Regra
     })
 }
 
-/// Records a grant sent at `now_ms` for the invitation `id`.
+/// Records a grant attempted at `now_ms` for the invitation `id`, before its checkpoint is
+/// uploaded, so the spacing applies to attempts and a delivery that keeps failing never
+/// uploads a checkpoint more often than [`Regrants::permits`] allows.
+pub async fn record_grant_attempt(
+    pool: &SqlitePool,
+    id: &InvitationId,
+    now_ms: i64,
+) -> Result<(), String> {
+    let mut regrants = load_regrants(pool, id).await?;
+    regrants.attempt(now_ms);
+    store_regrants(pool, id, regrants).await
+}
+
+/// Records a grant delivered at `now_ms` for the invitation `id`.
 pub async fn record_grant(pool: &SqlitePool, id: &InvitationId, now_ms: i64) -> Result<(), String> {
     let mut regrants = load_regrants(pool, id).await?;
     regrants.record(now_ms);
+    store_regrants(pool, id, regrants).await
+}
+
+/// Writes the regrant budget of the invitation `id`.
+async fn store_regrants(
+    pool: &SqlitePool,
+    id: &InvitationId,
+    regrants: Regrants,
+) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO collaboration_regrants (invitation_id, sent, last_at_ms) VALUES (?, ?, ?)
          ON CONFLICT (invitation_id) DO UPDATE SET

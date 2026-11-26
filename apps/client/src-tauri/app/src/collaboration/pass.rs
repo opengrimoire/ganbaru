@@ -145,7 +145,8 @@ async fn poll(
                     Ok(message) => changed |= route(context, &message).await?,
                     Err(InboxRefusal::Saturated) => {
                         // The entry and those after it stay on the relay until tracked ids
-                        // lapse, so a sender who fills the inbox delays mail but never drops it.
+                        // lapse, so a full inbox delays mail but never drops it. Each sender
+                        // holds a bounded share of the ids, so no one contact fills it.
                         saturated = true;
                         break;
                     }
@@ -401,8 +402,9 @@ async fn send_acceptance(
 
 /// Has the sync service upload the checkpoint of the enrolled `device` that accepted through
 /// `acceptance` to the relay of the invitation's space, then sends the grant that opens it to
-/// the invitee's mailbox and counts it against the regrant budget. A failure sends and counts
-/// nothing, and the next acceptance resend tries again.
+/// the invitee's mailbox and counts it against the regrant budget. The attempt is recorded
+/// before the upload, so a failure waits the regrant spacing before a later resend tries
+/// again, while only a delivered grant spends the budget.
 async fn send_checkpoint_grant(
     context: &PassContext<'_>,
     records: &CollaborationRecords,
@@ -416,6 +418,7 @@ async fn send_checkpoint_grant(
         .ok_or("the accepted invitation is unknown")?;
     let invitation = &issued.invitation.invitation;
     let space = invitation.space();
+    resends::record_grant_attempt(context.pool, &id, Utc::now().timestamp_millis()).await?;
     let upload = context
         .runtime
         .request_checkpoint_upload(space, device.device_id.clone())?;

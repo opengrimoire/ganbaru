@@ -337,6 +337,39 @@ fn a_restore_of_bytes_of_another_shape_remembers_nothing() {
 }
 
 #[test]
+fn one_contact_cannot_fill_the_inbox_for_other_senders() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let noisy = person(3);
+    let other = person(4);
+    let keys = [noisy.public_key(), other.public_key()];
+    let known = |sender: &PersonPublicKey| keys.contains(sender);
+    let mut inbox = MailboxInbox::new(mailbox);
+    for index in 0..MAX_KNOWN_SENDER_MESSAGES {
+        let sealed = seal(
+            &request(&format!("noisy-{index}")),
+            &noisy,
+            &mailbox,
+            &recipient,
+            NOW_MS,
+        );
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    let over = seal(&request("noisy-over"), &noisy, &mailbox, &recipient, NOW_MS);
+    assert_eq!(
+        inbox.admit(&over, &recipient, NOW_MS, known),
+        Err(InboxRefusal::ContactOverQuota)
+    );
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES);
+    let sealed = seal(&request("other-1"), &other, &mailbox, &recipient, NOW_MS);
+    inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    // The contact's share frees once its messages lapse.
+    let later = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    let fresh = seal(&request("noisy-later"), &noisy, &mailbox, &recipient, later);
+    inbox.admit(&fresh, &recipient, later, known).unwrap();
+}
+
+#[test]
 fn a_saturated_inbox_refuses_even_known_senders_until_ids_lapse() {
     let mailbox = MailboxId::from_bytes([1; 16]);
     let recipient = EncryptionKeyPair::generate().unwrap();

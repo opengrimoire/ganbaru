@@ -790,7 +790,7 @@ pub const ALIASES: TableSpec = TableSpec {
         ),
         updated(alias_group::UPDATED),
     ],
-    resolutions: &[Resolution::DuplicateRepair {
+    resolutions: &[Resolution::SpaceUnique {
         columns: &["normalized_alias"],
         collation: Collation::Binary,
     }],

@@ -27,7 +27,8 @@ pub use ids::new_note_id;
 pub use page_duplicates::duplicate_page;
 pub(crate) use page_duplicates::{insert_child_page_copy, plan_child_page_copy};
 pub use page_lifecycle::{
-    archive_page, move_page, permanently_delete_page, purge_expired_trashed_pages, trash_page,
+    archive_page, expired_trashed_page_ids, move_page, permanently_delete_page,
+    purge_expired_trashed_pages, purge_trashed_pages, trash_page,
 };
 pub(crate) use pages::update_page_tx;
 pub use pages::{create_child_page_from_block, create_page, update_page};

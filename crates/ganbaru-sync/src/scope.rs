@@ -109,6 +109,23 @@ impl Resolver {
             .await
     }
 
+    /// The home of row `key` of `table` read from the domain rows of `conn` instead of merge
+    /// state, for a command that checks a write before it makes it: a row the device created
+    /// and has not sealed yet has no merge state, and the domain rows are what the command
+    /// changes. The walk follows the same scope rules and stops at the same recorded roots; a
+    /// row missing from its domain table resolves as [`Unresolved::Missing`].
+    pub async fn resolve_materialized(
+        &mut self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Home> {
+        let mut source = Materialized { conn };
+        self.resolve_in(engine.manifest(), &mut source, table, key)
+            .await
+    }
+
     /// The home of row `key` of `table` in the merge state of `conn` with the values of
     /// `overlay` read first, for rows a seal is about to publish.
     pub(crate) async fn resolve_planned(
@@ -437,23 +454,7 @@ impl RowSource for MergeState<'_> {
     }
 
     async fn scope(&mut self, kind: ScopeKind, key: &str) -> SyncResult<Option<(SpaceId, bool)>> {
-        let row: Option<(Vec<u8>, String)> = sqlx::query_as(
-            "SELECT space_id, state FROM sync_scopes WHERE scope_kind = ? AND root_key = ?",
-        )
-        .bind(kind.as_str())
-        .bind(key)
-        .fetch_optional(&mut *self.conn)
-        .await?;
-        row.map(|(space, state)| {
-            let space =
-                SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored scope space id"))?;
-            match state.as_str() {
-                "active" => Ok((space, true)),
-                "pending" => Ok((space, false)),
-                _ => Err(corrupt("stored scope state")),
-            }
-        })
-        .transpose()
+        recorded_scope(self.conn, kind, key).await
     }
 
     async fn exists(&mut self, table: &TableSpec, key: &str) -> SyncResult<bool> {
@@ -553,6 +554,118 @@ impl RowSource for MergeState<'_> {
             }
         }
         let mut claims = if live.is_empty() { tombstoned } else { live };
+        Ok(match claims.len() {
+            0 => Referrers::None,
+            1 => claims.pop().map_or(Referrers::None, Referrers::One),
+            _ => Referrers::Many,
+        })
+    }
+}
+
+/// The space a recorded scope root roots, and whether it is active.
+async fn recorded_scope(
+    conn: &mut SqliteConnection,
+    kind: ScopeKind,
+    key: &str,
+) -> SyncResult<Option<(SpaceId, bool)>> {
+    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT space_id, state FROM sync_scopes WHERE scope_kind = ? AND root_key = ?",
+    )
+    .bind(kind.as_str())
+    .bind(key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(space, state)| {
+        let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored scope space id"))?;
+        match state.as_str() {
+            "active" => Ok((space, true)),
+            "pending" => Ok((space, false)),
+            _ => Err(corrupt("stored scope state")),
+        }
+    })
+    .transpose()
+}
+
+/// The domain rows on one connection, read as a walk reads merge state. Table and column names
+/// come from the manifest, never from input. A field reads as text or bytes, the only kinds a
+/// parent reference or a space column holds; any other value reads as unset.
+struct Materialized<'a> {
+    conn: &'a mut SqliteConnection,
+}
+
+impl RowSource for Materialized<'_> {
+    async fn any_scope(&mut self) -> SyncResult<bool> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM sync_scopes)")
+                .fetch_one(&mut *self.conn)
+                .await?
+                != 0,
+        )
+    }
+
+    async fn scope(&mut self, kind: ScopeKind, key: &str) -> SyncResult<Option<(SpaceId, bool)>> {
+        recorded_scope(self.conn, kind, key).await
+    }
+
+    async fn exists(&mut self, table: &TableSpec, key: &str) -> SyncResult<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM \"{}\" WHERE \"{}\" = ?)",
+            table.name, table.key_column
+        );
+        Ok(sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+            .bind(key)
+            .fetch_one(&mut *self.conn)
+            .await?
+            != 0)
+    }
+
+    async fn field(
+        &mut self,
+        table: &TableSpec,
+        key: &str,
+        column: &str,
+    ) -> SyncResult<Option<Field>> {
+        if column_position(table, column).is_none() {
+            return Err(corrupt(format!("{}.{column} is not a column", table.name)));
+        }
+        let sql = format!(
+            "SELECT CASE typeof(\"{column}\") WHEN 'text' THEN \"{column}\" END,
+                    CASE typeof(\"{column}\") WHEN 'blob' THEN \"{column}\" END
+             FROM \"{}\" WHERE \"{}\" = ?",
+            table.name, table.key_column
+        );
+        let row: Option<(Option<String>, Option<Vec<u8>>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(key)
+                .fetch_optional(&mut *self.conn)
+                .await?;
+        Ok(row.and_then(|(text, bytes)| text.map(Field::Text).or(bytes.map(Field::Blob))))
+    }
+
+    async fn referrers(
+        &mut self,
+        table: &TableSpec,
+        column: &str,
+        key: &str,
+    ) -> SyncResult<Referrers> {
+        if !table.groups.iter().any(|group| {
+            group
+                .reference_columns()
+                .any(|(_, reference)| reference.column == column)
+        }) {
+            return Err(corrupt(format!(
+                "{}.{column} is not a reference",
+                table.name
+            )));
+        }
+        let sql = format!(
+            "SELECT \"{}\" FROM \"{}\" WHERE \"{column}\" = ? ORDER BY 1 LIMIT 2",
+            table.key_column, table.name
+        );
+        let mut claims: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(key)
+            .fetch_all(&mut *self.conn)
+            .await?;
         Ok(match claims.len() {
             0 => Referrers::None,
             1 => claims.pop().map_or(Referrers::None, Referrers::One),

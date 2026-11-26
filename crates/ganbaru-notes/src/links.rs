@@ -46,6 +46,24 @@ pub async fn list_page_aliases(
     Ok(rows.into_iter().map(NotePageAliasDto::new).collect())
 }
 
+/// Pages that already hold `alias` once normalized, so a caller can keep names unique within
+/// the space of the page it names. Refuses an alias without searchable text.
+pub async fn pages_with_alias(pool: &SqlitePool, alias: &str) -> Result<Vec<String>, String> {
+    let alias = normalize_alias_display(alias)?;
+    let normalized_alias = normalize_alias(&alias)
+        .ok_or_else(|| "page alias must contain searchable text".to_string())?;
+    sqlx::query_scalar(
+        "SELECT DISTINCT page_id FROM notes_page_aliases WHERE normalized_alias = ? ORDER BY page_id",
+    )
+    .bind(&normalized_alias)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("list notes pages with alias: {e}"))
+}
+
+/// Adds a name to a page. Names are unique within each space, which the caller checks with
+/// [`pages_with_alias`] against the page's space; the schema keeps only a plain index, so a
+/// name another space holds is neither refused nor revealed here.
 pub async fn add_page_alias(
     pool: &SqlitePool,
     page_id: &str,

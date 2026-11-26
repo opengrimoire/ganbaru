@@ -307,7 +307,7 @@ impl Mailbox {
 /// personal space, so no shared space waits on it.
 struct Person {
     device: Device,
-    _laptop: Device,
+    laptop: Device,
     seed: [u8; 32],
     vault_id: &'static str,
     mailbox: Mailbox,
@@ -335,7 +335,7 @@ impl Person {
         device.pass().await;
         Self {
             device,
-            _laptop: laptop,
+            laptop,
             seed,
             vault_id,
             mailbox: Mailbox::create(relay, seed).await,
@@ -348,27 +348,32 @@ impl Person {
 
     /// The installation's device signing key for this person's vault.
     fn device_key(&self) -> ganbaru_sync_contracts::DeviceKeyPair {
-        let keys = self.device.host.key_store().expect("key store");
+        self.device_key_of(&self.device)
+    }
+
+    /// The device signing key `device`, one of this person's, holds for the vault.
+    fn device_key_of(&self, device: &Device) -> ganbaru_sync_contracts::DeviceKeyPair {
+        let keys = device.host.key_store().expect("key store");
         ensure_stored_device_key(keys.as_ref(), self.vault_id).expect("device key")
     }
 
     /// This device's certificate, signed by the person, with the device, TLS, and encryption
     /// keys the device's own stores hold.
     fn certificate(&self) -> ganbaru_sync_contracts::SignedDeviceCertificate {
-        let device = self.device_key();
-        let keys = self.device.host.key_store().expect("key store");
+        self.certificate_of(&self.device)
+    }
+
+    /// The certificate of `device`, one of this person's, as [`Self::certificate`] builds it.
+    fn certificate_of(&self, holder: &Device) -> ganbaru_sync_contracts::SignedDeviceCertificate {
+        let device = self.device_key_of(holder);
+        let keys = holder.host.key_store().expect("key store");
         let encryption =
             ensure_encryption_key(keys.as_ref(), self.vault_id).expect("encryption key");
-        let certificate = self
-            .device
-            .host
-            .pairing()
-            .certificate()
-            .expect("certificate");
+        let certificate = holder.host.pairing().certificate().expect("certificate");
         sign_device_certificate(
             &DeviceCertificate {
                 person_key: self.key().public_key(),
-                device_id: self.device.host.0.device_id.clone(),
+                device_id: holder.host.0.device_id.clone(),
                 device_key: device.public_key(),
                 tls_fingerprint: ganbaru_sync_contracts::tls_fingerprint(certificate.as_ref()),
                 encryption_key: encryption.public_key(),
@@ -1271,6 +1276,86 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
         alice.device.add_task("shared", "task-after", 0).await;
         let id = issued.invitation.invitation.id;
         purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
+    });
+}
+
+/// Once Bob's laptop is live in Alice's space and Bob removes it from his personal log, his
+/// desktop's own pass proposes the `PersonDeviceRemove` and carries it to Alice's anchor, which
+/// takes the laptop out of the space while the desktop stays.
+#[test]
+fn a_device_the_invitee_removes_from_the_personal_log_leaves_the_joined_space() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let issued = join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+        let laptop_id = bob.laptop.host.0.device_id.clone();
+
+        // The laptop enrolls in the space as a sibling enrollment would leave it.
+        let tls = bob.laptop.host.pairing().identity().expect("laptop TLS").1;
+        let proven = ganbaru_sync_contracts::PersonDevice::prove(
+            bob.certificate_of(&bob.laptop),
+            tls.certificate.to_vec(),
+            tls.private_key.secret_der(),
+        )
+        .expect("prove the laptop certificate");
+        let laptop_key = bob.device_key_of(&bob.laptop);
+        let enroll = sign_device_proposal(
+            &Proposal {
+                space,
+                charter: issued.invitation.invitation.charter_digest(),
+                author: AdminPublicKey::from_bytes(*laptop_key.public_key().as_bytes()),
+                created_at_ms: now_ms(),
+                entry: Entry::PersonDevice(proven),
+            },
+            &laptop_key,
+        )
+        .expect("sign the laptop enrollment");
+        propose_to(alice, enroll)
+            .await
+            .expect("the anchor enrolls the laptop");
+        let mut live = alice.access(space, &bob_key).await.devices;
+        live.sort();
+        let mut expected = vec![BOB.to_string(), laptop_id.clone()];
+        expected.sort();
+        assert_eq!(live, expected);
+
+        // A pass before the personal removal proposes nothing for the live laptop.
+        settle_until(alice, &bob, "Bob's copy holding the laptop", || async {
+            bob.access(space, &bob_key).await.devices.len() == 2
+        })
+        .await;
+        assert_eq!(alice.access(space, &bob_key).await.devices.len(), 2);
+
+        let removed = bob
+            .device
+            .runtime
+            .request_authority(crate::service::AuthorityAction::Remove(laptop_id.clone()))
+            .expect("queue the personal removal");
+        bob.device.pass().await;
+        removed
+            .await
+            .expect("the pass answered")
+            .expect("the personal log removes the laptop");
+
+        settle_until(alice, &bob, "the laptop leaving the space", || async {
+            alice.access(space, &bob_key).await.devices == vec![BOB.to_string()]
+        })
+        .await;
+        settle_until(alice, &bob, "Bob's copy dropping the laptop", || async {
+            bob.access(space, &bob_key).await.devices == vec![BOB.to_string()]
+        })
+        .await;
+        assert!(matches!(
+            join_status(&bob, &issued.invitation.invitation.id).await,
+            JoinStatus::Joined { .. }
+        ));
+        assert!(holds(&bob, space).await, "the desktop keeps the space");
     });
 }
 

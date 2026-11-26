@@ -1337,10 +1337,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
     }
 
-    /// Places the proven enrollment requests of the space in its outbox when the selected log
-    /// holds this device live. The next exchange carries them to the anchor; a desktop or
-    /// server that anchors the space and may sequence sequences its outbox here, since no
-    /// exchange reaches itself. Returns whether an entry was sealed.
+    /// Places the proven enrollment requests of the space, and the removals of this person's
+    /// devices the personal log removed in a space another person owns, in its outbox when the
+    /// selected log holds this device live. The next exchange carries them to the anchor; a
+    /// desktop or server that anchors the space and may sequence sequences its outbox here,
+    /// since no exchange reaches itself. Returns whether an entry was sealed.
     async fn forward_enrollments(&self, state: &mut SpaceState) -> Result<bool, String> {
         let Some(view) = read_head(self.session).await?.view else {
             return Ok(false);
@@ -1349,6 +1350,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         }
         enrollment::forward(self.session, &view).await?;
+        if let Some(personal) = self.personal_view {
+            enrollment::remove_dropped(self.session, &view, personal, self.own_device_id).await?;
+        }
         #[cfg(desktop)]
         if self.may_sequence
             && view.anchor_device_id == self.own_device_id

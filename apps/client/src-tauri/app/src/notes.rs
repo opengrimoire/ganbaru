@@ -395,17 +395,9 @@ pub async fn notes_resolve_unresolved_link<R: Runtime>(
     request: NoteUnresolvedLinkResolve,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteUnresolvedLinkDto>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let source_page_id: Option<String> =
-        sqlx::query_scalar("SELECT source_page_id FROM notes_unresolved_link_index WHERE id = ?")
-            .bind(&link_id)
-            .fetch_optional(&pool)
-            .await
-            .map_err(|e| format!("load unresolved Notes history page: {e}"))?;
-    // A missing link row writes nothing: resolving it fails below with its own error.
-    if let Some(source_page_id) = source_page_id {
-        guard::require(&pool, &[Item::page(&source_page_id)], NoteWrite::Content).await?;
-        project_history::ensure_page_baseline_for_mutation(&pool, &source_page_id).await?;
-    }
+    let source_page_id = links::unresolved_link_source_page(&pool, &link_id).await?;
+    guard::require(&pool, &[Item::page(&source_page_id)], NoteWrite::Content).await?;
+    project_history::ensure_page_baseline_for_mutation(&pool, &source_page_id).await?;
     let value = links::resolve_unresolved_link(&pool, &link_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }

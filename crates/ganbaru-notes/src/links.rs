@@ -189,6 +189,22 @@ pub async fn list_unresolved_links(
     Ok(rows.into_iter().map(NoteUnresolvedLinkDto::new).collect())
 }
 
+/// Reads the page an unresolved link is written in, after bringing the index up to date so
+/// the answer matches the row `resolve_unresolved_link` would edit. Fails when no such link
+/// exists.
+pub async fn unresolved_link_source_page(
+    pool: &SqlitePool,
+    link_id: &str,
+) -> Result<String, String> {
+    ensure_unresolved_index_current(pool).await?;
+    sqlx::query_scalar("SELECT source_page_id FROM notes_unresolved_link_index WHERE id = ?")
+        .bind(link_id.trim())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("load notes unresolved link page: {e}"))?
+        .ok_or_else(|| "unresolved link not found".to_string())
+}
+
 pub async fn resolve_unresolved_link(
     pool: &SqlitePool,
     link_id: &str,

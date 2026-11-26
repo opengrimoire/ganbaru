@@ -788,3 +788,136 @@ fn an_undelivered_invitation_is_left_out_of_the_wire_until_one_exists() {
     let json = serde_json::to_value(&view).unwrap();
     assert!(json.get("invitation").is_none());
 }
+
+fn listed(views: &[ScopeCodeView]) -> Vec<serde_json::Value> {
+    views
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_scope_lists_the_codes_this_device_issued_while_they_are_outstanding() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 10).await.unwrap());
+    assert_eq!(
+        views,
+        [serde_json::json!({
+            "id": code_id_text(&issued.id),
+            "state": "issued",
+            "issuedAt": time_text(issued.issued_at_ms).unwrap(),
+            "expiresAt": time_text(issued.expires_at_ms).unwrap(),
+            "redeemerName": null,
+        })]
+    );
+    let other_scope = ScopeTarget {
+        kind: ScopeKind::Project,
+        root_key: "p2".to_string(),
+    };
+    assert!(
+        scope_codes(&pool, &other_scope, DEVICE, NOW)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        scope_codes(&pool, &target, "other.desktop", NOW)
+            .await
+            .unwrap()
+            .is_empty(),
+        "another device of the person keeps no offer for the code"
+    );
+    assert!(
+        scope_codes(&pool, &target, DEVICE, issued.expires_at_ms)
+            .await
+            .unwrap()
+            .is_empty(),
+        "an expired code is no longer outstanding"
+    );
+
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
+    let views = listed(
+        &scope_codes(&pool, &target, DEVICE, NOW + 2_000)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(views[0]["state"], "redeemed");
+    assert_eq!(views[0]["redeemerName"], "Bo");
+    let records = records_store::load(&pool).await.unwrap();
+    let CodeState::Redeemed { redeemed_at_ms, .. } = records.codes.records().next().unwrap().state
+    else {
+        panic!("the code must be redeemed");
+    };
+    assert_eq!(
+        views[0]["expiresAt"],
+        time_text(redeemed_at_ms + MAX_INVITATION_LIFETIME_MS).unwrap()
+    );
+
+    let issues = Cell::new(0);
+    approve_at(&pool, &issued.id, NOW + 3_000, &issues, false)
+        .await
+        .unwrap();
+    assert!(
+        scope_codes(&pool, &target, DEVICE, NOW + 4_000)
+            .await
+            .unwrap()
+            .is_empty(),
+        "an approved code is followed by its invitation instead"
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_code_closes_it_and_forgets_its_offer() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let elsewhere = revoke_code(&pool, "other.desktop", &issued.id, NOW + 10).await;
+    assert_eq!(elsewhere.map_err(code), Err("refused"));
+    let unknown_id = CodeId::from_bytes([0xee; CODE_ID_BYTES]);
+    let unknown = revoke_code(&pool, DEVICE, &unknown_id, NOW).await;
+    assert_eq!(unknown.map_err(code), Err("refused"));
+
+    revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
+        .await
+        .unwrap();
+    assert_eq!(load_offer(&pool, &issued.id, NOW + 10).await.unwrap(), None);
+    let records = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        records.codes.records().next().unwrap().state,
+        CodeState::Revoked
+    ));
+    assert!(
+        scope_codes(&pool, &target, DEVICE, NOW + 20)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let again = revoke_code(&pool, DEVICE, &issued.id, NOW + 30).await;
+    assert_eq!(again.map_err(code), Err("refused"));
+
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(
+        !receive_as(&pool, DEVICE, &message, NOW + 1_000).await,
+        "a redemption of a revoked code is dropped"
+    );
+}
+
+#[tokio::test]
+async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
+    let (pool, issued) = redeemed_code().await;
+    revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
+        .await
+        .unwrap();
+    let owner = key(1).public_key();
+    let approval = decide(&pool, &owner, DEVICE, &issued.id, true, at(NOW + 3_000));
+    assert_eq!(approval.await.map_err(code), Err("refused"));
+
+    let (pool, issued) = redeemed_code().await;
+    let issues = Cell::new(0);
+    approve_at(&pool, &issued.id, NOW + 2_000, &issues, false)
+        .await
+        .unwrap();
+    let revoked = revoke_code(&pool, DEVICE, &issued.id, NOW + 3_000).await;
+    assert_eq!(revoked.map_err(code), Err("refused"));
+}

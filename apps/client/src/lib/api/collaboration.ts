@@ -696,6 +696,49 @@ export function answerCodeRedemption(codeId: string, approve: boolean): Promise<
   );
 }
 
+export const SCOPE_CODE_STATES = ["issued", "redeemed"] as const;
+export type ScopeCodeState = (typeof SCOPE_CODE_STATES)[number];
+
+/** An outstanding code this device issued for a scope. Its pasteable text is never shown again. */
+export interface ScopeCode {
+  id: string;
+  state: ScopeCodeState;
+  issuedAt: UtcTimestamp;
+  /** When the code stops being redeemable, or, once redeemed, when its approval lapses. */
+  expiresAt: UtcTimestamp;
+  /** The redeemer's name once redeemed, when it is fit to show. */
+  redeemerName: string | null;
+}
+
+function readScopeCode(value: unknown, label: string): ScopeCode {
+  const record = readRecord(value, label);
+  const code: ScopeCode = {
+    id: readInvitationId(record.id, `${label}.id`),
+    state: readEnum(record.state, SCOPE_CODE_STATES, `${label}.state`),
+    issuedAt: readUtcTimestamp(record.issuedAt, `${label}.issuedAt`),
+    expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
+    redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+  };
+  if (code.state === "issued" && code.redeemerName !== null) {
+    throw new Error(`${label}.redeemerName is only set on a redeemed code`);
+  }
+  return code;
+}
+
+export function parseScopeCodes(value: unknown): ScopeCode[] {
+  return readArray(value, "scope codes", readScopeCode);
+}
+
+/** The outstanding codes this device issued for the scope, oldest first; refused with `desktop_only` on Android. */
+export function listScopeCodes(scope: ScopeRef): Promise<ScopeCode[]> {
+  return invokeCollaboration("collaboration_scope_codes", parseScopeCodes, { request: { scope: scopeArg(scope) } });
+}
+
+/** Revokes an outstanding code this device issued. Refused with `refused` when it is unknown, issued elsewhere, or no longer outstanding. */
+export function revokeInvitationCode(codeId: string): Promise<void> {
+  return invokeCollaboration("collaboration_revoke_code", () => undefined, { request: { codeId } });
+}
+
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;
 export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
 export const TRANSFER_OFFER_STATES = ["open", "accepted"] as const;

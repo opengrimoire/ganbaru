@@ -122,6 +122,36 @@ pub struct CodeInvitationView {
     text: String,
 }
 
+/// A request naming the scope whose outstanding codes to list.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeCodesRequest {
+    scope: ScopeRequest,
+}
+
+/// One outstanding code this device issued for a scope. The pasteable text is never shown
+/// again: it carries the code's secret, which was handed over once at issue.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeCodeView {
+    id: String,
+    /// `issued` while it waits for a redemption, `redeemed` while the redemption waits for
+    /// approval.
+    state: &'static str,
+    issued_at: String,
+    /// When the code stops being redeemable, or, once redeemed, when its approval lapses.
+    expires_at: String,
+    /// The redeemer's card name once redeemed, when it is fit to show.
+    redeemer_name: Option<String>,
+}
+
+/// A request to revoke one code.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevokeCodeRequest {
+    code_id: String,
+}
+
 /// What a code offers once its redemption is approved, as the issuing device keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CodeOffer {
@@ -310,6 +340,118 @@ pub(super) async fn drop_offer(pool: &SqlitePool, id: &CodeId, now_ms: i64) -> R
         .execute(pool)
         .await
         .map_err(|error| format!("forget the code offer: {error}"))?;
+    Ok(())
+}
+
+/// The codes whose unlapsed offer at `now_ms` names `target`.
+async fn scope_offer_ids(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    now_ms: i64,
+) -> Result<Vec<CodeId>, String> {
+    let rows = sqlx::query(
+        "SELECT code_id FROM collaboration_code_offers
+         WHERE scope_kind = ? AND root_key = ? AND lapses_at_ms > ?",
+    )
+    .bind(target.kind.as_str())
+    .bind(&target.root_key)
+    .bind(now_ms)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the scope's code offers: {error}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let bytes: Vec<u8> = row.get("code_id");
+            <[u8; CODE_ID_BYTES]>::try_from(bytes.as_slice())
+                .ok()
+                .map(CodeId::from_bytes)
+        })
+        .collect())
+}
+
+/// The outstanding codes this device issued for `target` at `now_ms`: issued and unexpired,
+/// or redeemed and still approvable. Codes issued on another device of the person are not
+/// listed, because only the issuing device keeps what a code offers.
+pub(super) async fn scope_codes(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    device_id: &str,
+    now_ms: i64,
+) -> Result<Vec<ScopeCodeView>, CollaborationError> {
+    let ids = scope_offer_ids(pool, target, now_ms).await?;
+    let records = records_store::load(pool).await?;
+    let mut views = Vec::new();
+    let mut ordered = Vec::new();
+    for id in ids {
+        if let Some(record) = records.codes.records().find(|record| record.code.id == id) {
+            ordered.push((record.code.issued_at_ms, id));
+        }
+    }
+    ordered.sort();
+    for (_, id) in ordered {
+        if !records.issued_code_here(&id, device_id) {
+            continue;
+        }
+        let Some(record) = records.codes.records().find(|record| record.code.id == id) else {
+            continue;
+        };
+        if !record.is_open(now_ms) {
+            continue;
+        }
+        let (state, ends_ms, redeemer_name) = match &record.state {
+            CodeState::Issued => ("issued", record.code.expires_at_ms, None),
+            CodeState::Redeemed {
+                redeemer,
+                redeemed_at_ms,
+            } => {
+                let name = &redeemer.card.display_name;
+                (
+                    "redeemed",
+                    redeemed_at_ms.saturating_add(MAX_INVITATION_LIFETIME_MS),
+                    shows_name(name).then(|| name.clone()),
+                )
+            }
+            _ => continue,
+        };
+        let (Some(issued_at), Some(expires_at)) =
+            (time_text(record.code.issued_at_ms), time_text(ends_ms))
+        else {
+            continue;
+        };
+        views.push(ScopeCodeView {
+            id: code_id_text(&id),
+            state,
+            issued_at,
+            expires_at,
+            redeemer_name,
+        });
+    }
+    Ok(views)
+}
+
+/// Revokes code `id`, which this device issued, while it waits for a redemption or for
+/// approval, and forgets its offer. A redemption that arrives later finds a revoked code and
+/// is dropped. An approved code is not revoked here: the invitation it led to is withdrawn
+/// from the scope's access view like any other.
+pub(super) async fn revoke_code(
+    pool: &SqlitePool,
+    device_id: &str,
+    id: &CodeId,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let mut records = records_store::load(pool).await?;
+    if !records.issued_code_here(id, device_id) {
+        return Err(CollaborationError::Refused(
+            "the code is unknown or was issued on another device".to_string(),
+        ));
+    }
+    records
+        .codes
+        .revoke(id)
+        .map_err(|_| CollaborationError::Refused("the code is no longer outstanding".into()))?;
+    save_code_state(pool, &records, id, device_id).await?;
+    drop_offer(pool, id, now_ms).await?;
     Ok(())
 }
 
@@ -863,6 +1005,33 @@ pub async fn collaboration_create_code<R: Runtime>(
         text: code.to_text(),
         expires_at: time_text(code.expires_at_ms),
     })
+}
+
+/// The outstanding codes this device issued for a scope, oldest first.
+#[tauri::command]
+pub async fn collaboration_scope_codes<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeCodesRequest,
+) -> Result<Vec<ScopeCodeView>, CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let device_id = own_device_id(&app)?;
+    scope_codes(&pool, &target, &device_id, Utc::now().timestamp_millis()).await
+}
+
+/// Revokes an outstanding code this device issued, so it can no longer be redeemed or
+/// approved.
+#[tauri::command]
+pub async fn collaboration_revoke_code<R: Runtime>(
+    app: AppHandle<R>,
+    request: RevokeCodeRequest,
+) -> Result<(), CollaborationError> {
+    let id = parse_code_id(&request.code_id)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let device_id = own_device_id(&app)?;
+    revoke_code(&pool, &device_id, &id, Utc::now().timestamp_millis()).await?;
+    emit_changed(&app);
+    Ok(())
 }
 
 /// Redeems a pasted invitation code and sends the redemption to its inviter's mailbox.

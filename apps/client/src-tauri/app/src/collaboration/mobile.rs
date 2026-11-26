@@ -71,6 +71,10 @@ desktop_only!(
     collaboration_pending_approvals,
     /// Approving or declining a redemption.
     collaboration_approve,
+    /// Listing a scope's outstanding codes, whose offers only the issuing desktop keeps.
+    collaboration_scope_codes,
+    /// Revoking a code, which only the issuing desktop may do.
+    collaboration_revoke_code,
     /// Claiming invitation notices, which only a desktop shows.
     collaboration_claim_invitation_notices,
     /// Showing an invitation notice: the Android notifications plugin has no collaboration

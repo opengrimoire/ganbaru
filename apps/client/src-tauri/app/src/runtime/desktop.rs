@@ -1049,6 +1049,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::codes::collaboration_redeem_code,
             crate::collaboration::codes::collaboration_pending_approvals,
             crate::collaboration::codes::collaboration_approve,
+            crate::collaboration::codes::collaboration_scope_codes,
+            crate::collaboration::codes::collaboration_revoke_code,
             crate::collaboration::notices::collaboration_claim_invitation_notices,
             contacts::contacts_list,
             contacts::contacts_local_card,

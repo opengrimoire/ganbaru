@@ -562,6 +562,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_approve,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_scope_codes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_revoke_code,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_claim_invitation_notices,
             #[cfg(mobile)]
             crate::collaboration::mobile::show_collaboration_notification,

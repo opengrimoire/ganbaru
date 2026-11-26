@@ -287,8 +287,9 @@ pub(crate) struct PersonState {
     /// Revision of the latest `PersonDevice` entry that enrolled a device of the person, whether
     /// or not that device was removed since.
     pub(crate) last_device_enrolled: Option<u64>,
-    /// The effective capabilities from each revision that changed them.
-    pub(crate) history: Vec<(u64, Capabilities)>,
+    /// The effective capabilities from each revision that changed them, and whether the person
+    /// held a grant, so was a member, from that revision.
+    pub(crate) history: Vec<(u64, Capabilities, bool)>,
 }
 
 impl PersonState {
@@ -1364,7 +1365,8 @@ impl AuthState {
             state.removed = Some(revision);
         }
         let capabilities = state.capabilities();
-        state.history.push((revision, capabilities));
+        let live = state.live();
+        state.history.push((revision, capabilities, live));
         ended
     }
 
@@ -2295,7 +2297,8 @@ async fn write_closure(
 }
 
 /// Rewrites `sync_people` and `sync_person_access` from `state`: the owner, then every other
-/// person with their grants and the effective capabilities from each revision that changed them.
+/// person with their grants, and the effective capabilities and membership from each revision that
+/// changed them.
 async fn write_people(
     conn: &mut SqliteConnection,
     space: SpaceId,
@@ -2352,15 +2355,17 @@ async fn write_people(
         .bind(held.removed.map(seq_i64).transpose()?)
         .execute(&mut *conn)
         .await?;
-        for (revision, capabilities) in &held.history {
+        for (revision, capabilities, member) in &held.history {
             sqlx::query(
-                "INSERT INTO sync_person_access (space_id, person_key, revision, capabilities)
-                 VALUES (?, ?, ?, ?)",
+                "INSERT INTO sync_person_access
+                    (space_id, person_key, revision, capabilities, member)
+                 VALUES (?, ?, ?, ?, ?)",
             )
             .bind(space.as_bytes().as_slice())
             .bind(person.as_bytes().as_slice())
             .bind(seq_i64(*revision)?)
             .bind(i64::from(capabilities.bits()))
+            .bind(i64::from(*member))
             .execute(&mut *conn)
             .await?;
         }

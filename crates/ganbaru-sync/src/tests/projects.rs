@@ -922,10 +922,21 @@ fn projects_notes_views_added_concurrently_keep_two_views() {
 
 #[test]
 fn projects_a_folder_made_primary_while_archived_converges_without_a_failure() {
-    block_on(async {
-        let created = quoted(CREATED);
-        let sql = format!(
-            "INSERT INTO project_working_folders
+    block_on(primary_made_while_archived(false));
+}
+
+/// The same race in a vault that holds a shared space, so seal and apply take the full path
+/// through the firewall and containment instead of the open path of a personal vault.
+#[test]
+fn projects_a_folder_made_primary_while_archived_converges_on_the_full_path() {
+    block_on(primary_made_while_archived(true));
+}
+
+/// One replica archives a folder while the other makes it the primary folder of its project.
+async fn primary_made_while_archived(full: bool) {
+    let created = quoted(CREATED);
+    let sql = format!(
+        "INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path, created_at, updated_at)
              VALUES ('working-folder:project-shared', {project}, 'Launch', 'managed',
                      'projects/project-shared', {created}, {created}),
@@ -934,39 +945,48 @@ fn projects_a_folder_made_primary_while_archived_converges_without_a_failure() {
              INSERT INTO project_primary_working_folders
                  (project_id, working_folder_id, created_at, updated_at)
              VALUES ({project}, 'working-folder:project-shared', {created}, {created});",
-            project = quoted(PROJECT),
+        project = quoted(PROJECT),
+    );
+    let mut replicas = shared(2, &sql).await;
+    for replica in replicas.iter_mut() {
+        if full {
+            super::seal_firewall::Shared::found(replica, "project-unrelated", 0x5d).await;
+        }
+        assert_eq!(
+            crate::scope::all_personal(&mut replica.conn).await.unwrap(),
+            !full
         );
-        let mut replicas = shared(2, &sql).await;
-        replicas[0]
-            .exec(&format!(
-                "UPDATE project_working_folders SET archived_at = {edited}, updated_at = {edited}
+    }
+    replicas[0]
+        .exec(&format!(
+            "UPDATE project_working_folders SET archived_at = {edited}, updated_at = {edited}
                  WHERE id = 'folder-external'",
-                edited = quoted(EDITED)
-            ))
-            .await;
-        replicas[1]
-            .exec(&format!(
-                "UPDATE project_primary_working_folders
-                 SET working_folder_id = 'folder-external', updated_at = {}",
-                quoted(EDITED)
-            ))
-            .await;
-        converge(&mut replicas).await;
-        assert_converged(&mut replicas).await;
-        for replica in &mut replicas {
-            assert_eq!(
-                texts(
-                    replica,
-                    "SELECT p.working_folder_id || ':' || f.archived_at
+            edited = quoted(EDITED)
+        ))
+        .await;
+    replicas[1]
+        .exec(&format!(
+            "UPDATE project_primary_working_folders
+                 SET working_folder_id = 'folder-external', updated_at = {}
+                 WHERE project_id = 'project-shared'",
+            quoted(EDITED)
+        ))
+        .await;
+    converge(&mut replicas).await;
+    assert_converged(&mut replicas).await;
+    for replica in &mut replicas {
+        assert_eq!(
+            texts(
+                replica,
+                "SELECT p.working_folder_id || ':' || f.archived_at
                      FROM project_primary_working_folders p
                      JOIN project_working_folders f ON f.id = p.working_folder_id
                      WHERE p.project_id = 'project-shared'"
-                )
-                .await,
-                [format!("folder-external:{EDITED}")]
-            );
-        }
-    });
+            )
+            .await,
+            [format!("folder-external:{EDITED}")]
+        );
+    }
 }
 
 /// A write of one timestamp group of `folder` alone.

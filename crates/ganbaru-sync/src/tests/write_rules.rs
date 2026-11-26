@@ -20,21 +20,23 @@ use super::block_on;
 use super::exclusion::late_changes;
 use super::groups::reseal_chain;
 use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
-use super::people::{access, admit, guest, join, propose};
+use super::people::{access, admit, guest, join, propose, remove_person};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Identity, Replica, anchor_device_key, device_key, forge_change, forge_changes, person, quoted,
     rank, sealed_change,
 };
+use super::seal_firewall::{Shared, row_space};
 use crate::apply::MAX_CASCADE_LOOKAHEAD;
 use crate::manifest::scopes::Capability;
 use crate::manifest::vault::chat::{
     ITEMS_TABLE, MESSAGES_TABLE, REPLY_THREAD_KEY_PREFIX, REPLY_THREADS_TABLE,
 };
+use crate::manifest::vault::collaboration::{MEMBER_KEY_PREFIX, MEMBERS_TABLE};
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
-use crate::manifest::vault::projects::TASKS_TABLE;
+use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
 use crate::{ApplyReport, SealReport, SpaceRecovery};
 
 const SALT: u64 = 631;
@@ -429,6 +431,132 @@ fn can_answers_what_the_device_holds_at_the_selected_revision() {
         assert!(!can(&mut replica, "unknown.desktop", Capability::Comment).await);
         let owner = anchor.device_id.clone();
         assert!(can(&mut anchor, &owner, Capability::ManageSpace).await);
+    });
+}
+
+/// SQL adding the directory row of `person` in the space with id `space`.
+fn member_row_sql(space: &str, person: &str, name: &str) -> String {
+    let key = derived_key(MEMBER_KEY_PREFIX, &[space, person]).unwrap();
+    format!(
+        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ({space}, {person}, {name}, 12, {key});",
+        space = quoted(space),
+        person = quoted(person),
+        name = quoted(name),
+        key = quoted(key.as_str()),
+    )
+}
+
+/// A member row sealed during a first admission is admitted on a replica that applies it before
+/// the person is removed and readmitted and on one that projects the removal and readmission
+/// first: both judge it at the revision it was sealed under.
+#[test]
+fn a_member_row_sealed_before_a_readmission_is_admitted_in_either_apply_order() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT + 2).await;
+        let (holder, mut replica) = member(&mut anchor, 0x7e, 1, Capabilities::NONE).await;
+        let own = holder.public_key().contact_id();
+        let space = replica.ctx.space.to_hex();
+        replica.exec(&member_row_sql(&space, &own, "Ana")).await;
+        assert_eq!(seal(&mut replica).await.changes, 1);
+        let published = "SELECT count(*) FROM collab_space_members WHERE name = 'Ana'";
+
+        // Applied before the removal and readmission are sequenced.
+        anchor.pull(&mut replica).await;
+        assert_eq!(anchor.count(published).await, 1);
+
+        let owner = anchor_device_key(&person());
+        let key = holder.public_key();
+        propose(&mut anchor, &owner, remove_person(&key))
+            .await
+            .unwrap();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&key, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+
+        // Applied by a replica that projects the removal and readmission first.
+        let (_, mut later) = member(&mut anchor, 0x7f, 2, Capabilities::NONE).await;
+        assert_eq!(later.count(published).await, 1);
+        assert!(denied(&mut later).await.is_empty());
+        assert_eq!(anchor.count(published).await, 1);
+    });
+}
+
+#[test]
+fn a_member_row_is_written_only_by_its_member_whatever_their_access() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let (holder, mut replica) =
+            member(&mut anchor, 0x7a, 1, AccessLevel::CanView.capabilities()).await;
+        let own = holder.public_key().contact_id();
+        let other = guest(0x7b).public_key().contact_id();
+        let space = replica.ctx.space.to_hex();
+
+        // A view-only member publishes their own row but not another person's.
+        replica.exec(&member_row_sql(&space, &own, "Ana")).await;
+        replica.exec(&member_row_sql(&space, &other, "Bea")).await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (1, 1));
+
+        // Only a person who was admitted passes the member check at all.
+        let device = replica.device_id.clone();
+        let target = replica.ctx.space;
+        assert!(
+            replica
+                .engine
+                .can(&mut replica.conn, target, &device, Capability::Member)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !replica
+                .engine
+                .can(
+                    &mut replica.conn,
+                    target,
+                    "unknown.desktop",
+                    Capability::Member
+                )
+                .await
+                .unwrap()
+        );
+    });
+}
+
+/// A vault without a scope root or a shared space keeps the open path for its personal rows,
+/// though the manifest has a table that names its space, while a member row naming a space the
+/// vault does not hold is resolved and never seals into the personal space. Holding a shared
+/// space closes the open path.
+#[test]
+fn a_personal_vault_stays_open_and_never_seals_a_member_row_of_another_space() {
+    block_on(async {
+        let mut replica = Replica::anchor(0, SALT + 1).await;
+        assert!(crate::scope::all_personal(&mut replica.conn).await.unwrap());
+
+        let foreign = "00112233445566778899aabbccddeeff";
+        let own = person().public_key().contact_id();
+        let key = derived_key(MEMBER_KEY_PREFIX, &[foreign, own.as_str()]).unwrap();
+        replica.exec(&project_sql()).await;
+        replica.exec(&member_row_sql(foreign, &own, "Ana")).await;
+        let report = seal(&mut replica).await;
+        assert!(report.invalid_rows.is_empty());
+        assert_eq!(report.other_space_rows, 1);
+        let personal = replica.ctx.space;
+        assert_eq!(
+            row_space(&mut replica, PROJECTS_TABLE, PROJECT).await,
+            Some(personal)
+        );
+        assert_eq!(
+            row_space(&mut replica, MEMBERS_TABLE, key.as_str()).await,
+            None
+        );
+
+        Shared::found(&mut replica, "project-member-rows", 0x7c).await;
+        assert!(!crate::scope::all_personal(&mut replica.conn).await.unwrap());
     });
 }
 

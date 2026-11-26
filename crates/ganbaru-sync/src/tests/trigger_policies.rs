@@ -449,6 +449,8 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ),
     ("collab_placements_order_key_insert", ORDER_KEY),
     ("collab_placements_order_key_update", ORDER_KEY),
+    ("collab_space_members_sync_key_insert", SYNC_KEY),
+    ("collab_space_members_sync_key_update", SYNC_KEY),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
     (
         "chat_communication_message_revision_immutable_update",

@@ -47,7 +47,8 @@ pub(crate) struct Firewall {
     space: SpaceId,
     /// The personal space of the local vault.
     personal: Option<SpaceId>,
-    /// No scope root is recorded and no table names its space, so every home is personal.
+    /// No scope root is recorded and no shared space is held, so every row that does not name its
+    /// space is personal.
     open: bool,
     /// Spaces whose selected chain removed the local device: their captures can never seal.
     removed: BTreeSet<SpaceId>,
@@ -55,15 +56,11 @@ pub(crate) struct Firewall {
 
 impl Firewall {
     /// The firewall of a seal into `ctx.space`.
-    pub(crate) async fn load(
-        engine: &Engine,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<Self> {
+    pub(crate) async fn load(conn: &mut SqliteConnection, ctx: &SpaceContext) -> SyncResult<Self> {
         Ok(Self {
             space: ctx.space,
             personal: scope::personal_space(conn).await?,
-            open: scope::all_personal(engine, conn).await?,
+            open: scope::all_personal(conn).await?,
             removed: removed_spaces(conn).await?,
         })
     }
@@ -92,7 +89,12 @@ impl Firewall {
         consumed: &mut Vec<(i64, String)>,
         report: &mut SealReport,
     ) -> SyncResult<Vec<Change>> {
-        if self.open {
+        // A row that names its space is always resolved, so it never seals into the personal
+        // space of a vault that holds no shared space.
+        let names_space = changes
+            .iter()
+            .any(|change| scope::names_space(engine.manifest(), change.table));
+        if self.open && !names_space {
             if self.seals_personal() {
                 return Ok(changes);
             }
@@ -383,11 +385,8 @@ fn planned_step(
         ScopeRule::InSpace(column) => {
             return Ok(match planned(column) {
                 None if exists => Step::Unplanned,
-                Some(Some(Field::Blob(bytes))) => Step::Home(
-                    SpaceId::from_slice(&bytes)
-                        .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
-                ),
-                _ => Step::Home(Home::Personal),
+                Some(field) => Step::Home(scope::named_home(field.as_ref())),
+                None => Step::Home(Home::Unresolved(Unresolved::Missing)),
             });
         }
         ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,

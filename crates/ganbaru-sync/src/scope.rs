@@ -22,6 +22,19 @@ use crate::manifest::{GroupSpec, Manifest, TableSpec};
 use crate::merge::RowState;
 use crate::{hydrate, merge};
 
+/// The home a row names through its [`ScopeRule::InSpace`] column. The column holds the space id
+/// as 16 bytes or as 32 lowercase hexadecimal characters, the one canonical text form. A value
+/// that is not a well-formed id, a null, or a missing value is unresolved, never personal, so no
+/// value can pull a row into the personal space.
+pub(crate) fn named_home(field: Option<&Field>) -> Home {
+    let space = match field {
+        Some(Field::Blob(bytes)) => SpaceId::from_slice(bytes),
+        Some(Field::Text(text)) => SpaceId::from_hex(text).filter(|space| space.to_hex() == *text),
+        _ => None,
+    };
+    space.map_or(Home::Unresolved(Unresolved::Missing), Home::Space)
+}
+
 /// The space a row lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Home {
@@ -126,9 +139,7 @@ impl Resolver {
         if manifest.scopes.is_empty() {
             return Ok(Home::Personal);
         }
-        let names_space = manifest
-            .scope(table)
-            .is_some_and(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
+        let names_space = names_space(manifest, table);
         let any_scope = match self.any_scope {
             Some(any) => any,
             None => {
@@ -248,11 +259,9 @@ async fn step<S: RowSource>(
     let parents = match scope.rule {
         ScopeRule::Personal => return Ok(Step::Home(Home::Personal)),
         ScopeRule::InSpace(column) => {
-            return Ok(Step::Home(match source.field(spec, key, column).await? {
-                Some(Field::Blob(bytes)) => SpaceId::from_slice(&bytes)
-                    .map_or(Home::Unresolved(Unresolved::Missing), Home::Space),
-                _ => Home::Personal,
-            }));
+            return Ok(Step::Home(named_home(
+                source.field(spec, key, column).await?.as_ref(),
+            )));
         }
         ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
     };
@@ -568,16 +577,60 @@ pub(crate) async fn personal_space(conn: &mut SqliteConnection) -> SyncResult<Op
     }
 }
 
-/// Whether every row lives in the personal space: no scope root is recorded and no table names
-/// its space.
-pub(crate) async fn all_personal(engine: &Engine, conn: &mut SqliteConnection) -> SyncResult<bool> {
-    let any_scope: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sync_scopes)")
-        .fetch_one(&mut *conn)
-        .await?;
-    let names_space = engine
-        .manifest()
-        .scopes
-        .iter()
-        .any(|scope| matches!(scope.rule, ScopeRule::InSpace(_)));
-    Ok(!any_scope && !names_space)
+/// Whether every row that does not name its space lives in the personal space: the vault records
+/// no scope root and holds no shared space. A row of a table whose rule names its space (see
+/// [`names_space`]) is never covered, since its column may name a space the vault does not hold.
+pub(crate) async fn all_personal(conn: &mut SqliteConnection) -> SyncResult<bool> {
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sync_scopes)
+             OR EXISTS(SELECT 1 FROM sync_spaces WHERE kind = 'shared')",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(!shared)
+}
+
+/// Whether the rows of `table` name their space in a column, [`ScopeRule::InSpace`].
+pub(crate) fn names_space(manifest: &Manifest, table: TableId) -> bool {
+    manifest
+        .scope(table)
+        .is_some_and(|scope| matches!(scope.rule, ScopeRule::InSpace(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPACE: &str = "00112233445566778899aabbccddeeff";
+
+    fn text(value: &str) -> Field {
+        Field::Text(value.to_owned())
+    }
+
+    #[test]
+    fn a_canonical_hex_id_or_sixteen_bytes_names_the_space() {
+        let space = SpaceId::from_hex(SPACE).unwrap();
+        assert_eq!(named_home(Some(&text(SPACE))), Home::Space(space));
+        assert_eq!(
+            named_home(Some(&Field::Blob(space.as_bytes().to_vec()))),
+            Home::Space(space)
+        );
+    }
+
+    #[test]
+    fn a_malformed_id_is_unresolved_and_never_personal() {
+        let unresolved = Home::Unresolved(Unresolved::Missing);
+        assert_eq!(named_home(Some(&text(&SPACE.to_uppercase()))), unresolved);
+        assert_eq!(named_home(Some(&text(&SPACE[1..]))), unresolved);
+        assert_eq!(named_home(Some(&text(""))), unresolved);
+        assert_eq!(named_home(Some(&Field::Blob(vec![1, 2, 3]))), unresolved);
+    }
+
+    #[test]
+    fn a_missing_or_null_column_is_unresolved_and_never_personal() {
+        let unresolved = Home::Unresolved(Unresolved::Missing);
+        assert_eq!(named_home(None), unresolved);
+        assert_eq!(named_home(Some(&Field::Null)), unresolved);
+        assert_eq!(named_home(Some(&Field::Integer(0))), unresolved);
+    }
 }

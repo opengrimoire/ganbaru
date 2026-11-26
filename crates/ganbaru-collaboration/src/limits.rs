@@ -10,6 +10,8 @@ pub const MAX_INVITATION_LIFETIME_MS: i64 = REQUEST_TTL_DAYS * DAY_MS;
 pub const CLOCK_TOLERANCE_MS: i64 = CLOCK_TOLERANCE_DAYS * DAY_MS;
 /// Longest space title an invitation carries, in UTF-8 bytes.
 pub const MAX_TITLE_BYTES: usize = 160;
+/// The longest display name a member publishes in a space, in bytes: 40 characters of up to four bytes.
+pub const MAX_DISPLAY_NAME_BYTES: usize = 160;
 /// Most anchor endpoints an invitation carries.
 pub const MAX_ANCHOR_ENDPOINTS: usize = 4;
 /// Largest DER TLS certificate an acceptance carries, so the acceptance fits one mailbox

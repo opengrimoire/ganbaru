@@ -81,7 +81,7 @@ pub use scope_context::{
     ScopeContextAncestor, ScopeContextError, ScopeContextKind, scope_context_key,
     scope_context_of_space, write_scope_context,
 };
-pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
+pub use scopes::{ChildSpaces, RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
 pub use space_read::{
     GrantSource, Member, MemberStatus, ScopeSpace, ScopeState, SpaceInvitations, SpaceReadError,
     invitations_of_space, members_of_space, scope_of_space, space_of_scope,

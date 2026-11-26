@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
+
+describe("share summary", () => {
+  it("lists only the kinds that hold something, in display order", () => {
+    expect(summaryItems({ pages: 0, tasks: 4, channels: 1, files: 0, assetBytes: 0 })).toEqual([
+      { kind: "tasks", count: 4 },
+      { kind: "channels", count: 1 },
+    ]);
+  });
+
+  it("is empty when nothing is inside, whatever the byte count says", () => {
+    expect(summaryIsEmpty({ pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 })).toBe(true);
+    expect(summaryIsEmpty({ pages: 1, tasks: 0, channels: 0, files: 0, assetBytes: 0 })).toBe(false);
+  });
+
+  it("formats sizes with the unit that fits and nothing for no bytes", () => {
+    expect(formatAssetBytes("en", 0)).toBeNull();
+    expect(formatAssetBytes("en", Number.NaN)).toBeNull();
+    expect(formatAssetBytes("en", 512)).toBe("512 byte");
+    expect(formatAssetBytes("en", 1_500_000)).toBe("1.5 MB");
+    expect(formatAssetBytes("en", 25_000_000_000)).toBe("25 GB");
+  });
+});

@@ -133,7 +133,7 @@ describe("scoped collaboration client", () => {
     const { loadScopeAccess } = await import("./collaboration");
     const access = await loadScopeAccess(scope);
     expect(invokeMock).toHaveBeenCalledWith("collaboration_scope_access", { scope: { kind: "project", rootKey: "p1" } });
-    expect(access.members[0]).toEqual(member);
+    expect(access.members[0]).toEqual({ ...member, parentTitle: null });
     expect(access.invitations[0].state).toBe("pending");
   });
 
@@ -155,6 +155,63 @@ describe("scoped collaboration client", () => {
   ])("refuses %s", async (_label, value) => {
     const { parseScopeAccess } = await import("./collaboration");
     expect(() => parseScopeAccess(value)).toThrow();
+  });
+
+  it("sets a scope restricted and returns its access", async () => {
+    invokeMock.mockResolvedValue({ ...sharedAccess, restricted: true });
+    const { setScopeRestricted } = await import("./collaboration");
+    const access = await setScopeRestricted(scope, true);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_restricted", { request: { scope, restricted: true } });
+    expect(access.restricted).toBe(true);
+  });
+
+  it("reads a response without the restricted field as inheriting", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess(sharedAccess).restricted).toBe(false);
+    expect(() => parseScopeAccess({ ...sharedAccess, restricted: "yes" })).toThrow();
+  });
+
+  it("reads the anchoring flag, the child flag, and the parent title of inherited people", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const access = parseScopeAccess({
+      ...sharedAccess,
+      anchoredHere: false,
+      isChild: true,
+      members: [{ ...member, source: "inherited", parentTitle: "Garden" }],
+    });
+    expect(access.anchoredHere).toBe(false);
+    expect(access.isChild).toBe(true);
+    expect(access.members[0].parentTitle).toBe("Garden");
+  });
+
+  it("reads a response without the newer fields with safe defaults", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const access = parseScopeAccess(sharedAccess);
+    expect(access.anchoredHere).toBe(true);
+    expect(access.isChild).toBe(false);
+    expect(access.childSpacesOpen).toBe(false);
+    expect(parseScopeAccess({ ...sharedAccess, childSpacesOpen: true }).childSpacesOpen).toBe(true);
+    expect(() => parseScopeAccess({ ...sharedAccess, childSpacesOpen: "yes" })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, anchoredHere: 1 })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, members: [{ ...member, parentTitle: 4 }] })).toThrow();
+  });
+
+  it("reads what a first share would share", async () => {
+    const counts = { pages: 3, tasks: 12, channels: 1, files: 2, assetBytes: 4096 };
+    invokeMock.mockResolvedValue(counts);
+    const { shareSummary } = await import("./collaboration");
+    expect(await shareSummary(scope)).toEqual(counts);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share_summary", { request: { scope } });
+  });
+
+  it.each([
+    ["a negative count", { pages: -1, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
+    ["a fractional count", { pages: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0 }],
+    ["a missing count", { pages: 0, tasks: 0, channels: 0, files: 0 }],
+    ["a non-numeric size", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big" }],
+  ])("refuses a share summary with %s", async (_label, value) => {
+    const { parseShareSummary } = await import("./collaboration");
+    expect(() => parseShareSummary(value)).toThrow();
   });
 
   it("sends member changes with the scope and the person", async () => {
@@ -196,8 +253,13 @@ describe("scoped collaboration client", () => {
 
   it.each([
     ["not_shareable", "shareScope"],
+    ["child_spaces_closed", "shareScope"],
     ["no_mailbox", "issueInvitation"],
     ["has_child_spaces", "transferOwnership"],
+    ["not_child_space", "setScopeRestricted"],
+    ["membership_fixed", "setScopeRestricted"],
+    ["child_spaces_closed", "setScopeRestricted"],
+    ["child_spaces_closed", "shareScope"],
     ["not_permitted", "stopSharingScope"],
   ] as const)("surfaces the %s refusal of %s", async (code, name) => {
     invokeMock.mockRejectedValueOnce({ code, message: "refused" });
@@ -205,7 +267,9 @@ describe("scoped collaboration client", () => {
     const call =
       name === "shareScope" || name === "stopSharingScope"
         ? client[name](scope)
-        : name === "issueInvitation"
+        : name === "setScopeRestricted"
+          ? client.setScopeRestricted(scope, true)
+          : name === "issueInvitation"
           ? client.issueInvitation(scope, member.personKey, { title: "Plans", capabilities: [], accessEndsAt: null })
           : client[name](scope, member.personKey);
     await expect(call).rejects.toMatchObject({ code });

@@ -14,7 +14,7 @@ use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
-    AnchorAddress, CollaborationRecords, GrantSource, InvitationDraft, InvitationId,
+    AnchorAddress, ChildSpaces, CollaborationRecords, GrantSource, InvitationDraft, InvitationId,
     InviteeStanding, InviterDevice, InviterStanding, IssuedState, Member, MemberStatus,
     PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes, SignedInvitation,
     invitation_message, invitations_of_space, key_hue, members_of_space, space_of_scope,
@@ -24,7 +24,8 @@ use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync::{AuthorizationView, Engine};
 use ganbaru_sync_contracts::{
     AccessLevel, Capabilities, DeviceKeyPair, Entry, PersonAccess, PersonRemove, RowKey, ScopeKind,
-    ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, derived_key,
+    ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, SpaceMembership,
+    derived_key,
 };
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,15 @@ impl ScopeTarget {
         Ok(Self {
             kind,
             root_key: request.root_key.clone(),
+        })
+    }
+
+    /// The scope root the sync engine names.
+    pub(super) fn root(&self) -> Result<ScopeRoot, CollaborationError> {
+        Ok(ScopeRoot {
+            kind: self.kind,
+            key: RowKey::new(self.root_key.clone())
+                .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?,
         })
     }
 }
@@ -316,6 +326,18 @@ pub struct ScopeAccessView {
     /// The caller's own capabilities, empty unless shared.
     own_capabilities: Vec<&'static str>,
     is_owner: bool,
+    /// Whether the scope is a space inside another shared space.
+    is_child: bool,
+    /// Whether the scope is a child space that only its own list reaches, rather than one
+    /// following its parent's members.
+    restricted: bool,
+    /// Whether this device anchors the scope's space, so invitations, stopping, and transfer
+    /// run here.
+    anchored_here: bool,
+    /// Whether this build founds a space inside a shared space, so the interface can explain a
+    /// closed build instead of offering to share or restrict a scope inside one. Set whatever
+    /// the scope's sharing.
+    child_spaces_open: bool,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
 }
@@ -329,7 +351,11 @@ pub struct ScopeMemberView {
     hue: u16,
     name_source: &'static str,
     status: &'static str,
+    /// `owner`, `direct`, or `inherited`.
     source: &'static str,
+    /// The parent scope's title for an inherited grant, `None` otherwise or when this device
+    /// does not hold the parent.
+    parent_title: Option<String>,
     level: Option<&'static str>,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
@@ -373,8 +399,13 @@ fn member_view(
     space: SpaceId,
     people: &PeopleSources,
     caller: &PersonPublicKey,
+    parent_titles: &BTreeMap<SpaceId, String>,
 ) -> ScopeMemberView {
     let person = people.resolve_in(Some(space), &member.person);
+    let parent_title = match member.source {
+        GrantSource::Inherited { parent } => parent_titles.get(&parent).cloned(),
+        GrantSource::Owner | GrantSource::Direct => None,
+    };
     ScopeMemberView {
         person_key: member.person.to_text(),
         name: person.name,
@@ -391,6 +422,7 @@ fn member_view(
             GrantSource::Direct => "direct",
             GrantSource::Inherited { .. } => "inherited",
         },
+        parent_title,
         level: member.level.map(level_name),
         capabilities: capability_names(member.capabilities),
         access_ends_at: member.access_end_ms.and_then(time_text),
@@ -406,6 +438,7 @@ pub(super) async fn access_view(
     scope: &ScopeTarget,
     caller: &PersonPublicKey,
     people: &PeopleSources,
+    child_spaces: ChildSpaces,
     now_ms: i64,
 ) -> Result<ScopeAccessView, CollaborationError> {
     let found = space_of_scope(pool, scope.kind, &scope.root_key)
@@ -421,15 +454,29 @@ pub(super) async fn access_view(
             sharing,
             own_capabilities: Vec::new(),
             is_owner: false,
+            is_child: false,
+            restricted: false,
+            anchored_here: false,
+            child_spaces_open: child_spaces.is_open(),
             members: Vec::new(),
             invitations: Vec::new(),
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
+    let tree = space_standing(pool, &standing.space).await?;
+    let mut parent_titles = BTreeMap::new();
+    for member in &standing.members {
+        if let GrantSource::Inherited { parent } = member.source
+            && !parent_titles.contains_key(&parent)
+            && let Some(title) = space_title(pool, &parent).await?
+        {
+            parent_titles.insert(parent, title);
+        }
+    }
     let members = standing
         .members
         .iter()
-        .map(|member| member_view(member, standing.space, people, caller))
+        .map(|member| member_view(member, standing.space, people, caller, &parent_titles))
         .collect();
     let sees_invitations = standing.member.capabilities.grants(Capabilities::INVITE)
         || standing
@@ -471,9 +518,38 @@ pub(super) async fn access_view(
         sharing,
         own_capabilities: capability_names(standing.member.capabilities),
         is_owner: standing.is_owner(),
+        is_child: tree.child_membership.is_some(),
+        restricted: tree.child_membership == Some(SpaceMembership::Explicit),
+        anchored_here: tree.anchored_here,
+        child_spaces_open: child_spaces.is_open(),
         members,
         invitations,
     })
+}
+
+/// The title of the scope `space` shares as this vault holds it: a project's or channel's
+/// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
+/// space, its title is empty, or the scope is a conversation, which has no title.
+async fn space_title(pool: &SqlitePool, space: &SpaceId) -> Result<Option<String>, String> {
+    let Some((kind, root_key)) = ganbaru_collaboration::scope_of_space(pool, space)
+        .await
+        .map_err(|error| format!("read the parent scope: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let query = match kind {
+        ScopeKind::Project => "SELECT name FROM projects WHERE id = ?",
+        ScopeKind::NotesFolder => "SELECT name FROM notes_folders WHERE id = ?",
+        ScopeKind::NotesPage => "SELECT title FROM notes_pages WHERE id = ?",
+        ScopeKind::ChatChannel => "SELECT name FROM chat_channels WHERE id = ?",
+        ScopeKind::ChatConversation => return Ok(None),
+    };
+    let title: Option<String> = sqlx::query_scalar(query)
+        .bind(&root_key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the parent scope's title: {error}"))?;
+    Ok(title.filter(|title| !title.trim().is_empty()))
 }
 
 /// The published member rows of `space`, keyed by person id.
@@ -665,7 +741,86 @@ pub async fn collaboration_scope_access<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?
         .map(|found| found.space);
     let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
-    access_view(&pool, &target, &own, &people, now_ms).await
+    access_view(
+        &pool,
+        &target,
+        &own,
+        &people,
+        ChildSpaces::released(),
+        now_ms,
+    )
+    .await
+}
+
+/// What sharing a scope shares, counted before or after it is shared.
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareSummaryView {
+    /// Notes pages under the scope root.
+    pages: u64,
+    /// Project tasks under the scope root.
+    tasks: u64,
+    /// Chat channels under the scope root.
+    channels: u64,
+    /// Distinct managed asset files the scope's rows reference.
+    files: u64,
+    /// Total size of those files in bytes.
+    asset_bytes: u64,
+}
+
+/// A request naming one scope.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeOnlyRequest {
+    scope: ScopeRequest,
+}
+
+/// Counts what sharing the scope would share, or shares now: its pages, tasks, channels, and
+/// the managed files its rows reference.
+#[tauri::command]
+pub async fn collaboration_share_summary<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeOnlyRequest,
+) -> Result<ShareSummaryView, CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    share_summary(&pool, &target).await
+}
+
+/// The counts of [`collaboration_share_summary`], from the rows whose scope walk passes the
+/// root, the same rows a share moves. A root the sync engine has not homed counts nothing.
+pub(super) async fn share_summary(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+) -> Result<ShareSummaryView, CollaborationError> {
+    let root = target.root()?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let contents = Engine::vault()
+        .scope_contents(&mut conn, &root)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the scope's rows: {error}")))?
+        .unwrap_or_default();
+    let count = |table: &str| {
+        contents
+            .rows
+            .iter()
+            .filter(|(name, _)| *name == table)
+            .count() as u64
+    };
+    Ok(ShareSummaryView {
+        pages: count("notes_pages"),
+        tasks: count("project_tasks"),
+        channels: count("chat_channels"),
+        files: contents.assets.len() as u64,
+        asset_bytes: contents
+            .assets
+            .iter()
+            .map(|asset| u64::from(asset.byte_size()))
+            .sum(),
+    })
 }
 
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
@@ -792,8 +947,9 @@ pub(super) fn plan_withdraw(
 }
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
-/// scope kinds, which open none in a release build, so the command refuses there before
-/// anything is written.
+/// scope kinds, which open none in a release build, so the command refuses there before anything
+/// is written. A scope whose root lives in a shared space would become a child space of it, which
+/// no build founds yet: see [`ChildSpaces`].
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
@@ -801,11 +957,14 @@ pub async fn collaboration_share<R: Runtime>(
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
     let shared = share(
         &pool,
         app.state::<SyncRuntime>().inner(),
         &target,
+        &own,
         &ShareableScopes::released(),
+        ChildSpaces::released(),
     )
     .await;
     emit_changed(&app);
@@ -813,14 +972,50 @@ pub async fn collaboration_share<R: Runtime>(
 }
 
 /// The share: a kind the build does not open is not shareable and a scope that already belongs
-/// to a space is refused, both before anything is asked; otherwise the coordinator's sync pass
-/// founds the space, refusing a root whose rows its baseline cannot restate.
+/// to a space is refused, both before anything is asked. A root in the personal space founds a
+/// top-level space; a root in a shared space founds an `inherit` child of it when
+/// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
+/// refusing a root whose rows its baseline cannot restate.
 pub(super) async fn share(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
     target: &ScopeTarget,
+    caller: &PersonPublicKey,
     scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
+    let root = unshared_root(pool, target, scopes).await?;
+    match shared_parent(pool, &root).await? {
+        None => {
+            let founded = runtime.request_shared_space(root)?;
+            let charter = pass_answer(founded, "found the shared space").await?;
+            publish_context(pool, &charter).await;
+            Ok(())
+        }
+        Some(parent) => {
+            found_child(
+                pool,
+                runtime,
+                root,
+                &parent,
+                caller,
+                SpaceMembership::Inherit,
+                child_spaces,
+            )
+            .await
+        }
+    }
+}
+
+/// The root of `target` once checked shareable: a kind the build does not open is
+/// [`NotShareable`], and a scope that already belongs to a space is refused.
+///
+/// [`NotShareable`]: CollaborationError::NotShareable
+async fn unshared_root(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    scopes: &ShareableScopes,
+) -> Result<ScopeRoot, CollaborationError> {
     if !scopes.allows(target.kind) {
         return Err(CollaborationError::NotShareable(format!(
             "{} scopes cannot be shared in this build",
@@ -836,20 +1031,277 @@ pub(super) async fn share(
             "the scope is already shared".to_string(),
         ));
     }
-    let root = ScopeRoot {
-        kind: target.kind,
-        key: RowKey::new(target.root_key.clone())
-            .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?,
-    };
-    let founded = runtime.request_shared_space(root)?;
-    let charter = pass_answer(founded, "found the shared space").await?;
-    // The space exists either way; a context the write misses follows on the next pass.
+    target.root()
+}
+
+/// The shared space a scope's root row lives in, with that space's own scope, read from the
+/// sync engine's merge state. `None` when the root lives in the personal space or the engine
+/// has not homed it yet.
+pub(super) struct SharedParent {
+    space: SpaceId,
+    scope: ScopeTarget,
+}
+
+/// Where `root` lives when that is an active shared space this vault holds.
+async fn shared_parent(
+    pool: &SqlitePool,
+    root: &ScopeRoot,
+) -> Result<Option<SharedParent>, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let home = Engine::vault()
+        .root_home(&mut conn, root)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the scope's home: {error}")))?;
+    drop(conn);
+    let Some(space) = home else { return Ok(None) };
+    let shared: Option<String> =
+        sqlx::query_scalar("SELECT state FROM sync_spaces WHERE space_id = ? AND kind = 'shared'")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| {
+                CollaborationError::Failed(format!("read the scope's space: {error}"))
+            })?;
+    match shared.as_deref() {
+        None => return Ok(None),
+        Some("active") => {}
+        Some(_) => {
+            return Err(CollaborationError::Refused(
+                "the shared space the scope lives in is closed".to_string(),
+            ));
+        }
+    }
+    let (kind, root_key) = ganbaru_collaboration::scope_of_space(pool, &space)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?
+        .ok_or_else(|| {
+            CollaborationError::Failed("the shared space the scope lives in has no root".into())
+        })?;
+    Ok(Some(SharedParent {
+        space,
+        scope: ScopeTarget { kind, root_key },
+    }))
+}
+
+/// Founds `root` as a child space of `parent` with `membership`. The founding is a child space
+/// entry the parent's anchor signs with the parent's admin key, so the caller must own the
+/// parent and this device must anchor it; the caller also needs the manage space capability
+/// there, which the owner holds. A parent member who is not its owner cannot found one: the
+/// replica refuses a founder other than the parent's owner
+/// (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`, `bind_log`).
+///
+/// A closed `child_spaces` switch, which every release build has, is [`ChildSpacesClosed`]
+/// before anything is checked, asked, or written.
+///
+/// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+async fn found_child(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    root: ScopeRoot,
+    parent: &SharedParent,
+    caller: &PersonPublicKey,
+    membership: SpaceMembership,
+    child_spaces: ChildSpaces,
+) -> Result<(), CollaborationError> {
+    if !child_spaces.is_open() {
+        return Err(CollaborationError::ChildSpacesClosed(
+            "a scope inside a shared space cannot be shared on its own in this build".to_string(),
+        ));
+    }
+    let standing = require_capability(
+        pool,
+        &parent.scope,
+        caller,
+        Capabilities::MANAGE_SPACE,
+        now_ms(),
+    )
+    .await?;
+    if !standing.is_owner() {
+        return Err(CollaborationError::NotPermitted(
+            "only the owner of the shared space founds a space inside it".to_string(),
+        ));
+    }
+    if !anchors_space(pool, &parent.space).await? {
+        return Err(CollaborationError::Refused(
+            "a space inside a shared space is founded on the device that anchors it".to_string(),
+        ));
+    }
+    let founded = runtime.request_child_space(root, parent.space, membership, child_spaces)?;
+    let charter = pass_answer(founded, "found the child space").await?;
+    publish_context(pool, &charter).await;
+    Ok(())
+}
+
+/// Publishes the context of a space just founded. The space exists either way; a context the
+/// write misses follows on the next pass.
+async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
     if let Err(error) =
         super::scope_context::publish_space_context(pool, &charter.charter.space).await
     {
         eprintln!("collaboration: scope context of the shared space: {error}");
     }
-    Ok(())
+}
+
+/// Makes a scope inside a shared space restricted, so only the people its own list names reach
+/// it, or back to following the parent's members. A scope that is not yet a child space would
+/// be founded as one with the requested membership, which no build does yet: see
+/// [`ChildSpaces`]. Returns the scope access afterwards.
+#[tauri::command]
+pub async fn collaboration_set_restricted<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeRestrictedRequest,
+) -> Result<ScopeAccessView, CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, name) = own_person(&app, &pool).await?;
+    let changed = set_restricted(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        &target,
+        request.restricted,
+        &own,
+        &ShareableScopes::released(),
+        ChildSpaces::released(),
+    )
+    .await;
+    emit_changed(&app);
+    changed?;
+    let now_ms = now_ms();
+    let space = space_of_scope(&pool, target.kind, &target.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?
+        .map(|found| found.space);
+    let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
+    access_view(
+        &pool,
+        &target,
+        &own,
+        &people,
+        ChildSpaces::released(),
+        now_ms,
+    )
+    .await
+}
+
+/// A request to make a scope restricted or have it follow its parent's members.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeRestrictedRequest {
+    scope: ScopeRequest,
+    restricted: bool,
+}
+
+/// The membership change: a scope already a child space in the requested mode is left as it
+/// is, a child space in the other mode is [`MembershipFixed`], and a top-level shared space or
+/// a scope in no shared space is [`NotChildSpace`]. A scope inside a shared space that is not
+/// yet a space of its own is founded as a child with the requested membership when
+/// `child_spaces` is open, and is [`ChildSpacesClosed`] otherwise.
+///
+/// [`MembershipFixed`]: CollaborationError::MembershipFixed
+/// [`NotChildSpace`]: CollaborationError::NotChildSpace
+/// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+pub(super) async fn set_restricted(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    target: &ScopeTarget,
+    restricted: bool,
+    caller: &PersonPublicKey,
+    scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
+) -> Result<(), CollaborationError> {
+    let wanted = if restricted {
+        SpaceMembership::Explicit
+    } else {
+        SpaceMembership::Inherit
+    };
+    let found = space_of_scope(pool, target.kind, &target.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    if let Some(found) = found {
+        if found.state == ScopeState::Pending {
+            return Err(CollaborationError::Refused(
+                "the scope is still being shared".to_string(),
+            ));
+        }
+        require_capability(pool, target, caller, Capabilities::MANAGE_SPACE, now_ms()).await?;
+        let standing = space_standing(pool, &found.space).await?;
+        let Some(membership) = standing.child_membership else {
+            return Err(CollaborationError::NotChildSpace(
+                "a top-level shared space has no parent to follow".to_string(),
+            ));
+        };
+        if membership == wanted {
+            return Ok(());
+        }
+        // `check_parent` in crates/ganbaru-sync/src/authorization.rs refuses a second parent
+        // entry and a second bind of a root is refused as taken, so a child space keeps the
+        // membership its founding entry carries.
+        return Err(CollaborationError::MembershipFixed(
+            "a space inside a shared space keeps the membership it was founded with".to_string(),
+        ));
+    }
+    let root = unshared_root(pool, target, scopes).await?;
+    let Some(parent) = shared_parent(pool, &root).await? else {
+        return Err(CollaborationError::NotChildSpace(
+            "the scope does not live in a shared space".to_string(),
+        ));
+    };
+    found_child(pool, runtime, root, &parent, caller, wanted, child_spaces).await
+}
+
+/// How a held space sits in the space tree, as this device records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SpaceStanding {
+    /// The membership of a child space, `None` for a top-level space.
+    pub child_membership: Option<SpaceMembership>,
+    /// Whether this device anchors the space.
+    pub anchored_here: bool,
+}
+
+/// The standing of `space` in this vault: whether its parent is itself a shared space, and
+/// whether this device anchors it. A space this device does not record stands as top-level and
+/// anchored elsewhere.
+pub(super) async fn space_standing(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<SpaceStanding, CollaborationError> {
+    let row = sqlx::query(
+        "SELECT s.membership,
+                parent.kind = 'shared' AS nested,
+                s.state = 'active' AND s.anchor_device_id IS NOT NULL
+                    AND s.anchor_device_id = s.local_device_id AS anchors
+         FROM sync_spaces s
+         LEFT JOIN sync_spaces parent ON parent.space_id = s.parent_space_id
+         WHERE s.space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| CollaborationError::Failed(format!("read the space standing: {error}")))?;
+    let Some(row) = row else {
+        return Ok(SpaceStanding {
+            child_membership: None,
+            anchored_here: false,
+        });
+    };
+    let nested = row.get::<Option<bool>, _>("nested").unwrap_or(false);
+    let child_membership = match (nested, row.get::<String, _>("membership").as_str()) {
+        (false, _) => None,
+        (true, "inherit") => Some(SpaceMembership::Inherit),
+        (true, "explicit") => Some(SpaceMembership::Explicit),
+        (true, other) => {
+            return Err(CollaborationError::Failed(format!(
+                "a space records an unknown membership {other:?}"
+            )));
+        }
+    };
+    Ok(SpaceStanding {
+        child_membership,
+        anchored_here: row.get("anchors"),
+    })
 }
 
 /// Waits for the sync pass to answer a request: the pass's own refusal is [`Refused`], and a

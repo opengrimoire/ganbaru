@@ -85,17 +85,58 @@ impl Engine {
         .await?;
         let mut assets = Vec::with_capacity(rows.len());
         for row in rows {
-            let name: String = row.try_get(0)?;
-            let class = self
-                .asset_class(&name)
-                .ok_or_else(|| corrupt("an indexed asset of an unknown class"))?;
-            let size = u32::try_from(row.try_get::<i64, _>(3)?)
-                .map_err(|_| corrupt("an indexed asset size out of range"))?;
-            let asset = AssetRef::new(class, row.try_get(1)?, row.try_get(2)?, size)
-                .map_err(|error| corrupt(format!("an indexed asset: {error}")))?;
-            assets.push(asset);
+            assets.push(self.indexed_asset(&row)?);
         }
         Ok(assets)
+    }
+
+    /// Every distinct asset the live versions of `rows` reference, as table id and key, ordered
+    /// by class name, digest, content type, and size. Empty unless the reach index was built
+    /// under the engine's asset groups.
+    pub(crate) async fn row_assets(
+        &self,
+        conn: &mut SqliteConnection,
+        rows: &[(i64, String)],
+    ) -> SyncResult<Vec<AssetRef>> {
+        if rows.is_empty() || !self.asset_index_current(conn).await? {
+            return Ok(Vec::new());
+        }
+        let mut found = std::collections::BTreeMap::new();
+        for (table, key) in rows {
+            let indexed = sqlx::query(
+                "SELECT DISTINCT a.class, a.sha256, a.content_type, a.byte_size
+                 FROM sync_version_assets a
+                 JOIN sync_rows r ON r.table_id = a.table_id AND r.row_key = a.row_key
+                 WHERE a.table_id = ? AND a.row_key = ? AND r.state = 'live'",
+            )
+            .bind(table)
+            .bind(key)
+            .fetch_all(&mut *conn)
+            .await?;
+            for row in indexed {
+                let asset = self.indexed_asset(&row)?;
+                let order = (
+                    asset.class.name,
+                    asset.sha256.clone(),
+                    asset.content_type.clone(),
+                    asset.byte_size,
+                );
+                found.insert(order, asset);
+            }
+        }
+        Ok(found.into_values().collect())
+    }
+
+    /// One row of the reach index as an asset reference.
+    fn indexed_asset(&self, row: &sqlx::sqlite::SqliteRow) -> SyncResult<AssetRef> {
+        let name: String = row.try_get(0)?;
+        let class = self
+            .asset_class(&name)
+            .ok_or_else(|| corrupt("an indexed asset of an unknown class"))?;
+        let size = u32::try_from(row.try_get::<i64, _>(3)?)
+            .map_err(|_| corrupt("an indexed asset size out of range"))?;
+        AssetRef::new(class, row.try_get(1)?, row.try_get(2)?, size)
+            .map_err(|error| corrupt(format!("an indexed asset: {error}")))
     }
 
     /// The registered class named `name`.

@@ -1,7 +1,47 @@
 /**
- * Shared vocabulary for the Contacts experience: roles, capabilities, invitation states, sharing options, and the
- * placeholder shown behind the blurred contact card. docs/features/collaboration/README.md owns the product rules.
+ * Shared vocabulary for the Contacts and sharing experience: the access ladder every Share dialog uses, the role
+ * vocabulary the invitation mock still reads, and the placeholder shown behind the blurred contact card.
+ * docs/features/collaboration/README.md owns the product rules.
  */
+
+import { COLLABORATION_CAPABILITIES, type AccessLevel, type CollaborationCapability } from "$lib/api/collaboration";
+
+/** Levels a person can be invited with or moved to; ownership is transferred, never granted. */
+export const GRANTABLE_ACCESS_LEVELS = ["can_view", "can_comment", "can_edit", "full_access"] as const satisfies readonly AccessLevel[];
+export type GrantableAccessLevel = (typeof GRANTABLE_ACCESS_LEVELS)[number];
+
+/** Level an invitation offers until the inviter chooses another. */
+export const DEFAULT_INVITE_LEVEL: GrantableAccessLevel = "can_edit";
+
+/** Capabilities each level grants, mirroring the presets in `ganbaru-sync-contracts`. */
+const LEVEL_CAPABILITIES: Readonly<Record<AccessLevel, readonly CollaborationCapability[]>> = {
+  can_view: [],
+  can_comment: ["comment"],
+  can_edit: ["comment", "edit_tasks", "edit_notes"],
+  full_access: COLLABORATION_CAPABILITIES,
+  owner: COLLABORATION_CAPABILITIES,
+};
+
+/** The capabilities a level grants, in the canonical capability order. */
+export function capabilitiesForLevel(level: AccessLevel): CollaborationCapability[] {
+  return [...LEVEL_CAPABILITIES[level]];
+}
+
+/** The grantable level whose preset equals `capabilities` exactly, or null for a custom set. */
+export function levelForCapabilities(capabilities: readonly CollaborationCapability[]): GrantableAccessLevel | null {
+  const held = new Set(capabilities);
+  return (
+    GRANTABLE_ACCESS_LEVELS.find((level) => {
+      const preset = LEVEL_CAPABILITIES[level];
+      return preset.length === held.size && preset.every((capability) => held.has(capability));
+    }) ?? null
+  );
+}
+
+/** Narrows text such as a select value to a grantable level. */
+export function readGrantableLevel(value: string): GrantableAccessLevel | null {
+  return GRANTABLE_ACCESS_LEVELS.find((level) => level === value) ?? null;
+}
 
 export const MEMBER_ROLES = ["owner", "administrator", "member", "guest", "custom"] as const;
 export type MemberRole = (typeof MEMBER_ROLES)[number];

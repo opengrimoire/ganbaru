@@ -9,6 +9,9 @@
 //!   the accepting device drives or leaves the join.
 //! - Access changes, removal, withdrawal, sharing, stopping, and ownership transfer queue a
 //!   space proposal, and only the desktop sync service takes space proposals.
+//! - Invitation notices are claimed and shown only on a desktop. The phone receives no
+//!   invitation itself, and claiming here would mark invitations announced that no
+//!   notification showed.
 //!
 //! The registration test in `runtime/tests.rs` checks that every desktop collaboration command
 //! is either registered on Android or refused here.
@@ -68,4 +71,9 @@ desktop_only!(
     collaboration_pending_approvals,
     /// Approving or declining a redemption.
     collaboration_approve,
+    /// Claiming invitation notices, which only a desktop shows.
+    collaboration_claim_invitation_notices,
+    /// Showing an invitation notice: the Android notifications plugin has no collaboration
+    /// channel or open target yet.
+    show_collaboration_notification,
 );

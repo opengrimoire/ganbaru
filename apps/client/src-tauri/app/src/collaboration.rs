@@ -17,6 +17,7 @@ pub(crate) mod commands;
 pub(crate) mod mailbox;
 #[cfg(mobile)]
 pub(crate) mod mobile;
+pub(crate) mod notices;
 #[cfg(desktop)]
 mod pass;
 #[cfg(desktop)]

@@ -53,6 +53,8 @@ Invitations can only be addressed to contacts with the invite permission, so the
 
 An invitation is pending until it is accepted, declined, revoked by the sender, or expires. Today the invitation and its acceptance lapse after at most seven days, and a lapsed invitation ends the invitee's join, but the admission it left in the space log stays until a member who manages members removes it. Pending invitations are visible to both sides: the recipient in Settings > Contacts, the sender in the member list of the space with a pending marker. Declining sends no reason, and the sender is told only that the invitation was declined.
 
+A desktop announces each presented invitation with one system notification, once per device, including invitations that arrived while the app was closed; opening it shows the invitation. Invitation notifications are a portable on or off choice, whether a notice names the scope and the inviter is a device choice, and nothing is announced during a Focus phase on that device until it ends. Held invitations are never announced. Android shows no invitation notifications yet.
+
 Acceptance depends on the space, because consent is given once at the level where it matters:
 
 - **Group and project:** explicit acceptance, with the role and history boundary shown before accepting.

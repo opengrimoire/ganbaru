@@ -92,7 +92,7 @@ pub(super) fn invitation_id_text(id: &InvitationId) -> String {
         .collect()
 }
 
-fn scope_kind_name(kind: ScopeKind) -> &'static str {
+pub(super) fn scope_kind_name(kind: ScopeKind) -> &'static str {
     match kind {
         ScopeKind::Project => "project",
         ScopeKind::NotesFolder => "notes_folder",
@@ -154,6 +154,19 @@ pub(super) fn join_view(status: &JoinStatus, on_this_device: bool) -> Invitation
     }
 }
 
+/// The contact row of `person` while that person is an active contact.
+pub(super) async fn active_contact(
+    pool: &SqlitePool,
+    person: &ganbaru_contacts::PersonPublicKey,
+) -> Result<Option<contact_store::ContactRow>, String> {
+    Ok(contact_store::contact_by_key(pool, &person.to_text())
+        .await?
+        .filter(|contact| {
+            contact_store::ContactState::parse(&contact.state)
+                == Some(contact_store::ContactState::Active)
+        }))
+}
+
 /// Every received invitation the person may see, newest expiry first. Invitations dropped
 /// because their sender is blocked are never listed.
 pub(super) async fn invitation_views(
@@ -171,12 +184,8 @@ pub(super) async fn invitation_views(
     for entry in entries {
         let offered = &entry.invitation.invitation;
         let inviter = offered.inviter();
-        let inviter_name = contact_store::contact_by_key(pool, &inviter.to_text())
+        let inviter_name = active_contact(pool, &inviter)
             .await?
-            .filter(|contact| {
-                contact_store::ContactState::parse(&contact.state)
-                    == Some(contact_store::ContactState::Active)
-            })
             .map(|contact| contact.display_name);
         let expires_at = time_text(offered.expires_at_ms);
         let access_ends_at = offered.access_end_ms.map(time_text);

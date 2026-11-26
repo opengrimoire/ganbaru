@@ -561,6 +561,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::mobile::collaboration_pending_approvals,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_approve,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_claim_invitation_notices,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::show_collaboration_notification,
             profile_images::profile_image_asset_data_url,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_delete_file,

@@ -220,7 +220,43 @@ export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
 }
 
-export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
+/** Emitted with `{ invitationId }` when the person opens an invitation notification. */
+export const COLLABORATION_NOTIFICATION_OPEN_EVENT = "collaboration-notification-open";
+
+/** One received invitation to announce; names are null when notification content is hidden. */
+export interface InvitationNotice {
+  id: string;
+  title: string | null;
+  inviterName: string | null;
+  scopeKind: SharedScopeKind | null;
+}
+
+function readInvitationNotice(value: unknown, label: string): InvitationNotice {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    title: readNullable(record.title, `${label}.title`, readString),
+    inviterName: readNullable(record.inviterName, `${label}.inviterName`, readString),
+    scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
+      readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
+    ),
+  };
+}
+
+/** Parses the notices `collaboration_claim_invitation_notices` returns. */
+export function parseInvitationNotices(value: unknown): InvitationNotice[] {
+  return readArray(value, "invitation notices", readInvitationNotice);
+}
+
+/**
+ * Claims the invitations this device has not announced yet, marking them announced. Returns none
+ * during Focus or when invitation notifications are off; refuses with `desktop_only` on Android.
+ */
+export function claimInvitationNotices(): Promise<InvitationNotice[]> {
+  return invokeCollaboration("collaboration_claim_invitation_notices", parseInvitationNotices);
+}
+
+export const SCOPE_SHARING_STATES =["private", "pending", "shared"] as const;
 export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;

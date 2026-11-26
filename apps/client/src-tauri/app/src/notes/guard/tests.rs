@@ -5,6 +5,9 @@
 use super::*;
 use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_notes::models::{
+    NoteDuplicatePage, NoteMovePage, NotePageCreate, NotePageUpdate, NoteParent, OptionalJsonValue,
+};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -618,6 +621,7 @@ const UNGUARDED: &[&str] = &[
     "notes_page_location",
     "notes_page_shared_roots",
     "notes_page_move_spaces",
+    "notes_block_move_crosses_spaces",
     "notes_list_mention_scope",
     "notes_search",
     "notes_list_page_aliases",
@@ -772,4 +776,299 @@ async fn a_move_across_a_space_boundary_is_refused_and_a_root_moves_freely() {
     assert!(!crosses(Item::page("n1"), &[Item::page("mine")]).await);
     let refused = refuse_move_across_spaces(&pool, &Item::page("n2"), &[Item::page("mine")]).await;
     assert_eq!(refused, Err(ACROSS_SPACES.to_string()));
+}
+
+async fn set_local_person(pool: &SqlitePool, who: u8) {
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, '2026-11-26T00:00:00.000Z')",
+    )
+    .bind(person(who).to_text())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn move_spaces_names_both_sides_and_judges_the_copy() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    sqlx::query("UPDATE notes_pages SET title = 'Team plans' WHERE id = 'n1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    insert_page(&pool, "mine", None).await;
+    set_local_person(&pool, 3).await;
+
+    assert_eq!(
+        move_spaces(&pool, "n2", &[Item::page("n1")]).await.unwrap(),
+        None,
+        "a move inside one space"
+    );
+    let entering = move_spaces(&pool, "mine", &[Item::page("n1")])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(entering.verdict, CopyVerdict::Allowed);
+    assert_eq!(entering.leaving, None);
+    assert_eq!(
+        entering.entering,
+        Some(SpaceSummary {
+            title: Some("Team plans".to_string()),
+            other_people: 3,
+        })
+    );
+    let leaving = move_spaces(&pool, "n2", &[]).await.unwrap().unwrap();
+    assert_eq!(leaving.verdict, CopyVerdict::Allowed);
+    assert_eq!(leaving.entering, None);
+    assert_eq!(leaving.leaving.unwrap().other_people, 3);
+
+    // The person identity never changes in a vault, so another person reads a fresh one.
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    set_local_person(&pool, 2).await;
+    for (page, destination) in [("mine", vec![Item::page("n1")]), ("n2", vec![])] {
+        let judged = move_spaces(&pool, page, &destination)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(judged.verdict, CopyVerdict::NotPermitted, "{page}");
+    }
+}
+
+async fn ids_of(pool: &SqlitePool, query: &'static str, page: &str) -> Vec<String> {
+    sqlx::query_scalar(query)
+        .bind(page)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_copy_into_a_shared_space_gets_fresh_rows_in_that_space_with_its_assets() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    set_local_person(&pool, 3).await;
+    let source = "44444444-4444-4444-8444-444444444444";
+    let nested = "55555555-5555-4555-8555-555555555555";
+    for (page, block, parent) in [
+        (source, "66666666-6666-4666-8666-666666666666", None),
+        (nested, "77777777-7777-4777-8777-777777777777", Some(source)),
+    ] {
+        ganbaru_notes::writes::create_page(
+            &pool,
+            NotePageCreate {
+                id: page.to_string(),
+                title: "Plan".to_string(),
+                parent: match parent {
+                    Some(page_id) => NoteParent::PageId {
+                        page_id: page_id.to_string(),
+                    },
+                    None => NoteParent::Workspace { workspace: true },
+                },
+                folder_id: None,
+                project_id: None,
+                first_block_id: block.to_string(),
+                after_block_id: None,
+                properties: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let sha = "b".repeat(64);
+    let icon = serde_json::json!({
+        "type": "file",
+        "file": {
+            "url": format!("ganbaru-asset:notes/page-icons/{sha}.png"),
+            "name": "plan.png",
+            "content_type": "image/png",
+            "byte_size": 42,
+            "sha256": sha,
+            "ganbaru_asset_path": format!("notes/page-icons/{sha}.png")
+        }
+    });
+    ganbaru_notes::writes::update_page(
+        &pool,
+        source,
+        NotePageUpdate {
+            title: None,
+            parent: None,
+            properties: None,
+            icon: OptionalJsonValue::Value(icon),
+            cover: OptionalJsonValue::Unset,
+        },
+    )
+    .await
+    .unwrap();
+    // Copies land under a page inside the shared space, since page ids in a write are UUIDs.
+    let target = "88888888-8888-4888-8888-888888888888";
+    insert_page(&pool, target, Some("n1")).await;
+    let destination = [Item::page(target)];
+    assert!(
+        move_spaces(&pool, source, &destination)
+            .await
+            .unwrap()
+            .is_some_and(|judged| judged.verdict == CopyVerdict::Allowed)
+    );
+    refuse_copy_over_shared_subpages(&pool, source, &destination)
+        .await
+        .unwrap();
+
+    let copy = ganbaru_notes::writes::duplicate_page(
+        &pool,
+        source,
+        NoteDuplicatePage {
+            title: None,
+            destination: Some(NoteMovePage {
+                parent: NoteParent::PageId {
+                    page_id: target.to_string(),
+                },
+                folder_id: None,
+            }),
+        },
+    )
+    .await
+    .unwrap();
+    let copy = serde_json::to_value(copy).unwrap();
+    let copy_id = copy["page"]["id"].as_str().unwrap().to_string();
+    let subpages = "SELECT id FROM notes_pages WHERE parent_page_id = ? ORDER BY id";
+    let copied_child = ids_of(&pool, subpages, &copy_id).await;
+    assert_eq!(copied_child.len(), 1, "the subpage is copied too");
+    let rows = [source, nested, copy_id.as_str(), copied_child[0].as_str()];
+    let unique: std::collections::BTreeSet<_> = rows.iter().collect();
+    assert_eq!(unique.len(), rows.len(), "fresh page ids");
+    let blocks = "SELECT id FROM notes_blocks WHERE page_id = ? ORDER BY id";
+    for (original, copied) in [(source, copy_id.as_str()), (nested, &copied_child[0])] {
+        let original_blocks = ids_of(&pool, blocks, original).await;
+        let copied_blocks = ids_of(&pool, blocks, copied).await;
+        assert!(!copied_blocks.is_empty());
+        assert!(copied_blocks.iter().all(|id| !original_blocks.contains(id)));
+    }
+
+    for page in [copy_id.as_str(), copied_child[0].as_str()] {
+        let roots = shared_roots_of(&pool, &Item::page(page)).await.unwrap();
+        assert_eq!(
+            roots
+                .iter()
+                .map(|root| root.root_key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["n1"],
+            "the copy lives in the destination space"
+        );
+    }
+    assert!(
+        shared_roots_of(&pool, &Item::page(source))
+            .await
+            .unwrap()
+            .is_empty(),
+        "the original stays personal"
+    );
+    let assets = "SELECT asset_id FROM notes_asset_references WHERE page_id = ? ORDER BY asset_id";
+    let original_assets = ids_of(&pool, assets, source).await;
+    assert!(!original_assets.is_empty());
+    assert_eq!(ids_of(&pool, assets, &copy_id).await, original_assets);
+}
+
+#[tokio::test]
+async fn a_shared_subpage_keeps_its_parent_from_being_copied_across_spaces() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_space(&pool, space(3), Some(space(1))).await;
+    insert_page(&pool, "outer", None).await;
+    insert_page(&pool, "middle", Some("outer")).await;
+    insert_page(&pool, "inner", Some("middle")).await;
+    sqlx::query("UPDATE notes_pages SET title = 'Shared notes' WHERE id = 'inner'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    bind_page(&pool, "inner", space(3), "pending").await;
+    set_local_person(&pool, 3).await;
+
+    let judged = move_spaces(&pool, "outer", &[Item::page("n1")])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(judged.verdict, CopyVerdict::SharedSubpages);
+    assert_eq!(
+        judged.shared_subpages,
+        vec![SharedSubpage {
+            page_id: "inner".to_string(),
+            title: Some("Shared notes".to_string()),
+        }]
+    );
+    assert_eq!(
+        refuse_copy_over_shared_subpages(&pool, "outer", &[Item::page("n1")]).await,
+        Err(SHARED_SUBPAGES.to_string())
+    );
+    refuse_copy_over_shared_subpages(&pool, "outer", &[])
+        .await
+        .unwrap();
+    refuse_copy_over_shared_subpages(&pool, "inner", &[Item::page("n1")])
+        .await
+        .unwrap();
+    assert!(
+        shared_subpages(&pool, "n1").await.unwrap().is_empty(),
+        "a root is not its own subpage"
+    );
+}
+
+#[tokio::test]
+async fn a_block_move_crosses_with_its_page_and_a_child_root_moves_freely() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    insert_page(&pool, "mine-child", Some("mine")).await;
+    insert_space(&pool, space(3), Some(space(1))).await;
+    insert_page(&pool, "own-root", Some("mine")).await;
+    bind_page(&pool, "own-root", space(3), "active").await;
+    sqlx::query(
+        "INSERT INTO notes_blocks (id, page_id, parent_type, parent_page_id, type, order_key)
+         VALUES ('text', 'mine', 'page_id', 'mine', 'paragraph', ?)",
+    )
+    .bind(
+        ganbaru_sync_contracts::OrderKey::rank(9)
+            .unwrap()
+            .into_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let crosses = async |block: &str, page: &str| {
+        block_move_crosses_spaces(&pool, block, page).await.unwrap()
+    };
+    assert!(crosses("text", "n1").await);
+    assert!(crosses("mine-child", "n1").await);
+    assert!(!crosses("text", "mine-child").await);
+    assert!(
+        !crosses("own-root", "n1").await,
+        "a space root keeps its space"
+    );
+    assert!(!crosses("n2", "n1").await);
+}
+
+#[test]
+fn every_refusal_carries_a_code_the_interface_reads() {
+    let interface = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/lib/notes/refusals.ts"
+    ));
+    for refusal in [
+        NOT_PERMITTED,
+        UNRESOLVED,
+        NO_IDENTITY,
+        ACROSS_SPACES,
+        SHARED_SUBPAGES,
+    ] {
+        let code = refusal
+            .strip_prefix("Notes refused (")
+            .and_then(|rest| rest.split_once("): "))
+            .map(|(code, _)| code)
+            .unwrap_or_else(|| panic!("{refusal}"));
+        assert!(
+            interface.contains(&format!("\"{code}\"")),
+            "{code} is missing from refusals.ts"
+        );
+    }
 }

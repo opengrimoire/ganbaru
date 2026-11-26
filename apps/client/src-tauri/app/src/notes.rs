@@ -72,6 +72,17 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
     let pool = connect_notes(app, db_url).await?;
     let rows = compound_edit_rows(&pool, &request).await?;
     guard::require(&pool, &rows, NoteWrite::Content).await?;
+    for operation in &request.operations {
+        if let writes::compound::NoteEditOperation::MoveBetweenPages {
+            block_id,
+            destination_page_id,
+            ..
+        } = operation
+            && guard::block_move_crosses_spaces(&pool, block_id, destination_page_id).await?
+        {
+            return Err(guard::ACROSS_SPACES.to_string());
+        }
+    }
     let value = writes::compound::apply_compound_edit(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -294,7 +305,6 @@ pub async fn notes_page_move_spaces<R: Runtime>(
     request: NoteMovePage,
 ) -> Result<Option<guard::MoveSpaces>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let page = Item::page(&page_id);
     let under = guard::page_destination(
         &pool,
         &page_id,
@@ -302,7 +312,20 @@ pub async fn notes_page_move_spaces<R: Runtime>(
         request.folder_id.as_deref(),
     )
     .await?;
-    guard::move_spaces(&pool, &page, &under).await
+    guard::move_spaces(&pool, &page_id, &under).await
+}
+
+/// Whether moving block `block_id` into page `page_id` would carry it into another space, so
+/// the editor refuses the move before it is queued.
+#[tauri::command]
+pub async fn notes_block_move_crosses_spaces<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    block_id: String,
+    page_id: String,
+) -> Result<bool, String> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::block_move_crosses_spaces(&pool, &block_id, &page_id).await
 }
 
 /// Most tasks a page's mention menu offers from its project group.
@@ -1263,6 +1286,7 @@ pub async fn notes_duplicate_page<R: Runtime>(
         )
         .await?;
         guard::require(&pool, &under, NoteWrite::Content).await?;
+        guard::refuse_copy_over_shared_subpages(&pool, &page_id, &under).await?;
     }
     let value = writes::duplicate_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -1502,7 +1526,8 @@ pub async fn notes_move_block<R: Runtime>(
     guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
     let under = guard::under(Some(&request.parent), None, None);
     guard::require(&pool, &under, NoteWrite::Content).await?;
-    guard::refuse_move_across_spaces(&pool, &Item::block(&block_id), &under).await?;
+    let moved = guard::moved_block_item(&pool, &block_id).await?;
+    guard::refuse_move_across_spaces(&pool, &moved, &under).await?;
     let value = writes::move_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }

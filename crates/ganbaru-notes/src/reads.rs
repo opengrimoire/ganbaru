@@ -430,6 +430,36 @@ async fn ancestry_pages(pool: &SqlitePool, page_id: &str) -> Result<Vec<Location
     .map_err(|e| format!("load notes page location: {e}"))
 }
 
+/// The ids of the pages strictly above `page_id`, following page, block, and row data source parents, so a caller
+/// can tell whether a page lies inside another page's subtree. A missing page has none.
+pub async fn page_ancestor_ids(pool: &SqlitePool, page_id: &str) -> Result<Vec<String>, String> {
+    sqlx::query_scalar::<_, String>(
+        "WITH RECURSIVE path(page_id, depth) AS (
+           SELECT ?, 0
+           UNION
+           SELECT COALESCE(
+                    page.parent_page_id,
+                    (SELECT parent_block.page_id FROM notes_blocks AS parent_block
+                     WHERE parent_block.id = page.parent_block_id),
+                    (SELECT database_block.page_id
+                     FROM notes_data_sources AS data_source
+                     JOIN notes_blocks AS database_block ON database_block.id = data_source.database_id
+                     WHERE data_source.id = page.parent_data_source_id)
+                  ),
+                  path.depth + 1
+           FROM path
+           JOIN notes_pages AS page ON page.id = path.page_id
+           WHERE path.depth < ?
+         )
+         SELECT page_id FROM path WHERE depth > 0 AND page_id IS NOT NULL ORDER BY depth",
+    )
+    .bind(page_id.trim())
+    .bind(crate::structure::MAX_TREE_DEPTH)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load notes page ancestors: {e}"))
+}
+
 /// Read a folder and its ancestors, outermost first, each with the project that owns it.
 async fn folder_location(
     pool: &SqlitePool,

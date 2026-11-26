@@ -216,7 +216,8 @@ pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String
 
 /// Counts the distinct pages and databases outside `page_ids` and `database_ids` that live
 /// content of those pages links to, mentions, or relates to. Child page blocks are structure,
-/// not links, so they are not counted. A target that no longer exists is not counted.
+/// not links, so they are not counted. A target that no longer exists or sits in Trash is not
+/// counted, and neither is a relation from a page in Trash or archived.
 pub async fn outside_link_targets(
     pool: &SqlitePool,
     page_ids: &[String],
@@ -241,7 +242,9 @@ pub async fn outside_link_targets(
              AND (
                (idx.target_type = 'page'
                 AND idx.target_id NOT IN (SELECT value FROM json_each(?1))
-                AND EXISTS (SELECT 1 FROM notes_pages AS target WHERE target.id = idx.target_id))
+                AND EXISTS (
+                  SELECT 1 FROM notes_pages AS target
+                  WHERE target.id = idx.target_id AND target.in_trash = 0))
                OR (idx.target_type = 'database'
                 AND EXISTS (
                   SELECT 1 FROM notes_databases AS target
@@ -252,8 +255,12 @@ pub async fn outside_link_targets(
            UNION
            SELECT 'page', edge.target_page_id
            FROM notes_relation_edges AS edge
+           JOIN notes_pages AS source_page ON source_page.id = edge.source_page_id
+           JOIN notes_pages AS target ON target.id = edge.target_page_id
            WHERE edge.source_page_id IN (SELECT value FROM json_each(?1))
              AND edge.target_page_id NOT IN (SELECT value FROM json_each(?1))
+             AND source_page.in_trash = 0 AND source_page.archived = 0
+             AND target.in_trash = 0
          )"
     );
     let count: i64 = sqlx::query_scalar(AssertSqlSafe(query))

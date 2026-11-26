@@ -596,7 +596,7 @@ pub(super) async fn access_view(
 /// The title of the scope `space` shares as this vault holds it: a project's or channel's
 /// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
 /// space, its title is empty, or the scope is a conversation, which has no title.
-pub(super) async fn space_title(
+pub(crate) async fn space_title(
     pool: &SqlitePool,
     space: &SpaceId,
 ) -> Result<Option<String>, String> {
@@ -878,6 +878,8 @@ pub(super) async fn share_summary(
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the scope's rows: {error}")))?
         .unwrap_or_default();
+    // The outside link count reads through the pool, which may hold this one connection.
+    drop(conn);
     let keys = |table: &str| -> Vec<String> {
         contents
             .rows

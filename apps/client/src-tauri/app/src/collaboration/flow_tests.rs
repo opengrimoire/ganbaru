@@ -351,15 +351,47 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .await
         .expect("insert a notes folder");
     }
+    for (page, folder) in [("page-a", "folder-a"), ("page-b", "folder-b")] {
+        sqlx::query(
+            "INSERT INTO notes_pages
+                (id, parent_type, project_id, folder_id, title, created_time, last_edited_time)
+             VALUES (?1, 'workspace', 'shared', ?2, ?1, ?3, ?3)",
+        )
+        .bind(page)
+        .bind(folder)
+        .bind(TIMESTAMP)
+        .execute(&pool)
+        .await
+        .expect("insert a notes page");
+    }
+    // A database inside folder A and a relation from its page to a page in folder B, which
+    // the summary counts as a link that leaves folder A.
     sqlx::query(
-        "INSERT INTO notes_pages
-            (id, parent_type, project_id, folder_id, title, created_time, last_edited_time)
-         VALUES ('page-a', 'workspace', 'shared', 'folder-a', 'Plan', ?1, ?1)",
+        "INSERT INTO notes_blocks (id, page_id, parent_type, parent_page_id, type, order_key)
+         VALUES ('database-block', 'page-a', 'page_id', 'page-a', 'child_database', ?1)",
     )
-    .bind(TIMESTAMP)
+    .bind(
+        ganbaru_sync_contracts::OrderKey::rank(1)
+            .expect("order key")
+            .into_string(),
+    )
     .execute(&pool)
     .await
-    .expect("insert a notes page");
+    .expect("insert a database block");
+    sqlx::query(
+        "INSERT INTO notes_databases (id, block_id, parent_type, parent_page_id)
+         VALUES ('database-a', 'database-block', 'page_id', 'page-a')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert a database");
+    sqlx::query(
+        "INSERT INTO notes_relation_edges (source_page_id, source_property_id, target_page_id, sync_key)
+         VALUES ('page-a', 'relation', 'page-b', 'relation-edge')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert a relation edge");
     Box::pin(run_pass(&host, &runtime))
         .await
         .expect("founding pass");
@@ -378,15 +410,16 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .expect("summarize the folder");
     let wire = serde_json::to_value(&before).expect("serialize the summary");
     assert_eq!(wire["pages"], 1, "{wire}");
-    assert_eq!(wire["databases"], 0, "{wire}");
-    assert_eq!(wire["outsideLinks"], 0, "{wire}");
+    assert_eq!(wire["databases"], 1, "{wire}");
+    assert_eq!(wire["outsideLinks"], 1, "{wire}");
     assert_eq!(wire["tasks"], 0, "{wire}");
     assert_eq!(wire["channels"], 0, "{wire}");
     assert_eq!(wire["files"], 0, "{wire}");
     assert_eq!(wire["assetBytes"], 0, "{wire}");
     let whole = serde_json::to_value(share_summary(&pool, &project).await.expect("summary"))
         .expect("serialize the summary");
-    assert_eq!(whole["pages"], 1, "{whole}");
+    assert_eq!(whole["pages"], 2, "{whole}");
+    assert_eq!(whole["outsideLinks"], 0, "{whole}");
 
     // Before the project is shared the folders live in the personal space, so restricting one
     // has no parent to follow.

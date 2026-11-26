@@ -66,7 +66,7 @@ Comment and suggestion mutations write their rows directly with explicit state t
 
 ## Access
 
-**Planned:** shared collaboration can grant group-wide, project-wide, folder-subtree, page, comment, or task-context access. Project membership alone does not imply access to every Note. A page's Share action uses the shared participant picker from [Contacts and invitations](../collaboration/README.md) with page or subtree scope and the roles Can view, Can comment, Can edit, and Full access.
+**Planned:** shared collaboration can grant group-wide, project-wide, folder-subtree, page, comment, or task-context access. Project membership alone does not imply access to every Note. A page's Share action, and a database view's for its containing page, opens the Share dialog from [Contacts and invitations](../collaboration/README.md#share-dialog) with the levels Can view, Can comment, Can edit, and Full access.
 
 Search, backlinks, mentions, notifications, history, templates, imports, exports, Chat links, reports, and AI context packages enforce the same effective access as direct page reads.
 

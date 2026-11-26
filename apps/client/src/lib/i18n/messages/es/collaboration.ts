@@ -1,5 +1,11 @@
 import type { collaboration as enCollaboration } from "../en/collaboration";
 import type { MessageShape } from "../types";
+import type { SharedScopeKind } from "$lib/api/collaboration";
+
+/** "Compartido" agreeing with the kind's noun: página, carpeta, and conversación are feminine. */
+function sharedWord(kind: SharedScopeKind): string {
+  return kind === "notes_page" || kind === "notes_folder" || kind === "chat_conversation" ? "Compartida" : "Compartido";
+}
 
 export const collaboration = {
   share: {
@@ -292,6 +298,30 @@ export const collaboration = {
       sentDescription: "Aquí aparecen los códigos que usaron y tus ofertas de propiedad.",
     },
     badge: (count: number) => (count === 1 ? "1 pendiente" : `${count} pendientes`),
+  },
+  indicators: {
+    sharedByYou: (kind: SharedScopeKind, count: number, text: string) =>
+      (count === 0 ? sharedWord(kind) : count === 1 ? `${sharedWord(kind)} con ${text} persona` : `${sharedWord(kind)} con ${text} personas`),
+    sharedWithYou: (kind: SharedScopeKind) => `${sharedWord(kind)} contigo`,
+    finishing: "Terminando de compartir",
+    morePeople: (text: string) => `+${text}`,
+    sharedWithMe: "Compartido conmigo",
+    note: {
+      joining: "Uniéndote",
+      ended: "Acceso terminado",
+      notOpenable: "Aún no se puede abrir aquí",
+    },
+    loadFailed: "No se pudo cargar lo que compartieron contigo",
+    peopleWithAccess: "Personas con acceso",
+    shareFailed: "No se pudo cargar quién tiene acceso",
+    untitled: {
+      project: "Proyecto compartido",
+      notes_folder: "Carpeta compartida",
+      notes_page: "Página compartida",
+      chat_channel: "Canal compartido",
+      chat_conversation: "Conversación compartida",
+    },
+    inContext: (title: string) => `En ${title}`,
   },
   notify: {
     received: (name: string) => `${name} te invitó`,

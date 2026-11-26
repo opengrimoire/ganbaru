@@ -74,6 +74,7 @@
   import NotesFolderRow from "$lib/components/notes/navigation/NotesFolderRow.svelte";
   import NotesNavigationDragCard from "$lib/components/notes/navigation/NotesNavigationDragCard.svelte";
   import NotesPageRow from "$lib/components/notes/navigation/NotesPageRow.svelte";
+  import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
@@ -1497,6 +1498,22 @@
         {/if}
         </div>
       {/each}
+    {/if}
+    {#if !search.trim()}
+      <SharedWithMeSection
+        kinds={["notes_folder", "notes_page"]}
+        isHere={(row) => row.kind === "notes_page"
+          ? projectPages.some((page) => page.id === row.rootKey)
+          : projectFolders.some((folder) => folder.id === row.rootKey)}
+        onOpen={(row) => {
+          if (row.kind === "notes_page") {
+            void selectPrimaryPage(row.rootKey);
+            return;
+          }
+          notes.setFolderCollapsed(row.rootKey, false);
+          onCreationFolderChange(row.rootKey);
+        }}
+      />
     {/if}
     {#if !mobileLayout}
       <NotesWorkingMarkdownTree

@@ -588,3 +588,58 @@ describe("emptyOffDesktop", () => {
     await expect(emptyOffDesktop(Promise.reject(failure))).rejects.toBe(failure);
   });
 });
+
+describe("shared scopes", () => {
+  const owned = {
+    kind: "project",
+    rootKey: "p1",
+    sharing: "shared",
+    isOwner: true,
+    ownStatus: "active",
+    ownCapabilities: ["comment", "edit_tasks", "manage_space"],
+    otherPeople: 2,
+    title: "Garden",
+    heldWithoutParent: false,
+    contextTitle: null,
+  };
+
+  it("lists the shared roots through the read command", async () => {
+    invokeMock.mockResolvedValue([
+      owned,
+      { ...owned, kind: "chat_channel", rootKey: "c1", isOwner: false, title: null, heldWithoutParent: true, contextTitle: "Garden" },
+    ]);
+    const { listSharedScopes } = await import("./collaboration");
+    const roots = await listSharedScopes();
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_shared_scopes", undefined);
+    expect(roots.map((root) => [root.kind, root.rootKey, root.isOwner])).toEqual([
+      ["project", "p1", true],
+      ["chat_channel", "c1", false],
+    ]);
+    expect(roots[1].contextTitle).toBe("Garden");
+  });
+
+  it("reads a pending root without standing", async () => {
+    const { parseSharedScopes } = await import("./collaboration");
+    const [root] = parseSharedScopes([{ ...owned, sharing: "pending", isOwner: false, ownStatus: null, ownCapabilities: [], otherPeople: 0 }]);
+    expect(root.sharing).toBe("pending");
+    expect(root.ownStatus).toBeNull();
+  });
+
+  it.each([
+    ["a private root", { ...owned, sharing: "private" }],
+    ["an unknown kind", { ...owned, kind: "calendar" }],
+    ["an unknown status", { ...owned, ownStatus: "banned" }],
+    ["an unknown capability", { ...owned, ownCapabilities: ["delete"] }],
+    ["a negative count", { ...owned, otherPeople: -1 }],
+    ["a missing shell flag", { ...owned, heldWithoutParent: undefined }],
+  ])("refuses %s", async (_label, value) => {
+    const { parseSharedScopes } = await import("./collaboration");
+    expect(() => parseSharedScopes([value])).toThrow();
+  });
+
+  it("reports an unexpected response as a failed read", async () => {
+    invokeMock.mockResolvedValue({ roots: [] });
+    const { listSharedScopes } = await import("./collaboration");
+    await expect(listSharedScopes()).rejects.toMatchObject({ code: "failed" });
+  });
+});

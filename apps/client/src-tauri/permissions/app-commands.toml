@@ -273,6 +273,7 @@ commands.allow = [
   "collaboration_set_restricted",
   "collaboration_share",
   "collaboration_share_summary",
+  "collaboration_shared_scopes",
   "collaboration_stop_sharing",
   "collaboration_transfer_offers",
   "collaboration_transfer_ownership",

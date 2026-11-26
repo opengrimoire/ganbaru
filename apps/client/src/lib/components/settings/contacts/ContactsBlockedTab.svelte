@@ -29,7 +29,7 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.blocked.heading")}</h2>
+  <h2 class="px-1 panel-heading">{t("contacts.blocked.heading")}</h2>
   {#if errorMessage}
     <Notice class="px-1 text-[0.8rem]" message={errorMessage} onDismiss={() => contacts.clearError()} />
   {/if}
@@ -45,15 +45,10 @@
         <MemberRow name={contact.displayName}>
           {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
-            <button type="button" class="contacts-row-action" onclick={() => void unblock(contact.id, contact.revision)}>{t("contacts.blocked.unblock")}</button>
+            <button type="button" class="row-text-action" onclick={() => void unblock(contact.id, contact.revision)}>{t("contacts.blocked.unblock")}</button>
           {/snippet}
         </MemberRow>
       {/each}
     </ul>
   {/if}
 </section>
-
-<style>
-  .contacts-row-action { display: inline-flex; height: 1.625rem; flex: 0 0 auto; align-items: center; border-radius: 0.375rem; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: calc(0.75rem * var(--type-scale)); font-weight: 500; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
-  .contacts-row-action:hover { background: var(--accent); color: var(--foreground); }
-</style>

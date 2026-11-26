@@ -165,7 +165,10 @@
       {#if available.length === 0}
         <p class="px-1.5 text-panel-detail text-muted-foreground">{t("collaboration.share.invite.everyoneAdded")}</p>
       {:else if candidates.length === 0}
-        <p class="px-1.5 text-panel-detail text-muted-foreground">{t("collaboration.share.invite.noMatches")}</p>
+        <div class="flex flex-wrap items-center justify-between gap-1 px-1.5">
+          <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.invite.noMatches")}</p>
+          <button type="button" class="menu-item w-auto" onclick={onOpenContacts}><UserRoundPlus size={14} /><span>{t("collaboration.share.invite.addContact")}</span></button>
+        </div>
       {:else}
         <ul class="invite-candidates -mx-2 grid max-h-40 overflow-y-auto" role="listbox" aria-label={t("collaboration.share.invite.label")}>
           {#each candidates as contact, index (contact.id)}

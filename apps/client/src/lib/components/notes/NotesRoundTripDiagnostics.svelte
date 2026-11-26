@@ -120,7 +120,7 @@
           </div>
           <div class="text-foreground/85">{categoryDescription(diagnostic.category)}</div>
           {#if diagnostic.message}
-            <div class="text-[0.666667rem] break-words text-muted-foreground">{diagnostic.message}</div>
+            <div class="text-[0.666667rem] wrap-break-word text-muted-foreground">{diagnostic.message}</div>
           {/if}
         </li>
       {/each}

@@ -9,6 +9,7 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
+  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
 
   let {
@@ -88,6 +89,15 @@
       <SquareArrowOutUpRight size={actionIconSize} strokeWidth={1.75} />
     </button>
   {/if}
+  {#if chat.selectedChannel && !replyThreadTab}
+    <ShareEntry
+      scope={{ kind: "chat_channel", rootKey: chat.selectedChannel.id }}
+      title={chat.selectedChannel.name}
+      mobileLayout={mobilePresentation}
+      iconSize={actionIconSize}
+      buttonClass={(open) => cn(iconButtonClass, open && "bg-accent text-foreground")}
+    />
+  {/if}
   {#if projectName && !replyThreadTab}
     <button
       type="button"
@@ -110,5 +120,7 @@
   @media (hover: hover) { .chat-header-icon-button:hover { background-color: var(--accent); } }
   .chat-header-actions :global(.header-action-error .notice-message) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions.mobilePresentation .chat-header-icon-button { width: var(--mobile-chrome-column); }
+  /* A narrow chat keeps only the Share button so the avatar stack never squeezes the channel title out. */
+  @container chat-shell (max-width: 479px) { .chat-header-actions :global([data-share-avatars]) { display: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-header-icon-button { transition: none; } }
 </style>

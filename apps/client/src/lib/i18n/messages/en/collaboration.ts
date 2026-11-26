@@ -1,3 +1,5 @@
+import type { SharedScopeKind } from "$lib/api/collaboration";
+
 export const collaboration = {
   share: {
     title: "Share",
@@ -290,6 +292,33 @@ export const collaboration = {
       sentDescription: "Codes people used and ownership offers show up here.",
     },
     badge: (count: number) => `${count} waiting`,
+  },
+  indicators: {
+    /** A row's badge for an item the person shares, by how many others hold access; the kind lets languages agree in gender. */
+    sharedByYou: (_kind: SharedScopeKind, count: number, text: string) => (count === 0 ? "Shared" : count === 1 ? `Shared with ${text} person` : `Shared with ${text} people`),
+    sharedWithYou: (_kind: SharedScopeKind) => "Shared with you",
+    finishing: "Finishing sharing",
+    morePeople: (text: string) => `+${text}`,
+    sharedWithMe: "Shared with me",
+    /** Why a "Shared with me" row only informs. */
+    note: {
+      joining: "Joining",
+      ended: "Access ended",
+      notOpenable: "Can't be opened here yet",
+    },
+    loadFailed: "Couldn't load what's shared with you",
+    peopleWithAccess: "People with access",
+    /** The toolbar button that stands in for Share after the item's access couldn't load. */
+    shareFailed: "Couldn't load who has access",
+    /** Names a shared item whose title this device does not hold. */
+    untitled: {
+      project: "Shared project",
+      notes_folder: "Shared folder",
+      notes_page: "Shared page",
+      chat_channel: "Shared channel",
+      chat_conversation: "Shared conversation",
+    },
+    inContext: (title: string) => `In ${title}`,
   },
   notify: {
     received: (name: string) => `${name} invited you`,

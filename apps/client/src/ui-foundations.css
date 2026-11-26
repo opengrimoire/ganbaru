@@ -154,6 +154,47 @@ html[data-shell="mobile"] {
   }
 }
 
+/* The title of a group of rows inside a Settings section, such as Blocked or Received. It follows the text size setting. */
+@utility panel-heading {
+  font-size: calc(0.866667rem * var(--type-scale));
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/*
+ * A quiet text action at the end of a list row, such as Accept or Unblock. It takes the control height, so it follows
+ * the font scale and meets the touch target, and highlights on pointer and keyboard focus like `menu-item`.
+ */
+@utility row-text-action {
+  display: inline-flex;
+  min-height: var(--control-height);
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--floating-item-radius);
+  padding-inline: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--panel-detail-font-size);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+  &:focus-visible {
+    outline: none;
+  }
+  &:is(:hover, :focus-visible):not(:disabled) {
+    background-color: var(--accent);
+    color: var(--foreground);
+  }
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+/* The suggested action among a row's actions; pair it with `row-text-action`. */
+@utility row-text-action-primary {
+  color: var(--foreground);
+}
+
 /* A destructive row; pair it with `menu-item`. */
 @utility menu-item-destructive {
   color: var(--destructive);

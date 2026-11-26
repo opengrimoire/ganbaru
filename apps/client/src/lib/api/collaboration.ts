@@ -603,6 +603,51 @@ export function withdrawInvitation(scope: ScopeRef, id: string): Promise<void> {
   });
 }
 
+/** A shared root this vault holds, as the shared badges, "Shared with me", and the capability guard read it. */
+export interface SharedScope extends ScopeRef {
+  /** `pending` while the root waits to be bound to its space, `shared` once bound. */
+  sharing: Exclude<ScopeSharingState, "private">;
+  isOwner: boolean;
+  /** This person's standing in the space; null while pending or when the space does not record the person. */
+  ownStatus: MemberStatus | null;
+  /** What this person may do now, empty unless active. */
+  ownCapabilities: CollaborationCapability[];
+  /** How many people other than this person hold active access. */
+  otherPeople: number;
+  /** The root's title as this vault holds it; null for a conversation or a root this vault does not hold. */
+  title: string | null;
+  /** Whether this device keeps the root without the project above it. */
+  heldWithoutParent: boolean;
+  /** The ancestor title the owners chose to show above a root held without its project. */
+  contextTitle: string | null;
+}
+
+function readSharedScope(value: unknown, label: string): SharedScope {
+  const record = readRecord(value, label);
+  return {
+    kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    sharing: readEnum(record.sharing, ["pending", "shared"] as const, `${label}.sharing`),
+    isOwner: readBoolean(record.isOwner, `${label}.isOwner`),
+    ownStatus: readNullable(record.ownStatus, `${label}.ownStatus`, (item, itemLabel) => readEnum(item, MEMBER_STATUSES, itemLabel)),
+    ownCapabilities: readCapabilities(record.ownCapabilities, `${label}.ownCapabilities`),
+    otherPeople: readNonNegativeSafeInteger(record.otherPeople, `${label}.otherPeople`),
+    title: readNullable(record.title, `${label}.title`, readString),
+    heldWithoutParent: readBoolean(record.heldWithoutParent, `${label}.heldWithoutParent`),
+    contextTitle: readNullable(record.contextTitle, `${label}.contextTitle`, readString),
+  };
+}
+
+/** Reads the shared roots list. */
+export function parseSharedScopes(value: unknown): SharedScope[] {
+  return readArray(value, "shared scopes", readSharedScope);
+}
+
+/** Every shared root this vault holds, with this person's standing in each; empty without a person identity. */
+export function listSharedScopes(): Promise<SharedScope[]> {
+  return invokeCollaboration("collaboration_shared_scopes", parseSharedScopes);
+}
+
 /** Shares the scope as a new space. Release builds refuse with `not_shareable`. */
 export function shareScope(scope: ScopeRef): Promise<void> {
   return invokeCollaboration("collaboration_share", () => undefined, { scope: scopeArg(scope) });

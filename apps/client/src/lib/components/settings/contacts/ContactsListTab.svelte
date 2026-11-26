@@ -93,15 +93,15 @@
 
 {#if contacts.receivedPending.length > 0}
   <section class="flex flex-col gap-3">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.list.requestsReceived")}</h2>
+    <h2 class="px-1 panel-heading">{t("contacts.list.requestsReceived")}</h2>
     <ul class="flex flex-col">
       {#each contacts.receivedPending as request (request.id)}
         <MemberRow name={request.displayName} detail={request.verificationCode}>
           {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
-            <button type="button" class="contacts-row-action contacts-row-action-primary" onclick={() => void run(() => contacts.accept(row(request), trustDefaults()))}>{t("contacts.invitations.accept")}</button>
-            <button type="button" class="contacts-row-action" onclick={() => void run(() => contacts.decline(row(request)))}>{t("contacts.invitations.decline")}</button>
-            <button type="button" class="contacts-row-action" onclick={() => { blockTarget = { publicKey: request.publicKey, displayName: request.displayName }; }}>{t("contacts.invitations.block")}</button>
+            <button type="button" class="row-text-action row-text-action-primary" onclick={() => void run(() => contacts.accept(row(request), trustDefaults()))}>{t("contacts.invitations.accept")}</button>
+            <button type="button" class="row-text-action" onclick={() => void run(() => contacts.decline(row(request)))}>{t("contacts.invitations.decline")}</button>
+            <button type="button" class="row-text-action" onclick={() => { blockTarget = { publicKey: request.publicKey, displayName: request.displayName }; }}>{t("contacts.invitations.block")}</button>
           {/snippet}
         </MemberRow>
       {/each}
@@ -111,13 +111,13 @@
 
 {#if contacts.sentPending.length > 0}
   <section class="flex flex-col gap-3">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.list.requestsSent")}</h2>
+    <h2 class="px-1 panel-heading">{t("contacts.list.requestsSent")}</h2>
     <ul class="flex flex-col">
       {#each contacts.sentPending as request (request.id)}
         <MemberRow name={request.displayName} detail={requestDetail(request)}>
           {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
-            <button type="button" class="contacts-row-action" onclick={() => void run(() => contacts.cancel(row(request)))}>{t("contacts.list.cancel")}</button>
+            <button type="button" class="row-text-action" onclick={() => void run(() => contacts.cancel(row(request)))}>{t("contacts.list.cancel")}</button>
           {/snippet}
         </MemberRow>
       {/each}
@@ -127,7 +127,7 @@
 
 <section class="flex flex-col gap-4">
   <div class="flex items-center gap-2 px-1">
-    <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("contacts.list.heading")}</h2>
+    <h2 class="panel-heading">{t("contacts.list.heading")}</h2>
     <ContactsHeadingAction label={t("contacts.list.add")} expanded={addContactOpen} onclick={() => { addContactOpen = true; }} />
   </div>
   {#if errorMessage}
@@ -135,7 +135,7 @@
   {:else if notice}
     <div class="flex items-start gap-2 px-1 text-[0.8rem]" aria-live="polite">
       <span class="flex-1 text-muted-foreground">{notice}</span>
-      <button type="button" class="contacts-row-action" onclick={() => { notice = null; contacts.clearError(); }}>{t("contacts.list.dismiss")}</button>
+      <button type="button" class="row-text-action" onclick={() => { notice = null; contacts.clearError(); }}>{t("contacts.list.dismiss")}</button>
     </div>
   {/if}
   <div class="flex flex-col gap-3">
@@ -210,9 +210,6 @@
 <style>
   .contacts-search { min-height: 2rem; padding-block: 0; font-size: calc(0.8rem * var(--type-scale)); }
   .contacts-search input::-webkit-search-cancel-button { display: none; }
-  .contacts-row-action { display: inline-flex; height: 1.625rem; flex: 0 0 auto; align-items: center; border-radius: 0.375rem; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: calc(0.75rem * var(--type-scale)); font-weight: 500; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
-  .contacts-row-action:hover { background: var(--accent); color: var(--foreground); }
-  .contacts-row-action-primary { color: var(--foreground); }
   .contacts-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: 0.375rem; color: var(--muted-foreground); }
   .contacts-row-icon:hover, .contacts-row-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
 </style>

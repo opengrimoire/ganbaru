@@ -24,7 +24,7 @@
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import Pencil from "@lucide/svelte/icons/pencil";
   import PencilLine from "@lucide/svelte/icons/pencil-line";
-  import Share2 from "@lucide/svelte/icons/share-2";
+  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import SmilePlus from "@lucide/svelte/icons/face-slightly-smiling-plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -181,8 +181,6 @@
   let discussionsPanelOpen = $state(false);
   /** Page-scoped like the inline comment focus, so a reveal never lands on the next page. */
   let discussionsFocus = $state<(NotesDiscussionsPanelFocus & { pageId: string }) | null>(null);
-  let shareButton: HTMLButtonElement | null = $state(null);
-  let shareOpen = $state(false);
   let pageMenuOpen = $state(false);
   let moveMenuOpen = $state(false);
   let folderMoveMenuOpen = $state(false);
@@ -393,12 +391,6 @@
       };
       console.error(`load Notes ${kind} panel failed`, error);
     });
-  }
-
-  /** Toggle the share popover, loading its surface only on first use. */
-  function toggleSharePanel(): void {
-    shareOpen = !shareOpen;
-    if (shareOpen) requestEditorPanel("share");
   }
 
   function openIconPicker(kind: "action" | "icon", panelAnchor: HTMLElement | null = null): void {
@@ -1329,29 +1321,14 @@
         {#if discussionsButtonVisible && !isPeekMode}
           {@render discussionsTrigger()}
         {/if}
-        <button
-          bind:this={shareButton}
-          type="button"
-          class={actionButtonClass(shareOpen)}
-          aria-label={t("notes.share")}
-          data-app-tooltip={t("notes.share")}
-          aria-haspopup="dialog"
-          aria-expanded={shareOpen}
-          data-notes-share-button
-          onpointerenter={() => requestEditorPanel("share")}
-          onfocus={() => requestEditorPanel("share")}
-          onclick={toggleSharePanel}
-        >
-          <Share2 class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-        </button>
-        {#if shareOpen}
-          {#if panelLoadStates.share?.status === "ready" && panelLoadStates.share.component.kind === "share"}
-            {@const NotesSharePopover = panelLoadStates.share.component.component}
-            <NotesSharePopover anchor={shareButton} pageTitle={currentPageTitle} {mobileLayout} onClose={() => { shareOpen = false; }} />
-          {:else if panelLoadStates.share?.status === "failed"}
-            <Notice layout="floating" message={t("common.viewLoadFailed", t("notes.share"))} copy={false} onRetry={() => requestEditorPanel("share", true)} onDismiss={() => { shareOpen = false; }} />
-          {/if}
-        {/if}
+        <ShareEntry
+          scope={{ kind: "notes_page", rootKey: page.id }}
+          title={currentPageTitle}
+          {mobileLayout}
+          iconSize={16}
+          iconStrokeWidth={noteActionIconStrokeWidth}
+          buttonClass={actionButtonClass}
+        />
         <button
           type="button"
           class={actionButtonClass()}

@@ -359,7 +359,7 @@ fn block_and_page_duplication_copy_database_graphs_instead_of_sharing_source_ids
             DATA_SOURCE_A
         );
         let duplicated = serde_json::to_value(
-            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
+            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
                 .await
                 .unwrap(),
         )
@@ -881,7 +881,7 @@ fn duplicating_imported_database_placeholders_preserves_the_placeholder_without_
         .await
         .unwrap();
         let copied = serde_json::to_value(
-            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
+            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
                 .await
                 .unwrap(),
         )

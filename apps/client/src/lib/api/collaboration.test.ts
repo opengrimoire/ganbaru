@@ -256,7 +256,7 @@ describe("scoped collaboration client", () => {
   });
 
   it("reads what a first share would share", async () => {
-    const counts = { pages: 3, tasks: 12, channels: 1, files: 2, assetBytes: 4096 };
+    const counts = { pages: 3, databases: 0, outsideLinks: 0, tasks: 12, channels: 1, files: 2, assetBytes: 4096 };
     invokeMock.mockResolvedValue(counts);
     const { shareSummary } = await import("./collaboration");
     expect(await shareSummary(scope)).toEqual(counts);
@@ -264,10 +264,10 @@ describe("scoped collaboration client", () => {
   });
 
   it.each([
-    ["a negative count", { pages: -1, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
-    ["a fractional count", { pages: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0 }],
-    ["a missing count", { pages: 0, tasks: 0, channels: 0, files: 0 }],
-    ["a non-numeric size", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big" }],
+    ["a negative count", { pages: -1, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
+    ["a fractional count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0 }],
+    ["a missing count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0 }],
+    ["a non-numeric size", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big" }],
   ])("refuses a share summary with %s", async (_label, value) => {
     const { parseShareSummary } = await import("./collaboration");
     expect(() => parseShareSummary(value)).toThrow();

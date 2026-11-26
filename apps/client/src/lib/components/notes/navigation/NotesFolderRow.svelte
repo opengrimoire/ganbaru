@@ -16,6 +16,7 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
   import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -67,6 +68,7 @@
     onRename,
     onMove,
     onDelete,
+    onShare = undefined,
     onReorder = undefined,
     canMoveUp = false,
     canMoveDown = false,
@@ -92,6 +94,8 @@
     onRename: (name: string) => boolean | Promise<boolean>;
     onMove: (parentFolderId: string | null) => void;
     onDelete: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     /** Moves the folder one place among its siblings in the custom order; left out in other orders. */
     onReorder?: (step: -1 | 1) => void;
     canMoveUp?: boolean;
@@ -443,6 +447,15 @@
           <Pencil />
           <span>{t("notes.renameFolder")}</span>
         </button>
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_folder", rootKey: folder.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
         {#if moveTargets.length > 0}
           <button
             class="menu-item"

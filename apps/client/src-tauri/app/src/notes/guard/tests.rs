@@ -617,6 +617,7 @@ const UNGUARDED: &[&str] = &[
     "notes_page_breadcrumb",
     "notes_page_location",
     "notes_page_shared_roots",
+    "notes_page_move_spaces",
     "notes_list_mention_scope",
     "notes_search",
     "notes_list_page_aliases",
@@ -749,4 +750,24 @@ fn every_notes_command_is_guarded_or_named_as_writing_no_shared_row() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_move_across_a_space_boundary_is_refused_and_a_root_moves_freely() {
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    insert_page(&pool, "mine-child", Some("mine")).await;
+    let crosses = async |item: Item, destination: &[Item]| {
+        moves_across_spaces(&pool, &item, destination).await.unwrap()
+    };
+    assert!(crosses(Item::page("n2"), &[Item::page("mine")]).await);
+    assert!(crosses(Item::page("n2"), &[]).await);
+    assert!(crosses(Item::page("mine-child"), &[Item::page("n1")]).await);
+    assert!(!crosses(Item::page("mine-child"), &[Item::page("mine")]).await);
+    assert!(!crosses(Item::page("mine-child"), &[]).await);
+    assert!(!crosses(Item::page("n2"), &[Item::page("n1")]).await);
+    assert!(!crosses(Item::page("n1"), &[Item::page("mine")]).await);
+    let refused = refuse_move_across_spaces(&pool, &Item::page("n2"), &[Item::page("mine")]).await;
+    assert_eq!(refused, Err(ACROSS_SPACES.to_string()));
 }

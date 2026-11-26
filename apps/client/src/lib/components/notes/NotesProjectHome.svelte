@@ -52,6 +52,22 @@
     type NotesNavigationReorderPlacement,
     type NotesNavigationReorderRow,
   } from "$lib/notes/navigation/reorder";
+  import {
+    confirmSpaceCopy,
+    IDLE_SPACE_COPY,
+    retrySpaceCopyTrash,
+    settleSpaceCopy,
+    settleSpaceCopyTrash,
+    spaceCopyAudience,
+    startSpaceCopy,
+    type NotesSpaceCopy,
+    type SpaceCopySide,
+  } from "$lib/notes/navigation/space-copy";
+  import { getNotesPageMoveSpaces, type NotesMoveSpaces } from "$lib/api/notes";
+  import { indexSharedScopes } from "$lib/components/sharing/shared-scopes-model";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
+  import ShareDialogHost from "$lib/components/sharing/ShareDialogHost.svelte";
+  import type { ScopeRef } from "$lib/api/collaboration";
   import { notesPageMoveTargets } from "$lib/notes/pages/move";
   import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
   import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
@@ -61,6 +77,7 @@
   import type {
     NotesFolder,
     NotesPage,
+    NotesMovePageRequest,
     NotesPageIcon,
     NotesWorkingMarkdownFileRef,
     NotesWorkingMarkdownTreeRead,
@@ -433,6 +450,10 @@
     const previousTops = navigationRowTops();
     const requestedProjectId = projectId;
     try {
+      if (source.kind === "page" && await offerSpaceCopy(source.id, navigationPageDestination(target))) {
+        returnNavigationDragCard();
+        return;
+      }
       await moveNavigationItem(source, target);
     } catch (error: unknown) {
       navigationDragFailure = {
@@ -662,6 +683,103 @@
     returnNavigationDragCard();
   }
 
+  /** Where a page dropped on `target` would go, as a page move names it. */
+  function navigationPageDestination(target: NotesNavigationDropTarget): NotesMovePageRequest {
+    if (target.kind === "page") return { parent: { type: "page_id", page_id: target.id }, folder_id: null };
+    return { parent: { type: "workspace", workspace: true }, folder_id: target.kind === "folder" ? target.id : null };
+  }
+
+  /**
+   * Whether moving page `pageId` to `destination` would carry it into another space, and if so asks the person to
+   * confirm a copy instead. A space that cannot be confirmed rejects, so the drop fails closed.
+   */
+  async function offerSpaceCopy(pageId: string, destination: NotesMovePageRequest): Promise<boolean> {
+    sharedScopes.start();
+    const spaces = await getNotesPageMoveSpaces(pageId, destination);
+    if (spaces === null) return false;
+    const page = projectPages.find((candidate) => candidate.id === pageId) ?? null;
+    spaceCopyToken += 1;
+    spaceCopy = confirmSpaceCopy(
+      spaceCopyToken,
+      pageId,
+      page ? notesPageTitle(page, t("notes.untitled")) : t("notes.untitled"),
+      destination,
+      spaces,
+    );
+    return true;
+  }
+
+  /** Moves a page from its Move to menu, or offers a copy when the destination is in another space. */
+  async function movePageFromMenu(pageId: string, destination: NotesMovePageRequest): Promise<void> {
+    const requestedProjectId = projectId;
+    navigationDragFailure = null;
+    try {
+      if (await offerSpaceCopy(pageId, destination)) return;
+      if (destination.parent.type === "workspace") {
+        await notes.movePageToFolder(pageId, destination.folder_id);
+      } else {
+        await notes.movePage(pageId, destination.parent);
+      }
+    } catch (error: unknown) {
+      navigationDragFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.navigationMoveFailed")),
+      };
+    }
+  }
+
+  /** Copies the page, then sends the original to Trash; each step that fails waits in place for a retry. */
+  async function runSpaceCopy(): Promise<void> {
+    const started = startSpaceCopy(spaceCopy);
+    if (started.phase !== "copying") return;
+    spaceCopy = started;
+    let copyId: string;
+    try {
+      copyId = await notes.copyPageTo(started.pageId, started.destination);
+    } catch (error: unknown) {
+      spaceCopy = settleSpaceCopy(spaceCopy, started.token, {
+        ok: false,
+        failure: notesFailure(error, t("notes.spaceCopyFailed")),
+      });
+      return;
+    }
+    spaceCopy = settleSpaceCopy(spaceCopy, started.token, { ok: true, value: copyId });
+    await trashSpaceCopyOriginal();
+  }
+
+  async function trashSpaceCopyOriginal(): Promise<void> {
+    const trashing = retrySpaceCopyTrash(spaceCopy);
+    if (trashing.phase !== "trashing") return;
+    spaceCopy = trashing;
+    try {
+      await notes.trashPage(trashing.pageId);
+      spaceCopy = settleSpaceCopyTrash(spaceCopy, trashing.token, { ok: true, value: undefined });
+    } catch (error: unknown) {
+      spaceCopy = settleSpaceCopyTrash(spaceCopy, trashing.token, {
+        ok: false,
+        failure: notesFailure(error, t("notes.spaceCopyTrashFailed")),
+      });
+    }
+  }
+
+  function spaceCopySideName(side: SpaceCopySide): string {
+    return side.kind === "shared" && side.title ? side.title : t("notes.spaceCopyUnnamedSpace");
+  }
+
+  /** The confirmation text: who loses access with the original, who gains it with the copy, and what stays behind. */
+  function spaceCopyMessage(spaces: NotesMoveSpaces): string {
+    const { leaving, entering } = spaceCopyAudience(indexSharedScopes(sharedScopes.roots), spaces);
+    const lines: string[] = [];
+    if (leaving.kind === "shared" && leaving.otherPeople > 0) {
+      lines.push(t("notes.spaceCopyLeaving", spaceCopySideName(leaving), leaving.otherPeople));
+    }
+    lines.push(entering.kind === "shared"
+      ? t("notes.spaceCopyEntering", spaceCopySideName(entering), entering.otherPeople)
+      : t("notes.spaceCopyEnteringPersonal"));
+    lines.push(t("notes.spaceCopyNotCarried"));
+    return lines.join("\n");
+  }
+
   async function moveNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
@@ -704,6 +822,11 @@
   let folderRenameRequestId = $state(0);
   let folderActionFailure = $state.raw<ProjectNotesFailure | null>(null);
   let navigationDragFailure = $state.raw<ProjectNotesFailure | null>(null);
+  const sharedScopes = getSharedScopes();
+  let spaceCopy = $state.raw<NotesSpaceCopy>(IDLE_SPACE_COPY);
+  let spaceCopyToken = 0;
+  /** The Share dialog opened from a row menu, beside the row it was opened from. */
+  let rowShare = $state.raw<{ scope: ScopeRef; title: string; anchor: HTMLElement | null } | null>(null);
   const folderActionError = $derived(projectFailure(folderActionFailure, projectId));
   const navigationDragError = $derived(projectFailure(navigationDragFailure, projectId));
   let draggingNavigationItem = $state<NotesNavigationDragItem | null>(null);
@@ -907,10 +1030,13 @@
     pendingArchivePage = null;
     pendingTrashPage = null;
     pendingDeleteFolder = null;
+    if (spaceCopy.phase === "confirming") spaceCopy = IDLE_SPACE_COPY;
   }
 
   $effect(() => {
-    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) requestConfirmDialog();
+    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder || spaceCopy.phase === "confirming") {
+      requestConfirmDialog();
+    }
   });
 
   async function createPage(folderId: string | null = creationFolderId): Promise<void> {
@@ -1351,6 +1477,20 @@
   {#if navigationDragError}
     <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={navigationDragError.message} copy={navigationDragError.detail} />
   {/if}
+  {#if spaceCopy.phase === "copyFailed" || spaceCopy.phase === "trashFailed"}
+    {@const failure = spaceCopy.failure}
+    <Notice
+      class="shrink-0 px-3 py-2 text-[0.8rem]"
+      message={failure.message}
+      copy={failure.detail}
+      onRetry={() => {
+        return spaceCopy.phase === "copyFailed" ? runSpaceCopy() : trashSpaceCopyOriginal();
+      }}
+      onDismiss={() => {
+        spaceCopy = IDLE_SPACE_COPY;
+      }}
+    />
+  {/if}
 
   <div
     bind:this={explorerScrollElement}
@@ -1442,6 +1582,9 @@
             onDelete={() => {
               pendingDeleteFolder = item.folder;
             }}
+            onShare={(anchor) => {
+              rowShare = { scope: { kind: "notes_folder", rootKey: item.folder.id }, title: item.folder.name, anchor };
+            }}
             onReorder={customOrderActive ? (step) => moveNavigationRow(item.key, step) : undefined}
             canMoveUp={canMoveNavigationRow(item.key, -1)}
             canMoveDown={canMoveNavigationRow(item.key, 1)}
@@ -1476,14 +1619,21 @@
             onDuplicate={() => {
               duplicatePage(item.page);
             }}
+            onShare={(anchor) => {
+              rowShare = {
+                scope: { kind: "notes_page", rootKey: item.page.id },
+                title: notesPageTitle(item.page, t("notes.untitled")),
+                anchor,
+              };
+            }}
             moveTargets={pageMoveTargets(item.page)}
             onRequestMoveTargets={() => notes.ensureOptionalSubsystem("destinations")}
             onMove={(parent) => {
-              void notes.movePage(item.page.id, parent);
+              void movePageFromMenu(item.page.id, { parent, folder_id: null });
             }}
             folderMoveTargets={pageFolderMoveTargets(item.page)}
             onMoveToFolder={(folderId) => {
-              void notes.movePageToFolder(item.page.id, folderId);
+              void movePageFromMenu(item.page.id, { parent: { type: "workspace", workspace: true }, folder_id: folderId });
             }}
             onArchive={() => {
               pendingArchivePage = item.page;
@@ -1503,7 +1653,7 @@
       <SharedWithMeSection
         kinds={["notes_folder", "notes_page"]}
         isHere={(row) => row.kind === "notes_page"
-          ? projectPages.some((page) => page.id === row.rootKey)
+          ? row.heldWithoutParent || projectPages.some((page) => page.id === row.rootKey)
           : projectFolders.some((folder) => folder.id === row.rootKey)}
         onOpen={(row) => {
           if (row.kind === "notes_page") {
@@ -1559,7 +1709,21 @@
   />
 {/if}
 
-{#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder}
+{#if rowShare}
+  {#key `${rowShare.scope.kind}:${rowShare.scope.rootKey}`}
+    <ShareDialogHost
+      scope={rowShare.scope}
+      title={rowShare.title}
+      anchor={rowShare.anchor}
+      {mobileLayout}
+      onClose={() => {
+        rowShare = null;
+      }}
+    />
+  {/key}
+{/if}
+
+{#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder || spaceCopy.phase === "confirming"}
   {#if confirmDialogLoadState?.status === "ready" && confirmDialogLoadState.component.kind === "confirm-dialog"}
     {@const ConfirmDialog = confirmDialogLoadState.component.component}
     {#if pendingArchivePage}
@@ -1582,6 +1746,19 @@
         onConfirm={confirmTrashPage}
         onCancel={() => {
           pendingTrashPage = null;
+        }}
+      />
+    {:else if spaceCopy.phase === "confirming"}
+      <ConfirmDialog
+        title={t("notes.spaceCopyTitle", spaceCopy.title)}
+        message={spaceCopyMessage(spaceCopy.spaces)}
+        confirmLabel={t("notes.spaceCopyConfirm")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={() => {
+          void runSpaceCopy();
+        }}
+        onCancel={() => {
+          spaceCopy = IDLE_SPACE_COPY;
         }}
       />
     {:else if pendingDeleteFolder}

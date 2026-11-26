@@ -47,6 +47,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
   import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -73,6 +74,7 @@
     onToggleFavorite,
     onCreateChild,
     onDuplicate,
+    onShare = undefined,
     moveTargets,
     onRequestMoveTargets = undefined,
     onMove,
@@ -114,6 +116,8 @@
     onToggleFavorite: (favorited: boolean) => void;
     onCreateChild: () => void;
     onDuplicate: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     moveTargets: NotesPageMoveTarget[];
     onRequestMoveTargets?: () => void | Promise<void>;
     onMove: (parent: NotesParent) => void;
@@ -681,6 +685,15 @@
           <Copy />
           <span>{t("notes.duplicatePage")}</span>
         </button>
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_page", rootKey: page.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
         <button
           class="menu-item"
           type="button"

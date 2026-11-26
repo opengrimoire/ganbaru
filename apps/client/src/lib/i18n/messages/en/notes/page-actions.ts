@@ -40,6 +40,17 @@ export const pageActions = {
     "This removes the note without deleting it. It will be permanently deleted after 7 days, but you can restore it from Trash before then.",
   trashConfirm: "Move to trash",
   trashFailed: "The note could not be moved to Trash.",
+  spaceCopyTitle: (title: string) => `Copy ${title} to another space?`,
+  spaceCopyLeaving: (space: string, count: number) =>
+    `${count} ${count === 1 ? "person" : "people"} with access to ${space} ${count === 1 ? "loses" : "lose"} access when the original goes to Trash.`,
+  spaceCopyEntering: (space: string, count: number) =>
+    `${count} ${count === 1 ? "person" : "people"} with access to ${space} can see the copy.`,
+  spaceCopyEnteringPersonal: "The copy is private to you.",
+  spaceCopyNotCarried: "Comments by others and page history stay with the original.",
+  spaceCopyUnnamedSpace: "a shared space",
+  spaceCopyConfirm: "Copy and move the original to Trash",
+  spaceCopyFailed: "The note could not be copied.",
+  spaceCopyTrashFailed: "The copy is in place, but the original could not be moved to Trash.",
   restorePage: (title: string) => `Restore ${title}`,
   restoreMovesToWorkspace: "Restores to Workspace because its parent is in Trash.",
   deleteForever: "Delete forever",

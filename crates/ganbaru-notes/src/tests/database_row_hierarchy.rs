@@ -309,6 +309,7 @@ fn database_subitems_copy_and_export_canonical_relationships_with_independent_ro
                 PAGE_C,
                 NoteDuplicatePage {
                     title: Some("Child copy".into()),
+                    destination: None,
                 },
             )
             .await
@@ -326,6 +327,7 @@ fn database_subitems_copy_and_export_canonical_relationships_with_independent_ro
                 PAGE_B,
                 NoteDuplicatePage {
                     title: Some("Parent copy".into()),
+                    destination: None,
                 },
             )
             .await

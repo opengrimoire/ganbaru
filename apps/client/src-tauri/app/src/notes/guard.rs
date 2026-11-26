@@ -29,6 +29,9 @@ pub(crate) const UNRESOLVED: &str =
     "the space this belongs to could not be confirmed, so the change was refused";
 /// Refusal for a shared row on a device without the person identity.
 pub(crate) const NO_IDENTITY: &str = "the person identity is not ready";
+/// Refusal for a move that would carry a row into another space.
+pub(crate) const ACROSS_SPACES: &str =
+    "moving this would change who can see it, so it has to be copied instead";
 
 /// What a command does to the rows it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,6 +329,103 @@ pub(crate) async fn shares_space_with(
         }
     }
     Ok(false)
+}
+
+/// Whether moving `item` under `destination` would carry it into another space. The
+/// destination is the first row of `destination`, the most specific container, or the
+/// personal space when it names none. A row that is the root of its own space keeps that space
+/// wherever it moves, so it never counts. Refuses when either home cannot be confirmed, so a
+/// move fails closed.
+pub(crate) async fn moves_across_spaces(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<bool, String> {
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes move check: {error}"))?;
+    if is_space_root(&mut conn, item).await? {
+        return Ok(false);
+    }
+    let mut space_of = async |item: &Item| {
+        let home = resolver
+            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .await
+            .map_err(|error| format!("resolve Notes space: {error}"))?;
+        match home {
+            Home::Personal => Ok(None),
+            Home::Space(space) | Home::Pending(space) => Ok(Some(space)),
+            Home::Unresolved(_) => Err(UNRESOLVED.to_string()),
+        }
+    };
+    let from = space_of(item).await?;
+    let to = match destination.first() {
+        Some(container) => space_of(container).await?,
+        None => None,
+    };
+    Ok(from != to)
+}
+
+/// Refuses a move that would carry `item` into another space, since a move cannot change who
+/// can see a row; the caller copies the row instead.
+pub(crate) async fn refuse_move_across_spaces(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<(), String> {
+    if moves_across_spaces(pool, item, destination).await? {
+        return Err(ACROSS_SPACES.to_string());
+    }
+    Ok(())
+}
+
+/// The spaces a move of `item` under `destination` would leave and enter, as their shared
+/// roots, or None when the move stays in its space. An empty side is the personal space.
+pub(crate) async fn move_spaces(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<Option<MoveSpaces>, String> {
+    if !moves_across_spaces(pool, item, destination).await? {
+        return Ok(None);
+    }
+    let to = match destination.first() {
+        Some(container) => shared_roots_of(pool, container).await?,
+        None => Vec::new(),
+    };
+    Ok(Some(MoveSpaces {
+        from: shared_roots_of(pool, item).await?,
+        to,
+    }))
+}
+
+/// The shared roots of the space a move leaves and of the space it would enter.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct MoveSpaces {
+    /// Roots of the space the row lives in now, empty for the personal space.
+    pub(crate) from: Vec<SharedRoot>,
+    /// Roots of the destination's space, empty for the personal space.
+    pub(crate) to: Vec<SharedRoot>,
+}
+
+/// The containers a page placed at `parent` and `folder_id` lives under, most specific first.
+/// A workspace placement without a folder keeps the page's project, so that project is the
+/// container then.
+pub(crate) async fn page_destination(
+    pool: &SqlitePool,
+    page_id: &str,
+    parent: &ganbaru_notes::models::NoteParent,
+    folder_id: Option<&str>,
+) -> Result<Vec<Item>, String> {
+    let destination = under(Some(parent), folder_id, None);
+    if !destination.is_empty() {
+        return Ok(destination);
+    }
+    let project = ganbaru_notes::reads::page_project_id(pool, page_id).await?;
+    Ok(project.as_deref().map(Item::project).into_iter().collect())
 }
 
 /// A shared root a row lives under, as the frontend capability guard names it.

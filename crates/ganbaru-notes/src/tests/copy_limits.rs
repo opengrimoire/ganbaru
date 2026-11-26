@@ -17,7 +17,7 @@ fn copy_limits_reject_a_large_page_without_creating_a_partial_copy() {
         .execute(&pool)
         .await
         .unwrap();
-        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
+        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
             .await
             .err()
             .unwrap();
@@ -47,7 +47,7 @@ fn copy_limits_reject_excessive_block_depth_without_truncating_content() {
         .execute(&pool)
         .await
         .unwrap();
-        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
+        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
             .await
             .err()
             .unwrap();

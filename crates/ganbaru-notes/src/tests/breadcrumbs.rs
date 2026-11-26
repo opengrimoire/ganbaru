@@ -224,6 +224,57 @@ fn page_breadcrumb_resolves_unloaded_ancestor_rows() {
 }
 
 #[test]
+fn page_breadcrumb_stops_at_a_shared_root_held_without_its_parent() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        for (id, title, parent, block) in [
+            (PAGE_A, "Outside", workspace_parent(), BLOCK_A),
+            (PAGE_B, "Shared root", page_parent(PAGE_A), BLOCK_B),
+            (PAGE_C, "Leaf", page_parent(PAGE_B), BLOCK_C),
+        ] {
+            writes::create_page(
+                &pool,
+                NotePageCreate {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    parent,
+                    folder_id: None,
+                    project_id: None,
+                    first_block_id: block.to_string(),
+                    after_block_id: None,
+                    properties: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query("INSERT INTO collab_shells (root_id, root_kind) VALUES (?, 'notes_page')")
+            .bind(PAGE_B)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let breadcrumb =
+            serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_C).await.unwrap()).unwrap();
+        let ids: Vec<&str> = breadcrumb
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|crumb| crumb["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [PAGE_B, PAGE_C]);
+
+        let opened = serde_json::to_value(reads::open_page(&pool, PAGE_C).await.unwrap()).unwrap();
+        assert_eq!(opened["breadcrumb"].as_array().unwrap().len(), 2);
+        assert_eq!(opened["breadcrumb"][0]["id"], PAGE_B);
+
+        let root =
+            serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_B).await.unwrap()).unwrap();
+        assert_eq!(root.as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn page_breadcrumb_marks_unavailable_ancestors() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;

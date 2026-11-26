@@ -34,6 +34,7 @@ import type {
   NotesLoadedPage,
   NotesPage,
   NotesPageCover,
+  NotesMovePageRequest,
   NotesPageIcon,
   NotesParent,
 } from "$lib/notes/types";
@@ -267,6 +268,19 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     context.requestBlockFocus(planNotesPageLoadFocus(loaded.blocks.results.map((block) => block.id)));
   }
 
+  /**
+   * Copies a page with its subpages to `destination` and keeps the selection, for a move into another space. The copy
+   * carries the person's own comments only and starts without history. Returns the copy's id.
+   */
+  async function copyPageTo(pageId: string, destination: NotesMovePageRequest): Promise<string> {
+    await context.flushPendingBlockSaves();
+    const loaded = await duplicateNotesPage(pageId, { destination });
+    if (loaded.page.folder_id) context.setFolderCollapsed(loaded.page.folder_id, false);
+    context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
+    context.queueDescendantHydration();
+    return loaded.page.id;
+  }
+
   async function movePageWithPlacement(
     pageId: string,
     parent: NotesParent,
@@ -433,6 +447,7 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     createChildPageAfterBlock,
     renamePage,
     duplicatePage,
+    copyPageTo,
     movePage: (pageId: string, parent: NotesParent, options?: NotesMovePageOptions) => (
       movePageWithPlacement(pageId, parent, null, options)
     ),

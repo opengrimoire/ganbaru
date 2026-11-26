@@ -43,6 +43,17 @@ export const pageActions = {
     "Esto quita la nota sin eliminarla. Se eliminará permanentemente después de 7 días, pero puedes restaurarla desde la papelera antes de eso.",
   trashConfirm: "Mover a la papelera",
   trashFailed: "No se pudo mover la nota a la papelera.",
+  spaceCopyTitle: (title: string) => `¿Copiar ${title} a otro espacio?`,
+  spaceCopyLeaving: (space: string, count: number) =>
+    `${count} ${count === 1 ? "persona" : "personas"} con acceso a ${space} ${count === 1 ? "pierde" : "pierden"} el acceso cuando el original pase a la papelera.`,
+  spaceCopyEntering: (space: string, count: number) =>
+    `${count} ${count === 1 ? "persona" : "personas"} con acceso a ${space} ${count === 1 ? "puede" : "pueden"} ver la copia.`,
+  spaceCopyEnteringPersonal: "La copia solo es tuya.",
+  spaceCopyNotCarried: "Los comentarios de otras personas y el historial se quedan con el original.",
+  spaceCopyUnnamedSpace: "un espacio compartido",
+  spaceCopyConfirm: "Copiar y mover el original a la papelera",
+  spaceCopyFailed: "No se pudo copiar la nota.",
+  spaceCopyTrashFailed: "La copia está lista, pero el original no se pudo mover a la papelera.",
   restorePage: (title: string) => `Restaurar ${title}`,
   restoreMovesToWorkspace:
     "Se restaurará en el espacio porque su nota principal está en la papelera.",

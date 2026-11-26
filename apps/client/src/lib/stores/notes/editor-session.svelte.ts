@@ -2234,6 +2234,7 @@ export function createNotesEditorStore(
     copyPageHistoryBlocks: pageHistoryController.copyBlocks,
     renamePage: pageActions.renamePage,
     duplicatePage: pageActions.duplicatePage,
+    copyPageTo: pageActions.copyPageTo,
     movePage: pageActions.movePage,
     movePageToFolder: pageActions.movePageToFolder,
     archivePage: pageActions.archivePage,

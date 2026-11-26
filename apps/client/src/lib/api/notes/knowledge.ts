@@ -13,6 +13,7 @@ import { parseNotesMentionScope } from "$lib/notes/validation/knowledge";
 import type {
   NotesBacklink,
   NotesMentionScope,
+  NotesMovePageRequest,
   NotesPageAlias,
   NotesPageAliasCreate,
   NotesPageBreadcrumbItem,
@@ -126,13 +127,45 @@ export async function getNotesPageLocation(pageId: string): Promise<string[]> {
 export async function getNotesPageSharedRoots(pageId: string): Promise<ScopeRef[]> {
   const dbUrl = await ensureDbUrl();
   const value = await invoke<unknown>("notes_page_shared_roots", { dbUrl, pageId });
-  return readArray(value, "notes_page_shared_roots", (item, label) => {
-    const record = readRecord(item, label);
+  return readSharedRoots(value, "notes_page_shared_roots");
+}
+
+function readSharedRoots(value: unknown, label: string): ScopeRef[] {
+  return readArray(value, label, (item, itemLabel) => {
+    const record = readRecord(item, itemLabel);
     return {
-      kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
-      rootKey: readString(record.rootKey, `${label}.rootKey`),
+      kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${itemLabel}.kind`),
+      rootKey: readString(record.rootKey, `${itemLabel}.rootKey`),
     };
   });
+}
+
+/** The spaces a page move would leave and enter, as their shared roots; an empty side is the personal space. */
+export interface NotesMoveSpaces {
+  from: ScopeRef[];
+  to: ScopeRef[];
+}
+
+/** Reads the answer of `notes_page_move_spaces`: null when the move stays in its space. */
+export function parseNotesMoveSpaces(value: unknown): NotesMoveSpaces | null {
+  if (value === null) return null;
+  const record = readRecord(value, "notes_page_move_spaces");
+  return {
+    from: readSharedRoots(record.from, "notes_page_move_spaces.from"),
+    to: readSharedRoots(record.to, "notes_page_move_spaces.to"),
+  };
+}
+
+/**
+ * The spaces moving a page to `request` would leave and enter, or null when the move stays in its space. A move that
+ * crosses is refused, so the caller offers a copy instead; a page whose space cannot be confirmed rejects.
+ */
+export async function getNotesPageMoveSpaces(
+  pageId: string,
+  request: NotesMovePageRequest,
+): Promise<NotesMoveSpaces | null> {
+  const dbUrl = await ensureDbUrl();
+  return parseNotesMoveSpaces(await invoke<unknown>("notes_page_move_spaces", { dbUrl, pageId, request }));
 }
 
 export async function searchNotes(

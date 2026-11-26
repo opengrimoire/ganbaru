@@ -442,3 +442,44 @@ fn backlinks_hide_trashed_blocks_and_source_pages() {
         );
     });
 }
+
+#[test]
+fn outside_link_targets_count_links_that_leave_the_page_set() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+        let target_url = format!("#notes?page={PAGE_B}&block={BLOCK_B}");
+        writes::append_block_children(
+            &pool,
+            NoteAppendBlockChildren {
+                parent: page_parent(PAGE_A),
+                after: Some(BLOCK_A.to_string()),
+                children: vec![block(
+                    BLOCK_C,
+                    "paragraph",
+                    json!({
+                        "rich_text": [
+                            linked_rich_text("See target", &target_url),
+                            linked_rich_text("See it again", &target_url)
+                        ],
+                        "color": "default"
+                    }),
+                )],
+            },
+        )
+        .await
+        .unwrap();
+
+        let count = async |pages: &[&str]| {
+            let pages: Vec<String> = pages.iter().map(|page| page.to_string()).collect();
+            links::backlinks::outside_link_targets(&pool, &pages, &[])
+                .await
+                .unwrap()
+        };
+        assert_eq!(count(&[PAGE_A]).await, 1, "two links to one page count once");
+        assert_eq!(count(&[PAGE_A, PAGE_B]).await, 0, "a link inside the set");
+        assert_eq!(count(&[PAGE_B]).await, 0, "a backlink into the set");
+        assert_eq!(count(&[]).await, 0, "an empty set");
+    });
+}

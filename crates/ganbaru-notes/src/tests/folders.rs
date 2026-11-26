@@ -186,12 +186,95 @@ fn folder_page_moves_keep_notion_parent_and_child_page_block_consistent() {
         assert_eq!(moved_back["page"]["folder_id"], FOLDER_A);
         assert!(reads::get_block(&pool, PAGE_A, false).await.is_err());
 
-        let duplicate = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
+        let duplicate = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None, destination: None })
             .await
             .unwrap();
         let duplicate = serde_json::to_value(duplicate).unwrap();
         assert_eq!(duplicate["page"]["parent"]["type"], "workspace");
         assert_eq!(duplicate["page"]["folder_id"], FOLDER_A);
+    });
+}
+
+#[test]
+fn duplicate_page_places_the_copy_at_a_destination_and_leaves_the_original() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        seed_projects(&pool).await;
+        create_folder(&pool, FOLDER_A, PROJECT_A, None, "Research").await;
+        create_folder(&pool, FOLDER_B, PROJECT_B, None, "Elsewhere").await;
+        create_project_page(&pool, PAGE_A, BLOCK_A, "Source", None).await;
+        create_project_page(&pool, PAGE_B, BLOCK_B, "Parent page", None).await;
+        let copy = |destination: NoteMovePage| {
+            let pool = pool.clone();
+            async move {
+                writes::duplicate_page(
+                    &pool,
+                    PAGE_A,
+                    NoteDuplicatePage {
+                        title: None,
+                        destination: Some(destination),
+                    },
+                )
+                .await
+                .map(|copy| serde_json::to_value(copy).unwrap())
+            }
+        };
+
+        let nested = copy(NoteMovePage {
+            parent: page_parent(PAGE_B),
+            folder_id: None,
+        })
+        .await
+        .unwrap();
+        let nested_id = nested["page"]["id"].as_str().unwrap().to_string();
+        assert_ne!(nested_id, PAGE_A);
+        assert_eq!(nested["page"]["parent"]["page_id"], PAGE_B);
+        assert_ne!(nested["blocks"]["results"][0]["id"], BLOCK_A);
+        let parent_blocks = serde_json::to_value(
+            reads::block_children(&pool, PAGE_B, None, Some(10))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parent_blocks["results"][1]["id"], nested_id.as_str());
+        assert_eq!(parent_blocks["results"][1]["type"], "child_page");
+
+        let filed = copy(NoteMovePage {
+            parent: workspace_parent(),
+            folder_id: Some(FOLDER_A.to_string()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(filed["page"]["parent"]["type"], "workspace");
+        assert_eq!(filed["page"]["folder_id"], FOLDER_A);
+
+        let other_project = copy(NoteMovePage {
+            parent: workspace_parent(),
+            folder_id: Some(FOLDER_B.to_string()),
+        })
+        .await
+        .unwrap();
+        let other_id = other_project["page"]["id"].as_str().unwrap();
+        assert_eq!(
+            reads::page_project_id(&pool, other_id).await.unwrap().as_deref(),
+            Some(PROJECT_B)
+        );
+
+        let original =
+            serde_json::to_value(reads::load_page(&pool, PAGE_A).await.unwrap()).unwrap();
+        assert_eq!(original["page"]["parent"]["type"], "workspace");
+        assert!(original["page"]["folder_id"].is_null());
+        assert_eq!(
+            reads::page_project_id(&pool, PAGE_A).await.unwrap().as_deref(),
+            Some(PROJECT_A)
+        );
+
+        let under_itself = copy(NoteMovePage {
+            parent: page_parent(PAGE_A),
+            folder_id: None,
+        })
+        .await;
+        assert!(under_itself.is_err());
     });
 }
 

@@ -28,10 +28,15 @@ export const collaboration = {
       line: (items: string) => `Shares ${items}`,
       empty: "Shares only this item",
       pages: (count: number, text: string) => (count === 1 ? `${text} page` : `${text} pages`),
+      databases: (count: number, text: string) => (count === 1 ? `${text} database` : `${text} databases`),
       tasks: (count: number, text: string) => (count === 1 ? `${text} task` : `${text} tasks`),
       channels: (count: number, text: string) => (count === 1 ? `${text} channel` : `${text} channels`),
       files: (count: number, text: string) => (count === 1 ? `${text} file` : `${text} files`),
       filesSize: (size: string) => `${size} of files`,
+      outsideLinks: (count: number, text: string) =>
+        count === 1
+          ? `${text} link points outside this share, so others see it as "No access"`
+          : `${text} links point outside this share, so others see them as "No access"`,
     },
     invite: {
       label: "Add people",

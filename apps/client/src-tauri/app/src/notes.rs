@@ -226,7 +226,9 @@ async fn guard_folder_update(
         Some(parent) => Item::folder(parent),
         None => Item::project(&project_id),
     };
-    guard::require(pool, &[destination], NoteWrite::Content).await
+    let destination = [destination];
+    guard::require(pool, &destination, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(pool, &Item::folder(folder_id), &destination).await
 }
 
 #[tauri::command]
@@ -280,6 +282,23 @@ pub async fn notes_page_shared_roots<R: Runtime>(
 ) -> Result<Vec<guard::SharedRoot>, String> {
     let pool = connect_notes(app, db_url).await?;
     guard::shared_roots_of(&pool, &Item::page(&page_id)).await
+}
+
+/// The spaces moving a page to `request` would leave and enter, or None when it stays in its
+/// space, so the sidebar offers a copy before a move the guard refuses.
+#[tauri::command]
+pub async fn notes_page_move_spaces<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+    request: NoteMovePage,
+) -> Result<Option<guard::MoveSpaces>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    let page = Item::page(&page_id);
+    let under =
+        guard::page_destination(&pool, &page_id, &request.parent, request.folder_id.as_deref())
+            .await?;
+    guard::move_spaces(&pool, &page, &under).await
 }
 
 /// Most tasks a page's mention menu offers from its project group.
@@ -1231,6 +1250,16 @@ pub async fn notes_duplicate_page<R: Runtime>(
     let mut sources = guard::page_container(&pool, &page_id).await?;
     sources.push(Item::page(&page_id));
     guard::require(&pool, &sources, NoteWrite::Content).await?;
+    if let Some(destination) = request.destination.as_ref() {
+        let under = guard::page_destination(
+            &pool,
+            &page_id,
+            &destination.parent,
+            destination.folder_id.as_deref(),
+        )
+        .await?;
+        guard::require(&pool, &under, NoteWrite::Content).await?;
+    }
     let value = writes::duplicate_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1244,8 +1273,11 @@ pub async fn notes_move_page<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
-    let under = guard::under(Some(&request.parent), request.folder_id.as_deref(), None);
+    let under =
+        guard::page_destination(&pool, &page_id, &request.parent, request.folder_id.as_deref())
+            .await?;
     guard::require(&pool, &under, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(&pool, &Item::page(&page_id), &under).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;
     let value = writes::move_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -1276,12 +1308,9 @@ async fn guard_page_update(
         return guard::require(pool, &page, NoteWrite::Content).await;
     };
     guard::require(pool, &page, NoteWrite::Placement).await?;
-    guard::require(
-        pool,
-        &guard::under(Some(parent), None, None),
-        NoteWrite::Content,
-    )
-    .await?;
+    let under = guard::page_destination(pool, page_id, parent, None).await?;
+    guard::require(pool, &under, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(pool, &page[0], &under).await?;
     if update.title.is_some() || update.properties.is_some() {
         guard::require(pool, &page, NoteWrite::Content).await?;
     }
@@ -1465,6 +1494,7 @@ pub async fn notes_move_block<R: Runtime>(
     guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
     let under = guard::under(Some(&request.parent), None, None);
     guard::require(&pool, &under, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(&pool, &Item::block(&block_id), &under).await?;
     let value = writes::move_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }

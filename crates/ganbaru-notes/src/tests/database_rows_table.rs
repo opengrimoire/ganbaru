@@ -512,7 +512,7 @@ fn database_row_pages_are_real_pages_with_page_lifecycle() {
                 .any(|result| result["page"]["id"] == PAGE_B)
         );
 
-        let duplicated = writes::duplicate_page(&pool, PAGE_B, NoteDuplicatePage { title: None })
+        let duplicated = writes::duplicate_page(&pool, PAGE_B, NoteDuplicatePage { title: None, destination: None })
             .await
             .unwrap();
         let duplicated_json = serde_json::to_value(&duplicated).unwrap();

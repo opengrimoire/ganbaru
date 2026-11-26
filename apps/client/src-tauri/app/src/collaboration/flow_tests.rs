@@ -378,6 +378,8 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .expect("summarize the folder");
     let wire = serde_json::to_value(&before).expect("serialize the summary");
     assert_eq!(wire["pages"], 1, "{wire}");
+    assert_eq!(wire["databases"], 0, "{wire}");
+    assert_eq!(wire["outsideLinks"], 0, "{wire}");
     assert_eq!(wire["tasks"], 0, "{wire}");
     assert_eq!(wire["channels"], 0, "{wire}");
     assert_eq!(wire["files"], 0, "{wire}");

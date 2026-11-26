@@ -11,6 +11,7 @@ use ganbaru_collaboration::{
     scope_context_of_space, scope_of_space, write_scope_context,
 };
 use ganbaru_contacts::{PersonPublicKey, validate_display_text};
+use ganbaru_projects::icons::{MISSING_ICON_FALLBACK, PROJECT_ICON_REFERENCE_PREFIX};
 use ganbaru_projects::shells::{ShellRootKind, fill_shell_from_scope_context, shell_of};
 use ganbaru_sync_contracts::bounds::{
     MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_ICON_CHARS, MAX_SCOPE_CONTEXT_TITLE_CHARS,
@@ -80,7 +81,8 @@ pub(super) async fn refresh_scope_context(
 
 /// Fills or refreshes the shell of the root of every space the person joined, when the root
 /// kind takes a shell and this device does not hold the root's project. Spaces this device
-/// founded have no join record, so they get no shell. Reports whether a shell changed.
+/// founded have no join record, so they get no shell. A space that fails is logged and the
+/// rest still run; the result reports whether a shell changed.
 pub(super) async fn fill_member_shells(pool: &SqlitePool) -> Result<bool, String> {
     let records = ganbaru_sync_replica::service::join::load_records(pool).await?;
     let mut roots = Vec::new();
@@ -88,17 +90,10 @@ pub(super) async fn fill_member_shells(pool: &SqlitePool) -> Result<bool, String
         if !matches!(record.status, JoinStatus::Joined { .. }) {
             continue;
         }
-        let Some((kind, root_key)) = scope_of_space(pool, &record.space)
-            .await
-            .map_err(|error| format!("read the scope of a joined space: {error}"))?
-        else {
-            continue;
-        };
-        let Some(shell_kind) = shell_root_kind(kind) else {
-            continue;
-        };
-        if !holds_project_of(pool, shell_kind, &root_key).await? {
-            roots.push((root_key, shell_kind, record.space));
+        match shell_root(pool, &record.space).await {
+            Ok(Some((root_key, shell_kind))) => roots.push((root_key, shell_kind, record.space)),
+            Ok(None) => {}
+            Err(error) => eprintln!("collaboration: shell of a joined space: {error}"),
         }
     }
     if roots.is_empty() {
@@ -112,11 +107,40 @@ pub(super) async fn fill_member_shells(pool: &SqlitePool) -> Result<bool, String
         .map_err(|error| format!("open a connection for shells: {error}"))?;
     let mut changed = false;
     for (root_key, shell_kind, space) in roots {
-        let before = shell_of(&mut conn, &root_key).await?;
-        let after = fill_shell_from_scope_context(&mut conn, &root_key, shell_kind, &space).await?;
-        changed |= before.as_ref() != Some(&after);
+        let before = match shell_of(&mut conn, &root_key).await {
+            Ok(before) => before,
+            Err(error) => {
+                eprintln!("collaboration: read the shell of a joined space: {error}");
+                continue;
+            }
+        };
+        match fill_shell_from_scope_context(&mut conn, &root_key, shell_kind, &space).await {
+            Ok(after) => changed |= before.as_ref() != Some(&after),
+            Err(error) => eprintln!("collaboration: fill the shell of a joined space: {error}"),
+        }
     }
     Ok(changed)
+}
+
+/// The root of a joined space and its shell kind, when the root kind takes a shell and this
+/// device does not hold the root's project.
+async fn shell_root(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<(String, ShellRootKind)>, String> {
+    let Some((kind, root_key)) = scope_of_space(pool, space)
+        .await
+        .map_err(|error| format!("read the scope of a joined space: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let Some(shell_kind) = shell_root_kind(kind) else {
+        return Ok(None);
+    };
+    if holds_project_of(pool, shell_kind, &root_key).await? {
+        return Ok(None);
+    }
+    Ok(Some((root_key, shell_kind)))
 }
 
 /// Whether a pass that reported `tables` applied scope context rows.
@@ -200,8 +224,8 @@ async fn ancestors_of(
 }
 
 /// The project as a context ancestor, held to the context bounds: the title is trimmed and
-/// cut to its bound, an icon past its bound is omitted, and a project whose title is not
-/// displayable shows nothing.
+/// cut to its bound, an icon past its bound or naming a managed icon file (which a member does
+/// not hold) is omitted, and a project whose title is not displayable shows nothing.
 fn project_ancestor(name: &str, icon: &str, color: i64) -> Option<ScopeContextAncestor> {
     let title: String = name
         .trim()
@@ -212,6 +236,8 @@ fn project_ancestor(name: &str, icon: &str, color: i64) -> Option<ScopeContextAn
     validate_display_text(&title, 4 * MAX_SCOPE_CONTEXT_TITLE_CHARS).ok()?;
     let icon = Some(icon.to_owned()).filter(|icon| {
         !icon.is_empty()
+            && icon != MISSING_ICON_FALLBACK
+            && !icon.starts_with(PROJECT_ICON_REFERENCE_PREFIX)
             && icon.chars().count() <= MAX_SCOPE_CONTEXT_ICON_CHARS
             && !icon.contains('\0')
     });

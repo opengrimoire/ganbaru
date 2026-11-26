@@ -20,6 +20,11 @@ fn space(tag: u8) -> SpaceId {
 
 /// A personal space 1 and a shared space `tag` under it, bound to the channel `channel`.
 async fn shared_channel(pool: &SqlitePool, tag: u8, channel: &str) -> SpaceId {
+    shared_root(pool, tag, "chat_channel", channel).await
+}
+
+/// A personal space 1 and a shared space `tag` under it, bound to the root `root` of `kind`.
+async fn shared_root(pool: &SqlitePool, tag: u8, kind: &str, root: &str) -> SpaceId {
     for (id, kind, parent) in [
         (space(1), "personal", None),
         (space(tag), "shared", Some(space(1))),
@@ -40,9 +45,10 @@ async fn shared_channel(pool: &SqlitePool, tag: u8, channel: &str) -> SpaceId {
     }
     sqlx::query(
         "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
-         VALUES ('chat_channel', ?, ?, 'active', 1)",
+         VALUES (?, ?, ?, 'active', 1)",
     )
-    .bind(channel)
+    .bind(kind)
+    .bind(root)
     .bind(space(tag).as_bytes().as_slice())
     .execute(pool)
     .await
@@ -51,14 +57,20 @@ async fn shared_channel(pool: &SqlitePool, tag: u8, channel: &str) -> SpaceId {
 }
 
 async fn insert_project(pool: &SqlitePool, id: &str, name: &str, icon: &str, color: i64) {
-    sqlx::query("INSERT INTO projects (id, name, icon, color) VALUES (?, ?, ?, ?)")
-        .bind(id)
-        .bind(name)
-        .bind(icon)
-        .bind(color)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO projects (id, name, icon, color, icon_byte_size) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(icon)
+    .bind(color)
+    .bind(
+        icon.starts_with(PROJECT_ICON_REFERENCE_PREFIX)
+            .then_some(64_i64),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn insert_channel(pool: &SqlitePool, project: &str, channel: &str) {
@@ -186,6 +198,28 @@ async fn an_icon_past_its_bound_is_omitted_and_a_long_title_is_cut() {
 }
 
 #[tokio::test]
+async fn a_managed_icon_file_or_no_icon_is_omitted() {
+    let pool = migrated_memory_pool().await;
+    let file = format!(
+        "{PROJECT_ICON_REFERENCE_PREFIX}project-icons/{}.png",
+        "a".repeat(64)
+    );
+    for (tag, icon) in [(2, file.as_str()), (3, MISSING_ICON_FALLBACK)] {
+        let project_id = format!("project:{tag}");
+        let channel = format!("channel:{tag}");
+        insert_project(&pool, &project_id, "Launch", icon, 4).await;
+        insert_channel(&pool, &project_id, &channel).await;
+        let shared = shared_channel(&pool, tag, &channel).await;
+        assert!(publish_space_context(&pool, &shared).await.unwrap());
+        assert_eq!(
+            context(&pool, &shared).await,
+            vec![project("Launch", None, Some(4))],
+            "icon {icon}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_device_without_the_root_leaves_the_published_context_alone() {
     let pool = migrated_memory_pool().await;
     let shared = shared_channel(&pool, 2, "channel:elsewhere").await;
@@ -258,4 +292,43 @@ async fn a_joined_channel_without_its_project_gets_a_shell_that_follows_the_cont
     let mut conn = pool.acquire().await.unwrap();
     let shell = shell_of(&mut conn, "channel:guest").await.unwrap().unwrap();
     assert_eq!(shell.context.unwrap().title, "Launch");
+}
+
+#[tokio::test]
+async fn joined_notes_roots_get_a_shell_unless_their_project_is_held() {
+    let pool = migrated_memory_pool().await;
+    insert_project(&pool, "project:own", "Own", "folder", 0).await;
+    sqlx::query("INSERT INTO notes_folders (id, project_id, name) VALUES ('folder:held', 'project:own', 'Held')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO notes_pages (id, project_id, title) VALUES ('page:held', 'project:own', 'Held')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (tag, kind, root) in [
+        (2, "notes_folder", "folder:held"),
+        (3, "notes_page", "page:held"),
+        (4, "notes_folder", "folder:guest"),
+        (5, "notes_page", "page:guest"),
+    ] {
+        let joined = shared_root(&pool, tag, kind, root).await;
+        insert_joined(&pool, joined).await;
+    }
+
+    assert!(fill_member_shells(&pool).await.unwrap());
+    let mut conn = pool.acquire().await.unwrap();
+    let shells: Vec<(String, ShellRootKind)> = list_shells(&mut conn)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|shell| (shell.root_id, shell.root_kind))
+        .collect();
+    assert_eq!(
+        shells,
+        vec![
+            ("folder:guest".to_string(), ShellRootKind::NotesFolder),
+            ("page:guest".to_string(), ShellRootKind::NotesPage),
+        ]
+    );
 }

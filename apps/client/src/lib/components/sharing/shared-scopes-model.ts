@@ -31,29 +31,49 @@ export function sharedScopeOf(index: SharedScopeIndex, scope: ScopeRef): SharedS
 /** Why the guard refuses an action: sharing is finishing, access ended or was removed, the space does not list this person, or the level lacks it. */
 export type CapabilityRefusal = "pending" | "expired" | "removed" | "not_member" | "not_granted";
 
-export type CapabilityAnswer = { allowed: true } | { allowed: false; reason: CapabilityRefusal };
+/**
+ * The guard's answer. `unknown` means no current list is known (none landed yet, or the last read failed), so a write
+ * control stays disabled and offers the list's retry rather than a refusal reason.
+ */
+export type CapabilityAnswer =
+  | { state: "allowed" }
+  | { state: "refused"; reason: CapabilityRefusal }
+  | { state: "unknown" };
 
-const ALLOWED: CapabilityAnswer = { allowed: true };
+/** An item's scope followed by its ancestors' scopes, nearest first: a task then its project, a page then its parent pages, folders, and project. */
+export type ScopeChain = readonly [ScopeRef, ...ScopeRef[]];
+
+const ALLOWED: CapabilityAnswer = { state: "allowed" };
+const UNKNOWN: CapabilityAnswer = { state: "unknown" };
 
 /**
- * Whether this person may use `capability` on the shared root `scope`. A private root is the person's own, so every
- * action is allowed. A root still finishing its share is refused, since nobody's access is settled yet. Callers pass
- * the root of the item, not a page or task inside it.
+ * Whether this person may use `capability` on the item `chain` names, given the shared roots `index`, or null when no
+ * current list is known, which fails closed. The nearest shared root in the chain decides; an item below a shared
+ * root can't be shared on its own, so there is at most one. A chain without a shared root is the person's own, so
+ * every action is allowed. A root still finishing its share is refused, since nobody's access is settled yet.
+ *
+ * No control reads it yet, since no kind is shareable in normal builds; it is the hook the milestones that make a kind
+ * shareable use to disable a control with its reason. The backend stays the authority either way.
  */
-export function can(index: SharedScopeIndex, scope: ScopeRef, capability: CollaborationCapability): CapabilityAnswer {
-  const root = sharedScopeOf(index, scope);
+export function can(index: SharedScopeIndex | null, chain: ScopeChain, capability: CollaborationCapability): CapabilityAnswer {
+  if (index === null) return UNKNOWN;
+  let root: SharedScope | null = null;
+  for (const scope of chain) {
+    root = sharedScopeOf(index, scope);
+    if (root !== null) break;
+  }
   if (root === null) return ALLOWED;
-  if (root.sharing === "pending") return { allowed: false, reason: "pending" };
+  if (root.sharing === "pending") return { state: "refused", reason: "pending" };
   switch (root.ownStatus) {
     case null:
     case "pending":
-      return { allowed: false, reason: "not_member" };
+      return { state: "refused", reason: "not_member" };
     case "expired":
-      return { allowed: false, reason: "expired" };
+      return { state: "refused", reason: "expired" };
     case "removed":
-      return { allowed: false, reason: "removed" };
+      return { state: "refused", reason: "removed" };
     case "active":
-      return root.ownCapabilities.includes(capability) ? ALLOWED : { allowed: false, reason: "not_granted" };
+      return root.ownCapabilities.includes(capability) ? ALLOWED : { state: "refused", reason: "not_granted" };
   }
 }
 
@@ -91,6 +111,8 @@ export interface SharedWithMeRow {
   title: string | null;
   /** The ancestor the owners show above a root held without its project. */
   contextTitle: string | null;
+  /** Whether this device keeps the root without the project above it, so no project's sidebar holds it. */
+  heldWithoutParent: boolean;
   status: SharedWithMeStatus;
 }
 
@@ -106,6 +128,7 @@ function joinedRows(roots: readonly SharedScope[], kinds: readonly SharedScopeKi
       rootKey: root.rootKey,
       title: root.title,
       contextTitle: root.contextTitle,
+      heldWithoutParent: root.heldWithoutParent,
       status: root.ownStatus === "active" ? "joined" : "ended",
     });
   }
@@ -124,6 +147,7 @@ function joiningRows(invitations: readonly ReceivedInvitation[], kinds: readonly
       rootKey: null,
       title: invitation.title,
       contextTitle: null,
+      heldWithoutParent: false,
       status: "joining",
     });
   }
@@ -140,4 +164,41 @@ export function sharedWithMe(
   kinds: readonly SharedScopeKind[],
 ): SharedWithMeRow[] {
   return [...joinedRows(roots, kinds), ...joiningRows(invitations, kinds)];
+}
+
+/** A "Shared with me" row that names a root this device holds. */
+export type HeldSharedWithMeRow = SharedWithMeRow & { rootKey: string };
+
+/** Why a row only informs: it is still joining, its access ended, or no sidebar on this device can open it yet. */
+export type SharedWithMeNote = "joining" | "ended" | "notOpenable";
+
+/** How a sidebar shows a row: one it opens, or one that only informs with a short note. */
+export type SharedWithMeEntry =
+  | { action: "open"; row: HeldSharedWithMeRow }
+  | { action: "inform"; row: SharedWithMeRow; note: SharedWithMeNote };
+
+/**
+ * Scopes the rows to one sidebar. `isHere` says whether the sidebar lists the root now, such as a page of the open
+ * project. A joined root listed here opens; a root held without its project belongs to no sidebar, so it informs in
+ * each one; any other root belongs to another sidebar (another project, or one that is archived, trashed, or still
+ * loading) and is left out, so no row looks tappable and does nothing. Joining rows hold nothing yet and inform.
+ */
+export function sharedWithMeEntries(
+  rows: readonly SharedWithMeRow[],
+  isHere: (row: HeldSharedWithMeRow) => boolean,
+): SharedWithMeEntry[] {
+  const entries: SharedWithMeEntry[] = [];
+  for (const row of rows) {
+    if (row.rootKey === null) {
+      entries.push({ action: "inform", row, note: "joining" });
+      continue;
+    }
+    const held: HeldSharedWithMeRow = { ...row, rootKey: row.rootKey };
+    const here = isHere(held);
+    if (!here && !row.heldWithoutParent) continue;
+    if (row.status === "ended") entries.push({ action: "inform", row, note: "ended" });
+    else if (here) entries.push({ action: "open", row: held });
+    else entries.push({ action: "inform", row, note: "notOpenable" });
+  }
+  return entries;
 }

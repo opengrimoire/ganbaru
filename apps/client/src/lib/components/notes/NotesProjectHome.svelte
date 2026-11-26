@@ -1502,7 +1502,7 @@
     {#if !search.trim()}
       <SharedWithMeSection
         kinds={["notes_folder", "notes_page"]}
-        canOpen={(row) => row.kind === "notes_page"
+        isHere={(row) => row.kind === "notes_page"
           ? projectPages.some((page) => page.id === row.rootKey)
           : projectFolders.some((folder) => folder.id === row.rootKey)}
         onOpen={(row) => {

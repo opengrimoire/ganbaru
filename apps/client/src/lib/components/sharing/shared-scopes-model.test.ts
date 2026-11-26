@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReceivedInvitation, SharedScope } from "$lib/api/collaboration";
-import { can, indexSharedScopes, sharedBadge, sharedBadgeLabel, sharedWithMe } from "./shared-scopes-model";
+import { can, indexSharedScopes, sharedBadge, sharedBadgeLabel, sharedWithMe, sharedWithMeEntries } from "./shared-scopes-model";
 
 function root(overrides: Partial<SharedScope> = {}): SharedScope {
   return {
@@ -37,22 +37,44 @@ function invitation(overrides: Partial<ReceivedInvitation> = {}): ReceivedInvita
 }
 
 const page = { kind: "notes_page", rootKey: "n1" } as const;
+const ALLOWED = { state: "allowed" } as const;
 
 describe("can", () => {
-  it("allows everything on a private root", () => {
-    expect(can(indexSharedScopes([]), page, "manage_space")).toEqual({ allowed: true });
-    expect(can(indexSharedScopes([root({ rootKey: "other" })]), page, "edit_notes")).toEqual({ allowed: true });
+  it("answers unknown before a trusted list exists, so a write guard fails closed", () => {
+    expect(can(null, [page], "comment")).toEqual({ state: "unknown" });
+    expect(can(null, [{ kind: "project", rootKey: "p1" }], "manage_space")).toEqual({ state: "unknown" });
+  });
+
+  it("allows everything on an item with no shared root in its chain", () => {
+    expect(can(indexSharedScopes([]), [page], "manage_space")).toEqual(ALLOWED);
+    expect(can(indexSharedScopes([root({ rootKey: "other" })]), [page, { kind: "notes_folder", rootKey: "f1" }], "edit_notes")).toEqual(ALLOWED);
   });
 
   it("allows what the active person holds and refuses the rest as not granted", () => {
     const index = indexSharedScopes([root()]);
-    expect(can(index, page, "comment")).toEqual({ allowed: true });
-    expect(can(index, page, "edit_notes")).toEqual({ allowed: false, reason: "not_granted" });
+    expect(can(index, [page], "comment")).toEqual(ALLOWED);
+    expect(can(index, [page], "edit_notes")).toEqual({ state: "refused", reason: "not_granted" });
+  });
+
+  it("answers a descendant from the shared root its chain reaches", () => {
+    const index = indexSharedScopes([root({ kind: "project", rootKey: "p1", ownCapabilities: ["comment"] })]);
+    const child = [{ kind: "notes_page", rootKey: "n9" }, { kind: "notes_folder", rootKey: "f9" }, { kind: "project", rootKey: "p1" }] as const;
+    expect(can(index, child, "comment")).toEqual(ALLOWED);
+    expect(can(index, child, "edit_notes")).toEqual({ state: "refused", reason: "not_granted" });
+  });
+
+  it("lets the nearest shared root decide when the chain names more than one", () => {
+    const index = indexSharedScopes([
+      root({ kind: "notes_folder", rootKey: "f1", ownStatus: "expired", ownCapabilities: [] }),
+      root({ kind: "project", rootKey: "p1", ownCapabilities: ["edit_notes"] }),
+    ]);
+    const chain = [page, { kind: "notes_folder", rootKey: "f1" }, { kind: "project", rootKey: "p1" }] as const;
+    expect(can(index, chain, "edit_notes")).toEqual({ state: "refused", reason: "expired" });
   });
 
   it("keeps the same key apart across kinds", () => {
     const index = indexSharedScopes([root({ kind: "notes_folder" })]);
-    expect(can(index, page, "edit_notes")).toEqual({ allowed: true });
+    expect(can(index, [page], "edit_notes")).toEqual(ALLOWED);
   });
 
   it.each([
@@ -62,7 +84,7 @@ describe("can", () => {
     ["a person the space does not list", root({ ownStatus: null, ownCapabilities: [] }), "not_member"],
     ["a person still being admitted", root({ ownStatus: "pending", ownCapabilities: [] }), "not_member"],
   ] as const)("refuses %s", (_label, shared, reason) => {
-    expect(can(indexSharedScopes([shared]), page, "comment")).toEqual({ allowed: false, reason });
+    expect(can(indexSharedScopes([shared]), [page], "comment")).toEqual({ state: "refused", reason });
   });
 });
 
@@ -135,5 +157,35 @@ describe("sharedWithMe", () => {
       ["joining:0123456789abcdef0123456789abcdef", "joining", null],
     ]);
     expect(rows[1].title).toBe("Garden");
+  });
+});
+
+describe("sharedWithMeEntries", () => {
+  const rows = sharedWithMe(
+    [
+      root({ rootKey: "here" }),
+      root({ rootKey: "elsewhere" }),
+      root({ rootKey: "shell", heldWithoutParent: true }),
+      root({ rootKey: "gone", ownStatus: "expired", heldWithoutParent: true }),
+      root({ rootKey: "gone-elsewhere", ownStatus: "expired" }),
+    ],
+    [invitation({ scopeKind: "notes_page" })],
+    ["notes_page"],
+  );
+
+  it("opens rows this sidebar holds and leaves rows another sidebar holds to it", () => {
+    const entries = sharedWithMeEntries(rows, (row) => row.rootKey === "here");
+    expect(entries.map((entry) => [entry.row.key, entry.action, entry.action === "inform" ? entry.note : null])).toEqual([
+      ["root:notes_page:here", "open", null],
+      ["root:notes_page:shell", "inform", "notOpenable"],
+      ["root:notes_page:gone", "inform", "ended"],
+      ["joining:0123456789abcdef0123456789abcdef", "inform", "joining"],
+    ]);
+  });
+
+  it("never opens an ended row, even one this sidebar holds", () => {
+    const entries = sharedWithMeEntries(rows, () => true);
+    expect(entries.filter((entry) => entry.row.status === "ended").map((entry) => entry.action)).toEqual(["inform", "inform"]);
+    expect(entries.filter((entry) => entry.action === "open").map((entry) => entry.row.rootKey)).toEqual(["here", "elsewhere", "shell"]);
   });
 });

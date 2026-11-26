@@ -21,17 +21,18 @@
   let visible = $state(false);
 </script>
 
-<section class="flex items-center justify-between gap-2" hidden={!visible}>
-  <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
-  <div class="flex min-w-0 items-center gap-1">
-    <ShareEntry
-      scope={{ kind: "project", rootKey: projectId }}
-      title={projectName}
-      {mobileLayout}
-      bind:visible
-      labeled
-      iconSize={14}
-      buttonClass={(open) => `flex min-h-(--control-height) shrink-0 items-center rounded-md px-1.5 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground${open ? " bg-accent text-foreground" : ""}`}
-    />
+<!-- The entry's avatars and button sit beside the heading; a failed read wraps its notice onto its own line below. -->
+<section class="flex flex-wrap items-center gap-x-1 gap-y-2" hidden={!visible}>
+  <div class="min-w-0 flex-1">
+    <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
   </div>
+  <ShareEntry
+    scope={{ kind: "project", rootKey: projectId }}
+    title={projectName}
+    {mobileLayout}
+    bind:visible
+    labeled
+    iconSize={14}
+    buttonClass={(open) => `flex min-h-(--control-height) shrink-0 items-center rounded-md px-1.5 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground${open ? " bg-accent text-foreground" : ""}`}
+  />
 </section>

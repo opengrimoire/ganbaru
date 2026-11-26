@@ -22,8 +22,8 @@
     if (badge === null) return null;
     const kind = sharedBadgeLabel(badge);
     if (kind === "finishing") return t("collaboration.indicators.finishing");
-    if (kind === "sharedWithYou") return t("collaboration.indicators.sharedWithYou");
-    return t("collaboration.indicators.sharedByYou", badge.otherPeople, formatNumber(localization.locale, badge.otherPeople));
+    if (kind === "sharedWithYou") return t("collaboration.indicators.sharedWithYou", scope.kind);
+    return t("collaboration.indicators.sharedByYou", scope.kind, badge.otherPeople, formatNumber(localization.locale, badge.otherPeople));
   });
 </script>
 

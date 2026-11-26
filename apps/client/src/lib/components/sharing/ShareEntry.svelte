@@ -1,17 +1,21 @@
 <!--
   @component
   The Share entry of a shareable item: an avatar stack of the other people with access and the button that opens the
-  Share dialog. It reads the item's access itself, hides where this device can't share the item, and shows a failed
-  read in the button's place with a retry.
+  Share dialog. It reads the item's access itself and hides where this device can't share the item. A failed read
+  shows its message with a retry in place: a notice in a settings section, and in a toolbar a button that opens the
+  same notice beside it.
 -->
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
-  import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import { onDestroy, tick, untrack } from "svelte";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Share2 from "@lucide/svelte/icons/share-2";
   import { loadScopeAccess, normalizeCollaborationError, onCollaborationChanged, type ScopeRef } from "$lib/api/collaboration";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
+  import { anchoredPopover } from "$lib/utils/anchored-popover";
+  import { portal } from "$lib/utils/portal";
   import { beginAccessRead, IDLE_ACCESS_READ, settleAccessRead, shareEntryView, type AccessRead } from "./access-read";
   import { sameScope } from "./scope-codes";
   import ShareDialog from "./ShareDialog.svelte";
@@ -35,7 +39,7 @@
     title: string;
     parent?: ShareParent | null;
     mobileLayout?: boolean;
-    /** Shows the word Share beside the icon, for a settings section rather than a toolbar. */
+    /** Shows the word Share beside the icon and a failure as an inline notice, for a settings section rather than a toolbar. */
     labeled?: boolean;
     /** The surrounding toolbar's button class, given whether the dialog is open. */
     buttonClass: (open: boolean) => string;
@@ -54,20 +58,54 @@
   let read = $state<AccessRead>(IDLE_ACCESS_READ);
   let nextToken = 0;
   let dialogOpen = $state(false);
+  let failureOpen = $state(false);
   let shareButton = $state<HTMLButtonElement | null>(null);
+  let failureButton = $state<HTMLButtonElement | null>(null);
+  let failurePanel = $state<HTMLDivElement | null>(null);
 
-  function load(target: ScopeRef): void {
+  /** Reads `target`'s access; resolves whether this read landed an answer, for the notice's retry feedback. */
+  function load(target: ScopeRef): Promise<boolean> {
     const token = ++nextToken;
     read = beginAccessRead(read, target, token);
-    loadScopeAccess(target).then(
-      (access) => { read = settleAccessRead(read, target, token, { ok: true, access }); },
-      (error: unknown) => { read = settleAccessRead(read, target, token, { ok: false, code: normalizeCollaborationError(error).code }); },
+    return loadScopeAccess(target).then(
+      (access) => {
+        read = settleAccessRead(read, target, token, { ok: true, access });
+        return read.phase === "loaded";
+      },
+      (error: unknown) => {
+        read = settleAccessRead(read, target, token, { ok: false, code: normalizeCollaborationError(error).code });
+        return false;
+      },
     );
+  }
+
+  /** Retries from a failure notice; on success the notice closes and focus moves to the Share button that replaces it. */
+  async function retryInPlace(): Promise<boolean> {
+    const landed = await load(scope);
+    if (landed) {
+      failureOpen = false;
+      await tick();
+      shareButton?.focus();
+    }
+    return landed;
+  }
+
+  /** Opens the failure notice and moves focus into it, since the portal puts it outside the toolbar's tab order. */
+  async function toggleFailure(): Promise<void> {
+    failureOpen = !failureOpen;
+    if (!failureOpen) return;
+    await tick();
+    failurePanel?.focus();
+  }
+
+  function closeFailure(): void {
+    failureOpen = false;
+    failureButton?.focus();
   }
 
   function closeDialog(): void {
     dialogOpen = false;
-    load(scope);
+    void load(scope);
   }
 
   $effect(() => {
@@ -75,14 +113,15 @@
     untrack(() => {
       if (read.phase !== "idle" && sameScope(read.scope, target)) return;
       dialogOpen = false;
-      load(target);
+      failureOpen = false;
+      void load(target);
     });
   });
 
   // A change from another device or the inbox, such as someone joining, updates the stack while the dialog is closed.
   let disposed = false;
   let unlisten: (() => void) | null = null;
-  onCollaborationChanged(() => { if (!dialogOpen) load(scope); }).then(
+  onCollaborationChanged(() => { if (!dialogOpen) void load(scope); }).then(
     (stop) => { if (disposed) stop(); else unlisten = stop; },
     (error: unknown) => console.error("Listen for sharing changes failed", error),
   );
@@ -94,15 +133,18 @@
   const view = $derived(shareEntryView(read));
   const failureMessage = $derived(view.failure === null ? null : t(`collaboration.share.error.${view.failure}`));
   $effect(() => { visible = view.showButton || failureMessage !== null; });
+  // The failure notice belongs to the failed read; once an answer lands it closes.
+  $effect(() => { if (failureMessage === null) failureOpen = false; });
 </script>
 
 {#if view.showButton}
   {#if avatars && view.people.length > 0}
-    <ul class="flex shrink-0 items-center -space-x-1.5 px-0.5" aria-label={t("collaboration.indicators.peopleWithAccess")}>
+    <ul class="flex shrink-0 items-center -space-x-1.5 px-0.5" aria-label={t("collaboration.indicators.peopleWithAccess")} data-share-avatars>
       {#each view.people as person (person.personKey)}
         {@const name = person.name ?? t("collaboration.share.unknownPerson")}
         <li class="rounded-full ring-2 ring-background" title={name}>
           <SharePersonAvatar personKey={person.personKey} {name} hue={person.hue} size={AVATAR_SIZE} />
+          <span class="sr-only">{name}</span>
         </li>
       {/each}
       {#if view.morePeople > 0}
@@ -126,17 +168,41 @@
     <Share2 size={iconSize} strokeWidth={iconStrokeWidth} />
     {#if labeled}<span>{t("collaboration.share.title")}</span>{/if}
   </button>
+{:else if failureMessage !== null && labeled}
+  <Notice class="basis-full" message={failureMessage} onRetry={retryInPlace} retryLabel={t("collaboration.share.retry")} copy={false} />
 {:else if failureMessage !== null}
   <button
+    bind:this={failureButton}
     type="button"
-    class={cn(buttonClass(false), "text-muted-foreground", labeled && "gap-1.5")}
-    aria-label={t("collaboration.indicators.retryShare", failureMessage)}
-    data-app-tooltip={t("collaboration.indicators.retryShare", failureMessage)}
-    onclick={() => load(scope)}
+    class={cn(buttonClass(failureOpen), "text-muted-foreground")}
+    aria-label={t("collaboration.indicators.shareFailed")}
+    data-app-tooltip={t("collaboration.indicators.shareFailed")}
+    aria-haspopup="dialog"
+    aria-expanded={failureOpen}
+    data-share-entry-failed
+    onclick={toggleFailure}
   >
-    <RotateCw size={iconSize} strokeWidth={iconStrokeWidth} />
-    {#if labeled}<span>{t("collaboration.share.retry")}</span>{/if}
+    <CircleAlert size={iconSize} strokeWidth={iconStrokeWidth} />
   </button>
+  {#if failureOpen && failureButton !== null}
+    <div
+      use:portal={failureButton.closest<HTMLElement>("[data-floating-root]") ?? "body"}
+      use:anchoredPopover={{ anchor: failureButton, horizontalAlign: "end", onOutside: () => { failureOpen = false; } }}
+      class="surface-floating surface-floating-body fixed z-90 w-floating"
+      role="dialog"
+      aria-label={t("collaboration.indicators.shareFailed")}
+      tabindex="-1"
+      data-share-entry-failure
+      bind:this={failurePanel}
+      onkeydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        closeFailure();
+      }}
+    >
+      <Notice message={failureMessage} onRetry={retryInPlace} retryLabel={t("collaboration.share.retry")} copy={false} onDismiss={closeFailure} />
+    </div>
+  {/if}
 {/if}
 
 {#if dialogOpen}

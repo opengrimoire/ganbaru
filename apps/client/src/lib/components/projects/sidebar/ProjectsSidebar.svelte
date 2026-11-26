@@ -177,7 +177,7 @@
       </p>
     {/each}
     {#if !searching}
-      <SharedWithMeSection kinds={["project"]} canOpen={(row) => Boolean(projects.projectById(row.rootKey))} onOpen={(row) => void openSharedProject(row.rootKey)} />
+      <SharedWithMeSection kinds={["project"]} isHere={(row) => Boolean(projects.projectById(row.rootKey))} onOpen={(row) => void openSharedProject(row.rootKey)} />
     {/if}
   </nav>
 {/snippet}

@@ -87,3 +87,26 @@ describe("share dialog vocabulary", () => {
     for (const text of texts(es.collaboration)) expect(text).not.toMatch(/\bequipo\b/i);
   });
 });
+
+describe("shared indicator text", () => {
+  it.each(catalogs)("words every Shared with me note and the access failure as one phrase in %s", (_language, collaboration) => {
+    const { note, shareFailed } = collaboration.indicators;
+    for (const text of [note.joining, note.ended, note.notOpenable, shareFailed]) expectPhrase(text);
+  });
+
+  it.each(catalogs)("labels a shared badge for every kind in %s", (_language, collaboration) => {
+    for (const kind of SHARED_SCOPE_KINDS) {
+      expectPhrase(collaboration.indicators.sharedWithYou(kind));
+      expect(collaboration.indicators.sharedByYou(kind, 2, "2")).toContain("2");
+    }
+  });
+
+  it("agrees the Spanish shared word with the kind's gender", () => {
+    const { sharedWithYou } = es.collaboration.indicators;
+    expect(sharedWithYou("notes_page")).toMatch(/^Compartida/);
+    expect(sharedWithYou("chat_conversation")).toMatch(/^Compartida/);
+    expect(sharedWithYou("notes_folder")).toMatch(/^Compartida/);
+    expect(sharedWithYou("project")).toMatch(/^Compartido/);
+    expect(sharedWithYou("chat_channel")).toMatch(/^Compartido/);
+  });
+});

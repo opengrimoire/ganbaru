@@ -74,8 +74,8 @@ describe("shared scopes store", () => {
     await settle();
     expect(api.listSharedScopes).toHaveBeenCalledTimes(1);
     expect(store.badge({ kind: "project", rootKey: "p1" })).toEqual({ owned: true, otherPeople: 2, pending: false });
-    expect(store.can({ kind: "project", rootKey: "p1" }, "edit_tasks")).toEqual({ allowed: false, reason: "not_granted" });
-    expect(store.can({ kind: "project", rootKey: "p2" }, "edit_tasks")).toEqual({ allowed: true });
+    expect(store.can([{ kind: "project", rootKey: "p1" }], "edit_tasks")).toEqual({ state: "refused", reason: "not_granted" });
+    expect(store.can([{ kind: "project", rootKey: "p2" }], "edit_tasks")).toEqual({ state: "allowed" });
   });
 
   it("reads again on a change and keeps only the newest read", async () => {
@@ -133,5 +133,38 @@ describe("shared scopes store", () => {
     first.resolve([root("p1"), root("p2")]);
     await settle();
     expect(store.roots.map((item) => item.rootKey)).toEqual(["p9"]);
+  });
+
+  it("answers unknown while idle, loading, and after a failed first read, so a write guard fails closed", async () => {
+    const first = deferred<SharedScope[]>();
+    api.listSharedScopes.mockReturnValueOnce(first.promise);
+    const { store } = await load();
+    const chain = [{ kind: "project", rootKey: "p1" }] as const;
+    expect(store.can(chain, "comment")).toEqual({ state: "unknown" });
+    store.start();
+    expect(store.can(chain, "comment")).toEqual({ state: "unknown" });
+    first.reject({ code: "failed", message: "busy" });
+    await settle();
+    expect(store.state.phase).toBe("failed");
+    expect(store.can(chain, "comment")).toEqual({ state: "unknown" });
+  });
+
+  it("answers unknown after a later read fails, even though badges keep the last list", async () => {
+    api.listSharedScopes
+      .mockResolvedValueOnce([root("p1")])
+      .mockRejectedValueOnce({ code: "failed", message: "busy" })
+      .mockResolvedValueOnce([root("p1")]);
+    const { store } = await load();
+    const chain = [{ kind: "project", rootKey: "p1" }] as const;
+    store.start();
+    await settle();
+    expect(store.can(chain, "comment")).toEqual({ state: "allowed" });
+    changed();
+    await settle();
+    expect(store.badge(chain[0])).not.toBeNull();
+    expect(store.can(chain, "comment")).toEqual({ state: "unknown" });
+    store.retry();
+    await settle();
+    expect(store.can(chain, "comment")).toEqual({ state: "allowed" });
   });
 });

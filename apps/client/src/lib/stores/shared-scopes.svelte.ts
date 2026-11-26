@@ -12,8 +12,8 @@ import {
   can,
   indexSharedScopes,
   sharedBadge,
-  sharedScopeOf,
   type CapabilityAnswer,
+  type ScopeChain,
   type SharedBadge,
   type SharedScopeIndex,
 } from "$lib/components/sharing/shared-scopes-model";
@@ -23,7 +23,8 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
  * The shared roots this vault holds, for the shared badges, "Shared with me", and the capability guard. Started once
  * per window, it reads the list again whenever collaboration changes; every read carries a token and only the newest
  * one started may land, so a late answer never replaces a newer list. A failed first read shows its error with a
- * retry; a failed later read keeps the list on screen and reports the error beside it.
+ * retry; a failed later read keeps the list on screen for the badges, reports the error with a retry in "Shared with
+ * me", and makes the guard answer unknown until a read lands.
  */
 export type SharedScopesState =
   | { phase: "idle" }
@@ -96,6 +97,11 @@ function currentIndex(): SharedScopeIndex {
   return state.phase === "ready" ? state.index : EMPTY_INDEX;
 }
 
+/** The list the guard may trust: the last read, only while it landed and no later read failed after a change. */
+function trustedIndex(): SharedScopeIndex | null {
+  return state.phase === "ready" && state.refreshError === null ? state.index : null;
+}
+
 /** Shared roots state and the reads over it. */
 export function getSharedScopes() {
   return {
@@ -104,11 +110,13 @@ export function getSharedScopes() {
     get roots(): readonly SharedScope[] { return state.phase === "ready" ? state.roots : []; },
     start,
     retry,
-    /** The shared root `scope` names, or null when it is private or the list has not landed. */
-    rootOf(scope: ScopeRef): SharedScope | null { return sharedScopeOf(currentIndex(), scope); },
     /** The badge of a row, or null for a private root. */
     badge(scope: ScopeRef): SharedBadge | null { return sharedBadge(currentIndex(), scope); },
-    /** Whether this person may use `capability` on the root `scope`; a root the list does not name reads as private. */
-    can(scope: ScopeRef, capability: CollaborationCapability): CapabilityAnswer { return can(currentIndex(), scope, capability); },
+    /**
+     * Whether this person may use `capability` on the item `chain` names. The answer is `unknown` until the caller has
+     * started the store and a read landed, and again after a read following a change failed, so write controls fail
+     * closed.
+     */
+    can(chain: ScopeChain, capability: CollaborationCapability): CapabilityAnswer { return can(trustedIndex(), chain, capability); },
   };
 }

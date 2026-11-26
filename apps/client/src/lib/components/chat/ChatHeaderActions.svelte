@@ -120,5 +120,7 @@
   @media (hover: hover) { .chat-header-icon-button:hover { background-color: var(--accent); } }
   .chat-header-actions :global(.header-action-error .notice-message) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions.mobilePresentation .chat-header-icon-button { width: var(--mobile-chrome-column); }
+  /* A narrow chat keeps only the Share button so the avatar stack never squeezes the channel title out. */
+  @container chat-shell (max-width: 479px) { .chat-header-actions :global([data-share-avatars]) { display: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-header-icon-button { transition: none; } }
 </style>

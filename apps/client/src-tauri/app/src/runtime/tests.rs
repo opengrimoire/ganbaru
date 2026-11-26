@@ -233,6 +233,44 @@ fn mobile_runtime_excludes_desktop_only_commands() {
     }
 }
 
+#[test]
+fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
+    const ON_MOBILE: [&str; 5] = [
+        "crate::collaboration::commands::collaboration_mailbox",
+        "crate::collaboration::commands::collaboration_invitations",
+        "crate::collaboration::commands::collaboration_decline",
+        "crate::collaboration::scoped::collaboration_scope_access",
+        "crate::collaboration::scoped::collaboration_share_summary",
+    ];
+    let desktop: Vec<&str> = DESKTOP_RUNTIME
+        .lines()
+        .map(|line| line.trim().trim_end_matches(','))
+        .filter(|line| line.starts_with("crate::collaboration::") && !line.contains('('))
+        .collect();
+    assert!(
+        desktop.len() > ON_MOBILE.len(),
+        "desktop registers collaboration"
+    );
+    for path in desktop {
+        let name = path.rsplit("::").next().expect("command name");
+        if ON_MOBILE.contains(&path) {
+            assert!(
+                MOBILE_RUNTIME.contains(&format!("{path},")),
+                "missing mobile command {path}"
+            );
+        } else {
+            assert!(
+                MOBILE_RUNTIME.contains(&format!("crate::collaboration::mobile::{name},")),
+                "mobile must refuse {name} as desktop only"
+            );
+            assert!(
+                !MOBILE_RUNTIME.contains(&format!("{path},")),
+                "mobile runtime must not run desktop command {path}"
+            );
+        }
+    }
+}
+
 const APP_COMMAND_PERMISSIONS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../permissions/app-commands.toml"

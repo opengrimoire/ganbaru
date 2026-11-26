@@ -7,8 +7,4 @@
 //! bounds before it is trusted. The join service owns the queries, so a join confirmation can
 //! save its record in the transaction that clears the space's join gate.
 
-#[cfg_attr(
-    mobile,
-    expect(unused_imports, reason = "only the desktop mailbox pass calls them")
-)]
 pub(crate) use ganbaru_sync_replica::service::join::{load_records as load, save_records as save};

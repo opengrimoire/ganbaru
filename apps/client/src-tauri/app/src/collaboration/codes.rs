@@ -607,7 +607,7 @@ pub(super) enum CodeDecision {
     },
     /// The approval already issued `invitation`, which still waits for its invitee: it is
     /// delivered again and never issued twice.
-    Deliver { invitation: SignedInvitation },
+    Deliver { invitation: Box<SignedInvitation> },
 }
 
 /// Records the decision on the redemption of code `id`. Approving makes the redeemer a contact
@@ -664,7 +664,9 @@ pub(super) async fn decide(
         }
         (CodeState::Approved { redeemer }, true) => {
             match issued_invitation(pool, &records, id, &redeemer, &offer, now_ms).await? {
-                Some(invitation) => Ok(CodeDecision::Deliver { invitation }),
+                Some(invitation) => Ok(CodeDecision::Deliver {
+                    invitation: Box::new(invitation),
+                }),
                 None => Ok(CodeDecision::Invite { redeemer, offer }),
             }
         }
@@ -703,7 +705,7 @@ pub(super) async fn approve_redemption(
     let now_ms = now.timestamp_millis();
     let invitation = match decide(pool, own, device_id, id, approve, now).await? {
         CodeDecision::Closed => return Ok(None),
-        CodeDecision::Deliver { invitation } => invitation,
+        CodeDecision::Deliver { invitation } => *invitation,
         CodeDecision::Invite { redeemer, offer } => {
             let invitation = issue(redeemer, offer).await?;
             record_issued(pool, id, &invitation).await?;

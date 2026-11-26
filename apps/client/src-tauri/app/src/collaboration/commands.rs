@@ -3,8 +3,14 @@
 //! These act on the person's own records and joins, not on a shared scope, so no space
 //! capability guards them: accepting needs the invitation addressed to this person, and a
 //! person may always leave a space they joined.
+//!
+//! Accepting and leaving run on a desktop: the acceptance names a desktop certificate and the
+//! desktop pass delivers it, and only the device that accepted drives the join.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use super::{CollaborationError, CollaborationPass, emit_changed};
+#[cfg(desktop)]
+use super::CollaborationPass;
+use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -271,6 +277,7 @@ pub(super) fn desktop_certificate(
 /// Accepts a pending invitation as this device: signs the acceptance with a certificate for
 /// this device, records the join, and keeps the acceptance so the mailbox pass sends it to
 /// the inviter and resends it until a grant answers or the join ends.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_accept<R: Runtime>(
     app: AppHandle<R>,
@@ -353,6 +360,7 @@ pub async fn collaboration_decline<R: Runtime>(
 
 /// Leaves the space this device joined through invitation `id`. The sync service removes the
 /// person's own grant and purges the space on its next pass.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_leave<R: Runtime>(
     app: AppHandle<R>,

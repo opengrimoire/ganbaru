@@ -7,6 +7,10 @@
 //! anchor's own person entry rules and are stricter where unsure: the anchor still judges each
 //! proposal when it sequences it, so these checks only keep a refused change from being
 //! queued at all.
+//!
+//! Android builds the access view and share summary only: the commands that sign, queue, or
+//! deliver run on a desktop, so the mobile build compiles them out.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
 use super::{CollaborationError, emit_changed};
@@ -27,6 +31,7 @@ use ganbaru_sync_contracts::{
     ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, SpaceMembership,
     derived_key,
 };
+#[cfg(desktop)]
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -717,12 +722,12 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     let Ok(profile) = crate::contacts::card::read_profile(app).await else {
         return Ok(false);
     };
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::vault::now_utc().timestamp_millis();
     publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
 }
 
 fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::vault::now_utc().timestamp_millis()
 }
 
 /// How the scope is shared, its members with resolved people, and the invitations issued for
@@ -825,6 +830,7 @@ pub(super) async fn share_summary(
 
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
 /// the proposal; the view changes once the log carries it.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_set_access<R: Runtime>(
     app: AppHandle<R>,
@@ -847,6 +853,7 @@ pub async fn collaboration_set_access<R: Runtime>(
 }
 
 /// Proposes removing a person from the scope, or the caller leaving it.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_remove_person<R: Runtime>(
     app: AppHandle<R>,
@@ -867,6 +874,7 @@ pub async fn collaboration_remove_person<R: Runtime>(
 
 /// Withdraws a pending invitation issued for the scope: the ledger marks it revoked, so its
 /// acceptance is refused, and the removal of the invitee's admission is proposed.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_withdraw_invitation<R: Runtime>(
     app: AppHandle<R>,
@@ -901,6 +909,7 @@ pub async fn collaboration_withdraw_invitation<R: Runtime>(
 /// invitee admitted with nothing proposing their removal. A crash before the save leaves the
 /// invitation pending with its removal queued, and withdrawing again finds the removal already
 /// in the outbox.
+#[cfg(desktop)]
 pub(super) async fn withdraw(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -950,6 +959,7 @@ pub(super) fn plan_withdraw(
 /// scope kinds, which open none in a release build, so the command refuses there before anything
 /// is written. A scope whose root lives in a shared space would become a child space of it, which
 /// no build founds yet: see [`ChildSpaces`].
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
@@ -976,6 +986,7 @@ pub async fn collaboration_share<R: Runtime>(
 /// top-level space; a root in a shared space founds an `inherit` child of it when
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
+#[cfg(desktop)]
 pub(super) async fn share(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1097,6 +1108,7 @@ async fn shared_parent(
 /// before anything is checked, asked, or written.
 ///
 /// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+#[cfg(desktop)]
 async fn found_child(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1137,6 +1149,7 @@ async fn found_child(
 
 /// Publishes the context of a space just founded. The space exists either way; a context the
 /// write misses follows on the next pass.
+#[cfg(desktop)]
 async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
     if let Err(error) =
         super::scope_context::publish_space_context(pool, &charter.charter.space).await
@@ -1149,6 +1162,7 @@ async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
 /// it, or back to following the parent's members. A scope that is not yet a child space would
 /// be founded as one with the requested membership, which no build does yet: see
 /// [`ChildSpaces`]. Returns the scope access afterwards.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_set_restricted<R: Runtime>(
     app: AppHandle<R>,
@@ -1203,6 +1217,7 @@ pub struct ScopeRestrictedRequest {
 /// [`MembershipFixed`]: CollaborationError::MembershipFixed
 /// [`NotChildSpace`]: CollaborationError::NotChildSpace
 /// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+#[cfg(desktop)]
 pub(super) async fn set_restricted(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1323,6 +1338,7 @@ async fn pass_answer<T>(
 /// place, since it saves no record of the proposal: past `wait` it cancels the queued request,
 /// and while a pass holds the request it keeps waiting for that pass's answer, trying the
 /// cancel again every [`PROPOSAL_CANCEL_RETRY`] in case a failed pass returned it to the queue.
+#[cfg(desktop)]
 pub(super) async fn place_proposal(
     runtime: &SyncRuntime,
     space: SpaceId,
@@ -1416,6 +1432,7 @@ pub(super) struct InvitingDevice<'a> {
 /// Issues an invitation for the scope, sends it to the invitee's mailbox when their card names
 /// one, and returns it either way. Only the desktop that polls the person mailbox and anchors
 /// the space issues, since only it answers the acceptance.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_issue_invitation<R: Runtime>(
     app: AppHandle<R>,
@@ -1483,6 +1500,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
 /// capability, and this device must anchor the space. The ledger checks the grant against the
 /// caller's standing; the admission it signs is placed in the space's outbox before the issued
 /// record is saved, so a saved invitation always has its admission on the way to the log.
+#[cfg(desktop)]
 pub(super) async fn issue_invitation(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1602,6 +1620,7 @@ async fn space_authorization(
 /// Sends `invitation` to its invitee's mailbox and returns whether it arrived. An invitee
 /// without a reachable mailbox gets the invitation as a code or QR instead, so a failed
 /// delivery is not an error.
+#[cfg(desktop)]
 pub(super) async fn deliver_invitation(
     pool: &SqlitePool,
     person: &ganbaru_contacts::PersonKeyPair,
@@ -1628,6 +1647,7 @@ pub(super) async fn deliver_invitation(
 
 /// Stops sharing the scope: the owner asks the anchoring device's sync pass to close the
 /// space.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_stop_sharing<R: Runtime>(
     app: AppHandle<R>,

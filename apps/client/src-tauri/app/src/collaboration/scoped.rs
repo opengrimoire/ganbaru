@@ -1,0 +1,897 @@
+//! Commands over one shared scope: its access list, member changes, invitation withdrawal,
+//! sharing, stopping, and ownership transfer, plus the member directory row this person
+//! publishes in every shared space they hold access to.
+//!
+//! Every command finds the scope's space and checks the caller's standing through
+//! [`require_capability`] before anything is read, signed, or queued. The checks mirror the
+//! anchor's own person entry rules and are stricter where unsure: the anchor still judges each
+//! proposal when it sequences it, so these checks only keep a refused change from being
+//! queued at all.
+
+use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
+use super::{CollaborationError, emit_changed};
+use crate::contacts::collaboration as records_store;
+use crate::contacts::store as contact_store;
+use ganbaru_collaboration::{
+    GrantSource, IssuedState, Member, MemberStatus, PeopleSources, PersonEntry, PersonSource,
+    ScopeState, ShareableScopes, invitations_of_space, key_hue, members_of_space, space_of_scope,
+};
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
+use ganbaru_sync_contracts::{
+    AccessLevel, Capabilities, Entry, PersonAccess, PersonRemove, ScopeKind, SpaceId, derived_key,
+};
+use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool};
+use std::collections::BTreeMap;
+use tauri::{AppHandle, Manager, Runtime};
+
+/// Most characters a published member name keeps, as the directory table allows.
+const MAX_MEMBER_NAME_CHARS: usize = 40;
+
+/// A scope root as the interface names it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeRequest {
+    kind: String,
+    root_key: String,
+}
+
+/// A request naming one person in a scope.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopePersonRequest {
+    scope: ScopeRequest,
+    person_key: String,
+}
+
+/// A request to change a member's access in a scope.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeAccessRequest {
+    scope: ScopeRequest,
+    person_key: String,
+    capabilities: Vec<String>,
+    access_ends_at: Option<String>,
+}
+
+/// A request naming one invitation issued for a scope.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeInvitationRequest {
+    scope: ScopeRequest,
+    id: String,
+}
+
+/// A scope root parsed and checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ScopeTarget {
+    pub kind: ScopeKind,
+    pub root_key: String,
+}
+
+/// Most bytes a scope root key carries, the bound of row keys.
+const MAX_ROOT_KEY_BYTES: usize = 128;
+
+impl ScopeTarget {
+    /// Parses a scope request, refusing an unknown kind or an empty or oversized root key.
+    pub(super) fn parse(request: &ScopeRequest) -> Result<Self, CollaborationError> {
+        let kind = ScopeKind::from_name(&request.kind).ok_or_else(|| {
+            CollaborationError::InvalidRequest("the scope kind is unknown".to_string())
+        })?;
+        if request.root_key.is_empty() || request.root_key.len() > MAX_ROOT_KEY_BYTES {
+            return Err(CollaborationError::InvalidRequest(
+                "the scope root key is empty or too long".to_string(),
+            ));
+        }
+        Ok(Self {
+            kind,
+            root_key: request.root_key.clone(),
+        })
+    }
+}
+
+/// The caller's standing in the space of a scope.
+#[derive(Debug, Clone)]
+pub(super) struct Caller {
+    /// The space the scope belongs to.
+    pub space: SpaceId,
+    /// The caller's own active member entry.
+    pub member: Member,
+    /// Every person the space records, the caller included.
+    pub members: Vec<Member>,
+}
+
+impl Caller {
+    /// Whether the caller owns the space.
+    pub(super) fn is_owner(&self) -> bool {
+        self.member.source == GrantSource::Owner
+    }
+
+    /// The entry of `person`, if the space records them.
+    pub(super) fn member_of(&self, person: &PersonPublicKey) -> Option<&Member> {
+        self.members.iter().find(|member| member.person == *person)
+    }
+}
+
+/// Finds the space of `scope` and the caller's active entry in it, and refuses unless that
+/// entry grants `capability`. Fails closed: an unshared or pending scope, a caller the space
+/// does not record, and a caller whose access expired or was removed are all refused.
+pub(super) async fn require_capability(
+    pool: &SqlitePool,
+    scope: &ScopeTarget,
+    caller: &PersonPublicKey,
+    capability: Capabilities,
+    now_ms: i64,
+) -> Result<Caller, CollaborationError> {
+    let found = space_of_scope(pool, scope.kind, &scope.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let Some(found) = found.filter(|found| found.state == ScopeState::Active) else {
+        return Err(CollaborationError::NotShared(
+            "the scope is not shared".to_string(),
+        ));
+    };
+    let members = members_of_space(pool, &found.space, now_ms)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let member = members
+        .iter()
+        .find(|member| member.person == *caller && member.status == MemberStatus::Active)
+        .copied()
+        .ok_or_else(|| {
+            CollaborationError::NotPermitted("this person holds no access to the scope".into())
+        })?;
+    if !member.capabilities.grants(capability) {
+        return Err(CollaborationError::NotPermitted(
+            "this person's access does not allow the change".to_string(),
+        ));
+    }
+    Ok(Caller {
+        space: found.space,
+        member,
+        members,
+    })
+}
+
+/// Parses capability names, refusing an unknown one.
+pub(super) fn parse_capabilities(names: &[String]) -> Result<Capabilities, CollaborationError> {
+    names.iter().try_fold(Capabilities::NONE, |mask, name| {
+        let capability = match name.as_str() {
+            "comment" => Capabilities::COMMENT,
+            "edit_tasks" => Capabilities::EDIT_TASKS,
+            "edit_notes" => Capabilities::EDIT_NOTES,
+            "manage_channels" => Capabilities::MANAGE_CHANNELS,
+            "invite" => Capabilities::INVITE,
+            "manage_members" => Capabilities::MANAGE_MEMBERS,
+            "manage_space" => Capabilities::MANAGE_SPACE,
+            _ => {
+                return Err(CollaborationError::InvalidRequest(format!(
+                    "unknown capability {name:?}"
+                )));
+            }
+        };
+        Ok(mask.union(capability))
+    })
+}
+
+fn parse_person_key(text: &str) -> Result<PersonPublicKey, CollaborationError> {
+    PersonPublicKey::from_text(text)
+        .map_err(|_| CollaborationError::InvalidRequest("the person key is malformed".to_string()))
+}
+
+/// Parses an RFC 3339 access end that must lie after `now_ms`.
+fn parse_access_end(text: Option<&str>, now_ms: i64) -> Result<Option<i64>, CollaborationError> {
+    let Some(text) = text else { return Ok(None) };
+    let end = chrono::DateTime::parse_from_rfc3339(text)
+        .map_err(|_| CollaborationError::InvalidRequest("the access end is malformed".into()))?
+        .timestamp_millis();
+    if end <= now_ms {
+        return Err(CollaborationError::InvalidRequest(
+            "the access end has passed".to_string(),
+        ));
+    }
+    Ok(Some(end))
+}
+
+/// The `PersonAccess` entry that sets `target`'s access, refused as the anchor would refuse it
+/// and stricter: the caller manages members, the target is admitted, not removed, not the
+/// owner, and not the caller, and the new access is no wider than the caller's own.
+pub(super) fn plan_set_access(
+    caller: &Caller,
+    target: &PersonPublicKey,
+    capabilities: Capabilities,
+    expires_at_ms: Option<i64>,
+) -> Result<Entry, CollaborationError> {
+    if !caller
+        .member
+        .capabilities
+        .grants(Capabilities::MANAGE_MEMBERS)
+    {
+        return Err(CollaborationError::NotPermitted(
+            "changing access needs the manage members capability".to_string(),
+        ));
+    }
+    if *target == caller.member.person {
+        return Err(CollaborationError::NotPermitted(
+            "a person cannot change their own access".to_string(),
+        ));
+    }
+    let member = caller
+        .member_of(target)
+        .filter(|member| member.status != MemberStatus::Removed)
+        .ok_or_else(|| CollaborationError::Refused("the person is not a member".to_string()))?;
+    if member.source == GrantSource::Owner {
+        return Err(CollaborationError::NotPermitted(
+            "the owner's access changes only by a transfer".to_string(),
+        ));
+    }
+    if !caller.member.capabilities.grants(capabilities) {
+        return Err(CollaborationError::NotPermitted(
+            "the access is wider than the caller's own".to_string(),
+        ));
+    }
+    Ok(Entry::PersonAccess(PersonAccess {
+        person_key: *target,
+        capabilities,
+        expires_at_ms,
+    }))
+}
+
+/// The `PersonRemove` entry that removes `target`: a person may always remove themselves,
+/// anyone else needs the manage members capability, and nobody removes the owner.
+pub(super) fn plan_remove(
+    caller: &Caller,
+    target: &PersonPublicKey,
+) -> Result<Entry, CollaborationError> {
+    let member = caller
+        .member_of(target)
+        .filter(|member| member.status != MemberStatus::Removed)
+        .ok_or_else(|| CollaborationError::Refused("the person is not a member".to_string()))?;
+    if member.source == GrantSource::Owner {
+        return Err(CollaborationError::NotPermitted(
+            "the owner cannot be removed".to_string(),
+        ));
+    }
+    if *target != caller.member.person
+        && !caller
+            .member
+            .capabilities
+            .grants(Capabilities::MANAGE_MEMBERS)
+    {
+        return Err(CollaborationError::NotPermitted(
+            "removing a person needs the manage members capability".to_string(),
+        ));
+    }
+    Ok(Entry::PersonRemove(PersonRemove {
+        person_key: *target,
+    }))
+}
+
+/// Whether this device anchors `space`.
+pub(super) async fn anchors_space(pool: &SqlitePool, space: &SpaceId) -> Result<bool, String> {
+    let row = sqlx::query(
+        "SELECT anchor_device_id IS NOT NULL AND anchor_device_id = local_device_id AS anchors
+         FROM sync_spaces WHERE space_id = ? AND state = 'active'",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("read the space anchor: {error}"))?;
+    Ok(row.is_some_and(|row| row.get::<bool, _>("anchors")))
+}
+
+/// Whether another shared space hangs from `space`.
+pub(super) async fn has_child_spaces(pool: &SqlitePool, space: &SpaceId) -> Result<bool, String> {
+    sqlx::query("SELECT 1 FROM sync_spaces WHERE parent_space_id = ? LIMIT 1")
+        .bind(space.as_bytes().as_slice())
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.is_some())
+        .map_err(|error| format!("read the child spaces: {error}"))
+}
+
+/// How a scope is shared, as the interface shows it.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeAccessView {
+    /// `private`, `pending`, or `shared`.
+    sharing: &'static str,
+    /// The caller's own capabilities, empty unless shared.
+    own_capabilities: Vec<&'static str>,
+    is_owner: bool,
+    members: Vec<ScopeMemberView>,
+    invitations: Vec<ScopeInvitationView>,
+}
+
+/// One person a shared scope records.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeMemberView {
+    person_key: String,
+    name: Option<String>,
+    hue: u16,
+    name_source: &'static str,
+    status: &'static str,
+    source: &'static str,
+    level: Option<&'static str>,
+    capabilities: Vec<&'static str>,
+    access_ends_at: Option<String>,
+    is_self: bool,
+}
+
+/// One invitation this vault issued for a shared scope.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeInvitationView {
+    id: String,
+    invitee_key: String,
+    name: Option<String>,
+    hue: u16,
+    capabilities: Vec<&'static str>,
+    state: &'static str,
+    expires_at: Option<String>,
+}
+
+fn level_name(level: AccessLevel) -> &'static str {
+    match level {
+        AccessLevel::CanView => "can_view",
+        AccessLevel::CanComment => "can_comment",
+        AccessLevel::CanEdit => "can_edit",
+        AccessLevel::FullAccess => "full_access",
+        AccessLevel::Owner => "owner",
+    }
+}
+
+fn name_source(source: PersonSource) -> &'static str {
+    match source {
+        PersonSource::Own => "own",
+        PersonSource::Contact => "contact",
+        PersonSource::Member => "member",
+        PersonSource::Unknown => "unknown",
+    }
+}
+
+fn member_view(
+    member: &Member,
+    space: SpaceId,
+    people: &PeopleSources,
+    caller: &PersonPublicKey,
+) -> ScopeMemberView {
+    let person = people.resolve_in(Some(space), &member.person);
+    ScopeMemberView {
+        person_key: member.person.to_text(),
+        name: person.name,
+        hue: person.hue,
+        name_source: name_source(person.source),
+        status: match member.status {
+            MemberStatus::Active => "active",
+            MemberStatus::Expired => "expired",
+            MemberStatus::Removed => "removed",
+            MemberStatus::Pending => "pending",
+        },
+        source: match member.source {
+            GrantSource::Owner => "owner",
+            GrantSource::Direct => "direct",
+            GrantSource::Inherited { .. } => "inherited",
+        },
+        level: member.level.map(level_name),
+        capabilities: capability_names(member.capabilities),
+        access_ends_at: member.access_end_ms.and_then(time_text),
+        is_self: member.person == *caller,
+    }
+}
+
+/// The access view of `scope` for `caller`. An unshared or pending scope shows no members; a
+/// shared one shows its members only to an active member, and the invitations issued for it
+/// only to a member who may invite or manage members.
+pub(super) async fn access_view(
+    pool: &SqlitePool,
+    scope: &ScopeTarget,
+    caller: &PersonPublicKey,
+    people: &PeopleSources,
+    now_ms: i64,
+) -> Result<ScopeAccessView, CollaborationError> {
+    let found = space_of_scope(pool, scope.kind, &scope.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let sharing = match found.map(|found| found.state) {
+        None => "private",
+        Some(ScopeState::Pending) => "pending",
+        Some(ScopeState::Active) => "shared",
+    };
+    if sharing != "shared" {
+        return Ok(ScopeAccessView {
+            sharing,
+            own_capabilities: Vec::new(),
+            is_owner: false,
+            members: Vec::new(),
+            invitations: Vec::new(),
+        });
+    }
+    let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
+    let members = standing
+        .members
+        .iter()
+        .map(|member| member_view(member, standing.space, people, caller))
+        .collect();
+    let sees_invitations = standing.member.capabilities.grants(Capabilities::INVITE)
+        || standing
+            .member
+            .capabilities
+            .grants(Capabilities::MANAGE_MEMBERS);
+    let invitations = if sees_invitations {
+        let records = records_store::load(pool).await?;
+        invitations_of_space(
+            &standing.space,
+            &records.ledger,
+            &records.inbox,
+            records.joins.values(),
+        )
+        .issued
+        .iter()
+        .map(|issued| {
+            let invitation = &issued.invitation.invitation;
+            let person = people.resolve_in(Some(standing.space), &invitation.invitee);
+            ScopeInvitationView {
+                id: invitation_id_text(&invitation.id),
+                invitee_key: invitation.invitee.to_text(),
+                name: person.name,
+                hue: person.hue,
+                capabilities: capability_names(invitation.capabilities),
+                state: match issued.state {
+                    IssuedState::Pending => "pending",
+                    IssuedState::Accepted { .. } => "accepted",
+                    IssuedState::Revoked { .. } => "revoked",
+                },
+                expires_at: time_text(invitation.expires_at_ms),
+            }
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(ScopeAccessView {
+        sharing,
+        own_capabilities: capability_names(standing.member.capabilities),
+        is_owner: standing.is_owner(),
+        members,
+        invitations,
+    })
+}
+
+/// The published member rows of `space`, keyed by person id.
+async fn member_rows(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<BTreeMap<String, PersonEntry>, String> {
+    let rows =
+        sqlx::query("SELECT person_id, name, hue FROM collab_space_members WHERE space_id = ?")
+            .bind(space.to_hex())
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("read the member directory: {error}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let hue = u16::try_from(row.get::<i64, _>("hue")).ok();
+            (
+                row.get::<String, _>("person_id"),
+                PersonEntry {
+                    name: row.get("name"),
+                    hue,
+                },
+            )
+        })
+        .collect())
+}
+
+/// The people sources for viewing the scope's space: the own profile name, every contact, and
+/// the directory rows the space's members published.
+pub(super) async fn people_sources(
+    pool: &SqlitePool,
+    own: Option<(PersonPublicKey, String)>,
+    space: Option<SpaceId>,
+    now_ms: i64,
+) -> Result<PeopleSources, String> {
+    let mut sources = PeopleSources {
+        own: own.map(|(key, name)| (key, PersonEntry { name, hue: None })),
+        ..PeopleSources::default()
+    };
+    for contact in contact_store::list_contacts(pool).await? {
+        if let Ok(key) = PersonPublicKey::from_text(&contact.public_key) {
+            sources.contacts.insert(
+                key,
+                PersonEntry {
+                    name: contact.display_name,
+                    hue: None,
+                },
+            );
+        }
+    }
+    if let Some(space) = space {
+        let rows = member_rows(pool, &space).await?;
+        let members = members_of_space(pool, &space, now_ms)
+            .await
+            .map_err(|error| error.to_string())?;
+        for member in members {
+            if let Some(entry) = rows.get(&member.person.contact_id()) {
+                sources
+                    .members
+                    .insert((space, member.person), entry.clone());
+            }
+        }
+    }
+    Ok(sources)
+}
+
+/// The name a member row publishes for `display_name`: trimmed and cut to the directory bound,
+/// or `None` when nothing remains.
+pub(super) fn member_name(display_name: &str) -> Option<String> {
+    let cut: String = display_name
+        .trim()
+        .chars()
+        .take(MAX_MEMBER_NAME_CHARS)
+        .collect();
+    let cut = cut.trim();
+    (!cut.is_empty()).then(|| cut.to_string())
+}
+
+/// Writes this person's directory row in every active shared space where they hold access,
+/// and leaves an unchanged row untouched so no operation is sealed. The hue is the key's stable
+/// hue: the profile color is a theme palette slot, which has no hue other devices could show.
+/// Returns whether any row changed.
+pub(super) async fn publish_member_rows(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    display_name: &str,
+    now_ms: i64,
+) -> Result<bool, String> {
+    let Some(name) = member_name(display_name) else {
+        return Ok(false);
+    };
+    let hue = i64::from(key_hue(own));
+    let person_id = own.contact_id();
+    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the shared spaces: {error}"))?;
+    let mut changed = false;
+    for bytes in spaces {
+        let Some(space) = SpaceId::from_slice(&bytes) else {
+            continue;
+        };
+        let members = members_of_space(pool, &space, now_ms)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !members
+            .iter()
+            .any(|member| member.person == *own && member.status == MemberStatus::Active)
+        {
+            continue;
+        }
+        let space_hex = space.to_hex();
+        let key = derived_key(MEMBER_KEY_PREFIX, &[&space_hex, &person_id])
+            .map_err(|error| format!("derive the member row key: {error}"))?;
+        let written = sqlx::query(
+            "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (space_id, person_id) DO UPDATE SET name = excluded.name,
+                 hue = excluded.hue
+             WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue",
+        )
+        .bind(&space_hex)
+        .bind(&person_id)
+        .bind(&name)
+        .bind(hue)
+        .bind(key.as_str())
+        .execute(pool)
+        .await
+        .map_err(|error| format!("write the member row: {error}"))?;
+        changed |= written.rows_affected() > 0;
+    }
+    Ok(changed)
+}
+
+/// The caller's person key and profile name, refused without a person identity.
+async fn own_person<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+) -> Result<(PersonPublicKey, Option<String>), CollaborationError> {
+    let identity = crate::contacts::identity::load_identity(app, pool)
+        .await?
+        .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
+    let name = crate::contacts::card::read_profile(app)
+        .await
+        .ok()
+        .map(|profile| profile.display_name);
+    Ok((identity.public_key, name))
+}
+
+/// Publishes this person's member rows from the current profile. Without a vault, an
+/// identity, or a profile name there is nothing to publish.
+pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+        return Ok(false);
+    };
+    let Some(identity) = crate::contacts::identity::load_identity_row(&pool).await? else {
+        return Ok(false);
+    };
+    let Ok(own) = PersonPublicKey::from_text(&identity.public_key) else {
+        return Ok(false);
+    };
+    let Ok(profile) = crate::contacts::card::read_profile(app).await else {
+        return Ok(false);
+    };
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// How the scope is shared, its members with resolved people, and the invitations issued for
+/// it.
+#[tauri::command]
+pub async fn collaboration_scope_access<R: Runtime>(
+    app: AppHandle<R>,
+    scope: ScopeRequest,
+) -> Result<ScopeAccessView, CollaborationError> {
+    let target = ScopeTarget::parse(&scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, name) = own_person(&app, &pool).await?;
+    let now_ms = now_ms();
+    let space = space_of_scope(&pool, target.kind, &target.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?
+        .map(|found| found.space);
+    let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
+    access_view(&pool, &target, &own, &people, now_ms).await
+}
+
+/// Proposes a new access for a member of the scope. The anchor applies it when it sequences
+/// the proposal; the view changes once the log carries it.
+#[tauri::command]
+pub async fn collaboration_set_access<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeAccessRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let person = parse_person_key(&request.person_key)?;
+    let capabilities = parse_capabilities(&request.capabilities)?;
+    let now_ms = now_ms();
+    let expires_at_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let caller =
+        require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
+    let entry = plan_set_access(&caller, &person, capabilities, expires_at_ms)?;
+    app.state::<SyncRuntime>()
+        .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Proposes removing a person from the scope, or the caller leaving it.
+#[tauri::command]
+pub async fn collaboration_remove_person<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopePersonRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let person = parse_person_key(&request.person_key)?;
+    let now_ms = now_ms();
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
+    let entry = plan_remove(&caller, &person)?;
+    app.state::<SyncRuntime>()
+        .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Withdraws a pending invitation issued for the scope: the ledger marks it revoked, so its
+/// acceptance is refused, and the removal of the invitee's admission is proposed.
+#[tauri::command]
+pub async fn collaboration_withdraw_invitation<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeInvitationRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let id = parse_invitation_id(&request.id)?;
+    let now_ms = now_ms();
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let caller =
+        require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
+    let mut records = records_store::load(&pool).await?;
+    let issued = records
+        .ledger
+        .get(&id)
+        .ok_or_else(|| CollaborationError::Refused("unknown invitation".to_string()))?;
+    if issued.invitation.invitation.charter.charter.space != caller.space {
+        return Err(CollaborationError::Refused(
+            "the invitation is for another scope".to_string(),
+        ));
+    }
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
+    let revocation = records
+        .ledger
+        .revoke(&id, &device, now_ms)
+        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
+    // The revoked record comes first: a crash before the removal is queued still refuses the
+    // acceptance, and the admission stays in the log without a device until removed.
+    records_store::save(&pool, &records).await?;
+    app.state::<SyncRuntime>()
+        .request_space_proposal(caller.space, SpaceProposal::Signed(revocation.remove))?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Shares a scope as a new space. Founding is decided by the shareable scope kinds, which
+/// open none in a release build, so the command refuses there before anything is written.
+#[tauri::command]
+pub async fn collaboration_share<R: Runtime>(
+    app: AppHandle<R>,
+    scope: ScopeRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    share(&pool, &target, &ShareableScopes::released()).await
+}
+
+/// The share decision: a kind the build does not open is not shareable, a scope that already
+/// belongs to a space is refused, and founding is otherwise unavailable until the sync service
+/// has a production founding path.
+pub(super) async fn share(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    scopes: &ShareableScopes,
+) -> Result<(), CollaborationError> {
+    if !scopes.allows(target.kind) {
+        return Err(CollaborationError::NotShareable(format!(
+            "{} scopes cannot be shared in this build",
+            target.kind.as_str()
+        )));
+    }
+    if space_of_scope(pool, target.kind, &target.root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?
+        .is_some()
+    {
+        return Err(CollaborationError::Refused(
+            "the scope is already shared".to_string(),
+        ));
+    }
+    Err(CollaborationError::Unavailable(
+        "founding a shared space is not available yet".to_string(),
+    ))
+}
+
+/// Issues an invitation for the scope. Only the desktop that polls the person mailbox issues,
+/// since only it receives the acceptance.
+#[tauri::command]
+pub async fn collaboration_issue_invitation<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopePersonRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    parse_person_key(&request.person_key)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    issue_invitation(&pool, &target, &own, now_ms()).await
+}
+
+/// The issue decision: no mailbox on this device refuses first, then the caller needs the
+/// invite capability; issuing itself is unavailable until a signed anchor address for the
+/// space exists.
+pub(super) async fn issue_invitation(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    own: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    if super::mailbox::load(pool).await?.is_none() {
+        return Err(CollaborationError::NoMailbox(
+            "invitations are issued on the device that polls the person mailbox".to_string(),
+        ));
+    }
+    require_capability(pool, target, own, Capabilities::INVITE, now_ms).await?;
+    Err(CollaborationError::Unavailable(
+        "issuing invitations is not available yet".to_string(),
+    ))
+}
+
+/// Stops sharing the scope: the owner asks the anchoring device's sync pass to close the
+/// space.
+#[tauri::command]
+pub async fn collaboration_stop_sharing<R: Runtime>(
+    app: AppHandle<R>,
+    scope: ScopeRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let space = stop_sharing_space(&pool, &target, &own, now_ms()).await?;
+    app.state::<SyncRuntime>().request_stop_sharing(space)?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// The space to close: the caller owns it and this device anchors it.
+pub(super) async fn stop_sharing_space(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    own: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<SpaceId, CollaborationError> {
+    let caller = require_capability(pool, target, own, Capabilities::MANAGE_SPACE, now_ms).await?;
+    if !caller.is_owner() {
+        return Err(CollaborationError::NotPermitted(
+            "only the owner stops sharing".to_string(),
+        ));
+    }
+    if !anchors_space(pool, &caller.space).await? {
+        return Err(CollaborationError::Refused(
+            "another device anchors the space".to_string(),
+        ));
+    }
+    Ok(caller.space)
+}
+
+/// Transfers ownership of the scope to a member.
+#[tauri::command]
+pub async fn collaboration_transfer_ownership<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopePersonRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let person = parse_person_key(&request.person_key)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    transfer_ownership(&pool, &target, &own, &person, now_ms()).await
+}
+
+/// The transfer decision: only the owner transfers, to an active member other than
+/// themselves, and never a space other shared spaces hang from. The transfer itself needs the
+/// candidate's signed take, which no exchange carries yet, so it is unavailable.
+pub(super) async fn transfer_ownership(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    own: &PersonPublicKey,
+    candidate: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let caller = require_capability(pool, target, own, Capabilities::MANAGE_SPACE, now_ms).await?;
+    if !caller.is_owner() {
+        return Err(CollaborationError::NotPermitted(
+            "only the owner transfers ownership".to_string(),
+        ));
+    }
+    if candidate == own
+        || !caller
+            .member_of(candidate)
+            .is_some_and(|member| member.status == MemberStatus::Active)
+    {
+        return Err(CollaborationError::Refused(
+            "ownership goes to another active member".to_string(),
+        ));
+    }
+    if has_child_spaces(pool, &caller.space).await? {
+        return Err(CollaborationError::HasChildSpaces(
+            "a space other shared spaces hang from keeps its owner".to_string(),
+        ));
+    }
+    Err(CollaborationError::Unavailable(
+        "transferring ownership is not available yet".to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests;

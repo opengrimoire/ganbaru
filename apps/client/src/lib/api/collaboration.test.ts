@@ -93,3 +93,99 @@ describe("collaboration client", () => {
     expect(failure).toMatchObject({ code: "failed" });
   });
 });
+
+const member = {
+  personKey: "b".repeat(43),
+  name: "Ana",
+  hue: 210,
+  nameSource: "member",
+  status: "active",
+  source: "direct",
+  level: "can_comment",
+  capabilities: ["comment"],
+  accessEndsAt: null,
+  isSelf: false,
+};
+
+const issued = {
+  id: "0123456789abcdef0123456789abcdef",
+  inviteeKey: "c".repeat(43),
+  name: null,
+  hue: 12,
+  capabilities: ["comment"],
+  state: "pending",
+  expiresAt: "2026-12-01T10:00:00.000Z",
+};
+
+const sharedAccess = {
+  sharing: "shared",
+  ownCapabilities: ["comment", "manage_members"],
+  isOwner: false,
+  members: [member],
+  invitations: [issued],
+};
+
+const scope = { kind: "project", rootKey: "p1" } as const;
+
+describe("scoped collaboration client", () => {
+  it("reads the access of a shared scope with resolved people", async () => {
+    invokeMock.mockResolvedValue(sharedAccess);
+    const { loadScopeAccess } = await import("./collaboration");
+    const access = await loadScopeAccess(scope);
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_scope_access", { scope: { kind: "project", rootKey: "p1" } });
+    expect(access.members[0]).toEqual(member);
+    expect(access.invitations[0].state).toBe("pending");
+  });
+
+  it("reads a private scope with no members", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const access = parseScopeAccess({ ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] });
+    expect(access.sharing).toBe("private");
+  });
+
+  it.each([
+    ["a hue of 360", { ...sharedAccess, members: [{ ...member, hue: 360 }] }],
+    ["a negative hue", { ...sharedAccess, members: [{ ...member, hue: -1 }] }],
+    ["an unknown level", { ...sharedAccess, members: [{ ...member, level: "admin" }] }],
+    ["an unknown name source", { ...sharedAccess, members: [{ ...member, nameSource: "guess" }] }],
+    ["a malformed invitation id", { ...sharedAccess, invitations: [{ ...issued, id: "XYZ" }] }],
+    ["an unknown invitation state", { ...sharedAccess, invitations: [{ ...issued, state: "lapsed" }] }],
+    ["members of a private scope", { ...sharedAccess, sharing: "private" }],
+    ["an unknown sharing state", { ...sharedAccess, sharing: "public" }],
+  ])("refuses %s", async (_label, value) => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(() => parseScopeAccess(value)).toThrow();
+  });
+
+  it("sends member changes with the scope and the person", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { removeMember, setMemberAccess, withdrawInvitation } = await import("./collaboration");
+    await setMemberAccess(scope, member.personKey, ["comment"], null);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_access", {
+      request: { scope, personKey: member.personKey, capabilities: ["comment"], accessEndsAt: null },
+    });
+    await removeMember(scope, member.personKey);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_remove_person", {
+      request: { scope, personKey: member.personKey },
+    });
+    await withdrawInvitation(scope, issued.id);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_withdraw_invitation", {
+      request: { scope, id: issued.id },
+    });
+  });
+
+  it.each([
+    ["not_shareable", "shareScope"],
+    ["no_mailbox", "issueInvitation"],
+    ["has_child_spaces", "transferOwnership"],
+    ["not_permitted", "stopSharingScope"],
+  ] as const)("surfaces the %s refusal of %s", async (code, name) => {
+    invokeMock.mockRejectedValueOnce({ code, message: "refused" });
+    const client = await import("./collaboration");
+    const call =
+      name === "shareScope" || name === "stopSharingScope"
+        ? client[name](scope)
+        : client[name](scope, member.personKey);
+    await expect(call).rejects.toMatchObject({ code });
+  });
+});

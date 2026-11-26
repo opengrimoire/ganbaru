@@ -4,6 +4,7 @@ import {
   readArray,
   readBoolean,
   readEnum,
+  readNonNegativeSafeInteger,
   readNullable,
   readRecord,
   readString,
@@ -21,6 +22,12 @@ export const COLLABORATION_ERROR_CODES = [
   "mailbox_exists",
   "relay_unavailable",
   "refused",
+  "not_shareable",
+  "not_shared",
+  "not_permitted",
+  "no_mailbox",
+  "has_child_spaces",
+  "unavailable",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
@@ -209,6 +216,182 @@ export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
 /** Leaves the space this device joined through the invitation. */
 export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
+}
+
+export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
+export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
+
+export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
+export type MemberStatus = (typeof MEMBER_STATUSES)[number];
+
+export const MEMBER_GRANT_SOURCES = ["owner", "direct", "inherited"] as const;
+export type MemberGrantSource = (typeof MEMBER_GRANT_SOURCES)[number];
+
+export const ACCESS_LEVELS = ["can_view", "can_comment", "can_edit", "full_access", "owner"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+
+/** Which source named a person: the own profile, a contact, a member directory row, or none. */
+export const PERSON_NAME_SOURCES = ["own", "contact", "member", "unknown"] as const;
+export type PersonNameSource = (typeof PERSON_NAME_SOURCES)[number];
+
+export const ISSUED_INVITATION_STATES = ["pending", "accepted", "revoked"] as const;
+export type IssuedInvitationState = (typeof ISSUED_INVITATION_STATES)[number];
+
+/** A shared scope root as the Rust side names it. */
+export interface ScopeRef {
+  kind: SharedScopeKind;
+  rootKey: string;
+}
+
+export interface ScopeMember {
+  personKey: string;
+  /** Absent for a person no source names, so the UI supplies the localized text. */
+  name: string | null;
+  /** Hue in degrees, 0 to 359. */
+  hue: number;
+  nameSource: PersonNameSource;
+  status: MemberStatus;
+  source: MemberGrantSource;
+  /** Absent for a custom capability mask or an inactive member. */
+  level: AccessLevel | null;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+  isSelf: boolean;
+}
+
+export interface ScopeInvitation {
+  id: string;
+  inviteeKey: string;
+  name: string | null;
+  hue: number;
+  capabilities: CollaborationCapability[];
+  state: IssuedInvitationState;
+  /** Absent when the expiry falls outside what the UI can show. */
+  expiresAt: UtcTimestamp | null;
+}
+
+export interface ScopeAccess {
+  sharing: ScopeSharingState;
+  ownCapabilities: CollaborationCapability[];
+  isOwner: boolean;
+  members: ScopeMember[];
+  /** Listed only for a member who may invite or manage members. */
+  invitations: ScopeInvitation[];
+}
+
+const MAX_HUE = 359;
+
+function readHue(value: unknown, label: string): number {
+  const hue = readNonNegativeSafeInteger(value, label);
+  if (hue > MAX_HUE) throw new Error(`${label} must be a hue below 360`);
+  return hue;
+}
+
+function readCapabilities(value: unknown, label: string): CollaborationCapability[] {
+  return readArray(value, label, (item, itemLabel) => readEnum(item, COLLABORATION_CAPABILITIES, itemLabel));
+}
+
+function readScopeMember(value: unknown, label: string): ScopeMember {
+  const record = readRecord(value, label);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    hue: readHue(record.hue, `${label}.hue`),
+    nameSource: readEnum(record.nameSource, PERSON_NAME_SOURCES, `${label}.nameSource`),
+    status: readEnum(record.status, MEMBER_STATUSES, `${label}.status`),
+    source: readEnum(record.source, MEMBER_GRANT_SOURCES, `${label}.source`),
+    level: readNullable(record.level, `${label}.level`, (item, itemLabel) => readEnum(item, ACCESS_LEVELS, itemLabel)),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+  };
+}
+
+function readScopeInvitation(value: unknown, label: string): ScopeInvitation {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    inviteeKey: readString(record.inviteeKey, `${label}.inviteeKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    hue: readHue(record.hue, `${label}.hue`),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    state: readEnum(record.state, ISSUED_INVITATION_STATES, `${label}.state`),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+  };
+}
+
+export function parseScopeAccess(value: unknown): ScopeAccess {
+  const record = readRecord(value, "scope access");
+  const access: ScopeAccess = {
+    sharing: readEnum(record.sharing, SCOPE_SHARING_STATES, "scope access.sharing"),
+    ownCapabilities: readCapabilities(record.ownCapabilities, "scope access.ownCapabilities"),
+    isOwner: readBoolean(record.isOwner, "scope access.isOwner"),
+    members: readArray(record.members, "scope access.members", readScopeMember),
+    invitations: readArray(record.invitations, "scope access.invitations", readScopeInvitation),
+  };
+  if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
+    throw new Error("scope access lists members only for a shared scope");
+  }
+  return access;
+}
+
+function scopeArg(scope: ScopeRef): { kind: SharedScopeKind; rootKey: string } {
+  return { kind: scope.kind, rootKey: scope.rootKey };
+}
+
+/** How the scope is shared, with its members and, for managers, the invitations issued for it. */
+export function loadScopeAccess(scope: ScopeRef): Promise<ScopeAccess> {
+  return invokeCollaboration("collaboration_scope_access", parseScopeAccess, { scope: scopeArg(scope) });
+}
+
+/** Proposes a new access for a member; the list changes once the space's anchor applies it. */
+export function setMemberAccess(
+  scope: ScopeRef,
+  personKey: string,
+  capabilities: CollaborationCapability[],
+  accessEndsAt: UtcTimestamp | null,
+): Promise<void> {
+  return invokeCollaboration("collaboration_set_access", () => undefined, {
+    request: { scope: scopeArg(scope), personKey, capabilities, accessEndsAt },
+  });
+}
+
+/** Proposes removing a person from the scope; a person may always remove themselves. */
+export function removeMember(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_remove_person", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** Withdraws a pending invitation issued for the scope. */
+export function withdrawInvitation(scope: ScopeRef, id: string): Promise<void> {
+  return invokeCollaboration("collaboration_withdraw_invitation", () => undefined, {
+    request: { scope: scopeArg(scope), id },
+  });
+}
+
+/** Shares the scope as a new space. Release builds refuse with `not_shareable`. */
+export function shareScope(scope: ScopeRef): Promise<void> {
+  return invokeCollaboration("collaboration_share", () => undefined, { scope: scopeArg(scope) });
+}
+
+/** Invites a person to the scope. Refused with `no_mailbox` on a device that polls no person mailbox. */
+export function issueInvitation(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_issue_invitation", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** Stops sharing the scope; only the owner on the anchoring device may. */
+export function stopSharingScope(scope: ScopeRef): Promise<void> {
+  return invokeCollaboration("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
+}
+
+/** Transfers ownership to another member. Refused with `has_child_spaces` when other spaces hang from it. */
+export function transferOwnership(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_transfer_ownership", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
 }
 
 /** Calls `handler` whenever collaboration state changes. */

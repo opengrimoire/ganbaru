@@ -10,6 +10,8 @@ pub(crate) mod commands;
 pub(crate) mod mailbox;
 #[cfg(desktop)]
 mod pass;
+#[cfg(desktop)]
+pub(crate) mod scoped;
 
 #[cfg(desktop)]
 use serde::Serialize;
@@ -48,6 +50,19 @@ pub enum CollaborationError {
     /// The records refuse the request, for example an unknown, answered, or expired
     /// invitation, or a join another device drives.
     Refused(String),
+    /// The build opens no sharing for the scope's kind.
+    NotShareable(String),
+    /// The scope belongs to no active shared space.
+    NotShared(String),
+    /// The caller's standing in the space does not allow the request.
+    NotPermitted(String),
+    /// Invitations are issued only on the device that polls the person mailbox, and this device
+    /// polls none.
+    NoMailbox(String),
+    /// Other shared spaces hang from the space, so its owner cannot change.
+    HasChildSpaces(String),
+    /// The request is understood but this build has no path to carry it out yet.
+    Unavailable(String),
     /// Any other failure, with its context.
     Failed(String),
 }
@@ -93,6 +108,7 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
             }
+            publish_member_rows(&app).await;
             loop {
                 tokio::select! {
                     () = wake.notified() => break,
@@ -106,6 +122,7 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                         // The join pass changed a join: the list refreshes without a mailbox
                         // pass.
                         emit_changed(&app);
+                        publish_member_rows(&app).await;
                     }
                 }
             }
@@ -157,6 +174,16 @@ async fn run_pass<R: Runtime>(
 pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = app.emit(COLLABORATION_CHANGED_EVENT, ()) {
         eprintln!("collaboration: emit the change event: {error}");
+    }
+}
+
+/// Publishes this person's member directory rows from the current profile. It runs with every
+/// mailbox pass and join change, so a profile rename reaches the shared spaces within one pass
+/// interval, and a new join gets its row once the join pass reports it.
+#[cfg(desktop)]
+async fn publish_member_rows<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = scoped::reconcile_member_rows(app).await {
+        eprintln!("collaboration: publish member rows: {error}");
     }
 }
 

@@ -32,12 +32,14 @@ describe("calendarDaysUntil", () => {
 });
 
 describe("sentAttentionCount", () => {
-  it("counts unanswered redemptions and undelivered approvals once each", () => {
+  it("counts redemptions to answer and approvals still to send", () => {
+    const invitation = { id: "x", expiresAt: null, text: "code" };
     const approvals = [
-      { codeId: "a", state: "redeemed" },
-      { codeId: "b", state: "approved" },
+      { state: "redeemed" },
+      { state: "approved" },
+      { state: "approved", invitation },
     ];
-    expect(sentAttentionCount(approvals, [{ codeId: "a" }, { codeId: "b" }, { codeId: "c" }])).toBe(3);
-    expect(sentAttentionCount([], [])).toBe(0);
+    expect(sentAttentionCount(approvals)).toBe(2);
+    expect(sentAttentionCount([])).toBe(0);
   });
 });

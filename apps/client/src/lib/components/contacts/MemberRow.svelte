@@ -5,6 +5,7 @@
    * One member of a space: avatar, name, an optional muted detail, and trailing role or action controls. `stacked`
    * puts the detail on its own line under the name, as Notion and Google Docs put the email, so a narrow row keeps the
    * name readable. `below` renders row-owned content under the row, such as an inline editor or the row's error.
+   * `highlighted` marks the row a notification or link opened, and `anchor` names it so the list can scroll to it.
    */
   let {
     name,
@@ -13,6 +14,8 @@
     avatar,
     trailing,
     below,
+    highlighted = false,
+    anchor = null,
   }: {
     name: string;
     detail?: string | null;
@@ -20,10 +23,12 @@
     avatar: Snippet;
     trailing?: Snippet;
     below?: Snippet;
+    highlighted?: boolean;
+    anchor?: string | null;
   } = $props();
 </script>
 
-<li class="member-item">
+<li class={["member-item", highlighted && "rounded-md bg-primary/10"]} data-row-anchor={anchor ?? undefined}>
   <div class="member-row" class:member-row-stacked={stacked}>
     {@render avatar()}
     {#if stacked}

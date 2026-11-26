@@ -33,6 +33,13 @@ export const contacts = {
     loadFailed: "No se pudo cargar tu código de contacto",
     verificationLabel: "Código de verificación",
   },
+  notifications: {
+    heading: "Notificaciones de invitaciones",
+    enable: "Avisarme de invitaciones",
+    enableDescription: "Muestra una notificación cuando alguien te invita, en todas tus computadoras vinculadas",
+    includeContent: "Mostrar nombres en las notificaciones",
+    includeContentDescription: "Muestra quién te invitó y qué compartió, solo en esta computadora",
+  },
   trust: {
     heading: "Confianza predeterminada",
     inviteMe: "Puede invitarme",

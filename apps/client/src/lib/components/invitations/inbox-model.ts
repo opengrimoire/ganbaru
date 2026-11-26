@@ -33,6 +33,10 @@ export interface InvitationRow {
   inviterKey: string;
   /** The inviter's contact name, null for a sender who is not a contact. */
   inviterName: string | null;
+  /** Whether the sender is an active contact; a missing signal reads as unknown, and a name alone is no evidence. */
+  sender: InvitationSender;
+  /** The code to check with a sender who is not a contact: their verification code, or the one the invitation carries. */
+  senderCode: string | null;
   scopeKind: SharedScopeKind | null;
   /** The preset the capabilities equal, or null for a custom set. */
   level: GrantableAccessLevel | null;
@@ -41,8 +45,6 @@ export interface InvitationRow {
   expiresAt: UtcTimestamp;
   /** Kept for review without a prompt because the sender was not trusted to invite. */
   held: boolean;
-  /** The code the inviter also sees, for a sender who is not a contact; null when the inviter sent none. */
-  verificationCode: string | null;
   progress: InvitationProgress;
 }
 
@@ -69,6 +71,18 @@ export function invitationProgress(invitation: ReceivedInvitation, nowMs: number
   return { kind: join.status === "joined" ? "joined" : "joining", here: join.onThisDevice };
 }
 
+/**
+ * How much the inbox trusts who sent an invitation: a contact allowed to invite, a contact who is not, or someone
+ * unknown. Only an unknown sender is asked to check a code, and only a contact gets Accept as the main action.
+ */
+export type InvitationSender = "trusted" | "contact" | "unknown";
+
+/** Reads the sender signals; an invitation without them is treated as from someone unknown. */
+export function invitationSender(invitation: ReceivedInvitation): InvitationSender {
+  if (invitation.inviterKnown !== true) return "unknown";
+  return invitation.inviterTrustActive === true ? "trusted" : "contact";
+}
+
 function toRow(invitation: ReceivedInvitation, nowMs: number): InvitationRow {
   return {
     id: invitation.id,
@@ -81,7 +95,8 @@ function toRow(invitation: ReceivedInvitation, nowMs: number): InvitationRow {
     accessEndsAt: invitation.accessEndsAt,
     expiresAt: invitation.expiresAt,
     held: invitation.held,
-    verificationCode: invitation.verificationCode,
+    sender: invitationSender(invitation),
+    senderCode: invitation.inviterVerificationCode ?? invitation.verificationCode,
     progress: invitationProgress(invitation, nowMs),
   };
 }
@@ -158,18 +173,20 @@ export function nextExpiryMs(invitations: readonly ReceivedInvitation[], transfe
   return moments.length === 0 ? null : Math.min(...moments);
 }
 
-/** What a notification tells the person. */
-export type InboxNotification =
-  | { kind: "received"; id: string; title: string; inviterName: string | null }
-  | { kind: "joined"; id: string; title: string };
+/** A join that finished on this device, which the inbox announces itself; received invitations are claimed from the native notice ledger instead. */
+export interface InboxNotification {
+  kind: "joined";
+  id: string;
+  title: string;
+}
 
 /** What the previous read of the inbox looked like, kept so the next one reports only what changed. */
 export type InboxSnapshot = ReadonlyMap<string, InvitationProgress["kind"]>;
 
 /**
  * Compares a read of the inbox with the one before it. The first read after the store starts or the vault changes
- * (no previous snapshot) reports nothing. A held invitation never notifies, and a join notifies only when it turns
- * from joining to joined on this device, not when another device completes it.
+ * (no previous snapshot) reports nothing. A join notifies only when it turns from joining to joined on this device, not
+ * when another device completes it.
  */
 export function diffInbox(
   previous: InboxSnapshot | null,
@@ -183,9 +200,7 @@ export function diffInbox(
     snapshot.set(invitation.id, progress.kind);
     if (previous === null) continue;
     const before = previous.get(invitation.id);
-    if (before === undefined && progress.kind === "offered" && !invitation.held) {
-      notifications.push({ kind: "received", id: invitation.id, title: invitation.title, inviterName: invitation.inviterName });
-    } else if (before === "joining" && progress.kind === "joined" && progress.here) {
+    if (before === "joining" && progress.kind === "joined" && progress.here) {
       notifications.push({ kind: "joined", id: invitation.id, title: invitation.title });
     }
   }

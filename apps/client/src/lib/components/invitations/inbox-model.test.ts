@@ -6,6 +6,7 @@ import {
   canLeave,
   diffInbox,
   invitationProgress,
+  invitationSender,
   attentionKeys,
   nextExpiryMs,
   openReceivedTransfers,
@@ -183,16 +184,9 @@ describe("diffInbox", () => {
     expect(snapshot.get("a")).toBe("offered");
   });
 
-  it("reports a new open invitation once", () => {
-    const first = diffInbox(null, [], NOW).snapshot;
-    const second = diffInbox(first, [invitation({ id: "a" })], NOW);
-    expect(second.notifications).toEqual([{ kind: "received", id: "a", title: "Garden", inviterName: "Ana" }]);
-    expect(diffInbox(second.snapshot, [invitation({ id: "a" })], NOW).notifications).toEqual([]);
-  });
-
-  it("stays quiet for held and already expired arrivals", () => {
+  it("leaves new invitations to the native notice ledger", () => {
     const previous: InboxSnapshot = new Map();
-    const { notifications } = diffInbox(previous, [invitation({ id: "a", held: true }), invitation({ id: "b", expiresAt: PAST })], NOW);
+    const { notifications } = diffInbox(previous, [invitation({ id: "a" }), invitation({ id: "b", held: true })], NOW);
     expect(notifications).toEqual([]);
   });
 
@@ -213,5 +207,29 @@ describe("diffInbox", () => {
     const previous: InboxSnapshot = new Map();
     const joined = invitation({ id: "j", state: "accepted", join: { status: "joined", end: null, onThisDevice: true } });
     expect(diffInbox(previous, [joined], NOW).notifications).toEqual([]);
+  });
+});
+
+describe("invitationSender", () => {
+  it("trusts a contact whose invitation trust is active", () => {
+    expect(invitationSender(invitation({ id: "a", inviterKnown: true, inviterTrustActive: true }))).toBe("trusted");
+  });
+
+  it("knows a contact whose invitation trust lapsed or was never given", () => {
+    expect(invitationSender(invitation({ id: "a", inviterKnown: true, inviterTrustActive: false }))).toBe("contact");
+    expect(invitationSender(invitation({ id: "a", inviterKnown: true }))).toBe("contact");
+  });
+
+  it("treats a missing signal as unknown even when a name is present", () => {
+    expect(invitationSender(invitation({ id: "a", inviterName: "Ana" }))).toBe("unknown");
+    expect(invitationSender(invitation({ id: "a", inviterKnown: false, inviterTrustActive: true }))).toBe("unknown");
+  });
+
+  it("offers the inviter's verification code before the invitation's own", () => {
+    const rows = buildInvitationSections([
+      invitation({ id: "a", inviterVerificationCode: "111111", verificationCode: "222222" }),
+      invitation({ id: "b", verificationCode: "222222" }),
+    ], NOW).offered;
+    expect(rows.map((row) => row.senderCode).sort()).toEqual(["111111", "222222"]);
   });
 });

@@ -36,13 +36,13 @@ export function calendarDaysUntil(expiresMs: number, nowMs: number): number {
 }
 
 /**
- * How many Sent items wait on the person: codes redeemed and not yet answered, plus approvals that did not reach the
- * other person, each counted once even when the store still lists both for one code.
+ * How many Sent items wait on the person: codes redeemed and not yet answered, and approvals whose invitation was not
+ * issued, which need Send again. An issued invitation that did not arrive yet waits on nobody, since it is resent on
+ * its own.
+ *
+ * @param approvals The pending approvals.
+ * @returns The number of approvals that need an answer.
  */
-export function sentAttentionCount(
-  approvals: readonly { codeId: string; state: string }[],
-  undelivered: readonly { codeId: string }[],
-): number {
-  const redeemed = new Set(approvals.filter((approval) => approval.state === "redeemed").map((approval) => approval.codeId));
-  return redeemed.size + undelivered.filter((entry) => !redeemed.has(entry.codeId)).length;
+export function sentAttentionCount(approvals: readonly { state: string; invitation?: unknown }[]): number {
+  return approvals.filter((approval) => approval.state === "redeemed" || approval.invitation === undefined).length;
 }

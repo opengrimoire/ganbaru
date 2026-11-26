@@ -31,6 +31,7 @@ export const COLLABORATION_ERROR_CODES = [
   "not_child_space",
   "membership_fixed",
   "child_spaces_closed",
+  "desktop_only",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
@@ -150,6 +151,21 @@ export function normalizeCollaborationError(error: unknown): CollaborationError 
   }
   if (error instanceof Error) return new CollaborationError("failed", error.message);
   return new CollaborationError("failed", typeof error === "string" ? error : "Collaboration command failed");
+}
+
+/**
+ * Reads a list that only a computer holds, such as pending approvals, as empty where the platform refuses it.
+ *
+ * @param read The list request.
+ * @returns The list, or an empty list when the command answers `desktop_only`; every other failure still rejects.
+ */
+export async function emptyOffDesktop<T>(read: Promise<T[]>): Promise<T[]> {
+  try {
+    return await read;
+  } catch (error) {
+    if (normalizeCollaborationError(error).code === "desktop_only") return [];
+    throw error;
+  }
 }
 
 function readInvitationId(value: unknown, label: string): string {
@@ -326,7 +342,48 @@ export function claimInvitationNotices(): Promise<InvitationNotice[]> {
   return invokeCollaboration("collaboration_claim_invitation_notices", parseInvitationNotices);
 }
 
-export const SCOPE_SHARING_STATES =["private", "pending", "shared"] as const;
+/** A desktop notification about one received invitation, with its text already localized. */
+export interface CollaborationNotificationRequest {
+  title: string;
+  body: string;
+  openLabel: string;
+  invitationId: string;
+  /** Whether the app notification sound plays with it. */
+  playSound: boolean;
+}
+
+/**
+ * Shows a desktop notification for an invitation. Opening it emits `COLLABORATION_NOTIFICATION_OPEN_EVENT` with the
+ * invitation id and raises the main window; refused on Android.
+ *
+ * @param request The localized text, the invitation it opens, and whether a sound plays.
+ */
+export async function showCollaborationNotification(request: CollaborationNotificationRequest): Promise<void> {
+  await invoke("show_collaboration_notification", {
+    title: request.title,
+    body: request.body,
+    openLabel: request.openLabel,
+    invitationId: request.invitationId,
+    playSound: request.playSound,
+  });
+}
+
+/**
+ * Reads the payload of `COLLABORATION_NOTIFICATION_OPEN_EVENT`.
+ *
+ * @param value The event payload as received.
+ * @returns The invitation id the notification named, or null when the payload is not one.
+ */
+export function parseCollaborationNotificationOpen(value: unknown): string | null {
+  try {
+    const record = readRecord(value, "collaboration notification open");
+    return readInvitationId(record.invitationId, "collaboration notification open.invitationId");
+  } catch {
+    return null;
+  }
+}
+
+export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
 export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;

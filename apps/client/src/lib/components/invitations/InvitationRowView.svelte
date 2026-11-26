@@ -11,13 +11,16 @@
 
   /**
    * One received invitation, laid out like a Contacts row: the inviter's avatar, the item's title, and one line saying
-   * who sent it, what it is, the access, and when it expires. A sender who is not a contact gets the code to check and
-   * a quiet Accept. Only this row waits while its own answer runs; the parent confirms Leave before calling it.
+   * who sent it, what it is, the access, and when it expires. A sender who is not a contact gets their verification code
+   * to check and a quiet Accept. Where accepting needs a computer, the row offers Decline and says so. Only this row
+   * waits while its own answer runs; the parent confirms Leave before calling it.
    */
   let {
     row,
     nowMs,
     unread,
+    highlighted = false,
+    desktopActions = true,
     pending,
     disabled,
     failure,
@@ -29,6 +32,10 @@
     nowMs: number;
     /** The invitation was new when the inbox opened. */
     unread: boolean;
+    /** A notification opened this invitation. */
+    highlighted?: boolean;
+    /** Whether accepting and leaving work here; on a phone only Decline does. */
+    desktopActions?: boolean;
     /** The answer running for this row, if any. */
     pending: "accept" | "decline" | "leave" | null;
     /** Another row's answer is running, and this one waits. */
@@ -44,8 +51,8 @@
 
   const inviterName = $derived(row.inviterName ?? t("collaboration.share.unknownPerson"));
   const answerable = $derived(canAnswer(row));
-  const leavable = $derived(canLeave(row));
-  const trusted = $derived(!row.held && row.inviterName !== null);
+  const leavable = $derived(desktopActions && canLeave(row));
+  const trusted = $derived(row.sender !== "unknown");
   const busy = $derived(pending !== null || disabled);
 
   function expiryText(): string {
@@ -82,31 +89,40 @@
   }
 
   const progress = $derived(progressText(row.progress));
-  const trustLine = $derived.by(() => {
-    if (!answerable || trusted) return null;
-    return row.verificationCode === null ? t("collaboration.inbox.row.held") : t("collaboration.inbox.row.notContact", row.verificationCode);
-  });
+  /** Asks to check the sender's code only while the invitation can be answered and the sender is not a contact. */
+  const checkCode = $derived(answerable && !trusted);
+  const acceptElsewhere = $derived(answerable && !desktopActions);
+  const hasBelow = $derived(checkCode || acceptElsewhere || progress !== null || failure !== null);
 </script>
 
 {#snippet spinner(kind: "accept" | "decline" | "leave")}
   {#if pending === kind}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}
 {/snippet}
 
-<MemberRow name={row.title} detail={caption} stacked>
+<MemberRow name={row.title} detail={caption} stacked {highlighted} anchor={row.id}>
   {#snippet avatar()}<SharePersonAvatar personKey={row.inviterKey} name={inviterName} hue={keyHue(row.inviterKey)} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if answerable}
-      <button type="button" class={["contacts-row-action", trusted && "contacts-row-action-primary"]} disabled={busy} aria-busy={pending === "accept"} onclick={onAccept}>{@render spinner("accept")}{t("collaboration.inbox.row.accept")}</button>
+      {#if desktopActions}
+        <button type="button" class={["contacts-row-action", trusted && "contacts-row-action-primary"]} disabled={busy} aria-busy={pending === "accept"} onclick={onAccept}>{@render spinner("accept")}{t("collaboration.inbox.row.accept")}</button>
+      {/if}
       <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === "decline"} onclick={onDecline}>{@render spinner("decline")}{t("collaboration.inbox.row.decline")}</button>
     {:else if leavable}
       <button type="button" class="contacts-row-action" disabled={busy} aria-busy={pending === "leave"} onclick={onLeave}>{@render spinner("leave")}{t("collaboration.inbox.row.leave")}</button>
     {/if}
   {/snippet}
   {#snippet below()}
-    {#if trustLine !== null || progress !== null || failure !== null}
+    {#if hasBelow}
       <div class="inbox-row-below">
-        {#if trustLine !== null}<p class="text-panel-detail text-muted-foreground" dir="auto">{trustLine}</p>{/if}
+        {#if checkCode}
+          {#if row.senderCode === null}
+            <p class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.row.held")}</p>
+          {:else}
+            <p class="text-panel-detail wrap-break-word text-muted-foreground">{t("collaboration.inbox.row.checkCode")} <span class="font-mono font-semibold tracking-[0.2em] text-foreground tabular-nums">{row.senderCode}</span></p>
+          {/if}
+        {/if}
+        {#if acceptElsewhere}<p class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.row.acceptOnComputer")}</p>{/if}
         {#if progress !== null}<p class="text-panel-detail text-muted-foreground" role="status">{progress}</p>{/if}
         {#if failure !== null}
           <Notice message={failure.message} onRetry={failure.onRetry} retryLabel={t("collaboration.inbox.retry")} onDismiss={failure.onDismiss} copy={false} />

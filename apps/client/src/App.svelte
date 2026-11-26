@@ -50,7 +50,15 @@
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
-  import { notificationText } from "$lib/components/invitations/notification-text";
+  import { invitationNoticeText, joinedNoticeText } from "$lib/components/invitations/notification-text";
+  import { createNoticeClaimRunner, type NoticeClaimRunner } from "$lib/components/invitations/notice-claims";
+  import {
+    COLLABORATION_NOTIFICATION_OPEN_EVENT,
+    claimInvitationNotices,
+    onCollaborationChanged,
+    parseCollaborationNotificationOpen,
+    showCollaborationNotification,
+  } from "$lib/api/collaboration";
   import { ensureDbUrl } from "$lib/api/db";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
   import "$lib/stores/app-session";
@@ -335,16 +343,56 @@
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
 
+  /** Claims received invitations from the native notice ledger; null outside the main window. */
+  let invitationNoticeClaims: NoticeClaimRunner | null = null;
+
   onMount(() => {
     if (!isMainWindow) return;
     const invitations = getInvitations();
     invitations.start();
-    return invitations.onNotification((notification) => {
-      const { title, body } = notificationText(notification, t);
-      void invoke("show_event_notification", { title, body, openCalendar: false }).catch((error: unknown) => {
+    const claims = createNoticeClaimRunner({
+      claim: claimInvitationNotices,
+      show: (notice) => showCollaborationNotification({
+        ...invitationNoticeText(notice, t),
+        invitationId: notice.id,
+        playSound: true,
+      }),
+      onError: (error) => console.error("[notifications] invitation notification failed:", error),
+    });
+    invitationNoticeClaims = claims;
+    claims.request();
+    let disposed = false;
+    const changes = onCollaborationChanged(() => claims.request());
+    const unsubscribeVault = onActiveVaultIdentityChange(() => claims.request());
+    const openEvents = listen<unknown>(COLLABORATION_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      const invitationId = parseCollaborationNotificationOpen(event.payload);
+      if (invitationId === null) return;
+      invitations.highlight(invitationId);
+      settingsLauncher.open("contacts", { contactsTab: "invitations" });
+    });
+    const stopJoined = invitations.onNotification((notification) => {
+      if (!preferences.collaborationInvitationNotificationsEnabled) return;
+      void showCollaborationNotification({
+        ...joinedNoticeText(notification, preferences.collaborationNotificationIncludeContent, t),
+        invitationId: notification.id,
+        playSound: true,
+      }).catch((error: unknown) => {
         console.error("[notifications] invitation notification failed:", error);
       });
     });
+    return () => {
+      disposed = true;
+      claims.dispose();
+      invitationNoticeClaims = null;
+      stopJoined();
+      unsubscribeVault();
+      for (const listener of [changes, openEvents]) {
+        listener.then((unlisten) => unlisten()).catch((error: unknown) => {
+          console.error("[notifications] invitation listener failed:", error);
+        });
+      }
+    };
   });
 
   onMount(() => {
@@ -1017,6 +1065,8 @@
   $effect(() => {
     const _focusPhase = scheduledFocusPhaseKey;
     untrack(() => chatNotifications?.refreshQuiet());
+    // A claim during Focus announces nothing and keeps the backlog, so a phase change claims again.
+    untrack(() => invitationNoticeClaims?.request());
   });
 
   // Event notifications

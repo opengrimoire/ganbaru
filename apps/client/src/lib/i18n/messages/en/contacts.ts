@@ -30,6 +30,13 @@ export const contacts = {
     loadFailed: "Your contact code could not be loaded",
     verificationLabel: "Verification code",
   },
+  notifications: {
+    heading: "Invitation notifications",
+    enable: "Notify me about invitations",
+    enableDescription: "Shows a notification when someone invites you, on every linked computer",
+    includeContent: "Show names in notifications",
+    includeContentDescription: "Shows who invited you and what they shared, on this computer only",
+  },
   trust: {
     heading: "Trust defaults",
     inviteMe: "Can invite me",

@@ -21,6 +21,8 @@ import {
   DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
   DEFAULT_NOTES_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED,
@@ -122,6 +124,10 @@ const NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.notesTaskMentionNotificationsEnabled";
 const NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
   "preferences.notesNotificationIncludeContent";
+const COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
+  "preferences.collaborationInvitationNotificationsEnabled";
+const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
+  "preferences.collaborationNotificationIncludeContent";
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
@@ -372,6 +378,18 @@ let notesNotificationIncludeContent = $state<boolean>(
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   ),
 );
+let collaborationInvitationNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  ),
+);
+let collaborationNotificationIncludeContent = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
+  ),
+);
 let notesShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS),
 );
@@ -451,6 +469,14 @@ function reloadSavedPreferences(): void {
   notesNotificationIncludeContent = loadSavedBooleanPreference(
     NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  );
+  collaborationInvitationNotificationsEnabled = loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  );
+  collaborationNotificationIncludeContent = loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   );
   notesShowPropertyIcons = loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS);
   projectsShowPropertyIcons = loadSavedBooleanPreference(
@@ -696,6 +722,16 @@ function setNotesNotificationIncludeContent(value: boolean): void {
   setConfigKey(NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
 }
 
+function setCollaborationInvitationNotificationsEnabled(value: boolean): void {
+  collaborationInvitationNotificationsEnabled = value;
+  setConfigKey(COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
+function setCollaborationNotificationIncludeContent(value: boolean): void {
+  collaborationNotificationIncludeContent = value;
+  setConfigKey(COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
+}
+
 function setNotesShowPropertyIcons(value: boolean): void {
   notesShowPropertyIcons = value;
   setConfigKey(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, value);
@@ -848,6 +884,14 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
+    /** Whether a received invitation shows a desktop notification; shared by every linked device. */
+    get collaborationInvitationNotificationsEnabled(): boolean {
+      return collaborationInvitationNotificationsEnabled;
+    },
+    /** Whether invitation notifications on this device name the sender and the shared item. */
+    get collaborationNotificationIncludeContent(): boolean {
+      return collaborationNotificationIncludeContent;
+    },
     /** Whether Notes database column headers show their property type icon. */
     get notesShowPropertyIcons(): boolean {
       return notesShowPropertyIcons;
@@ -900,6 +944,8 @@ export function getPreferences() {
     setNotesUserMentionNotificationsEnabled,
     setNotesTaskMentionNotificationsEnabled,
     setNotesNotificationIncludeContent,
+    setCollaborationInvitationNotificationsEnabled,
+    setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
     setProjectsShowPropertyIcons,
     setTitleBarControlVisible,
@@ -982,6 +1028,12 @@ export function getPreferences() {
     },
     resetNotesNotificationIncludeContent() {
       setNotesNotificationIncludeContent(DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT);
+    },
+    resetCollaborationInvitationNotificationsEnabled() {
+      setCollaborationInvitationNotificationsEnabled(DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED);
+    },
+    resetCollaborationNotificationIncludeContent() {
+      setCollaborationNotificationIncludeContent(DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT);
     },
     resetNotesShowPropertyIcons() {
       setNotesShowPropertyIcons(DEFAULT_NOTES_SHOW_PROPERTY_ICONS);

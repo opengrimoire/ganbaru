@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import Inbox from "@lucide/svelte/icons/inbox";
   import Send from "@lucide/svelte/icons/send";
   import type { TransferOffer } from "$lib/api/collaboration";
@@ -9,7 +9,6 @@
   import ApprovalRow from "$lib/components/invitations/ApprovalRow.svelte";
   import InvitationRowView from "$lib/components/invitations/InvitationRowView.svelte";
   import RedeemCodeDialog from "$lib/components/invitations/RedeemCodeDialog.svelte";
-  import UndeliveredApprovalRow from "$lib/components/invitations/UndeliveredApprovalRow.svelte";
   import { sameActionTarget, type InboxAction } from "$lib/components/invitations/inbox-flow";
   import { buildInvitationSections, openReceivedTransfers, sentTransfers, type InvitationRow } from "$lib/components/invitations/inbox-model";
   import {
@@ -41,10 +40,15 @@
   type Direction = "received" | "sent";
 
   const AVATAR_SIZE = 28;
+  /** How long a row a notification opened stays marked. */
+  const HIGHLIGHT_MS = 4000;
+  /** Accepting, leaving, approvals, codes, and ownership answers need a computer; a phone lists and declines. */
+  const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
   const { t } = getLocalization();
   const invitations = getInvitations();
   const codes = getInvitationCodes();
   let direction = $state<Direction>("received");
+  let inbox = $state<HTMLElement | null>(null);
 
   const data = $derived(invitations.data);
   const action = $derived(invitations.action);
@@ -54,11 +58,11 @@
   /** Codes entered here whose invitation has not arrived; a new invitation from that inviter replaces its entry. */
   const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map((entry) => entry.result));
   const receivedCount = $derived((sections?.offered.length ?? 0) + receivedTransfers.length);
-  const sentCount = $derived(sentAttentionCount(data?.approvals ?? [], invitations.undelivered));
+  const sentCount = $derived(sentAttentionCount(data?.approvals ?? []));
   const receivedEmpty = $derived(
     sections !== null && sections.offered.length + sections.active.length + sections.past.length + receivedTransfers.length + waiting.length === 0,
   );
-  const sentEmpty = $derived(data !== null && data.approvals.length + sent.length + invitations.undelivered.length === 0);
+  const sentEmpty = $derived(data !== null && data.approvals.length + sent.length === 0);
   const failure = $derived(invitations.failure);
   const directions = $derived<readonly { id: Direction; label: string; count: number }[]>([
     { id: "received", label: t("contacts.invitations.received"), count: receivedCount },
@@ -69,6 +73,28 @@
     invitations.start();
     invitations.setInboxVisible(true);
     return () => invitations.setInboxVisible(false);
+  });
+
+  /** Shows the invitation a notification opened: Received, scrolled into view, and marked for a moment. */
+  const highlightListed = $derived.by(() => {
+    const id = invitations.highlightedId;
+    if (id === null || sections === null) return null;
+    return [...sections.offered, ...sections.active, ...sections.past].some((row) => row.id === id);
+  });
+
+  $effect(() => {
+    const id = invitations.highlightedId;
+    const listed = highlightListed;
+    if (id === null || listed === null) return;
+    // An invitation the list does not hold any more still opens the inbox, just without a marked row.
+    if (!listed) {
+      invitations.clearHighlight(id);
+      return;
+    }
+    direction = "received";
+    void tick().then(() => inbox?.querySelector(`[data-row-anchor="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
+    const timer = setTimeout(() => invitations.clearHighlight(id), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
   });
 
   function failureText(): string {
@@ -142,10 +168,12 @@
   {#if invitations.isUnread(key)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
 {/snippet}
 
-<section class="inbox flex flex-col gap-4">
+<section class="inbox flex flex-col gap-4" bind:this={inbox}>
   <div class="flex items-center gap-2 px-1">
     <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("contacts.invitations.heading")}</h2>
-    <ContactsHeadingAction label={t("collaboration.inbox.redeem.action")} expanded={codes.redeem.phase !== "closed"} onclick={() => codes.openRedeem()} />
+    {#if desktopActions}
+      <ContactsHeadingAction label={t("collaboration.inbox.redeem.action")} expanded={codes.redeem.phase !== "closed"} onclick={() => codes.openRedeem()} />
+    {/if}
   </div>
   <div class="flex flex-col gap-3">
     <div class="px-1">
@@ -204,6 +232,8 @@
                     {row}
                     nowMs={invitations.now}
                     unread={invitations.isUnread(`invitation:${row.id}`)}
+                    highlighted={invitations.highlightedId === row.id}
+                    {desktopActions}
                     {pending}
                     disabled={waitsOnOther(pending)}
                     failure={rowFailure({ kind: "accept", id: row.id })}
@@ -270,13 +300,6 @@
             {#snippet icon()}<Send size={24} strokeWidth={1.5} />{/snippet}
           </ContactsEmptyState>
         {/if}
-        {#if invitations.undelivered.length > 0}
-          <ul class="grid gap-2">
-            {#each invitations.undelivered as entry (entry.codeId)}
-              <UndeliveredApprovalRow {entry} onDismiss={() => invitations.dismissUndelivered(entry.codeId)} />
-            {/each}
-          </ul>
-        {/if}
         {#if data.approvals.length > 0}
           <div class="flex flex-col gap-1">
             {@render heading(t("collaboration.inbox.approvals.heading"))}
@@ -313,7 +336,7 @@
   </div>
 </section>
 
-<RedeemCodeDialog />
+{#if desktopActions}<RedeemCodeDialog />{/if}
 
 <style>
   .inbox { container-type: inline-size; }

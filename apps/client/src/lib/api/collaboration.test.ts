@@ -420,3 +420,101 @@ describe("ownership transfer offers", () => {
     });
   });
 });
+
+describe("invitation notices", () => {
+  const notice = { id: "0123456789abcdef0123456789abcdef", title: "Trip plans", inviterName: "Ada", scopeKind: "project" };
+
+  it("claims notices and keeps hidden content as null", async () => {
+    invokeMock.mockResolvedValue([notice, { ...notice, id: "fedcba9876543210fedcba9876543210", title: null, inviterName: null, scopeKind: null }]);
+    const { claimInvitationNotices } = await import("./collaboration");
+    const notices = await claimInvitationNotices();
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_claim_invitation_notices", undefined);
+    expect(notices[1]).toEqual({ id: "fedcba9876543210fedcba9876543210", title: null, inviterName: null, scopeKind: null });
+  });
+
+  it.each([
+    ["a malformed id", { ...notice, id: "0123" }],
+    ["an unknown scope kind", { ...notice, scopeKind: "diary" }],
+    ["a numeric title", { ...notice, title: 4 }],
+  ])("refuses a notice with %s", async (_label, value) => {
+    const { parseInvitationNotices } = await import("./collaboration");
+    expect(() => parseInvitationNotices([value])).toThrow();
+  });
+
+  it("keeps the Android refusal as its own code", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "desktop_only", message: "desktop only" });
+    const { claimInvitationNotices, isRetryableCollaborationError } = await import("./collaboration");
+    await expect(claimInvitationNotices()).rejects.toMatchObject({ code: "desktop_only" });
+    expect(isRetryableCollaborationError("desktop_only")).toBe(false);
+  });
+
+  it("shows a notification with its invitation id", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { showCollaborationNotification } = await import("./collaboration");
+    await showCollaborationNotification({ title: "T", body: "B", openLabel: "Open", invitationId: notice.id, playSound: true });
+    expect(invokeMock).toHaveBeenCalledWith("show_collaboration_notification", {
+      title: "T",
+      body: "B",
+      openLabel: "Open",
+      invitationId: notice.id,
+      playSound: true,
+    });
+  });
+
+  it("reads only a well formed open payload", async () => {
+    const { parseCollaborationNotificationOpen } = await import("./collaboration");
+    expect(parseCollaborationNotificationOpen({ invitationId: notice.id })).toBe(notice.id);
+    expect(parseCollaborationNotificationOpen({ invitationId: notice.id.toUpperCase() })).toBeNull();
+    expect(parseCollaborationNotificationOpen({})).toBeNull();
+    expect(parseCollaborationNotificationOpen(null)).toBeNull();
+  });
+});
+
+describe("scope codes", () => {
+  const issued = {
+    id: "0123456789abcdef0123456789abcdef",
+    state: "issued",
+    issuedAt: "2026-11-25T10:00:00.000Z",
+    expiresAt: "2026-12-02T10:00:00.000Z",
+    redeemerName: null,
+  };
+
+  it("lists a scope's codes and revokes one", async () => {
+    invokeMock.mockResolvedValueOnce([issued, { ...issued, id: "fedcba9876543210fedcba9876543210", state: "redeemed", redeemerName: "Ada" }]);
+    const { listScopeCodes, revokeInvitationCode } = await import("./collaboration");
+    const codes = await listScopeCodes({ kind: "project", rootKey: "p1" });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_scope_codes", { request: { scope: { kind: "project", rootKey: "p1" } } });
+    expect(codes.map((code) => code.state)).toEqual(["issued", "redeemed"]);
+    invokeMock.mockResolvedValueOnce(null);
+    await revokeInvitationCode(issued.id);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_revoke_code", { request: { codeId: issued.id } });
+  });
+
+  it.each([
+    ["an unknown state", { ...issued, state: "approved" }],
+    ["a redeemer on an unredeemed code", { ...issued, redeemerName: "Ada" }],
+    ["a malformed id", { ...issued, id: "nope" }],
+    ["a missing expiry", { ...issued, expiresAt: undefined }],
+  ])("refuses a code with %s", async (_label, value) => {
+    const { parseScopeCodes } = await import("./collaboration");
+    expect(() => parseScopeCodes([value])).toThrow();
+  });
+});
+
+describe("emptyOffDesktop", () => {
+  it("passes a list through", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    await expect(emptyOffDesktop(Promise.resolve([1, 2]))).resolves.toEqual([1, 2]);
+  });
+
+  it("reads a list the phone refuses as empty", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    await expect(emptyOffDesktop(Promise.reject({ code: "desktop_only", message: "computer only" }))).resolves.toEqual([]);
+  });
+
+  it("keeps every other failure", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    const failure = { code: "failed", message: "busy" };
+    await expect(emptyOffDesktop(Promise.reject(failure))).rejects.toBe(failure);
+  });
+});

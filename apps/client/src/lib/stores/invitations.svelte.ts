@@ -4,6 +4,7 @@ import {
   answerCodeRedemption,
   answerTransferOffer,
   declineInvitation,
+  emptyOffDesktop,
   leaveSharedSpace,
   listInvitations,
   listPendingApprovals,
@@ -58,14 +59,6 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 type NotificationHandler = (notification: InboxNotification) => void;
 
-/** An approval whose invitation could not reach the person, kept with its text so it can be sent by hand. */
-export interface UndeliveredApproval {
-  codeId: string;
-  redeemerName: string | null;
-  title: string;
-  text: string;
-}
-
 /** The longest delay `setTimeout` accepts; a later expiry is checked again when this one fires. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -74,7 +67,8 @@ let state = $state.raw<InboxState>(IDLE_INBOX_STATE);
 let nowMs = $state(Date.now());
 /** What the person has seen in the open inbox and what was new when it opened; the badge counts the rest. */
 let seenState = $state.raw<SeenState>(EMPTY_SEEN_STATE);
-let undelivered = $state.raw<readonly UndeliveredApproval[]>([]);
+/** The invitation a notification opened, marked in the inbox until it is cleared. */
+let highlightedId = $state<string | null>(null);
 let inboxVisible = false;
 let nextToken = 0;
 let reads: ReadSequence = EMPTY_READ_SEQUENCE;
@@ -93,7 +87,7 @@ onActiveVaultIdentityChange(() => {
   reads = resetReads(reads);
   changedSinceRead = false;
   seenState = EMPTY_SEEN_STATE;
-  undelivered = [];
+  highlightedId = null;
   clearExpiryTimer();
   if (wasStarted) start();
 });
@@ -120,7 +114,8 @@ async function readAll(): Promise<{ number: number; data: InboxData }> {
   const read = startRead(reads);
   reads = read.sequence;
   changedSinceRead = false;
-  const [invitations, approvals, transfers] = await Promise.all([listInvitations(), listPendingApprovals(), listTransferOffers()]);
+  // A phone lists and declines invitations; approvals and ownership offers stay on a computer.
+  const [invitations, approvals, transfers] = await Promise.all([listInvitations(), emptyOffDesktop(listPendingApprovals()), emptyOffDesktop(listTransferOffers())]);
   return { number: read.number, data: { invitations, approvals, transfers } };
 }
 
@@ -183,19 +178,6 @@ async function load(token: number): Promise<void> {
   }
 }
 
-/** Keeps the text of an approval that could not reach the person, so the inbox can offer it for copying. */
-function keepUndelivered(action: InboxAction, text: string): void {
-  if (action.kind !== "answerCode") return;
-  const approval = inboxData(state)?.approvals.find((entry) => entry.codeId === action.codeId);
-  const entry: UndeliveredApproval = {
-    codeId: action.codeId,
-    redeemerName: approval?.redeemerName ?? null,
-    title: approval?.title ?? "",
-    text,
-  };
-  undelivered = [...undelivered.filter((existing) => existing.codeId !== action.codeId), entry];
-}
-
 async function runCommand(action: InboxAction): Promise<void> {
   switch (action.kind) {
     case "accept":
@@ -207,12 +189,10 @@ async function runCommand(action: InboxAction): Promise<void> {
     case "leave":
       await leaveSharedSpace(action.id);
       return;
-    case "answerCode": {
-      const issued = await answerCodeRedemption(action.codeId, action.approve);
-      if (issued !== null && !issued.delivered) keepUndelivered(action, issued.text);
-      else undelivered = undelivered.filter((entry) => entry.codeId !== action.codeId);
+    case "answerCode":
+      // An invitation that did not reach the person stays on its approval row, which the next read lists.
+      await answerCodeRedemption(action.codeId, action.approve);
       return;
-    }
     case "answerTransfer":
       await answerTransferOffer(action.offerId, action.accept);
       return;
@@ -307,14 +287,20 @@ function setInboxVisible(visible: boolean): void {
   seenState = openInbox(seenState, data === null ? null : currentKeys(data));
 }
 
-function dismissUndelivered(codeId: string): void {
-  undelivered = undelivered.filter((entry) => entry.codeId !== codeId);
-}
-
-/** Calls `handler` for every invitation that arrives or finishes joining after the first read. Returns a function that stops it. */
+/** Calls `handler` for every join that finishes on this device after the first read. Returns a function that stops it. */
 function onNotification(handler: NotificationHandler): () => void {
   notificationHandlers.add(handler);
   return () => notificationHandlers.delete(handler);
+}
+
+/** Marks the invitation a notification opened, so the inbox shows it on the received list. */
+function highlight(id: string): void {
+  highlightedId = id;
+}
+
+/** Clears the mark, but only while it still names `id`, so a newer notification keeps its own. */
+function clearHighlight(id: string): void {
+  if (highlightedId === id) highlightedId = null;
 }
 
 /** Invitations inbox state and the actions that change it. */
@@ -331,16 +317,17 @@ export function getInvitations() {
       const data = inboxData(state);
       return data === null ? 0 : unseenCount(seenState, currentKeys(data));
     },
-    /** Approvals whose invitation did not reach the person, with the text to send by hand. */
-    get undelivered(): readonly UndeliveredApproval[] { return undelivered; },
     /** Whether the row with this badge key was new when the inbox opened. */
     isUnread(key: string): boolean { return seenState.unread.has(key); },
+    /** The invitation a notification opened, or null. */
+    get highlightedId(): string | null { return highlightedId; },
     start,
     act,
     retry,
     dismissError,
     setInboxVisible,
-    dismissUndelivered,
     onNotification,
+    highlight,
+    clearHighlight,
   };
 }

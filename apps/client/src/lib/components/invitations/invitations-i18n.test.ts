@@ -48,7 +48,6 @@ describe("invitations inbox text", () => {
   it.each(catalogs)("puts names, items, and counts into the wording in %s", (_language, collaboration) => {
     const { inbox, notify } = collaboration;
     expect(inbox.row.from("Ana")).toContain("Ana");
-    expect(inbox.row.notContact("4821")).toContain("4821");
     expect(inbox.row.confirmLeave("Plan")).toContain("Plan");
     expect(inbox.progress.refused("Ana")).toContain("Ana");
     expect(inbox.approvals.redeemedBy("Ana", "Plan")).toMatch(/Ana.*Plan/);

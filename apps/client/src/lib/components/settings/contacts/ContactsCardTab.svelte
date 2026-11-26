@@ -18,14 +18,14 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.card.heading")}</h2>
+  <h2 class="px-1 panel-heading">{t("contacts.card.heading")}</h2>
   <div class="px-1 py-1">
     <ContactCard />
   </div>
 </section>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.trust.heading")}</h2>
+  <h2 class="px-1 panel-heading">{t("contacts.trust.heading")}</h2>
   <div class="flex flex-col gap-3">
     <Select
       label={t("contacts.trust.inviteMe")}
@@ -46,7 +46,7 @@
 
 {#if notificationsAvailable}
   <section class="flex flex-col gap-4">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.notifications.heading")}</h2>
+    <h2 class="px-1 panel-heading">{t("contacts.notifications.heading")}</h2>
     <div class="flex flex-col gap-3">
       <SwitchField
         label={t("contacts.notifications.enable")}

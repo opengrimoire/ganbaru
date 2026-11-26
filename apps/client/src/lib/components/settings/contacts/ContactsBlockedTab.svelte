@@ -29,7 +29,7 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.blocked.heading")}</h2>
+  <h2 class="px-1 panel-heading">{t("contacts.blocked.heading")}</h2>
   {#if errorMessage}
     <Notice class="px-1 text-[0.8rem]" message={errorMessage} onDismiss={() => contacts.clearError()} />
   {/if}
@@ -45,7 +45,7 @@
         <MemberRow name={contact.displayName}>
           {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
-            <button type="button" class="row-action" onclick={() => void unblock(contact.id, contact.revision)}>{t("contacts.blocked.unblock")}</button>
+            <button type="button" class="row-text-action" onclick={() => void unblock(contact.id, contact.revision)}>{t("contacts.blocked.unblock")}</button>
           {/snippet}
         </MemberRow>
       {/each}

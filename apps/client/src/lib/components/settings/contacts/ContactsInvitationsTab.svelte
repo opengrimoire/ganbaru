@@ -208,7 +208,7 @@
 </script>
 
 {#snippet heading(text: string)}
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{text}</h2>
+  <h2 class="px-1 panel-heading">{text}</h2>
 {/snippet}
 
 {#snippet unreadMark(key: string)}
@@ -217,7 +217,7 @@
 
 <section class="inbox flex flex-col gap-4" bind:this={inbox}>
   <div class="flex items-center gap-2 px-1">
-    <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("contacts.invitations.heading")}</h2>
+    <h2 class="panel-heading">{t("contacts.invitations.heading")}</h2>
     {#if desktopActions}
       <ContactsHeadingAction label={t("collaboration.inbox.redeem.action")} expanded={codes.redeem.phase !== "closed"} onclick={() => codes.openRedeem()} />
     {/if}
@@ -280,7 +280,7 @@
                   {@render heading(section.heading)}
                   <button
                     type="button"
-                    class="row-action"
+                    class="row-text-action"
                     disabled={action !== null}
                     aria-busy={clearing}
                     onclick={() => invitations.act({ kind: "clearPast", ids: section.rows.map((row) => row.id) })}
@@ -327,10 +327,10 @@
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(offer)} hue={keyHue(offer.ownerKey)} size={AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     {@render unreadMark(`transfer:${offer.offerId}`)}
-                    <button type="button" class="row-action row-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => void confirmTakeOwnership(offer)}>
+                    <button type="button" class="row-text-action row-text-action-primary" disabled={busy} aria-busy={pending === true} onclick={() => void confirmTakeOwnership(offer)}>
                       {#if pending === true}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.accept")}
                     </button>
-                    <button type="button" class="row-action" disabled={busy} aria-busy={pending === false} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>
+                    <button type="button" class="row-text-action" disabled={busy} aria-busy={pending === false} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })}>
                       {#if pending === false}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.decline")}
                     </button>
                   {/snippet}
@@ -357,7 +357,7 @@
               >
                 {#snippet avatar()}<SharePersonAvatar personKey={entry.inviterKey} {name} hue={keyHue(entry.inviterKey)} size={AVATAR_SIZE} />{/snippet}
                 {#snippet trailing()}
-                  <button type="button" class="row-action" onclick={() => codes.removeWaiting(entry.inviterKey)}>{t("collaboration.inbox.redeem.removeWaiting")}</button>
+                  <button type="button" class="row-text-action" onclick={() => codes.removeWaiting(entry.inviterKey)}>{t("collaboration.inbox.redeem.removeWaiting")}</button>
                 {/snippet}
               </MemberRow>
             {/each}
@@ -399,7 +399,7 @@
                   {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(offer)} hue={keyHue(offer.candidateKey)} size={AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     {#if offer.state === "open" && desktopActions}
-                      <button type="button" class="row-action" disabled={withdrawing || action !== null} aria-busy={withdrawing} onclick={() => void confirmWithdrawTransfer(offer)}>
+                      <button type="button" class="row-text-action" disabled={withdrawing || action !== null} aria-busy={withdrawing} onclick={() => void confirmWithdrawTransfer(offer)}>
                         {#if withdrawing}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}{t("collaboration.inbox.transfers.withdraw")}
                       </button>
                     {/if}
@@ -429,8 +429,8 @@
   .inbox :global(.inbox-row-below) { display: flex; flex-direction: column; gap: 0.25rem; padding-block-end: 0.375rem; padding-inline: calc(0.375rem + 28px + 0.6rem) 0.375rem; }
   /* A narrow inbox moves a row's answers under its text, so the title keeps its width. */
   @container (max-width: 26rem) {
-    .inbox :global(.member-item:has(.row-action) .member-row) { flex-wrap: wrap; }
-    .inbox :global(.member-item:has(.row-action) .member-trailing) { width: 100%; justify-content: flex-end; }
+    .inbox :global(.member-item:has(.row-text-action) .member-row) { flex-wrap: wrap; }
+    .inbox :global(.member-item:has(.row-text-action) .member-trailing) { width: 100%; justify-content: flex-end; }
     .inbox :global(.inbox-row-below) { padding-inline: 0.375rem; }
   }
 </style>

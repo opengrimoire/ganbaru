@@ -154,8 +154,15 @@ html[data-shell="mobile"] {
   }
 }
 
+/* The title of a group of rows inside a Settings section, such as Blocked or Received. */
+@utility panel-heading {
+  font-size: 0.866667rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
 /* A quiet text action at the end of a list row, such as Accept or Unblock. */
-@utility row-action {
+@utility row-text-action {
   display: inline-flex;
   height: 1.625rem;
   flex: 0 0 auto;
@@ -177,8 +184,8 @@ html[data-shell="mobile"] {
   }
 }
 
-/* The suggested action among a row's actions; pair it with `row-action`. */
-@utility row-action-primary {
+/* The suggested action among a row's actions; pair it with `row-text-action`. */
+@utility row-text-action-primary {
   color: var(--foreground);
 }
 

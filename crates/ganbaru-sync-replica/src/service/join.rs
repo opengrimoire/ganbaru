@@ -25,8 +25,8 @@ use crate::service::transport::{MemberTransport, SyncDialer};
 use crate::writer::{SpaceFiles, SyncFiles};
 use ganbaru_collaboration::JoinStatus;
 use ganbaru_collaboration::{
-    CollaborationRecords, Join, JoinPhase, JoinRecord, LogAnchor, RecordKind, StoredRecord,
-    join_row,
+    CollaborationRecords, Join, JoinEnd, JoinPhase, JoinRecord, LogAnchor, RecordKind,
+    StoredRecord, join_row,
 };
 use ganbaru_handoff::dial::validate_dial_endpoint;
 use ganbaru_handoff::pairing::PairingManager;
@@ -536,6 +536,16 @@ impl JoinSteps for LinkSteps<'_> {
     }
 
     async fn save(&self, record: &JoinRecord) -> Result<(), String> {
+        if matches!(
+            record.status,
+            JoinStatus::Ended(JoinEnd::Lapsed | JoinEnd::Refused)
+        ) && self.log_anchor(record.space).await?.is_none()
+        {
+            let stored = load_records(self.pool).await?;
+            if !ends_person_join(stored.joins.get(&record.invitation)) {
+                return Ok(());
+            }
+        }
         let mut conn = self.conn().await?;
         upsert(&mut conn, &join_row(record)).await.map(|_| ())
     }
@@ -608,6 +618,14 @@ pub fn purge_refusal_message(refusal: PurgeRefusal) -> String {
             format!("a row of {table} outside the space references a row of it")
         }
     }
+}
+
+/// Whether a lapse or refusal seen by a device that does not hold the space may end the
+/// person's join stored as `stored`. Another device of the person that recorded the join as
+/// joined was the one the inviter enrolled, so the losing device of a double acceptance
+/// leaves that join to it.
+fn ends_person_join(stored: Option<&JoinRecord>) -> bool {
+    !stored.is_some_and(|record| matches!(record.status, JoinStatus::Joined { .. }))
 }
 
 /// The spaces whose join on `device_id` ended and that no open join of the device names

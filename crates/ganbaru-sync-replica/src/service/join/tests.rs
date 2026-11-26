@@ -417,3 +417,19 @@ fn a_purge_refusal_names_what_holds_the_space() {
         "this device anchors the space"
     );
 }
+
+#[test]
+fn a_device_without_the_space_ends_a_join_only_when_no_sibling_recorded_it_joined() {
+    assert!(ends_person_join(None));
+    assert!(ends_person_join(Some(&waiting())));
+    assert!(ends_person_join(Some(&JoinRecord {
+        status: JoinStatus::Ended(JoinEnd::Lapsed),
+        ..waiting()
+    })));
+    assert!(!ends_person_join(Some(&JoinRecord {
+        status: JoinStatus::Joined {
+            anchor: anchor("owner-desktop", 7),
+        },
+        ..waiting()
+    })));
+}

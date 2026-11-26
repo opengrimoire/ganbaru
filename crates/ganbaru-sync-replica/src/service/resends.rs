@@ -279,6 +279,22 @@ pub async fn acceptance_sent(
     Ok(())
 }
 
+/// The invitations this device accepted and still keeps an acceptance of, whatever device the
+/// person's join record names. A row whose id does not have the id length is left out.
+pub async fn kept_invitations(
+    pool: &SqlitePool,
+) -> Result<std::collections::BTreeSet<InvitationId>, String> {
+    let ids: Vec<(Vec<u8>,)> =
+        sqlx::query_as("SELECT invitation_id FROM collaboration_acceptances")
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("failed to read kept acceptances: {error}"))?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|(id,)| id.try_into().ok().map(InvitationId::from_bytes))
+        .collect())
+}
+
 /// Stops resending the acceptance of invitation `id`, once a grant answered it or its join
 /// ended.
 pub async fn drop_acceptance(pool: &SqlitePool, id: &InvitationId) -> Result<(), String> {

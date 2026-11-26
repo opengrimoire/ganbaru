@@ -67,6 +67,12 @@ pub enum CollaborationError {
     NoMailbox(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
+    /// The scope is not, and cannot become, a child space: it is a top-level shared space or
+    /// lives in no shared space.
+    NotChildSpace(String),
+    /// The child space keeps the membership it was founded with: the authorization log binds
+    /// a space once and records its parent once, so `inherit` and `restricted` cannot change.
+    MembershipFixed(String),
     /// Any other failure, with its context.
     Failed(String),
 }

@@ -313,7 +313,12 @@
       {/if}
 
       {#if access.sharing === "pending"}
-        <Loading layout="inline" delay={0} label={t("collaboration.share.finishing")} showLabel />
+        {#if flow.phase === "ready" && flow.result.kind === "finishStalled"}
+          <Notice message={t("collaboration.share.finishStalled")} onRetry={() => sharing.retry()} retryLabel={t("collaboration.share.retry")} copy={false} />
+        {:else if failureAt({ kind: "finish" }) === null}
+          <Loading layout="inline" delay={0} label={t("collaboration.share.finishing")} showLabel />
+        {/if}
+        {@render placeFailure({ kind: "finish" })}
       {:else if shareBlock !== null}
         <p class="text-panel-detail text-muted-foreground">{t(`collaboration.share.block.${shareBlock}`)}</p>
       {:else if !desktopActions}

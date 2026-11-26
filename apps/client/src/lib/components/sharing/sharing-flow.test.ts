@@ -255,3 +255,30 @@ describe("offersShareEntry", () => {
     expect(offersShareEntry(shared({ sharing: "private", shareBlock: "not_shareable" }))).toBe(false);
   });
 });
+
+describe("a finishing share past its bound", () => {
+  const pending = () => opened(target, shared({ sharing: "pending" }));
+
+  it("marks only the current finishing phase as stalled and retries with a sync request", () => {
+    const stalled = transition(pending(), { type: "finishStalled", token: 1 });
+    expect(stalled).toMatchObject({ phase: "ready", result: { kind: "finishStalled" } });
+    expect(canRetry(stalled)).toBe(true);
+    expect(transition(pending(), { type: "finishStalled", token: 9 })).toEqual(pending());
+    expect(transition(opened(target, shared()), { type: "finishStalled", token: 1 })).toMatchObject({ result: { kind: "none" } });
+    const retried = transition(stalled, { type: "retry", token: 2 });
+    expect(retried).toMatchObject({ phase: "submitting", request: { kind: "finishSharing" } });
+    expect(requestPlace({ kind: "finishSharing" })).toEqual({ kind: "finish" });
+  });
+
+  it("drops the stall once a refresh shows the share finished", () => {
+    const stalled = transition(pending(), { type: "finishStalled", token: 1 });
+    expect(transition(stalled, { type: "refreshed", token: 1, access: shared() })).toMatchObject({ result: { kind: "none" }, access: { sharing: "shared" } });
+    expect(transition(stalled, { type: "refreshed", token: 1, access: shared({ sharing: "pending" }) })).toMatchObject({ result: { kind: "finishStalled" } });
+  });
+
+  it("asks for sync only while sharing is finishing", () => {
+    expect(transition(pending(), { type: "submit", token: 2, request: { kind: "finishSharing" } }).phase).toBe("submitting");
+    const ready = opened(target, shared());
+    expect(transition(ready, { type: "submit", token: 2, request: { kind: "finishSharing" } })).toBe(ready);
+  });
+});

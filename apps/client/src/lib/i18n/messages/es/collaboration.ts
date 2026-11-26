@@ -13,6 +13,7 @@ export const collaboration = {
     you: "Tú",
     people: "Personas con acceso",
     finishing: "Terminando de compartir",
+    finishStalled: "No se terminó de compartir",
     anchoredElsewhere: "Invita personas desde la computadora que compartió esto",
     openContacts: "Abrir Contactos",
     thisItem: {

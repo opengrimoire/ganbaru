@@ -58,7 +58,12 @@ export type ShareRequest =
   | { kind: "transferOwnership"; personKey: string }
   | { kind: "stopSharing" }
   /** Reads the list again after a command already succeeded; never repeats the command. */
-  | { kind: "reload" };
+  | { kind: "reload" }
+  /** Asks sync to run now and reads the list again, after sharing took too long to finish. */
+  | { kind: "finishSharing" };
+
+/** How long a share may stay finishing before the dialog says it didn't finish and offers a retry. */
+export const SHARE_FINISH_TIMEOUT_MS = 30_000;
 
 /** Why a load or a change failed; the dialog localizes it by code. */
 export interface ShareFailure {
@@ -82,7 +87,9 @@ export type ShareResult =
    */
   | { kind: "failed"; request: ShareRequest; retry: ShareRequest; error: ShareFailure }
   /** An issued code that could not reach the clipboard, shown so the viewer can copy it by hand. */
-  | { kind: "codeShown"; text: string; expiresAt: UtcTimestamp | null };
+  | { kind: "codeShown"; text: string; expiresAt: UtcTimestamp | null }
+  /** Sharing stayed unfinished past `SHARE_FINISH_TIMEOUT_MS`; the dialog says so where the spinner was. */
+  | { kind: "finishStalled" };
 
 export type ShareState =
   | { phase: "closed" }
@@ -130,6 +137,8 @@ export type ShareEvent =
    */
   | { type: "failed"; token: number; error: ShareFailure; retry?: ShareRequest; access?: ScopeAccess }
   | { type: "retry"; token: number }
+  /** The finishing share shown in phase `token` ran past its bound. */
+  | { type: "finishStalled"; token: number }
   | { type: "dismissResult" }
   | { type: "close" };
 
@@ -172,7 +181,8 @@ export type RequestPlace =
   | { kind: "invite" }
   | { kind: "code" }
   | { kind: "stop" }
-  | { kind: "list" };
+  | { kind: "list" }
+  | { kind: "finish" };
 
 /**
  * The place a request belongs to. Row keys match `AccessRow.key` in access-list.ts: `member:{personKey}` and
@@ -188,6 +198,8 @@ export function requestPlace(request: ShareRequest): RequestPlace {
       return { kind: "stop" };
     case "reload":
       return { kind: "list" };
+    case "finishSharing":
+      return { kind: "finish" };
     case "withdraw":
       return { kind: "row", key: `invitation:${request.invitationId}` };
     case "setLevel":
@@ -207,6 +219,7 @@ export function samePlace(left: RequestPlace, right: RequestPlace): boolean {
 /** Whether the failure on screen can be retried; a refusal that would fail again offers only dismissal. */
 export function canRetry(state: ShareState): boolean {
   if (state.phase === "loadFailed") return isRetryableCollaborationError(state.error.code);
+  if (state.phase === "ready" && state.result.kind === "finishStalled") return true;
   const failure = changeFailure(state);
   return failure !== null && isRetryableCollaborationError(failure.error.code);
 }
@@ -247,6 +260,7 @@ function mayShare(target: ShareTarget, access: ScopeAccess, summary: SummaryRead
 /** Whether a request may start for the scope as it stands; nothing but a reload runs while sharing is finishing. */
 function isAllowed(target: ShareTarget, access: ScopeAccess, summary: SummaryRead, request: ShareRequest): boolean {
   if (request.kind === "reload") return true;
+  if (request.kind === "finishSharing") return access.sharing === "pending";
   if ((request.kind === "invite" || request.kind === "issueCode") && request.share !== null) {
     return mayShare(target, access, summary, request.share);
   }
@@ -267,7 +281,8 @@ function readyState(
   membership: ChildMembership,
   result: ShareResult,
 ): ShareState {
-  return { phase: "ready", target, token, access, summary: summaryFor(access, previous, token), membership, result };
+  const shown: ShareResult = result.kind === "finishStalled" && access.sharing !== "pending" ? { kind: "none" } : result;
+  return { phase: "ready", target, token, access, summary: summaryFor(access, previous, token), membership, result: shown };
 }
 
 /**
@@ -331,7 +346,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
     case "retry":
       if (!canRetry(state)) return state;
       if (state.phase === "loadFailed") return { phase: "loading", target: state.target, token: event.token };
-      if (state.phase !== "ready" || state.result.kind !== "failed") return state;
+      if (state.phase !== "ready" || (state.result.kind !== "failed" && state.result.kind !== "finishStalled")) return state;
       return {
         phase: "submitting",
         target: state.target,
@@ -339,8 +354,12 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         access: state.access,
         summary: state.summary,
         membership: state.membership,
-        request: state.result.retry,
+        request: state.result.kind === "failed" ? state.result.retry : { kind: "finishSharing" },
       };
+    case "finishStalled":
+      if (state.phase !== "ready" || state.token !== event.token || state.access.sharing !== "pending") return state;
+      if (state.result.kind !== "none") return state;
+      return { ...state, result: { kind: "finishStalled" } };
     case "dismissResult":
       if (state.phase !== "ready" || state.result.kind === "none") return state;
       return { ...state, result: { kind: "none" } };

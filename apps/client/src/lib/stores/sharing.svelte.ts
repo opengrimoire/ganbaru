@@ -16,10 +16,12 @@ import {
   type ScopeAccess,
   type ShareSummary,
 } from "$lib/api/collaboration";
+import { syncNow } from "$lib/api/sync";
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import {
   CLOSED_SHARE_STATE,
+  SHARE_FINISH_TIMEOUT_MS,
   canRetry,
   changeFailure,
   foundingChoice,
@@ -71,6 +73,33 @@ let staleWhileBusy = false;
 /** Orders quiet refreshes against each other: only the latest one started may land. */
 let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
+/** The bound on a finishing share, keyed by the phase token it was armed for. */
+let finishTimer: { token: number; handle: ReturnType<typeof setTimeout> } | null = null;
+
+function disarmFinishTimer(): void {
+  if (finishTimer === null) return;
+  clearTimeout(finishTimer.handle);
+  finishTimer = null;
+}
+
+/** Arms the bound while a ready phase shows a finishing share, and disarms it once that phase moves on. */
+function syncFinishTimer(): void {
+  const current = state;
+  if (current.phase !== "ready" || current.access.sharing !== "pending" || current.result.kind !== "none") {
+    disarmFinishTimer();
+    return;
+  }
+  if (finishTimer?.token === current.token) return;
+  disarmFinishTimer();
+  const token = current.token;
+  finishTimer = {
+    token,
+    handle: setTimeout(() => {
+      finishTimer = null;
+      dispatch({ type: "finishStalled", token });
+    }, SHARE_FINISH_TIMEOUT_MS),
+  };
+}
 
 onActiveVaultIdentityChange(() => close());
 
@@ -86,6 +115,7 @@ function showToast(draft: ToastDraft): void {
 
 function dispatch(event: ShareEvent): void {
   state = transition(state, event);
+  syncFinishTimer();
   if ((state.phase === "ready" || state.phase === "submitting") && state.summary.status === "loading" && state.summary.token !== startedSummary) {
     startedSummary = state.summary.token;
     void loadSummary(state.target, state.summary.token);
@@ -157,6 +187,9 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
       return null;
     case "stopSharing":
       await stopSharingScope(scope);
+      return null;
+    case "finishSharing":
+      await syncNow();
       return null;
     case "reload":
       return null;

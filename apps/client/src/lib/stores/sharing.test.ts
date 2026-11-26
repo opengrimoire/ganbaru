@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScopeAccess, ScopeMember } from "$lib/api/collaboration";
+import { SHARE_FINISH_TIMEOUT_MS } from "$lib/components/sharing/sharing-flow";
 
 const api = vi.hoisted(() => ({
   createInvitationCode: vi.fn(),
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
 }));
 
 const clipboard = vi.hoisted(() => ({ writeTextToClipboard: vi.fn() }));
+const sync = vi.hoisted(() => ({ syncNow: vi.fn() }));
 
 vi.mock("$lib/api/collaboration", async (importOriginal) => {
   const original = await importOriginal<typeof import("$lib/api/collaboration")>();
@@ -24,6 +26,7 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => {
 });
 
 vi.mock("$lib/utils/clipboard", () => clipboard);
+vi.mock("$lib/api/sync", () => sync);
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -353,5 +356,55 @@ describe("sharing store", () => {
     await settle();
     expect(store.access?.restricted).toBe(true);
     store.close();
+  });
+});
+
+describe("finishing a share", () => {
+  it("says sharing didn't finish once the bound passes, and a retry runs sync and reads the list again", async () => {
+    vi.useFakeTimers();
+    try {
+      api.loadScopeAccess.mockResolvedValueOnce(access({ sharing: "pending" })).mockResolvedValueOnce(access());
+      sync.syncNow.mockResolvedValue(undefined);
+      const store = await sharing();
+      store.open(projectOne);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.state).toMatchObject({ phase: "ready", result: { kind: "none" } });
+      await vi.advanceTimersByTimeAsync(SHARE_FINISH_TIMEOUT_MS - 1);
+      expect(store.state).toMatchObject({ result: { kind: "none" } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.state).toMatchObject({ phase: "ready", result: { kind: "finishStalled" } });
+      expect(store.canRetry).toBe(true);
+      store.retry();
+      expect(store.pending).toEqual({ kind: "finishSharing" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sync.syncNow).toHaveBeenCalledTimes(1);
+      expect(store.state).toMatchObject({ phase: "ready", access: { sharing: "shared" }, result: { kind: "none" } });
+      store.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never reports a stall after the dialog closed or the share finished", async () => {
+    vi.useFakeTimers();
+    try {
+      api.loadScopeAccess.mockResolvedValueOnce(access({ sharing: "pending" })).mockResolvedValueOnce(access());
+      const store = await sharing();
+      store.open(projectOne);
+      await vi.advanceTimersByTimeAsync(0);
+      changed();
+      await vi.advanceTimersByTimeAsync(SHARE_FINISH_TIMEOUT_MS * 2);
+      expect(store.state).toMatchObject({ phase: "ready", access: { sharing: "shared" }, result: { kind: "none" } });
+      store.close();
+      api.loadScopeAccess.mockResolvedValueOnce(access({ sharing: "pending" }));
+      store.open(projectOne);
+      await vi.advanceTimersByTimeAsync(0);
+      store.close();
+      await vi.advanceTimersByTimeAsync(SHARE_FINISH_TIMEOUT_MS * 2);
+      expect(store.state.phase).toBe("closed");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

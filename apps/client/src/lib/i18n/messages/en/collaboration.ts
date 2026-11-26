@@ -10,6 +10,7 @@ export const collaboration = {
     you: "You",
     people: "People with access",
     finishing: "Finishing sharing",
+    finishStalled: "Sharing didn't finish",
     anchoredElsewhere: "Invite people from the computer that shared this",
     openContacts: "Open Contacts",
     /** The item the dialog shares, as a confirmation names it. */

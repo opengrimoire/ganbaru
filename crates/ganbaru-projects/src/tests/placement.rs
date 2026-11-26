@@ -2,8 +2,8 @@ use super::*;
 use crate::lifecycle::{Lifecycle, ProjectLifecycleChange, set_project_lifecycle};
 use crate::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT, materialize_missing};
 use crate::shells::{
-    Shell, ShellContext, ShellContextKind, ShellRootKind, list_shells, remove_shell, shell_of,
-    upsert_shell,
+    Shell, ShellContext, ShellContextKind, ShellRootKind, fill_shell_from_scope_context,
+    list_shells, remove_shell, shell_of, upsert_shell,
 };
 use sqlx::AssertSqlSafe;
 
@@ -225,6 +225,55 @@ fn shells_round_trip_update_in_place_and_list_by_context_title() {
 
         remove_shell(&mut conn, "page").await.unwrap();
         assert_eq!(shell_of(&mut conn, "page").await.unwrap(), None);
+    });
+}
+
+#[test]
+fn a_shell_fills_from_the_nearest_published_ancestor_of_its_space() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let space = ganbaru_sync_contracts::SpaceId::from_slice(&[7; 16]).unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let bare =
+            fill_shell_from_scope_context(&mut conn, "page", ShellRootKind::NotesPage, &space)
+                .await
+                .unwrap();
+        assert_eq!(
+            bare.context, None,
+            "no published context shows nothing above the root"
+        );
+
+        for (position, title) in [(0, "Research"), (1, "Launch")] {
+            let key = ganbaru_sync_contracts::derived_key(
+                ganbaru_sync_contracts::SCOPE_CONTEXT_KEY_PREFIX,
+                &[&space.to_hex(), &position.to_string()],
+            )
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO collab_scope_context
+                    (space_id, position, kind, title, icon, color, sync_key)
+                 VALUES (?, ?, 'notes_folder', ?, 'lucide:folder', 5, ?)",
+            )
+            .bind(space.to_hex())
+            .bind(position)
+            .bind(title)
+            .bind(key.as_str())
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        }
+        let filled =
+            fill_shell_from_scope_context(&mut conn, "page", ShellRootKind::NotesPage, &space)
+                .await
+                .unwrap();
+        let expected = Some(ShellContext {
+            kind: ShellContextKind::NotesFolder,
+            title: "Research".to_string(),
+            icon: Some("lucide:folder".to_string()),
+            color: Some(5),
+        });
+        assert_eq!(filled.context, expected);
+        assert_eq!(shell_of(&mut conn, "page").await.unwrap(), Some(filled));
     });
 }
 

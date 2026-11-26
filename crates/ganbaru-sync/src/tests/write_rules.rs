@@ -6,7 +6,7 @@
 //! a message keeps the person who created it whoever writes its author column later, a row in
 //! an agent's name is denied, an honest writer drops what the rules deny at seal together with
 //! what depends on it and records them for recovery, an unknown capability bit grants nothing,
-//! and `can` answers what a device holds.
+//! only a manager writes the scope context, and `can` answers what a device holds.
 
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
@@ -32,7 +32,9 @@ use crate::manifest::scopes::Capability;
 use crate::manifest::vault::chat::{
     ITEMS_TABLE, MESSAGES_TABLE, REPLY_THREAD_KEY_PREFIX, REPLY_THREADS_TABLE,
 };
-use crate::manifest::vault::collaboration::{MEMBER_KEY_PREFIX, MEMBERS_TABLE};
+use crate::manifest::vault::collaboration::{
+    MEMBER_KEY_PREFIX, MEMBERS_TABLE, SCOPE_CONTEXT_KEY_PREFIX, SCOPE_CONTEXT_TABLE,
+};
 use crate::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, REACTION_KEY_PREFIX, REACTIONS_TABLE, THREADS_TABLE,
 };
@@ -557,6 +559,105 @@ fn a_personal_vault_stays_open_and_never_seals_a_member_row_of_another_space() {
 
         Shared::found(&mut replica, "project-member-rows", 0x7c).await;
         assert!(!crate::scope::all_personal(&mut replica.conn).await.unwrap());
+    });
+}
+
+fn context_key(space: &str, position: u8) -> String {
+    derived_key(SCOPE_CONTEXT_KEY_PREFIX, &[space, &position.to_string()])
+        .unwrap()
+        .as_str()
+        .to_owned()
+}
+
+/// SQL adding the scope context row of `space` at `position`.
+fn context_sql(space: &str, position: u8, title: &str) -> String {
+    format!(
+        "INSERT INTO collab_scope_context (space_id, position, kind, title, icon, color, sync_key)
+         VALUES ({space}, {position}, 'project', {title}, 'folder', 4, {key});",
+        space = quoted(space),
+        title = quoted(title),
+        key = quoted(&context_key(space, position)),
+    )
+}
+
+const CONTEXT_TITLES: &str = "SELECT position || ':' || title FROM collab_scope_context
+     ORDER BY position";
+
+/// A manager's scope context rows live in the space they name and reach every member, while a
+/// member without `manage_space` neither seals a context row nor gets a forged one, or a forged
+/// deletion of one, past any receiver.
+#[test]
+fn only_a_manager_writes_the_scope_context_and_its_rows_converge() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let space = anchor.ctx.space.to_hex();
+        anchor.exec(&context_sql(&space, 0, "Launch")).await;
+        assert_eq!(seal(&mut anchor).await.changes, 1);
+        let key = context_key(&space, 0);
+        assert_eq!(
+            row_space(&mut anchor, SCOPE_CONTEXT_TABLE, &key).await,
+            Some(anchor.ctx.space)
+        );
+
+        let editing = AccessLevel::CanEdit.capabilities();
+        assert!(!editing.grants(Capabilities::MANAGE_SPACE));
+        let (_, mut editor) = member(&mut anchor, 0x81, 1, editing).await;
+        let mut follower = Replica::new(2, SALT).await;
+        follower.pull(&mut anchor).await;
+        for replica in [&mut editor, &mut follower] {
+            assert_eq!(texts(replica, CONTEXT_TITLES).await, vec!["0:Launch"]);
+            assert_eq!(
+                row_space(replica, SCOPE_CONTEXT_TABLE, &key).await,
+                Some(anchor.ctx.space)
+            );
+        }
+
+        // An honest member without the capability drops a create, a rename, and a deletion.
+        editor.exec(&context_sql(&space, 1, "Program")).await;
+        let report = seal(&mut editor).await;
+        assert_eq!((report.changes, report.denied_changes), (0, 1));
+        editor
+            .exec("UPDATE collab_scope_context SET title = 'Renamed' WHERE position = 0")
+            .await;
+        assert_eq!(seal(&mut editor).await.denied_changes, 1);
+        editor
+            .exec("DELETE FROM collab_scope_context WHERE position = 0")
+            .await;
+        assert_eq!(seal(&mut editor).await.denied_changes, 1);
+
+        // A modified client carries them anyway: every receiver holds them.
+        let mut source = forger_source(&mut anchor, 3).await;
+        source.exec(&context_sql(&space, 1, "Program")).await;
+        source
+            .exec("DELETE FROM collab_scope_context WHERE position = 0")
+            .await;
+        seal(&mut source).await;
+        let create = last_change(&mut source, SCOPE_CONTEXT_TABLE, &context_key(&space, 1)).await;
+        let deletion = last_change(&mut source, SCOPE_CONTEXT_TABLE, &key).await;
+        assert_eq!(create.action, ChangeAction::Create);
+        assert_eq!(
+            deletion.action,
+            ChangeAction::Write,
+            "a derived-key row clears existence"
+        );
+        let forged = forge_changes(&mut editor, vec![create, deletion]).await;
+        for receiver in [&mut anchor, &mut follower] {
+            receiver.pull(&mut editor).await;
+            assert_eq!(deliver(receiver, &forged).await, 1);
+        }
+        assert_eq!(texts(&mut anchor, CONTEXT_TITLES).await, vec!["0:Launch"]);
+        assert_eq!(texts(&mut follower, CONTEXT_TITLES).await, vec!["0:Launch"]);
+
+        // The manager's rename reaches the member.
+        anchor
+            .exec("UPDATE collab_scope_context SET title = 'Launch 2' WHERE position = 0")
+            .await;
+        assert_eq!(seal(&mut anchor).await.changes, 1);
+        follower.pull(&mut anchor).await;
+        assert_eq!(
+            texts(&mut follower, CONTEXT_TITLES).await,
+            vec!["0:Launch 2"]
+        );
     });
 }
 

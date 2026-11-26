@@ -10,9 +10,11 @@
 //! yields the invitee's `PersonDevice` proposal. Only the anchor's sequencing of those
 //! proposals, under the space log's own rules for the signer's authority, admits anyone.
 //!
-//! The crate is Tauri-free. Its only SQL is the read-only `space_read` module over the sync authorization tables; the ledgers expose their records and the store module encodes
-//! them as the rows of the personal `collaboration_records` table, which the caller reads and
-//! writes; replay and revocation hold across restarts through those rows.
+//! The crate is Tauri-free. Its SQL is the read-only `space_read` module over the sync
+//! authorization tables and the `scope_context` module, which reads and writes the replicated
+//! scope context of a space. The ledgers expose their records and the store module encodes them
+//! as the rows of the personal `collaboration_records` table, which the caller reads and writes;
+//! replay and revocation hold across restarts through those rows.
 
 mod acceptance;
 mod address;
@@ -28,6 +30,7 @@ pub mod limits;
 mod message;
 mod people;
 mod resend;
+mod scope_context;
 mod scopes;
 mod space_read;
 mod store;
@@ -73,6 +76,10 @@ pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
 };
 pub use resend::{AcceptanceResend, Regrants};
+pub use scope_context::{
+    ScopeContextAncestor, ScopeContextError, ScopeContextKind, scope_context_key,
+    scope_context_of_space, write_scope_context,
+};
 pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
 pub use space_read::{
     GrantSource, Member, MemberStatus, ScopeSpace, ScopeState, SpaceInvitations, SpaceReadError,

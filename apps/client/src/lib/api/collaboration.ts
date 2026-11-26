@@ -507,6 +507,24 @@ export interface PendingApproval {
   title: string;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** The invitation an approval issued that has not reached the redeemer's mailbox yet, with its pasteable text; absent before it is issued. */
+  invitation?: UndeliveredInvitation;
+}
+
+/** An issued invitation still waiting for delivery; the mailbox pass keeps retrying it. */
+export interface UndeliveredInvitation {
+  id: string;
+  expiresAt: UtcTimestamp | null;
+  text: string;
+}
+
+function readUndeliveredInvitation(value: unknown, label: string): UndeliveredInvitation {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+    text: readString(record.text, `${label}.text`),
+  };
 }
 
 export function parseIssuedCode(value: unknown): IssuedCode {
@@ -543,6 +561,12 @@ function readPendingApproval(value: unknown, label: string): PendingApproval {
   };
   if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
     throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);
+  }
+  if (record.invitation !== undefined) {
+    if (approval.state !== "approved") {
+      throw new Error(`${label}.invitation is only set on an approved redemption`);
+    }
+    approval.invitation = readUndeliveredInvitation(record.invitation, `${label}.invitation`);
   }
   return approval;
 }

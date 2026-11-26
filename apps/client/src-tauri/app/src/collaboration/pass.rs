@@ -95,6 +95,7 @@ pub(crate) async fn run(
         }
     }
     changed |= resend_acceptances(context).await?;
+    changed |= super::codes::redeliver_invitations(context).await?;
     changed |= super::transfer::carry_out_transfers(context).await?;
     Ok(changed)
 }

@@ -180,7 +180,9 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .mark_server_sync()
         .expect("mark server sync");
     let runtime = SyncRuntime::default();
-    run_pass(&host, &runtime).await.expect("founding pass");
+    Box::pin(run_pass(&host, &runtime))
+        .await
+        .expect("founding pass");
     let pool = host.connect_for_sync().await.expect("vault pool");
     let target = ScopeTarget {
         kind: ScopeKind::Project,
@@ -357,7 +359,9 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     .execute(&pool)
     .await
     .expect("insert a notes page");
-    run_pass(&host, &runtime).await.expect("founding pass");
+    Box::pin(run_pass(&host, &runtime))
+        .await
+        .expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
@@ -452,7 +456,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .await,
         Err(CollaborationError::ChildSpacesClosed(_))
     ));
-    run_pass(&host, &runtime)
+    Box::pin(run_pass(&host, &runtime))
         .await
         .expect("pass after the refusals");
     assert_eq!(shared_spaces().await, spaces_before, "no child space row");

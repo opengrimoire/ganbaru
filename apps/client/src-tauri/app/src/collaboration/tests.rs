@@ -213,15 +213,15 @@ const NOW_MS: i64 = 1_790_000_000_000;
 const DAY_MS: i64 = 86_400_000;
 
 /// A device of a person with its certificate and TLS identity.
-struct Device {
-    key: DeviceKeyPair,
-    certificate: SignedDeviceCertificate,
+pub(super) struct Device {
+    pub(super) key: DeviceKeyPair,
+    pub(super) certificate: SignedDeviceCertificate,
     tls_certificate: Vec<u8>,
     tls_key: Vec<u8>,
 }
 
 impl Device {
-    fn of(owner: &PersonKeyPair, id: &str) -> Self {
+    pub(super) fn of(owner: &PersonKeyPair, id: &str) -> Self {
         let key = DeviceKeyPair::generate().unwrap().1;
         let tls = rcgen::KeyPair::generate().unwrap();
         let tls_certificate = rcgen::CertificateParams::new(vec!["ganbaru-device.local".into()])

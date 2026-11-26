@@ -595,6 +595,30 @@ impl RuntimeState {
         Ok(receiver)
     }
 
+    /// Withdraws a queued request for `proposal` in `space` that no pass took yet, and returns
+    /// whether it did. A caller that gives up on the answer cancels first: a request a pass
+    /// holds may still land in the outbox, and one a failed pass returns to the queue is found
+    /// on a later try.
+    #[cfg(desktop)]
+    pub fn cancel_space_proposal(
+        &self,
+        space: SpaceId,
+        proposal: &SpaceProposal,
+    ) -> Result<bool, String> {
+        let mut waiting = self
+            .space_proposals
+            .lock()
+            .map_err(|_| "sync space proposal lock is unavailable".to_string())?;
+        let Some(index) = waiting
+            .iter()
+            .position(|(of, queued)| *of == space && queued.proposal == *proposal)
+        else {
+            return Ok(false);
+        };
+        waiting.remove(index);
+        Ok(true)
+    }
+
     /// Takes the proposals waiting for the pass of `space`.
     #[cfg(desktop)]
     fn take_space_proposals(&self, space: SpaceId) -> Vec<QueuedSpaceProposal> {

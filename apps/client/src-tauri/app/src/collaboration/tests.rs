@@ -707,6 +707,41 @@ async fn answer_proposals(
 }
 
 #[tokio::test]
+async fn a_proposal_the_pass_never_answers_is_cancelled_so_it_cannot_land_after_the_failure() {
+    let world = World::new();
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    let remove =
+        super::scoped::plan_withdraw(&mut records, &id, space, &world.owner_device.key, NOW_MS)
+            .unwrap();
+    let proposal = ganbaru_sync_replica::service::SpaceProposal::Signed(remove);
+    let runtime = SyncRuntime::default();
+    let wait = std::time::Duration::from_millis(20);
+
+    let failed = super::scoped::place_proposal(&runtime, space, proposal.clone(), "queue", wait)
+        .await
+        .unwrap_err();
+    assert!(matches!(failed, CollaborationError::Failed(_)));
+    let (_, left) = runtime.answer_queued_for_tests("no pass", Ok(()));
+    assert!(left.is_empty(), "the request is no longer queued");
+
+    let (placed, answered) = tokio::join!(
+        super::scoped::place_proposal(
+            &runtime,
+            space,
+            proposal.clone(),
+            "queue",
+            std::time::Duration::from_secs(60),
+        ),
+        answer_proposals(&runtime, Ok(())),
+    );
+    placed.unwrap();
+    assert_eq!(answered, [(space, proposal)]);
+}
+
+#[tokio::test]
 async fn a_withdrawn_invitation_is_saved_revoked_only_after_its_removal_is_queued() {
     let world = World::new();
     let pool = migrated_memory_pool().await;

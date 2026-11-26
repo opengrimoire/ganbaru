@@ -746,8 +746,14 @@ pub(super) async fn withdraw(
     records: &CollaborationRecords,
     remove: SignedProposal,
 ) -> Result<(), CollaborationError> {
-    let placed = runtime.request_space_proposal(space, SpaceProposal::Signed(remove))?;
-    pass_answer(placed, "queue the removal").await?;
+    place_proposal(
+        runtime,
+        space,
+        SpaceProposal::Signed(remove),
+        "queue the removal",
+        PASS_ANSWER_TIMEOUT,
+    )
+    .await?;
     records_store::save(pool, records).await?;
     Ok(())
 }
@@ -848,20 +854,63 @@ async fn pass_answer<T>(
     what: &str,
 ) -> Result<T, CollaborationError> {
     match tokio::time::timeout(PASS_ANSWER_TIMEOUT, receiver).await {
-        Ok(Ok(Ok(value))) => Ok(value),
-        Ok(Ok(Err(reason))) => Err(CollaborationError::Refused(format!("{what}: {reason}"))),
-        Ok(Err(_)) => Err(CollaborationError::Failed(format!(
+        Ok(answer) => answer_of(answer, what),
+        Err(_) => Err(not_answered(what)),
+    }
+}
+
+/// Asks the pass of `space` to place `proposal` and waits up to `wait` for its answer, like
+/// [`pass_answer`]. A command that gives up must leave nothing behind that the pass could still
+/// place, since it saves no record of the proposal: past `wait` it cancels the queued request,
+/// and while a pass holds the request it keeps waiting for that pass's answer, trying the
+/// cancel again every [`PROPOSAL_CANCEL_RETRY`] in case a failed pass returned it to the queue.
+pub(super) async fn place_proposal(
+    runtime: &SyncRuntime,
+    space: SpaceId,
+    proposal: SpaceProposal,
+    what: &str,
+    wait: std::time::Duration,
+) -> Result<(), CollaborationError> {
+    let mut receiver = runtime.request_space_proposal(space, proposal.clone())?;
+    let mut limit = wait;
+    loop {
+        if let Ok(answer) = tokio::time::timeout(limit, &mut receiver).await {
+            return answer_of(answer, what);
+        }
+        if runtime.cancel_space_proposal(space, &proposal)? {
+            return Err(not_answered(what));
+        }
+        limit = PROPOSAL_CANCEL_RETRY;
+    }
+}
+
+/// The result of a pass answer that arrived: the pass's own refusal is [`Refused`].
+///
+/// [`Refused`]: CollaborationError::Refused
+fn answer_of<T>(
+    answer: Result<Result<T, String>, tokio::sync::oneshot::error::RecvError>,
+    what: &str,
+) -> Result<T, CollaborationError> {
+    match answer {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(reason)) => Err(CollaborationError::Refused(format!("{what}: {reason}"))),
+        Err(_) => Err(CollaborationError::Failed(format!(
             "{what}: the sync service stopped"
         ))),
-        Err(_) => Err(CollaborationError::Failed(format!(
-            "{what}: the sync service did not answer in time"
-        ))),
     }
+}
+
+fn not_answered(what: &str) -> CollaborationError {
+    CollaborationError::Failed(format!("{what}: the sync service did not answer in time"))
 }
 
 /// How long a command waits for the sync pass to found a space or place a proposal. The pass
 /// wakes on the request, so this bounds a stalled or offline service, not a normal pass.
 const PASS_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How often a command whose proposal a pass holds past [`PASS_ANSWER_TIMEOUT`] tries the
+/// cancel again.
+const PROPOSAL_CANCEL_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A request to invite one person to a scope.
 #[derive(Debug, Deserialize)]
@@ -1049,9 +1098,14 @@ pub(super) async fn issue_invitation(
             now_ms,
         )
         .map_err(|error| CollaborationError::Refused(error.to_string()))?;
-    let placed =
-        runtime.request_space_proposal(caller.space, SpaceProposal::Signed(issued.admit))?;
-    pass_answer(placed, "queue the admission").await?;
+    place_proposal(
+        runtime,
+        caller.space,
+        SpaceProposal::Signed(issued.admit),
+        "queue the admission",
+        PASS_ANSWER_TIMEOUT,
+    )
+    .await?;
     records_store::save(pool, &records).await?;
     Ok(issued.invitation)
 }

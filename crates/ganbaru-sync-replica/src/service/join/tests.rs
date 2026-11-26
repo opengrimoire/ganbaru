@@ -381,8 +381,9 @@ fn only_endpoints_a_lan_dial_may_target_are_kept() {
 }
 
 #[test]
-fn a_space_is_ended_only_when_no_open_join_of_this_device_names_it() {
+fn a_space_is_ended_only_when_no_open_join_names_it() {
     let other = SpaceId::personal("another-shared-stand-in");
+    let reopened = SpaceId::personal("reopened-on-a-sibling");
     let record = |space: SpaceId, device: &str, status: JoinStatus| JoinRecord {
         space,
         device: device.to_string(),
@@ -394,16 +395,33 @@ fn a_space_is_ended_only_when_no_open_join_of_this_device_names_it() {
         record(space(), DEVICE, JoinStatus::Ended(JoinEnd::Refused)),
         record(other, DEVICE, JoinStatus::Ended(JoinEnd::Left)),
         record(other, DEVICE, JoinStatus::Waiting),
-        record(
-            SpaceId::personal("ended-elsewhere"),
-            "guest-phone",
-            JoinStatus::Ended(JoinEnd::Removed),
-        ),
+        record(reopened, DEVICE, JoinStatus::Ended(JoinEnd::Removed)),
+        record(reopened, "guest-phone", JoinStatus::Waiting),
     ] {
         stored.joins.insert(join.invitation, join);
     }
     assert_eq!(ended_spaces(&stored, DEVICE), BTreeSet::from([space()]));
-    assert!(ended_spaces(&stored, "guest-laptop").is_empty());
+}
+
+/// The record names whichever device last drove the join: a sibling's removal or leave ends
+/// the person's access on this device too, while a sibling's refusal or lapse concerns only
+/// the sibling and leaves the space this device holds alone.
+#[test]
+fn a_sibling_ends_the_join_here_only_when_the_person_lost_access() {
+    let ended_by_sibling = |end: JoinEnd| {
+        let record = JoinRecord {
+            status: JoinStatus::Ended(end),
+            device: "guest-laptop".to_string(),
+            ..waiting()
+        };
+        let mut stored = CollaborationRecords::default();
+        stored.joins.insert(record.invitation, record);
+        ended_spaces(&stored, DEVICE)
+    };
+    assert_eq!(ended_by_sibling(JoinEnd::Removed), BTreeSet::from([space()]));
+    assert_eq!(ended_by_sibling(JoinEnd::Left), BTreeSet::from([space()]));
+    assert!(ended_by_sibling(JoinEnd::Refused).is_empty());
+    assert!(ended_by_sibling(JoinEnd::Lapsed).is_empty());
 }
 
 #[test]

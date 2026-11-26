@@ -203,7 +203,7 @@ describe("scoped collaboration client", () => {
     const { parseScopeAccess } = await import("./collaboration");
     const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
     expect(parseScopeAccess(unshared).shareBlock).toBeNull();
-    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"]) {
+    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
       expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
     }
     expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
@@ -286,6 +286,7 @@ describe("scoped collaboration client", () => {
     ["membership_fixed", "setScopeRestricted"],
     ["child_spaces_closed", "setScopeRestricted"],
     ["child_spaces_closed", "shareScope"],
+    ["holds_others_rows", "shareScope"],
     ["not_permitted", "stopSharingScope"],
   ] as const)("surfaces the %s refusal of %s", async (code, name) => {
     invokeMock.mockRejectedValueOnce({ code, message: "refused" });

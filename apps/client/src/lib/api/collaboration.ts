@@ -34,6 +34,7 @@ export const COLLABORATION_ERROR_CODES = [
   "not_child_space",
   "membership_fixed",
   "child_spaces_closed",
+  "holds_others_rows",
   "desktop_only",
   "failed",
 ] as const;
@@ -397,9 +398,9 @@ export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 /**
  * Why a private scope cannot be shared from this build and device: its kind is not open in this build (or its shared
  * parent is closed), sharing starts on a computer, the build founds no space inside a shared one, the viewer does not
- * own the shared parent, or another device anchors it.
+ * own the shared parent, another device anchors it, or it holds items other people created in the shared parent.
  */
-export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"] as const;
+export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
 export type ShareBlock = (typeof SHARE_BLOCKS)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;

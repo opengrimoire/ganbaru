@@ -141,6 +141,7 @@ export const collaboration = {
       child_spaces_closed: "Everyone in the parent has access, so this can't be shared separately",
       not_parent_owner: "Only the owner of the parent can share this separately",
       parent_anchored_elsewhere: "Share this from the computer that shared the parent",
+      holds_others_rows: "This holds things other people created, so it can't be shared separately",
     },
     code: {
       label: "Invite code",
@@ -170,6 +171,7 @@ export const collaboration = {
       has_child_spaces: "Stop sharing the items inside it first",
       not_child_space: "Only an item inside a shared item can follow its people",
       child_spaces_closed: "This is already shared with everyone in the parent",
+      holds_others_rows: "This holds things other people created, so it can't be shared separately",
       membership_fixed: "Who can open this was set when it was shared",
       desktop_only: "Continue on a computer to do this",
       failed: "Something went wrong",

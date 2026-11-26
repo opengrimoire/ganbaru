@@ -147,6 +147,7 @@ export const collaboration = {
       child_spaces_closed: "Todos en el elemento superior tienen acceso, así que esto no se puede compartir por separado",
       not_parent_owner: "Solo el propietario del elemento superior puede compartir esto por separado",
       parent_anchored_elsewhere: "Comparte esto desde la computadora que compartió el elemento superior",
+      holds_others_rows: "Esto contiene cosas creadas por otras personas, así que no se puede compartir por separado",
     },
     code: {
       label: "Código de invitación",
@@ -176,6 +177,7 @@ export const collaboration = {
       has_child_spaces: "Primero deja de compartir lo que está dentro",
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
       child_spaces_closed: "Esto ya está compartido con todos en el elemento superior",
+      holds_others_rows: "Esto contiene cosas creadas por otras personas, así que no se puede compartir por separado",
       membership_fixed: "Quién puede abrir esto se definió al compartirlo",
       desktop_only: "Continúa en una computadora para hacer esto",
       failed: "Algo salió mal",

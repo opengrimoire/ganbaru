@@ -12,6 +12,7 @@ use super::*;
 use crate::keys::ensure_encryption_key;
 use crate::relay::fetch_relay_checkpoint;
 use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
+use crate::service::SpaceProposal;
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
@@ -1276,6 +1277,66 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
         alice.device.add_task("shared", "task-after", 0).await;
         let id = issued.invitation.invitation.id;
         purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
+    });
+}
+
+/// The owner narrows a member's access and the member removes himself through requested space
+/// proposals: each device's own pass signs the entry with its key and places it in the
+/// outbox, the anchor's pass sequences Alice's at once, and Bob's travels with his next
+/// exchange. Entries other than an access change or a removal are refused up front.
+#[test]
+fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+
+        let refused = alice.device.runtime.request_space_proposal(
+            space,
+            SpaceProposal::Sign(Entry::PersonDeviceRemove(
+                ganbaru_sync_contracts::PersonDeviceRemove {
+                    person_key: bob_key,
+                    device_id: BOB.to_string(),
+                },
+            )),
+        );
+        assert!(refused.is_err());
+
+        let commenting = capabilities(&[Capabilities::COMMENT]);
+        alice
+            .device
+            .runtime
+            .request_space_proposal(
+                space,
+                SpaceProposal::Sign(Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+                    person_key: bob_key,
+                    capabilities: commenting,
+                    expires_at_ms: None,
+                })),
+            )
+            .expect("request the access change");
+        alice.device.pass().await;
+        assert_eq!(alice.access(space, &bob_key).await.capabilities, commenting);
+
+        bob.device
+            .runtime
+            .request_space_proposal(
+                space,
+                SpaceProposal::Sign(Entry::PersonRemove(ganbaru_sync_contracts::PersonRemove {
+                    person_key: bob_key,
+                })),
+            )
+            .expect("request the removal");
+        settle_until(alice, &bob, "Alice's log without Bob", || async {
+            !alice.access(space, &bob_key).await.member
+        })
+        .await;
     });
 }
 

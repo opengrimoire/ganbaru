@@ -517,6 +517,62 @@ pub(super) async fn remove_dropped<H: SyncHost>(
     .await
 }
 
+/// Places the person entries the collaboration commands requested for the space whose selected
+/// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
+/// log's charter, and an entry the outbox already holds is not queued twice. A signed proposal
+/// for another charter is dropped, since the anchor would refuse it.
+#[cfg(desktop)]
+pub(super) async fn place_requested<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+    requested: Vec<crate::service::SpaceProposal>,
+) -> Result<(), String> {
+    use crate::service::SpaceProposal;
+    let keys = session.keys.clone();
+    let vault_id = session.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let space = session.ctx.space;
+    let charter = view.charter;
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        for request in requested {
+            if outbox
+                .entries()
+                .iter()
+                .any(|queued| queued.proposal.proposal.entry == *request.entry())
+            {
+                continue;
+            }
+            let proposal = match request {
+                SpaceProposal::Signed(signed) => {
+                    if signed.proposal.charter != charter {
+                        eprintln!("sync: a requested proposal names another charter; dropped");
+                        continue;
+                    }
+                    signed
+                }
+                SpaceProposal::Sign(entry) => sign_device_proposal(
+                    &Proposal {
+                        space,
+                        charter,
+                        author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                        created_at_ms,
+                        entry,
+                    },
+                    &device,
+                )
+                .map_err(|error| format!("sign the requested person entry: {error}"))?,
+            };
+            outbox.add(proposal)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// The devices of this person, live in the space as `live` lists them, that `personal` names as
 /// removed: never this device, the space's anchor, or a device `personal` never named.
 fn dropped_devices(

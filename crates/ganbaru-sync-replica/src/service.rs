@@ -195,9 +195,13 @@ pub struct RuntimeState {
     /// Requests of tests to found a shared space, waiting for the anchor pass.
     #[cfg(all(desktop, any(test, feature = "test-support")))]
     shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
-    /// Shared spaces tests asked this device to stop sharing, until each closes.
-    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    /// Shared spaces this device was asked to stop sharing, until each closes.
+    #[cfg(desktop)]
     stopping: Mutex<BTreeSet<SpaceId>>,
+    /// Person entries the collaboration commands asked to propose, waiting for the pass of
+    /// their space.
+    #[cfg(desktop)]
+    space_proposals: Mutex<Vec<(SpaceId, SpaceProposal)>>,
     /// What the last pass found of each shared space.
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
@@ -253,8 +257,10 @@ impl Default for RuntimeState {
             checkpoint_uploads: Mutex::default(),
             #[cfg(all(desktop, any(test, feature = "test-support")))]
             shared_spaces: Mutex::default(),
-            #[cfg(all(desktop, any(test, feature = "test-support")))]
+            #[cfg(desktop)]
             stopping: Mutex::default(),
+            #[cfg(desktop)]
+            space_proposals: Mutex::default(),
             space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
             collaboration_changes: watch::Sender::new(0),
@@ -458,7 +464,7 @@ impl RuntimeState {
     /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
     /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
     /// takes one bounded step until the space closes; its status then reports it closed.
-    #[cfg(all(desktop, any(test, feature = "test-support")))]
+    #[cfg(desktop)]
     pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
         self.stopping
             .lock()
@@ -468,31 +474,62 @@ impl RuntimeState {
         Ok(())
     }
 
-    /// Whether a test asked to stop sharing `space` and the space has not closed yet.
+    /// Whether this device was asked to stop sharing `space` and the space has not closed yet.
     #[cfg(desktop)]
     fn stopping(&self, space: SpaceId) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.stopping
-                .lock()
-                .is_ok_and(|stopping| stopping.contains(&space))
-        }
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            let _ = space;
-            false
-        }
+        self.stopping
+            .lock()
+            .is_ok_and(|stopping| stopping.contains(&space))
     }
 
     /// Forgets the stop request of `space` once the space closed.
     #[cfg(desktop)]
     fn stopped(&self, space: SpaceId) {
-        #[cfg(any(test, feature = "test-support"))]
         if let Ok(mut stopping) = self.stopping.lock() {
             stopping.remove(&space);
         }
-        #[cfg(not(any(test, feature = "test-support")))]
-        let _ = space;
+    }
+
+    /// Asks the pass of the shared space `space` to place `proposal` in the space's outbox,
+    /// where the anchor's own pass or the next exchange with it sequences it, and wakes the
+    /// service. Only the device-signed person entries a member change needs are accepted:
+    /// `PersonAccess` and `PersonRemove`. The anchor judges the signer's capabilities when it
+    /// sequences the entry; a request the pass cannot place, because this device is not live in
+    /// the space's selected log, waits for a later pass.
+    #[cfg(desktop)]
+    pub fn request_space_proposal(
+        &self,
+        space: SpaceId,
+        proposal: SpaceProposal,
+    ) -> Result<(), String> {
+        proposal.check(space)?;
+        self.space_proposals
+            .lock()
+            .map_err(|_| "sync space proposal lock is unavailable".to_string())?
+            .push((space, proposal));
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Takes the proposals waiting for the pass of `space`.
+    #[cfg(desktop)]
+    fn take_space_proposals(&self, space: SpaceId) -> Vec<SpaceProposal> {
+        let Ok(mut waiting) = self.space_proposals.lock() else {
+            return Vec::new();
+        };
+        let (taken, kept) = std::mem::take(&mut *waiting)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(of, _)| *of == space);
+        *waiting = kept;
+        taken.into_iter().map(|(_, proposal)| proposal).collect()
+    }
+
+    /// Puts proposals the pass of `space` could not place back in the queue.
+    #[cfg(desktop)]
+    fn return_space_proposals(&self, space: SpaceId, proposals: Vec<SpaceProposal>) {
+        if let Ok(mut waiting) = self.space_proposals.lock() {
+            waiting.extend(proposals.into_iter().map(|proposal| (space, proposal)));
+        }
     }
 
     #[cfg(all(desktop, any(test, feature = "test-support")))]
@@ -656,6 +693,47 @@ impl RuntimeState {
 /// the pass could not answer.
 #[cfg(desktop)]
 pub type ProposalOutcome = Result<Result<u64, ProposalRejection>, String>;
+
+/// A change to the people of a shared space that a collaboration command asks the pass of
+/// that space to propose.
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceProposal {
+    /// An entry the pass signs with this device's key against the space's selected charter.
+    Sign(ganbaru_sync_contracts::Entry),
+    /// A proposal this device's key already signed, such as the removal an invitation
+    /// revocation returns.
+    Signed(SignedProposal),
+}
+
+#[cfg(desktop)]
+impl SpaceProposal {
+    /// The entry the proposal carries.
+    pub fn entry(&self) -> &ganbaru_sync_contracts::Entry {
+        match self {
+            Self::Sign(entry) => entry,
+            Self::Signed(signed) => &signed.proposal.entry,
+        }
+    }
+
+    /// Refuses an entry other than a person access change or removal, and a signed proposal
+    /// for another space.
+    fn check(&self, space: SpaceId) -> Result<(), String> {
+        use ganbaru_sync_contracts::Entry;
+        if !matches!(
+            self.entry(),
+            Entry::PersonAccess(_) | Entry::PersonRemove(_)
+        ) {
+            return Err("only a person access change or removal may be requested".to_string());
+        }
+        if let Self::Signed(signed) = self
+            && signed.proposal.space != space
+        {
+            return Err("the signed proposal names another space".to_string());
+        }
+        Ok(())
+    }
+}
 
 /// A proposal a linked device sent through the hub, with where its answer goes.
 #[cfg(desktop)]

@@ -1354,6 +1354,18 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             enrollment::remove_dropped(self.session, &view, personal, self.own_device_id).await?;
         }
         #[cfg(desktop)]
+        {
+            let space = self.session.ctx.space;
+            let requested = self.runtime.take_space_proposals(space);
+            if !requested.is_empty()
+                && let Err(error) =
+                    enrollment::place_requested(self.session, &view, requested.clone()).await
+            {
+                self.runtime.return_space_proposals(space, requested);
+                return Err(error);
+            }
+        }
+        #[cfg(desktop)]
         if self.may_sequence
             && view.anchor_device_id == self.own_device_id
             && let Some(active) = state.writer.as_mut()

@@ -27,6 +27,7 @@ use ganbaru_sync_contracts::mailbox::{
     mailbox_owner_key,
 };
 use ganbaru_sync_contracts::{EncryptionKeyPair, EncryptionPublicKey, MailboxOwnerKeyPair};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;
 use zeroize::Zeroizing;
@@ -314,12 +315,18 @@ impl std::error::Error for InboxRefusal {}
 /// The recipient's admission of polled messages for one mailbox: open, verify, drop replays,
 /// and cap each sender. Every set it keeps is bounded, and each entry lapses with the message
 /// that added it.
+///
+/// An acceptance whose body repeats one the inbox admitted from the same sender is a resend
+/// asking for a lost grant: it is admitted again without taking a sender share or an id
+/// slot, so an invitee that keeps resending never pushes its other mail over the share.
 #[derive(Debug)]
 pub struct MailboxInbox {
     mailbox: MailboxId,
     seen: HashMap<[u8; MAILBOX_MESSAGE_ID_BYTES], i64>,
     unknown: HashMap<PersonPublicKey, Vec<i64>>,
     known: HashMap<PersonPublicKey, Vec<i64>>,
+    /// Digests of admitted acceptance bodies by sender, at most one per tracked id.
+    acceptances: HashMap<(PersonPublicKey, [u8; 32]), i64>,
 }
 
 impl MailboxInbox {
@@ -330,6 +337,7 @@ impl MailboxInbox {
             seen: HashMap::new(),
             unknown: HashMap::new(),
             known: HashMap::new(),
+            acceptances: HashMap::new(),
         }
     }
 
@@ -349,6 +357,14 @@ impl MailboxInbox {
             .map_err(InboxRefusal::Unreadable)?;
         if self.seen.contains_key(&message.message_id) {
             return Err(InboxRefusal::Replayed);
+        }
+        let acceptance = (message.kind == MailboxMessageKind::Acceptance)
+            .then(|| (message.sender, Sha256::digest(&message.body).into()));
+        if acceptance
+            .as_ref()
+            .is_some_and(|key| self.acceptances.contains_key(key))
+        {
+            return Ok(message);
         }
         if self.seen.len() >= MAX_INBOX_SEEN_MESSAGES {
             return Err(InboxRefusal::Saturated);
@@ -375,12 +391,16 @@ impl MailboxInbox {
                 .push(message.expires_at_ms);
         }
         self.seen.insert(message.message_id, message.expires_at_ms);
+        if let Some(key) = acceptance {
+            self.acceptances.insert(key, message.expires_at_ms);
+        }
         Ok(message)
     }
 
-    /// Forgets ids and sender counts whose messages expired by `now_ms`.
+    /// Forgets ids, acceptance digests, and sender counts whose messages expired by `now_ms`.
     fn lapse(&mut self, now_ms: i64) {
         self.seen.retain(|_, expires| *expires > now_ms);
+        self.acceptances.retain(|_, expires| *expires > now_ms);
         for senders in [&mut self.unknown, &mut self.known] {
             senders.retain(|_, held| {
                 held.retain(|expires| *expires > now_ms);

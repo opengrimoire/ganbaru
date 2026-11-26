@@ -369,6 +369,90 @@ fn one_contact_cannot_fill_the_inbox_for_other_senders() {
     inbox.admit(&fresh, &recipient, later, known).unwrap();
 }
 
+/// An acceptance sealed from `sender` carrying `body` under a fresh message id.
+fn acceptance(
+    body: &[u8],
+    sender: &PersonKeyPair,
+    mailbox: &MailboxId,
+    recipient: &EncryptionKeyPair,
+) -> SealedMailboxMessage {
+    MailboxMessage::new(
+        MailboxMessageKind::Acceptance,
+        sender.public_key(),
+        NOW_MS,
+        body.to_vec(),
+    )
+    .unwrap()
+    .seal(sender, mailbox, &recipient.public_key())
+    .unwrap()
+}
+
+#[test]
+fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let invitee = person(3);
+    let invitee_key = invitee.public_key();
+    let known = |sender: &PersonPublicKey| *sender == invitee_key;
+    let mut inbox = MailboxInbox::new(mailbox);
+    inbox
+        .admit(
+            &acceptance(b"accepted", &invitee, &mailbox, &recipient),
+            &recipient,
+            NOW_MS,
+            known,
+        )
+        .unwrap();
+    for index in 1..MAX_KNOWN_SENDER_MESSAGES {
+        let sealed = seal(
+            &request(&format!("request-{index}")),
+            &invitee,
+            &mailbox,
+            &recipient,
+            NOW_MS,
+        );
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    for _ in 0..8 {
+        let resent = acceptance(b"accepted", &invitee, &mailbox, &recipient);
+        let message = inbox.admit(&resent, &recipient, NOW_MS, known).unwrap();
+        assert_eq!(message.body, b"accepted");
+    }
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES);
+    // Another acceptance body still counts against the share.
+    assert_eq!(
+        inbox.admit(
+            &acceptance(b"another", &invitee, &mailbox, &recipient),
+            &recipient,
+            NOW_MS,
+            known
+        ),
+        Err(InboxRefusal::ContactOverQuota)
+    );
+    // A sender the application does not know resends past its cap too.
+    let stranger = person(4);
+    for _ in 0..=MAX_UNKNOWN_SENDER_MESSAGES {
+        let resent = acceptance(b"accepted", &stranger, &mailbox, &recipient);
+        inbox
+            .admit(&resent, &recipient, NOW_MS, nobody_known)
+            .unwrap();
+    }
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES + 1);
+    // The repeat lapses with the acceptance it repeats.
+    let later = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    let fresh = MailboxMessage::new(
+        MailboxMessageKind::Acceptance,
+        invitee_key,
+        later,
+        b"accepted".to_vec(),
+    )
+    .unwrap()
+    .seal(&invitee, &mailbox, &recipient.public_key())
+    .unwrap();
+    inbox.admit(&fresh, &recipient, later, known).unwrap();
+    assert_eq!(inbox.tracked(), 1);
+}
+
 #[test]
 fn a_saturated_inbox_refuses_even_known_senders_until_ids_lapse() {
     let mailbox = MailboxId::from_bytes([1; 16]);

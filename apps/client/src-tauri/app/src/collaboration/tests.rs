@@ -660,3 +660,34 @@ async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
         ))]
     );
 }
+
+#[test]
+fn withdrawing_revokes_a_pending_invitation_of_the_space_once_and_names_its_invitee() {
+    let world = World::new();
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    let device = &world.owner_device.key;
+    let other = SpaceId::from_slice(&[0x55; 16]).unwrap();
+
+    let refused = super::scoped::plan_withdraw(&mut records, &id, other, device, NOW_MS);
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+    let unknown = InvitationId::generate().unwrap();
+    let refused = super::scoped::plan_withdraw(&mut records, &unknown, space, device, NOW_MS);
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+
+    let remove = super::scoped::plan_withdraw(&mut records, &id, space, device, NOW_MS).unwrap();
+    assert_eq!(remove.proposal.space, space);
+    assert_eq!(
+        remove.proposal.entry,
+        ganbaru_sync_contracts::Entry::PersonRemove(ganbaru_sync_contracts::PersonRemove {
+            person_key: world.guest.public_key(),
+        })
+    );
+    let again = super::scoped::plan_withdraw(&mut records, &id, space, device, NOW_MS);
+    assert!(
+        matches!(again, Err(CollaborationError::Refused(_))),
+        "already revoked"
+    );
+}

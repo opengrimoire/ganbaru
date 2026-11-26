@@ -352,6 +352,13 @@ async fn only_the_owner_on_the_anchoring_device_stops_sharing() {
             .map_err(code),
         Err("not_permitted")
     );
+    insert_space(&pool, space(7), Some(shared), true).await;
+    assert_eq!(
+        stop_sharing_space(&pool, &project("p1"), &person(1), NOW)
+            .await
+            .map_err(code),
+        Err("has_child_spaces")
+    );
 
     let elsewhere = migrated_memory_pool().await;
     shared_project(&elsewhere, false).await;

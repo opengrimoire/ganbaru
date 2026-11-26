@@ -382,7 +382,7 @@ export function issueInvitation(scope: ScopeRef, personKey: string): Promise<voi
   });
 }
 
-/** Stops sharing the scope; only the owner on the anchoring device may. */
+/** Stops sharing the scope; only the owner on the anchoring device may, and not while other spaces hang from it. */
 export function stopSharingScope(scope: ScopeRef): Promise<void> {
   return invokeCollaboration("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
 }

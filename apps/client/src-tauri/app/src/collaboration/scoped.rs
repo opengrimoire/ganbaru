@@ -13,13 +13,15 @@ use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use ganbaru_collaboration::{
-    GrantSource, IssuedState, Member, MemberStatus, PeopleSources, PersonEntry, PersonSource,
-    ScopeState, ShareableScopes, invitations_of_space, key_hue, members_of_space, space_of_scope,
+    CollaborationRecords, GrantSource, InvitationId, IssuedState, Member, MemberStatus,
+    PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes, invitations_of_space,
+    key_hue, members_of_space, space_of_scope,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync_contracts::{
-    AccessLevel, Capabilities, Entry, PersonAccess, PersonRemove, ScopeKind, SpaceId, derived_key,
+    AccessLevel, Capabilities, DeviceKeyPair, Entry, PersonAccess, PersonRemove, ScopeKind,
+    SignedProposal, SpaceId, derived_key,
 };
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
@@ -710,28 +712,43 @@ pub async fn collaboration_withdraw_invitation<R: Runtime>(
     let caller =
         require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
     let mut records = records_store::load(&pool).await?;
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
+    let remove = plan_withdraw(&mut records, &id, caller.space, &device, now_ms)?;
+    // The revoked record comes first: a crash before the removal is queued still refuses the
+    // acceptance, and the admission stays in the log without a device until a manager removes
+    // the person.
+    records_store::save(&pool, &records).await?;
+    app.state::<SyncRuntime>()
+        .request_space_proposal(caller.space, SpaceProposal::Signed(remove))?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Revokes the pending invitation `id` issued for `space` in `records` and returns the signed
+/// removal of its invitee. Refuses an unknown invitation, one for another space, and one that
+/// is no longer pending.
+pub(super) fn plan_withdraw(
+    records: &mut CollaborationRecords,
+    id: &InvitationId,
+    space: SpaceId,
+    device: &DeviceKeyPair,
+    now_ms: i64,
+) -> Result<SignedProposal, CollaborationError> {
     let issued = records
         .ledger
-        .get(&id)
+        .get(id)
         .ok_or_else(|| CollaborationError::Refused("unknown invitation".to_string()))?;
-    if issued.invitation.invitation.charter.charter.space != caller.space {
+    if issued.invitation.invitation.charter.charter.space != space {
         return Err(CollaborationError::Refused(
             "the invitation is for another scope".to_string(),
         ));
     }
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
-    let revocation = records
+    records
         .ledger
-        .revoke(&id, &device, now_ms)
-        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
-    // The revoked record comes first: a crash before the removal is queued still refuses the
-    // acceptance, and the admission stays in the log without a device until removed.
-    records_store::save(&pool, &records).await?;
-    app.state::<SyncRuntime>()
-        .request_space_proposal(caller.space, SpaceProposal::Signed(revocation.remove))?;
-    emit_changed(&app);
-    Ok(())
+        .revoke(id, device, now_ms)
+        .map(|revocation| revocation.remove)
+        .map_err(|error| CollaborationError::Refused(error.to_string()))
 }
 
 /// Shares a scope as a new space. Founding is decided by the shareable scope kinds, which
@@ -840,6 +857,12 @@ pub(super) async fn stop_sharing_space(
     if !anchors_space(pool, &caller.space).await? {
         return Err(CollaborationError::Refused(
             "another device anchors the space".to_string(),
+        ));
+    }
+    // Closing a parent would leave its child spaces under a closed log.
+    if has_child_spaces(pool, &caller.space).await? {
+        return Err(CollaborationError::HasChildSpaces(
+            "stop sharing the spaces inside this one first".to_string(),
         ));
     }
     Ok(caller.space)

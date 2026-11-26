@@ -418,7 +418,10 @@ fn a_sibling_ends_the_join_here_only_when_the_person_lost_access() {
         stored.joins.insert(record.invitation, record);
         ended_spaces(&stored, DEVICE)
     };
-    assert_eq!(ended_by_sibling(JoinEnd::Removed), BTreeSet::from([space()]));
+    assert_eq!(
+        ended_by_sibling(JoinEnd::Removed),
+        BTreeSet::from([space()])
+    );
     assert_eq!(ended_by_sibling(JoinEnd::Left), BTreeSet::from([space()]));
     assert!(ended_by_sibling(JoinEnd::Refused).is_empty());
     assert!(ended_by_sibling(JoinEnd::Lapsed).is_empty());

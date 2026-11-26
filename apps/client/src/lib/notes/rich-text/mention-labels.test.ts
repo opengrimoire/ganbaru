@@ -72,10 +72,28 @@ describe("id-only mention labels", () => {
     expect(notesMentionItemLabel(item!)).toBe("No access");
   });
 
-  it("keeps a session label only for kinds without a live source", () => {
+  it("keeps a session label only for kinds whose sources read part of local data", () => {
     rememberNotesMentionLabel("page", PAGE_ID, "Ignored");
     const [item] = parseNotesRichTextArray([pageMention("")], "rich_text");
     expect(item?.plain_text).toBe("No access");
+  });
+
+  it("resolves a task from its live source, then from the session label once the source misses it", () => {
+    let title: string | undefined = "Write the report";
+    registerNotesMentionLabelSource("project_task", (id) => (id === "task-1" ? title : undefined));
+    rememberNotesMentionLabel("project_task", "task-1", "Known at creation");
+    const [item] = parseNotesRichTextArray([{
+      type: "mention",
+      mention: { type: "ganbaru_object", ganbaru_object: { type: "project_task", id: "task-1" } },
+      annotations: annotations(),
+      plain_text: "",
+      href: null,
+    }], "rich_text");
+    expect(notesMentionItemLabel(item!)).toBe("Write the report");
+    title = "Renamed task";
+    expect(notesMentionItemLabel(item!)).toBe("Renamed task");
+    title = undefined;
+    expect(notesMentionItemLabel(item!)).toBe("Known at creation");
   });
 
   it("empties id-only mention text and keeps date mention text when writing", () => {

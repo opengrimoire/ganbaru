@@ -1154,6 +1154,7 @@ export function getProjects(): ProjectsStore {
 }
 
 registerNotesMentionLabelSource("project", (projectId) => getProjects().projectById(projectId)?.name);
+registerNotesMentionLabelSource("project_task", (taskId) => getProjects().taskById(taskId)?.title);
 
 /** The Projects store of the calling view's split pane. Call during component initialization. */
 export function useProjects(): ProjectsStore {

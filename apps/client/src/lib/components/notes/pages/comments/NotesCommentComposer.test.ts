@@ -15,6 +15,7 @@ const editor = vi.hoisted(() => ({
 
 vi.mock("$lib/components/notes/editor-context", () => ({
   getNotesEditor: () => editor.store,
+  getNotesPageAccess: () => () => ({ edit: true, comment: true }),
 }));
 
 describe("NotesCommentComposer", () => {

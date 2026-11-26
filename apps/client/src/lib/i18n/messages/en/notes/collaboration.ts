@@ -95,4 +95,7 @@ export const collaboration = {
   shareRoleCommentDescription: "Suggest and comment",
   shareRoleEditDescription: "Edit, suggest, and comment",
   shareRoleFullDescription: "Edit, suggest, comment, and share",
+  pageAccessReadFailed: "What you can do on this page could not be checked.",
+  pageReadOnly: "You can view this page.",
+  pageReadOnlyWithComments: "You can view and comment on this page.",
 } as const;

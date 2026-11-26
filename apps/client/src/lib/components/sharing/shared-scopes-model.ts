@@ -52,8 +52,8 @@ const UNKNOWN: CapabilityAnswer = { state: "unknown" };
  * root can't be shared on its own, so there is at most one. A chain without a shared root is the person's own, so
  * every action is allowed. A root still finishing its share is refused, since nobody's access is settled yet.
  *
- * No control reads it yet, since no kind is shareable in normal builds; it is the hook the milestones that make a kind
- * shareable use to disable a control with its reason. The backend stays the authority either way.
+ * The Notes editor reads it to open a shared page read-only without `edit_notes`, with comments only under
+ * `comment`; other controls use it to disable a write with its reason. The backend stays the authority either way.
  */
 export function can(index: SharedScopeIndex | null, chain: ScopeChain, capability: CollaborationCapability): CapabilityAnswer {
   if (index === null) return UNKNOWN;

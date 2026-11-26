@@ -10,7 +10,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
   import type NotesCalloutIconPicker from "./NotesCalloutIconPicker.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import {
@@ -316,6 +316,8 @@
   const localization = getLocalization();
   const { t } = localization;
   const notes = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
 
   function breadcrumbStatusLabel(crumb: NotesPageBreadcrumbItem): string | null {
     switch (crumb.status) {
@@ -640,6 +642,7 @@
   let contextMenuRequestId = 0;
 
   function openBlockContextMenu(event: MouseEvent): void {
+    if (!editable) return;
     const point = notesBlockContextMenuPoint(event);
     if (point) contextMenuRequest = { ...point, id: ++contextMenuRequestId };
   }
@@ -659,9 +662,9 @@
   class:notes-block-drop-outdent={dropPosition === "outdent"}
   class:notes-callout-container-only={calloutContainerOnly}
   style={`--notes-depth: ${visualDepth}`}
-  ondragover={(event) => onDragOver(block.id, event)}
-  ondragleave={(event) => onDragLeave(block.id, event)}
-  ondrop={(event) => onDrop(block.id, event)}
+  ondragover={(event) => { if (editable) onDragOver(block.id, event); }}
+  ondragleave={(event) => { if (editable) onDragLeave(block.id, event); }}
+  ondrop={(event) => { if (editable) onDrop(block.id, event); }}
   oncontextmenu={openBlockContextMenu}
 >
   <div
@@ -674,6 +677,7 @@
     {#if visualDepth > 0}
       <div class="notes-block-indent shrink-0"></div>
     {/if}
+    {#if editable}
     <NotesBlockHandle
       {contextMenuRequest}
       onTurnInto={openTurnIntoMenu}
@@ -696,11 +700,13 @@
       onDelete={() => onDelete(block.id)}
       onMenuOpenChange={(open) => onHandleMenuOpenChange(block.id, open)}
     />
+    {/if}
     {#if block.type === "to_do"}
       <input
         class="mt-2 size-4 shrink-0 accent-primary"
         type="checkbox"
         checked={block.to_do.checked}
+        disabled={!editable}
         aria-label={t("notes.todoChecked")}
         onchange={(event) => {
           const target = event.currentTarget;

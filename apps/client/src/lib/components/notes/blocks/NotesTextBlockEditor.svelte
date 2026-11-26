@@ -37,7 +37,7 @@
   import NotesRichTextInline from "$lib/components/notes/rich-text/NotesRichTextInline.svelte";
   import { createNotesTextEditorController } from "./text-editor-runtime.svelte";
   import type { NotesMentionCatalog } from "./mention-data-controller.svelte";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
 
   let {
     block,
@@ -203,6 +203,8 @@
   const { t } = localization;
   const preferences = getPreferences();
   const notesEditor = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   const controller = createNotesTextEditorController({
     block: () => block,
     previousBlockType: () => previousBlockType,
@@ -383,23 +385,24 @@
     )
     : slashActiveDescendant}
   use:notesMentionChipSelectionAction={editableRichText}
-  contenteditable="true"
+  contenteditable={editable ? "true" : "false"}
+  aria-readonly={editable ? undefined : "true"}
   spellcheck={block.type !== "code"}
   tabindex="0"
   data-notes-block-id={block.id}
   data-notes-link-actions
   data-empty={text === "" && !runtime.compositionActive ? "true" : undefined}
-  data-placeholder={text === "" ? t("notes.emptyPagePlaceholder") : undefined}
-  oninput={handleInput}
-  onkeydowncapture={handleKeydown}
-  onbeforeinput={handleBeforeInput}
+  data-placeholder={text === "" && editable ? t("notes.emptyPagePlaceholder") : undefined}
+  oninput={(event) => { if (editable) handleInput(event); }}
+  onkeydowncapture={(event) => { if (editable) handleKeydown(event); }}
+  onbeforeinput={(event) => { if (editable) handleBeforeInput(event); else event.preventDefault(); }}
   oncompositionstart={controller.handleCompositionStart}
   oncompositionend={handleCompositionEnd}
-  onpaste={handlePaste}
+  onpaste={(event) => { if (editable) handlePaste(event); else event.preventDefault(); }}
   oncopy={controller.handleCopy}
-  oncut={controller.handleCopy}
+  oncut={(event) => { if (editable) controller.handleCopy(event); else event.preventDefault(); }}
   onpointerdown={controller.captureContextMenuSelection}
-  oncontextmenu={controller.openContextMenu}
+  oncontextmenu={(event) => { if (editable) controller.openContextMenu(event); }}
   onkeyup={(event) => syncTextSelection(event.currentTarget)}
   onclick={(event) => { syncTextSelection(event.currentTarget); controller.handleLinkClick(event); }}
   onpointerover={controller.handleLinkPointerOver}

@@ -40,6 +40,10 @@ describe("share dialog summary text", () => {
     expect(share.summary.size("1 MB")).toContain("1 MB");
     expect(share.status.inheritedFrom("Garden")).toContain("Garden");
     expect(share.generalAccess.inheritNamed("Garden")).toContain("Garden");
+    for (const text of [share.generalAccess.foundingRestrictedSummary, share.generalAccess.fixed, share.generalAccess.foundingBlocked]) {
+      expect(text.endsWith(".")).toBe(true);
+      expect(text.slice(0, -1)).not.toContain(". ");
+    }
     expect(share.transfer.sent("Ana")).toContain("Ana");
   });
 });

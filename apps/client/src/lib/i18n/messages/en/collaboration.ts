@@ -78,6 +78,9 @@ export const collaboration = {
       restricted: "Only people added here",
       inheritSummary: "People of the surrounding space can open it too.",
       restrictedSummary: "Only the people listed here can open it.",
+      foundingRestrictedSummary: "Only people you add can open it, and it starts with only you.",
+      fixed: "This is chosen when sharing and cannot change afterwards.",
+      foundingBlocked: "Only the owner of the surrounding space can share items inside it, and only from the device that holds that space.",
       label: "Who can open this",
     },
     transfer: {
@@ -104,6 +107,8 @@ export const collaboration = {
       not_permitted: "You do not have the right to do this.",
       no_mailbox: "Set up your mailbox to send invitations.",
       has_child_spaces: "Stop sharing the items inside it first.",
+      not_child_space: "Only an item inside a shared space can follow its people.",
+      membership_fixed: "Who can open it is fixed when it is shared and cannot change afterwards.",
       failed: "Something went wrong.",
     },
   },

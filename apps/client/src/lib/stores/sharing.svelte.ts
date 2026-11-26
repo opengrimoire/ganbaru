@@ -18,11 +18,15 @@ import {
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import {
   CLOSED_SHARE_STATE,
+  foundingChoice,
   isShareBusy,
   shareAccess,
   transition,
+  shareMembership,
   shareNotice,
   shareSummaryOf,
+  type ChildMembership,
+  type FoundingChoice,
   type ShareEvent,
   type ShareFailure,
   type ShareNotice,
@@ -74,6 +78,8 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<S
   const { scope, title } = target;
   switch (request.kind) {
     case "share":
+      // A restricted child is founded through the restricted command, which returns the access it founded.
+      if (request.membership === "restricted") return setScopeRestricted(scope, true);
       await shareScope(scope);
       return null;
     case "invite":
@@ -95,8 +101,6 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<S
     case "withdraw":
       await withdrawInvitation(scope, request.invitationId);
       return null;
-    case "setRestricted":
-      return setScopeRestricted(scope, request.restricted);
     case "transferOwnership":
       await transferOwnership(scope, request.personKey);
       return null;
@@ -176,6 +180,11 @@ function close(): void {
   stopListening();
 }
 
+/** Picks who can open the scope once it is shared, while the first-share summary is showing. */
+function chooseMembership(membership: ChildMembership): void {
+  if (state.phase === "summary") dispatch({ type: "chooseMembership", token: state.token, membership });
+}
+
 /** Starts a change; ignored unless the list is loaded and no other change is running. */
 function submit(request: ShareRequest): void {
   const before = state;
@@ -205,9 +214,12 @@ export function getSharing() {
     get busy(): boolean { return isShareBusy(state); },
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get notice(): ShareNotice | null { return shareNotice(state); },
+    get membership(): ChildMembership { return shareMembership(state); },
+    get choice(): FoundingChoice | null { return state.phase === "closed" ? null : foundingChoice(state.target); },
     open,
     close,
     submit,
+    chooseMembership,
     retry,
     dismissError,
   };

@@ -81,6 +81,9 @@ export const collaboration = {
       restricted: "Solo las personas agregadas aquí",
       inheritSummary: "Las personas del espacio que lo contiene también pueden abrirlo.",
       restrictedSummary: "Solo las personas de esta lista pueden abrirlo.",
+      foundingRestrictedSummary: "Solo las personas que agregues pueden abrirlo, y empieza solo contigo.",
+      fixed: "Se elige al compartir y no puede cambiar después.",
+      foundingBlocked: "Solo el propietario del espacio que lo contiene puede compartir lo que hay dentro, y solo desde el dispositivo que guarda ese espacio.",
       label: "Quién puede abrir esto",
     },
     transfer: {
@@ -107,6 +110,8 @@ export const collaboration = {
       not_permitted: "No tienes permiso para hacer esto.",
       no_mailbox: "Configura tu buzón para enviar invitaciones.",
       has_child_spaces: "Deja de compartir primero lo que está dentro.",
+      not_child_space: "Solo un elemento dentro de un espacio compartido puede seguir a sus personas.",
+      membership_fixed: "Quién puede abrirlo se fija al compartir y no puede cambiar después.",
       failed: "Algo salió mal.",
     },
   },

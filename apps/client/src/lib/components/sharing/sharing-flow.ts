@@ -15,18 +15,33 @@ import type { GrantableAccessLevel } from "$lib/components/contacts/model";
 export interface ShareTarget {
   scope: ScopeRef;
   title: string;
+  /** The shared space the scope sits in; absent or null for a scope that is not inside one. */
+  parent?: ShareParent | null;
+}
+
+/**
+ * Who can open a scope founded inside a shared space: everyone in that space (`inherit`) or only people added to it
+ * (`restricted`). The choice is made once, when sharing, and never changes afterwards.
+ */
+export type ChildMembership = "inherit" | "restricted";
+
+/** The shared space a scope sits in, as the surface that opens the dialog knows it. */
+export interface ShareParent {
+  /** The parent space's title, when known. */
+  title: string | null;
+  /** Whether the viewer owns the parent and this device anchors it, which founding a child space requires. */
+  foundable: boolean;
 }
 
 /** A change the dialog asks for. Each is one command, followed by a reload of the access list. */
 export type ShareRequest =
-  | { kind: "share" }
+  | { kind: "share"; membership: ChildMembership }
   | { kind: "invite"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null }
   | { kind: "setLevel"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null }
   /** Carries the capabilities the person holds now, so a custom set is never rewritten to a preset. */
   | { kind: "setEndDate"; personKey: string; capabilities: readonly CollaborationCapability[]; accessEndsAt: UtcTimestamp | null }
   | { kind: "remove"; personKey: string }
   | { kind: "withdraw"; invitationId: string }
-  | { kind: "setRestricted"; restricted: boolean }
   | { kind: "transferOwnership"; personKey: string }
   | { kind: "stopSharing" }
   /** Reads the list again after a command already succeeded; never repeats the command. */
@@ -46,7 +61,7 @@ export type ShareState =
   /** A private scope's access is known and the summary of what sharing would share is being read. */
   | { phase: "summarizing"; target: ShareTarget; token: number; access: ScopeAccess }
   /** A private scope with its summary shown; the Share action is active. */
-  | { phase: "summary"; target: ShareTarget; token: number; access: ScopeAccess; summary: ShareSummary }
+  | { phase: "summary"; target: ShareTarget; token: number; access: ScopeAccess; summary: ShareSummary; membership: ChildMembership }
   | { phase: "ready"; target: ShareTarget; token: number; access: ScopeAccess; notice: ShareNotice | null }
   | {
       phase: "submitting";
@@ -73,6 +88,8 @@ export type ShareEvent =
   | { type: "open"; target: ShareTarget; token: number }
   | { type: "loaded"; token: number; access: ScopeAccess }
   | { type: "summarized"; token: number; summary: ShareSummary }
+  /** Picks who can open the scope once it is shared; legal only where the dialog offers the choice. */
+  | { type: "chooseMembership"; token: number; membership: ChildMembership }
   | { type: "refreshed"; token: number; access: ScopeAccess }
   | { type: "submit"; token: number; request: ShareRequest }
   | { type: "submitted"; token: number; access: ScopeAccess }
@@ -120,6 +137,39 @@ export function shareNotice(state: ShareState): ShareNotice | null {
   return state.phase === "ready" ? state.notice : null;
 }
 
+/** What the dialog offers for who can open a scope that is not shared yet. */
+export type FoundingChoice =
+  /** The scope is not inside a shared space, so sharing it makes a top-level space. */
+  | { kind: "none" }
+  /** The viewer may pick between everyone in the parent space and only people added. */
+  | { kind: "choose"; parentTitle: string | null }
+  /** The scope sits in a shared space this viewer cannot found a child of from this device. */
+  | { kind: "blocked"; parentTitle: string | null };
+
+export function foundingChoice(target: ShareTarget): FoundingChoice {
+  const parent = target.parent ?? null;
+  if (parent === null) return { kind: "none" };
+  return parent.foundable ? { kind: "choose", parentTitle: parent.title } : { kind: "blocked", parentTitle: parent.title };
+}
+
+/** Whether a request may start for this target; sharing follows the founding choice and no request ever flips a child's membership. */
+function isAllowed(target: ShareTarget, request: ShareRequest): boolean {
+  if (request.kind !== "share") return true;
+  switch (foundingChoice(target).kind) {
+    case "none":
+      return request.membership === "inherit";
+    case "choose":
+      return true;
+    case "blocked":
+      return false;
+  }
+}
+
+/** The membership the viewer picked, or the default when no choice is on offer. */
+export function shareMembership(state: ShareState): ChildMembership {
+  return state.phase === "summary" ? state.membership : "inherit";
+}
+
 function isShared(access: ScopeAccess): boolean {
   return access.sharing === "shared";
 }
@@ -150,7 +200,11 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       return settled(state.target, state.token, event.access);
     case "summarized":
       if (state.phase !== "summarizing" || state.token !== event.token) return state;
-      return { phase: "summary", target: state.target, token: state.token, access: state.access, summary: event.summary };
+      return { phase: "summary", target: state.target, token: state.token, access: state.access, summary: event.summary, membership: "inherit" };
+    case "chooseMembership":
+      if (state.phase !== "summary" || state.token !== event.token) return state;
+      if (event.membership === "restricted" && foundingChoice(state.target).kind !== "choose") return state;
+      return { ...state, membership: event.membership };
     case "refreshed":
       if (state.phase === "ready" && state.token === event.token) {
         return isShared(event.access) ? { ...state, access: event.access } : settled(state.target, state.token, event.access);
@@ -162,6 +216,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       }
       return state;
     case "submit": {
+      if (state.phase === "closed" || !isAllowed(state.target, event.request)) return state;
       if (state.phase === "ready") {
         return { phase: "submitting", target: state.target, token: event.token, access: state.access, summary: null, request: event.request };
       }
@@ -215,6 +270,13 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       }
       return state.summary === null
         ? state
-        : { phase: "summary", target: state.target, token: state.token, access: state.access, summary: state.summary };
+        : {
+            phase: "summary",
+            target: state.target,
+            token: state.token,
+            access: state.access,
+            summary: state.summary,
+            membership: state.retry?.kind === "share" ? state.retry.membership : "inherit",
+          };
   }
 }

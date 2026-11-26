@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ShareSummary } from "$lib/api/collaboration";
 import {
   CLOSED_SHARE_STATE,
+  foundingChoice,
   isShareBusy,
+  shareMembership,
   shareAccess,
   shareNotice,
   shareSummaryOf,
@@ -33,6 +35,18 @@ function privateAccess(): ScopeAccess {
 }
 
 const summary: ShareSummary = { pages: 2, tasks: 5, channels: 1, files: 0, assetBytes: 0 };
+
+const share: ShareRequest = { kind: "share", membership: "inherit" };
+const shareRestricted: ShareRequest = { kind: "share", membership: "restricted" };
+const insideFoundable: ShareTarget = { ...target, parent: { title: "Garden", foundable: true } };
+const insideBlocked: ShareTarget = { ...target, parent: { title: "Garden", foundable: false } };
+
+function summaryOf(shown: ShareTarget): ShareState {
+  return transition(
+    transition(transition(CLOSED_SHARE_STATE, { type: "open", target: shown, token: 1 }), { type: "loaded", token: 1, access: privateAccess() }),
+    { type: "summarized", token: 1, summary },
+  );
+}
 
 const remove: ShareRequest = { kind: "remove", personKey: "k" };
 
@@ -128,12 +142,12 @@ describe("share dialog transitions", () => {
     const summarizing = transition(loading, { type: "loaded", token: 1, access: privateAccess() });
     expect(summarizing.phase).toBe("summarizing");
     expect(isShareBusy(summarizing)).toBe(true);
-    expect(transition(summarizing, { type: "submit", token: 2, request: { kind: "share" } })).toBe(summarizing);
+    expect(transition(summarizing, { type: "submit", token: 2, request: share })).toBe(summarizing);
     expect(transition(summarizing, { type: "summarized", token: 9, summary })).toBe(summarizing);
     const shown = transition(summarizing, { type: "summarized", token: 1, summary });
     expect(shown.phase).toBe("summary");
     expect(shareSummaryOf(shown)).toEqual(summary);
-    const sharing = transition(shown, { type: "submit", token: 2, request: { kind: "share" } });
+    const sharing = transition(shown, { type: "submit", token: 2, request: share });
     expect(sharing).toMatchObject({ phase: "submitting", summary });
     expect(transition(sharing, { type: "submitted", token: 2, access: access("a") }).phase).toBe("ready");
   });
@@ -147,7 +161,7 @@ describe("share dialog transitions", () => {
     const failed = transition(summarizing, { type: "failed", token: 1, error: { code: "failed" } });
     expect(failed).toMatchObject({ phase: "failed", retry: null, summary: null });
     expect(shareAccess(failed)).not.toBeNull();
-    expect(transition(failed, { type: "submit", token: 2, request: { kind: "share" } })).toBe(failed);
+    expect(transition(failed, { type: "submit", token: 2, request: share })).toBe(failed);
     expect(transition(failed, { type: "dismissError" })).toBe(failed);
     expect(transition(failed, { type: "retry", token: 2 }).phase).toBe("loading");
   });
@@ -157,13 +171,13 @@ describe("share dialog transitions", () => {
       transition(transition(CLOSED_SHARE_STATE, { type: "open", target, token: 1 }), { type: "loaded", token: 1, access: privateAccess() }),
       { type: "summarized", token: 1, summary },
     );
-    const failed = transition(transition(shown, { type: "submit", token: 2, request: { kind: "share" } }), {
+    const failed = transition(transition(shown, { type: "submit", token: 2, request: share }), {
       type: "failed",
       token: 2,
       error: { code: "not_shareable" },
     });
     expect(shareSummaryOf(failed)).toEqual(summary);
-    expect(failed).toMatchObject({ retry: { kind: "share" } });
+    expect(failed).toMatchObject({ retry: share });
     expect(transition(failed, { type: "dismissError" })).toMatchObject({ phase: "summary", summary });
   });
 
@@ -194,5 +208,59 @@ describe("share dialog transitions", () => {
     expect(transition(submitting, { type: "refreshed", token: 1, access: access("restricted") })).toBe(submitting);
     const stale = ready(2);
     expect(transition(stale, { type: "refreshed", token: 1, access: access("restricted") })).toBe(stale);
+  });
+});
+
+
+describe("membership of a scope founded inside a shared space", () => {
+  it("offers the choice only to a parent's owner on the anchoring device", () => {
+    expect(foundingChoice(target)).toEqual({ kind: "none" });
+    expect(foundingChoice({ ...target, parent: null })).toEqual({ kind: "none" });
+    expect(foundingChoice(insideFoundable)).toEqual({ kind: "choose", parentTitle: "Garden" });
+    expect(foundingChoice(insideBlocked)).toEqual({ kind: "blocked", parentTitle: "Garden" });
+  });
+
+  it("starts as everyone in the parent and keeps the choice while the summary shows", () => {
+    const shown = summaryOf(insideFoundable);
+    expect(shareMembership(shown)).toBe("inherit");
+    const chosen = transition(shown, { type: "chooseMembership", token: 1, membership: "restricted" });
+    expect(shareMembership(chosen)).toBe("restricted");
+    const refreshed = transition(chosen, { type: "refreshed", token: 1, access: privateAccess() });
+    expect(shareMembership(refreshed)).toBe("restricted");
+  });
+
+  it("ignores a choice with a stale token, outside the summary, or where none is on offer", () => {
+    const shown = summaryOf(insideFoundable);
+    expect(transition(shown, { type: "chooseMembership", token: 9, membership: "restricted" })).toBe(shown);
+    expect(transition(ready(), { type: "chooseMembership", token: 1, membership: "restricted" }).phase).toBe("ready");
+    const top = summaryOf(target);
+    expect(transition(top, { type: "chooseMembership", token: 1, membership: "restricted" })).toBe(top);
+    const blocked = summaryOf(insideBlocked);
+    expect(transition(blocked, { type: "chooseMembership", token: 1, membership: "restricted" })).toBe(blocked);
+  });
+
+  it("founds a restricted child only where the choice is on offer", () => {
+    expect(transition(summaryOf(insideFoundable), { type: "submit", token: 2, request: shareRestricted })).toMatchObject({
+      phase: "submitting",
+      request: shareRestricted,
+    });
+    const top = summaryOf(target);
+    expect(transition(top, { type: "submit", token: 2, request: shareRestricted })).toBe(top);
+  });
+
+  it("refuses to share from a device that cannot found the child", () => {
+    const blocked = summaryOf(insideBlocked);
+    expect(transition(blocked, { type: "submit", token: 2, request: share })).toBe(blocked);
+    expect(transition(blocked, { type: "submit", token: 2, request: shareRestricted })).toBe(blocked);
+  });
+
+  it("returns to the summary with the restricted choice after a failed founding", () => {
+    const failed = transition(transition(summaryOf(insideFoundable), { type: "submit", token: 2, request: shareRestricted }), {
+      type: "failed",
+      token: 2,
+      error: { code: "not_permitted" },
+    });
+    expect(failed).toMatchObject({ phase: "failed", retry: shareRestricted });
+    expect(transition(failed, { type: "dismissError" })).toMatchObject({ phase: "summary", membership: "restricted" });
   });
 });

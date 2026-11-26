@@ -252,6 +252,8 @@ describe("scoped collaboration client", () => {
     ["not_shareable", "shareScope"],
     ["no_mailbox", "issueInvitation"],
     ["has_child_spaces", "transferOwnership"],
+    ["not_child_space", "setScopeRestricted"],
+    ["membership_fixed", "setScopeRestricted"],
     ["not_permitted", "stopSharingScope"],
   ] as const)("surfaces the %s refusal of %s", async (code, name) => {
     invokeMock.mockRejectedValueOnce({ code, message: "refused" });
@@ -259,7 +261,9 @@ describe("scoped collaboration client", () => {
     const call =
       name === "shareScope" || name === "stopSharingScope"
         ? client[name](scope)
-        : name === "issueInvitation"
+        : name === "setScopeRestricted"
+          ? client.setScopeRestricted(scope, true)
+          : name === "issueInvitation"
           ? client.issueInvitation(scope, member.personKey, { title: "Plans", capabilities: [], accessEndsAt: null })
           : client[name](scope, member.personKey);
     await expect(call).rejects.toMatchObject({ code });

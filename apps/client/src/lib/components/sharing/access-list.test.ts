@@ -95,7 +95,6 @@ describe("buildAccessView", () => {
     expect(byKey.other.remove).toBe(false);
     expect(view.canInvite).toBe(false);
     expect(view.canManageMembers).toBe(false);
-    expect(view.canRestrict).toBe(false);
   });
 
   it("does not let a manager change their own level", () => {
@@ -114,25 +113,28 @@ describe("buildAccessView", () => {
     expect(buildAccessView(access({ ownCapabilities: ["invite"] }))).toMatchObject({
       canInvite: true,
       canManageMembers: false,
-      canRestrict: false,
     });
     expect(buildAccessView(access({ ownCapabilities: [], isOwner: true }))).toMatchObject({
       canInvite: true,
       canManageMembers: true,
-      canRestrict: true,
       canStopSharing: true,
     });
   });
 
   it("grants nothing on a private scope", () => {
     const view = buildAccessView(access({ sharing: "private", ownCapabilities: [], members: [], invitations: [] }));
-    expect(view).toMatchObject({ rows: [], canInvite: false, canRestrict: false, canStopSharing: false });
+    expect(view).toMatchObject({ rows: [], canInvite: false, canStopSharing: false });
   });
 
-  it("shows general access only where people come from a parent or the list is explicit", () => {
+  it("shows general access only for a child space, read-only with its fixed mode", () => {
     expect(buildAccessView(access({ members: [member({ personKey: "a" })] })).showGeneralAccess).toBe(false);
-    expect(buildAccessView(access({ members: [member({ personKey: "a", source: "inherited" })] })).showGeneralAccess).toBe(true);
-    expect(buildAccessView(access({ restricted: true })).showGeneralAccess).toBe(true);
+    expect(buildAccessView(access({ members: [member({ personKey: "a", source: "inherited" })] })).showGeneralAccess).toBe(false);
+    expect(buildAccessView(access({ restricted: true, isChild: true }))).toMatchObject({ showGeneralAccess: true, restricted: true });
+    expect(buildAccessView(access({ isChild: true }))).toMatchObject({ showGeneralAccess: true, restricted: false });
+  });
+
+  it("offers no way to flip the membership of a space", () => {
+    expect(Object.keys(buildAccessView(access({ isChild: true, isOwner: true })))).not.toContain("canRestrict");
   });
 
   it("captions an inherited person with the parent title and keeps null when it is unknown", () => {

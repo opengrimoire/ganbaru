@@ -66,11 +66,13 @@
     return row?.name ?? t("collaboration.share.unknownPerson");
   });
   const canDismiss = $derived(access !== null && (access.sharing === "shared" || summary !== null));
-  const generalOptions = $derived([
-    {
-      value: GENERAL_INHERIT,
-      label: view?.parentTitle == null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", view.parentTitle), summary: t("collaboration.share.generalAccess.inheritSummary") },
-    { value: GENERAL_RESTRICTED, label: t("collaboration.share.generalAccess.restricted"), summary: t("collaboration.share.generalAccess.restrictedSummary") },
+  const choice = $derived(sharing.choice);
+  const membership = $derived(sharing.membership);
+  const parentTitle = $derived(choice !== null && choice.kind !== "none" ? choice.parentTitle : (view?.parentTitle ?? null));
+  const inheritLabel = $derived(parentTitle === null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", parentTitle));
+  const foundingOptions = $derived([
+    { value: GENERAL_INHERIT, label: inheritLabel, summary: t("collaboration.share.generalAccess.inheritSummary") },
+    { value: GENERAL_RESTRICTED, label: t("collaboration.share.generalAccess.restricted"), summary: t("collaboration.share.generalAccess.foundingRestrictedSummary") },
   ]);
 
   $effect(() => {
@@ -84,9 +86,8 @@
     sharing.submit(change);
   }
 
-  function chooseGeneralAccess(value: string): void {
-    const restricted = value === GENERAL_RESTRICTED;
-    if (view && restricted !== view.restricted) request({ kind: "setRestricted", restricted });
+  function chooseMembership(value: string): void {
+    sharing.chooseMembership(value === GENERAL_RESTRICTED ? "restricted" : "inherit");
   }
 </script>
 
@@ -143,12 +144,27 @@
               <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.personal")}</p>
             </section>
           {/if}
+          {#if choice !== null && choice.kind === "choose"}
+            <div class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</div>
+            <Select
+              value={membership === "restricted" ? GENERAL_RESTRICTED : GENERAL_INHERIT}
+              options={foundingOptions}
+              ariaLabel={t("collaboration.share.generalAccess.label")}
+              inline
+              showSelectedSummary={false}
+              disabled={sharing.busy}
+              class="w-full"
+              onChange={chooseMembership}
+            />
+          {:else if choice !== null && choice.kind === "blocked"}
+            <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.foundingBlocked")}</p>
+          {/if}
           <button
             type="button"
             class="inline-flex h-(--control-height) w-fit items-center gap-1.5 rounded-floating-item bg-primary px-3 text-panel-detail font-medium text-primary-foreground disabled:opacity-40"
-            disabled={sharing.busy || summary === null}
+            disabled={sharing.busy || summary === null || choice?.kind === "blocked"}
             aria-busy={flow.phase === "submitting"}
-            onclick={() => request({ kind: "share" })}
+            onclick={() => request({ kind: "share", membership })}
           >
             <Share2 size={14} /><span>{t("collaboration.share.shareAction")}</span>
           </button>
@@ -193,16 +209,11 @@
 
         {#if view.showGeneralAccess}
           <div class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</div>
-          <Select
-            value={view.restricted ? GENERAL_RESTRICTED : GENERAL_INHERIT}
-            options={generalOptions}
-            ariaLabel={t("collaboration.share.generalAccess.label")}
-            inline
-            showSelectedSummary={false}
-            disabled={!view.canRestrict || sharing.busy}
-            class="w-full"
-            onChange={chooseGeneralAccess}
-          />
+          <div class="flex flex-col text-panel" role="group" aria-label={t("collaboration.share.generalAccess.label")}>
+            <span>{view.restricted ? t("collaboration.share.generalAccess.restricted") : inheritLabel}</span>
+            <span class="text-panel-detail text-muted-foreground">{view.restricted ? t("collaboration.share.generalAccess.restrictedSummary") : t("collaboration.share.generalAccess.inheritSummary")}</span>
+            <span class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.fixed")}</span>
+          </div>
         {/if}
 
         {#if view.canStopSharing}

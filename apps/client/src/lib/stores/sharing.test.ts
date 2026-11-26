@@ -56,6 +56,8 @@ function privateAccess(): ScopeAccess {
 const counts = { pages: 1, tasks: 2, channels: 0, files: 0, assetBytes: 0 };
 
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
+const insideGarden = { ...projectOne, parent: { title: "Garden", foundable: true } } as const;
+const insideElsewhere = { ...projectOne, parent: { title: "Garden", foundable: false } } as const;
 const projectTwo = { scope: { kind: "project", rootKey: "p2" }, title: "Kitchen" } as const;
 
 async function sharing() {
@@ -144,17 +146,72 @@ describe("sharing store", () => {
     store.close();
   });
 
-  it("uses the access that the restricted command returns without another read", async () => {
-    api.loadScopeAccess.mockResolvedValue(access());
-    api.setScopeRestricted.mockResolvedValue(access(true));
+  it("founds a restricted child through the restricted command and uses the access it returns", async () => {
+    api.loadScopeAccess.mockResolvedValue(privateAccess());
+    api.shareSummary.mockResolvedValue(counts);
+    api.setScopeRestricted.mockResolvedValue({ ...access(true), isChild: true });
     const store = await sharing();
-    store.open(projectOne);
+    store.open(insideGarden);
     await settle();
-    store.submit({ kind: "setRestricted", restricted: true });
+    expect(store.choice).toEqual({ kind: "choose", parentTitle: "Garden" });
+    store.chooseMembership("restricted");
+    expect(store.membership).toBe("restricted");
+    store.submit({ kind: "share", membership: store.membership });
     await settle();
-    expect(api.setScopeRestricted).toHaveBeenCalledWith(projectOne.scope, true);
+    expect(api.setScopeRestricted).toHaveBeenCalledWith(insideGarden.scope, true);
+    expect(api.shareScope).not.toHaveBeenCalled();
     expect(api.loadScopeAccess).toHaveBeenCalledTimes(1);
-    expect(store.access?.restricted).toBe(true);
+    expect(store.access).toMatchObject({ restricted: true, isChild: true });
+    store.close();
+  });
+
+  it("founds an inherit child through the share command", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValueOnce({ ...access(), isChild: true });
+    api.shareSummary.mockResolvedValue(counts);
+    api.shareScope.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(insideGarden);
+    await settle();
+    store.submit({ kind: "share", membership: store.membership });
+    await settle();
+    expect(api.shareScope).toHaveBeenCalledWith(insideGarden.scope);
+    expect(api.setScopeRestricted).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("never founds or flips from a device that cannot found the child", async () => {
+    api.loadScopeAccess.mockResolvedValue(privateAccess());
+    api.shareSummary.mockResolvedValue(counts);
+    const store = await sharing();
+    store.open(insideElsewhere);
+    await settle();
+    expect(store.choice).toEqual({ kind: "blocked", parentTitle: "Garden" });
+    store.chooseMembership("restricted");
+    expect(store.membership).toBe("inherit");
+    store.submit({ kind: "share", membership: "inherit" });
+    store.submit({ kind: "share", membership: "restricted" });
+    await settle();
+    expect(api.shareScope).not.toHaveBeenCalled();
+    expect(api.setScopeRestricted).not.toHaveBeenCalled();
+    expect(store.state.phase).toBe("summary");
+    store.close();
+  });
+
+  it("keeps the restricted choice when founding fails and retries the same command", async () => {
+    api.loadScopeAccess.mockResolvedValue(privateAccess());
+    api.shareSummary.mockResolvedValue(counts);
+    api.setScopeRestricted.mockRejectedValueOnce({ code: "not_permitted", message: "x" }).mockResolvedValueOnce({ ...access(true), isChild: true });
+    const store = await sharing();
+    store.open(insideGarden);
+    await settle();
+    store.chooseMembership("restricted");
+    store.submit({ kind: "share", membership: "restricted" });
+    await settle();
+    expect(store.state).toMatchObject({ phase: "failed", error: { code: "not_permitted" } });
+    store.retry();
+    await settle();
+    expect(api.setScopeRestricted).toHaveBeenCalledTimes(2);
+    expect(store.state.phase).toBe("ready");
     store.close();
   });
 
@@ -238,7 +295,7 @@ describe("sharing store", () => {
     expect(api.shareSummary).toHaveBeenCalledWith(projectOne.scope);
     expect(store.state.phase).toBe("summary");
     expect(store.summary).toEqual(counts);
-    store.submit({ kind: "share" });
+    store.submit({ kind: "share", membership: "inherit" });
     await settle();
     expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope);
     expect(store.state.phase).toBe("ready");
@@ -252,7 +309,7 @@ describe("sharing store", () => {
     store.open(projectOne);
     await settle();
     expect(store.state).toMatchObject({ phase: "failed", error: { code: "failed" } });
-    store.submit({ kind: "share" });
+    store.submit({ kind: "share", membership: "inherit" });
     expect(api.shareScope).not.toHaveBeenCalled();
     store.retry();
     await settle();

@@ -53,10 +53,8 @@ export interface AccessView {
   rows: AccessRow[];
   canInvite: boolean;
   canManageMembers: boolean;
-  /** Whether the viewer may switch between inheriting and an explicit list of people. */
-  canRestrict: boolean;
   canStopSharing: boolean;
-  /** Shown only for a shared scope that reaches people through its parent or holds an explicit list instead. */
+  /** Shown, read-only, for a shared child space: who can open it is fixed when it is founded. */
   showGeneralAccess: boolean;
   restricted: boolean;
   /** Whether this device anchors the scope; invitations, stopping the share, and ownership transfer need it. */
@@ -159,7 +157,6 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
 export function buildAccessView(access: ScopeAccess): AccessView {
   const canManageMembers = holds(access, "manage_members");
   const canInvite = canManageMembers || holds(access, "invite");
-  const canRestrict = holds(access, "manage_space");
   const canTransfer = access.isOwner;
   const memberKeys = new Set(access.members.map((member) => member.personKey));
   const rows = [
@@ -174,9 +171,8 @@ export function buildAccessView(access: ScopeAccess): AccessView {
     rows,
     canInvite: shared && canInvite,
     canManageMembers,
-    canRestrict: shared && canRestrict,
     canStopSharing: shared && access.isOwner,
-    showGeneralAccess: shared && (access.restricted || access.isChild || rows.some((row) => row.kind === "inherited")),
+    showGeneralAccess: shared && access.isChild,
     restricted: access.restricted,
     anchoredHere: access.anchoredHere,
     isChild: access.isChild,

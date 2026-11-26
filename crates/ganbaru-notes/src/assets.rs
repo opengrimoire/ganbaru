@@ -164,6 +164,9 @@ async fn derive_shared_asset_tx(
     let Ok(kind) = validate_managed_asset(&derived) else {
         return Ok(());
     };
+    if !names_its_own_file(&derived) {
+        return Ok(());
+    }
     sqlx::query(
         "INSERT INTO notes_assets (
             id, asset_path, kind, source_type, original_name, content_type, byte_size, sha256,
@@ -190,6 +193,18 @@ async fn derive_shared_asset_tx(
     .await
     .map_err(|e| format!("record shared notes asset: {e}"))?;
     Ok(())
+}
+
+/// Whether `asset`'s path is the file sync stores its bytes under, `{sha256}.{ext}` with the
+/// extension of its content type, so a reference cannot pair one file with another digest or a
+/// content type that contradicts the file's name.
+fn names_its_own_file(asset: &ManagedAssetWrite<'_>) -> bool {
+    let relative_path = asset.relative_path.trim();
+    let Some((directory, file)) = relative_path.rsplit_once('/') else {
+        return false;
+    };
+    ganbaru_sync::assets::file_name(asset.sha256.trim(), asset.content_type.trim())
+        .is_ok_and(|expected| expected == file && !directory.is_empty())
 }
 
 /// The asset row `asset` names, recorded first on a local write. A sync apply resolves only a

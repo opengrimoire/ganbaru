@@ -775,3 +775,28 @@ fn every_notes_command_is_guarded_or_named_as_writing_no_shared_row() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_notion_import_under_a_shared_page_names_the_importer_as_comment_author() {
+    use crate::notes::notion_comment_authors;
+    use ganbaru_notes::transfers::notion_api_import::NotionCommentAuthors;
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    assert_eq!(
+        notion_comment_authors(&pool, &[Item::page("mine")])
+            .await
+            .unwrap(),
+        NotionCommentAuthors::Source
+    );
+    assert_eq!(
+        notion_comment_authors(&pool, &[]).await.unwrap(),
+        NotionCommentAuthors::Source
+    );
+    assert_eq!(
+        notion_comment_authors(&pool, &[Item::page("mine"), Item::page("n2")])
+            .await
+            .unwrap(),
+        NotionCommentAuthors::Importer
+    );
+}

@@ -1053,37 +1053,68 @@ fn a_replicated_block_of_a_shared_space_records_the_asset_row_its_file_names() {
     });
 }
 
+/// Rewrites `from` to `to` in the stored image block as a remote writer's sealed row would carry
+/// it, then homes the block in a shared space and refreshes its references.
+async fn forge_shared_block(pool: &SqlitePool, from: &str, to: &str) {
+    set_applying(pool, true).await;
+    sqlx::query(
+        "UPDATE notes_blocks
+         SET attrs = replace(attrs, ?1, ?2), text = replace(text, ?1, ?2)
+         WHERE id = ?3",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(BLOCK_D)
+    .execute(pool)
+    .await
+    .unwrap();
+    set_applying(pool, false).await;
+    let stored: String =
+        sqlx::query_scalar("SELECT json_patch(attrs, text) FROM notes_blocks WHERE id = ?")
+            .bind(BLOCK_D)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(stored.contains(to), "the forged value is stored: {stored}");
+    home_in_shared_space(pool, BLOCKS_TABLE, BLOCK_D).await;
+    refresh_block(pool, BLOCK_D).await;
+}
+
 #[test]
 fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_an_invalid_file() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         image_block_without_its_asset_row(&pool, &"b".repeat(64)).await;
-        // A remote writer seals a content type Notes refuses.
-        set_applying(&pool, true).await;
-        sqlx::query(
-            "UPDATE notes_blocks
-             SET attrs = replace(attrs, 'image/png', 'image/svg+xml'),
-                 text = replace(text, 'image/png', 'image/svg+xml')
-             WHERE id = ?",
-        )
-        .bind(BLOCK_D)
-        .execute(&pool)
-        .await
-        .unwrap();
-        set_applying(&pool, false).await;
-        let attrs: String =
-            sqlx::query_scalar("SELECT json_patch(attrs, text) FROM notes_blocks WHERE id = ?")
-                .bind(BLOCK_D)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(
-            attrs.contains("image/svg+xml"),
-            "the forged type is stored: {attrs}"
-        );
+        forge_shared_block(&pool, "image/png", "image/svg+xml").await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+    });
+}
 
-        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
-        refresh_block(&pool, BLOCK_D).await;
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_a_digest_its_path_lacks() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        let digest = "b".repeat(64);
+        image_block_without_its_asset_row(&pool, &digest).await;
+        let forged = "c".repeat(64);
+        forge_shared_block(
+            &pool,
+            &format!("\"sha256\":\"{digest}\""),
+            &format!("\"sha256\":\"{forged}\""),
+        )
+        .await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+    });
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_a_type_its_path_contradicts() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        image_block_without_its_asset_row(&pool, &"b".repeat(64)).await;
+        forge_shared_block(&pool, "image/png", "text/html").await;
         assert!(asset_rows(&pool).await.is_empty());
         assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
     });

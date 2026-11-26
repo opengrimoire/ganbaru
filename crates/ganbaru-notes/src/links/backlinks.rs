@@ -258,7 +258,11 @@ async fn append_block_entries(
 
         let payload: Value = serde_json::from_str(&row.payload)
             .map_err(|e| format!("parse notes backlink block payload: {e}"))?;
-        let references = extract_references(&payload, ReferenceSourceKind::Block, link_resolver);
+        let references = extract_references(
+            &payload,
+            ReferenceSourceKind::Block,
+            link_resolver.on_page(&row.page_id),
+        );
         push_source_references(
             entries,
             SourceBacklinkEntry {
@@ -302,8 +306,11 @@ async fn append_comment_entries(
     for row in rows {
         let rich_text: Value = serde_json::from_str(&row.rich_text)
             .map_err(|e| format!("parse notes backlink comment rich_text: {e}"))?;
-        let references =
-            extract_references(&rich_text, ReferenceSourceKind::Comment, link_resolver);
+        let references = extract_references(
+            &rich_text,
+            ReferenceSourceKind::Comment,
+            link_resolver.on_page(&row.page_id),
+        );
         push_source_references(
             entries,
             SourceBacklinkEntry {
@@ -395,7 +402,7 @@ fn push_source_references(
 fn extract_references(
     value: &Value,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
 ) -> Vec<ExtractedReference> {
     let mut references = Vec::new();
     collect_references(value, source, link_resolver, &mut references);
@@ -405,7 +412,7 @@ fn extract_references(
 fn collect_references(
     value: &Value,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
     references: &mut Vec<ExtractedReference>,
 ) {
     match value {
@@ -495,7 +502,7 @@ fn push_notes_link_references(
     references: &mut Vec<ExtractedReference>,
     url: &str,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
 ) {
     for page_id in crate::links::page_ids_from_local_notes_url(url, link_resolver) {
         references.push(ExtractedReference::page(

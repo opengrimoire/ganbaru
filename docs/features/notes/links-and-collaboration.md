@@ -18,7 +18,7 @@ External links, including bookmark, embed, link preview, and media block URLs an
 
 Local Notes links resolve to stable page identities when known. Aliases provide alternate names for pages and database rows without changing the canonical title.
 
-Title and alias resolution can help migrate imported or typed links, but once a target is chosen the source should store stable identity. Ambiguous matches remain unresolved rather than selecting whichever title appears first.
+Title and alias resolution can help migrate imported or typed links, but once a target is chosen the source should store stable identity. Ambiguous matches remain unresolved rather than selecting whichever title appears first. A name resolves only within the space of the page holding the link, so a link in a shared page never reaches a reader's personal page and every member resolves it alike; resolving an unresolved link accepts only a page of that space.
 
 ## Backlinks
 

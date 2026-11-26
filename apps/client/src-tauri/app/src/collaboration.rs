@@ -261,4 +261,6 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
 }
 
 #[cfg(test)]
+mod flow_tests;
+#[cfg(test)]
 mod tests;

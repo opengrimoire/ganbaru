@@ -18,7 +18,7 @@ mod contests;
 pub(crate) mod devices;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
-mod host;
+pub(crate) mod host;
 pub(crate) mod key_protection;
 mod recovery;
 mod recovery_kit;

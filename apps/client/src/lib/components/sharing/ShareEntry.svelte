@@ -57,8 +57,9 @@
 
   let read = $state<AccessRead>(IDLE_ACCESS_READ);
   let nextToken = 0;
-  let dialogOpen = $state(false);
-  let failureOpen = $state(false);
+  /** What the entry has open: the Share dialog, or the notice of a failed read in a toolbar. */
+  type EntryOpen = "none" | "dialog" | "failure";
+  let open = $state<EntryOpen>("none");
   let shareButton = $state<HTMLButtonElement | null>(null);
   let failureButton = $state<HTMLButtonElement | null>(null);
   let failurePanel = $state<HTMLDivElement | null>(null);
@@ -70,6 +71,8 @@
     return loadScopeAccess(target).then(
       (access) => {
         read = settleAccessRead(read, target, token, { ok: true, access });
+        // The failure notice belongs to the failed read, so an answer that lands closes it.
+        if (read.phase === "loaded" && open === "failure") open = "none";
         return read.phase === "loaded";
       },
       (error: unknown) => {
@@ -83,7 +86,7 @@
   async function retryInPlace(): Promise<boolean> {
     const landed = await load(scope);
     if (landed) {
-      failureOpen = false;
+      open = "none";
       await tick();
       shareButton?.focus();
     }
@@ -92,19 +95,19 @@
 
   /** Opens the failure notice and moves focus into it, since the portal puts it outside the toolbar's tab order. */
   async function toggleFailure(): Promise<void> {
-    failureOpen = !failureOpen;
-    if (!failureOpen) return;
+    open = open === "failure" ? "none" : "failure";
+    if (open !== "failure") return;
     await tick();
     failurePanel?.focus();
   }
 
   function closeFailure(): void {
-    failureOpen = false;
+    open = "none";
     failureButton?.focus();
   }
 
   function closeDialog(): void {
-    dialogOpen = false;
+    open = "none";
     void load(scope);
   }
 
@@ -112,8 +115,7 @@
     const target: ScopeRef = { kind: scope.kind, rootKey: scope.rootKey };
     untrack(() => {
       if (read.phase !== "idle" && sameScope(read.scope, target)) return;
-      dialogOpen = false;
-      failureOpen = false;
+      open = "none";
       void load(target);
     });
   });
@@ -121,7 +123,7 @@
   // A change from another device or the inbox, such as someone joining, updates the stack while the dialog is closed.
   let disposed = false;
   let unlisten: (() => void) | null = null;
-  onCollaborationChanged(() => { if (!dialogOpen) void load(scope); }).then(
+  onCollaborationChanged(() => { if (open !== "dialog") void load(scope); }).then(
     (stop) => { if (disposed) stop(); else unlisten = stop; },
     (error: unknown) => console.error("Listen for sharing changes failed", error),
   );
@@ -133,8 +135,6 @@
   const view = $derived(shareEntryView(read));
   const failureMessage = $derived(view.failure === null ? null : t(`collaboration.share.error.${view.failure}`));
   $effect(() => { visible = view.showButton || failureMessage !== null; });
-  // The failure notice belongs to the failed read; once an answer lands it closes.
-  $effect(() => { if (failureMessage === null) failureOpen = false; });
 </script>
 
 {#if view.showButton}
@@ -157,13 +157,13 @@
   <button
     bind:this={shareButton}
     type="button"
-    class={cn(buttonClass(dialogOpen), labeled && "gap-1.5")}
+    class={cn(buttonClass(open === "dialog"), labeled && "gap-1.5")}
     aria-label={labeled ? undefined : t("collaboration.share.title")}
     data-app-tooltip={labeled ? undefined : t("collaboration.share.title")}
     aria-haspopup="dialog"
-    aria-expanded={dialogOpen}
+    aria-expanded={open === "dialog"}
     data-share-entry
-    onclick={() => { dialogOpen = !dialogOpen; }}
+    onclick={() => { open = open === "dialog" ? "none" : "dialog"; }}
   >
     <Share2 size={iconSize} strokeWidth={iconStrokeWidth} />
     {#if labeled}<span>{t("collaboration.share.title")}</span>{/if}
@@ -174,20 +174,20 @@
   <button
     bind:this={failureButton}
     type="button"
-    class={cn(buttonClass(failureOpen), "text-muted-foreground")}
+    class={cn(buttonClass(open === "failure"), "text-muted-foreground")}
     aria-label={t("collaboration.indicators.shareFailed")}
     data-app-tooltip={t("collaboration.indicators.shareFailed")}
     aria-haspopup="dialog"
-    aria-expanded={failureOpen}
+    aria-expanded={open === "failure"}
     data-share-entry-failed
     onclick={toggleFailure}
   >
     <CircleAlert size={iconSize} strokeWidth={iconStrokeWidth} />
   </button>
-  {#if failureOpen && failureButton !== null}
+  {#if open === "failure" && failureButton !== null}
     <div
       use:portal={failureButton.closest<HTMLElement>("[data-floating-root]") ?? "body"}
-      use:anchoredPopover={{ anchor: failureButton, horizontalAlign: "end", onOutside: () => { failureOpen = false; } }}
+      use:anchoredPopover={{ anchor: failureButton, horizontalAlign: "end", onOutside: () => { open = "none"; } }}
       class="surface-floating surface-floating-body fixed z-90 w-floating"
       role="dialog"
       aria-label={t("collaboration.indicators.shareFailed")}
@@ -205,6 +205,6 @@
   {/if}
 {/if}
 
-{#if dialogOpen}
+{#if open === "dialog"}
   <ShareDialog anchor={shareButton} target={{ scope, title, parent }} {mobileLayout} onClose={closeDialog} />
 {/if}

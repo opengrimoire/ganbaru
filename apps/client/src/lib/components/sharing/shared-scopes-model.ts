@@ -181,7 +181,8 @@ export type SharedWithMeEntry =
  * Scopes the rows to one sidebar. `isHere` says whether the sidebar lists the root now, such as a page of the open
  * project. A joined root listed here opens; a root held without its project belongs to no sidebar, so it informs in
  * each one; any other root belongs to another sidebar (another project, or one that is archived, trashed, or still
- * loading) and is left out, so no row looks tappable and does nothing. Joining rows hold nothing yet and inform.
+ * loading) and is left out, so no row looks tappable and does nothing. Joining rows hold nothing yet, and an ended
+ * root may no longer exist on this device, so both inform in every sidebar of their kind.
  */
 export function sharedWithMeEntries(
   rows: readonly SharedWithMeRow[],
@@ -193,11 +194,14 @@ export function sharedWithMeEntries(
       entries.push({ action: "inform", row, note: "joining" });
       continue;
     }
+    if (row.status === "ended") {
+      entries.push({ action: "inform", row, note: "ended" });
+      continue;
+    }
     const held: HeldSharedWithMeRow = { ...row, rootKey: row.rootKey };
     const here = isHere(held);
     if (!here && !row.heldWithoutParent) continue;
-    if (row.status === "ended") entries.push({ action: "inform", row, note: "ended" });
-    else if (here) entries.push({ action: "open", row: held });
+    if (here) entries.push({ action: "open", row: held });
     else entries.push({ action: "inform", row, note: "notOpenable" });
   }
   return entries;

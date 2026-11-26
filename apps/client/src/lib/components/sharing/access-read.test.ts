@@ -82,14 +82,13 @@ describe("share entry view", () => {
   it("keeps a failure in place while its retry runs, then clears it once the answer lands", () => {
     const failed = settleAccessRead(beginAccessRead(IDLE_ACCESS_READ, page, 1), page, 1, { ok: false, code: "failed" });
     const retrying = beginAccessRead(failed, page, 2);
-    expect(shareEntryView(retrying)).toMatchObject({ failure: "failed", retrying: true, showButton: false, access: null });
-    expect(shareEntryView(failed).retrying).toBe(false);
-    expect(shareEntryView(settleAccessRead(retrying, page, 2, { ok: true, access: access() }))).toMatchObject({ failure: null, retrying: false, showButton: true });
-    expect(shareEntryView(beginAccessRead(failed, other, 2))).toMatchObject({ failure: null, retrying: false });
+    expect(shareEntryView(retrying)).toMatchObject({ failure: "failed", showButton: false, access: null });
+    expect(shareEntryView(settleAccessRead(retrying, page, 2, { ok: true, access: access() }))).toMatchObject({ failure: null, showButton: true });
+    expect(shareEntryView(beginAccessRead(failed, other, 2))).toMatchObject({ failure: null });
   });
 
-  it("never reports a retry for a reload of a loaded scope", () => {
-    expect(shareEntryView(beginAccessRead(loaded(access()), page, 2)).retrying).toBe(false);
+  it("shows no failure while a loaded scope reloads", () => {
+    expect(shareEntryView(beginAccessRead(loaded(access()), page, 2))).toMatchObject({ failure: null, showButton: true });
   });
 
   it("stacks the other active people and counts the ones it leaves out", () => {

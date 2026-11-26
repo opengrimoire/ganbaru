@@ -43,8 +43,6 @@ export interface ShareEntryView {
   showButton: boolean;
   /** A failed read to show with a retry, kept while that retry runs; null when there is none or when this device never shares. */
   failure: CollaborationErrorCode | null;
-  /** Whether a retry of `failure` is running. */
-  retrying: boolean;
   /** Up to `limit` other people with active access, for the avatar stack. */
   people: ScopeMember[];
   /** How many other people with active access the stack leaves out. */
@@ -68,7 +66,6 @@ export function shareEntryView(read: AccessRead, limit = AVATAR_STACK_LIMIT): Sh
     access,
     showButton: access !== null && offersShareEntry(access),
     failure,
-    retrying: failure !== null && read.phase === "loading",
     people: others.slice(0, limit),
     morePeople: Math.max(others.length - limit, 0),
   };

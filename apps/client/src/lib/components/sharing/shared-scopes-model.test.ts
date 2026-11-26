@@ -173,12 +173,13 @@ describe("sharedWithMeEntries", () => {
     ["notes_page"],
   );
 
-  it("opens rows this sidebar holds and leaves rows another sidebar holds to it", () => {
+  it("opens rows this sidebar holds, leaves rows another sidebar holds to it, and keeps every ended row as text", () => {
     const entries = sharedWithMeEntries(rows, (row) => row.rootKey === "here");
     expect(entries.map((entry) => [entry.row.key, entry.action, entry.action === "inform" ? entry.note : null])).toEqual([
       ["root:notes_page:here", "open", null],
       ["root:notes_page:shell", "inform", "notOpenable"],
       ["root:notes_page:gone", "inform", "ended"],
+      ["root:notes_page:gone-elsewhere", "inform", "ended"],
       ["joining:0123456789abcdef0123456789abcdef", "inform", "joining"],
     ]);
   });

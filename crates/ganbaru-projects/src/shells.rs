@@ -5,6 +5,7 @@
 //! icon, and color of the ancestor when the space owner chose to show it (see `collab_scope_context`). A shell is
 //! never sealed or sent, so each device derives its own, and a snapshot copy resets the table.
 
+use ganbaru_sync_contracts::SpaceId;
 use sqlx::{FromRow, SqliteConnection};
 
 /// What kind of shared root a shell stands for.
@@ -184,4 +185,43 @@ pub async fn list_shells(conn: &mut SqliteConnection) -> Result<Vec<Shell>, Stri
     .into_iter()
     .map(ShellRow::into_shell)
     .collect()
+}
+
+/// Creates or updates the shell of `root_id` from the scope context of `space`, showing the nearest
+/// ancestor its managers published, or nothing above the root when they published none. The caller
+/// decides that the person needs a shell for the root.
+pub async fn fill_shell_from_scope_context(
+    conn: &mut SqliteConnection,
+    root_id: &str,
+    root_kind: ShellRootKind,
+    space: &SpaceId,
+) -> Result<Shell, String> {
+    let nearest: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT kind, title, icon, color FROM collab_scope_context
+         WHERE space_id = ? AND position = 0",
+    )
+    .bind(space.to_hex())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("load scope context: {e}"))?;
+    let context = nearest
+        .map(|(kind, title, icon, color)| {
+            Ok::<_, String>(ShellContext {
+                kind: ShellContextKind::parse(&kind)?,
+                title,
+                icon,
+                color: color
+                    .map(u8::try_from)
+                    .transpose()
+                    .map_err(|e| format!("scope context color: {e}"))?,
+            })
+        })
+        .transpose()?;
+    let shell = Shell {
+        root_id: root_id.to_owned(),
+        root_kind,
+        context,
+    };
+    upsert_shell(conn, &shell).await?;
+    Ok(shell)
 }

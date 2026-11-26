@@ -999,3 +999,10 @@ table 450 collab_space_members replicated key sync_key rule any
   group 2 register
   scope in space space_id
   write member author person_id
+table 451 collab_scope_context replicated key sync_key rule any
+  derived key exists 2 inputs space_id,position prefix scope-context
+  group 0 immutable space_id:text(..=32) position:integer(0..=3)
+  group 1 register kind:text(..=12) title:trimmed_text(1..=200) icon:optional_text(..=128) color:optional_integer(0..=31)
+  group 2 register
+  scope in space space_id
+  write manage_space

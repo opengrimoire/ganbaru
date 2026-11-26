@@ -10,5 +10,6 @@ mod join;
 mod messages;
 mod people;
 mod resend;
+mod scope_context;
 mod space_read;
 mod store;

@@ -6,12 +6,19 @@
 //! device of the person sees the same invitations and joins. The record is written once; the
 //! state merges by its rank, so a handled invitation or code never returns to waiting on any
 //! device.
+//!
+//! `collab_space_members` (table 450) and `collab_scope_context` (table 451) live in the space
+//! their `space_id` column names.
 
+use ganbaru_sync_contracts::bounds::{
+    MAX_SCOPE_CONTEXT_ANCESTORS, MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_ICON_CHARS,
+    MAX_SCOPE_CONTEXT_TITLE_CHARS,
+};
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::domains::collaboration::{
-    MAX_KIND_CHARS, MAX_MEMBER_NAME_CHARS, MAX_PERSON_ID_CHARS, MAX_RECORD_CHARS,
-    MAX_RECORD_KEY_CHARS, MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
+    MAX_CONTEXT_KIND_CHARS, MAX_KIND_CHARS, MAX_MEMBER_NAME_CHARS, MAX_PERSON_ID_CHARS,
+    MAX_RECORD_CHARS, MAX_RECORD_KEY_CHARS, MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
 };
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
@@ -30,8 +37,14 @@ pub const RECORDS_TABLE: TableId = TableId(449);
 /// `collab_space_members`.
 pub const MEMBERS_TABLE: TableId = TableId(450);
 
+/// `collab_scope_context`.
+pub const SCOPE_CONTEXT_TABLE: TableId = TableId(451);
+
 /// Prefix of member directory keys, over the space and the person id.
 pub const MEMBER_KEY_PREFIX: &str = "space-member";
+
+/// Prefix of scope context keys, over the space and the ancestor position.
+pub use ganbaru_sync_contracts::SCOPE_CONTEXT_KEY_PREFIX;
 
 /// Collaboration record field groups.
 pub mod group {
@@ -51,6 +64,18 @@ pub mod member_group {
     pub const IDENTITY: GroupId = group_id(0);
     /// `name` and `hue`.
     pub const PROFILE: GroupId = group_id(1);
+    /// Whether the row exists.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Scope context field groups.
+pub mod context_group {
+    use super::{GroupId, group_id};
+
+    /// `space_id` and `position`, which the key derives from.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `kind`, `title`, `icon`, and `color` of the ancestor.
+    pub const ANCESTOR: GroupId = group_id(1);
     /// Whether the row exists.
     pub const EXISTS: GroupId = group_id(2);
 }
@@ -182,6 +207,77 @@ pub const MEMBERS: TableSpec = TableSpec {
     ..RECORDS
 };
 
+/// `collab_scope_context`: the kind, title, icon, and color of the nearest ancestors of a shared
+/// root that the space's managers choose to show, one row per space and position, nearest at 0.
+/// A member who cannot see the ancestors still gets a place to show the shared root.
+pub const SCOPE_CONTEXT: TableSpec = TableSpec {
+    id: SCOPE_CONTEXT_TABLE,
+    name: "collab_scope_context",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        group(
+            context_group::IDENTITY,
+            "identity",
+            MergeKind::Immutable,
+            &[
+                text("space_id", MAX_SPACE_ID_CHARS),
+                ColumnSpec {
+                    name: "position",
+                    ty: ColumnType::Integer {
+                        min: 0,
+                        max: MAX_SCOPE_CONTEXT_ANCESTORS as i64 - 1,
+                    },
+                },
+            ],
+        ),
+        group(
+            context_group::ANCESTOR,
+            "ancestor",
+            MergeKind::Register,
+            &[
+                text("kind", MAX_CONTEXT_KIND_CHARS),
+                ColumnSpec {
+                    name: "title",
+                    ty: ColumnType::TrimmedText {
+                        min_chars: 1,
+                        max_chars: MAX_SCOPE_CONTEXT_TITLE_CHARS,
+                    },
+                },
+                ColumnSpec {
+                    name: "icon",
+                    ty: ColumnType::OptionalText {
+                        max_chars: MAX_SCOPE_CONTEXT_ICON_CHARS,
+                    },
+                },
+                ColumnSpec {
+                    name: "color",
+                    ty: ColumnType::OptionalInteger {
+                        min: 0,
+                        max: MAX_SCOPE_CONTEXT_COLOR as i64,
+                    },
+                },
+            ],
+        ),
+        group(context_group::EXISTS, "exists", MergeKind::Register, &[]),
+    ],
+    triggers: &[
+        DomainTrigger {
+            name: "collab_scope_context_sync_key_insert",
+            policy: TriggerPolicy::ApplierVisible,
+        },
+        DomainTrigger {
+            name: "collab_scope_context_sync_key_update",
+            policy: TriggerPolicy::ApplierVisible,
+        },
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: context_group::EXISTS,
+        prefix: Some(SCOPE_CONTEXT_KEY_PREFIX),
+        key_inputs: &["space_id", "position"],
+    }),
+    ..MEMBERS
+};
+
 /// A device table without domain triggers: the join schedules only the device that issued or
 /// accepted an invitation keeps.
 const fn device(name: &'static str) -> DeviceTable {
@@ -200,7 +296,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         first: 449,
         last: 479,
     },
-    tables: &[RECORDS, MEMBERS],
+    tables: &[RECORDS, MEMBERS, SCOPE_CONTEXT],
     derived: &[],
     local: &[
         device("collaboration_regrants"),

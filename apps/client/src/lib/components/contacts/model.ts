@@ -49,56 +49,6 @@ export type MemberRole = (typeof MEMBER_ROLES)[number];
 /** Roles a person can be invited with; ownership is transferred, never granted through an invitation. */
 export const INVITABLE_MEMBER_ROLES = ["administrator", "member", "guest", "custom"] as const;
 
-export const MEMBER_CAPABILITY_GROUPS = ["conversation", "content", "management"] as const;
-export type MemberCapabilityGroup = (typeof MEMBER_CAPABILITY_GROUPS)[number];
-
-export const MEMBER_CAPABILITIES = [
-  { id: "readHistory", group: "conversation" },
-  { id: "participate", group: "conversation" },
-  { id: "assignWork", group: "conversation" },
-  { id: "editNotes", group: "content" },
-  { id: "editTasks", group: "content" },
-  { id: "editEvents", group: "content" },
-  { id: "sharePages", group: "content" },
-  { id: "manageChannels", group: "management" },
-  { id: "manageMembers", group: "management" },
-  { id: "manageAgents", group: "management" },
-  { id: "editSpaceSettings", group: "management" },
-] as const satisfies readonly { id: string; group: MemberCapabilityGroup }[];
-export type MemberCapability = (typeof MEMBER_CAPABILITIES)[number]["id"];
-
-const ROLE_GROUPS: Record<Exclude<MemberRole, "guest">, readonly MemberCapabilityGroup[]> = {
-  owner: MEMBER_CAPABILITY_GROUPS,
-  administrator: MEMBER_CAPABILITY_GROUPS,
-  member: ["conversation", "content"],
-  custom: ["conversation", "content"],
-};
-
-const GUEST_CAPABILITIES: readonly MemberCapability[] = ["readHistory", "participate"];
-
-/** Capabilities a role preset grants. Custom starts from the Member preset so the matrix is never empty. */
-export function capabilitiesForRole(role: MemberRole): ReadonlySet<MemberCapability> {
-  if (role === "guest") return new Set(GUEST_CAPABILITIES);
-  const groups = new Set<MemberCapabilityGroup>(ROLE_GROUPS[role]);
-  return new Set(MEMBER_CAPABILITIES.filter((capability) => groups.has(capability.group)).map((capability) => capability.id));
-}
-
-export const INVITATION_HISTORY_BOUNDARIES = ["entire", "fromAcceptance"] as const;
-export type InvitationHistoryBoundary = (typeof INVITATION_HISTORY_BOUNDARIES)[number];
-
-export const INVITATION_STATES = ["pending", "accepted", "declined", "revoked", "expired"] as const;
-export type InvitationState = (typeof INVITATION_STATES)[number];
-
-export const INVITATION_SPACE_KINDS = ["group", "project", "channel", "page", "event", "conversation"] as const;
-export type InvitationSpaceKind = (typeof INVITATION_SPACE_KINDS)[number];
-
-/** A space an invitation targets, as shown in the invitation dialog. The id preselects it in the space picker. */
-export interface InvitationSpaceSummary {
-  readonly kind: InvitationSpaceKind;
-  readonly name: string;
-  readonly id?: string;
-}
-
 export const NOTES_SHARE_ROLES = ["view", "comment", "edit", "full"] as const;
 export type NotesShareRole = (typeof NOTES_SHARE_ROLES)[number];
 

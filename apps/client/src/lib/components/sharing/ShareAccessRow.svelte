@@ -1,188 +1,271 @@
 <script lang="ts">
-  import CalendarClock from "@lucide/svelte/icons/calendar-clock";
-  import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
+  import { tick } from "svelte";
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
+  import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { formatDateLabel } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { anchoredPopover } from "$lib/utils/anchored-popover";
+  import { focusFirstMenuItem } from "$lib/utils/menu-keyboard";
+  import { portal } from "$lib/utils/portal";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
   import { earliestEndDate, endDateToDisplayMs, endDateToTimestamp, timestampToEndDate } from "./end-date";
+  import type { RowAction, RowEditor } from "./row-editor";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
-  import type { ShareRequest } from "./sharing-flow";
 
   /**
-   * One person in the access list: avatar, name, a caption saying how they reach the scope, and the controls the
-   * viewer may use. Level changes, the end date, and removal live in one menu; nothing here is hover-only.
+   * One person in the access list, laid out like a Google Docs share row: avatar, name with a one-line caption under
+   * it, the level as a quiet picker, and the rarer actions behind an ellipsis menu. The row shows its own change
+   * running and its own error, so a failure stays next to the person it is about.
    */
   let {
     row,
-    busy,
-    anchoredHere,
+    displayName,
     grantableLevels,
     ownAccessEndsAt,
-    onRequest,
+    anchoredHere,
+    ownershipOffered,
+    disabled,
+    pending,
+    failure,
+    editor,
+    onEditorChange,
+    onAction,
   }: {
     row: AccessRow;
-    /** A change is running, so every control waits. */
-    busy: boolean;
-    /** Whether this device anchors the scope; ownership transfer needs it. */
-    anchoredHere: boolean;
+    /** The name to show, already resolved for the viewer's own row and for people no source names. */
+    displayName: string;
     /** Levels the viewer may grant, never above their own access. */
     grantableLevels: readonly GrantableAccessLevel[];
     /** When the viewer's own access ends; an end date offered here never goes past it. */
     ownAccessEndsAt: UtcTimestamp | null;
-    onRequest: (request: ShareRequest) => void;
+    /** Whether this device anchors the scope; ownership transfer needs it. */
+    anchoredHere: boolean;
+    /** An ownership offer to this person is waiting for their answer. */
+    ownershipOffered: boolean;
+    /** Another change is running, so the controls wait. */
+    disabled: boolean;
+    /** This row's change is the one running. */
+    pending: boolean;
+    /** This row's last change failed. */
+    failure: { message: string; onRetry: (() => void) | undefined; onDismiss: () => void } | null;
+    editor: RowEditor;
+    onEditorChange: (editor: RowEditor) => void;
+    onAction: (action: RowAction) => void;
   } = $props();
 
-  const AVATAR_SIZE = 26;
-  const ACTION_PREFIX = "action:";
-  const ACTION_REMOVE = `${ACTION_PREFIX}remove`;
-  const ACTION_WITHDRAW = `${ACTION_PREFIX}withdraw`;
-  const ACTION_TRANSFER = `${ACTION_PREFIX}transfer`;
-  const ACTION_END_DATE = `${ACTION_PREFIX}end-date`;
-  const ACTION_CLEAR_END_DATE = `${ACTION_PREFIX}clear-end-date`;
+  const AVATAR_SIZE = 28;
   const localization = getLocalization();
   const { t } = localization;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  let confirmingTransfer = $state(false);
-  let editingEndDate = $state(false);
-  let endDateDraft = $state("");
+  let menuButton = $state<HTMLButtonElement | null>(null);
+  let menuElement = $state<HTMLDivElement | null>(null);
 
-  const name = $derived(row.name ?? t("collaboration.share.unknownPerson"));
+  /** An opened menu takes the keyboard on its first row; the Share dialog routes arrows, Home, End, and Escape to it. */
+  $effect(() => {
+    const menu = menuElement;
+    if (menu === null) return;
+    focusFirstMenuItem(menu);
+    return () => {
+      // A menu closed by Escape or a row action leaves focus nowhere; hand it back to the row's button.
+      const active = document.activeElement;
+      if (active === null || active === document.body || menu.contains(active)) {
+        if (menuButton?.isConnected) menuButton.focus({ preventScroll: true });
+      }
+    };
+  });
+
   const currentLevel = $derived<GrantableAccessLevel | null>(
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
   );
   const endDate = $derived(row.accessEndsAt === null ? null : timestampToEndDate(row.accessEndsAt, timeZone));
-  const endDisplayMs = $derived(endDate === null ? null : endDateToDisplayMs(endDate, timeZone));
-  const endLabel = $derived(
-    endDisplayMs === null ? null : t("collaboration.share.status.endsOn", formatDateLabel(localization.locale, endDisplayMs, { dateStyle: "medium", timeZone })),
-  );
-  const latestEndDate = $derived(ownAccessEndsAt === null ? null : timestampToEndDate(ownAccessEndsAt, timeZone));
+  const earliest = $derived(earliestEndDate(Date.now(), timeZone));
+
+  function dateText(dateOnly: string | null): string | null {
+    if (dateOnly === null) return null;
+    const ms = endDateToDisplayMs(dateOnly, timeZone);
+    return ms === null ? null : formatDateLabel(localization.locale, ms, { dateStyle: "medium", timeZone });
+  }
+
   const caption = $derived.by(() => {
-    if (row.kind === "pending") return t("collaboration.share.status.pending");
-    if (row.kind === "invited") return t("collaboration.share.status.invited");
-    if (row.kind === "expired") return t("collaboration.share.status.expired");
-    if (row.kind === "inherited") {
-      return row.parentTitle === null ? t("collaboration.share.status.inherited") : t("collaboration.share.status.inheritedFrom", row.parentTitle);
+    const parts: string[] = [];
+    if (row.isSelf) parts.push(t("collaboration.share.you"));
+    if (row.kind === "pending") parts.push(t("collaboration.share.status.joining"));
+    if (row.kind === "invited") {
+      const expires = row.expiresAt === null ? null : formatDateLabel(localization.locale, Date.parse(row.expiresAt), { dateStyle: "medium" });
+      parts.push(expires === null ? t("collaboration.share.status.invited") : t("collaboration.share.status.invitedExpires", expires));
     }
-    if (row.isSelf) return t("collaboration.share.you");
-    return null;
+    if (row.kind === "expired") parts.push(t("collaboration.share.status.expired"));
+    if (row.kind === "inherited") {
+      parts.push(row.parentTitle === null ? t("collaboration.share.status.inherited") : t("collaboration.share.status.inheritedFrom", row.parentTitle));
+    }
+    const ends = row.kind === "expired" ? null : dateText(endDate);
+    if (ends !== null) parts.push(t("collaboration.share.status.endsOn", ends));
+    if (ownershipOffered) parts.push(t("collaboration.share.status.ownershipOffered"));
+    return parts.length === 0 ? null : parts.join(" · ");
   });
-  const detail = $derived([caption, row.kind === "expired" ? null : endLabel].filter((part): part is string => part !== null).join(" · ") || null);
   const levelLabel = $derived.by(() => {
     if (row.kind === "owner") return t("collaboration.share.status.owner");
     if (currentLevel !== null) return t(`collaboration.share.level.${currentLevel}`);
     return t("collaboration.share.status.custom");
   });
-  const menuOptions = $derived.by(() => {
-    const options: { value: string; label: string; summary?: string; disabled?: boolean }[] = [];
-    if (row.actions.setLevel) {
-      for (const level of grantableLevels) {
-        options.push({ value: level, label: t(`collaboration.share.level.${level}`), summary: t(`collaboration.share.level.summary.${level}`) });
-      }
-    }
-    if (row.actions.setEndDate) {
-      options.push({ value: ACTION_END_DATE, label: row.accessEndsAt === null ? t("collaboration.share.row.setEndDate") : t("collaboration.share.row.changeEndDate") });
-      if (row.accessEndsAt !== null && ownAccessEndsAt === null) options.push({ value: ACTION_CLEAR_END_DATE, label: t("collaboration.share.row.clearEndDate") });
-    }
-    if (row.actions.transfer) {
-      options.push({
-        value: ACTION_TRANSFER,
-        label: t("collaboration.share.row.transfer"),
-        disabled: !anchoredHere,
-        summary: anchoredHere ? undefined : t("collaboration.share.anchoredElsewhere"),
-      });
-    }
-    if (row.actions.withdraw) options.push({ value: ACTION_WITHDRAW, label: t("collaboration.share.row.withdraw") });
-    if (row.actions.remove) {
-      options.push({ value: ACTION_REMOVE, label: row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.row.remove") });
-    }
-    return options;
+  const levelOptions = $derived(grantableLevels.map((level) => ({
+    value: level,
+    label: t(`collaboration.share.level.${level}`),
+    summary: t(`collaboration.share.level.summary.${level}`),
+  })));
+  const showLevelPicker = $derived(row.actions.setLevel && currentLevel !== null && grantableLevels.includes(currentLevel));
+  const hasMenu = $derived(
+    row.actions.setEndDate || row.actions.restore || row.actions.transfer !== "none" || row.actions.withdraw || row.actions.remove,
+  );
+  const transferReason = $derived.by(() => {
+    if (row.actions.transfer === "needsFullAccess") return t("collaboration.share.row.transferNeedsFull");
+    if (!anchoredHere) return t("collaboration.share.row.transferElsewhere");
+    return null;
   });
-  const hasMenu = $derived(menuOptions.length > 0);
-  const earliest = $derived(earliestEndDate(Date.now(), timeZone));
+  const draft = $derived(editor.kind === "endDate" ? editor.draft : "");
+  const draftTimestamp = $derived(endDateToTimestamp(draft, timeZone));
+  const draftAllowed = $derived(draftTimestamp !== null && (ownAccessEndsAt === null || clampEndsAt(draftTimestamp, ownAccessEndsAt) === draftTimestamp));
+  const canClearEndDate = $derived(ownAccessEndsAt === null && (row.accessEndsAt !== null || row.actions.restore));
 
-  function handleChoice(value: string): void {
-    if (busy) return;
-    if (value === ACTION_REMOVE) {
-      onRequest({ kind: "remove", personKey: row.personKey });
-    } else if (value === ACTION_WITHDRAW && row.invitationId !== null) {
-      onRequest({ kind: "withdraw", invitationId: row.invitationId });
-    } else if (value === ACTION_TRANSFER) {
-      editingEndDate = false;
-      confirmingTransfer = true;
-    } else if (value === ACTION_END_DATE) {
-      confirmingTransfer = false;
-      endDateDraft = endDate ?? earliest;
-      editingEndDate = true;
-    } else if (value === ACTION_CLEAR_END_DATE) {
-      onRequest({ kind: "setEndDate", personKey: row.personKey, capabilities: row.capabilities, accessEndsAt: null });
-    } else {
-      const level = readGrantableLevel(value);
-      if (level !== null && level !== currentLevel) {
-        onRequest({ kind: "setLevel", personKey: row.personKey, level, accessEndsAt: clampEndsAt(row.accessEndsAt, ownAccessEndsAt) });
-      }
-    }
+  function closeMenuThen(action: () => void): void {
+    onEditorChange({ kind: "none" });
+    action();
   }
 
-  const draftTimestamp = $derived(endDateToTimestamp(endDateDraft, timeZone));
-
-  function applyEndDate(): void {
-    if (draftTimestamp === null || busy) return;
-    if (ownAccessEndsAt !== null && clampEndsAt(draftTimestamp, ownAccessEndsAt) !== draftTimestamp) return;
-    editingEndDate = false;
-    onRequest({ kind: "setEndDate", personKey: row.personKey, capabilities: row.capabilities, accessEndsAt: draftTimestamp });
+  function toggleMenu(): void {
+    onEditorChange(editor.kind === "menu" ? { kind: "none" } : { kind: "menu" });
   }
 
-  function confirmTransfer(): void {
-    if (busy || !anchoredHere) return;
-    confirmingTransfer = false;
-    onRequest({ kind: "transferOwnership", personKey: row.personKey });
+  function openEndDate(): void {
+    onEditorChange({ kind: "endDate", draft: endDate ?? earliest });
+  }
+
+  async function closeEditor(): Promise<void> {
+    onEditorChange({ kind: "none" });
+    await tick();
+    menuButton?.focus();
+  }
+
+  function applyEndDate(event: SubmitEvent): void {
+    event.preventDefault();
+    if (!draftAllowed || disabled || draftTimestamp === null) return;
+    onEditorChange({ kind: "none" });
+    onAction({ kind: "setEndDate", accessEndsAt: draftTimestamp });
+  }
+
+  function changeLevel(value: string): void {
+    const level = readGrantableLevel(value);
+    if (level === null || level === currentLevel || disabled) return;
+    onAction({ kind: "setLevel", level });
   }
 </script>
 
-<MemberRow {name} {detail}>
-  {#snippet avatar()}<SharePersonAvatar {name} hue={row.hue} size={AVATAR_SIZE} />{/snippet}
+<MemberRow name={displayName} detail={caption} stacked>
+  {#snippet avatar()}<SharePersonAvatar personKey={row.personKey} name={displayName} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
-    {#if hasMenu}
+    {#if pending}<Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />{/if}
+    {#if showLevelPicker && currentLevel !== null}
       <Select
+        class="w-auto"
         inline
         appearance="quiet"
         contentAlign="end"
-        value={currentLevel ?? ""}
-        triggerLabel={row.actions.setLevel && currentLevel !== null ? undefined : levelLabel}
-        options={menuOptions}
-        ariaLabel={t("collaboration.share.row.menu", name)}
-        disabled={busy}
-        onChange={handleChoice}
+        value={currentLevel}
+        options={levelOptions}
+        ariaLabel={t("collaboration.share.row.level", displayName)}
+        {disabled}
+        onChange={changeLevel}
       />
     {:else}
-      <MemberRoleChip label={levelLabel} />
+      <span class="share-row-level">{levelLabel}</span>
+    {/if}
+    {#if hasMenu}
+      <button bind:this={menuButton} type="button" class="share-row-icon" aria-label={t("collaboration.share.row.actions", displayName)} aria-haspopup="menu" aria-expanded={editor.kind === "menu"} data-share-row-menu-trigger {disabled} onclick={toggleMenu}><Ellipsis size={16} /></button>
+      {#if editor.kind === "menu" && menuButton !== null}
+        <div
+          bind:this={menuElement}
+          use:portal={menuButton.closest<HTMLElement>("[data-floating-root]") ?? "body"}
+          use:anchoredPopover={{ anchor: menuButton, horizontalAlign: "end", onOutside: () => onEditorChange({ kind: "none" }) }}
+          class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
+          role="menu"
+          tabindex="-1"
+          aria-label={t("collaboration.share.row.actions", displayName)}
+          data-share-row-menu
+        >
+          <div class="surface-floating-body flex min-h-0 flex-col overflow-y-auto">
+            {#if row.actions.restore}
+              <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{t("collaboration.share.row.restore")}</button>
+            {/if}
+            {#if row.actions.setEndDate}
+              <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{row.accessEndsAt === null ? t("collaboration.share.row.setEndDate") : t("collaboration.share.row.changeEndDate")}</button>
+            {/if}
+            {#if row.actions.transfer !== "none"}
+              <button type="button" role="menuitem" class="menu-item flex-col items-start gap-0" disabled={transferReason !== null} onclick={() => closeMenuThen(() => onAction({ kind: "transfer" }))}>
+                <span>{t("collaboration.share.row.transfer")}</span>
+                {#if transferReason !== null}<span class="text-panel-detail text-muted-foreground">{transferReason}</span>{/if}
+              </button>
+            {/if}
+            {#if row.actions.withdraw}
+              <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => closeMenuThen(() => onAction({ kind: "withdraw" }))}>{t("collaboration.share.row.withdraw")}</button>
+            {/if}
+            {#if row.actions.remove}
+              <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => closeMenuThen(() => onAction({ kind: "remove" }))}>{row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.row.remove")}</button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    {/if}
+  {/snippet}
+  {#snippet below()}
+    {#if editor.kind === "endDate"}
+      <form class="share-row-below share-row-editor" onsubmit={applyEndDate}>
+        <span id={`end-date-${row.key}`} class="text-panel-detail text-muted-foreground">
+          {t("collaboration.share.row.endDateLabel")}{#if dateText(draft) !== null}: <span class="text-foreground">{dateText(draft)}</span>{/if}
+        </span>
+        <div class="share-row-date" role="group" aria-labelledby={`end-date-${row.key}`}>
+          <MiniDatePicker
+            selectedDate={draft === "" ? earliest : draft}
+            minDate={earliest}
+            small
+            highlightToday={false}
+            activeHighlight="primary"
+            onSelect={(dateStr) => onEditorChange({ kind: "endDate", draft: dateStr })}
+            onCancel={() => void closeEditor()}
+          />
+        </div>
+        {#if draft !== "" && !draftAllowed}
+          <span class="text-panel-detail text-destructive" role="status">{t("collaboration.share.row.endDateTooLate")}</span>
+        {/if}
+        <span class="flex items-center gap-1">
+          <button type="submit" class="menu-item w-auto" disabled={!draftAllowed || disabled}>{t("collaboration.share.row.applyEndDate")}</button>
+          {#if canClearEndDate}
+            <button type="button" class="menu-item w-auto" {disabled} onclick={() => { onEditorChange({ kind: "none" }); onAction({ kind: "setEndDate", accessEndsAt: null }); }}>{t("collaboration.share.row.clearEndDate")}</button>
+          {/if}
+          <button type="button" class="menu-item w-auto" onclick={() => void closeEditor()}>{t("collaboration.share.row.cancelEdit")}</button>
+        </span>
+      </form>
+    {/if}
+    {#if failure !== null}
+      <div class="share-row-below">
+        <Notice message={failure.message} onRetry={failure.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={failure.onDismiss} copy={false} />
+      </div>
     {/if}
   {/snippet}
 </MemberRow>
-{#if editingEndDate}
-  <li class="end-date-editor">
-    <CalendarClock size={14} class="shrink-0 text-muted-foreground" aria-hidden="true" />
-    <label class="min-w-0 flex-1 text-panel-detail text-muted-foreground" for={`end-date-${row.key}`}>{t("collaboration.share.row.endDateLabel")}</label>
-    <input id={`end-date-${row.key}`} class="field end-date-input" type="date" min={earliest} max={latestEndDate ?? undefined} bind:value={endDateDraft} />
-    <button type="button" class="menu-item end-date-apply" disabled={draftTimestamp === null || busy || (ownAccessEndsAt !== null && clampEndsAt(draftTimestamp, ownAccessEndsAt) !== draftTimestamp)} onclick={applyEndDate}>{t("collaboration.share.row.applyEndDate")}</button>
-    <button type="button" class="menu-item end-date-apply" onclick={() => { editingEndDate = false; }}>{t("common.cancel")}</button>
-  </li>
-{/if}
-{#if confirmingTransfer}
-  <li class="end-date-editor">
-    <span class="min-w-0 flex-1 text-panel-detail text-muted-foreground">{t("collaboration.share.transfer.question", name)} {t("collaboration.share.transfer.description")}</span>
-    <button type="button" class="menu-item end-date-apply" disabled={busy || !anchoredHere} onclick={confirmTransfer}>{t("collaboration.share.transfer.confirm")}</button>
-    <button type="button" class="menu-item end-date-apply" onclick={() => { confirmingTransfer = false; }}>{t("common.cancel")}</button>
-  </li>
-{/if}
 
 <style>
-  .end-date-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.125rem 0.375rem 0.375rem 2.2rem; }
-  .end-date-input { width: auto; min-width: 8rem; }
-  .end-date-apply { width: auto; flex: 0 0 auto; }
+  .share-row-level { flex: 0 0 auto; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); white-space: nowrap; }
+  .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
+  .share-row-icon:hover:not(:disabled), .share-row-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
+  .share-row-icon:disabled { opacity: 0.4; }
+  .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 28px + 0.6rem); }
+  .share-row-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .share-row-date { width: 100%; max-width: 16rem; }
 </style>

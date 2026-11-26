@@ -1,35 +1,33 @@
 <script lang="ts">
-  /** Avatar of a person in a shared space: their first letter on a color derived from the hue the member directory carries. */
+  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
+  import { getContacts } from "$lib/stores/contacts.svelte";
+  import { personColor } from "./person-color";
+
+  /**
+   * The one avatar the Share dialog draws a person with: the viewer's own picture for their row, a contact's card color
+   * for a contact, and the theme palette slot of the person's hue for anyone else.
+   */
   let {
+    personKey,
     name,
     hue,
+    isSelf = false,
     size = 26,
   }: {
+    personKey: string;
     name: string;
-    /** Hue in degrees, 0 to 359. */
     hue: number;
+    isSelf?: boolean;
     size?: number;
   } = $props();
 
-  const initial = $derived(Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "");
+  const contacts = getContacts();
+  const contactColor = $derived(contacts.activeContacts.find((contact) => contact.publicKey === personKey)?.color ?? null);
 </script>
 
-<span
-  class="share-avatar"
-  style={`width:${size}px;height:${size}px;--share-avatar-hue:${hue};font-size:${Math.round(size * 0.46)}px`}
-  aria-hidden="true"
->{initial}</span>
-
-<style>
-  .share-avatar {
-    display: inline-grid;
-    flex: 0 0 auto;
-    place-items: center;
-    overflow: hidden;
-    border-radius: 22%;
-    background: oklch(0.55 0.1 var(--share-avatar-hue));
-    color: oklch(0.98 0.01 var(--share-avatar-hue));
-    font-weight: 600;
-    line-height: 1;
-  }
-</style>
+{#if isSelf}
+  <LocalPersonAvatar {size} />
+{:else}
+  <PersonAvatar displayName={name} color={personColor(contactColor, hue)} {size} />
+{/if}

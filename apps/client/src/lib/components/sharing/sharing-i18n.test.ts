@@ -1,49 +1,89 @@
 import { describe, expect, it } from "vitest";
-import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES } from "$lib/api/collaboration";
+import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { GRANTABLE_ACCESS_LEVELS } from "$lib/components/contacts/model";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 
 const catalogs = [
-  ["English", en.collaboration.share],
-  ["Spanish", es.collaboration.share],
+  ["English", en.collaboration],
+  ["Spanish", es.collaboration],
 ] as const;
 
+/** Short labels and errors in the dialog read as phrases: one clause, no closing period. */
+function expectPhrase(text: string): void {
+  expect(text.length).toBeGreaterThan(0);
+  expect(text.endsWith(".")).toBe(false);
+  expect(text).not.toContain(". ");
+}
+
+/** Descriptions are one sentence. */
+function expectOneSentence(text: string): void {
+  expect(text.endsWith(".")).toBe(true);
+  expect(text.slice(0, -1)).not.toContain(". ");
+}
+
 describe("share dialog text", () => {
-  it.each(catalogs)("names and describes every access level in %s", (_language, share) => {
-    for (const level of ACCESS_LEVELS) {
-      expect(share.level[level].length).toBeGreaterThan(0);
-      expect(share.level.summary[level].length).toBeGreaterThan(0);
+  it.each(catalogs)("names every access level and describes the grantable ones in %s", (_language, collaboration) => {
+    for (const level of ACCESS_LEVELS) expectPhrase(collaboration.share.level[level]);
+    for (const level of GRANTABLE_ACCESS_LEVELS) expectPhrase(collaboration.share.level.summary[level]);
+  });
+
+  it.each(catalogs)("words every collaboration error code as one phrase in %s", (_language, collaboration) => {
+    for (const code of COLLABORATION_ERROR_CODES) expectPhrase(collaboration.share.error[code]);
+  });
+
+  it.each(catalogs)("names every kind of shared item for the confirmations in %s", (_language, collaboration) => {
+    for (const kind of SHARED_SCOPE_KINDS) {
+      expectPhrase(collaboration.share.thisItem[kind]);
+      expect(collaboration.share.confirm.remove("Ana", collaboration.share.thisItem[kind])).toContain("Ana");
     }
   });
 
-  it.each(catalogs)("words every collaboration error code in %s", (_language, share) => {
-    for (const code of COLLABORATION_ERROR_CODES) {
-      expect(share.error[code].length).toBeGreaterThan(0);
-    }
+  it.each(catalogs)("keeps the general access and stop texts to one phrase in %s", (_language, collaboration) => {
+    const { generalAccess, stop, confirm } = collaboration.share;
+    for (const text of [generalAccess.fixed, generalAccess.closed, generalAccess.blocked, stop.description]) expectPhrase(text);
+    expect(generalAccess.inheritNamed("Garden")).toContain("Garden");
+    expect(generalAccess.closedNamed("Garden")).toContain("Garden");
+    expect(generalAccess.blockedNamed("Garden")).toContain("Garden");
+    for (const text of [confirm.removeMessage, confirm.leaveMessage, confirm.withdrawMessage, confirm.stopMessage]) expectOneSentence(text);
+    expect(confirm.transferMessage("Ana")).toContain("Ana");
   });
 
-  it.each(catalogs)("keeps each level description to one sentence in %s", (_language, share) => {
-    for (const level of ACCESS_LEVELS) {
-      const summary = share.level.summary[level];
-      expect(summary.endsWith(".")).toBe(true);
-      expect(summary.slice(0, -1)).not.toContain(". ");
-    }
+  it.each(catalogs)("puts the names and counts into the summary and status lines in %s", (_language, collaboration) => {
+    const { summary, status, toast } = collaboration.share;
+    expect(summary.line("3 pages")).toContain("3 pages");
+    expect(summary.pages(1, "1")).not.toBe(summary.pages(2, "1"));
+    expect(summary.filesSize("1 MB")).toContain("1 MB");
+    expect(status.inheritedFrom("Garden")).toContain("Garden");
+    expect(status.invitedExpires("Dec 5")).toContain("Dec 5");
+    expect(status.endsOn("Dec 5")).toContain("Dec 5");
+    expect(toast.left("Garden")).toContain("Garden");
+    expect(toast.ownershipOffered("Ana")).toContain("Ana");
+    expect(toast.codeCopied("Dec 5")).toContain("Dec 5");
+  });
+
+  it.each(catalogs)("says the connectivity hint in one sentence in %s", (_language, collaboration) => {
+    expectOneSentence(collaboration.connectivity.line);
+    expectPhrase(collaboration.connectivity.action);
   });
 });
 
-describe("share dialog summary text", () => {
-  it.each(catalogs)("words the first-share summary and the ownership offer in %s", (_language, share) => {
-    for (const text of [share.summary.includes, share.summary.empty, share.summary.personal, share.transfer.description]) {
-      expect(text.endsWith(".")).toBe(true);
-      expect(text.slice(0, -1)).not.toContain(". ");
-    }
-    expect(share.summary.size("1 MB")).toContain("1 MB");
-    expect(share.status.inheritedFrom("Garden")).toContain("Garden");
-    expect(share.generalAccess.inheritNamed("Garden")).toContain("Garden");
-    for (const text of [share.generalAccess.foundingRestrictedSummary, share.generalAccess.fixed, share.generalAccess.foundingBlocked, share.generalAccess.foundingClosed, share.error.child_spaces_closed]) {
-      expect(text.endsWith(".")).toBe(true);
-      expect(text.slice(0, -1)).not.toContain(". ");
-    }
-    expect(share.transfer.sent("Ana")).toContain("Ana");
+/** Every text a catalog section shows, with its formatters called on sample values. */
+function texts(section: unknown): string[] {
+  if (typeof section === "string") return [section];
+  if (typeof section === "function") return [(section as (...args: string[]) => string)("Ana", "Ana")];
+  if (section !== null && typeof section === "object") return Object.values(section).flatMap(texts);
+  return [];
+}
+
+describe("share dialog vocabulary", () => {
+  const JARGON = /\b(space|anchor|mailbox|redeem|scope|capabilit)/i;
+
+  it("uses no internal words in the English share text", () => {
+    for (const text of texts(en.collaboration.share)) expect(text).not.toMatch(JARGON);
+  });
+
+  it("says computadora, never equipo, in Spanish", () => {
+    for (const text of texts(es.collaboration)) expect(text).not.toMatch(/\bequipo\b/i);
   });
 });

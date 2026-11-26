@@ -298,6 +298,8 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     device("preferences.notesUserMentionNotificationsEnabled", BOOL),
     device("preferences.notesTaskMentionNotificationsEnabled", BOOL),
     device("preferences.notesNotificationIncludeContent", BOOL),
+    portable(crate::collaboration::notices::NOTIFY_INVITATIONS_PATH, BOOL),
+    device(crate::collaboration::notices::INCLUDE_CONTENT_PATH, BOOL),
     portable("contacts.trustDefaults.invite", CONTACT_TRUST),
     portable("contacts.trustDefaults.message", CONTACT_TRUST),
     portable("theme.quickToggleLightId", LABEL),
@@ -487,6 +489,7 @@ mod tests {
             "notes.coverPicker.askEveryTime",
             "music.sources.youtubeName",
             "chat.behavior.timelineDensity",
+            "preferences.collaborationInvitationNotificationsEnabled",
         ];
         let device = [
             "preferences.fontScale",
@@ -498,6 +501,7 @@ mod tests {
             "updates.autoNotifications",
             "chat.behavior.confirmMultilineTerminalPaste",
             "chat.behavior.notificationIncludeContent",
+            "preferences.collaborationNotificationIncludeContent",
         ];
         for key in portable {
             assert!(portable_row(key).is_some(), "{key}");
@@ -505,8 +509,8 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 60);
-        assert_eq!(specs(Scope::Device).count(), 24);
+        assert_eq!(specs(Scope::Portable).count(), 61);
+        assert_eq!(specs(Scope::Device).count(), 25);
     }
 
     #[test]

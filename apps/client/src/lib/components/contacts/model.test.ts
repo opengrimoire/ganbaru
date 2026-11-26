@@ -3,9 +3,7 @@ import {
   CONTACT_CARD_MATRIX_SIZE,
   CONTACT_CARD_PLACEHOLDER_LENGTH,
   GRANTABLE_ACCESS_LEVELS,
-  MEMBER_CAPABILITIES,
   capabilitiesForLevel,
-  capabilitiesForRole,
   levelForCapabilities,
   readGrantableLevel,
   contactCardPlaceholderCode,
@@ -43,35 +41,6 @@ describe("access ladder", () => {
     expect(readGrantableLevel("can_edit")).toBe("can_edit");
     expect(readGrantableLevel("owner")).toBeNull();
     expect(readGrantableLevel("admin")).toBeNull();
-  });
-});
-
-describe("capabilitiesForRole", () => {
-  it("nests the presets so each role narrows the one above it", () => {
-    const owner = capabilitiesForRole("owner");
-    const administrator = capabilitiesForRole("administrator");
-    const member = capabilitiesForRole("member");
-    const guest = capabilitiesForRole("guest");
-
-    expect([...owner].sort()).toEqual(MEMBER_CAPABILITIES.map((capability) => capability.id).sort());
-    expect([...administrator]).toEqual([...owner]);
-    for (const capability of member) expect(administrator.has(capability)).toBe(true);
-    for (const capability of guest) expect(member.has(capability)).toBe(true);
-    expect(guest.size).toBeLessThan(member.size);
-    expect(member.size).toBeLessThan(administrator.size);
-  });
-
-  it("keeps management capabilities away from members and guests", () => {
-    const management = MEMBER_CAPABILITIES.filter((capability) => capability.group === "management");
-    expect(management.length).toBeGreaterThan(0);
-    for (const capability of management) {
-      expect(capabilitiesForRole("member").has(capability.id)).toBe(false);
-      expect(capabilitiesForRole("guest").has(capability.id)).toBe(false);
-    }
-  });
-
-  it("prefills a custom role from the member preset", () => {
-    expect([...capabilitiesForRole("custom")]).toEqual([...capabilitiesForRole("member")]);
   });
 });
 

@@ -8,7 +8,14 @@
   import { cn } from "$lib/utils";
 
   /** Settings > Contacts: the local person's contact card and trust defaults, contacts, invitations, and blocked contacts. */
-  let { initialTab = null }: { initialTab?: ContactsSettingsTab | null } = $props();
+  let {
+    initialTab = null,
+    notificationsAvailable = true,
+  }: {
+    initialTab?: ContactsSettingsTab | null;
+    /** Whether this platform shows invitation notifications, so their settings appear. */
+    notificationsAvailable?: boolean;
+  } = $props();
 
   const { t } = getLocalization();
   const tabs: readonly { id: ContactsSettingsTab; label: () => string }[] = [
@@ -48,7 +55,7 @@
   </div>
 
   {#if activeTab === "card"}
-    <ContactsCardTab />
+    <ContactsCardTab {notificationsAvailable} />
   {:else if activeTab === "contacts"}
     <ContactsListTab />
   {:else if activeTab === "invitations"}

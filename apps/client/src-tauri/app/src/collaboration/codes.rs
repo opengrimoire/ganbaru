@@ -2,7 +2,8 @@
 //! approval, and approving or declining them.
 //!
 //! A code names no scope, so the issuing device keeps what it offers in the device-local
-//! `collaboration_code_offers` table until the invitation that follows an approval is issued.
+//! `collaboration_code_offers` table until the invitation that follows an approval reaches the
+//! redeemer's mailbox, so a failed delivery is retried with the same invitation.
 //! The redemption travels to the inviter's person mailbox, sealed to the card the code
 //! carries, and only the device that issued the code takes it. Approving makes the redeemer a
 //! contact and then issues an ordinary invitation through [`issue_invitation`], which checks
@@ -14,6 +15,7 @@ use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeRequest, ScopeTarget, anchors_space, deliver_invitation,
     issue_invitation, parse_capabilities, require_capability,
 };
+use super::waiting::{self, WaitingEntry, WaitingLedger};
 use super::{CollaborationError, CollaborationPass, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::requests::{check_pinned_key, pinned_card};
@@ -21,9 +23,9 @@ use crate::contacts::store::{self as contact_store, ContactState, NewContact, Tr
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::limits::{MAX_INVITATION_LIFETIME_MS, MAX_TITLE_BYTES};
 use ganbaru_collaboration::{
-    CODE_ID_BYTES, CodeId, CodeState, CollaborationRecords, ContactAddress, InvitationCode,
-    Redemption, SenderStanding, ShareableScopes, code_row, read_redemption, redemption_message,
-    shows_name,
+    CODE_ID_BYTES, CodeId, CodeState, CollaborationRecords, ContactAddress, INVITATION_ID_BYTES,
+    InvitationCode, InvitationId, Redemption, SenderStanding, ShareableScopes, SignedInvitation,
+    code_row, read_redemption, redemption_message, shows_name,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SignedCard, TrustKind};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
@@ -73,7 +75,7 @@ pub struct RedeemedCodeView {
 }
 
 /// One redemption of a code this device issued, waiting for the person's decision, or approved
-/// with its invitation not yet issued.
+/// with its invitation not yet issued or not yet delivered.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingApprovalView {
@@ -87,6 +89,19 @@ pub struct PendingApprovalView {
     title: String,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
+    /// The invitation an approval issued that has not reached the redeemer's mailbox, with
+    /// its pasteable text; absent before the invitation is issued.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invitation: Option<UndeliveredInvitationView>,
+}
+
+/// An issued invitation still waiting for delivery, as the approvals list shows it.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UndeliveredInvitationView {
+    id: String,
+    expires_at: Option<String>,
+    text: String,
 }
 
 /// A decision on one redemption.
@@ -106,6 +121,36 @@ pub struct CodeInvitationView {
     expires_at: Option<String>,
     delivered: bool,
     text: String,
+}
+
+/// A request naming the scope whose outstanding codes to list.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeCodesRequest {
+    scope: ScopeRequest,
+}
+
+/// One outstanding code this device issued for a scope. The pasteable text is never shown
+/// again: it carries the code's secret, which was handed over once at issue.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeCodeView {
+    id: String,
+    /// `issued` while it waits for a redemption, `redeemed` while the redemption waits for
+    /// approval.
+    state: &'static str,
+    issued_at: String,
+    /// When the code stops being redeemable, or, once redeemed, when its approval lapses.
+    expires_at: String,
+    /// The redeemer's card name once redeemed, when it is fit to show.
+    redeemer_name: Option<String>,
+}
+
+/// A request to revoke one code.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevokeCodeRequest {
+    code_id: String,
 }
 
 /// What a code offers once its redemption is approved, as the issuing device keeps it.
@@ -210,6 +255,84 @@ pub(super) async fn load_offer(
     }))
 }
 
+/// The invitation the approval of code `id` issued, by id, while its offer row is kept.
+pub(super) async fn offer_invitation(
+    pool: &SqlitePool,
+    id: &CodeId,
+) -> Result<Option<InvitationId>, String> {
+    let row = sqlx::query("SELECT invitation_id FROM collaboration_code_offers WHERE code_id = ?")
+        .bind(id.as_bytes().as_slice())
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the code offer: {error}"))?;
+    let Some(bytes) = row.and_then(|row| row.get::<Option<Vec<u8>>, _>("invitation_id")) else {
+        return Ok(None);
+    };
+    Ok(<[u8; INVITATION_ID_BYTES]>::try_from(bytes.as_slice())
+        .ok()
+        .map(InvitationId::from_bytes))
+}
+
+/// Records that the approval of code `id` issued `invitation`, and keeps the offer row until
+/// the invitation expires so an undelivered invitation outlives the code's own lapse.
+pub(super) async fn record_issued(
+    pool: &SqlitePool,
+    id: &CodeId,
+    invitation: &SignedInvitation,
+) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE collaboration_code_offers
+         SET invitation_id = ?, lapses_at_ms = max(lapses_at_ms, ?)
+         WHERE code_id = ?",
+    )
+    .bind(invitation.invitation.id.as_bytes().as_slice())
+    .bind(invitation.invitation.expires_at_ms)
+    .bind(id.as_bytes().as_slice())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("record the issued invitation: {error}"))?;
+    Ok(())
+}
+
+/// The invitation approving code `id` already issued, if it still waits for its invitee at
+/// `now_ms`. An invitation recorded on the offer row is looked up by id. Without one, an open
+/// invitation in the ledger to `redeemer` with exactly the offered title, capabilities, and
+/// access end is taken and recorded, which covers an issue that was saved before the offer row
+/// learned of it. An invitation that was accepted, withdrawn, or expired ends the offer.
+async fn issued_invitation(
+    pool: &SqlitePool,
+    records: &CollaborationRecords,
+    id: &CodeId,
+    redeemer: &PersonPublicKey,
+    offer: &CodeOffer,
+    now_ms: i64,
+) -> Result<Option<SignedInvitation>, CollaborationError> {
+    if let Some(invitation_id) = offer_invitation(pool, id).await? {
+        return match records.ledger.get(&invitation_id) {
+            Some(record) if record.is_open(now_ms) => Ok(Some(record.invitation.clone())),
+            _ => {
+                drop_offer(pool, id, now_ms).await?;
+                Err(CollaborationError::Refused(
+                    "the invitation of this code was accepted, withdrawn, or expired".to_string(),
+                ))
+            }
+        };
+    }
+    let found = records.ledger.records().find(|record| {
+        let invitation = &record.invitation.invitation;
+        record.is_open(now_ms)
+            && invitation.invitee == *redeemer
+            && invitation.title == offer.title
+            && invitation.capabilities == offer.capabilities
+            && invitation.access_end_ms == offer.access_end_ms
+    });
+    let Some(record) = found else {
+        return Ok(None);
+    };
+    record_issued(pool, id, &record.invitation).await?;
+    Ok(Some(record.invitation.clone()))
+}
+
 /// Forgets the offer of `id`, and every offer that lapsed by `now_ms`.
 pub(super) async fn drop_offer(pool: &SqlitePool, id: &CodeId, now_ms: i64) -> Result<(), String> {
     sqlx::query("DELETE FROM collaboration_code_offers WHERE code_id = ? OR lapses_at_ms <= ?")
@@ -218,6 +341,118 @@ pub(super) async fn drop_offer(pool: &SqlitePool, id: &CodeId, now_ms: i64) -> R
         .execute(pool)
         .await
         .map_err(|error| format!("forget the code offer: {error}"))?;
+    Ok(())
+}
+
+/// The codes whose unlapsed offer at `now_ms` names `target`.
+async fn scope_offer_ids(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    now_ms: i64,
+) -> Result<Vec<CodeId>, String> {
+    let rows = sqlx::query(
+        "SELECT code_id FROM collaboration_code_offers
+         WHERE scope_kind = ? AND root_key = ? AND lapses_at_ms > ?",
+    )
+    .bind(target.kind.as_str())
+    .bind(&target.root_key)
+    .bind(now_ms)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the scope's code offers: {error}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let bytes: Vec<u8> = row.get("code_id");
+            <[u8; CODE_ID_BYTES]>::try_from(bytes.as_slice())
+                .ok()
+                .map(CodeId::from_bytes)
+        })
+        .collect())
+}
+
+/// The outstanding codes this device issued for `target` at `now_ms`: issued and unexpired,
+/// or redeemed and still approvable. Codes issued on another device of the person are not
+/// listed, because only the issuing device keeps what a code offers.
+pub(super) async fn scope_codes(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    device_id: &str,
+    now_ms: i64,
+) -> Result<Vec<ScopeCodeView>, CollaborationError> {
+    let ids = scope_offer_ids(pool, target, now_ms).await?;
+    let records = records_store::load(pool).await?;
+    let mut views = Vec::new();
+    let mut ordered = Vec::new();
+    for id in ids {
+        if let Some(record) = records.codes.records().find(|record| record.code.id == id) {
+            ordered.push((record.code.issued_at_ms, id));
+        }
+    }
+    ordered.sort();
+    for (_, id) in ordered {
+        if !records.issued_code_here(&id, device_id) {
+            continue;
+        }
+        let Some(record) = records.codes.records().find(|record| record.code.id == id) else {
+            continue;
+        };
+        if !record.is_open(now_ms) {
+            continue;
+        }
+        let (state, ends_ms, redeemer_name) = match &record.state {
+            CodeState::Issued => ("issued", record.code.expires_at_ms, None),
+            CodeState::Redeemed {
+                redeemer,
+                redeemed_at_ms,
+            } => {
+                let name = &redeemer.card.display_name;
+                (
+                    "redeemed",
+                    redeemed_at_ms.saturating_add(MAX_INVITATION_LIFETIME_MS),
+                    shows_name(name).then(|| name.clone()),
+                )
+            }
+            _ => continue,
+        };
+        let (Some(issued_at), Some(expires_at)) =
+            (time_text(record.code.issued_at_ms), time_text(ends_ms))
+        else {
+            continue;
+        };
+        views.push(ScopeCodeView {
+            id: code_id_text(&id),
+            state,
+            issued_at,
+            expires_at,
+            redeemer_name,
+        });
+    }
+    Ok(views)
+}
+
+/// Revokes code `id`, which this device issued, while it waits for a redemption or for
+/// approval, and forgets its offer. A redemption that arrives later finds a revoked code and
+/// is dropped. An approved code is not revoked here: the invitation it led to is withdrawn
+/// from the scope's access view like any other.
+pub(super) async fn revoke_code(
+    pool: &SqlitePool,
+    device_id: &str,
+    id: &CodeId,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let mut records = records_store::load(pool).await?;
+    if !records.issued_code_here(id, device_id) {
+        return Err(CollaborationError::Refused(
+            "the code is unknown or was issued on another device".to_string(),
+        ));
+    }
+    records
+        .codes
+        .revoke(id)
+        .map_err(|_| CollaborationError::Refused("the code is no longer outstanding".into()))?;
+    save_code_state(pool, &records, id, device_id).await?;
+    drop_offer(pool, id, now_ms).await?;
     Ok(())
 }
 
@@ -349,21 +584,50 @@ pub(super) async fn adopt_card_contact(
         .map_err(|error| CollaborationError::Failed(format!("save the contact: {error}")))
 }
 
+/// A code redeemed on this device: what the person sees, and the trace that lists it as
+/// waiting until the inviter answers.
+pub(super) struct Redeemed {
+    pub(super) view: RedeemedCodeView,
+    pub(super) code_id: String,
+    pub(super) waiting: WaitingEntry,
+}
+
+/// The typed refusal of a code the redeemer cannot use: past its expiry or their own.
+fn redemption_refusal(error: ganbaru_collaboration::CollaborationError) -> CollaborationError {
+    match error {
+        ganbaru_collaboration::CollaborationError::Expired => {
+            CollaborationError::CodeExpired(error.to_string())
+        }
+        ganbaru_collaboration::CollaborationError::NamesOwner => {
+            CollaborationError::OwnCode(error.to_string())
+        }
+        other => CollaborationError::Refused(other.to_string()),
+    }
+}
+
 /// Redeems the code `text` as `person` with `own_card`: the inviter becomes a contact allowed
 /// one invitation, so the invitation that follows an approval is presented and its acceptance
-/// can be sent, and the signed redemption goes to the mailbox the code's card names.
+/// can be sent, and the signed redemption goes to the mailbox the code's card names. A code in
+/// `waiting`, which this device already redeemed, is refused before anything is sent.
 pub(super) async fn redeem_code(
     pool: &SqlitePool,
     person: &PersonKeyPair,
     own_card: &SignedCard,
     text: &str,
+    waiting: &WaitingLedger,
     now: DateTime<Utc>,
-) -> Result<RedeemedCodeView, CollaborationError> {
+) -> Result<Redeemed, CollaborationError> {
     let now_ms = now.timestamp_millis();
     let code = InvitationCode::from_text(text.trim())
         .map_err(|error| CollaborationError::InvalidCode(error.to_string()))?;
-    let redemption = Redemption::create(&code, own_card, person, now_ms)
-        .map_err(|error| CollaborationError::Refused(error.to_string()))?;
+    let code_id = code_id_text(&code.id);
+    let redemption =
+        Redemption::create(&code, own_card, person, now_ms).map_err(redemption_refusal)?;
+    if waiting.holds(&code_id, now_ms) {
+        return Err(CollaborationError::CodeAlreadyUsed(
+            "this device already redeemed the code".to_string(),
+        ));
+    }
     let inviter = code.inviter();
     let address = ContactAddress::from_card(&code.inviter_card, &inviter, None)
         .map_err(|error| CollaborationError::Refused(error.to_string()))?;
@@ -374,10 +638,16 @@ pub(super) async fn redeem_code(
         .await
         .map_err(CollaborationError::RelayUnavailable)?;
     let name = &code.inviter_card.card.display_name;
-    Ok(RedeemedCodeView {
-        inviter_key: inviter.to_text(),
-        inviter_name: shows_name(name).then(|| name.clone()),
-        verification_code: code.inviter_card.verification_code(),
+    let inviter_name = shows_name(name).then(|| name.clone());
+    let records = records_store::load(pool).await?;
+    Ok(Redeemed {
+        waiting: waiting::entry_for(&records, &inviter, inviter_name.clone(), now_ms),
+        view: RedeemedCodeView {
+            inviter_key: inviter.to_text(),
+            inviter_name,
+            verification_code: code.inviter_card.verification_code(),
+        },
+        code_id,
     })
 }
 
@@ -428,7 +698,7 @@ pub(super) async fn receive_redemption(
 }
 
 /// The redemptions of codes this device issued that wait for a decision, and the approved ones
-/// whose invitation is not yet issued, limited to scopes where the person may still invite.
+/// whose invitation is not yet issued or not yet delivered, limited to scopes where the person may still invite.
 pub(super) async fn pending_approvals(
     pool: &SqlitePool,
     own: &PersonPublicKey,
@@ -453,6 +723,17 @@ pub(super) async fn pending_approvals(
         };
         let Some(offer) = load_offer(pool, &id, now_ms).await? else {
             continue;
+        };
+        let invitation = match offer_invitation(pool, &id).await? {
+            None => None,
+            Some(invitation_id) => match records.ledger.get(&invitation_id) {
+                Some(issued) if issued.is_open(now_ms) => Some(UndeliveredInvitationView {
+                    id: invitation_id_text(&invitation_id),
+                    expires_at: time_text(issued.invitation.invitation.expires_at_ms),
+                    text: issued.invitation.to_text(),
+                }),
+                _ => continue,
+            },
         };
         if require_capability(pool, &offer.target, own, Capabilities::INVITE, now_ms)
             .await
@@ -484,6 +765,7 @@ pub(super) async fn pending_approvals(
             title: offer.title,
             capabilities: capability_names(offer.capabilities),
             access_ends_at,
+            invitation,
         });
     }
     Ok(views)
@@ -492,20 +774,25 @@ pub(super) async fn pending_approvals(
 /// What a decision on a redemption leaves to do.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum CodeDecision {
-    /// The redemption was declined, or an approval whose invitation was never issued was
-    /// dropped; nothing follows.
+    /// The redemption was declined, or an approval was dismissed; nothing follows. Dismissing
+    /// an approval whose invitation was issued leaves that invitation pending, to be withdrawn
+    /// from the scope's access view like any other.
     Closed,
     /// The redemption is approved and saved: an invitation to `redeemer` under `offer` follows.
     Invite {
         redeemer: PersonPublicKey,
         offer: CodeOffer,
     },
+    /// The approval already issued `invitation`, which still waits for its invitee: it is
+    /// delivered again and never issued twice.
+    Deliver { invitation: Box<SignedInvitation> },
 }
 
 /// Records the decision on the redemption of code `id`. Approving makes the redeemer a contact
 /// that may not message or invite, then saves the approved state, and only a save that wrote it
-/// leads to an invitation. An approved code whose invitation was not issued is answered again
-/// with the same invitation to follow, so a failed issue can be retried.
+/// leads to an invitation. An approved code is answered again with the invitation it already
+/// issued, or with the same invitation to follow when the issue failed, so both a failed issue
+/// and a failed delivery can be retried without a second admission.
 pub(super) async fn decide(
     pool: &SqlitePool,
     own: &PersonPublicKey,
@@ -553,7 +840,14 @@ pub(super) async fn decide(
                 offer,
             })
         }
-        (CodeState::Approved { redeemer }, true) => Ok(CodeDecision::Invite { redeemer, offer }),
+        (CodeState::Approved { redeemer }, true) => {
+            match issued_invitation(pool, &records, id, &redeemer, &offer, now_ms).await? {
+                Some(invitation) => Ok(CodeDecision::Deliver {
+                    invitation: Box::new(invitation),
+                }),
+                None => Ok(CodeDecision::Invite { redeemer, offer }),
+            }
+        }
         (CodeState::Approved { .. }, false) => {
             drop_offer(pool, id, now_ms).await?;
             Ok(CodeDecision::Closed)
@@ -562,6 +856,92 @@ pub(super) async fn decide(
             "no redemption waits on this code".to_string(),
         )),
     }
+}
+
+/// The invitation an approval issued or found, and whether it reached the redeemer's mailbox.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ApprovedInvitation {
+    pub invitation: SignedInvitation,
+    pub delivered: bool,
+}
+
+/// Decides on the redemption of code `id` and, for an approval, issues the invitation with
+/// `issue` unless the approval already issued one, records it on the offer row before anything
+/// leaves, and delivers it with `deliver`. The offer row, and with it the pasteable invitation,
+/// is kept until a delivery succeeds; the mailbox pass retries it meanwhile.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn approve_redemption(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    device_id: &str,
+    id: &CodeId,
+    approve: bool,
+    now: DateTime<Utc>,
+    issue: impl AsyncFnOnce(PersonPublicKey, CodeOffer) -> Result<SignedInvitation, CollaborationError>,
+    deliver: impl AsyncFnOnce(&SignedInvitation) -> bool,
+) -> Result<Option<ApprovedInvitation>, CollaborationError> {
+    let now_ms = now.timestamp_millis();
+    let invitation = match decide(pool, own, device_id, id, approve, now).await? {
+        CodeDecision::Closed => return Ok(None),
+        CodeDecision::Deliver { invitation } => *invitation,
+        CodeDecision::Invite { redeemer, offer } => {
+            let invitation = issue(redeemer, offer).await?;
+            record_issued(pool, id, &invitation).await?;
+            invitation
+        }
+    };
+    let delivered = deliver(&invitation).await;
+    if delivered {
+        drop_offer(pool, id, now_ms).await?;
+    }
+    Ok(Some(ApprovedInvitation {
+        invitation,
+        delivered,
+    }))
+}
+
+/// Delivers again every invitation an approval on this device issued that has not reached
+/// its invitee, and forgets the offers whose invitation was delivered, accepted, withdrawn,
+/// or expired. Returns whether any offer was forgotten.
+pub(super) async fn redeliver_invitations(context: &PassContext<'_>) -> Result<bool, String> {
+    let now_ms = context.now.timestamp_millis();
+    let rows = sqlx::query(
+        "SELECT code_id FROM collaboration_code_offers
+         WHERE invitation_id IS NOT NULL AND lapses_at_ms > ?",
+    )
+    .bind(now_ms)
+    .fetch_all(context.pool)
+    .await
+    .map_err(|error| format!("read the undelivered invitations: {error}"))?;
+    if rows.is_empty() {
+        return Ok(false);
+    }
+    let records = records_store::load(context.pool).await?;
+    let mut changed = false;
+    for row in rows {
+        let bytes: Vec<u8> = row.get("code_id");
+        let Ok(bytes) = <[u8; CODE_ID_BYTES]>::try_from(bytes.as_slice()) else {
+            continue;
+        };
+        let id = CodeId::from_bytes(bytes);
+        if !records.issued_code_here(&id, context.device_id) {
+            continue;
+        }
+        let Some(invitation_id) = offer_invitation(context.pool, &id).await? else {
+            continue;
+        };
+        let delivered = match records.ledger.get(&invitation_id) {
+            Some(record) if record.is_open(now_ms) => {
+                deliver_invitation(context.pool, context.key, &record.invitation, now_ms).await
+            }
+            _ => true,
+        };
+        if delivered {
+            drop_offer(context.pool, &id, now_ms).await?;
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 /// This desktop as the inviter, built from the person key, the vault's sync device keys, and
@@ -663,6 +1043,33 @@ pub async fn collaboration_create_code<R: Runtime>(
     })
 }
 
+/// The outstanding codes this device issued for a scope, oldest first.
+#[tauri::command]
+pub async fn collaboration_scope_codes<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopeCodesRequest,
+) -> Result<Vec<ScopeCodeView>, CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let device_id = own_device_id(&app)?;
+    scope_codes(&pool, &target, &device_id, Utc::now().timestamp_millis()).await
+}
+
+/// Revokes an outstanding code this device issued, so it can no longer be redeemed or
+/// approved.
+#[tauri::command]
+pub async fn collaboration_revoke_code<R: Runtime>(
+    app: AppHandle<R>,
+    request: RevokeCodeRequest,
+) -> Result<(), CollaborationError> {
+    let id = parse_code_id(&request.code_id)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let device_id = own_device_id(&app)?;
+    revoke_code(&pool, &device_id, &id, Utc::now().timestamp_millis()).await?;
+    emit_changed(&app);
+    Ok(())
+}
+
 /// Redeems a pasted invitation code and sends the redemption to its inviter's mailbox.
 #[tauri::command]
 pub async fn collaboration_redeem_code<R: Runtime>(
@@ -674,10 +1081,20 @@ pub async fn collaboration_redeem_code<R: Runtime>(
     let identity = load_identity(&app, &pool).await?;
     let person = person_key(&identity)?;
     let card = own_card(&app, &identity).await?;
-    let view = redeem_code(&pool, person, &card, &request.text, Utc::now()).await?;
+    let now = Utc::now();
+    let waiting = waiting::load(&app)?;
+    let redeemed = redeem_code(&pool, person, &card, &request.text, &waiting, now).await?;
+    let now_ms = now.timestamp_millis();
+    let recorded = waiting::update(&app, now_ms, |ledger| {
+        ledger.record(redeemed.code_id, redeemed.waiting, now_ms);
+    });
+    if let Err(error) = recorded {
+        // The redemption is already on its way; only the trace that lists it as waiting is lost.
+        eprintln!("collaboration: record the redeemed code: {error:?}");
+    }
     pass.wake();
     emit_changed(&app);
-    Ok(view)
+    Ok(redeemed.view)
 }
 
 /// Redemptions of codes this device issued that wait for a decision.
@@ -697,8 +1114,9 @@ pub async fn collaboration_pending_approvals<R: Runtime>(
     .await
 }
 
-/// Approves or declines a redemption. An approval issues the invitation to the redeemer and
-/// sends it to their mailbox; a declined redemption returns nothing.
+/// Approves or declines a redemption. An approval issues the invitation to the redeemer, or
+/// takes the one an earlier approval issued, and sends it to their mailbox; a declined or
+/// dismissed redemption returns nothing.
 #[tauri::command]
 pub async fn collaboration_approve<R: Runtime>(
     app: AppHandle<R>,
@@ -710,61 +1128,54 @@ pub async fn collaboration_approve<R: Runtime>(
     let person = person_key(&identity)?;
     let device_id = own_device_id(&app)?;
     let now = Utc::now();
-    let decision = decide(
+    let now_ms = now.timestamp_millis();
+    let issue = async |redeemer: PersonPublicKey, offer: CodeOffer| {
+        let vault_id = crate::vault::active_vault_id(&app)?;
+        let (device, parts) = inviting_device(&app, person, &vault_id, now_ms).await?;
+        let invitation_offer = InvitationOffer {
+            target: offer.target,
+            invitee: redeemer,
+            title: offer.title,
+            capabilities: offer.capabilities,
+            access_end_ms: offer.access_end_ms,
+        };
+        let inviter = InvitingDevice {
+            person,
+            device: &device,
+            certificate: parts.certificate,
+            endpoints: parts.endpoints,
+        };
+        issue_invitation(
+            &pool,
+            app.state::<SyncRuntime>().inner(),
+            &vault_id,
+            &invitation_offer,
+            inviter,
+            &ShareableScopes::released(),
+            now_ms,
+        )
+        .await
+    };
+    let deliver = async |invitation: &SignedInvitation| {
+        deliver_invitation(&pool, person, invitation, now_ms).await
+    };
+    let approved = approve_redemption(
         &pool,
         &person.public_key(),
         &device_id,
         &id,
         request.approve,
         now,
-    )
-    .await;
-    let decision = match decision {
-        Ok(decision) => decision,
-        Err(error) => {
-            emit_changed(&app);
-            return Err(error);
-        }
-    };
-    let CodeDecision::Invite { redeemer, offer } = decision else {
-        emit_changed(&app);
-        return Ok(None);
-    };
-    let now_ms = now.timestamp_millis();
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let (device, parts) = inviting_device(&app, person, &vault_id, now_ms).await?;
-    let invitation_offer = InvitationOffer {
-        target: offer.target,
-        invitee: redeemer,
-        title: offer.title,
-        capabilities: offer.capabilities,
-        access_end_ms: offer.access_end_ms,
-    };
-    let inviter = InvitingDevice {
-        person,
-        device: &device,
-        certificate: parts.certificate,
-        endpoints: parts.endpoints,
-    };
-    let issued = issue_invitation(
-        &pool,
-        app.state::<SyncRuntime>().inner(),
-        &vault_id,
-        &invitation_offer,
-        inviter,
-        &ShareableScopes::released(),
-        now_ms,
+        issue,
+        deliver,
     )
     .await;
     emit_changed(&app);
-    let invitation = issued?;
-    drop_offer(&pool, &id, now_ms).await?;
-    let delivered = deliver_invitation(&pool, person, &invitation, now_ms).await;
-    Ok(Some(CodeInvitationView {
-        id: invitation_id_text(&invitation.invitation.id),
-        expires_at: time_text(invitation.invitation.expires_at_ms),
-        delivered,
-        text: invitation.to_text(),
+    Ok(approved?.map(|approved| CodeInvitationView {
+        id: invitation_id_text(&approved.invitation.invitation.id),
+        expires_at: time_text(approved.invitation.invitation.expires_at_ms),
+        delivered: approved.delivered,
+        text: approved.invitation.to_text(),
     }))
 }
 

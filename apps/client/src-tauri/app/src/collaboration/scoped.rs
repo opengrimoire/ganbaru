@@ -7,6 +7,10 @@
 //! anchor's own person entry rules and are stricter where unsure: the anchor still judges each
 //! proposal when it sequences it, so these checks only keep a refused change from being
 //! queued at all.
+//!
+//! Android builds the access view and share summary only: the commands that sign, queue, or
+//! deliver run on a desktop, so the mobile build compiles them out.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
 use super::{CollaborationError, emit_changed};
@@ -27,6 +31,7 @@ use ganbaru_sync_contracts::{
     ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, SpaceMembership,
     derived_key,
 };
+#[cfg(desktop)]
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -338,8 +343,54 @@ pub struct ScopeAccessView {
     /// closed build instead of offering to share or restrict a scope inside one. Set whatever
     /// the scope's sharing.
     child_spaces_open: bool,
+    /// Why this build or device cannot share the scope, for a private scope only, so the
+    /// interface says so before asking for a person, a level, or an invite. `None` when the
+    /// share can start here, and for a pending or shared scope.
+    share_block: Option<ShareBlock>,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
+}
+
+/// Why a private scope cannot be shared from this build and device. The share command refuses
+/// for the same reason, from the same checks: see [`founding`].
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareBlock {
+    /// The build does not open the scope's kind, or the shared space it lives in is closed.
+    NotShareable,
+    /// Sharing starts on a computer.
+    DesktopOnly,
+    /// The scope lives in a shared space, and this build founds no space inside one.
+    ChildSpacesClosed,
+    /// The scope lives in a shared space the caller does not own.
+    NotParentOwner,
+    /// The scope lives in a shared space another device anchors.
+    ParentAnchoredElsewhere,
+}
+
+impl ShareBlock {
+    /// The error the share command answers with for this reason.
+    fn refusal(self) -> CollaborationError {
+        match self {
+            Self::NotShareable => CollaborationError::NotShareable(
+                "the scope cannot be shared in this build".to_string(),
+            ),
+            Self::DesktopOnly => {
+                CollaborationError::DesktopOnly("sharing starts on a computer".to_string())
+            }
+            Self::ChildSpacesClosed => CollaborationError::ChildSpacesClosed(
+                "a scope inside a shared space cannot be shared on its own in this build"
+                    .to_string(),
+            ),
+            Self::NotParentOwner => CollaborationError::NotPermitted(
+                "only the owner of the shared space founds a space inside it".to_string(),
+            ),
+            Self::ParentAnchoredElsewhere => CollaborationError::Refused(
+                "a space inside a shared space is founded on the device that anchors it"
+                    .to_string(),
+            ),
+        }
+    }
 }
 
 /// One person a shared scope records.
@@ -438,6 +489,7 @@ pub(super) async fn access_view(
     scope: &ScopeTarget,
     caller: &PersonPublicKey,
     people: &PeopleSources,
+    scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
     now_ms: i64,
 ) -> Result<ScopeAccessView, CollaborationError> {
@@ -450,6 +502,11 @@ pub(super) async fn access_view(
         Some(ScopeState::Active) => "shared",
     };
     if sharing != "shared" {
+        let share_block = if sharing == "private" {
+            share_block(pool, scope, caller, scopes, child_spaces, now_ms).await?
+        } else {
+            None
+        };
         return Ok(ScopeAccessView {
             sharing,
             own_capabilities: Vec::new(),
@@ -458,6 +515,7 @@ pub(super) async fn access_view(
             restricted: false,
             anchored_here: false,
             child_spaces_open: child_spaces.is_open(),
+            share_block,
             members: Vec::new(),
             invitations: Vec::new(),
         });
@@ -522,6 +580,7 @@ pub(super) async fn access_view(
         restricted: tree.child_membership == Some(SpaceMembership::Explicit),
         anchored_here: tree.anchored_here,
         child_spaces_open: child_spaces.is_open(),
+        share_block: None,
         members,
         invitations,
     })
@@ -530,7 +589,10 @@ pub(super) async fn access_view(
 /// The title of the scope `space` shares as this vault holds it: a project's or channel's
 /// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
 /// space, its title is empty, or the scope is a conversation, which has no title.
-async fn space_title(pool: &SqlitePool, space: &SpaceId) -> Result<Option<String>, String> {
+pub(super) async fn space_title(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<String>, String> {
     let Some((kind, root_key)) = ganbaru_collaboration::scope_of_space(pool, space)
         .await
         .map_err(|error| format!("read the parent scope: {error}"))?
@@ -717,12 +779,12 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     let Ok(profile) = crate::contacts::card::read_profile(app).await else {
         return Ok(false);
     };
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::vault::now_utc().timestamp_millis();
     publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
 }
 
 fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::vault::now_utc().timestamp_millis()
 }
 
 /// How the scope is shared, its members with resolved people, and the invitations issued for
@@ -746,6 +808,7 @@ pub async fn collaboration_scope_access<R: Runtime>(
         &target,
         &own,
         &people,
+        &ShareableScopes::released(),
         ChildSpaces::released(),
         now_ms,
     )
@@ -825,6 +888,7 @@ pub(super) async fn share_summary(
 
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
 /// the proposal; the view changes once the log carries it.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_set_access<R: Runtime>(
     app: AppHandle<R>,
@@ -847,6 +911,7 @@ pub async fn collaboration_set_access<R: Runtime>(
 }
 
 /// Proposes removing a person from the scope, or the caller leaving it.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_remove_person<R: Runtime>(
     app: AppHandle<R>,
@@ -867,6 +932,7 @@ pub async fn collaboration_remove_person<R: Runtime>(
 
 /// Withdraws a pending invitation issued for the scope: the ledger marks it revoked, so its
 /// acceptance is refused, and the removal of the invitee's admission is proposed.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_withdraw_invitation<R: Runtime>(
     app: AppHandle<R>,
@@ -901,6 +967,7 @@ pub async fn collaboration_withdraw_invitation<R: Runtime>(
 /// invitee admitted with nothing proposing their removal. A crash before the save leaves the
 /// invitation pending with its removal queued, and withdrawing again finds the removal already
 /// in the outbox.
+#[cfg(desktop)]
 pub(super) async fn withdraw(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -950,6 +1017,7 @@ pub(super) fn plan_withdraw(
 /// scope kinds, which open none in a release build, so the command refuses there before anything
 /// is written. A scope whose root lives in a shared space would become a child space of it, which
 /// no build founds yet: see [`ChildSpaces`].
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
@@ -976,6 +1044,7 @@ pub async fn collaboration_share<R: Runtime>(
 /// top-level space; a root in a shared space founds an `inherit` child of it when
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
+#[cfg(desktop)]
 pub(super) async fn share(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -985,26 +1054,94 @@ pub(super) async fn share(
     child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
-    match shared_parent(pool, &root).await? {
-        None => {
+    match founding(pool, &root, caller, child_spaces, now_ms()).await? {
+        Err(block) => Err(block.refusal()),
+        Ok(None) => {
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
             publish_context(pool, &charter).await;
             Ok(())
         }
-        Some(parent) => {
+        Ok(Some(parent)) => {
             found_child(
                 pool,
                 runtime,
                 root,
                 &parent,
-                caller,
                 SpaceMembership::Inherit,
                 child_spaces,
             )
             .await
         }
     }
+}
+
+/// Why the private scope `target` cannot be shared from this build and device, checked in the
+/// order the share command meets them: a kind the build does not open, a phone, and then the
+/// founding checks of [`founding`]. `None` when the share can start here.
+async fn share_block(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    caller: &PersonPublicKey,
+    scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
+    now_ms: i64,
+) -> Result<Option<ShareBlock>, CollaborationError> {
+    if !scopes.allows(target.kind) {
+        return Ok(Some(ShareBlock::NotShareable));
+    }
+    if cfg!(mobile) {
+        return Ok(Some(ShareBlock::DesktopOnly));
+    }
+    let root = target.root()?;
+    Ok(founding(pool, &root, caller, child_spaces, now_ms)
+        .await?
+        .err())
+}
+
+/// Where an unshared `root` would be founded: `Ok(None)` for a top-level space when it lives in
+/// the personal space, or the shared space it would become a child of. A child space is an
+/// entry the parent's anchor signs with the parent's admin key, so founding one needs an open
+/// `child_spaces` switch, a caller who owns the parent and holds the manage space capability
+/// there, and this device anchoring the parent; the replica also refuses a founder other than the
+/// parent's owner (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`,
+/// `bind_log`). A parent that is closed shares nothing new. Each failed check is the
+/// [`ShareBlock`] the access view reports and the share command refuses with.
+async fn founding(
+    pool: &SqlitePool,
+    root: &ScopeRoot,
+    caller: &PersonPublicKey,
+    child_spaces: ChildSpaces,
+    now_ms: i64,
+) -> Result<Result<Option<SharedParent>, ShareBlock>, CollaborationError> {
+    let parent = match shared_parent(pool, root).await {
+        Ok(None) => return Ok(Ok(None)),
+        Ok(Some(parent)) => parent,
+        Err(CollaborationError::Refused(_)) => return Ok(Err(ShareBlock::NotShareable)),
+        Err(error) => return Err(error),
+    };
+    if !child_spaces.is_open() {
+        return Ok(Err(ShareBlock::ChildSpacesClosed));
+    }
+    match require_capability(
+        pool,
+        &parent.scope,
+        caller,
+        Capabilities::MANAGE_SPACE,
+        now_ms,
+    )
+    .await
+    {
+        Ok(standing) if standing.is_owner() => {}
+        Ok(_) | Err(CollaborationError::NotPermitted(_) | CollaborationError::NotShared(_)) => {
+            return Ok(Err(ShareBlock::NotParentOwner));
+        }
+        Err(error) => return Err(error),
+    }
+    if !anchors_space(pool, &parent.space).await? {
+        return Ok(Err(ShareBlock::ParentAnchoredElsewhere));
+    }
+    Ok(Ok(Some(parent)))
 }
 
 /// The root of `target` once checked shareable: a kind the build does not open is
@@ -1086,49 +1223,16 @@ async fn shared_parent(
     }))
 }
 
-/// Founds `root` as a child space of `parent` with `membership`. The founding is a child space
-/// entry the parent's anchor signs with the parent's admin key, so the caller must own the
-/// parent and this device must anchor it; the caller also needs the manage space capability
-/// there, which the owner holds. A parent member who is not its owner cannot found one: the
-/// replica refuses a founder other than the parent's owner
-/// (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`, `bind_log`).
-///
-/// A closed `child_spaces` switch, which every release build has, is [`ChildSpacesClosed`]
-/// before anything is checked, asked, or written.
-///
-/// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+/// Founds `root` as a child space of `parent` with `membership`, once [`founding`] passed it.
+#[cfg(desktop)]
 async fn found_child(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
     root: ScopeRoot,
     parent: &SharedParent,
-    caller: &PersonPublicKey,
     membership: SpaceMembership,
     child_spaces: ChildSpaces,
 ) -> Result<(), CollaborationError> {
-    if !child_spaces.is_open() {
-        return Err(CollaborationError::ChildSpacesClosed(
-            "a scope inside a shared space cannot be shared on its own in this build".to_string(),
-        ));
-    }
-    let standing = require_capability(
-        pool,
-        &parent.scope,
-        caller,
-        Capabilities::MANAGE_SPACE,
-        now_ms(),
-    )
-    .await?;
-    if !standing.is_owner() {
-        return Err(CollaborationError::NotPermitted(
-            "only the owner of the shared space founds a space inside it".to_string(),
-        ));
-    }
-    if !anchors_space(pool, &parent.space).await? {
-        return Err(CollaborationError::Refused(
-            "a space inside a shared space is founded on the device that anchors it".to_string(),
-        ));
-    }
     let founded = runtime.request_child_space(root, parent.space, membership, child_spaces)?;
     let charter = pass_answer(founded, "found the child space").await?;
     publish_context(pool, &charter).await;
@@ -1137,6 +1241,7 @@ async fn found_child(
 
 /// Publishes the context of a space just founded. The space exists either way; a context the
 /// write misses follows on the next pass.
+#[cfg(desktop)]
 async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
     if let Err(error) =
         super::scope_context::publish_space_context(pool, &charter.charter.space).await
@@ -1149,6 +1254,7 @@ async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
 /// it, or back to following the parent's members. A scope that is not yet a child space would
 /// be founded as one with the requested membership, which no build does yet: see
 /// [`ChildSpaces`]. Returns the scope access afterwards.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_set_restricted<R: Runtime>(
     app: AppHandle<R>,
@@ -1180,6 +1286,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         &target,
         &own,
         &people,
+        &ShareableScopes::released(),
         ChildSpaces::released(),
         now_ms,
     )
@@ -1203,6 +1310,7 @@ pub struct ScopeRestrictedRequest {
 /// [`MembershipFixed`]: CollaborationError::MembershipFixed
 /// [`NotChildSpace`]: CollaborationError::NotChildSpace
 /// [`ChildSpacesClosed`]: CollaborationError::ChildSpacesClosed
+#[cfg(desktop)]
 pub(super) async fn set_restricted(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1244,12 +1352,13 @@ pub(super) async fn set_restricted(
         ));
     }
     let root = unshared_root(pool, target, scopes).await?;
-    let Some(parent) = shared_parent(pool, &root).await? else {
-        return Err(CollaborationError::NotChildSpace(
+    match founding(pool, &root, caller, child_spaces, now_ms()).await? {
+        Err(block) => Err(block.refusal()),
+        Ok(None) => Err(CollaborationError::NotChildSpace(
             "the scope does not live in a shared space".to_string(),
-        ));
-    };
-    found_child(pool, runtime, root, &parent, caller, wanted, child_spaces).await
+        )),
+        Ok(Some(parent)) => found_child(pool, runtime, root, &parent, wanted, child_spaces).await,
+    }
 }
 
 /// How a held space sits in the space tree, as this device records it.
@@ -1323,6 +1432,7 @@ async fn pass_answer<T>(
 /// place, since it saves no record of the proposal: past `wait` it cancels the queued request,
 /// and while a pass holds the request it keeps waiting for that pass's answer, trying the
 /// cancel again every [`PROPOSAL_CANCEL_RETRY`] in case a failed pass returned it to the queue.
+#[cfg(desktop)]
 pub(super) async fn place_proposal(
     runtime: &SyncRuntime,
     space: SpaceId,
@@ -1416,6 +1526,7 @@ pub(super) struct InvitingDevice<'a> {
 /// Issues an invitation for the scope, sends it to the invitee's mailbox when their card names
 /// one, and returns it either way. Only the desktop that polls the person mailbox and anchors
 /// the space issues, since only it answers the acceptance.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_issue_invitation<R: Runtime>(
     app: AppHandle<R>,
@@ -1483,6 +1594,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
 /// capability, and this device must anchor the space. The ledger checks the grant against the
 /// caller's standing; the admission it signs is placed in the space's outbox before the issued
 /// record is saved, so a saved invitation always has its admission on the way to the log.
+#[cfg(desktop)]
 pub(super) async fn issue_invitation(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
@@ -1602,6 +1714,7 @@ async fn space_authorization(
 /// Sends `invitation` to its invitee's mailbox and returns whether it arrived. An invitee
 /// without a reachable mailbox gets the invitation as a code or QR instead, so a failed
 /// delivery is not an error.
+#[cfg(desktop)]
 pub(super) async fn deliver_invitation(
     pool: &SqlitePool,
     person: &ganbaru_contacts::PersonKeyPair,
@@ -1628,6 +1741,7 @@ pub(super) async fn deliver_invitation(
 
 /// Stops sharing the scope: the owner asks the anchoring device's sync pass to close the
 /// space.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_stop_sharing<R: Runtime>(
     app: AppHandle<R>,

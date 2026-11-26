@@ -38,6 +38,13 @@ describe("collaboration client", () => {
     expect(invitations).toHaveLength(2);
     expect(invitations[0].join).toEqual({ status: "waiting", end: null, onThisDevice: true });
     expect(invitations[1].inviterName).toBeNull();
+    expect(invitations[0].verificationCode).toBeNull();
+  });
+
+  it("reads the verification code a received invitation carries", async () => {
+    invokeMock.mockResolvedValue([{ ...invitation, verificationCode: "482913" }]);
+    const { listInvitations } = await import("./collaboration");
+    expect((await listInvitations())[0].verificationCode).toBe("482913");
   });
 
   it("sends the invitation id in the request of accept, decline, and leave", async () => {
@@ -54,6 +61,13 @@ describe("collaboration client", () => {
     for (const [, args] of invokeMock.mock.calls) {
       expect(args).toEqual({ request: { id: invitation.id } });
     }
+  });
+
+  it("sends the ids of the finished invitations to clear", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { hideInvitations } = await import("./collaboration");
+    await hideInvitations([invitation.id]);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_hide_invitations", { ids: [invitation.id] });
   });
 
   it.each([
@@ -123,6 +137,7 @@ const sharedAccess = {
   isOwner: false,
   members: [member],
   invitations: [issued],
+  shareBlock: null,
 };
 
 const scope = { kind: "project", rootKey: "p1" } as const;
@@ -182,6 +197,17 @@ describe("scoped collaboration client", () => {
     expect(access.anchoredHere).toBe(false);
     expect(access.isChild).toBe(true);
     expect(access.members[0].parentTitle).toBe("Garden");
+  });
+
+  it("reads why a private scope cannot be shared and refuses an unknown or missing reason", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
+    expect(parseScopeAccess(unshared).shareBlock).toBeNull();
+    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"]) {
+      expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
+    }
+    expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
+    expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
   });
 
   it("reads a response without the newer fields with safe defaults", async () => {
@@ -359,6 +385,51 @@ describe("invitation codes", () => {
     const { redeemInvitationCode } = await import("./collaboration");
     await expect(redeemInvitationCode("nonsense")).rejects.toMatchObject({ code: "invalid_code" });
   });
+
+  it.each(["code_expired", "code_already_used", "own_code"])("surfaces %s as its own refusal", async (code) => {
+    invokeMock.mockRejectedValueOnce({ code, message: "refused" });
+    const { redeemInvitationCode } = await import("./collaboration");
+    await expect(redeemInvitationCode("GANBC-abc")).rejects.toMatchObject({ code });
+  });
+});
+
+describe("waiting redemptions", () => {
+  const entry = {
+    codeId: "0123456789abcdef0123456789abcdef",
+    inviterKey: "a".repeat(43),
+    inviterName: "Ada",
+    verificationCode: "1234 5678",
+    knownInvitationIds: ["fedcba9876543210fedcba9876543210"],
+  };
+
+  it("reads the codes this device redeemed and forgets one by inviter", async () => {
+    invokeMock.mockResolvedValueOnce([entry]).mockResolvedValueOnce(null);
+    const { forgetWaitingRedemption, listWaitingRedemptions } = await import("./collaboration");
+    await expect(listWaitingRedemptions()).resolves.toEqual([
+      {
+        codeId: entry.codeId,
+        result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
+        knownInvitationIds: entry.knownInvitationIds,
+      },
+    ]);
+    await forgetWaitingRedemption(entry.inviterKey);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_forget_waiting_code", { inviterKey: entry.inviterKey });
+  });
+
+  it.each([
+    ["a malformed code id", { ...entry, codeId: "XYZ" }],
+    ["a malformed known invitation", { ...entry, knownInvitationIds: ["nope"] }],
+    ["too many known invitations", { ...entry, knownInvitationIds: Array.from({ length: 65 }, () => entry.codeId) }],
+    ["no verification code", { ...entry, verificationCode: undefined }],
+  ])("refuses a waiting code with %s", async (_label, value) => {
+    const { parseWaitingRedemptions } = await import("./collaboration");
+    expect(() => parseWaitingRedemptions([value])).toThrow();
+  });
+
+  it("refuses a list longer than the native side keeps", async () => {
+    const { parseWaitingRedemptions } = await import("./collaboration");
+    expect(() => parseWaitingRedemptions(Array.from({ length: 65 }, () => entry))).toThrow();
+  });
 });
 
 describe("ownership transfer offers", () => {
@@ -371,6 +442,7 @@ describe("ownership transfer offers", () => {
     rootKey: "p1",
     ownerKey: "a".repeat(43),
     candidateKey: "b".repeat(43),
+    title: "Trip plans",
     otherName: "Ada",
     offeredAt: "2026-11-25T10:00:00.000Z",
     expiresAt: "2026-12-02T10:00:00.000Z",
@@ -395,6 +467,8 @@ describe("ownership transfer offers", () => {
     ["a root key without its scope kind", { ...received, scopeKind: null }],
     ["a scope kind without its root key", { ...received, rootKey: null }],
     ["a missing owner key", { ...received, ownerKey: undefined }],
+    ["a missing title", { ...received, title: undefined }],
+    ["a title past its bound", { ...received, title: "é".repeat(81) }],
   ])("refuses an offer with %s", async (_label, value) => {
     const { parseTransferOffers } = await import("./collaboration");
     expect(() => parseTransferOffers([value])).toThrow();
@@ -411,5 +485,106 @@ describe("ownership transfer offers", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_answer_transfer", {
       request: { offerId: received.offerId, accept: false },
     });
+    const { withdrawTransferOffer } = await import("./collaboration");
+    await withdrawTransferOffer(received.offerId);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_withdraw_transfer", { request: { offerId: received.offerId } });
+  });
+});
+
+describe("invitation notices", () => {
+  const notice = { id: "0123456789abcdef0123456789abcdef", title: "Trip plans", inviterName: "Ada", scopeKind: "project" };
+
+  it("claims notices and keeps hidden content as null", async () => {
+    invokeMock.mockResolvedValue([notice, { ...notice, id: "fedcba9876543210fedcba9876543210", title: null, inviterName: null, scopeKind: null }]);
+    const { claimInvitationNotices } = await import("./collaboration");
+    const notices = await claimInvitationNotices();
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_claim_invitation_notices", undefined);
+    expect(notices[1]).toEqual({ id: "fedcba9876543210fedcba9876543210", title: null, inviterName: null, scopeKind: null });
+  });
+
+  it.each([
+    ["a malformed id", { ...notice, id: "0123" }],
+    ["an unknown scope kind", { ...notice, scopeKind: "diary" }],
+    ["a numeric title", { ...notice, title: 4 }],
+  ])("refuses a notice with %s", async (_label, value) => {
+    const { parseInvitationNotices } = await import("./collaboration");
+    expect(() => parseInvitationNotices([value])).toThrow();
+  });
+
+  it("keeps the Android refusal as its own code", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "desktop_only", message: "desktop only" });
+    const { claimInvitationNotices, isRetryableCollaborationError } = await import("./collaboration");
+    await expect(claimInvitationNotices()).rejects.toMatchObject({ code: "desktop_only" });
+    expect(isRetryableCollaborationError("desktop_only")).toBe(false);
+  });
+
+  it("shows a notification with its invitation id", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { showCollaborationNotification } = await import("./collaboration");
+    await showCollaborationNotification({ title: "T", body: "B", openLabel: "Open", invitationId: notice.id, playSound: true });
+    expect(invokeMock).toHaveBeenCalledWith("show_collaboration_notification", {
+      title: "T",
+      body: "B",
+      openLabel: "Open",
+      invitationId: notice.id,
+      playSound: true,
+    });
+  });
+
+  it("reads only a well formed open payload", async () => {
+    const { parseCollaborationNotificationOpen } = await import("./collaboration");
+    expect(parseCollaborationNotificationOpen({ invitationId: notice.id })).toBe(notice.id);
+    expect(parseCollaborationNotificationOpen({ invitationId: notice.id.toUpperCase() })).toBeNull();
+    expect(parseCollaborationNotificationOpen({})).toBeNull();
+    expect(parseCollaborationNotificationOpen(null)).toBeNull();
+  });
+});
+
+describe("scope codes", () => {
+  const issued = {
+    id: "0123456789abcdef0123456789abcdef",
+    state: "issued",
+    issuedAt: "2026-11-25T10:00:00.000Z",
+    expiresAt: "2026-12-02T10:00:00.000Z",
+    redeemerName: null,
+  };
+
+  it("lists a scope's codes and revokes one", async () => {
+    invokeMock.mockResolvedValueOnce([issued, { ...issued, id: "fedcba9876543210fedcba9876543210", state: "redeemed", redeemerName: "Ada" }]);
+    const { listScopeCodes, revokeInvitationCode } = await import("./collaboration");
+    const codes = await listScopeCodes({ kind: "project", rootKey: "p1" });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_scope_codes", { request: { scope: { kind: "project", rootKey: "p1" } } });
+    expect(codes.map((code) => code.state)).toEqual(["issued", "redeemed"]);
+    invokeMock.mockResolvedValueOnce(null);
+    await revokeInvitationCode(issued.id);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_revoke_code", { request: { codeId: issued.id } });
+  });
+
+  it.each([
+    ["an unknown state", { ...issued, state: "approved" }],
+    ["a redeemer on an unredeemed code", { ...issued, redeemerName: "Ada" }],
+    ["a malformed id", { ...issued, id: "nope" }],
+    ["a missing expiry", { ...issued, expiresAt: undefined }],
+  ])("refuses a code with %s", async (_label, value) => {
+    const { parseScopeCodes } = await import("./collaboration");
+    expect(() => parseScopeCodes([value])).toThrow();
+  });
+});
+
+describe("emptyOffDesktop", () => {
+  it("passes a list through", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    await expect(emptyOffDesktop(Promise.resolve([1, 2]))).resolves.toEqual([1, 2]);
+  });
+
+  it("reads a list the phone refuses as empty", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    await expect(emptyOffDesktop(Promise.reject({ code: "desktop_only", message: "computer only" }))).resolves.toEqual([]);
+  });
+
+  it("keeps every other failure", async () => {
+    const { emptyOffDesktop } = await import("./collaboration");
+    const failure = { code: "failed", message: "busy" };
+    await expect(emptyOffDesktop(Promise.reject(failure))).rejects.toBe(failure);
   });
 });

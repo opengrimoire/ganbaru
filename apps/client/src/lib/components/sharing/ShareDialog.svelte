@@ -1,31 +1,42 @@
 <script lang="ts">
-  import { untrack } from "svelte";
-  import Check from "@lucide/svelte/icons/check";
-  import Share2 from "@lucide/svelte/icons/share-2";
+  import { onMount, untrack } from "svelte";
+  import Link from "@lucide/svelte/icons/link";
+  import Ticket from "@lucide/svelte/icons/ticket";
   import X from "@lucide/svelte/icons/x";
-  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
-  import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
+  import type { CollaborationErrorCode, ScopeCode, ScopeRef } from "$lib/api/collaboration";
+  import { DEFAULT_INVITE_LEVEL, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import { floatPanel } from "$lib/components/contacts/float-panel";
+  import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import { activeConfirmation, requestConfirmation } from "$lib/components/ui/confirmation.svelte";
+  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
-  import Select from "$lib/components/ui/Select.svelte";
-  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getScopeCodes } from "$lib/stores/scope-codes.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
   import { cn } from "$lib/utils";
-  import { buildAccessView, listedPersonKeys } from "./access-list";
+  import { moveMenuFocus } from "$lib/utils/menu-keyboard";
+  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
+  import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
   import ShareAccessRow from "./ShareAccessRow.svelte";
+  import ShareFirstShare from "./ShareFirstShare.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
-  import { formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
-  import type { ShareRequest, ShareTarget } from "./sharing-flow";
+  import ShareScopeCodes from "./ShareScopeCodes.svelte";
+  import { sameScope } from "./scope-codes";
+  import { requestPlace, samePlace, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
-   * The one Share dialog, for every scope kind: who has access, how to invite someone, and how far the share reaches.
-   * It opens the scope in the sharing store while mounted and closes it when unmounted. Desktop anchors it to the
-   * Share button; the mobile shell shows the same content as a sheet.
+   * The one Share dialog, for every kind of shared item, modelled on the Google Docs and Notion share panels: an "Add
+   * people" field at the top, the people with access below it, and a footer with the invite code, the connectivity
+   * hint, and Stop sharing. A private item shows what sharing it includes above the same field, and the first invite
+   * shares it. Every change shows its spinner and its error in the place it was asked from. The footer lists the invite
+   * codes this computer made for the item while any is outstanding. A phone shows who has access and says changes
+   * happen on a computer.
    */
   let {
     anchor = null,
@@ -39,14 +50,22 @@
     onClose: () => void;
   } = $props();
 
-  const GENERAL_INHERIT = "inherit";
-  const GENERAL_RESTRICTED = "restricted";
   const localization = getLocalization();
   const { t } = localization;
   const preferences = getPreferences();
   const sharing = getSharing();
+  const invitations = getInvitations();
+  const launcher = getSettingsLauncher();
+  const scopeCodes = getScopeCodes();
+  /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
+  const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
 
-  let confirmingStop = $state(false);
+  let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
+  let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
+  let invitePanel = $state<ReturnType<typeof ShareInvitePanel> | null>(null);
+  let codesExpanded = $state(false);
+  /** Whether a code request was running at the last check, so its end reads the code list again. */
+  let issuing = false;
 
   const kind = $derived(target.scope.kind);
   const rootKey = $derived(target.scope.rootKey);
@@ -54,188 +73,388 @@
   const flow = $derived(sharing.state);
   const access = $derived(sharing.access);
   const view = $derived(access === null ? null : buildAccessView(access));
-  const failure = $derived(flow.phase === "failed" ? flow.error : null);
-  const failureText = $derived(failure === null ? null : t(`collaboration.share.error.${failure.code}`));
-  const retryLabel = $derived(t("collaboration.share.retry"));
-  const localName = $derived(preferences.profileDisplayName.trim() || t("collaboration.share.you"));
-  const summary = $derived(sharing.summary);
-  const notice = $derived(sharing.notice);
-  const noticeName = $derived.by(() => {
-    if (notice === null || view === null) return null;
-    const row = view.rows.find((candidate) => candidate.personKey === notice.personKey);
-    return row?.name ?? t("collaboration.share.unknownPerson");
-  });
-  const canDismiss = $derived(access !== null && (access.sharing === "shared" || summary !== null));
   const choice = $derived(sharing.choice);
-  const membership = $derived(sharing.membership);
-  const parentTitle = $derived(choice !== null && "parentTitle" in choice ? choice.parentTitle : (view?.parentTitle ?? null));
-  const inheritLabel = $derived(parentTitle === null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", parentTitle));
-  const foundingOptions = $derived([
-    { value: GENERAL_INHERIT, label: inheritLabel, summary: t("collaboration.share.generalAccess.inheritSummary") },
-    { value: GENERAL_RESTRICTED, label: t("collaboration.share.generalAccess.restricted"), summary: t("collaboration.share.generalAccess.foundingRestrictedSummary") },
-  ]);
+  const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
+  const isPrivate = $derived(access?.sharing === "private");
+  /** Why a private item can't be shared from here; the dialog says it instead of offering the invite field. */
+  const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
+  const localName = $derived(preferences.profileDisplayName.trim() || t("collaboration.share.you"));
+  const itemName = $derived(t(`collaboration.share.thisItem.${kind}`));
+  const inviteLevel = $derived.by<GrantableAccessLevel>(() => {
+    const levels = view?.grantableLevels ?? [];
+    if (levels.includes(chosenLevel)) return chosenLevel;
+    if (levels.includes(DEFAULT_INVITE_LEVEL)) return DEFAULT_INVITE_LEVEL;
+    return levels[0] ?? chosenLevel;
+  });
+  const pendingPlace = $derived(sharing.pending === null ? null : requestPlace(sharing.pending));
+  const failure = $derived(sharing.failure);
+  const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
+  const codeShown = $derived(flow.phase === "ready" && flow.result.kind === "codeShown" ? flow.result : null);
+  const canStartInvite = $derived(
+    desktopActions && view !== null && shareBlock === null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
+  );
+  const sentOffers = $derived(new Set(
+    (invitations.data?.transfers ?? [])
+      .filter((offer) => offer.direction === "sent" && offer.state === "open" && offer.scopeKind === kind && offer.rootKey === rootKey)
+      .map((offer) => offer.candidateKey),
+  ));
+  const parentTitle = $derived(target.parent?.title ?? view?.parentTitle ?? null);
+  const dismissEnabled = $derived(activeConfirmation() === null);
 
   $effect(() => {
-    const opened: ShareTarget = { scope: { kind, rootKey }, title };
-    untrack(() => sharing.open(opened));
+    const scope: ScopeRef = { kind, rootKey };
+    untrack(() => sharing.open({ scope, title: target.title, parent: target.parent ?? null }));
     return () => sharing.close();
   });
 
-  function request(change: ShareRequest): void {
-    confirmingStop = false;
-    sharing.submit(change);
+  $effect(() => {
+    const keys = new Set(view?.rows.map((row) => row.key) ?? []);
+    const next = reconcileRowEditor(untrack(() => editor), keys);
+    if (next !== untrack(() => editor)) editor = next;
+  });
+
+  const codesState = $derived(scopeCodes.state.phase === "open" ? scopeCodes.state : null);
+  const codeCount = $derived(scopeCodes.codes.length);
+  /** The codes section shows while it is expanded and holds codes, or on its own when the list could not be read. */
+  const showCodes = $derived(codesState !== null && ((codesExpanded && codeCount > 0) || codesState.list.kind === "failed"));
+
+  $effect(() => {
+    if (!desktopActions) return;
+    const scope: ScopeRef = { kind, rootKey };
+    codesExpanded = false;
+    untrack(() => scopeCodes.open(scope));
+    return () => scopeCodes.close();
+  });
+
+  // A code request that ends may have made a new code, so the list reads again.
+  $effect(() => {
+    const running = isAt(pendingPlace, { kind: "code" });
+    if (issuing && !running) untrack(() => scopeCodes.refresh());
+    issuing = running;
+  });
+  onMount(() => { invitations.start(); });
+
+  function errorText(code: CollaborationErrorCode): string {
+    return t(`collaboration.share.error.${code}`);
   }
 
-  function chooseMembership(value: string): void {
-    sharing.chooseMembership(value === GENERAL_RESTRICTED ? "restricted" : "inherit");
+  function isAt(place: RequestPlace | null, wanted: RequestPlace): boolean {
+    return place !== null && samePlace(place, wanted);
+  }
+
+  function failureAt(wanted: RequestPlace): { message: string; onRetry: (() => void) | undefined; onDismiss: () => void } | null {
+    if (failure === null || !isAt(failurePlace, wanted)) return null;
+    return {
+      message: errorText(failure.error.code),
+      onRetry: sharing.canRetry ? () => sharing.retry() : undefined,
+      onDismiss: () => sharing.dismissResult(),
+    };
+  }
+
+  function rowName(row: AccessRow): string {
+    if (row.isSelf) return localName;
+    return row.name ?? t("collaboration.share.unknownPerson");
+  }
+
+  /** Whether the dialog still shows the same item after a confirmation, so a late answer never acts on another. */
+  function stillShowing(scope: ScopeRef): boolean {
+    const current = sharing.state;
+    return current.phase === "ready" && current.target.scope.kind === scope.kind && current.target.scope.rootKey === scope.rootKey;
+  }
+
+  async function submit(request: ShareRequest): Promise<boolean> {
+    const result = await sharing.submit(request);
+    if (result === "left") {
+      onClose();
+      return true;
+    }
+    return result === "done" && sharing.failure === null;
+  }
+
+  async function confirmThen(confirmation: Parameters<typeof requestConfirmation>[0], request: ShareRequest): Promise<void> {
+    const scope: ScopeRef = { kind, rootKey };
+    if (!(await requestConfirmation(confirmation))) return;
+    if (!stillShowing(scope)) return;
+    await submit(request);
+  }
+
+  function shareFor(): "inherit" | "restricted" | null {
+    return isPrivate ? sharing.membership : null;
+  }
+
+  function invite(personKey: string): Promise<boolean> {
+    return submit({ kind: "invite", personKey, level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
+  }
+
+  function copyCode(): void {
+    void submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
+  }
+
+  function rowAction(row: AccessRow, action: RowAction): void {
+    const name = rowName(row);
+    switch (action.kind) {
+      case "setLevel":
+        void submit({ kind: "setLevel", personKey: row.personKey, level: action.level, accessEndsAt: clampEndsAt(row.accessEndsAt, view?.ownAccessEndsAt ?? null) });
+        return;
+      case "setEndDate":
+        void submit({ kind: "setEndDate", personKey: row.personKey, capabilities: row.capabilities, accessEndsAt: clampEndsAt(action.accessEndsAt, view?.ownAccessEndsAt ?? null) });
+        return;
+      case "remove":
+        void confirmThen(
+          row.isSelf
+            ? { title: t("collaboration.share.confirm.leave", title), message: t("collaboration.share.confirm.leaveMessage"), confirmLabel: t("collaboration.share.row.leave"), danger: true }
+            : { title: t("collaboration.share.confirm.remove", name, itemName), message: t("collaboration.share.confirm.removeMessage"), confirmLabel: t("collaboration.share.row.remove"), danger: true },
+          { kind: "remove", personKey: row.personKey },
+        );
+        return;
+      case "withdraw":
+        if (row.invitationId === null) return;
+        void confirmThen(
+          { title: t("collaboration.share.confirm.withdraw", name), message: t("collaboration.share.confirm.withdrawMessage"), confirmLabel: t("collaboration.share.row.withdraw"), cancelLabel: t("collaboration.share.confirm.keepInvitation"), danger: true },
+          { kind: "withdraw", invitationId: row.invitationId },
+        );
+        return;
+      case "transfer":
+        void confirmThen(
+          { title: t("collaboration.share.confirm.transfer", name), message: t("collaboration.share.confirm.transferMessage", name), confirmLabel: t("collaboration.share.confirm.transferConfirm") },
+          { kind: "transferOwnership", personKey: row.personKey },
+        );
+        return;
+    }
+  }
+
+  /** Asks before revoking a code, then revokes it only while the dialog still lists it for the same item. */
+  async function revokeCode(code: ScopeCode): Promise<void> {
+    const scope: ScopeRef = { kind, rootKey };
+    const confirmed = await requestConfirmation({
+      title: t("collaboration.share.codes.confirm"),
+      message: t("collaboration.share.codes.confirmMessage"),
+      confirmLabel: t("collaboration.share.codes.revoke"),
+      danger: true,
+    });
+    const current = scopeCodes.state;
+    if (!confirmed || current.phase !== "open" || !sameScope(current.scope, scope)) return;
+    if (!scopeCodes.codes.some((entry) => entry.id === code.id)) return;
+    void scopeCodes.revoke(code.id);
+  }
+
+  function stopSharing(): void {
+    void confirmThen(
+      { title: t("collaboration.share.confirm.stop"), message: t("collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
+      { kind: "stopSharing" },
+    );
+  }
+
+  function openContacts(): void {
+    onClose();
+    launcher.open("contacts", { contactsTab: "contacts" });
+  }
+
+  function openInvitations(): void {
+    onClose();
+    launcher.open("contacts", { contactsTab: "invitations" });
+  }
+
+  /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
+  function reviewSent(): void {
+    invitations.showDirection("sent");
+    openInvitations();
+  }
+
+  /** Closes a row's menu or editor before Escape reaches the dialog. */
+  function handleEscape(): boolean {
+    if (editor.kind === "none") return false;
+    editor = NO_ROW_EDITOR;
+    return true;
+  }
+
+  /** The dialog's keyboard layer stops keys before they reach elements, so an open row menu takes its keys here. */
+  function handleKeydown(event: KeyboardEvent): void {
+    if (editor.kind === "menu") {
+      const menu = document.querySelector<HTMLElement>("[data-share-row-menu]");
+      if (menu !== null && moveMenuFocus(menu, event.key)) event.preventDefault();
+      return;
+    }
+    invitePanel?.handleKeydown(event);
   }
 </script>
 
-{#snippet failureNotice()}
-  {#if failureText !== null}
-    <Notice message={failureText} onRetry={() => sharing.retry()} {retryLabel} onDismiss={canDismiss ? () => sharing.dismissError() : undefined} copy={false} />
+{#snippet placeFailure(wanted: RequestPlace)}
+  {@const entry = failureAt(wanted)}
+  {#if entry !== null}
+    <Notice message={entry.message} onRetry={entry.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={entry.onDismiss} copy={false}>
+      {#snippet actions()}
+        {#if failure?.error.code === "no_mailbox"}
+          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.openContacts")}</button>
+        {/if}
+      {/snippet}
+    </Notice>
   {/if}
 {/snippet}
 
 {#snippet content(mobile: boolean)}
-  <header class={cn("flex items-start gap-2", mobile ? "min-h-14 border-b border-border/70 px-4 py-2" : "px-3 pt-3 pb-2")}>
-    <div class="min-w-0 flex-1">
-      <h2 class="text-panel font-semibold">{t("collaboration.share.title")}</h2>
-      <p class="truncate text-panel-detail text-muted-foreground" dir="auto">{title}</p>
-    </div>
+  <header class={cn("flex items-center gap-2", mobile ? "min-h-14 border-b border-border/70 px-4 py-2" : "px-3 pt-3 pb-2")}>
+    <h2 class="min-w-0 flex-1 truncate text-panel font-semibold" dir="auto">{t("collaboration.share.dialogLabel", title)}</h2>
     {#if mobile}
       <button type="button" class="grid size-12 shrink-0 place-items-center rounded-floating-item active:bg-accent" aria-label={t("collaboration.share.close")} onclick={onClose}><X size={18} /></button>
     {/if}
   </header>
 
-  <div class={cn("flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto", mobile ? "px-4 py-3" : "px-3 pb-3")} aria-busy={sharing.busy}>
-    {#if flow.phase === "loading"}
+  <div use:scrollEdgeFadeAction class={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto", mobile ? "px-4 py-3" : "px-3 pb-3")} aria-busy={sharing.busy}>
+    {#if flow.phase === "loading" || flow.phase === "closed"}
       <Loading layout="rows" rows={3} label={t("collaboration.share.loading")} />
-    {:else if flow.phase === "summarizing"}
-      <Loading layout="rows" rows={3} label={t("collaboration.share.summary.loading")} />
-    {:else if view === null || access === null}
-      {@render failureNotice()}
-    {:else}
-      {#if failureText !== null}{@render failureNotice()}{/if}
+    {:else if flow.phase === "loadFailed"}
+      <Notice
+        message={errorText(flow.error.code)}
+        onRetry={sharing.canRetry ? () => sharing.retry() : undefined}
+        retryLabel={t("collaboration.share.retry")}
+        onDismiss={sharing.canRetry ? undefined : onClose}
+        copy={false}
+      />
+    {:else if view !== null && access !== null}
+      {#if desktopActions && isPrivate && shareBlock === null && summaryRead !== null && choice !== null}
+        <ShareFirstShare
+          summary={summaryRead}
+          {choice}
+          membership={sharing.membership}
+          disabled={sharing.busy}
+          onChooseMembership={(membership) => sharing.chooseMembership(membership)}
+          onRetrySummary={() => sharing.retrySummary()}
+        />
+      {/if}
 
-      {#if access.sharing !== "shared"}
-        <div class="flex flex-col gap-2 py-1">
-          <div>
-            <h3 class="text-panel font-medium">{t("collaboration.share.privateHeading")}</h3>
-            <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.privateDescription")}</p>
-          </div>
-          {#if summary !== null}
-            <section class="flex flex-col gap-1" aria-label={t("collaboration.share.summary.heading")}>
-              <div class="menu-label -mx-2">{t("collaboration.share.summary.heading")}</div>
-              {#if summaryIsEmpty(summary)}
-                <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.empty")}</p>
-              {:else}
-                <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.includes")}</p>
-                <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-panel">
-                  {#each summaryItems(summary) as item (item.kind)}
-                    <dt>{t(`collaboration.share.summary.${item.kind}`)}</dt>
-                    <dd class="text-end tabular-nums">{formatNumber(localization.locale, item.count)}</dd>
-                  {/each}
-                </dl>
-                {#if formatAssetBytes(localization.locale, summary.assetBytes) !== null}
-                  <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.size", formatAssetBytes(localization.locale, summary.assetBytes) ?? "")}</p>
-                {/if}
-              {/if}
-              <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.personal")}</p>
-            </section>
-          {/if}
-          {#if choice !== null && choice.kind === "choose"}
-            <div class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</div>
-            <Select
-              value={membership === "restricted" ? GENERAL_RESTRICTED : GENERAL_INHERIT}
-              options={foundingOptions}
-              ariaLabel={t("collaboration.share.generalAccess.label")}
-              inline
-              showSelectedSummary={false}
-              disabled={sharing.busy}
-              class="w-full"
-              onChange={chooseMembership}
-            />
-          {:else if choice !== null && choice.kind === "closed"}
-            <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.foundingClosed")}</p>
-          {:else if choice !== null && choice.kind === "blocked"}
-            <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.foundingBlocked")}</p>
-          {/if}
-          <button
-            type="button"
-            class="inline-flex h-(--control-height) w-fit items-center gap-1.5 rounded-floating-item bg-primary px-3 text-panel-detail font-medium text-primary-foreground disabled:opacity-40"
-            disabled={sharing.busy || summary === null || choice?.kind === "blocked" || choice?.kind === "closed"}
-            aria-busy={flow.phase === "submitting"}
-            onclick={() => request({ kind: "share", membership })}
-          >
-            <Share2 size={14} /><span>{t("collaboration.share.shareAction")}</span>
-          </button>
-        </div>
-      {:else}
-        {#if view.canInvite}
-          <ShareInvitePanel
-            listedKeys={listedPersonKeys(view)}
-            busy={sharing.busy}
-            anchoredHere={view.anchoredHere}
-            grantableLevels={view.grantableLevels}
-            ownAccessEndsAt={view.ownAccessEndsAt}
-            onRequest={request}
-          />
+      {#if access.sharing === "pending"}
+        {#if flow.phase === "ready" && flow.result.kind === "finishStalled"}
+          <Notice message={t("collaboration.share.finishStalled")} onRetry={() => sharing.retry()} retryLabel={t("collaboration.share.retry")} copy={false} />
+        {:else if failureAt({ kind: "finish" }) === null}
+          <Loading layout="inline" delay={0} label={t("collaboration.share.finishing")} showLabel />
         {/if}
+        {@render placeFailure({ kind: "finish" })}
+      {:else if shareBlock !== null}
+        <p class="text-panel-detail text-muted-foreground">{t(`collaboration.share.block.${shareBlock}`)}</p>
+      {:else if !desktopActions}
+        <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
+      {:else if view.canInvite && !view.anchoredHere}
+        <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
+      {:else if canStartInvite}
+        <ShareInvitePanel
+          bind:this={invitePanel}
+          listedKeys={listedPersonKeys(view)}
+          level={inviteLevel}
+          grantableLevels={view.grantableLevels}
+          disabled={sharing.busy}
+          pending={isAt(pendingPlace, { kind: "invite" })}
+          onLevelChange={(level) => { chosenLevel = level; }}
+          onInvite={invite}
+          onOpenContacts={openContacts}
+        />
+      {/if}
+      {@render placeFailure({ kind: "invite" })}
 
-        <div class="menu-label -mx-2">{t("collaboration.share.people")}</div>
+      <section class="flex flex-col gap-1" aria-labelledby="share-people-heading">
+        <h3 id="share-people-heading" class="menu-label -mx-2">{t("collaboration.share.people")}</h3>
+        {@render placeFailure({ kind: "list" })}
         <ul class="-mx-2 grid">
           {#each view.rows as row (row.key)}
             <ShareAccessRow
-              {row}
-              busy={sharing.busy}
-              anchoredHere={view.anchoredHere}
+              row={desktopActions ? row : readOnlyRow(row)}
+              displayName={rowName(row)}
               grantableLevels={view.grantableLevels}
               ownAccessEndsAt={view.ownAccessEndsAt}
-              onRequest={request}
+              anchoredHere={view.anchoredHere}
+              ownershipOffered={sentOffers.has(row.personKey)}
+              disabled={sharing.busy}
+              pending={isAt(pendingPlace, { kind: "row", key: row.key })}
+              failure={failureAt({ kind: "row", key: row.key })}
+              editor={rowEditorFor(editor, row.key)}
+              onEditorChange={(next) => { editor = withRowEditor(row.key, next); }}
+              onAction={(action) => rowAction(row, action)}
             />
           {:else}
-            <li class="flex min-h-9 items-center gap-2.5 px-1.5">
-              <LocalPersonAvatar size={26} />
-              <span class="min-w-0 flex-1 truncate">{localName}</span>
-              <MemberRoleChip label={t("collaboration.share.status.owner")} />
-            </li>
+            <ShareAccessRow
+              row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, invitationId: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
+              displayName={localName}
+              grantableLevels={[]}
+              ownAccessEndsAt={null}
+              anchoredHere={view.anchoredHere}
+              ownershipOffered={false}
+              disabled
+              pending={false}
+              failure={null}
+              editor={{ kind: "none" }}
+              onEditorChange={() => undefined}
+              onAction={() => undefined}
+            />
           {/each}
         </ul>
+      </section>
 
-        {#if notice !== null && noticeName !== null}
-          <p class="flex items-start gap-2 text-panel-detail text-muted-foreground" role="status">
-            <Check size={14} class="mt-0.5 shrink-0" aria-hidden="true" /><span>{t("collaboration.share.transfer.sent", noticeName)}</span>
+      {#if view.showGeneralAccess}
+        <section class="flex flex-col gap-0.5" aria-labelledby="share-general-heading">
+          <h3 id="share-general-heading" class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</h3>
+          <p class="text-panel">
+            {#if view.restricted}{t("collaboration.share.generalAccess.restricted")}
+            {:else if parentTitle !== null}{t("collaboration.share.generalAccess.inheritNamed", parentTitle)}
+            {:else}{t("collaboration.share.generalAccess.inherit")}{/if}
           </p>
-        {/if}
-
-        {#if view.showGeneralAccess}
-          <div class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</div>
-          <div class="flex flex-col text-panel" role="group" aria-label={t("collaboration.share.generalAccess.label")}>
-            <span>{view.restricted ? t("collaboration.share.generalAccess.restricted") : inheritLabel}</span>
-            <span class="text-panel-detail text-muted-foreground">{view.restricted ? t("collaboration.share.generalAccess.restrictedSummary") : t("collaboration.share.generalAccess.inheritSummary")}</span>
-            <span class="text-panel-detail text-muted-foreground">{t("collaboration.share.generalAccess.fixed")}</span>
-          </div>
-        {/if}
-
-        {#if view.canStopSharing}
-          {#if confirmingStop}
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button type="button" class="menu-item menu-item-destructive w-auto" disabled={sharing.busy || !view.anchoredHere} onclick={() => request({ kind: "stopSharing" })}>{t("collaboration.share.stop.confirm")}</button>
-              <button type="button" class="menu-item w-auto" onclick={() => { confirmingStop = false; }}>{t("collaboration.share.stop.cancel")}</button>
-            </div>
-          {:else}
-            <button type="button" class="menu-item menu-item-destructive -mx-2" disabled={sharing.busy || !view.anchoredHere} onclick={() => { confirmingStop = true; }}>
-              <span class="flex min-w-0 flex-col text-start">
-                <span>{t("collaboration.share.stop.action")}</span>
-                <span class="text-panel-detail text-muted-foreground">{view.anchoredHere ? t("collaboration.share.stop.description") : t("collaboration.share.anchoredElsewhere")}</span>
-              </span>
-            </button>
-          {/if}
-        {/if}
+        </section>
       {/if}
+
+      {#if codeShown !== null}
+        <div class="flex flex-col gap-1.5">
+          <label class="text-panel-detail text-muted-foreground" for="share-code-text">{t("collaboration.share.code.notCopied")}</label>
+          <textarea id="share-code-text" class="field min-h-20 font-mono text-panel-detail break-all" readonly value={codeShown.text} onfocus={(event) => event.currentTarget.select()}></textarea>
+          <button type="button" class="menu-item w-auto self-end" onclick={() => sharing.dismissResult()}>{t("collaboration.share.code.done")}</button>
+        </div>
+      {/if}
+      {#if showCodes && codesState !== null}
+        <ShareScopeCodes
+          state={codesState}
+          disabled={sharing.busy}
+          onRevoke={(code) => void revokeCode(code)}
+          onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
+          onRetryList={() => scopeCodes.refresh()}
+          onReview={reviewSent}
+          onDismissRevoke={() => scopeCodes.dismissRevoke()}
+        />
+      {/if}
+      {@render placeFailure({ kind: "code" })}
+      {@render placeFailure({ kind: "stop" })}
     {/if}
   </div>
+
+  {#if view !== null && access !== null && flow.phase !== "loadFailed"}
+    {@const showCode = canStartInvite}
+    {@const showStop = desktopActions && view.canStopSharing && view.anchoredHere}
+    {@const showCodesAction = desktopActions && codeCount > 0}
+    {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
+      <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
+        {#if access.sharing === "shared"}<ConnectivityLine onBeforeOpen={onClose} />{/if}
+        {#if showCode || showStop || showCodesAction}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            {#if showCode}
+              <button type="button" class="menu-item -mx-2 w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "code" })} onclick={copyCode}>
+                {#if isAt(pendingPlace, { kind: "code" })}<Loading layout="inline" delay={0} />{:else}<Link size={14} aria-hidden="true" />{/if}
+                <span>{t("collaboration.share.invite.copyCode")}</span>
+              </button>
+            {/if}
+            {#if showCodesAction}
+              <button type="button" class="menu-item -mx-2 w-auto" aria-expanded={codesExpanded} onclick={() => { codesExpanded = !codesExpanded; }}>
+                <Ticket size={14} aria-hidden="true" />
+                <span>{t("collaboration.share.codes.action", codeCount)}</span>
+              </button>
+            {/if}
+            {#if showStop}
+              <button type="button" class="menu-item menu-item-destructive -mx-2 ms-auto w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "stop" })} onclick={stopSharing}>
+                {#if isAt(pendingPlace, { kind: "stop" })}<Loading layout="inline" delay={0} />{/if}
+                <span>{t("collaboration.share.stop.action")}</span>
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </footer>
+    {/if}
+  {/if}
 {/snippet}
 
 {#if mobileLayout}
@@ -253,9 +472,16 @@
     data-floating-root
     data-app-floating-surface
     data-share-dialog
-    use:floatPanel={{ anchor, width: FLOATING_WIDTH.lg, horizontalAlign: "end", dismissEnabled: true, onDismiss: onClose }}
+    use:floatPanel={{
+      anchor,
+      width: FLOATING_WIDTH.lg,
+      horizontalAlign: "end",
+      dismissEnabled,
+      onDismiss: onClose,
+      onEscape: handleEscape,
+      onKeydown: handleKeydown,
+    }}
   >
     {@render content(false)}
   </div>
 {/if}
-

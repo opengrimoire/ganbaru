@@ -4,6 +4,7 @@ import {
   CLOSED_REDEEM_STATE,
   MAX_CODE_TEXT_LENGTH,
   canRedeem,
+  isCodeTextTooLong,
   normalizeCodeText,
   redeemTransition,
   type RedeemState,
@@ -17,11 +18,20 @@ function entering(text: string): RedeemState {
 
 describe("normalizeCodeText", () => {
   it("removes spaces and line breaks a paste adds", () => {
-    expect(normalizeCodeText("  AB CD\nEF\t")).toBe("ABCDEF");
+    expect(normalizeCodeText("  GANBC-AB CD\nEF\t")).toBe("GANBC-ABCDEF");
   });
 
-  it("caps the length", () => {
-    expect(normalizeCodeText("a".repeat(MAX_CODE_TEXT_LENGTH + 20))).toHaveLength(MAX_CODE_TEXT_LENGTH);
+  it("keeps the case of the code and writes the prefix in capitals", () => {
+    expect(normalizeCodeText("ganbc-aBc-D_e")).toBe("GANBC-aBc-D_e");
+    expect(normalizeCodeText("xyz")).toBe("xyz");
+  });
+
+  it("keeps a too long paste whole so the field can say so", () => {
+    const long = `GANBC-${"a".repeat(MAX_CODE_TEXT_LENGTH)}`;
+    expect(normalizeCodeText(long)).toBe(long);
+    expect(isCodeTextTooLong(long)).toBe(true);
+    expect(isCodeTextTooLong(`GANBC-${"a".repeat(MAX_CODE_TEXT_LENGTH - 6)}`)).toBe(false);
+    expect(canRedeem(entering(long))).toBe(false);
   });
 });
 

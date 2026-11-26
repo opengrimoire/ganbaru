@@ -6,12 +6,26 @@ import type { CollaborationErrorCode, RedeemedCode } from "$lib/api/collaboratio
  * Issuing a code belongs to the Share dialog's own flow.
  */
 
-/** The longest code text the field accepts, so a pasted document never fills the field. */
-export const MAX_CODE_TEXT_LENGTH = 512;
+/**
+ * The longest text a real invitation code can be: its six-character prefix and the URL-safe base64 of the largest code
+ * encoding (627 bytes). A longer paste carries something besides the code, so the field says so instead of cutting it.
+ */
+export const MAX_CODE_TEXT_LENGTH = 842;
 
-/** A code text with the whitespace a paste or a line break adds removed. */
+const CODE_PREFIX = "GANBC-";
+
+/**
+ * A code text with the whitespace a paste, a line break, or a chat app's wrapping adds removed, and the prefix in its
+ * written case. The rest stays as typed: the code is case-sensitive base64, where a hyphen is also a code character.
+ */
 export function normalizeCodeText(text: string): string {
-  return text.replace(/\s+/g, "").slice(0, MAX_CODE_TEXT_LENGTH);
+  const compact = text.replace(/\s+/g, "");
+  return compact.slice(0, CODE_PREFIX.length).toUpperCase() === CODE_PREFIX ? CODE_PREFIX + compact.slice(CODE_PREFIX.length) : compact;
+}
+
+/** Whether the entered text is longer than any code, so the person can fix the paste before submitting. */
+export function isCodeTextTooLong(text: string): boolean {
+  return normalizeCodeText(text).length > MAX_CODE_TEXT_LENGTH;
 }
 
 export interface CodeFailure {
@@ -38,7 +52,7 @@ export const CLOSED_REDEEM_STATE: RedeemState = { phase: "closed" };
 
 /** Whether the entered text can be submitted. */
 export function canRedeem(state: RedeemState): boolean {
-  return state.phase === "entering" && normalizeCodeText(state.text).length > 0;
+  return state.phase === "entering" && normalizeCodeText(state.text).length > 0 && !isCodeTextTooLong(state.text);
 }
 
 /** The one place redeeming changes phase. */

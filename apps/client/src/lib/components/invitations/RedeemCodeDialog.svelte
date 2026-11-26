@@ -1,20 +1,28 @@
 <script lang="ts">
+  import { isRetryableCollaborationError } from "$lib/api/collaboration";
   import ContactsDialog from "$lib/components/contacts/ContactsDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
-  import { MAX_CODE_TEXT_LENGTH } from "./code-flows";
 
   /**
-   * Redeems an invitation code a person handed over. The text and its failure stay in place for a fix or a retry, and
-   * after redeeming the dialog shows the verification code both people compare while the inviter approves.
+   * Redeems an invitation code a person handed over. The text and its failure stay in place for a fix, with a retry only
+   * when trying again can succeed, and after redeeming the dialog shows the verification code both people compare
+   * while the inviter approves.
    */
   const { t } = getLocalization();
   const codes = getInvitationCodes();
+  const errorId = `redeem-error-${crypto.randomUUID()}`;
+  let input = $state<HTMLInputElement | null>(null);
   const redeem = $derived(codes.redeem);
   const entering = $derived(redeem.phase === "entering" ? redeem : null);
   const error = $derived(entering?.error ?? null);
+  const invalid = $derived(codes.tooLong || (error !== null && !isRetryableCollaborationError(error.code)));
+  const errorText = $derived.by(() => {
+    if (codes.tooLong) return t("collaboration.inbox.redeem.tooLong");
+    return error === null ? null : t(`collaboration.share.error.${error.code}`);
+  });
 </script>
 
 {#if redeem.phase !== "closed"}
@@ -36,33 +44,43 @@
     <ContactsDialog
       title={t("collaboration.inbox.redeem.title")}
       description={t("collaboration.inbox.redeem.description")}
+      initialFocus={input}
       cancelLabel={t("collaboration.inbox.redeem.cancel")}
       confirmLabel={t("collaboration.inbox.redeem.submit")}
       confirmDisabled={!codes.canRedeem}
       onConfirm={() => codes.submitRedeem()}
       onClose={() => codes.closeRedeem()}
     >
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2" aria-busy={redeem.phase === "redeeming"}>
         <label class="flex flex-col gap-1">
           <span class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.redeem.label")}</span>
           <input
+            bind:this={input}
             class="field w-full font-mono"
             type="text"
             autocomplete="off"
+            autocapitalize="off"
             spellcheck="false"
-            maxlength={MAX_CODE_TEXT_LENGTH}
             placeholder={t("collaboration.inbox.redeem.placeholder")}
-            disabled={redeem.phase === "redeeming"}
+            readonly={redeem.phase === "redeeming"}
+            aria-invalid={invalid}
+            aria-describedby={errorText === null ? undefined : errorId}
             value={redeem.text}
             oninput={(event) => codes.editRedeem(event.currentTarget.value)}
             onkeydown={(event) => { if (event.key === "Enter") codes.submitRedeem(); }}
           />
         </label>
         {#if redeem.phase === "redeeming"}
-          <Loading label={t("collaboration.inbox.redeem.submit")} />
-        {/if}
-        {#if error !== null}
-          <Notice message={t(`collaboration.share.error.${error.code}`)} onRetry={() => codes.submitRedeem()} retryLabel={t("collaboration.inbox.retry")} copy={false} />
+          <Loading layout="inline" label={t("collaboration.inbox.redeem.submit")} />
+        {:else if errorText !== null}
+          <div id={errorId}>
+            <Notice
+              message={errorText}
+              onRetry={error !== null && !codes.tooLong && isRetryableCollaborationError(error.code) ? () => codes.submitRedeem() : undefined}
+              retryLabel={t("collaboration.inbox.retry")}
+              copy={false}
+            />
+          </div>
         {/if}
       </div>
     </ContactsDialog>

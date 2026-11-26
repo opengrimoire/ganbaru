@@ -12,18 +12,21 @@
 //! certificate fingerprint, and endpoints, so it dials that desktop while it holds the offer
 //! and after it took the space; the peer book keeps only the person's own devices.
 
+#[cfg(desktop)]
 use super::{SpacePass, SpaceState, read_head};
-use crate::authority;
-use crate::now_ms;
-use crate::outbox;
-use crate::peers::admission::fingerprint_hex;
+#[cfg(desktop)]
 use crate::service::host::SyncHost;
+#[cfg(desktop)]
 use crate::service::{acquire, blocking};
+#[cfg(desktop)]
+use crate::{authority, now_ms, outbox};
+#[cfg(desktop)]
+use ganbaru_sync_contracts::{Capabilities, Entry, ProposalRejection, SetRole};
+
+use crate::peers::admission::fingerprint_hex;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
-use ganbaru_sync_contracts::{
-    AdminPublicKey, Capabilities, DeviceKind, DeviceRole, Entry, ProposalRejection, SetRole,
-};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

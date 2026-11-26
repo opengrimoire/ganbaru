@@ -78,7 +78,9 @@ use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, Write
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
 use sqlx::SqlitePool;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(desktop)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};

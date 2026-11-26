@@ -202,6 +202,13 @@ pub(super) async fn route(
         }
         MailboxMessageKind::Invitation => receive_invitation(context, message).await,
         MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
+        MailboxMessageKind::CodeRedemption => {
+            super::codes::receive_redemption(context, message).await
+        }
+        MailboxMessageKind::TransferOffer => super::transfer::receive_offer(context, message).await,
+        MailboxMessageKind::TransferAnswer => {
+            super::transfer::receive_answer(context, message).await
+        }
         MailboxMessageKind::CheckpointGrant => {
             context.runtime.deliver_checkpoint_grant(message.clone())?;
             context.runtime.sync_now();
@@ -444,6 +451,15 @@ pub(super) async fn deposit_for_contact(
     let address = contact_address(pool, person)
         .await
         .map_err(|error| error.into_message())?;
+    deposit_to_address(key, &address, message).await
+}
+
+/// Seals `message` for the person at `address` and leaves it in the mailbox it names.
+pub(super) async fn deposit_to_address(
+    key: &PersonKeyPair,
+    address: &ganbaru_collaboration::ContactAddress,
+    message: &MailboxMessage,
+) -> Result<(), String> {
     let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
     let sealed = seal_for_contact(message, key, &mailbox, &address.encryption_key)
         .map_err(|error| format!("seal the message: {error}"))?;

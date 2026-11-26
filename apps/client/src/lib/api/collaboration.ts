@@ -27,7 +27,6 @@ export const COLLABORATION_ERROR_CODES = [
   "not_permitted",
   "no_mailbox",
   "has_child_spaces",
-  "unavailable",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
@@ -419,10 +418,176 @@ export function stopSharingScope(scope: ScopeRef): Promise<void> {
   return invokeCollaboration("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
 }
 
-/** Transfers ownership to another member. Refused with `has_child_spaces` when other spaces hang from it. */
+/** Offers ownership to another active member through their mailbox; the member accepts or declines with `answerTransferOffer`. Refused with `has_child_spaces` when other spaces hang from the scope, and offered only from the device that anchors it. */
 export function transferOwnership(scope: ScopeRef, personKey: string): Promise<void> {
   return invokeCollaboration("collaboration_transfer_ownership", () => undefined, {
     request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** An invitation code this device issued, with the pasteable text to hand to the person invited. */
+export interface IssuedCode {
+  id: string;
+  text: string;
+  expiresAt: UtcTimestamp | null;
+}
+
+/** The inviter of a redeemed code, with the verification code both people can compare. */
+export interface RedeemedCode {
+  inviterKey: string;
+  inviterName: string | null;
+  verificationCode: string;
+}
+
+export const PENDING_APPROVAL_STATES = ["redeemed", "approved"] as const;
+export type PendingApprovalState = (typeof PENDING_APPROVAL_STATES)[number];
+
+/** A redemption of a code this device issued: waiting for a decision, or approved with its invitation not yet issued. */
+export interface PendingApproval {
+  codeId: string;
+  state: PendingApprovalState;
+  redeemerKey: string;
+  redeemerName: string | null;
+  /** Shown while the redemption waits, so the inviter can compare it with the redeemer. */
+  verificationCode: string | null;
+  scopeKind: SharedScopeKind;
+  rootKey: string;
+  title: string;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+}
+
+export function parseIssuedCode(value: unknown): IssuedCode {
+  const record = readRecord(value, "issued code");
+  return {
+    id: readInvitationId(record.id, "issued code.id"),
+    text: readString(record.text, "issued code.text"),
+    expiresAt: readNullable(record.expiresAt, "issued code.expiresAt", readUtcTimestamp),
+  };
+}
+
+export function parseRedeemedCode(value: unknown): RedeemedCode {
+  const record = readRecord(value, "redeemed code");
+  return {
+    inviterKey: readString(record.inviterKey, "redeemed code.inviterKey"),
+    inviterName: readNullable(record.inviterName, "redeemed code.inviterName", readString),
+    verificationCode: readString(record.verificationCode, "redeemed code.verificationCode"),
+  };
+}
+
+function readPendingApproval(value: unknown, label: string): PendingApproval {
+  const record = readRecord(value, label);
+  const approval: PendingApproval = {
+    codeId: readInvitationId(record.codeId, `${label}.codeId`),
+    state: readEnum(record.state, PENDING_APPROVAL_STATES, `${label}.state`),
+    redeemerKey: readString(record.redeemerKey, `${label}.redeemerKey`),
+    redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+    verificationCode: readNullable(record.verificationCode, `${label}.verificationCode`, readString),
+    scopeKind: readEnum(record.scopeKind, SHARED_SCOPE_KINDS, `${label}.scopeKind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    title: readString(record.title, `${label}.title`),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+  };
+  if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
+    throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);
+  }
+  return approval;
+}
+
+export function parsePendingApprovals(value: unknown): PendingApproval[] {
+  return readArray(value, "pending approvals", readPendingApproval);
+}
+
+/** Issues an invitation code for the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
+export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): Promise<IssuedCode> {
+  return invokeCollaboration("collaboration_create_code", parseIssuedCode, {
+    request: {
+      scope: scopeArg(scope),
+      title: offer.title,
+      capabilities: offer.capabilities,
+      accessEndsAt: offer.accessEndsAt,
+    },
+  });
+}
+
+/** Redeems a pasted invitation code; the inviter sees the redemption and decides whether to invite. Refused with `invalid_code` for text that is not a current code. */
+export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
+  return invokeCollaboration("collaboration_redeem_code", parseRedeemedCode, { request: { text } });
+}
+
+/** Redemptions of codes this device issued that wait for a decision. */
+export function listPendingApprovals(): Promise<PendingApproval[]> {
+  return invokeCollaboration("collaboration_pending_approvals", parsePendingApprovals);
+}
+
+/** Approves or declines a redemption. An approval returns the invitation it issued; a decline returns null. */
+export function answerCodeRedemption(codeId: string, approve: boolean): Promise<IssuedInvitation | null> {
+  return invokeCollaboration(
+    "collaboration_approve",
+    (value) => readNullable(value, "code answer", (item) => parseIssuedInvitation(item)),
+    { request: { codeId, approve } },
+  );
+}
+
+export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;
+export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
+export const TRANSFER_OFFER_STATES = ["open", "accepted"] as const;
+export type TransferOfferState = (typeof TRANSFER_OFFER_STATES)[number];
+
+/** An ownership offer this device sent as owner or holds as the candidate. Ownership moves only once the space log records the take. */
+export interface TransferOffer {
+  offerId: string;
+  direction: TransferDirection;
+  state: TransferOfferState;
+  spaceId: string;
+  /** The scope the space shares on this device, null when its root is not known here. */
+  scopeKind: SharedScopeKind | null;
+  rootKey: string | null;
+  ownerKey: string;
+  candidateKey: string;
+  /** The other person's contact name, when one is stored. */
+  otherName: string | null;
+  offeredAt: UtcTimestamp | null;
+  expiresAt: UtcTimestamp | null;
+}
+
+function readTransferOffer(value: unknown, label: string): TransferOffer {
+  const record = readRecord(value, label);
+  const offer: TransferOffer = {
+    offerId: readInvitationId(record.offerId, `${label}.offerId`),
+    direction: readEnum(record.direction, TRANSFER_DIRECTIONS, `${label}.direction`),
+    state: readEnum(record.state, TRANSFER_OFFER_STATES, `${label}.state`),
+    spaceId: readInvitationId(record.spaceId, `${label}.spaceId`),
+    scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
+      readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
+    ),
+    rootKey: readNullable(record.rootKey, `${label}.rootKey`, readString),
+    ownerKey: readString(record.ownerKey, `${label}.ownerKey`),
+    candidateKey: readString(record.candidateKey, `${label}.candidateKey`),
+    otherName: readNullable(record.otherName, `${label}.otherName`, readString),
+    offeredAt: readNullable(record.offeredAt, `${label}.offeredAt`, readUtcTimestamp),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+  };
+  if ((offer.scopeKind === null) !== (offer.rootKey === null)) {
+    throw new Error(`${label}.rootKey must be set exactly with its scope kind`);
+  }
+  return offer;
+}
+
+export function parseTransferOffers(value: unknown): TransferOffer[] {
+  return readArray(value, "transfer offers", readTransferOffer);
+}
+
+/** The ownership offers this device sent or holds. */
+export function listTransferOffers(): Promise<TransferOffer[]> {
+  return invokeCollaboration("collaboration_transfer_offers", parseTransferOffers);
+}
+
+/** Accepts or declines a received ownership offer and sends the answer to the owner. An acceptance names this desktop as the one that takes the space. */
+export function answerTransferOffer(offerId: string, accept: boolean): Promise<void> {
+  return invokeCollaboration("collaboration_answer_transfer", () => undefined, {
+    request: { offerId, accept },
   });
 }
 

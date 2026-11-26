@@ -181,13 +181,16 @@ pub(super) fn parse_capabilities(names: &[String]) -> Result<Capabilities, Colla
     })
 }
 
-fn parse_person_key(text: &str) -> Result<PersonPublicKey, CollaborationError> {
+pub(super) fn parse_person_key(text: &str) -> Result<PersonPublicKey, CollaborationError> {
     PersonPublicKey::from_text(text)
         .map_err(|_| CollaborationError::InvalidRequest("the person key is malformed".to_string()))
 }
 
 /// Parses an RFC 3339 access end that must lie after `now_ms`.
-fn parse_access_end(text: Option<&str>, now_ms: i64) -> Result<Option<i64>, CollaborationError> {
+pub(super) fn parse_access_end(
+    text: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<i64>, CollaborationError> {
     let Some(text) = text else { return Ok(None) };
     let end = chrono::DateTime::parse_from_rfc3339(text)
         .map_err(|_| CollaborationError::InvalidRequest("the access end is malformed".into()))?
@@ -1153,29 +1156,16 @@ pub(super) async fn stop_sharing_space(
     Ok(caller.space)
 }
 
-/// Transfers ownership of the scope to a member.
-#[tauri::command]
-pub async fn collaboration_transfer_ownership<R: Runtime>(
-    app: AppHandle<R>,
-    request: ScopePersonRequest,
-) -> Result<(), CollaborationError> {
-    let target = ScopeTarget::parse(&request.scope)?;
-    let person = parse_person_key(&request.person_key)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    transfer_ownership(&pool, &target, &own, &person, now_ms()).await
-}
-
-/// The transfer decision: only the owner transfers, to an active member other than
-/// themselves, and never a space other shared spaces hang from. The transfer itself needs the
-/// candidate's signed take, which no exchange carries yet, so it is unavailable.
+/// The transfer decision: only the owner transfers, from the desktop that anchors the space
+/// and so signs the admin grant, to an active member other than themselves, and never a space
+/// other shared spaces hang from. Returns the space to offer.
 pub(super) async fn transfer_ownership(
     pool: &SqlitePool,
     target: &ScopeTarget,
     own: &PersonPublicKey,
     candidate: &PersonPublicKey,
     now_ms: i64,
-) -> Result<(), CollaborationError> {
+) -> Result<SpaceId, CollaborationError> {
     let caller = require_capability(pool, target, own, Capabilities::MANAGE_SPACE, now_ms).await?;
     if !caller.is_owner() {
         return Err(CollaborationError::NotPermitted(
@@ -1196,9 +1186,12 @@ pub(super) async fn transfer_ownership(
             "a space other shared spaces hang from keeps its owner".to_string(),
         ));
     }
-    Err(CollaborationError::Unavailable(
-        "transferring ownership is not available yet".to_string(),
-    ))
+    if !anchors_space(pool, &caller.space).await? {
+        return Err(CollaborationError::Refused(
+            "another device anchors the space".to_string(),
+        ));
+    }
+    Ok(caller.space)
 }
 
 #[cfg(test)]

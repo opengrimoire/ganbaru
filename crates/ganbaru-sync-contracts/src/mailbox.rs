@@ -230,6 +230,12 @@ pub enum MailboxMessageKind {
     /// Where the joiner of a shared space fetches its checkpoint from a relay, sent in answer
     /// to an acceptance. Its body format belongs to the collaboration crate.
     CheckpointGrant,
+    /// The owner of a shared space offering ownership to a member. Its body format belongs to
+    /// the collaboration crate.
+    TransferOffer,
+    /// The candidate's answer to an ownership offer. Its body format belongs to the
+    /// collaboration crate.
+    TransferAnswer,
 }
 
 impl MailboxMessageKind {
@@ -244,6 +250,8 @@ impl MailboxMessageKind {
             Self::ApprovalNotice => 6,
             Self::CodeRedemption => 7,
             Self::CheckpointGrant => 8,
+            Self::TransferOffer => 9,
+            Self::TransferAnswer => 10,
         }
     }
 
@@ -258,6 +266,8 @@ impl MailboxMessageKind {
             6 => Some(Self::ApprovalNotice),
             7 => Some(Self::CodeRedemption),
             8 => Some(Self::CheckpointGrant),
+            9 => Some(Self::TransferOffer),
+            10 => Some(Self::TransferAnswer),
             _ => None,
         }
     }
@@ -273,6 +283,8 @@ impl MailboxMessageKind {
                 | Self::Acceptance
                 | Self::CodeRedemption
                 | Self::CheckpointGrant
+                | Self::TransferOffer
+                | Self::TransferAnswer
         )
     }
 }

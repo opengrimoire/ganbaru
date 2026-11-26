@@ -302,6 +302,8 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("collaboration_regrants"),
         device("collaboration_acceptances"),
         device("collaboration_mailbox"),
+        device("collaboration_code_offers"),
+        device("collaboration_transfer_offers"),
     ],
     engine: &[],
     unconverted: &[],

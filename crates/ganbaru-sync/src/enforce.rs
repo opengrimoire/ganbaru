@@ -4,8 +4,9 @@
 //! capabilities its writer's person held at the operation's authorization revision
 //! (invariant 3). An author column names the writer's person at the create, and only the
 //! row's creator changes the row afterwards; an editor column names the writer's person or no
-//! one (invariant 4). A column names a person only by the person's contact id, so a row in an
-//! agent's name is denied in a shared space. Nothing is granted by default: a writer whose
+//! one (invariant 4). A column names a person by the person's contact id; a rule that lets a
+//! person speak for their agents also accepts an agent that person published, whose id names its
+//! owner. Any other agent id is denied in a shared space. Nothing is granted by default: a writer whose
 //! device the selected chain does not name, a person without a grant at the revision, a table
 //! without a write rule written by anyone but the owner, and a requirement no known capability
 //! meets are all denied (invariant 13).
@@ -19,6 +20,9 @@
 //! never seals a change its receivers hold.
 
 use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync_contracts::chat_agents::{
+    is_person_participant_key, participant_person, published_agent_owner,
+};
 use ganbaru_sync_contracts::{
     Capabilities, Change, ChangeAction, Field, Seq, SpaceId, TableId, VersionVector, WriterId,
 };
@@ -49,6 +53,9 @@ const AUTHOR: Denial = "row of another person";
 const DELETION: Denial = "deletion takes rows of others";
 /// An editor column that names someone else.
 const EDITOR: Denial = "editor column names another person";
+/// A participant column naming an agent that is not published, or another person's agent where
+/// only the writer's own may stand.
+const PARTICIPANT: Denial = "participant column names an agent the writer does not speak for";
 
 /// The capability bit of a manifest capability.
 pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
@@ -346,6 +353,7 @@ impl Judge {
             return Ok(None);
         };
         if denial != EDITOR
+            && denial != PARTICIPANT
             && self
                 .follows_deletion(engine, conn, change, siblings, seen, bound)
                 .await?
@@ -422,7 +430,7 @@ impl Judge {
                 let named = if column == table.key_column {
                     change.row.as_str() == person.id
                 } else {
-                    value.is_some_and(|value| names(value, &person.id))
+                    value.is_some_and(|value| names(value, &person.id, rule.on_behalf))
                 };
                 if !named {
                     return Ok(Some(AUTHOR));
@@ -430,16 +438,23 @@ impl Judge {
             } else {
                 // A later write keeps the creator or clears the column, as removing the
                 // creator's participant does.
-                if value.is_some_and(|value| *value != Field::Null && !names(value, &person.id)) {
+                if value.is_some_and(|value| {
+                    *value != Field::Null && !names(value, &person.id, rule.on_behalf)
+                }) {
                     return Ok(Some(AUTHOR));
                 }
+                // Deleting another person's row is moderation, which takes the rule's deletion
+                // capability, or managing the space when the rule names none.
                 let moderates = change.action == ChangeAction::Tombstone
-                    && self.held.grants(Capabilities::MANAGE_SPACE);
+                    && self.grants(rule.deletion.unwrap_or(Capability::ManageSpace));
                 if bound && !moderates {
                     let creator = self
                         .creator(engine, conn, table, change, column, seen)
                         .await?;
-                    if creator.as_deref() != Some(person.id.as_str()) {
+                    if !creator
+                        .as_deref()
+                        .is_some_and(|creator| speaks_for(creator, &person.id, rule.on_behalf))
+                    {
                         return Ok(Some(AUTHOR));
                     }
                 }
@@ -447,9 +462,18 @@ impl Judge {
         }
         if let Some(column) = rule.editor
             && written(table, change, column)
-                .is_some_and(|value| *value != Field::Null && !names(value, &person.id))
+                .is_some_and(|value| *value != Field::Null && !names(value, &person.id, false))
         {
             return Ok(Some(EDITOR));
+        }
+        let columns = (rule.participants.iter().map(|column| (*column, true)))
+            .chain(rule.mentions.iter().map(|column| (*column, false)));
+        for (column, own) in columns {
+            match written(table, change, column) {
+                None | Some(Field::Null) => {}
+                Some(Field::Text(text)) if names_participant(text, &person.id, own) => {}
+                Some(_) => return Ok(Some(PARTICIPANT)),
+            }
         }
         Ok(None)
     }
@@ -675,10 +699,28 @@ fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'
         .and_then(|value| value.value.fields().get(index))
 }
 
-/// Whether a field names the person with contact id `person_id`. An agent's participant id is
-/// never a contact id, so no field names an agent's owner.
-fn names(field: &Field, person_id: &str) -> bool {
-    matches!(field, Field::Text(text) if text == person_id)
+/// Whether a field names the person with contact id `person_id`, or with `on_behalf` an agent
+/// that person published, see [`speaks_for`].
+fn names(field: &Field, person_id: &str, on_behalf: bool) -> bool {
+    matches!(field, Field::Text(text) if speaks_for(text, person_id, on_behalf))
+}
+
+/// Whether a participant column may name `text` for the writer's person `person_id`: any person,
+/// and an agent published by `person_id` when `own`, or by anyone otherwise.
+fn names_participant(text: &str, person_id: &str, own: bool) -> bool {
+    if own {
+        is_person_participant_key(text) || speaks_for(text, person_id, true)
+    } else {
+        participant_person(text).is_some()
+    }
+}
+
+/// Whether the participant id `text` is the person with contact id `person_id`, or with
+/// `on_behalf` an agent that person published. A published agent's id names its owner, so the
+/// binding needs nothing but the id; an agent id that is not published names no one.
+fn speaks_for(text: &str, person_id: &str, on_behalf: bool) -> bool {
+    text == person_id
+        || (on_behalf && published_agent_owner(text).is_some_and(|owner| owner == person_id))
 }
 
 /// The first change of one operation `judge` denies, with why. `bound` tells whether a change's

@@ -806,7 +806,7 @@ table 361 chat_conversation_memberships replicated key sync_key rule any
   group 3 max updated_at:timestamp
   group 4 register
   scope under conversation_id
-  write manage_channels
+  write manage_channels participants participant_id
 table 362 chat_agent_channel_memberships replicated key sync_key rule any
   derived key exists 4 inputs conversation_id,agent_id prefix ai-channel-membership
   group 0 immutable conversation_id:row_key->360:cascade agent_id:row_key->353:cascade
@@ -816,8 +816,7 @@ table 362 chat_agent_channel_memberships replicated key sync_key rule any
   group 4 register
   group 5 register model_selection_schema_version:optional_integer(1..=9223372036854775807) model_selection_data:optional_text(..=16384)
   check model_selection_schema_version,model_selection_data within 5
-  scope under conversation_id
-  write manage_channels
+  scope personal
 table 365 chat_push_approvals replicated key sync_key rule any
   derived key exists 2 inputs conversation_id,agent_id,working_folder_id,push_url,destination_branch prefix push-approval
   group 0 immutable conversation_id:row_key->360:cascade agent_id:row_key->353:cascade working_folder_id:row_key->98:cascade push_url:text(..=2048) destination_branch:text(..=1024)
@@ -847,12 +846,12 @@ table 370 chat_reply_threads replicated key id rule any
   group 3 max updated_at:timestamp
   group 4 register
   scope under conversation_id
-  write comment delete manage_space
+  write comment delete manage_channels
 table 371 chat_conversation_items replicated key id rule any
   group 0 immutable conversation_id:row_key->360:cascade reply_thread_id:optional_row_key->370:cascade item_kind:text(..=32)
   group 1 register order_key:order_key created_at:timestamp
   scope under conversation_id
-  write comment delete manage_space
+  write comment delete manage_channels
 table 400 chat_channel_notes replicated key id rule any
   group 0 immutable channel_id:row_key->364:cascade created_at:timestamp
   group 1 register source_item_id:optional_row_key->371:set_null proposed_by_participant_id:optional_row_key->352:set_null
@@ -860,7 +859,7 @@ table 400 chat_channel_notes replicated key id rule any
   group 3 coupled deleted_at:optional_timestamp
   group 4 max updated_at:timestamp
   scope under channel_id
-  write comment editor edited_by_participant_id
+  write comment editor edited_by_participant_id participants proposed_by_participant_id
 table 372 chat_communication_messages replicated key item_id rule any
   key parent 371
   group 0 immutable author_label_snapshot:trimmed_text(1..=160) created_at:timestamp
@@ -868,7 +867,7 @@ table 372 chat_communication_messages replicated key item_id rule any
   group 2 register surfaced recoverable current_revision_id:optional_row_key edited_at:optional_timestamp
   group 3 coupled deleted_at:optional_timestamp
   scope under key
-  write comment author author_participant_id delete manage_space
+  write comment author author_participant_id delete manage_channels on behalf
 table 373 chat_communication_message_revisions replicated key id rule any
   group 0 immutable message_item_id:row_key->372:cascade normalized_markdown:text(..=131072) rich_content_schema_version:integer(1..=9223372036854775807) rich_content_data:text(..=196608) created_at:timestamp
   group 1 immutable
@@ -895,7 +894,7 @@ table 377 chat_participant_reference_targets replicated key reference_id rule an
   key parent 374
   group 0 immutable participant_id:row_key
   scope under key
-  write comment
+  write comment mentions participant_id
 table 378 chat_working_folder_reference_targets replicated key reference_id rule any
   key parent 374
   group 0 immutable working_folder_id:row_key
@@ -928,8 +927,7 @@ table 390 chat_scheduled_messages replicated key id rule any redirects
   group 2 register failed_at:optional_timestamp last_error:optional_text(..=4000)
   group 3 max updated_at:timestamp
   unique client_command_id binary
-  scope under channel_id
-  write comment
+  scope personal
 table 401 chat_scheduled_message_recurrences replicated key id rule any
   derived key exists 5 inputs scheduled_message_id prefix scheduled-recurrence
   group 0 immutable scheduled_message_id:row_key->390:cascade
@@ -940,8 +938,7 @@ table 401 chat_scheduled_message_recurrences replicated key id rule any
   group 5 register
   check rule_kind,interval_minutes within 2
   check rule_kind,local_minute,weekdays_mask within 2
-  scope under scheduled_message_id
-  write comment
+  scope personal
 table 395 chat_work_assignments replicated key id rule any
   group 0 immutable reply_thread_id:row_key->370:cascade agent_id:row_key->353:cascade triggering_message_item_id:row_key->372:cascade executing_device_id:optional_text(..=160) created_at:timestamp model_selection_schema_version:integer(1..=9223372036854775807) model_selection_data:text(..=16384) instructions:text(..=50176)
   group 1 register previous_assignment_id:optional_row_key->395:set_null
@@ -950,8 +947,7 @@ table 395 chat_work_assignments replicated key id rule any
   group 4 immutable parent_assignment_id:optional_row_key->395:cascade delegation_depth:integer(0..=2) delegation_objective:optional_text(..=4000) delegation_expected_result:optional_text(..=2000) delegation_folder_ceiling:optional_text(..=16384)
   group 5 register model_label:optional_text(..=256)
   check state,review_outcome,reviewed_at,reviewed_by_participant_id within 2
-  scope under reply_thread_id
-  write comment
+  scope personal
 table 396 chat_work_assignment_inputs replicated key id rule any
   derived key exists 4 inputs message_item_id prefix assignment-input
   group 0 immutable message_item_id:row_key->372:cascade
@@ -961,13 +957,11 @@ table 396 chat_work_assignment_inputs replicated key id rule any
   group 4 register
   group 5 register held:flag
   group 6 register ordinal:integer(1..=9223372036854775807)
-  scope under message_item_id
-  write comment
+  scope personal
 table 397 chat_work_semantic_updates replicated key item_id rule any
   key parent 371
   group 0 immutable assignment_id:row_key->395:cascade update_kind:text(..=32) payload_schema_version:integer(1..=9223372036854775807) payload_data:text(..=196608) created_at:timestamp
-  scope under key
-  write comment
+  scope personal
 table 399 chat_agent_usage_daily replicated key id rule any
   owner key tag chat-usage: device_id
   group 0 immutable device_id:trimmed_text(1..=160) agent_id:row_key->353:cascade local_date:text(..=10)
@@ -1006,3 +1000,11 @@ table 451 collab_scope_context replicated key sync_key rule any
   group 2 register
   scope in space space_id
   write manage_space
+table 452 collab_space_agents replicated key sync_key rule any
+  derived key exists 2 inputs space_id,person_id,agent_id prefix space-agent
+  group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74)
+  group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) provider_label:trimmed_text(1..=40)
+  group 2 register
+  check agent_id,person_id within 0
+  scope in space space_id
+  write member author person_id

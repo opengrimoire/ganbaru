@@ -139,8 +139,20 @@ pub struct WriteRule {
     /// Capability a deletion of the row needs instead, unless it follows the deletion of the
     /// row's parent: set on a table that commenting alone writes and that rows bound to their
     /// author cascade from, so a commenter never deletes other people's rows by deleting the
-    /// row they hang from.
+    /// row they hang from. On a table bound to its author it is also what deleting another
+    /// person's row takes, `manage_space` when unset.
     pub deletion: Option<Capability>,
+    /// Whether the author column may also name an agent the writer's person published, see
+    /// `ganbaru_sync_contracts::chat_agents::published_agent_key`: the person speaks for their
+    /// own agents and for no one else's.
+    pub on_behalf: bool,
+    /// Columns that name a Chat participant: any person, or an agent the writer's person
+    /// published. Any other agent id is refused, since agent ids that are not published are
+    /// personal and may name another person's agent on a receiving device.
+    pub participants: &'static [&'static str],
+    /// Columns that name a Chat participant someone points at: any person or any published
+    /// agent, whoever owns it.
+    pub mentions: &'static [&'static str],
 }
 
 impl WriteRule {
@@ -153,6 +165,33 @@ impl WriteRule {
             editor: None,
             append_only: false,
             deletion: None,
+            on_behalf: false,
+            participants: &[],
+            mentions: &[],
+        }
+    }
+
+    /// The same rule, letting the author column name an agent the writer published.
+    pub const fn on_behalf(self) -> Self {
+        Self {
+            on_behalf: true,
+            ..self
+        }
+    }
+
+    /// The same rule, with `columns` naming a person or an agent the writer published.
+    pub const fn participants(self, columns: &'static [&'static str]) -> Self {
+        Self {
+            participants: columns,
+            ..self
+        }
+    }
+
+    /// The same rule, with `columns` naming any person or published agent.
+    pub const fn mentions(self, columns: &'static [&'static str]) -> Self {
+        Self {
+            mentions: columns,
+            ..self
         }
     }
 
@@ -491,7 +530,10 @@ pub const NOTES: &[TableScope] = &[
 ];
 
 /// Chat channels and conversations root spaces; a channel's conversation lives with its channel.
-/// Participants, agents, approvals, read cursors, usage, and provider status stay personal.
+/// Participants, agents, approvals, read cursors, usage, and provider status stay personal. So do
+/// agent channel access, scheduled messages, and work assignments with their inputs and updates:
+/// they carry model selections, resolved instructions, folder ceilings, request payloads, and the
+/// executing device, which never enter a shared space, and only their owner's devices write them.
 pub const CHAT: &[TableScope] = &[
     personal(chat::PARTICIPANTS_TABLE),
     personal(chat::AGENTS_TABLE),
@@ -513,13 +555,9 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::MEMBERSHIPS_TABLE,
         &[column("conversation_id")],
-        MANAGE_CHANNELS,
+        MANAGE_CHANNELS.participants(&["participant_id"]),
     ),
-    under(
-        chat::CHANNEL_MEMBERSHIPS_TABLE,
-        &[column("conversation_id")],
-        MANAGE_CHANNELS,
-    ),
+    personal(chat::CHANNEL_MEMBERSHIPS_TABLE),
     personal(chat::PUSH_APPROVALS_TABLE),
     personal(chat::REMEMBERED_APPROVALS_TABLE),
     root(
@@ -531,24 +569,27 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::REPLY_THREADS_TABLE,
         &[column("conversation_id")],
-        COMMENT.deleted_with(Capability::ManageSpace),
+        COMMENT.deleted_with(Capability::ManageChannels),
     ),
     under(
         chat::ITEMS_TABLE,
         &[column("conversation_id")],
-        COMMENT.deleted_with(Capability::ManageSpace),
+        COMMENT.deleted_with(Capability::ManageChannels),
     ),
     under(
         chat::CHANNEL_NOTES_TABLE,
         &[column("channel_id")],
-        COMMENT.editor("edited_by_participant_id"),
+        COMMENT
+            .editor("edited_by_participant_id")
+            .participants(&["proposed_by_participant_id"]),
     ),
     under(
         chat::MESSAGES_TABLE,
         &[Parent::Key],
         COMMENT
             .author("author_participant_id")
-            .deleted_with(Capability::ManageSpace),
+            .on_behalf()
+            .deleted_with(Capability::ManageChannels),
     ),
     under(
         chat::REVISIONS_TABLE,
@@ -562,24 +603,20 @@ pub const CHAT: &[TableScope] = &[
     ),
     under(chat::CHANNEL_TARGETS_TABLE, &[Parent::Key], COMMENT),
     under(chat::ENVIRONMENT_TARGETS_TABLE, &[Parent::Key], COMMENT),
-    under(chat::PARTICIPANT_TARGETS_TABLE, &[Parent::Key], COMMENT),
+    under(
+        chat::PARTICIPANT_TARGETS_TABLE,
+        &[Parent::Key],
+        COMMENT.mentions(&["participant_id"]),
+    ),
     under(chat::FOLDER_TARGETS_TABLE, &[Parent::Key], COMMENT),
     under(chat::PATH_TARGETS_TABLE, &[Parent::Key], COMMENT),
     personal(chat::CONVERSATION_CURSORS_TABLE),
     personal(chat::REPLY_CURSORS_TABLE),
-    under(chat::SCHEDULED_TABLE, &[column("channel_id")], COMMENT),
-    under(
-        chat::RECURRENCES_TABLE,
-        &[column("scheduled_message_id")],
-        COMMENT,
-    ),
-    under(
-        chat::ASSIGNMENTS_TABLE,
-        &[column("reply_thread_id")],
-        COMMENT,
-    ),
-    under(chat::INPUTS_TABLE, &[column("message_item_id")], COMMENT),
-    under(chat::SEMANTIC_UPDATES_TABLE, &[Parent::Key], COMMENT),
+    personal(chat::SCHEDULED_TABLE),
+    personal(chat::RECURRENCES_TABLE),
+    personal(chat::ASSIGNMENTS_TABLE),
+    personal(chat::INPUTS_TABLE),
+    personal(chat::SEMANTIC_UPDATES_TABLE),
     personal(chat::AGENT_USAGE_DAILY_TABLE),
     personal(chat::PROVIDER_STATUS_TABLE),
 ];
@@ -588,8 +625,9 @@ pub const CHAT: &[TableScope] = &[
 pub const ENROLLMENT: &[TableScope] = &[personal(enrollment::ENROLLMENTS_TABLE)];
 
 /// A person's invitations, codes, received invitations, and joins stay personal. A member's
-/// directory row lives in the space it names and only that member writes it. The scope context
-/// of a space lives in it and only its managers write it.
+/// directory row lives in the space it names and only that member writes it, and so does each
+/// agent the member publishes there. The scope context of a space lives in it and only its
+/// managers write it.
 pub const COLLABORATION: &[TableScope] = &[
     personal(collaboration::RECORDS_TABLE),
     TableScope {
@@ -601,6 +639,11 @@ pub const COLLABORATION: &[TableScope] = &[
         table: collaboration::SCOPE_CONTEXT_TABLE,
         rule: ScopeRule::InSpace("space_id"),
         write: Some(MANAGE_SPACE),
+    },
+    TableScope {
+        table: collaboration::AGENTS_TABLE,
+        rule: ScopeRule::InSpace("space_id"),
+        write: Some(MEMBER.author("person_id")),
     },
 ];
 
@@ -915,6 +958,15 @@ impl Manifest {
             if let Some(capability) = write.deletion {
                 let _ = write!(line, " delete {}", capability.as_str());
             }
+            if write.on_behalf {
+                line.push_str(" on behalf");
+            }
+            if !write.participants.is_empty() {
+                let _ = write!(line, " participants {}", write.participants.join(","));
+            }
+            if !write.mentions.is_empty() {
+                let _ = write!(line, " mentions {}", write.mentions.join(","));
+            }
             let _ = writeln!(text, "{line}");
         }
         text
@@ -948,6 +1000,14 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
         && !has_column(column)
     {
         problems.push(format!("editor column {column} is not a column"));
+    }
+    for column in write.participants.iter().chain(write.mentions) {
+        if !has_column(column) {
+            problems.push(format!("participant column {column} is not a column"));
+        }
+    }
+    if write.on_behalf && write.author.is_none() {
+        problems.push("speaking for agents needs an author column".to_string());
     }
     if write.at_root.is_some() && !matches!(rule, ScopeRule::Root { .. }) {
         problems.push("a root capability needs a table that may root a space".to_string());

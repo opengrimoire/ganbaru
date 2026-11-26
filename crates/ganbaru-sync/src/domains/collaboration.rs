@@ -9,6 +9,10 @@
 use ganbaru_sync_contracts::bounds::{
     MAX_COLLABORATION_RECORD_BYTES, MAX_COLLABORATION_STATE_BYTES, MAX_SCOPE_CONTEXT_TITLE_CHARS,
 };
+use ganbaru_sync_contracts::chat_agents::{
+    PERSON_PARTICIPANT_KEY_DIGITS, PUBLISHED_AGENT_KEY_DIGITS, PUBLISHED_AGENT_KEY_PREFIX,
+    published_agent_owner,
+};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 
 use ganbaru_contacts::validate_display_text;
@@ -16,7 +20,8 @@ use ganbaru_contacts::validate_display_text;
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::domains::enrollment::decode_hex;
 use crate::manifest::vault::collaboration::{
-    ADAPTER, MEMBERS_TABLE, RECORDS_TABLE, SCOPE_CONTEXT_TABLE, context_group, group, member_group,
+    ADAPTER, AGENTS_TABLE, MEMBERS_TABLE, RECORDS_TABLE, SCOPE_CONTEXT_TABLE, agent_group,
+    context_group, group, member_group,
 };
 
 /// Checks a member directory row: the name must pass the display text checks every client applies
@@ -30,6 +35,31 @@ fn validate_member(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     };
     validate_display_text(name, 4 * MAX_MEMBER_NAME_CHARS)
         .map_err(|_| AdapterError("member name is not displayable"))
+}
+
+/// Checks a published agent row: the agent id is a published agent's id whose owner is the row's
+/// person, so the write rule that binds the row to its person also binds the agent, and the name
+/// and provider label pass the display text checks.
+fn validate_agent(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == agent_group::IDENTITY {
+        let [Field::Text(_), Field::Text(person), Field::Text(agent)] = value.fields() else {
+            return Err(AdapterError("published agent identity"));
+        };
+        if published_agent_owner(agent).as_deref() != Some(person.as_str()) {
+            return Err(AdapterError("published agent of another person"));
+        }
+        return Ok(());
+    }
+    if group != agent_group::PROFILE {
+        return Ok(());
+    }
+    let [Field::Text(name), Field::Integer(_), Field::Text(label)] = value.fields() else {
+        return Err(AdapterError("published agent profile"));
+    };
+    validate_display_text(name, 4 * MAX_MEMBER_NAME_CHARS)
+        .map_err(|_| AdapterError("agent name is not displayable"))?;
+    validate_display_text(label, 4 * MAX_PROVIDER_LABEL_CHARS)
+        .map_err(|_| AdapterError("agent provider label is not displayable"))
 }
 
 /// Checks a scope context row: the kind is one the device shell knows and the title passes the
@@ -80,6 +110,16 @@ pub const MAX_PERSON_ID_CHARS: usize = 39;
 /// Most characters of a member display name.
 pub const MAX_MEMBER_NAME_CHARS: usize = 40;
 
+/// Characters of a published agent id: `agent-of:`, the owner's 32 digest characters, `:`, and
+/// 32 hexadecimal digits.
+pub const MAX_PUBLISHED_AGENT_ID_CHARS: usize = PUBLISHED_AGENT_KEY_PREFIX.len()
+    + PERSON_PARTICIPANT_KEY_DIGITS
+    + 1
+    + PUBLISHED_AGENT_KEY_DIGITS;
+
+/// Most characters of the provider label a published agent shows.
+pub const MAX_PROVIDER_LABEL_CHARS: usize = 40;
+
 /// Largest `state` text.
 pub const MAX_STATE_CHARS: usize = 2 * MAX_COLLABORATION_STATE_BYTES;
 
@@ -129,6 +169,9 @@ impl DomainAdapter for CollaborationAdapter {
         if table == SCOPE_CONTEXT_TABLE {
             return validate_context(group, value);
         }
+        if table == AGENTS_TABLE {
+            return validate_agent(group, value);
+        }
         if table != RECORDS_TABLE {
             return Ok(());
         }
@@ -173,6 +216,50 @@ mod tests {
 
     fn text(value: &str) -> Field {
         Field::Text(value.to_owned())
+    }
+
+    #[test]
+    fn a_published_agent_belongs_to_the_person_its_id_names() {
+        use ganbaru_sync_contracts::chat_agents::published_agent_key;
+        let adapter = CollaborationAdapter;
+        let owner = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
+        let other = "person:ZyX-_9ZyX-_9ZyX-_9ZyX-_9ZyX-_9Zy";
+        let agent = published_agent_key(owner, "agent-model:codex").unwrap();
+        assert_eq!(agent.len(), MAX_PUBLISHED_AGENT_ID_CHARS);
+        let identity = |person: &str, agent: &str| {
+            adapter.validate(
+                AGENTS_TABLE,
+                agent_group::IDENTITY,
+                &value(vec![
+                    text("0".repeat(32).as_str()),
+                    text(person),
+                    text(agent),
+                ]),
+            )
+        };
+        assert_eq!(identity(owner, &agent), Ok(()));
+        assert!(identity(other, &agent).is_err(), "another person's agent");
+        assert!(identity(owner, "agent:0123456789abcdef0123456789abcdef").is_err());
+        assert!(identity(owner, "agent-model:codex").is_err());
+        assert!(identity(owner, owner).is_err());
+        let profile = |name: &str, label: &str| {
+            adapter.validate(
+                AGENTS_TABLE,
+                agent_group::PROFILE,
+                &value(vec![text(name), Field::Integer(10), text(label)]),
+            )
+        };
+        assert_eq!(profile("Helper", "Codex"), Ok(()));
+        assert!(profile("Help\u{202e}er", "Codex").is_err(), "bidi override");
+        assert!(
+            profile("Helper", "Co\u{0}dex").is_err(),
+            "control character"
+        );
+        assert!(
+            adapter
+                .validate(AGENTS_TABLE, agent_group::PROFILE, &value(vec![text("x")]))
+                .is_err()
+        );
     }
 
     #[test]

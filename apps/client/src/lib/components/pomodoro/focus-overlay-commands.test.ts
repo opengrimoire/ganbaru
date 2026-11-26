@@ -22,7 +22,7 @@ const OVERLAY_ROOTS = [
 ];
 
 const IMPORT_PATTERN =
-  /(?:import|export)\s[^"'`;]*?from\s*["']([^"']+)["']|import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/gu;
+  /(?:import|export)\s(?!type\s)[^"'`;]*?from\s*["']([^"']+)["']|import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/gu;
 const LITERAL_INVOKE_PATTERN = /\binvoke\w*\s*(?:<[^()]*?>)?\s*\(\s*["'`]([^"'`$]+)["'`]/gu;
 const DYNAMIC_INVOKE_PATTERN = /\binvoke\s*(?:<[^()]*?>)?\s*\(\s*([^"'`\s][^,)]*)/gu;
 
@@ -46,7 +46,7 @@ function resolveImport(from: string, specifier: string): string | null {
   return null;
 }
 
-/** Walks the static and dynamic imports reachable from the overlay roots and collects invoked commands. */
+/** Walks the static and dynamic imports reachable from the overlay roots and collects invoked commands. Type-only imports are erased at build time and are not followed. */
 function reachableCommands(): { commands: Set<string>; dynamicCalls: string[]; files: number } {
   const seen = new Set<string>();
   const commands = new Set<string>();

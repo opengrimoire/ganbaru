@@ -4,9 +4,11 @@
 //! capabilities its writer's person held at the operation's authorization revision
 //! (invariant 3). An author column names the writer's person at the create, and only the
 //! row's creator changes the row afterwards; an editor column names the writer's person or no
-//! one (invariant 4). A column names a person by the person's contact id; a rule that lets a
-//! person speak for their agents also accepts an agent that person published, whose id names its
-//! owner. Any other agent id is denied in a shared space. Nothing is granted by default: a writer whose
+//! one (invariant 4). A decision, such as accepting a suggestion, writes only the decided state
+//! of a row someone else created, takes its own capability, and names its decider the same way.
+//! A column names a person by the person's contact id; a rule that lets a person speak for
+//! their agents also accepts an agent that person published, whose id names its owner. Any
+//! other agent id is denied in a shared space. Nothing is granted by default: a writer whose
 //! device the selected chain does not name, a person without a grant at the revision, a table
 //! without a write rule written by anyone but the owner, and a requirement no known capability
 //! meets are all denied (invariant 13).
@@ -29,7 +31,9 @@ use ganbaru_sync_contracts::{
 use sqlx::SqliteConnection;
 
 use crate::error::{SyncResult, corrupt};
-use crate::manifest::scopes::{Capability, MAX_SCOPE_DEPTH, Parent, ScopeRule, WriteRule};
+use crate::manifest::scopes::{
+    Capability, Decision, MAX_SCOPE_DEPTH, Parent, ScopeRule, WriteRule,
+};
 use crate::manifest::{MergeKind, OnDelete, TableSpec};
 use crate::merge::{self, Version};
 use crate::scope::{Home, Resolver, column_position};
@@ -41,18 +45,20 @@ pub(crate) type Denial = &'static str;
 /// A writer whose device the selected chain does not name with a person.
 const NO_PERSON: Denial = "writer has no person";
 /// The person lacks the capability the table's write rule asks for.
-const CAPABILITY: Denial = "capability not held";
+pub(crate) const CAPABILITY: Denial = "capability not held";
 /// A personal table, or a table without a write rule, written by someone other than the owner.
 const OWNER_ONLY: Denial = "only the owner writes this table";
 /// A change or deletion of a row of an append-only table.
 const APPEND_ONLY: Denial = "append-only row changed";
 /// An author column naming someone else, or a change of a row someone else created.
-const AUTHOR: Denial = "row of another person";
+pub(crate) const AUTHOR: Denial = "row of another person";
 /// A deletion of a row that other people's rows cascade from, without the capability its rule
 /// asks for deleting it.
 const DELETION: Denial = "deletion takes rows of others";
 /// An editor column that names someone else.
-const EDITOR: Denial = "editor column names another person";
+pub(crate) const EDITOR: Denial = "editor column names another person";
+/// A decision column that names someone else, or any person at the row's create.
+pub(crate) const DECISION: Denial = "decision column names another person";
 /// A participant column naming an agent that is not published, or another person's agent where
 /// only the writer's own may stand.
 const PARTICIPANT: Denial = "participant column names an agent the writer does not speak for";
@@ -318,6 +324,23 @@ impl Judge {
         }
     }
 
+    /// The judge of the person `key`, a member of the shared space `space` who is not its owner
+    /// and holds `held`.
+    #[cfg(test)]
+    pub(crate) fn member(space: SpaceId, key: PersonPublicKey, held: Capabilities) -> Self {
+        Self {
+            space,
+            personal: false,
+            person: Some(Person {
+                id: key.contact_id(),
+                key,
+                owner: false,
+            }),
+            held,
+            member: true,
+        }
+    }
+
     /// The capabilities the judge's writer holds.
     #[cfg(test)]
     pub(crate) fn held(&self) -> Capabilities {
@@ -360,6 +383,7 @@ impl Judge {
         };
         if denial != EDITOR
             && denial != PARTICIPANT
+            && denial != DECISION
             && self
                 .follows_deletion(engine, conn, change, siblings, seen, bound)
                 .await?
@@ -393,16 +417,38 @@ impl Judge {
         if rule.device_local {
             return Ok(Err(DEVICE_LOCAL));
         }
-        let required = match (rule.at_root, rule.activity) {
-            (Some(at_root), _)
-                if roots_space(conn, scope.map(|scope| scope.rule), self.space, change).await? =>
+        let decision = rule
+            .decision
+            .filter(|decision| decides(table, change, decision));
+        let required = match (decision, rule.at_root, rule.activity) {
+            (Some(decision), _, _) => decision.capability,
+            (None, Some(at_root), _)
+                if !writes_only(table, change, rule.open_at_root)
+                    && roots_space(conn, scope.map(|scope| scope.rule), self.space, change)
+                        .await? =>
             {
                 at_root
             }
-            (_, Some((capability, columns))) if writes_only(table, change, columns) => capability,
+            (None, _, Some((capability, columns)))
+                if writes_only_columns(table, change, columns) =>
+            {
+                capability
+            }
             _ => rule.capability,
         };
         if !self.grants(required) {
+            return Ok(Err(CAPABILITY));
+        }
+        // Any other later write of the decided state takes the decision's capability too.
+        if let Some(other) = rule.decision
+            && decision.is_none()
+            && change.action != ChangeAction::Create
+            && other
+                .groups
+                .first()
+                .is_some_and(|group| writes_group(table, change, group))
+            && !self.grants(other.capability)
+        {
             return Ok(Err(CAPABILITY));
         }
         Ok(Ok((table, rule)))
@@ -436,7 +482,22 @@ impl Judge {
         {
             return Ok(Some(DELETION));
         }
-        if let Some(column) = rule.author {
+        if let Some(decision) = rule.decision {
+            // A create records no decision; a decision names its own decider or no one.
+            let create = change.action == ChangeAction::Create;
+            let names_other = decision.columns.iter().any(|column| {
+                written(table, change, column).is_some_and(|value| {
+                    *value != Field::Null && (create || !names(value, &person.id, false))
+                })
+            });
+            if names_other {
+                return Ok(Some(DECISION));
+            }
+        }
+        let decided = rule
+            .decision
+            .is_some_and(|decision| decides(table, change, &decision));
+        if let Some(column) = rule.author.filter(|_| !decided) {
             let value = written(table, change, column);
             if change.action == ChangeAction::Create {
                 let named = if column == table.key_column {
@@ -865,6 +926,37 @@ async fn roots_space(
     Ok(rooted.is_some())
 }
 
+/// Whether `change` is a write of an existing row that touches only the groups named in
+/// `groups`, and at least one group. A create or a tombstone never is.
+fn writes_only(table: &TableSpec, change: &Change, groups: &[&str]) -> bool {
+    change.action == ChangeAction::Write
+        && !change.groups.is_empty()
+        && change.groups.iter().all(|value| {
+            table
+                .group(value.group)
+                .is_some_and(|group| groups.contains(&group.name))
+        })
+}
+
+/// Whether `change` writes the group named `name`.
+fn writes_group(table: &TableSpec, change: &Change, name: &str) -> bool {
+    change.groups.iter().any(|value| {
+        table
+            .group(value.group)
+            .is_some_and(|group| group.name == name)
+    })
+}
+
+/// Whether `change` is a `decision`: a write that touches only its groups, the decided state
+/// among them.
+fn decides(table: &TableSpec, change: &Change, decision: &Decision) -> bool {
+    writes_only(table, change, decision.groups)
+        && decision
+            .groups
+            .first()
+            .is_some_and(|group| writes_group(table, change, group))
+}
+
 /// Whether `change` deletes its row: a tombstone, or a write that records a removal in the
 /// existence group of a table whose row key is derived from its content, since such a row is
 /// never tombstoned.
@@ -879,7 +971,7 @@ fn deletes(table: &TableSpec, change: &Change) -> bool {
 }
 
 /// Whether `change` is a write of existing groups whose columns are all among `columns`.
-fn writes_only(table: &TableSpec, change: &Change, columns: &[&str]) -> bool {
+fn writes_only_columns(table: &TableSpec, change: &Change, columns: &[&str]) -> bool {
     change.action == ChangeAction::Write
         && !change.groups.is_empty()
         && change.groups.iter().all(|value| {

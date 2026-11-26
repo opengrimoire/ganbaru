@@ -7,10 +7,11 @@ use crate::models::{
 };
 use crate::validation::require_uuid;
 mod resolver;
+pub mod spaces;
 
 pub use self::resolver::{
-    LocalLinkResolver, block_id_from_local_notes_url, canonical_notes_id, local_link_resolver,
-    page_ids_from_local_notes_url,
+    LocalLinkResolver, PageLinks, block_id_from_local_notes_url, canonical_notes_id,
+    local_link_resolver, page_ids_from_local_notes_url,
 };
 use self::resolver::{UnresolvedCandidate, normalize_alias, unresolved_candidates};
 
@@ -46,6 +47,24 @@ pub async fn list_page_aliases(
     Ok(rows.into_iter().map(NotePageAliasDto::new).collect())
 }
 
+/// Pages that already hold `alias` once normalized, so a caller can keep names unique within
+/// the space of the page it names. Refuses an alias without searchable text.
+pub async fn pages_with_alias(pool: &SqlitePool, alias: &str) -> Result<Vec<String>, String> {
+    let alias = normalize_alias_display(alias)?;
+    let normalized_alias = normalize_alias(&alias)
+        .ok_or_else(|| "page alias must contain searchable text".to_string())?;
+    sqlx::query_scalar(
+        "SELECT DISTINCT page_id FROM notes_page_aliases WHERE normalized_alias = ? ORDER BY page_id",
+    )
+    .bind(&normalized_alias)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("list notes pages with alias: {e}"))
+}
+
+/// Adds a name to a page. Names are unique within each space, which the caller checks with
+/// [`pages_with_alias`] against the page's space; the schema keeps only a plain index, so a
+/// name another space holds is neither refused nor revealed here.
 pub async fn add_page_alias(
     pool: &SqlitePool,
     page_id: &str,
@@ -171,6 +190,22 @@ pub async fn list_unresolved_links(
     Ok(rows.into_iter().map(NoteUnresolvedLinkDto::new).collect())
 }
 
+/// Reads the page an unresolved link is written in, after bringing the index up to date so
+/// the answer matches the row `resolve_unresolved_link` would edit. Fails when no such link
+/// exists.
+pub async fn unresolved_link_source_page(
+    pool: &SqlitePool,
+    link_id: &str,
+) -> Result<String, String> {
+    ensure_unresolved_index_current(pool).await?;
+    sqlx::query_scalar("SELECT source_page_id FROM notes_unresolved_link_index WHERE id = ?")
+        .bind(link_id.trim())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("load notes unresolved link page: {e}"))?
+        .ok_or_else(|| "unresolved link not found".to_string())
+}
+
 pub async fn resolve_unresolved_link(
     pool: &SqlitePool,
     link_id: &str,
@@ -194,6 +229,7 @@ pub async fn resolve_unresolved_link(
     .map_err(|e| format!("load notes unresolved link: {e}"))?
     .ok_or_else(|| "unresolved link not found".to_string())?;
     ensure_active_page(pool, &target_page_id).await?;
+    ensure_same_space(pool, &row.source_page_id, &target_page_id).await?;
     let target_url = local_notes_page_url(&target_page_id);
     let mut tx = pool
         .begin()
@@ -208,6 +244,22 @@ pub async fn resolve_unresolved_link(
         .await
         .map_err(|e| format!("commit notes unresolved link resolution: {e}"))?;
     list_unresolved_links(pool, &row.source_page_id).await
+}
+
+/// Refuses a link target outside the space of the page the link is written on, so resolving a
+/// link in a shared page never writes the id of a reader's personal page into it.
+async fn ensure_same_space(
+    pool: &SqlitePool,
+    source_page_id: &str,
+    target_page_id: &str,
+) -> Result<(), String> {
+    let spaces = spaces::page_spaces(pool).await?;
+    let source = spaces.get(source_page_id).cloned().flatten();
+    let target = spaces.get(target_page_id).cloned().flatten();
+    match (source, target) {
+        (Some(source), Some(target)) if source == target => Ok(()),
+        _ => Err("link target must be a page in the same space".to_string()),
+    }
 }
 
 pub async fn rebuild_unresolved_index(pool: &SqlitePool) -> Result<i64, String> {
@@ -319,7 +371,7 @@ async fn append_block_unresolved_entries(
     for row in rows {
         let payload: Value = serde_json::from_str(&row.payload)
             .map_err(|e| format!("parse notes block links: {e}"))?;
-        let candidates = unresolved_candidates(&payload, resolver);
+        let candidates = unresolved_candidates(&payload, resolver.on_page(&row.page_id));
         push_unresolved_candidates(
             entries,
             SourceLinkEntry {
@@ -359,7 +411,7 @@ async fn append_comment_unresolved_entries(
     for row in rows {
         let rich_text: Value = serde_json::from_str(&row.rich_text)
             .map_err(|e| format!("parse notes comment links: {e}"))?;
-        let candidates = unresolved_candidates(&rich_text, resolver);
+        let candidates = unresolved_candidates(&rich_text, resolver.on_page(&row.page_id));
         push_unresolved_candidates(
             entries,
             SourceLinkEntry {
@@ -585,7 +637,18 @@ async fn unresolved_source_fingerprint(
          FROM notes_data_sources
          UNION ALL
          SELECT 'databases', COUNT(*), COALESCE(MAX(last_edited_time), '')
-         FROM notes_databases",
+         FROM notes_databases
+         UNION ALL
+         SELECT 'folders', COUNT(*), COALESCE(MAX(last_edited_time), '')
+         FROM notes_folders
+         UNION ALL
+         SELECT 'scope_roots', COUNT(*), COALESCE(group_concat(root, ','), '')
+         FROM (
+             SELECT scope_kind || ':' || root_key || ':' || hex(space_id) AS root
+             FROM sync_scopes
+             WHERE scope_kind IN ('notes_page', 'notes_folder', 'project')
+             ORDER BY scope_kind, root_key
+         )",
     )
     .fetch_all(pool)
     .await

@@ -18,8 +18,8 @@ export type NotesMentionLabelSource = (id: string) => string | null | undefined;
 const sources = new Map<string, Set<NotesMentionLabelSource>>();
 
 /**
- * Kinds with no cheap synchronous local read: the title the local creator knew is kept for the session
- * and a device that never knew it shows the fallback.
+ * Kinds whose live sources read only part of local data (the navigation index, the loaded projects, the Calendar
+ * window): the title the local creator knew is kept for the session for a target outside them.
  */
 const SESSION_LABEL_KINDS: ReadonlySet<string> = new Set(["database", "project_task", "calendar_event"]);
 const sessionLabels = new Map<string, string>();

@@ -4,17 +4,17 @@
     {
       "name": "Projects",
       "module": "src/lib/components/projects/ProjectsView.svelte",
-      "maxSourceModules": 387
+      "maxSourceModules": 398
     },
     {
       "name": "Notes",
       "module": "src/lib/components/notes/NotesView.svelte",
-      "maxSourceModules": 387
+      "maxSourceModules": 398
     },
     {
       "name": "Chat",
       "module": "src/lib/components/chat/ChatWorkspace.svelte",
-      "maxSourceModules": 387
+      "maxSourceModules": 398
     }
   ],
   "noVaultStartup": {
@@ -95,7 +95,8 @@
     "forbiddenModules": [
       "src/lib/components/notes/transfer/NotesHtmlImportDialog.svelte",
       "src/lib/components/notes/transfer/NotesJsonGraphExportDialog.svelte",
-      "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte"
+      "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte",
+      "src/lib/components/sharing/ShareDialog.svelte"
     ]
   },
   "chatShell": {

@@ -12,7 +12,7 @@ use crate::assets::local_asset_problems;
 
 use super::{
     ColumnType, Deletion, GroupSpec, GroupStorage, Manifest, MergeKind, OnDelete, OwnedBound,
-    OwnedCodec, OwnedOrder, OwnedTable, Resolution, TableSpec, is_sql_literal,
+    OwnedCodec, OwnedOrder, OwnedTable, TableSpec, is_sql_literal,
 };
 
 impl Manifest {
@@ -222,7 +222,7 @@ impl Manifest {
         let duplicate_repair = table
             .resolutions
             .iter()
-            .any(|resolution| matches!(resolution, Resolution::DuplicateRepair { .. }));
+            .any(|resolution| resolution.duplicate_rule().is_some());
         if table.tree.is_some() || table.acyclic.is_some() || duplicate_repair {
             problems.push("a retained table repairs duplicates, a tree, or edges".to_string());
         }
@@ -627,7 +627,7 @@ fn derived_key_problems(table: &TableSpec) -> Vec<String> {
     if table
         .resolutions
         .iter()
-        .any(|resolution| matches!(resolution, Resolution::DuplicateRepair { .. }))
+        .any(|resolution| resolution.duplicate_rule().is_some())
     {
         problems.push("a derived-key table has no duplicate repair".to_string());
     }

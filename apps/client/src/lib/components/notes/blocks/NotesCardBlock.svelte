@@ -6,6 +6,7 @@
   import LinkIcon from "@lucide/svelte/icons/link";
   import Sigma from "@lucide/svelte/icons/sigma";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { notesErrorDetail } from "$lib/notes/failure";
   import { bookmarkCaptionPlainText, canOpenBookmarkUrl } from "$lib/notes/block-types/bookmark";
@@ -54,6 +55,8 @@
   } = $props();
 
   const { t } = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   let bookmarkUrlInput: HTMLInputElement | null = $state(null);
   let linkPreviewUrlInput: HTMLInputElement | null = $state(null);
   let embedUrlInput: HTMLInputElement | null = $state(null);
@@ -194,6 +197,7 @@
         aria-label={t("notes.bookmarkUrl")}
         value={block.bookmark.url}
         placeholder={t("notes.bookmarkUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleBookmarkInput(event.currentTarget.value, bookmarkCaption);
         }}
@@ -205,6 +209,7 @@
         aria-label={t("notes.bookmarkCaption")}
         value={bookmarkCaption}
         placeholder={t("notes.bookmarkCaptionPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleBookmarkInput(block.bookmark.url, event.currentTarget.value);
         }}
@@ -246,6 +251,7 @@
         aria-label={t("notes.linkPreviewUrl")}
         value={linkPreviewUrl}
         placeholder={t("notes.linkPreviewUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleLinkPreviewInput(event.currentTarget.value);
         }}
@@ -300,6 +306,7 @@
         aria-label={t("notes.embedUrl")}
         value={embedUrl}
         placeholder={t("notes.embedUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleEmbedInput(event.currentTarget.value);
         }}
@@ -347,6 +354,7 @@
         aria-label={t("notes.equationExpression")}
         value={equationExpression}
         placeholder={t("notes.equationPlaceholder")}
+        readonly={!editable}
         spellcheck={false}
         oninput={(event) => {
           onEquationExpressionChange(block.id, event.currentTarget.value);

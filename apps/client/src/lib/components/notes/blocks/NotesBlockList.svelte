@@ -4,7 +4,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalTimezone } from "$lib/calendar/timezone-utils";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { buildNotesBlockLink, buildNotesPageLink } from "$lib/notes/links/block-link";
   import { normalizeNotesSelectableBlockIds } from "$lib/notes/blocks/selection";
@@ -90,6 +90,7 @@
   } = $props();
 
   const notes = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
   const preferences = getPreferences();
   const projects = useProjects();
   const localization = getLocalization();
@@ -149,6 +150,7 @@
   const documentSelection = createNotesDocumentSelectionController({
     readIds: () => notes.flatBlockOutlines.map((item) => item.outline.id),
     readPageId: () => pageId,
+    canEdit: () => pageAccess().edit,
     readBlock: notes.blockById,
     isHiddenCalloutLabel,
     outlineSubtreeIds: notes.outlineSubtreeIds,
@@ -194,7 +196,7 @@
   });
   function selectionContextMenu(node: HTMLDivElement) {
     const open = (event: MouseEvent) => {
-      if (!blockSelectionController.selection || event.defaultPrevented) return;
+      if (!blockSelectionController.selection || event.defaultPrevented || !pageAccess().edit) return;
       event.preventDefault(); event.stopPropagation();
       blockSelectionMenu = { x: event.clientX, y: event.clientY };
     };

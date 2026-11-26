@@ -822,3 +822,13 @@ fn requests_with_unknown_kinds_capabilities_or_keys_are_refused() {
         Some(1_893_456_000_000)
     );
 }
+
+#[test]
+fn a_scope_holding_rows_of_others_is_named_in_the_view_and_refused_with_its_own_code() {
+    assert_eq!(
+        serde_json::to_value(ShareBlock::HoldsOthersRows).unwrap(),
+        "holds_others_rows"
+    );
+    let refusal = serde_json::to_value(ShareBlock::HoldsOthersRows.refusal()).unwrap();
+    assert_eq!(refusal["code"], "holds_others_rows", "{refusal}");
+}

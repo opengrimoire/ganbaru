@@ -22,8 +22,8 @@ use crate::domains::vault_adapters;
 use crate::edges::WALK_BUDGET;
 use crate::manifest::order::{Dependency, DependencyKind};
 use crate::manifest::scopes::{
-    Capability, Parent, ScopeRule, TableScope, VAULT_SCOPES, WriteRule, nested, personal, root,
-    under,
+    Capability, Decision, Parent, ScopeRule, TableScope, VAULT_SCOPES, WriteRule, nested, personal,
+    root, under,
 };
 use crate::manifest::vault::themes::BUILT_IN_THEMES;
 use crate::manifest::vault::{VAULT_DOMAINS, VAULT_MANIFEST};
@@ -957,7 +957,7 @@ fn declared_unique(table: &TableSpec) -> Vec<BTreeSet<(String, String)>> {
                     })
                     .collect(),
             ),
-            Resolution::WithinGroup { .. } => None,
+            Resolution::WithinGroup { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .collect()
 }
@@ -970,7 +970,7 @@ fn declared_checks(table: &TableSpec) -> Vec<BTreeSet<String>> {
             Resolution::WithinGroup { columns, .. } => {
                 Some(columns.iter().map(|column| column.to_lowercase()).collect())
             }
-            Resolution::DuplicateRepair { .. } => None,
+            Resolution::DuplicateRepair { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .collect()
 }
@@ -1169,6 +1169,47 @@ async fn assert_resolutions(table: &TableSpec, pool: &SqlitePool) {
     let mut declared = declared_checks(table);
     declared.sort();
     assert_eq!(multi_column, declared, "{} check resolutions", table.name);
+
+    // A rule kept per space has a plain index over its columns, so lookups stay indexed while
+    // the same value may stand in two spaces.
+    for resolution in table.resolutions {
+        let Resolution::SpaceUnique { columns, .. } = resolution else {
+            continue;
+        };
+        let wanted: BTreeSet<String> = columns.iter().map(|column| column.to_lowercase()).collect();
+        assert!(
+            plain_indexes(&pool, table.name).await.contains(&wanted),
+            "{}: per-space rule {columns:?} needs a plain index",
+            table.name
+        );
+    }
+}
+
+/// Key column sets of the non-unique indexes of `table`.
+async fn plain_indexes(pool: &SqlitePool, table: &str) -> Vec<BTreeSet<String>> {
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 0")
+            .bind(table)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let mut sets = Vec::new();
+    for name in names {
+        let columns: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT name FROM pragma_index_xinfo(?) WHERE key = 1")
+                .bind(&name)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        sets.push(
+            columns
+                .into_iter()
+                .flatten()
+                .map(|column| column.to_lowercase())
+                .collect(),
+        );
+    }
+    sets
 }
 
 /// Every owned table codec round-trips through its schema: rows encoded, written by
@@ -2170,6 +2211,20 @@ fn assert_well_formed(manifest: &Manifest) {
                         );
                     }
                 }
+                Resolution::SpaceUnique { columns, .. } => {
+                    assert!(table.redirects, "{}: repairs redirect", table.name);
+                    for column in *columns {
+                        assert!(
+                            table
+                                .groups
+                                .iter()
+                                .flat_map(|group| group.columns())
+                                .any(|spec| spec.name == *column),
+                            "{}: repair column {column} is not replicated",
+                            table.name
+                        );
+                    }
+                }
                 Resolution::WithinGroup { columns, group } => {
                     let group = table.group(*group).unwrap();
                     for column in *columns {
@@ -2929,7 +2984,8 @@ fn scope_rules_are_declared_by_the_vault_and_test_manifests() {
     for line in [
         "  scope root project\n",
         "  scope under parent_block_id,parent_page_id nesting 64\n",
-        "  write edit_notes root manage_space\n",
+        "  write edit_notes root manage_space root open title,appearance,updated\n",
+        "  write comment decision edit_notes groups status,updated by accepted_by,rejected_by author created_by\n",
         "  write comment author created_by\n",
         "  write edit_tasks append only\n",
     ] {
@@ -3168,4 +3224,82 @@ fn scope_write_columns_exist_and_authors_are_fixed() {
         ..tasks(edit)
     });
     assert_scope_problem(&problems, "space column title is not immutable");
+}
+
+/// The write rule of `table` in the vault manifest, changed by `edit`, and the scope problems
+/// that leaves.
+fn write_problems_editing(table: TableId, edit: impl Fn(WriteRule) -> WriteRule) -> Vec<String> {
+    scope_problems_with(|scopes| {
+        for entry in scopes.iter_mut().filter(|entry| entry.table == table) {
+            entry.write = entry.write.map(&edit);
+        }
+    })
+}
+
+#[test]
+fn open_root_groups_and_decisions_name_real_groups_of_an_authored_row() {
+    let decision = Decision {
+        capability: Capability::EditNotes,
+        groups: &["status", "updated"],
+        columns: &["accepted_by"],
+    };
+    for (table, edit, expected) in [
+        (
+            notes::PAGES_TABLE,
+            (|write: WriteRule| WriteRule {
+                at_root: None,
+                ..write
+            }) as fn(WriteRule) -> WriteRule,
+            "open root groups need a root capability",
+        ),
+        (
+            notes::PAGES_TABLE,
+            |write| write.open_at_root(&["nowhere"]),
+            "open root group nowhere is not a group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| WriteRule {
+                author: None,
+                ..write
+            },
+            "a decision needs an author column",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &[],
+                    columns: &[],
+                    ..write.decision.unwrap()
+                })
+            },
+            "a decision writes no group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &["nowhere"],
+                    ..write.decision.unwrap()
+                })
+            },
+            "decision group nowhere is not a group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &["updated", "status"],
+                    ..write.decision.unwrap()
+                })
+            },
+            "decision column accepted_by is not in the decided group",
+        ),
+    ] {
+        assert_scope_problem(&write_problems_editing(table, edit), expected);
+    }
+    let problems =
+        write_problems_editing(notes::SUGGESTIONS_TABLE, |write| write.decided(decision));
+    assert_eq!(problems, Vec::<String>::new());
 }

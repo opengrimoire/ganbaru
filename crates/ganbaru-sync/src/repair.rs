@@ -121,10 +121,7 @@ fn rules(table: &TableSpec) -> impl Iterator<Item = (&'static [&'static str], Co
     table
         .resolutions
         .iter()
-        .filter_map(|resolution| match resolution {
-            Resolution::DuplicateRepair { columns, collation } => Some((*columns, *collation)),
-            Resolution::WithinGroup { .. } => None,
-        })
+        .filter_map(Resolution::duplicate_rule)
 }
 
 /// Unique fields of a live row from its winning versions.

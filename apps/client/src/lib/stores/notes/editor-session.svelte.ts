@@ -177,6 +177,12 @@ const pageTitlesById = $derived.by(() => {
 });
 registerNotesMentionLabelSource("page", (pageId) => pageTitlesById.get(pageId));
 let navigationDatabases = $state<NotesNavigationDatabase[]>([]);
+/** Database titles by id over the navigation index, so a database mention resolves its title when it renders. */
+const databaseTitlesById = $derived(new Map(navigationDatabases.map((database) => [database.id, database.title])));
+registerNotesMentionLabelSource("database", (databaseId) => {
+  const title = databaseTitlesById.get(databaseId);
+  return title === undefined ? undefined : title.trim() || getLocalization().t("notes.untitled");
+});
 let pendingPageRemovals = $state<Record<string, string[]>>({});
 const pendingPageRemovalIds = $derived(new Set(Object.values(pendingPageRemovals).flat()));
 let trashActionError = $state<string | null>(null);

@@ -12,6 +12,7 @@ pub(crate) use ganbaru_notes::project_history::{
 
 pub mod commands {
     use super::*;
+    use crate::notes::guard::{self, Item, NoteWrite};
 
     #[tauri::command]
     pub async fn notes_preview_project_history_restore<R: Runtime>(
@@ -35,6 +36,8 @@ pub mod commands {
         version_id: String,
     ) -> Result<NotesProjectHistoryVersionDto, String> {
         let pool = connect_notes(app, db_url).await?;
+        let project = [Item::project(&project_id)];
+        guard::require(&pool, &project, NoteWrite::Content).await?;
         ganbaru_notes::project_history::commands::notes_restore_project_history_version(
             &pool, project_id, version_id,
         )

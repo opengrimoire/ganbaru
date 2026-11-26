@@ -2,6 +2,7 @@
 //! and the row property edits and button clicks made from them.
 
 use super::connect_notes;
+use super::guard::{self, Item, NoteWrite, require};
 use super::{
     NoteDataSourceBoardRowMove, NoteDataSourceBoardViewDto, NoteDataSourceBoardViewUpdate,
     NoteDataSourceButtonClick, NoteDataSourceCalendarViewDto, NoteDataSourceCalendarViewUpdate,
@@ -43,6 +44,8 @@ pub async fn notes_update_data_source_table_view<R: Runtime>(
     update: NoteDataSourceTableViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTableViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::table::update_data_source_table_view(
         &pool,
         &data_source_id,
@@ -63,6 +66,8 @@ pub async fn notes_update_data_source_row_property<R: Runtime>(
     update: NoteDataSourceRowPropertyUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = [Item::data_source(&data_source_id), Item::page(&page_id)];
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::table::update_data_source_row_property(
         &pool,
         &data_source_id,
@@ -82,6 +87,10 @@ pub async fn notes_update_data_source_rows_property<R: Runtime>(
     update: NoteDataSourceRowPropertyUpdate,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows: Vec<Item> = std::iter::once(Item::data_source(&data_source_id))
+        .chain(page_ids.iter().map(|id| Item::page(id)))
+        .collect();
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::table::update_data_source_rows_property(
         &pool,
         &data_source_id,
@@ -101,6 +110,8 @@ pub async fn notes_click_data_source_button<R: Runtime>(
     request: NoteDataSourceButtonClick,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = [Item::data_source(&data_source_id), Item::page(&page_id)];
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value =
         data_sources::buttons::click_data_source_button(&pool, &data_source_id, &page_id, request)
             .await?;
@@ -137,6 +148,8 @@ pub async fn notes_update_data_source_board_view<R: Runtime>(
     update: NoteDataSourceBoardViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceBoardViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::board::update_data_source_board_view(
         &pool,
         &data_source_id,
@@ -158,6 +171,9 @@ pub async fn notes_move_data_source_board_row<R: Runtime>(
     request: NoteDataSourceBoardRowMove,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceBoardViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let mut rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    rows.push(Item::page(&request.page_id));
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::board::move_data_source_board_row(
         &pool,
         &data_source_id,
@@ -199,6 +215,8 @@ pub async fn notes_update_data_source_gallery_view<R: Runtime>(
     update: NoteDataSourceGalleryViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceGalleryViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::gallery::update_data_source_gallery_view(
         &pool,
         &data_source_id,
@@ -240,6 +258,8 @@ pub async fn notes_update_data_source_list_view<R: Runtime>(
     update: NoteDataSourceListViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceListViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::list::update_data_source_list_view(
         &pool,
         &data_source_id,
@@ -281,6 +301,8 @@ pub async fn notes_update_data_source_calendar_view<R: Runtime>(
     update: NoteDataSourceCalendarViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceCalendarViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::calendar::update_data_source_calendar_view(
         &pool,
         &data_source_id,
@@ -322,6 +344,8 @@ pub async fn notes_update_data_source_timeline_view<R: Runtime>(
     update: NoteDataSourceTimelineViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTimelineViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::view_rows(&data_source_id, database_id.as_deref(), view_id.as_deref());
+    require(&pool, &rows, NoteWrite::Content).await?;
     let value = data_sources::layouts::timeline::update_data_source_timeline_view(
         &pool,
         &data_source_id,

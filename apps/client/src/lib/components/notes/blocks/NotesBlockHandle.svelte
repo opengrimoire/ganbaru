@@ -64,6 +64,8 @@
     onMoveToPage,
     onDelete,
     contextMenuRequest = null,
+    editable = true,
+    commentable = true,
     onMenuOpenChange,
   }: {
     onTurnInto: () => void;
@@ -86,6 +88,10 @@
     onMoveToPage: (pageId: string) => void;
     onDelete: () => void;
     contextMenuRequest?: { x: number; y: number; id: number } | null;
+    /** False on a page the person may not edit: the menu keeps only copying the link and commenting. */
+    editable?: boolean;
+    /** False when the person may not comment: the menu offers no new comment. */
+    commentable?: boolean;
     onMenuOpenChange?: (open: boolean) => void;
   } = $props();
 
@@ -300,7 +306,7 @@
       }}
     >
       <div class="surface-floating-body min-h-0 flex-1 overflow-auto" use:scrollEdgeFadeAction>
-      {#if canTurnInto}
+      {#if editable && canTurnInto}
       <button
         class="menu-item"
         type="button"
@@ -311,7 +317,7 @@
         <span class="min-w-0 truncate">{t("notes.turnInto")}</span>
       </button>
       {/if}
-      {#if canSetColor}
+      {#if editable && canSetColor}
         <div class="menu-separator" role="separator"></div>
         <div class="menu-label">
           {t("notes.color")}
@@ -386,6 +392,7 @@
           {/if}
         </span>
       </button>
+      {#if editable}
       <button
         class="menu-item"
         type="button"
@@ -395,6 +402,8 @@
         <Copy class="size-4 shrink-0" />
         <span class="min-w-0 truncate">{t("notes.duplicateBlock")}</span>
       </button>
+      {/if}
+      {#if commentable}
       <button
         class="menu-item"
         type="button"
@@ -413,6 +422,8 @@
           </span>
         {/if}
       </button>
+      {/if}
+      {#if editable}
       <button
         class="menu-item"
         type="button"
@@ -474,6 +485,7 @@
         <Trash2 class="size-4 shrink-0" />
         <span class="min-w-0 truncate">{t("notes.deleteBlock")}</span>
       </button>
+      {/if}
       </div>
     </div>
   {/if}

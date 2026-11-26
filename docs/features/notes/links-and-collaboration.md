@@ -18,7 +18,7 @@ External links, including bookmark, embed, link preview, and media block URLs an
 
 Local Notes links resolve to stable page identities when known. Aliases provide alternate names for pages and database rows without changing the canonical title.
 
-Title and alias resolution can help migrate imported or typed links, but once a target is chosen the source should store stable identity. Ambiguous matches remain unresolved rather than selecting whichever title appears first.
+Title and alias resolution can help migrate imported or typed links, but once a target is chosen the source should store stable identity. Ambiguous matches remain unresolved rather than selecting whichever title appears first. A name resolves only within the space of the page holding the link, so a link in a shared page never reaches a reader's personal page and every member resolves it alike; resolving an unresolved link accepts only a page of that space.
 
 ## Backlinks
 
@@ -40,7 +40,7 @@ Link facts derive a graph across pages, row pages, blocks, properties, comments,
 
 Notes supports page discussions, block comment threads, and inline text-range anchors. Comments retain author snapshots, status, timestamps, attachments, emoji reactions, and soft-delete state. Comment text can mention dates, people, and pages, and can attach files. Per-user read state, muted discussions, and per-page notification levels (mentions and reminders, mentions only, or off) are local preferences rather than content.
 
-Page discussions appear under the title and, on row pages, under the properties. Once a page has discussions, a header button summarizes the latest comment of the most recently active open discussion with the page's notification settings and a way into the All discussions panel, which filters open, resolved, or all discussions. Resolving a thread does not delete it. Inline anchors retain surrounding context so a moved or edited range can be identified or reported stale.
+Page discussions appear under the title and, on row pages, under the properties. Once a page has discussions, a header button summarizes the latest comment of the most recently active open discussion with the page's notification settings and a way into the All discussions panel, which filters open, resolved, or all discussions. Resolving a thread does not delete it. Inline anchors retain surrounding context so a moved or edited range can be identified or reported stale. Duplicating a block copies only the comments the person duplicating wrote, reopening a copied thread that someone else resolved, since a copy may not claim another person's authorship.
 
 ## Suggestions
 

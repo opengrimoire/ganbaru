@@ -127,6 +127,13 @@ pub struct WriteRule {
     pub capability: Capability,
     /// Capability a write needs instead when the row roots its space.
     pub at_root: Option<Capability>,
+    /// Groups of the root row a write may touch with only [`Self::capability`]: a write of the
+    /// root row that touches only these groups needs no [`Self::at_root`] capability. A create,
+    /// a tombstone, and a write of any other group still need it, so a group a later manifest
+    /// adds needs it too until it is listed.
+    pub open_at_root: &'static [&'static str],
+    /// A decision on a row someone else created, such as accepting a suggestion.
+    pub decision: Option<Decision>,
     /// Column naming the person who created the row. A create names the writer's person, and
     /// only the creator changes the row afterwards: the creator is the column's value when its
     /// group is fixed at creation, otherwise the person behind the writer of the row's create.
@@ -183,6 +190,8 @@ impl WriteRule {
         Self {
             capability,
             at_root: None,
+            open_at_root: &[],
+            decision: None,
             author: None,
             editor: None,
             append_only: false,
@@ -281,6 +290,23 @@ impl WriteRule {
         }
     }
 
+    /// The same rule, letting a write of the root row that touches only `groups` need only the
+    /// rule's capability.
+    pub const fn open_at_root(self, groups: &'static [&'static str]) -> Self {
+        Self {
+            open_at_root: groups,
+            ..self
+        }
+    }
+
+    /// The same rule, with `decision` on rows of other people.
+    pub const fn decided(self, decision: Decision) -> Self {
+        Self {
+            decision: Some(decision),
+            ..self
+        }
+    }
+
     /// The same rule, needing `capability` to delete a row that does not go with its parent.
     pub const fn deleted_with(self, capability: Capability) -> Self {
         Self {
@@ -320,6 +346,22 @@ impl WriteRule {
             ..self
         }
     }
+}
+
+/// A decision a person other than a row's author takes on the row, such as accepting or
+/// rejecting a suggestion. A write of an existing row that touches only `groups`, one of them
+/// the first, is a decision: it needs `capability` instead of the rule's capability and is
+/// exempt from the author binding, and each of `columns` names the writer's person or no one.
+/// Any other write of the first group needs `capability` too, and a create names no one in
+/// `columns`, so nobody records a decision without holding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decision {
+    /// Capability a decision needs.
+    pub capability: Capability,
+    /// Groups a decision writes, the decided state first.
+    pub groups: &'static [&'static str],
+    /// Columns naming the person who decided.
+    pub columns: &'static [&'static str],
 }
 
 /// The scope and write rule of one replicated table.
@@ -530,14 +572,19 @@ pub const DISTRACTIONS: &[TableScope] = &[
     personal(distractions::BLOCK_EVENTS_TABLE),
 ];
 
-/// Notes folders and pages root spaces; content lives with its page. Local users and assets,
-/// which no reference ties to a page, stay personal.
+/// Notes folders and pages root spaces; content lives with its page. Assets, which no reference
+/// ties to a page, stay personal. Editing a shared root's name, title, or appearance needs only
+/// `edit_notes`, so editing inside it can stamp its edit time, while moving, trashing, or
+/// archiving it needs `manage_space`. Commenters write threads, comments, suggestions, and
+/// reactions; accepting or rejecting a suggestion needs `edit_notes`.
 pub const NOTES: &[TableScope] = &[
     root(
         notes::FOLDERS_TABLE,
         ScopeKind::NotesFolder,
         &[column("parent_folder_id"), column("project_id")],
-        EDIT_NOTES.at_root(Capability::ManageSpace),
+        EDIT_NOTES
+            .at_root(Capability::ManageSpace)
+            .open_at_root(&["name", "updated"]),
     ),
     root(
         notes::PAGES_TABLE,
@@ -549,7 +596,11 @@ pub const NOTES: &[TableScope] = &[
             column("folder_id"),
             column("project_id"),
         ],
-        EDIT_NOTES.at_root(Capability::ManageSpace),
+        EDIT_NOTES.at_root(Capability::ManageSpace).open_at_root(&[
+            "title",
+            "appearance",
+            "updated",
+        ]),
     ),
     nested(
         notes::BLOCKS_TABLE,
@@ -594,7 +645,9 @@ pub const NOTES: &[TableScope] = &[
     under(
         notes::THREADS_TABLE,
         &[column("parent_block_id"), column("parent_page_id")],
-        COMMENT.deleted_with(Capability::ManageSpace),
+        COMMENT
+            .editor("resolved_by")
+            .deleted_with(Capability::ManageSpace),
     ),
     under(notes::ANCHORS_TABLE, &[Parent::Key], COMMENT),
     under(
@@ -607,7 +660,11 @@ pub const NOTES: &[TableScope] = &[
     under(
         notes::SUGGESTIONS_TABLE,
         &[column("block_id")],
-        COMMENT.author("created_by"),
+        COMMENT.author("created_by").decided(Decision {
+            capability: Capability::EditNotes,
+            groups: &["status", "updated"],
+            columns: &["accepted_by", "rejected_by"],
+        }),
     ),
     personal(notes::ASSETS_TABLE),
     under(
@@ -1059,6 +1116,18 @@ impl Manifest {
             if let Some(capability) = write.at_root {
                 let _ = write!(line, " root {}", capability.as_str());
             }
+            if !write.open_at_root.is_empty() {
+                let _ = write!(line, " root open {}", write.open_at_root.join(","));
+            }
+            if let Some(decision) = write.decision {
+                let _ = write!(
+                    line,
+                    " decision {} groups {} by {}",
+                    decision.capability.as_str(),
+                    decision.groups.join(","),
+                    decision.columns.join(",")
+                );
+            }
             if let Some(column) = write.author {
                 let _ = write!(line, " author {column}");
             }
@@ -1119,7 +1188,9 @@ impl Manifest {
 
 /// Why a write rule does not fit its table: author and editor columns must exist, an author
 /// is fixed at creation or its table has a group fixed at creation whose writer is the
-/// creator, and only a table that may root a space has a root capability.
+/// creator, only a table that may root a space has a root capability, open root groups and
+/// decision groups exist, and a decision binds an authored row and names its deciders in the
+/// decided group.
 fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<String> {
     let mut problems = Vec::new();
     let has_column = |name: &str| {
@@ -1189,6 +1260,39 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
     }
     if write.at_root.is_some() && !matches!(rule, ScopeRule::Root { .. }) {
         problems.push("a root capability needs a table that may root a space".to_string());
+    }
+    let has_group = |name: &str| table.groups.iter().any(|group| group.name == name);
+    if !write.open_at_root.is_empty() && write.at_root.is_none() {
+        problems.push("open root groups need a root capability".to_string());
+    }
+    for name in write.open_at_root {
+        if !has_group(name) {
+            problems.push(format!("open root group {name} is not a group"));
+        }
+    }
+    if let Some(decision) = write.decision {
+        if write.author.is_none() {
+            problems.push("a decision needs an author column".to_string());
+        }
+        if decision.groups.is_empty() {
+            problems.push("a decision writes no group".to_string());
+        }
+        for name in decision.groups {
+            if !has_group(name) {
+                problems.push(format!("decision group {name} is not a group"));
+            }
+        }
+        for column in decision.columns {
+            let in_decision = table.groups.iter().any(|group| {
+                decision.groups.first() == Some(&group.name)
+                    && group.columns().iter().any(|field| field.name == *column)
+            });
+            if !in_decision {
+                problems.push(format!(
+                    "decision column {column} is not in the decided group"
+                ));
+            }
+        }
     }
     problems
 }

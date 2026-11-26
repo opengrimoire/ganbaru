@@ -6,6 +6,7 @@
   import { createTextRichText, replaceRichTextRange, richTextPlainText, richTextRangeSlice } from "$lib/notes/rich-text/core";
   import Plus from "@lucide/svelte/icons/plus";
   import Trash2 from "@lucide/svelte/icons/trash";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     notesPlainTextFromEditableRoot,
@@ -74,16 +75,18 @@
   } = $props();
 
   const { t } = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   let emptyTableButton: HTMLButtonElement | null = $state(null);
   const cellEditors = new Map<string, HTMLDivElement>();
   const tableWidth = $derived(notesTableVisibleWidth(block, tableRows));
   const tableColumnIndexes = $derived(
     Array.from({ length: tableWidth }, (_, index) => index),
   );
-  const canAddRow = $derived(notesTableCanAddRow(tableRows.length));
-  const canRemoveRow = $derived(notesTableCanRemoveRow(tableRows.length));
-  const canAddColumn = $derived(notesTableCanAddColumn(tableWidth));
-  const canRemoveColumn = $derived(notesTableCanRemoveColumn(tableWidth));
+  const canAddRow = $derived(editable && notesTableCanAddRow(tableRows.length));
+  const canRemoveRow = $derived(editable && notesTableCanRemoveRow(tableRows.length));
+  const canAddColumn = $derived(editable && notesTableCanAddColumn(tableWidth));
+  const canRemoveColumn = $derived(editable && notesTableCanRemoveColumn(tableWidth));
 
   $effect(() => {
     const _focusRequestId = focusRequestId;
@@ -135,6 +138,7 @@
   }
 
   function handleEmptyTableKeydown(event: KeyboardEvent): void {
+    if (!editable) return;
     const undoAction = notesUndoShortcutAction(event);
     if (undoAction) {
       event.preventDefault();
@@ -437,20 +441,28 @@
                     aria-multiline="false"
                     aria-label={t("notes.tableCell", rowIndex + 1, columnIndex + 1)}
                     aria-placeholder={t("notes.tableCellPlaceholder")}
-                    contenteditable="true"
+                    contenteditable={editable ? "true" : "false"}
+                    aria-readonly={editable ? undefined : "true"}
                     spellcheck="true"
                     tabindex="0"
                     data-empty={cellRichText.length === 0 ? "true" : undefined}
                     oninput={(event) => {
-                      handleCellInput(event, row, coordinate, cellRichText);
+                      if (editable) handleCellInput(event, row, coordinate, cellRichText);
+                    }}
+                    onbeforeinput={(event) => {
+                      if (!editable) event.preventDefault();
                     }}
                     oncopy={(event) => handleCellCopy(event, row, coordinate, cellRichText)}
-                    oncut={(event) => handleCellCopy(event, row, coordinate, cellRichText)}
+                    oncut={(event) => {
+                      if (editable) handleCellCopy(event, row, coordinate, cellRichText);
+                      else event.preventDefault();
+                    }}
                     onpaste={(event) => {
-                      handleCellPaste(event, row, coordinate, cellRichText);
+                      if (editable) handleCellPaste(event, row, coordinate, cellRichText);
+                      else event.preventDefault();
                     }}
                     onkeydown={(event) => {
-                      handleCellKeydown(event, coordinate);
+                      if (editable) handleCellKeydown(event, coordinate);
                     }}
                   >
                     <NotesRichTextInline richText={cellRichText} />

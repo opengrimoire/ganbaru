@@ -198,7 +198,14 @@ pub async fn trash_page(
     reads::get_page(pool, page_id, true).await
 }
 
+/// Permanently deletes every trashed page whose retention ended.
 pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    let expired_page_ids = expired_trashed_page_ids(pool).await?;
+    purge_trashed_pages(pool, expired_page_ids).await
+}
+
+/// The trashed pages whose retention ended, oldest first.
+pub async fn expired_trashed_page_ids(pool: &SqlitePool) -> Result<Vec<String>, String> {
     let retention_modifier = format!("-{TRASH_RETENTION_DAYS} days");
     let expired_page_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id
@@ -212,6 +219,15 @@ pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String
     .fetch_all(pool)
     .await
     .map_err(|e| format!("list expired trashed notes pages: {e}"))?;
+    Ok(expired_page_ids)
+}
+
+/// Permanently deletes each page of `page_ids` that is still in the trash, returning every
+/// deleted page id.
+pub async fn purge_trashed_pages(
+    pool: &SqlitePool,
+    expired_page_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
     let mut deleted_page_ids = Vec::new();
     for page_id in expired_page_ids {
         let still_trashed: Option<i64> =

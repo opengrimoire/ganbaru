@@ -597,7 +597,7 @@ table 289 notes_folders replicated key id rule any
   group 2 reference 289 set_null parent_folder_id:optional_row_key
   group 3 max last_edited_time:timestamp
   scope root notes_folder parents parent_folder_id,project_id
-  write edit_notes root manage_space
+  write edit_notes root manage_space root open name,updated
 table 290 notes_pages replicated key id rule any
   tree parent 5 position none depth 32
   group 0 immutable created_time:timestamp
@@ -614,7 +614,7 @@ table 290 notes_pages replicated key id rule any
   check folder_id,child_block_id,parent_data_source_id within 3
   check in_trash,trashed_time,trash_owner within 7
   scope root notes_page parents child_block_id,parent_data_source_id,parent_row_page_id,folder_id,project_id
-  write edit_notes root manage_space
+  write edit_notes root manage_space root open title,appearance,updated
 table 292 notes_blocks replicated key id rule any
   group 0 register created_time:timestamp source_provider:optional_text(..=262144) source_object_id:optional_text(..=262144) source_last_edited_time:optional_text(..=262144)
   group 1 register parent_page_id:optional_row_key->290:cascade parent_block_id:optional_row_key->292:cascade
@@ -661,7 +661,7 @@ table 291 notes_page_aliases replicated key id rule any redirects
   group 0 immutable page_id:row_key->290:cascade created_time:timestamp
   group 1 register alias:text(..=200) normalized_alias:text(..=262144)
   group 2 max last_edited_time:timestamp
-  unique normalized_alias binary
+  unique per space normalized_alias binary
   scope under page_id
   write edit_notes
 table 295 notes_data_source_properties replicated key sync_key rule any
@@ -724,7 +724,7 @@ table 304 notes_comment_threads replicated key id rule any
   check parent_type,parent_page_id,parent_block_id within 0
   check status,resolved_at,resolved_by within 2
   scope under parent_block_id,parent_page_id
-  write comment delete manage_space
+  write comment editor resolved_by delete manage_space
 table 305 notes_comment_thread_anchors replicated key thread_id rule any
   key parent 304
   group 0 immutable created_time:timestamp
@@ -756,7 +756,7 @@ table 307 notes_suggestions replicated key id rule any
   check range_start,range_end within 0
   check status,accepted_at,accepted_by,rejected_at,rejected_by within 1
   scope under block_id
-  write comment author created_by
+  write comment decision edit_notes groups status,updated by accepted_by,rejected_by author created_by
 table 308 notes_assets replicated key id rule any
   group 0 immutable asset_path:text(..=200) kind:text(..=200) content_type:text(..=64) byte_size:integer(1..=52428800) sha256:text(..=200)
   group 1 register source_type:text(..=200) original_name:optional_text(..=262144) created_at:timestamp

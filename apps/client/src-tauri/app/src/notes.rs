@@ -33,6 +33,7 @@ mod database_management;
 mod export_dialogs;
 pub(crate) mod external_links;
 mod file_assets;
+pub(crate) mod guard;
 pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
@@ -58,6 +59,7 @@ pub use project_history::*;
 
 #[cfg(desktop)]
 use crate::native_dialogs::on_dialog_thread;
+use guard::{Item, NoteWrite};
 
 /// Commit one bounded editor operation with its durable retry receipt.
 #[tauri::command]
@@ -68,8 +70,53 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<writes::compound::NoteCompoundEditResult>, String>
 {
     let pool = connect_notes(app, db_url).await?;
+    let rows = compound_edit_rows(&pool, &request).await?;
+    guard::require(&pool, &rows, NoteWrite::Content).await?;
     let value = writes::compound::apply_compound_edit(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
+}
+
+/// The rows a compound edit writes under: its own page, both ends of each move between pages,
+/// the source block of each copied database, and for a linked database the source block and the data source its new view lives with. The
+/// edit refuses any other block that lies outside these pages.
+async fn compound_edit_rows(
+    pool: &SqlitePool,
+    request: &writes::compound::NoteCompoundEdit,
+) -> Result<Vec<Item>, String> {
+    let mut rows = vec![Item::page(&request.page_id)];
+    for operation in &request.operations {
+        match operation {
+            writes::compound::NoteEditOperation::MoveBetweenPages {
+                source_page_id,
+                destination_page_id,
+                ..
+            } => {
+                rows.push(Item::page(source_page_id));
+                rows.push(Item::page(destination_page_id));
+            }
+            writes::compound::NoteEditOperation::CopyDatabase { request } => {
+                rows.push(Item::block(&request.source_block_id));
+            }
+            writes::compound::NoteEditOperation::LinkDatabase { request } => {
+                rows.extend(guard::linked_database_rows(pool, request).await?);
+            }
+            _ => {}
+        }
+    }
+    Ok(rows)
+}
+
+/// Deletes the expired trashed pages this person may delete. A page in a shared space they
+/// may not change stays, so reading a list never deletes rows of other people.
+async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<(), String> {
+    let mut permitted = Vec::new();
+    for page_id in writes::expired_trashed_page_ids(pool).await? {
+        if guard::allows(pool, &[Item::page(&page_id)], NoteWrite::Placement).await? {
+            permitted.push(page_id);
+        }
+    }
+    writes::purge_trashed_pages(pool, permitted).await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -89,7 +136,7 @@ pub async fn notes_list_trashed_pages<R: Runtime>(
     request: Option<NotePageSummaryWindowRequest>,
 ) -> Result<NotePageSummaryWindowDto, String> {
     let pool = connect_notes(app, db_url).await?;
-    writes::purge_expired_trashed_pages(&pool).await?;
+    purge_expired_trashed_pages(&pool).await?;
     reads::list_trashed_page_window(&pool, request.unwrap_or_default()).await
 }
 
@@ -100,7 +147,7 @@ pub async fn notes_list_archived_pages<R: Runtime>(
     request: Option<NotePageSummaryWindowRequest>,
 ) -> Result<NotePageSummaryWindowDto, String> {
     let pool = connect_notes(app, db_url).await?;
-    writes::purge_expired_trashed_pages(&pool).await?;
+    purge_expired_trashed_pages(&pool).await?;
     reads::list_archived_page_window(&pool, request.unwrap_or_default()).await
 }
 
@@ -111,7 +158,7 @@ pub async fn notes_list_sidebar_pages<R: Runtime>(
     request: NoteSidebarPagesRequest,
 ) -> Result<NoteSidebarPageList, String> {
     let pool = connect_notes(app, db_url).await?;
-    writes::purge_expired_trashed_pages(&pool).await?;
+    purge_expired_trashed_pages(&pool).await?;
     reads::list_sidebar_pages(&pool, request).await
 }
 
@@ -131,6 +178,11 @@ pub async fn notes_create_folder<R: Runtime>(
     folder: NoteFolderCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let parent = match folder.parent_folder_id.as_deref() {
+        Some(parent) => Item::folder(parent),
+        None => Item::project(&folder.project_id),
+    };
+    guard::require(&pool, &[parent], NoteWrite::Content).await?;
     let value = folders::create_folder(&pool, folder).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -143,8 +195,38 @@ pub async fn notes_update_folder<R: Runtime>(
     update: NoteFolderUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard_folder_update(&pool, &folder_id, &update).await?;
     let value = folders::update_folder(&pool, &folder_id, update).await?;
     project_history::mutation_result(&pool, value).await
+}
+
+/// A rename changes the folder's content; a move to another parent changes where it lives and
+/// writes under the new parent too.
+async fn guard_folder_update(
+    pool: &SqlitePool,
+    folder_id: &str,
+    update: &NoteFolderUpdate,
+) -> Result<(), String> {
+    let current: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT parent_folder_id, project_id FROM notes_folders WHERE id = ?")
+            .bind(folder_id.trim())
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("load Notes folder access: {e}"))?;
+    let Some((parent_folder_id, project_id)) = current else {
+        return guard::require(pool, &[Item::folder(folder_id)], NoteWrite::Placement).await;
+    };
+    if parent_folder_id.as_deref().map(str::trim)
+        == update.parent_folder_id.as_deref().map(str::trim)
+    {
+        return guard::require(pool, &[Item::folder(folder_id)], NoteWrite::Content).await;
+    }
+    guard::require(pool, &[Item::folder(folder_id)], NoteWrite::Placement).await?;
+    let destination = match update.parent_folder_id.as_deref() {
+        Some(parent) => Item::folder(parent),
+        None => Item::project(&project_id),
+    };
+    guard::require(pool, &[destination], NoteWrite::Content).await
 }
 
 #[tauri::command]
@@ -154,6 +236,7 @@ pub async fn notes_delete_folder<R: Runtime>(
     folder_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::folder(&folder_id)], NoteWrite::Placement).await?;
     let value = folders::delete_folder(&pool, &folder_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -188,10 +271,23 @@ pub async fn notes_page_location<R: Runtime>(
     reads::page_location(&pool, &page_id).await
 }
 
+/// The shared roots of the space a page lives in, empty for a page of the personal space.
+#[tauri::command]
+pub async fn notes_page_shared_roots<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+) -> Result<Vec<guard::SharedRoot>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::shared_roots_of(&pool, &Item::page(&page_id)).await
+}
+
 /// Most tasks a page's mention menu offers from its project group.
 const MENTION_SCOPE_TASK_LIMIT: u32 = 500;
 /// Most Calendar events a page's mention menu offers from its project group.
 const MENTION_SCOPE_EVENT_LIMIT: u32 = 500;
+/// Refusal for a page name another page of the same space already holds.
+const PAGE_ALIAS_TAKEN: &str = "page alias already exists";
 
 /// The tasks and Calendar events a page may mention: those of the projects in its project group.
 #[derive(serde::Serialize)]
@@ -265,6 +361,16 @@ pub async fn notes_add_page_alias<R: Runtime>(
     request: NotePageAliasCreate,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let page = Item::page(&page_id);
+    guard::require(&pool, std::slice::from_ref(&page), NoteWrite::Content).await?;
+    let holders: Vec<Item> = links::pages_with_alias(&pool, &request.alias)
+        .await?
+        .iter()
+        .map(|id| Item::page(id))
+        .collect();
+    if guard::shares_space_with(&pool, &page, &holders).await? {
+        return Err(PAGE_ALIAS_TAKEN.to_string());
+    }
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = links::add_page_alias(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -278,6 +384,7 @@ pub async fn notes_delete_page_alias<R: Runtime>(
     alias_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = links::delete_page_alias(&pool, &page_id, &alias_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -301,15 +408,9 @@ pub async fn notes_resolve_unresolved_link<R: Runtime>(
     request: NoteUnresolvedLinkResolve,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteUnresolvedLinkDto>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let source_page_id: Option<String> =
-        sqlx::query_scalar("SELECT source_page_id FROM notes_unresolved_link_index WHERE id = ?")
-            .bind(&link_id)
-            .fetch_optional(&pool)
-            .await
-            .map_err(|e| format!("load unresolved Notes history page: {e}"))?;
-    if let Some(source_page_id) = source_page_id {
-        project_history::ensure_page_baseline_for_mutation(&pool, &source_page_id).await?;
-    }
+    let source_page_id = links::unresolved_link_source_page(&pool, &link_id).await?;
+    guard::require(&pool, &[Item::page(&source_page_id)], NoteWrite::Content).await?;
+    project_history::ensure_page_baseline_for_mutation(&pool, &source_page_id).await?;
     let value = links::resolve_unresolved_link(&pool, &link_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -321,6 +422,8 @@ pub async fn notes_import_html_page<R: Runtime>(
     request: NoteHtmlImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteHtmlImportDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = transfers::html_import::import_page(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -340,6 +443,8 @@ pub async fn notes_import_notion_api<R: Runtime>(
         .map(|import_id| imports.register(import_id))
         .transpose()?;
     let pool = connect_notes(app, db_url).await?;
+    let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let unaddressed = transfers::notion_api_import::NotionImportCancellation::new();
     let cancellation = registered
         .as_ref()
@@ -366,6 +471,8 @@ pub async fn notes_import_notion_export_folder<R: Runtime>(
     request: NoteNotionExportImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<Option<NoteNotionExportImportDto>>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
+    let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = export_dialogs::pick_and_import_notion_export(&app, &pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -428,6 +535,8 @@ pub async fn notes_create_page_template_from_page<R: Runtime>(
     request: NotePageTemplateCreateFromPage,
 ) -> Result<NotePageTemplateDto, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [Item::page(&request.source_page_id)];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     templates::create_page_template_from_page(&pool, request).await
 }
 
@@ -439,6 +548,8 @@ pub async fn notes_apply_page_template<R: Runtime>(
     request: NotePageTemplateApply,
 ) -> Result<NoteLoadedPage, String> {
     let pool = connect_notes(app, db_url).await?;
+    let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     templates::apply_page_template(&pool, &template_id, request).await
 }
 
@@ -450,6 +561,8 @@ pub async fn notes_update_page_template<R: Runtime>(
     update: NotePageTemplateUpdate,
 ) -> Result<NotePageTemplateDto, String> {
     let pool = connect_notes(app, db_url).await?;
+    let template = [Item::page_template(&template_id)];
+    guard::require(&pool, &template, NoteWrite::Content).await?;
     templates::update_page_template(&pool, &template_id, update).await
 }
 
@@ -461,6 +574,8 @@ pub async fn notes_duplicate_page_template<R: Runtime>(
     request: NotePageTemplateDuplicate,
 ) -> Result<NotePageTemplateDto, String> {
     let pool = connect_notes(app, db_url).await?;
+    let template = [Item::page_template(&template_id)];
+    guard::require(&pool, &template, NoteWrite::Content).await?;
     templates::duplicate_page_template(&pool, &template_id, request).await
 }
 
@@ -471,6 +586,8 @@ pub async fn notes_delete_page_template<R: Runtime>(
     template_id: String,
 ) -> Result<String, String> {
     let pool = connect_notes(app, db_url).await?;
+    let template = [Item::page_template(&template_id)];
+    guard::require(&pool, &template, NoteWrite::Placement).await?;
     templates::delete_page_template(&pool, &template_id).await
 }
 
@@ -543,6 +660,7 @@ pub async fn notes_restore_page_history_snapshot<R: Runtime>(
     snapshot_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = page_history::restore_page_history_snapshot(&pool, &page_id, &snapshot_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -557,6 +675,7 @@ pub async fn notes_copy_page_history_blocks<R: Runtime>(
     request: NotePageHistoryCopyBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value =
         page_history::copy_page_history_blocks(&pool, &page_id, &snapshot_id, request).await?;
@@ -598,6 +717,7 @@ pub async fn notes_create_comment<R: Runtime>(
     request: NoteCommentCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &guard::comment_target(&request), NoteWrite::Comment).await?;
     let value = comments::create_comment(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -610,6 +730,7 @@ pub async fn notes_update_comment<R: Runtime>(
     update: NoteCommentUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::update_comment(&pool, &comment_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -621,6 +742,7 @@ pub async fn notes_delete_comment<R: Runtime>(
     comment_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::delete_comment(&pool, &comment_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -633,6 +755,7 @@ pub async fn notes_resolve_comment_thread<R: Runtime>(
     resolved: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::thread(&discussion_id)], NoteWrite::Comment).await?;
     let value =
         comments::resolve_comment_thread(&pool, &discussion_id, resolved.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
@@ -647,6 +770,7 @@ pub async fn notes_toggle_comment_reaction<R: Runtime>(
     emoji: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::toggle_comment_reaction(&pool, &comment_id, &emoji).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -681,6 +805,7 @@ pub async fn notes_create_suggestion<R: Runtime>(
     request: NoteSuggestionCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&request.block_id)], NoteWrite::Comment).await?;
     let value = suggestions::create_suggestion(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -692,6 +817,8 @@ pub async fn notes_accept_suggestion<R: Runtime>(
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let suggestion = [Item::suggestion(&suggestion_id)];
+    guard::require(&pool, &suggestion, NoteWrite::Decide).await?;
     let value = suggestions::accept_suggestion(&pool, &suggestion_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -703,6 +830,8 @@ pub async fn notes_reject_suggestion<R: Runtime>(
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let suggestion = [Item::suggestion(&suggestion_id)];
+    guard::require(&pool, &suggestion, NoteWrite::Decide).await?;
     let value = suggestions::reject_suggestion(&pool, &suggestion_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -756,6 +885,12 @@ pub async fn notes_create_page<R: Runtime>(
     page: NotePageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let under = guard::under(
+        Some(&page.parent),
+        page.folder_id.as_deref(),
+        page.project_id.as_deref(),
+    );
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = writes::create_page(&pool, page).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -768,6 +903,7 @@ pub async fn notes_create_child_page_from_block<R: Runtime>(
     request: NoteChildPageFromBlockCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
     let value = writes::create_child_page_from_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -779,6 +915,12 @@ pub async fn notes_create_database<R: Runtime>(
     request: NoteDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let placement = guard::database_placement(
+        request.parent.as_ref(),
+        request.after_block_id.as_deref(),
+        request.replace_block_id.as_deref(),
+    );
+    guard::require(&pool, &placement, NoteWrite::Content).await?;
     let value = databases::create_database(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -800,6 +942,13 @@ pub async fn notes_duplicate_database<R: Runtime>(
     request: NoteDatabaseDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let mut placement = guard::database_placement(
+        request.parent.as_ref(),
+        request.after_block_id.as_deref(),
+        request.replace_block_id.as_deref(),
+    );
+    placement.push(Item::block(&request.source_block_id));
+    guard::require(&pool, &placement, NoteWrite::Content).await?;
     let value = databases::duplicate_database(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -811,6 +960,8 @@ pub async fn notes_create_linked_database_view<R: Runtime>(
     request: NoteLinkedDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let rows = guard::linked_database_rows(&pool, &request).await?;
+    guard::require(&pool, &rows, NoteWrite::Content).await?;
     let value = databases::create_linked_database_view(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -823,6 +974,8 @@ pub async fn notes_rename_database<R: Runtime>(
     update: NoteDatabaseRename,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let database = [Item::database(&database_id)];
+    guard::require(&pool, &database, NoteWrite::Content).await?;
     let value = databases::rename_database(&pool, &database_id, update).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -844,6 +997,8 @@ pub async fn notes_duplicate_database_view<R: Runtime>(
     request: NoteDatabaseViewDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let database = [Item::database(&request.database_id)];
+    guard::require(&pool, &database, NoteWrite::Content).await?;
     let value = databases::view_management::duplicate_database_view(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -857,6 +1012,8 @@ pub async fn notes_rename_database_view<R: Runtime>(
     update: NoteDatabaseViewRename,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let database = [Item::database(&database_id)];
+    guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::rename_database_view(&pool, &database_id, &view_id, update)
             .await?;
@@ -871,6 +1028,8 @@ pub async fn notes_reorder_database_views<R: Runtime>(
     view_ids: Vec<String>,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteDatabaseViewDto>>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let database = [Item::database(&database_id)];
+    guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::reorder_database_views(&pool, &database_id, &view_ids).await?;
     project_history::mutation_result(&pool, value).await
@@ -884,6 +1043,8 @@ pub async fn notes_delete_database_view<R: Runtime>(
     view_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let database = [Item::database(&database_id)];
+    guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::delete_database_view(&pool, &database_id, &view_id).await?;
     project_history::mutation_result(&pool, value).await
@@ -926,6 +1087,8 @@ pub async fn notes_update_data_source_schema<R: Runtime>(
     update: NoteDataSourceSchemaUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceSchemaDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [Item::data_source(&data_source_id)];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::schema::update_data_source_schema(
         &pool,
         &data_source_id,
@@ -955,6 +1118,8 @@ pub async fn notes_create_data_source_row_page<R: Runtime>(
     request: NoteDataSourceRowPageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [Item::data_source(&data_source_id)];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     let value =
         data_sources::rows::create_data_source_row_page(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -968,6 +1133,8 @@ pub async fn notes_import_data_source_csv<R: Runtime>(
     request: NoteDataSourceCsvImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceCsvImportDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [Item::data_source(&data_source_id)];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::csv_import::import_csv(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1002,6 +1169,11 @@ pub async fn notes_create_data_source_template_from_row<R: Runtime>(
     request: NoteDataSourceTemplateCreateFromRow,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTemplateDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [
+        Item::data_source(&data_source_id),
+        Item::page(&request.source_page_id),
+    ];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::templates::create_data_source_template_from_row(
         &pool,
         &data_source_id,
@@ -1020,6 +1192,8 @@ pub async fn notes_apply_data_source_template<R: Runtime>(
     request: NoteDataSourceTemplateApply,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let source = [Item::data_source(&data_source_id)];
+    guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::templates::apply_data_source_template(
         &pool,
         &data_source_id,
@@ -1038,6 +1212,8 @@ pub async fn notes_delete_data_source_template<R: Runtime>(
     template_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let template = [Item::data_source_template(&template_id)];
+    guard::require(&pool, &template, NoteWrite::Placement).await?;
     let value =
         data_sources::templates::delete_data_source_template(&pool, &data_source_id, &template_id)
             .await?;
@@ -1052,6 +1228,9 @@ pub async fn notes_duplicate_page<R: Runtime>(
     request: NoteDuplicatePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let mut sources = guard::page_container(&pool, &page_id).await?;
+    sources.push(Item::page(&page_id));
+    guard::require(&pool, &sources, NoteWrite::Content).await?;
     let value = writes::duplicate_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1064,6 +1243,9 @@ pub async fn notes_move_page<R: Runtime>(
     request: NoteMovePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
+    let under = guard::under(Some(&request.parent), request.folder_id.as_deref(), None);
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;
     let value = writes::move_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -1077,8 +1259,33 @@ pub async fn notes_update_page<R: Runtime>(
     update: NotePageUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard_page_update(&pool, &page_id, &update).await?;
     let value = writes::update_page(&pool, &page_id, update).await?;
     project_history::mutation_result(&pool, value).await
+}
+
+/// A title, property, or appearance change is content, also at the root of a space; a new
+/// parent moves the page and writes under that parent too.
+async fn guard_page_update(
+    pool: &SqlitePool,
+    page_id: &str,
+    update: &NotePageUpdate,
+) -> Result<(), String> {
+    let page = [Item::page(page_id)];
+    let Some(parent) = update.parent.as_ref() else {
+        return guard::require(pool, &page, NoteWrite::Content).await;
+    };
+    guard::require(pool, &page, NoteWrite::Placement).await?;
+    guard::require(
+        pool,
+        &guard::under(Some(parent), None, None),
+        NoteWrite::Content,
+    )
+    .await?;
+    if update.title.is_some() || update.properties.is_some() {
+        guard::require(pool, &page, NoteWrite::Content).await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1089,8 +1296,9 @@ pub async fn notes_trash_page<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_trash").await?;
-    writes::purge_expired_trashed_pages(&pool).await?;
+    purge_expired_trashed_pages(&pool).await?;
     let value = writes::trash_page(&pool, &page_id, in_trash.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1103,6 +1311,7 @@ pub async fn notes_archive_page<R: Runtime>(
     archived: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_archive").await?;
     let value = writes::archive_page(&pool, &page_id, archived.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
@@ -1115,9 +1324,10 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
         .await?;
-    writes::purge_expired_trashed_pages(&pool).await?;
+    purge_expired_trashed_pages(&pool).await?;
     let value = writes::permanently_delete_page(&pool, &page_id).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1192,6 +1402,8 @@ pub async fn notes_append_block_children<R: Runtime>(
     request: NoteAppendBlockChildren,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let under = guard::under(Some(&request.parent), None, None);
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = writes::append_block_children(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1205,6 +1417,7 @@ pub async fn notes_update_block<R: Runtime>(
     expected_content_revision: Option<String>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
     let value = writes::update_block_if_unchanged(
         &pool,
         &block_id,
@@ -1223,6 +1436,7 @@ pub async fn notes_trash_block<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
     let value = writes::trash_block(&pool, &block_id, in_trash.unwrap_or(true)).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1234,6 +1448,8 @@ pub async fn notes_trash_blocks<R: Runtime>(
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
+    let blocks: Vec<Item> = request.block_ids.iter().map(|id| Item::block(id)).collect();
+    guard::require(&pool, &blocks, NoteWrite::Placement).await?;
     let value = writes::trash_blocks(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1246,6 +1462,9 @@ pub async fn notes_move_block<R: Runtime>(
     request: NoteMoveBlock,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
+    let under = guard::under(Some(&request.parent), None, None);
+    guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = writes::move_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }

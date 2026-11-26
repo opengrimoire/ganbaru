@@ -30,6 +30,8 @@ interface DocumentSelectionOptions {
   clearBlockSelection: () => void;
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
+  /** Whether the page may be edited; a read-only page leaves the context menu to block menus that offer comments. */
+  canEdit?: () => boolean;
 }
 
 /** Own text ranges across block editing hosts before individual editors handle input. */
@@ -728,7 +730,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
   }
 
   function contextMenu(event: MouseEvent): void {
-    if (!selection) return;
+    if (!selection || options.canEdit?.() === false) return;
     event.preventDefault(); event.stopPropagation();
     menu = { x: event.clientX, y: event.clientY };
   }

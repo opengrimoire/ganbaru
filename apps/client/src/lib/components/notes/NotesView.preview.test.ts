@@ -50,6 +50,7 @@ vi.mock("$lib/api/notes/compound-edits", () => ({
 
 vi.mock("$lib/api/notes", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/notes")>(),
+  getNotesPageSharedRoots: async () => [],
   openNotesPage: backend.open,
   createNotesChildPageFromBlock: backend.createChild,
   createNotesPage: backend.createPage,

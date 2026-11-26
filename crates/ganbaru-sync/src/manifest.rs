@@ -711,6 +711,28 @@ pub enum Resolution {
         /// Group holding all of them.
         group: GroupId,
     },
+    /// A unique column set kept within each space by the engine alone: the schema holds a plain
+    /// index, because the same value may stand in two spaces and a person must neither be
+    /// refused nor shown a value of a space they cannot see. Within one space it repairs as
+    /// [`Resolution::DuplicateRepair`] does.
+    SpaceUnique {
+        /// Columns of the rule.
+        columns: &'static [&'static str],
+        /// Collation of its text columns.
+        collation: Collation,
+    },
+}
+
+impl Resolution {
+    /// The columns and collation of a duplicate rule, with or without a schema unique index;
+    /// `None` for a CHECK.
+    pub fn duplicate_rule(&self) -> Option<(&'static [&'static str], Collation)> {
+        match self {
+            Self::DuplicateRepair { columns, collation }
+            | Self::SpaceUnique { columns, collation } => Some((*columns, *collation)),
+            Self::WithinGroup { .. } => None,
+        }
+    }
 }
 
 /// A replicated table.
@@ -956,7 +978,7 @@ impl TableSpec {
             || self
                 .resolutions
                 .iter()
-                .any(|resolution| matches!(resolution, Resolution::DuplicateRepair { .. }))
+                .any(|resolution| resolution.duplicate_rule().is_some())
     }
 
     /// The existence group of a derived-key table.
@@ -980,12 +1002,13 @@ impl TableSpec {
             && !self.is_exists_group(group.id)
             && self.tree.is_none_or(|tree| tree.parent_group != group.id)
             && self.acyclic.is_none()
-            && !self.resolutions.iter().any(|resolution| match resolution {
-                Resolution::DuplicateRepair { columns, .. } => group
-                    .columns()
-                    .iter()
-                    .any(|column| columns.contains(&column.name)),
-                Resolution::WithinGroup { .. } => false,
+            && !self.resolutions.iter().any(|resolution| {
+                resolution.duplicate_rule().is_some_and(|(columns, _)| {
+                    group
+                        .columns()
+                        .iter()
+                        .any(|column| columns.contains(&column.name))
+                })
             })
     }
 

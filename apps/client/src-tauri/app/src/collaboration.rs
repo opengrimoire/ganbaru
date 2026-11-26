@@ -96,6 +96,9 @@ pub enum CollaborationError {
     /// The build founds no space inside a shared space, so a scope inside one cannot be shared
     /// on its own until the parent's other members can be enrolled into it.
     ChildSpacesClosed(String),
+    /// The scope inside a shared space holds rows other people created, so it cannot become a
+    /// space of its own.
+    HoldsOthersRows(String),
     /// The command runs only on a desktop: this device cannot sign, queue, or deliver it.
     #[cfg_attr(desktop, allow(dead_code))]
     DesktopOnly(String),

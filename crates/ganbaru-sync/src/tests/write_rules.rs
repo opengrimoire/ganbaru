@@ -43,12 +43,12 @@ use crate::{ApplyReport, SealReport, SpaceRecovery};
 
 mod chat;
 
-const SALT: u64 = 631;
+pub(super) const SALT: u64 = 631;
 const THREAD: &str = "thread-a";
 
 /// A person admitted with `capabilities` and the installation of their device `index`, which
 /// holds the anchor's log.
-async fn member(
+pub(super) async fn member(
     anchor: &mut Replica,
     seed: u8,
     index: usize,
@@ -78,7 +78,7 @@ fn held(reports: &[ApplyReport]) -> usize {
 }
 
 /// Stores `forged` on `replica` and applies it, returning how many operations it held.
-async fn deliver(replica: &mut Replica, forged: &[u8]) -> usize {
+pub(super) async fn deliver(replica: &mut Replica, forged: &[u8]) -> usize {
     replica.receive(&[forged.to_vec()]).await;
     let reports = replica.apply_all().await.unwrap();
     held(&reports)
@@ -177,7 +177,7 @@ async fn texts(replica: &mut Replica, sql: &str) -> Vec<String> {
 }
 
 /// The latest change `replica` sealed for the row `key` of `table`, whatever its action.
-async fn last_change(replica: &mut Replica, table: TableId, key: &str) -> Change {
+pub(super) async fn last_change(replica: &mut Replica, table: TableId, key: &str) -> Change {
     let mut found = None;
     for action in [
         ChangeAction::Create,
@@ -205,7 +205,7 @@ async fn last_change(replica: &mut Replica, table: TableId, key: &str) -> Change
 /// An owner installation of the shared vault that never shares, holding what `source` holds,
 /// so changes it seals are what a modified client would forge. The owner is exempt from the
 /// write rules in the personal space, so it seals anything.
-async fn forger_source(source: &mut Replica, index: usize) -> Replica {
+pub(super) async fn forger_source(source: &mut Replica, index: usize) -> Replica {
     let mut replica = Replica::new(index, SALT).await;
     replica.pull(source).await;
     replica

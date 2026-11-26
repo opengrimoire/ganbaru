@@ -30,6 +30,7 @@ mod narrowing;
 mod notes;
 mod notes_assets;
 mod notes_comments;
+mod notes_scope_rules;
 mod op_state;
 mod owned;
 mod people;

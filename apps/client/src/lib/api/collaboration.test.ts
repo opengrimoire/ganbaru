@@ -10,9 +10,18 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(),
 }));
 
+const notifyMock = vi.fn();
+
+vi.mock("$lib/api/collaboration-events", () => ({
+  COLLABORATION_CHANGED_EVENT: "collaboration://changed",
+  onCollaborationChanged: vi.fn(),
+  notifyCollaborationChanged: () => notifyMock(),
+}));
+
 beforeEach(() => {
   vi.resetModules();
   invokeMock.mockReset();
+  notifyMock.mockReset();
 });
 
 const invitation = {
@@ -97,6 +106,30 @@ describe("collaboration client", () => {
     await expect(createPersonMailbox("code")).rejects.toMatchObject({ code: "mailbox_exists" });
     expect(normalizeCollaborationError({ code: "surprise", message: "x" }).code).toBe("failed");
     expect(normalizeCollaborationError("plain").message).toBe("plain");
+  });
+
+  it("tells this window's subscribers after an accepted change, not after a read or a refused change", async () => {
+    const { acceptInvitation, createPersonMailbox, listInvitations, revokeInvitationCode } = await import("./collaboration");
+    invokeMock.mockResolvedValueOnce([]);
+    await listInvitations();
+    expect(notifyMock).not.toHaveBeenCalled();
+
+    invokeMock.mockRejectedValueOnce({ code: "mailbox_exists", message: "already" });
+    await expect(createPersonMailbox("code")).rejects.toMatchObject({ code: "mailbox_exists" });
+    expect(notifyMock).not.toHaveBeenCalled();
+
+    invokeMock.mockResolvedValueOnce([]);
+    await acceptInvitation(invitation.id);
+    invokeMock.mockResolvedValueOnce(null);
+    await revokeInvitationCode("code-1");
+    expect(notifyMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells subscribers about an accepted change even when its response is malformed", async () => {
+    invokeMock.mockResolvedValueOnce({ unexpected: true });
+    const { acceptInvitation } = await import("./collaboration");
+    await expect(acceptInvitation(invitation.id)).rejects.toMatchObject({ code: "failed" });
+    expect(notifyMock).toHaveBeenCalledTimes(1);
   });
 
   it("reports a malformed response as a failed collaboration error", async () => {
@@ -203,7 +236,7 @@ describe("scoped collaboration client", () => {
     const { parseScopeAccess } = await import("./collaboration");
     const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
     expect(parseScopeAccess(unshared).shareBlock).toBeNull();
-    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"]) {
+    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
       expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
     }
     expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
@@ -286,6 +319,7 @@ describe("scoped collaboration client", () => {
     ["membership_fixed", "setScopeRestricted"],
     ["child_spaces_closed", "setScopeRestricted"],
     ["child_spaces_closed", "shareScope"],
+    ["holds_others_rows", "shareScope"],
     ["not_permitted", "stopSharingScope"],
   ] as const)("surfaces the %s refusal of %s", async (code, name) => {
     invokeMock.mockRejectedValueOnce({ code, message: "refused" });

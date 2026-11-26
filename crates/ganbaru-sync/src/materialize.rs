@@ -526,7 +526,7 @@ fn swap_rules(
         .iter()
         .filter_map(|resolution| match resolution {
             Resolution::DuplicateRepair { columns, .. } => Some(*columns),
-            Resolution::WithinGroup { .. } => None,
+            Resolution::WithinGroup { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .map(|columns| {
             table

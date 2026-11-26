@@ -134,7 +134,7 @@ describe("share dialog transitions", () => {
   });
 
   it("starts no first invite or code for a scope the backend says cannot be shared here", () => {
-    for (const shareBlock of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere"] as const) {
+    for (const shareBlock of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const) {
       const blocked = privateReady(target, shared({ sharing: "private", shareBlock }));
       expect(blocked).toMatchObject({ phase: "ready", summary: { status: "none" } });
       expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);

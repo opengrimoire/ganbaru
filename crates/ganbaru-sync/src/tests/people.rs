@@ -1252,6 +1252,66 @@ fn the_judge_reads_the_owner_as_of_the_operations_revision() {
     });
 }
 
+/// Whether the judge of `device` at `revision` admits it as a member of `space`.
+pub(super) async fn member_at(
+    replica: &mut Replica,
+    space: SpaceId,
+    device: &str,
+    revision: u64,
+) -> bool {
+    crate::enforce::Judge::load(&mut replica.conn, space, device, revision)
+        .await
+        .unwrap()
+        .grants(crate::manifest::scopes::Capability::Member)
+}
+
+/// Membership at a revision comes from the access history, not from the latest admission: an
+/// operation sealed during the first admission is judged a member's whether the replica projected
+/// the removal and readmission before or after it, and a grant without capabilities still makes
+/// a member.
+#[test]
+fn the_judge_reads_membership_as_of_the_operations_revision_across_a_readmission() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 612).await;
+        let space = anchor.ctx.space;
+        let owner = anchor_device_key(&person());
+        let holder = guest(0x74);
+        let key = holder.public_key();
+        let admitted = propose(&mut anchor, &owner, admit(&key, Capabilities::NONE, None))
+            .await
+            .unwrap();
+        let wrote = join(&mut anchor, &holder, "holder.desktop", 1).await;
+        assert!(!member_at(&mut anchor, space, "holder.desktop", admitted - 1).await);
+        assert!(member_at(&mut anchor, space, "holder.desktop", wrote).await);
+
+        let removed = propose(&mut anchor, &owner, remove_person(&key))
+            .await
+            .unwrap();
+        let readmitted = propose(
+            &mut anchor,
+            &owner,
+            admit(&key, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+        assert!(removed > wrote && readmitted > removed);
+        for (revision, member) in [
+            (admitted - 1, false),
+            (admitted, true),
+            (wrote, true),
+            (removed, false),
+            (readmitted - 1, false),
+            (readmitted, true),
+        ] {
+            assert_eq!(
+                member_at(&mut anchor, space, "holder.desktop", revision).await,
+                member,
+                "revision {revision}"
+            );
+        }
+    });
+}
+
 pub(super) async fn stop_sharing(
     anchor: &mut Replica,
     child: &mut Shared,

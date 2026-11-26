@@ -11,9 +11,26 @@ use ganbaru_sync_contracts::bounds::{
 };
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 
+use ganbaru_contacts::validate_display_text;
+
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::domains::enrollment::decode_hex;
-use crate::manifest::vault::collaboration::{ADAPTER, RECORDS_TABLE, group};
+use crate::manifest::vault::collaboration::{
+    ADAPTER, MEMBERS_TABLE, RECORDS_TABLE, group, member_group,
+};
+
+/// Checks a member directory row: the name must pass the display text checks every client applies
+/// before it shows another person's name, so a name that could not be shown never replicates.
+fn validate_member(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group != member_group::PROFILE {
+        return Ok(());
+    }
+    let [Field::Text(name), Field::Integer(_)] = value.fields() else {
+        return Err(AdapterError("member profile"));
+    };
+    validate_display_text(name, 4 * MAX_MEMBER_NAME_CHARS)
+        .map_err(|_| AdapterError("member name is not displayable"))
+}
 
 /// Record kinds, each also the prefix of its row keys before `:`.
 pub const RECORD_KINDS: [&str; 4] = ["issued", "code", "received", "join"];
@@ -26,6 +43,15 @@ pub const MAX_RECORD_KEY_CHARS: usize = MAX_KIND_CHARS + 1 + 32;
 
 /// Largest `record` text.
 pub const MAX_RECORD_CHARS: usize = 2 * MAX_COLLABORATION_RECORD_BYTES;
+
+/// Characters of a space id in lowercase hexadecimal.
+pub const MAX_SPACE_ID_CHARS: usize = 32;
+
+/// Characters of a person contact id: `person:` and 32 characters.
+pub const MAX_PERSON_ID_CHARS: usize = 39;
+
+/// Most characters of a member display name.
+pub const MAX_MEMBER_NAME_CHARS: usize = 40;
 
 /// Largest `state` text.
 pub const MAX_STATE_CHARS: usize = 2 * MAX_COLLABORATION_STATE_BYTES;
@@ -70,6 +96,9 @@ impl DomainAdapter for CollaborationAdapter {
     }
 
     fn validate(&self, table: TableId, group: GroupId, value: &Value) -> Result<(), AdapterError> {
+        if table == MEMBERS_TABLE {
+            return validate_member(group, value);
+        }
         if table != RECORDS_TABLE {
             return Ok(());
         }

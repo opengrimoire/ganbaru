@@ -10,7 +10,7 @@
 //! yields the invitee's `PersonDevice` proposal. Only the anchor's sequencing of those
 //! proposals, under the space log's own rules for the signer's authority, admits anyone.
 //!
-//! The crate is Tauri-free and runs no SQL. The ledgers expose their records and the store module encodes
+//! The crate is Tauri-free. Its only SQL is the read-only `space_read` module over the sync authorization tables; the ledgers expose their records and the store module encodes
 //! them as the rows of the personal `collaboration_records` table, which the caller reads and
 //! writes; replay and revocation hold across restarts through those rows.
 
@@ -26,8 +26,10 @@ mod join;
 mod ledger;
 pub mod limits;
 mod message;
+mod people;
 mod resend;
 mod scopes;
+mod space_read;
 mod store;
 mod wire;
 
@@ -67,8 +69,15 @@ pub use message::{
     acceptance_message, invitation_message, read_acceptance, read_invitation, read_redemption,
     redemption_message,
 };
+pub use people::{
+    COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
+};
 pub use resend::{AcceptanceResend, Regrants};
 pub use scopes::{RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
+pub use space_read::{
+    GrantSource, Member, MemberStatus, ScopeSpace, ScopeState, SpaceInvitations, SpaceReadError,
+    invitations_of_space, members_of_space, scope_of_space, space_of_scope,
+};
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,
     received_row,

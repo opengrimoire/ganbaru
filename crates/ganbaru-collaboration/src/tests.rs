@@ -8,5 +8,7 @@ mod inbox;
 mod invitations;
 mod join;
 mod messages;
+mod people;
 mod resend;
+mod space_read;
 mod store;

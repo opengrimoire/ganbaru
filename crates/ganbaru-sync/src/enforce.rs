@@ -60,6 +60,8 @@ pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
         Capability::Invite => Capabilities::INVITE,
         Capability::ManageMembers => Capabilities::MANAGE_MEMBERS,
         Capability::ManageSpace => Capabilities::MANAGE_SPACE,
+        // Membership is not a mask bit: [`Judge::grants`] decides it from the admission record.
+        Capability::Member => Capabilities::NONE,
     }
 }
 
@@ -152,6 +154,33 @@ pub(crate) async fn capabilities_at(
     })
 }
 
+/// Whether `person` is a member of `space` at `revision`: the owner at that revision, or a person
+/// whose latest access change at or below the revision left them a grant. It reads the access
+/// history the selected chain derives, so a later removal, readmission, or transfer of ownership
+/// never changes how an operation sealed at `revision` is judged.
+pub(crate) async fn member_at(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    person: &Person,
+    revision: u64,
+) -> SyncResult<bool> {
+    if person.owner {
+        return Ok(true);
+    }
+    let revision = i64::try_from(revision).unwrap_or(i64::MAX);
+    let member: Option<i64> = sqlx::query_scalar(
+        "SELECT member FROM sync_person_access
+         WHERE space_id = ? AND person_key = ? AND revision <= ?
+         ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.key.as_bytes().as_slice())
+    .bind(revision)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(member == Some(1))
+}
+
 /// Which versions of a row a judged change saw.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Seen<'a> {
@@ -214,6 +243,8 @@ pub(crate) struct Judge {
     personal: bool,
     person: Option<Person>,
     held: Capabilities,
+    /// Whether the writer is a member of `space` at the judged revision.
+    member: bool,
 }
 
 impl Judge {
@@ -235,12 +266,17 @@ impl Judge {
             Some(person) => capabilities_at(conn, space, person, revision).await?,
             None => Capabilities::NONE,
         };
+        let member = match &person {
+            Some(person) => member_at(conn, space, person, revision).await?,
+            None => false,
+        };
         let personal = crate::scope::personal_space(conn).await? == Some(space);
         Ok(Self {
             space,
             personal,
             person,
             held,
+            member,
         })
     }
 
@@ -256,10 +292,21 @@ impl Judge {
                 owner: true,
             }),
             held: authorization::OWNER_CAPABILITIES,
+            member: true,
+        }
+    }
+
+    /// Whether the writer holds `capability`: a mask bit, or for [`Capability::Member`] admission
+    /// to the space at the judged revision.
+    pub(crate) fn grants(&self, capability: Capability) -> bool {
+        match capability {
+            Capability::Member => self.member,
+            other => self.held.grants(capability_bits(other)),
         }
     }
 
     /// The capabilities the judge's writer holds.
+    #[cfg(test)]
     pub(crate) fn held(&self) -> Capabilities {
         self.held
     }
@@ -337,7 +384,7 @@ impl Judge {
             }
             _ => rule.capability,
         };
-        if !self.held.grants(capability_bits(required)) {
+        if !self.grants(required) {
             return Ok(Err(CAPABILITY));
         }
         Ok(Ok((table, rule)))
@@ -365,7 +412,7 @@ impl Judge {
         // deletion capability, not only the one that writes it.
         if deletes(table, change)
             && let Some(capability) = rule.deletion
-            && !self.held.grants(capability_bits(capability))
+            && !self.grants(capability)
         {
             return Ok(Some(DELETION));
         }
@@ -674,6 +721,6 @@ impl Engine {
     ) -> SyncResult<bool> {
         let revision = authorization::selected_revision(conn, space).await?;
         let judge = Judge::load(conn, space, device_id, revision).await?;
-        Ok(judge.held().grants(capability_bits(capability)))
+        Ok(judge.grants(capability))
     }
 }

@@ -1895,8 +1895,11 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ganbaru-contacts",
+ "ganbaru-db",
  "ganbaru-sync-contracts",
  "rcgen",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

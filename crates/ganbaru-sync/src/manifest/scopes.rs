@@ -45,6 +45,8 @@ pub enum Capability {
     ManageMembers,
     /// Change the space itself: its root row, structure, and shared definitions.
     ManageSpace,
+    /// Be a member of the space, whatever capabilities it holds: write a row that is the member's own.
+    Member,
 }
 
 impl Capability {
@@ -58,6 +60,7 @@ impl Capability {
             Self::Invite => "invite",
             Self::ManageMembers => "manage_members",
             Self::ManageSpace => "manage_space",
+            Self::Member => "member",
         }
     }
 }
@@ -266,6 +269,7 @@ const EDIT_TASKS: WriteRule = WriteRule::needs(Capability::EditTasks);
 const EDIT_NOTES: WriteRule = WriteRule::needs(Capability::EditNotes);
 const MANAGE_CHANNELS: WriteRule = WriteRule::needs(Capability::ManageChannels);
 const MANAGE_SPACE: WriteRule = WriteRule::needs(Capability::ManageSpace);
+const MEMBER: WriteRule = WriteRule::needs(Capability::Member);
 
 /// Quick notes stay personal.
 pub const QUICK_NOTES: &[TableScope] = &[
@@ -583,8 +587,16 @@ pub const CHAT: &[TableScope] = &[
 /// Device enrollment requests stay personal.
 pub const ENROLLMENT: &[TableScope] = &[personal(enrollment::ENROLLMENTS_TABLE)];
 
-/// A person's invitations, codes, received invitations, and joins stay personal.
-pub const COLLABORATION: &[TableScope] = &[personal(collaboration::RECORDS_TABLE)];
+/// A person's invitations, codes, received invitations, and joins stay personal. A member's
+/// directory row lives in the space it names and only that member writes it.
+pub const COLLABORATION: &[TableScope] = &[
+    personal(collaboration::RECORDS_TABLE),
+    TableScope {
+        table: collaboration::MEMBERS_TABLE,
+        rule: ScopeRule::InSpace("space_id"),
+        write: Some(MEMBER.author("person_id")),
+    },
+];
 
 /// Scope rules of the vault domains, one list per domain.
 pub const VAULT_SCOPES: &[&[TableScope]] = &[

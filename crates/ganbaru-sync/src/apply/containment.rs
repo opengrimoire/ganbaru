@@ -75,7 +75,11 @@ pub(super) async fn contained<'a>(
     reach: Reach,
 ) -> SyncResult<bool> {
     let personal = scope::personal_space(conn).await?;
-    if scope::all_personal(engine, conn).await? {
+    let names_space = op
+        .changes
+        .iter()
+        .any(|change| scope::names_space(engine.manifest(), change.table));
+    if !names_space && scope::all_personal(conn).await? {
         return Ok(personal == Some(op.space));
     }
     let check = Check {

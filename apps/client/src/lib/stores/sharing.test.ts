@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScopeAccess } from "$lib/api/collaboration";
+import type { ScopeAccess, ScopeMember } from "$lib/api/collaboration";
 
 const api = vi.hoisted(() => ({
+  createInvitationCode: vi.fn(),
   issueInvitation: vi.fn(),
   loadScopeAccess: vi.fn(),
   onCollaborationChanged: vi.fn(),
@@ -15,10 +16,14 @@ const api = vi.hoisted(() => ({
   withdrawInvitation: vi.fn(),
 }));
 
+const clipboard = vi.hoisted(() => ({ writeTextToClipboard: vi.fn() }));
+
 vi.mock("$lib/api/collaboration", async (importOriginal) => {
   const original = await importOriginal<typeof import("$lib/api/collaboration")>();
   return { ...original, ...api };
 });
+
+vi.mock("$lib/utils/clipboard", () => clipboard);
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -36,30 +41,46 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function access(restricted = false): ScopeAccess {
+function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
   return {
     sharing: "shared",
     ownCapabilities: [],
     isOwner: true,
     members: [],
     invitations: [],
-    restricted,
+    restricted: false,
     anchoredHere: true,
     childSpacesOpen: true,
     isChild: false,
+    ...overrides,
   };
 }
 
-function privateAccess(): ScopeAccess {
-  return { ...access(), sharing: "private", isOwner: false };
+const privateAccess = (): ScopeAccess => access({ sharing: "private", isOwner: false });
+
+function member(personKey: string, isSelf: boolean, name: string | null): ScopeMember {
+  return {
+    personKey,
+    name,
+    hue: 120,
+    nameSource: name === null ? "unknown" : "contact",
+    status: "active",
+    source: "direct",
+    parentTitle: null,
+    level: "can_view",
+    capabilities: [],
+    accessEndsAt: null,
+    isSelf,
+  };
 }
 
 const counts = { pages: 1, tasks: 2, channels: 0, files: 0, assetBytes: 0 };
 
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
 const insideGarden = { ...projectOne, parent: { title: "Garden", foundable: true } } as const;
-const insideElsewhere = { ...projectOne, parent: { title: "Garden", foundable: false } } as const;
 const projectTwo = { scope: { kind: "project", rootKey: "p2" }, title: "Kitchen" } as const;
+
+const invite = (share: "inherit" | "restricted" | null) => ({ kind: "invite", personKey: "k", level: "can_comment", accessEndsAt: null, share }) as const;
 
 async function sharing() {
   const { getSharing } = await import("./sharing.svelte");
@@ -70,9 +91,14 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+let changed: () => void = () => undefined;
+
 beforeEach(() => {
   vi.resetAllMocks();
-  api.onCollaborationChanged.mockResolvedValue(() => undefined);
+  api.onCollaborationChanged.mockImplementation((listener: () => void) => {
+    changed = listener;
+    return Promise.resolve(() => undefined);
+  });
 });
 
 describe("sharing store", () => {
@@ -89,12 +115,12 @@ describe("sharing store", () => {
 
   it("drops the result of a scope that was replaced while loading", async () => {
     const first = deferred<ScopeAccess>();
-    api.loadScopeAccess.mockReturnValueOnce(first.promise).mockResolvedValueOnce(access(true));
+    api.loadScopeAccess.mockReturnValueOnce(first.promise).mockResolvedValueOnce(access({ restricted: true }));
     const store = await sharing();
     store.open(projectOne);
     store.open(projectTwo);
     await settle();
-    first.resolve(access(false));
+    first.resolve(access());
     await settle();
     expect(store.state).toMatchObject({ phase: "ready", target: projectTwo });
     expect(store.access?.restricted).toBe(true);
@@ -102,13 +128,12 @@ describe("sharing store", () => {
   });
 
   it("shows a failed load in place and loads again on retry", async () => {
-    api.loadScopeAccess
-      .mockRejectedValueOnce({ code: "relay_unavailable", message: "down" })
-      .mockResolvedValueOnce(access());
+    api.loadScopeAccess.mockRejectedValueOnce({ code: "relay_unavailable", message: "down" }).mockResolvedValueOnce(access());
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    expect(store.state).toMatchObject({ phase: "failed", retry: null, error: { code: "relay_unavailable" } });
+    expect(store.state).toMatchObject({ phase: "loadFailed", error: { code: "relay_unavailable" } });
+    expect(store.canRetry).toBe(true);
     store.retry();
     expect(store.state.phase).toBe("loading");
     await settle();
@@ -117,18 +142,31 @@ describe("sharing store", () => {
   });
 
   it("removes a person and shows the list read afterwards", async () => {
-    api.loadScopeAccess.mockResolvedValueOnce(access()).mockResolvedValueOnce(access(true));
+    api.loadScopeAccess.mockResolvedValueOnce(access()).mockResolvedValueOnce(access({ restricted: true }));
     api.removeMember.mockResolvedValue(undefined);
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "remove", personKey: "k" });
+    const done = store.submit({ kind: "remove", personKey: "k" });
     expect(store.state.phase).toBe("submitting");
-    await settle();
+    expect(await done).toBe("done");
     expect(api.removeMember).toHaveBeenCalledWith(projectOne.scope, "k");
     expect(store.state.phase).toBe("ready");
     expect(store.access?.restricted).toBe(true);
     store.close();
+  });
+
+  it("closes and confirms with a toast when the viewer leaves", async () => {
+    api.loadScopeAccess.mockResolvedValue(access({ members: [member("me", true, null)] }));
+    api.removeMember.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    expect(await store.submit({ kind: "remove", personKey: "me" })).toBe("left");
+    expect(store.state.phase).toBe("closed");
+    expect(store.toast).toMatchObject({ kind: "left", title: "Garden" });
+    store.dismissToast(store.toast?.id ?? -1);
+    expect(store.toast).toBeNull();
   });
 
   it("invites with the preset capabilities of the chosen level and the scope title", async () => {
@@ -137,265 +175,180 @@ describe("sharing store", () => {
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "invite", personKey: "k", level: "can_comment", accessEndsAt: null });
-    await settle();
-    expect(api.issueInvitation).toHaveBeenCalledWith(projectOne.scope, "k", {
-      title: "Garden",
-      capabilities: ["comment"],
-      accessEndsAt: null,
-    });
-    store.close();
-  });
-
-  it("founds a restricted child through the restricted command and uses the access it returns", async () => {
-    api.loadScopeAccess.mockResolvedValue(privateAccess());
-    api.shareSummary.mockResolvedValue(counts);
-    api.setScopeRestricted.mockResolvedValue({ ...access(true), isChild: true });
-    const store = await sharing();
-    store.open(insideGarden);
-    await settle();
-    expect(store.choice).toEqual({ kind: "choose", parentTitle: "Garden" });
-    store.chooseMembership("restricted");
-    expect(store.membership).toBe("restricted");
-    store.submit({ kind: "share", membership: store.membership });
-    await settle();
-    expect(api.setScopeRestricted).toHaveBeenCalledWith(insideGarden.scope, true);
+    await store.submit(invite(null));
+    expect(api.issueInvitation).toHaveBeenCalledWith(projectOne.scope, "k", { title: "Garden", capabilities: ["comment"], accessEndsAt: null });
     expect(api.shareScope).not.toHaveBeenCalled();
-    expect(api.loadScopeAccess).toHaveBeenCalledTimes(1);
-    expect(store.access).toMatchObject({ restricted: true, isChild: true });
     store.close();
   });
 
-  it("founds an inherit child through the share command", async () => {
-    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValueOnce({ ...access(), isChild: true });
+  it("shares a private scope with its first invite once the summary is shown", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
     api.shareSummary.mockResolvedValue(counts);
     api.shareScope.mockResolvedValue(undefined);
-    const store = await sharing();
-    store.open(insideGarden);
-    await settle();
-    store.submit({ kind: "share", membership: store.membership });
-    await settle();
-    expect(api.shareScope).toHaveBeenCalledWith(insideGarden.scope);
-    expect(api.setScopeRestricted).not.toHaveBeenCalled();
-    store.close();
-  });
-
-  it("explains and does not share a scope inside a shared space while founding is closed", async () => {
-    api.loadScopeAccess.mockResolvedValue({ ...privateAccess(), childSpacesOpen: false });
-    api.shareSummary.mockResolvedValue(counts);
-    const store = await sharing();
-    store.open(insideGarden);
-    await settle();
-    expect(store.choice).toEqual({ kind: "closed" });
-    store.chooseMembership("restricted");
-    store.submit({ kind: "share", membership: "inherit" });
-    await settle();
-    expect(api.shareScope).not.toHaveBeenCalled();
-    expect(api.setScopeRestricted).not.toHaveBeenCalled();
-    expect(store.state.phase).toBe("summary");
-    store.close();
-  });
-
-  it("never founds or flips from a device that cannot found the child", async () => {
-    api.loadScopeAccess.mockResolvedValue(privateAccess());
-    api.shareSummary.mockResolvedValue(counts);
-    const store = await sharing();
-    store.open(insideElsewhere);
-    await settle();
-    expect(store.choice).toEqual({ kind: "blocked", parentTitle: "Garden" });
-    store.chooseMembership("restricted");
-    expect(store.membership).toBe("inherit");
-    store.submit({ kind: "share", membership: "inherit" });
-    store.submit({ kind: "share", membership: "restricted" });
-    await settle();
-    expect(api.shareScope).not.toHaveBeenCalled();
-    expect(api.setScopeRestricted).not.toHaveBeenCalled();
-    expect(store.state.phase).toBe("summary");
-    store.close();
-  });
-
-  it("keeps the restricted choice when founding fails and retries the same command", async () => {
-    api.loadScopeAccess.mockResolvedValue(privateAccess());
-    api.shareSummary.mockResolvedValue(counts);
-    api.setScopeRestricted.mockRejectedValueOnce({ code: "not_permitted", message: "x" }).mockResolvedValueOnce({ ...access(true), isChild: true });
-    const store = await sharing();
-    store.open(insideGarden);
-    await settle();
-    store.chooseMembership("restricted");
-    store.submit({ kind: "share", membership: "restricted" });
-    await settle();
-    expect(store.state).toMatchObject({ phase: "failed", error: { code: "not_permitted" } });
-    store.retry();
-    await settle();
-    expect(api.setScopeRestricted).toHaveBeenCalledTimes(2);
-    expect(store.state.phase).toBe("ready");
-    store.close();
-  });
-
-  it("keeps the list on a failed change and runs the same change again on retry", async () => {
-    api.loadScopeAccess.mockResolvedValue(access());
-    api.stopSharingScope
-      .mockRejectedValueOnce({ code: "has_child_spaces", message: "children" })
-      .mockResolvedValueOnce(undefined);
+    api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "stopSharing" });
-    await settle();
-    expect(store.state).toMatchObject({ phase: "failed", retry: { kind: "stopSharing" }, error: { code: "has_child_spaces" } });
-    expect(store.access).not.toBeNull();
-    store.retry();
-    await settle();
-    expect(api.stopSharingScope).toHaveBeenCalledTimes(2);
-    expect(store.state.phase).toBe("ready");
-    store.close();
-  });
-
-  it("ignores a second change while one runs", async () => {
-    const pending = deferred<void>();
-    api.loadScopeAccess.mockResolvedValue(access());
-    api.removeMember.mockReturnValue(pending.promise);
-    const store = await sharing();
-    store.open(projectOne);
-    await settle();
-    store.submit({ kind: "remove", personKey: "a" });
-    store.submit({ kind: "remove", personKey: "b" });
-    pending.resolve();
-    await settle();
-    expect(api.removeMember).toHaveBeenCalledTimes(1);
-    store.close();
-  });
-
-  it("refreshes a ready list when collaboration changes and ignores a refresh failure", async () => {
-    let notify: () => void = () => undefined;
-    api.onCollaborationChanged.mockImplementation(async (handler: () => void) => {
-      notify = handler;
-      return () => undefined;
-    });
-    api.loadScopeAccess
-      .mockResolvedValueOnce(access())
-      .mockResolvedValueOnce(access(true))
-      .mockRejectedValueOnce(new Error("offline"));
-    const store = await sharing();
-    store.open(projectOne);
-    await settle();
-    notify();
-    await settle();
-    expect(store.access?.restricted).toBe(true);
-    notify();
-    await settle();
-    expect(store.state.phase).toBe("ready");
-    store.close();
-  });
-
-  it("stops listening and ignores results after closing", async () => {
-    const unlisten = vi.fn();
-    api.onCollaborationChanged.mockResolvedValue(unlisten);
-    const pending = deferred<ScopeAccess>();
-    api.loadScopeAccess.mockReturnValue(pending.promise);
-    const store = await sharing();
-    store.open(projectOne);
-    store.close();
-    pending.resolve(access());
-    await settle();
-    expect(store.state.phase).toBe("closed");
-    expect(unlisten).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads what a first share would share before Share becomes active, then shares", async () => {
-    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValueOnce(access());
-    api.shareSummary.mockResolvedValue(counts);
-    api.shareScope.mockResolvedValue(undefined);
-    const store = await sharing();
-    store.open(projectOne);
-    await settle();
-    expect(api.shareSummary).toHaveBeenCalledWith(projectOne.scope);
-    expect(store.state.phase).toBe("summary");
     expect(store.summary).toEqual(counts);
-    store.submit({ kind: "share", membership: "inherit" });
-    await settle();
+    await store.submit(invite("inherit"));
     expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope);
-    expect(store.state.phase).toBe("ready");
+    expect(api.issueInvitation).toHaveBeenCalled();
+    expect(store.access?.sharing).toBe("shared");
     store.close();
   });
 
-  it("shows a failed summary in place and reads it again on retry", async () => {
+  it("founds a restricted child through the restricted command", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ restricted: true, isChild: true }));
+    api.shareSummary.mockResolvedValue(counts);
+    api.setScopeRestricted.mockResolvedValue(undefined);
+    api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
+    const store = await sharing();
+    store.open(insideGarden);
+    await settle();
+    store.chooseMembership("restricted");
+    await store.submit(invite("restricted"));
+    expect(api.setScopeRestricted).toHaveBeenCalledWith(projectOne.scope, true);
+    expect(api.shareScope).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("retries a failed invite after a successful first share without sharing again", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
+    api.shareSummary.mockResolvedValue(counts);
+    api.shareScope.mockResolvedValue(undefined);
+    api.issueInvitation.mockRejectedValueOnce({ code: "relay_unavailable", message: "down" }).mockResolvedValueOnce({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    await store.submit(invite("inherit"));
+    expect(store.access?.sharing).toBe("shared");
+    expect(store.failure).toMatchObject({ request: invite("inherit"), retry: invite(null), error: { code: "relay_unavailable" } });
+    store.retry();
+    await settle();
+    expect(api.shareScope).toHaveBeenCalledTimes(1);
+    expect(api.issueInvitation).toHaveBeenCalledTimes(2);
+    expect(store.failure).toBeNull();
+    store.close();
+  });
+
+  it("keeps a summary failure on its own line and reads it again on retry", async () => {
     api.loadScopeAccess.mockResolvedValue(privateAccess());
     api.shareSummary.mockRejectedValueOnce({ code: "failed", message: "x" }).mockResolvedValueOnce(counts);
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    expect(store.state).toMatchObject({ phase: "failed", error: { code: "failed" } });
-    store.submit({ kind: "share", membership: "inherit" });
-    expect(api.shareScope).not.toHaveBeenCalled();
-    store.retry();
+    expect(store.state).toMatchObject({ phase: "ready", summary: { status: "failed" } });
+    store.retrySummary();
     await settle();
-    expect(store.state.phase).toBe("summary");
+    expect(store.summary).toEqual(counts);
     store.close();
   });
 
-  it("does not repeat a command that succeeded when only the reload failed", async () => {
-    api.loadScopeAccess
-      .mockResolvedValueOnce(access())
-      .mockRejectedValueOnce({ code: "relay_unavailable", message: "down" })
-      .mockResolvedValueOnce(access(true));
-    api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
+  it("offers no retry for a refusal and keeps the list", async () => {
+    api.loadScopeAccess.mockResolvedValue(access());
+    api.removeMember.mockRejectedValue({ code: "not_permitted", message: "no" });
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "invite", personKey: "k", level: "can_view", accessEndsAt: null });
+    await store.submit({ kind: "remove", personKey: "k" });
+    expect(store.failure?.error.code).toBe("not_permitted");
+    expect(store.canRetry).toBe(false);
+    store.retry();
+    expect(api.removeMember).toHaveBeenCalledTimes(1);
+    store.dismissResult();
+    expect(store.failure).toBeNull();
+    store.close();
+  });
+
+  it("retries only the read when the change landed but the list could not be read", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(access()).mockRejectedValueOnce({ code: "failed", message: "x" }).mockResolvedValueOnce(access({ restricted: true }));
+    api.removeMember.mockResolvedValue(undefined);
+    const store = await sharing();
+    store.open(projectOne);
     await settle();
-    expect(store.state).toMatchObject({ phase: "failed", retry: { kind: "reload" } });
+    await store.submit({ kind: "remove", personKey: "k" });
+    expect(store.failure).toMatchObject({ request: { kind: "remove" }, retry: { kind: "reload" } });
     store.retry();
     await settle();
-    expect(api.issueInvitation).toHaveBeenCalledTimes(1);
-    expect(store.state.phase).toBe("ready");
+    expect(api.removeMember).toHaveBeenCalledTimes(1);
     expect(store.access?.restricted).toBe(true);
     store.close();
   });
 
-  it("sends an end date with the capabilities the person holds, even a custom set", async () => {
+  it("copies an issued code and confirms with a toast", async () => {
     api.loadScopeAccess.mockResolvedValue(access());
-    api.setMemberAccess.mockResolvedValue(undefined);
+    api.createInvitationCode.mockResolvedValue({ text: "secret", expiresAt: null });
+    clipboard.writeTextToClipboard.mockResolvedValue(undefined);
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "setEndDate", personKey: "k", capabilities: ["comment", "invite"], accessEndsAt: "2026-12-05T00:00:00.000Z" });
-    await settle();
-    expect(api.setMemberAccess).toHaveBeenCalledWith(projectOne.scope, "k", ["comment", "invite"], "2026-12-05T00:00:00.000Z");
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    expect(clipboard.writeTextToClipboard).toHaveBeenCalledWith("secret");
+    expect(store.toast).toMatchObject({ kind: "codeCopied" });
+    expect(store.state).toMatchObject({ result: { kind: "none" } });
     store.close();
   });
 
-  it("offers ownership and notes that the offer was sent", async () => {
+  it("keeps a code on screen when the clipboard refuses it", async () => {
     api.loadScopeAccess.mockResolvedValue(access());
+    api.createInvitationCode.mockResolvedValue({ text: "secret", expiresAt: null });
+    clipboard.writeTextToClipboard.mockRejectedValue(new Error("denied"));
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    expect(store.state).toMatchObject({ result: { kind: "codeShown", text: "secret" } });
+    store.close();
+  });
+
+  it("names the person in the toast after offering ownership", async () => {
+    api.loadScopeAccess.mockResolvedValue(access({ members: [member("k", false, "Ana")] }));
     api.transferOwnership.mockResolvedValue(undefined);
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.submit({ kind: "transferOwnership", personKey: "k" });
-    await settle();
-    expect(api.transferOwnership).toHaveBeenCalledWith(projectOne.scope, "k");
-    expect(store.notice).toEqual({ kind: "ownershipOffered", personKey: "k" });
+    await store.submit({ kind: "transferOwnership", personKey: "k" });
+    expect(store.toast).toMatchObject({ kind: "ownershipOffered", name: "Ana" });
     store.close();
   });
 
-  it("lets only the latest quiet refresh land when reads finish out of order", async () => {
-    let notify: () => void = () => undefined;
-    api.onCollaborationChanged.mockImplementation(async (handler: () => void) => {
-      notify = handler;
-      return () => undefined;
-    });
-    const older = deferred<ScopeAccess>();
-    const newer = deferred<ScopeAccess>();
-    api.loadScopeAccess.mockResolvedValueOnce(access()).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+  it("ignores changes while sharing is finishing", async () => {
+    api.loadScopeAccess.mockResolvedValue(access({ sharing: "pending" }));
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    notify();
-    notify();
-    newer.resolve(access(true));
+    expect(await store.submit(invite(null))).toBe("ignored");
+    expect(api.issueInvitation).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("reads the list again after a change event that arrived during a change", async () => {
+    const removal = deferred<undefined>();
+    api.loadScopeAccess.mockResolvedValueOnce(access()).mockResolvedValueOnce(access()).mockResolvedValueOnce(access({ restricted: true }));
+    api.removeMember.mockReturnValue(removal.promise);
+    const store = await sharing();
+    store.open(projectOne);
     await settle();
-    older.resolve(access(false));
+    const done = store.submit({ kind: "remove", personKey: "k" });
+    changed();
+    removal.resolve(undefined);
+    await done;
+    await settle();
+    expect(api.loadScopeAccess).toHaveBeenCalledTimes(3);
+    expect(store.access?.restricted).toBe(true);
+    store.close();
+  });
+
+  it("lets only the latest quiet refresh land", async () => {
+    const older = deferred<ScopeAccess>();
+    api.loadScopeAccess.mockResolvedValueOnce(access()).mockReturnValueOnce(older.promise).mockResolvedValueOnce(access({ restricted: true }));
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    changed();
+    changed();
+    await settle();
+    older.resolve(access());
     await settle();
     expect(store.access?.restricted).toBe(true);
     store.close();

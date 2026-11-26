@@ -1,11 +1,9 @@
-import type { CollaborationErrorCode, IssuedCode, RedeemedCode, ScopeRef } from "$lib/api/collaboration";
-import type { UtcTimestamp } from "$lib/chat/contracts";
-import type { GrantableAccessLevel } from "$lib/components/contacts/model";
+import type { CollaborationErrorCode, RedeemedCode } from "$lib/api/collaboration";
 
 /**
- * The two invitation code lifecycles: redeeming a code someone handed over, and issuing one for a scope. Each is one
- * state type with one transition function, and every request carries a token so a late result never lands on a
- * newer request (docs/architecture/decisions/state-machines.md).
+ * Redeeming an invitation code someone handed over: one state type with one transition function, and every request
+ * carries a token so a late result never lands on a newer request (docs/architecture/decisions/state-machines.md).
+ * Issuing a code belongs to the Share dialog's own flow.
  */
 
 /** The longest code text the field accepts, so a pasted document never fills the field. */
@@ -60,62 +58,4 @@ export function redeemTransition(state: RedeemState, event: RedeemEvent): Redeem
     case "failed":
       return state.phase === "redeeming" && state.token === event.token ? { phase: "entering", text: state.text, error: event.error } : state;
   }
-}
-
-/** What an issued code offers, for the scope the Share dialog shows. */
-export interface IssueRequest {
-  scope: ScopeRef;
-  title: string;
-  level: GrantableAccessLevel;
-  accessEndsAt: UtcTimestamp | null;
-}
-
-/** The key that tells one scope's issue state from another's. */
-export function scopeId(scope: ScopeRef): string {
-  return `${scope.kind}:${scope.rootKey}`;
-}
-
-/** Issuing a code for the open scope. */
-export type IssueState =
-  | { phase: "idle" }
-  | { phase: "issuing"; token: number; request: IssueRequest }
-  | { phase: "issued"; request: IssueRequest; code: IssuedCode }
-  | { phase: "failed"; token: number; request: IssueRequest; error: CodeFailure };
-
-export type IssueEvent =
-  | { type: "issue"; token: number; request: IssueRequest }
-  | { type: "issued"; token: number; code: IssuedCode }
-  | { type: "failed"; token: number; error: CodeFailure }
-  | { type: "retry"; token: number }
-  | { type: "dismiss" }
-  | { type: "reset" };
-
-export const IDLE_ISSUE_STATE: IssueState = { phase: "idle" };
-
-/** The one place issuing changes phase. */
-export function issueTransition(state: IssueState, event: IssueEvent): IssueState {
-  switch (event.type) {
-    case "reset":
-      return IDLE_ISSUE_STATE;
-    case "dismiss":
-      return state.phase === "issued" || state.phase === "failed" ? IDLE_ISSUE_STATE : state;
-    case "issue":
-      return state.phase === "issuing" ? state : { phase: "issuing", token: event.token, request: event.request };
-    case "issued":
-      return state.phase === "issuing" && state.token === event.token
-        ? { phase: "issued", request: state.request, code: event.code }
-        : state;
-    case "failed":
-      return state.phase === "issuing" && state.token === event.token
-        ? { phase: "failed", token: state.token, request: state.request, error: event.error }
-        : state;
-    case "retry":
-      return state.phase === "failed" ? { phase: "issuing", token: event.token, request: state.request } : state;
-  }
-}
-
-/** The issue state as the scope `id` sees it: a result for another scope reads as idle. */
-export function issueStateFor(state: IssueState, id: string): IssueState {
-  if (state.phase === "idle") return state;
-  return scopeId(state.request.scope) === id ? state : IDLE_ISSUE_STATE;
 }

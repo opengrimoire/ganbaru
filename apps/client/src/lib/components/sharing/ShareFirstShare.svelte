@@ -1,0 +1,89 @@
+<script lang="ts">
+  import type { ShareSummary } from "$lib/api/collaboration";
+  import Loading from "$lib/components/ui/Loading.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
+  import Select from "$lib/components/ui/Select.svelte";
+  import { formatList, formatNumber } from "$lib/i18n/formatters";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { isRetryableCollaborationError } from "$lib/api/collaboration";
+  import { formatAssetBytes, summaryItems } from "./share-summary";
+  import type { ChildMembership, FoundingChoice, SummaryRead } from "./sharing-flow";
+
+  /**
+   * What a private item shows above the invite field: one line saying what sharing it includes, and, for an item inside
+   * a shared parent, who can open it once shared. Like Google Docs' general access row, the choice sits in one quiet
+   * picker, and its fixed nature is said once in the picker's description.
+   */
+  let {
+    summary,
+    choice,
+    membership,
+    disabled,
+    onChooseMembership,
+    onRetrySummary,
+  }: {
+    summary: SummaryRead;
+    choice: FoundingChoice;
+    membership: ChildMembership;
+    disabled: boolean;
+    onChooseMembership: (membership: ChildMembership) => void;
+    onRetrySummary: () => void;
+  } = $props();
+
+  const localization = getLocalization();
+  const { t } = localization;
+
+  const parentTitle = $derived(choice.kind === "none" ? null : choice.parentTitle);
+  const inheritLabel = $derived(parentTitle === null ? t("collaboration.share.generalAccess.inherit") : t("collaboration.share.generalAccess.inheritNamed", parentTitle));
+  const options = $derived([
+    { value: "inherit", label: inheritLabel },
+    { value: "restricted", label: t("collaboration.share.generalAccess.restricted") },
+  ]);
+
+  function summaryLine(loaded: ShareSummary): string {
+    const size = formatAssetBytes(localization.locale, loaded.assetBytes);
+    const parts = summaryItems(loaded).map((item) => {
+      if (item.kind === "files" && size !== null) return t("collaboration.share.summary.filesSize", size);
+      return t(`collaboration.share.summary.${item.kind}`, item.count, formatNumber(localization.locale, item.count));
+    });
+    if (parts.length === 0) return t("collaboration.share.summary.empty");
+    return t("collaboration.share.summary.line", formatList(localization.locale, parts));
+  }
+</script>
+
+<div class="flex flex-col gap-2">
+  {#if summary.status === "loading"}
+    <Loading layout="inline" label={t("collaboration.share.summary.loading")} showLabel />
+  {:else if summary.status === "failed"}
+    <Notice
+      message={t(`collaboration.share.error.${summary.error.code}`)}
+      onRetry={isRetryableCollaborationError(summary.error.code) ? onRetrySummary : undefined}
+      retryLabel={t("collaboration.share.retry")}
+      copy={false}
+    />
+  {:else if summary.status === "loaded"}
+    <p class="text-panel-detail text-muted-foreground">{summaryLine(summary.summary)}</p>
+  {/if}
+
+  {#if choice.kind === "choose"}
+    <div class="flex flex-col gap-1">
+      <h3 class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</h3>
+      <Select
+        value={membership}
+        {options}
+        ariaLabel={t("collaboration.share.generalAccess.label")}
+        description={t("collaboration.share.generalAccess.fixed")}
+        inline
+        appearance="quiet"
+        showSelectedSummary={false}
+        {disabled}
+        class="w-auto self-start"
+        onChange={(value) => onChooseMembership(value === "restricted" ? "restricted" : "inherit")}
+      />
+    </div>
+  {:else if choice.kind === "closed"}
+    <p class="text-panel-detail text-muted-foreground">{parentTitle === null ? t("collaboration.share.generalAccess.closed") : t("collaboration.share.generalAccess.closedNamed", parentTitle)}</p>
+  {:else if choice.kind === "blocked"}
+    <p class="text-panel-detail text-muted-foreground">{parentTitle === null ? t("collaboration.share.generalAccess.blocked") : t("collaboration.share.generalAccess.blockedNamed", parentTitle)}</p>
+  {/if}
+</div>

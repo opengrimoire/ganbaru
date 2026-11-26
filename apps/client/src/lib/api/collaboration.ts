@@ -34,6 +34,19 @@ export const COLLABORATION_ERROR_CODES = [
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
 
+/** Codes for failures that can succeed when the same request runs again; every other code is final for that request. */
+const RETRYABLE_COLLABORATION_ERROR_CODES: ReadonlySet<CollaborationErrorCode> = new Set(["failed", "relay_unavailable", "key_unavailable"]);
+
+/**
+ * Whether running the same request again can succeed, so the surface offers a retry.
+ *
+ * @param code The failure's code.
+ * @returns True for transient failures such as an unreachable server; false for refusals that would fail again.
+ */
+export function isRetryableCollaborationError(code: CollaborationErrorCode): boolean {
+  return RETRYABLE_COLLABORATION_ERROR_CODES.has(code);
+}
+
 /** Scope kinds as the Rust side names them. */
 export const SHARED_SCOPE_KINDS = [
   "project",

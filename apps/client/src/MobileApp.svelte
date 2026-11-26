@@ -1157,6 +1157,10 @@
     {@const FlaggedRollbackToast = module.default}
     <FlaggedRollbackToast />
   {/await}
+  {#await import("$lib/components/sharing/ShareToastHost.svelte") then module}
+    {@const ShareToastHost = module.default}
+    <ShareToastHost />
+  {/await}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}

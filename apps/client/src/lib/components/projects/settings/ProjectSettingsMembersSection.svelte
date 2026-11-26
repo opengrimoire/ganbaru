@@ -1,5 +1,5 @@
 <script lang="ts">
-  import MailPlus from "@lucide/svelte/icons/mail-plus";
+  import Share2 from "@lucide/svelte/icons/share-2";
   import ShareDialog from "$lib/components/sharing/ShareDialog.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
@@ -18,7 +18,6 @@
   } = $props();
 
   const AVATAR_SIZE = 26;
-  const OWNER_COUNT = 1;
   const { t } = getLocalization();
   const preferences = getPreferences();
 
@@ -31,7 +30,7 @@
 
 <section class="flex flex-col gap-2">
   <div class="flex items-center justify-between gap-2">
-    <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} count={OWNER_COUNT} inlineCount />
+    <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
     <button
       bind:this={inviteButton}
       type="button"
@@ -40,8 +39,8 @@
       aria-expanded={inviteOpen}
       onclick={() => { inviteOpen = true; }}
     >
-      <MailPlus size={14} strokeWidth={1.75} />
-      <span>{t("projects.settings.members.invite")}</span>
+      <Share2 size={14} strokeWidth={1.75} />
+      <span>{t("collaboration.share.title")}</span>
     </button>
   </div>
   <!-- Member rows pad wider than the section's other rows; the negative margin keeps avatars on the same left edge. -->

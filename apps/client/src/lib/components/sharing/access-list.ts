@@ -16,6 +16,12 @@ import { GRANTABLE_ACCESS_LEVELS, capabilitiesForLevel, type GrantableAccessLeve
 export const ACCESS_ROW_KINDS = ["owner", "direct", "pending", "invited", "inherited", "expired"] as const;
 export type AccessRowKind = (typeof ACCESS_ROW_KINDS)[number];
 
+/**
+ * Whether the owner may offer ownership to this person: `needsFullAccess` shows the action disabled with its reason,
+ * because a control the viewer could reach after one change is disabled, not hidden.
+ */
+export type TransferAvailability = "none" | "ready" | "needsFullAccess";
+
 /** What the viewer may do with one row. Each flag is also enforced in Rust; this is presentation only. */
 export interface AccessRowActions {
   setLevel: boolean;
@@ -24,8 +30,9 @@ export interface AccessRowActions {
   remove: boolean;
   /** Withdraws an invitation that was not accepted yet. */
   withdraw: boolean;
-  /** Offers ownership to this person; only the owner may, and only to someone with full access. */
-  transfer: boolean;
+  /** Gives an expired person access again by picking a new end date. */
+  restore: boolean;
+  transfer: TransferAvailability;
 }
 
 export interface AccessRow {
@@ -41,6 +48,8 @@ export interface AccessRow {
   level: AccessLevel | null;
   capabilities: readonly CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** When an invitation row stops working; null for members and for an invitation without a shown expiry. */
+  expiresAt: UtcTimestamp | null;
   /** Title of the parent space an inherited person comes through; null when unknown or not inherited. */
   parentTitle: string | null;
   /** Set for an invitation row. */
@@ -51,13 +60,17 @@ export interface AccessRow {
 /** What the viewer may do with the scope as a whole, and the rows to show. */
 export interface AccessView {
   rows: AccessRow[];
+  /** Whether the invite field works: on a shared scope for people who may invite, and on a private one, whose first invite shares it. */
   canInvite: boolean;
   canManageMembers: boolean;
   canStopSharing: boolean;
   /** Shown, read-only, for a shared child space: who can open it is fixed when it is founded. */
   showGeneralAccess: boolean;
   restricted: boolean;
-  /** Whether this device anchors the scope; invitations, stopping the share, and ownership transfer need it. */
+  /**
+   * Whether this device may send invitations, stop the share, and offer ownership: it anchors the scope, or the scope
+   * is private and this device becomes its anchor by sharing it.
+   */
   anchoredHere: boolean;
   /** Whether the scope hangs from a parent space. */
   isChild: boolean;
@@ -71,10 +84,18 @@ export interface AccessView {
   canTransfer: boolean;
 }
 
-const NO_ACTIONS: AccessRowActions = { setLevel: false, setEndDate: false, remove: false, withdraw: false, transfer: false };
+const NO_ACTIONS: AccessRowActions = {
+  setLevel: false,
+  setEndDate: false,
+  remove: false,
+  withdraw: false,
+  restore: false,
+  transfer: "none",
+};
 
 /** The levels whose capabilities the viewer holds in full; the owner may grant every level. */
 export function grantableLevelsFor(access: ScopeAccess): GrantableAccessLevel[] {
+  if (access.sharing === "private") return [...GRANTABLE_ACCESS_LEVELS];
   return GRANTABLE_ACCESS_LEVELS.filter(
     (level) => access.isOwner || capabilitiesForLevel(level).every((capability) => access.ownCapabilities.includes(capability)),
   );
@@ -101,16 +122,23 @@ function memberKind(member: ScopeMember): AccessRowKind {
   return member.source === "inherited" ? "inherited" : "direct";
 }
 
+function transferFor(member: ScopeMember, kind: AccessRowKind, canTransfer: boolean): TransferAvailability {
+  if (!canTransfer || kind !== "direct") return "none";
+  return member.level === "full_access" ? "ready" : "needsFullAccess";
+}
+
 function memberActions(member: ScopeMember, kind: AccessRowKind, canManage: boolean, canTransfer: boolean): AccessRowActions {
   if (kind === "owner" || kind === "inherited") return NO_ACTIONS;
   if (member.isSelf) return { ...NO_ACTIONS, remove: true };
   if (!canManage) return NO_ACTIONS;
+  const active = kind === "direct";
   return {
-    setLevel: kind !== "pending",
-    setEndDate: kind !== "pending",
+    setLevel: active,
+    setEndDate: active,
     remove: true,
     withdraw: false,
-    transfer: canTransfer && kind === "direct" && member.level === "full_access",
+    restore: kind === "expired",
+    transfer: transferFor(member, kind, canTransfer),
   };
 }
 
@@ -126,6 +154,7 @@ function memberRow(member: ScopeMember, canManage: boolean, canTransfer: boolean
     level: member.level,
     capabilities: member.capabilities,
     accessEndsAt: member.accessEndsAt,
+    expiresAt: null,
     parentTitle: kind === "inherited" ? member.parentTitle : null,
     invitationId: null,
     actions: memberActions(member, kind, canManage, canTransfer),
@@ -143,6 +172,7 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
     level: null,
     capabilities: invitation.capabilities,
     accessEndsAt: null,
+    expiresAt: invitation.expiresAt,
     parentTitle: null,
     invitationId: invitation.id,
     actions: { ...NO_ACTIONS, withdraw: canInvite },
@@ -155,31 +185,32 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
  * order the backend returns is kept.
  */
 export function buildAccessView(access: ScopeAccess): AccessView {
+  const shared = access.sharing === "shared";
+  const isPrivate = access.sharing === "private";
   const canManageMembers = holds(access, "manage_members");
-  const canInvite = canManageMembers || holds(access, "invite");
-  const canTransfer = access.isOwner;
+  const mayInvite = canManageMembers || holds(access, "invite");
+  const canTransfer = access.isOwner && shared;
   const memberKeys = new Set(access.members.map((member) => member.personKey));
   const rows = [
     ...access.members.filter((member) => member.status !== "removed").map((member) => memberRow(member, canManageMembers, canTransfer)),
     ...access.invitations
       .filter((invitation) => invitation.state === "pending" && !memberKeys.has(invitation.inviteeKey))
-      .map((invitation) => invitationRow(invitation, canInvite)),
+      .map((invitation) => invitationRow(invitation, mayInvite)),
   ].sort((left, right) => ACCESS_ROW_KINDS.indexOf(left.kind) - ACCESS_ROW_KINDS.indexOf(right.kind));
-  const shared = access.sharing === "shared";
   const self = access.members.find((member) => member.isSelf && member.status === "active");
   return {
     rows,
-    canInvite: shared && canInvite,
+    canInvite: isPrivate || (shared && mayInvite),
     canManageMembers,
     canStopSharing: shared && access.isOwner,
     showGeneralAccess: shared && access.isChild,
     restricted: access.restricted,
-    anchoredHere: access.anchoredHere,
+    anchoredHere: isPrivate || access.anchoredHere,
     isChild: access.isChild,
     parentTitle: rows.find((row) => row.kind === "inherited" && row.parentTitle !== null)?.parentTitle ?? null,
     grantableLevels: grantableLevelsFor(access),
     ownAccessEndsAt: access.isOwner ? null : (self?.accessEndsAt ?? null),
-    canTransfer: canTransfer && shared,
+    canTransfer,
   };
 }
 

@@ -8,10 +8,12 @@
   import { hasAlwaysOnDevice } from "./connectivity";
 
   /**
-   * Tells the person when shared changes can reach others only while one of their own devices is online, and where to
-   * set up a server that changes that. It stays hidden while the sync state is loading and when an always-on device
-   * exists.
+   * Tells the person that shared changes reach others only while one of their own devices is on, and links to the
+   * Settings section that sets up an always-on one. It stays hidden while the sync state is loading and when an
+   * always-on device exists. `onBeforeOpen` lets a floating surface close itself before Settings opens over it.
    */
+  let { onBeforeOpen }: { onBeforeOpen?: () => void } = $props();
+
   const { t } = getLocalization();
   const sync = getSync();
   const syncAuthority = getSyncAuthorityState();
@@ -27,6 +29,11 @@
       stopAuthority();
     };
   });
+
+  function openSettings(): void {
+    onBeforeOpen?.();
+    launcher.open("data");
+  }
 </script>
 
 {#if alwaysOn === false}
@@ -34,7 +41,7 @@
     <Wifi size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
     <p class="min-w-0 flex-1">
       <span>{t("collaboration.connectivity.line")}</span>
-      <button type="button" class="font-medium text-foreground underline-offset-2 hover:underline" onclick={() => launcher.open("data")}>{t("collaboration.connectivity.setUpServer")}</button>
+      <button type="button" class="font-medium text-foreground underline-offset-2 hover:underline" onclick={openSettings}>{t("collaboration.connectivity.action")}</button>
     </p>
   </div>
 {/if}

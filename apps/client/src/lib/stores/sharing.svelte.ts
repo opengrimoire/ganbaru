@@ -1,5 +1,6 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  createInvitationCode,
   issueInvitation,
   loadScopeAccess,
   normalizeCollaborationError,
@@ -15,25 +16,30 @@ import {
   type ScopeAccess,
   type ShareSummary,
 } from "$lib/api/collaboration";
+import type { UtcTimestamp } from "$lib/chat/contracts";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import {
   CLOSED_SHARE_STATE,
+  canRetry,
+  changeFailure,
   foundingChoice,
   isShareBusy,
+  pendingRequest,
   shareAccess,
-  transition,
   shareMembership,
-  shareNotice,
   shareSummaryOf,
+  transition,
   type ChildMembership,
   type FoundingChoice,
   type ShareEvent,
   type ShareFailure,
-  type ShareNotice,
+  type ShareOutcome,
   type ShareRequest,
+  type ShareResult,
   type ShareState,
   type ShareTarget,
 } from "$lib/components/sharing/sharing-flow";
+import { writeTextToClipboard } from "$lib/utils/clipboard";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
@@ -42,9 +48,27 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
  * another scope never lands.
  */
 
+/** A short confirmation shown after a change, which can outlive the dialog (leaving closes it). */
+export type ShareToast =
+  | { id: number; kind: "left"; title: string }
+  | { id: number; kind: "codeCopied"; expiresAt: UtcTimestamp | null }
+  | { id: number; kind: "ownershipOffered"; personKey: string; name: string | null };
+
+/** How a submitted change ended for the dialog that asked for it. */
+export type SubmitResult = "ignored" | "done" | "left";
+
+/** Distributes `Omit` over each toast variant, so the kind still picks its fields. */
+type ToastDraft = ShareToast extends infer Toast ? (Toast extends ShareToast ? Omit<Toast, "id"> : never) : never;
+
 let state = $state.raw<ShareState>(CLOSED_SHARE_STATE);
+let toast = $state.raw<ShareToast | null>(null);
 let nextToken = 0;
-/** Orders quiet refreshes: only the latest one started may land, whatever order the reads finish in. */
+let nextToastId = 0;
+/** The token of the summary read started last, so a ready phase never starts the same read twice. */
+let startedSummary = 0;
+/** Set when a change event arrives while a load or change is running, so the list is read again once it settles. */
+let staleWhileBusy = false;
+/** Orders quiet refreshes against each other: only the latest one started may land. */
 let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
 
@@ -55,9 +79,21 @@ function newToken(): number {
   return nextToken;
 }
 
+function showToast(draft: ToastDraft): void {
+  nextToastId += 1;
+  toast = { ...draft, id: nextToastId };
+}
+
 function dispatch(event: ShareEvent): void {
   state = transition(state, event);
-  if (state.phase === "summarizing") void loadSummary(state.target, state.token);
+  if ((state.phase === "ready" || state.phase === "submitting") && state.summary.status === "loading" && state.summary.token !== startedSummary) {
+    startedSummary = state.summary.token;
+    void loadSummary(state.target, state.summary.token);
+  }
+  if (state.phase === "ready" && staleWhileBusy) {
+    staleWhileBusy = false;
+    void refreshQuietly();
+  }
 }
 
 function toFailure(error: unknown): ShareFailure {
@@ -66,22 +102,29 @@ function toFailure(error: unknown): ShareFailure {
 
 /** Reads what sharing a private scope would share. */
 async function loadSummary(target: ShareTarget, token: number): Promise<void> {
+  let summary: ShareSummary;
   try {
-    dispatch({ type: "summarized", token, summary: await shareSummary(target.scope) });
+    summary = await shareSummary(target.scope);
   } catch (error) {
-    dispatch({ type: "failed", token, error: toFailure(error) });
+    dispatch({ type: "summaryFailed", token, error: toFailure(error) });
+    return;
   }
+  dispatch({ type: "summarized", token, summary });
 }
 
-/** Runs the command of one request. Returns the scope's access when the command itself returns it, otherwise null. */
-async function runCommand(target: ShareTarget, request: ShareRequest): Promise<ScopeAccess | null> {
+/** Shares a private scope: a restricted child is founded through the restricted command, everything else through share. */
+async function shareFirst(target: ShareTarget, membership: ChildMembership): Promise<void> {
+  if (membership === "restricted") await setScopeRestricted(target.scope, true);
+  else await shareScope(target.scope);
+}
+
+/** What a command hands back: a code to copy, or nothing. */
+type CommandOutcome = { kind: "code"; text: string; expiresAt: UtcTimestamp | null } | null;
+
+/** Runs the command of one request after any first share. */
+async function runCommand(target: ShareTarget, request: ShareRequest): Promise<CommandOutcome> {
   const { scope, title } = target;
   switch (request.kind) {
-    case "share":
-      // A restricted child is founded through the restricted command, which returns the access it founded.
-      if (request.membership === "restricted") return setScopeRestricted(scope, true);
-      await shareScope(scope);
-      return null;
     case "invite":
       await issueInvitation(scope, request.personKey, {
         title,
@@ -89,6 +132,14 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<S
         accessEndsAt: request.accessEndsAt,
       });
       return null;
+    case "issueCode": {
+      const code = await createInvitationCode(scope, {
+        title,
+        capabilities: capabilitiesForLevel(request.level),
+        accessEndsAt: request.accessEndsAt,
+      });
+      return { kind: "code", text: code.text, expiresAt: code.expiresAt };
+    }
     case "setLevel":
       await setMemberAccess(scope, request.personKey, capabilitiesForLevel(request.level), request.accessEndsAt);
       return null;
@@ -112,36 +163,96 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<S
   }
 }
 
-async function load(target: ShareTarget, token: number): Promise<void> {
-  try {
-    dispatch({ type: "loaded", token, access: await loadScopeAccess(target.scope) });
-  } catch (error) {
-    dispatch({ type: "failed", token, error: toFailure(error) });
-  }
+/** The same request once its scope is shared, so a retry after a successful first share never shares again. */
+function withoutShare(request: ShareRequest): ShareRequest {
+  return request.kind === "invite" || request.kind === "issueCode" ? { ...request, share: null } : request;
 }
 
-/**
- * Runs one request, then reads the list. A command that succeeded is never repeated: when only the read fails, the
- * retry is a reload.
- */
-async function run(target: ShareTarget, token: number, request: ShareRequest): Promise<void> {
-  let returned: ScopeAccess | null;
+function firstShareOf(request: ShareRequest): ChildMembership | null {
+  return request.kind === "invite" || request.kind === "issueCode" ? request.share : null;
+}
+
+function isSelfRemoval(access: ScopeAccess, request: ShareRequest): boolean {
+  return request.kind === "remove" && access.members.some((member) => member.isSelf && member.personKey === request.personKey);
+}
+
+/** Copies an issued code; a code that cannot reach the clipboard stays on screen instead. */
+async function deliverCode(text: string, expiresAt: UtcTimestamp | null): Promise<ShareOutcome> {
   try {
-    returned = await runCommand(target, request);
+    await writeTextToClipboard(text);
+  } catch {
+    return { kind: "codeShown", text, expiresAt };
+  }
+  showToast({ kind: "codeCopied", expiresAt });
+  return null;
+}
+
+async function load(target: ShareTarget, token: number): Promise<void> {
+  let access: ScopeAccess;
+  try {
+    access = await loadScopeAccess(target.scope);
   } catch (error) {
     dispatch({ type: "failed", token, error: toFailure(error) });
     return;
   }
+  dispatch({ type: "loaded", token, access });
+}
+
+/**
+ * Runs one request, then reads the list. A command that succeeded is never repeated: when only the read fails, the
+ * retry is a reload, and when the first share succeeded but the invite did not, the retry invites without sharing.
+ */
+async function run(target: ShareTarget, token: number, request: ShareRequest, before: ScopeAccess): Promise<SubmitResult> {
+  const share = firstShareOf(request);
+  let shared = false;
+  let outcome: CommandOutcome;
   try {
-    dispatch({ type: "submitted", token, access: returned ?? (await loadScopeAccess(target.scope)) });
+    if (share !== null) {
+      await shareFirst(target, share);
+      shared = true;
+    }
+    outcome = await runCommand(target, shared ? withoutShare(request) : request);
+  } catch (error) {
+    const failure = toFailure(error);
+    if (!shared) {
+      dispatch({ type: "failed", token, error: failure });
+      return "done";
+    }
+    const after = await loadScopeAccess(target.scope).catch(() => undefined);
+    dispatch({ type: "failed", token, error: failure, retry: withoutShare(request), access: after });
+    return "done";
+  }
+  if (isSelfRemoval(before, request)) {
+    if (state.phase === "submitting" && state.token === token) {
+      close();
+      showToast({ kind: "left", title: target.title });
+      return "left";
+    }
+    return "done";
+  }
+  if (request.kind === "transferOwnership") {
+    const name = before.members.find((member) => member.personKey === request.personKey)?.name ?? null;
+    showToast({ kind: "ownershipOffered", personKey: request.personKey, name });
+  }
+  const shown = outcome === null ? null : await deliverCode(outcome.text, outcome.expiresAt);
+  try {
+    dispatch({ type: "submitted", token, access: await loadScopeAccess(target.scope), outcome: shown });
   } catch (error) {
     dispatch({ type: "failed", token, error: toFailure(error), retry: { kind: "reload" } });
   }
+  return "done";
 }
 
-/** Reads the list again after another device or the anchor changed it, without a loading phase. */
+/**
+ * Reads the list again after another device or the anchor changed it, without a loading phase. The read carries the
+ * phase's token, so it never lands after a change started later; an event during a load or change waits for it.
+ */
 async function refreshQuietly(): Promise<void> {
-  if (state.phase !== "ready" && state.phase !== "summary") return;
+  if (state.phase === "loading" || state.phase === "submitting") {
+    staleWhileBusy = true;
+    return;
+  }
+  if (state.phase !== "ready") return;
   const { target, token } = state;
   latestRefresh += 1;
   const refresh = latestRefresh;
@@ -170,40 +281,53 @@ function stopListening(): void {
 /** Opens the dialog for a scope, replacing any scope shown before. */
 function open(target: ShareTarget): void {
   const token = newToken();
+  staleWhileBusy = false;
   dispatch({ type: "open", target, token });
   startListening();
   void load(target, token);
 }
 
 function close(): void {
+  staleWhileBusy = false;
   dispatch({ type: "close" });
   stopListening();
 }
 
-/** Picks who can open the scope once it is shared, while the first-share summary is showing. */
+/** Picks who can open the scope once it is shared, before the first invite. */
 function chooseMembership(membership: ChildMembership): void {
-  if (state.phase === "summary") dispatch({ type: "chooseMembership", token: state.token, membership });
+  dispatch({ type: "chooseMembership", membership });
 }
 
-/** Starts a change; ignored unless the list is loaded and no other change is running. */
-function submit(request: ShareRequest): void {
+/**
+ * Starts a change; ignored unless the list is loaded, no other change is running, and the scope allows it.
+ *
+ * @returns How the change ended: `left` when the viewer removed themselves, so the dialog closes.
+ */
+function submit(request: ShareRequest): Promise<SubmitResult> {
   const before = state;
   const token = newToken();
   dispatch({ type: "submit", token, request });
-  if (state === before || state.phase !== "submitting") return;
-  void run(state.target, token, request);
+  if (state === before || state.phase !== "submitting" || before.phase !== "ready") return Promise.resolve("ignored");
+  return run(state.target, token, request, before.access);
 }
 
-/** Runs the failed load or change again in the same place. */
+/** Runs the failed load or change again in the same place; ignored for failures that would fail again. */
 function retry(): void {
+  const before = state;
   const token = newToken();
   dispatch({ type: "retry", token });
+  if (state === before) return;
   if (state.phase === "loading") void load(state.target, token);
-  else if (state.phase === "submitting") void run(state.target, token, state.request);
+  else if (state.phase === "submitting" && before.phase === "ready") void run(state.target, token, state.request, before.access);
 }
 
-function dismissError(): void {
-  dispatch({ type: "dismissError" });
+/** Reads the first-share summary again after a retryable failure. */
+function retrySummary(): void {
+  dispatch({ type: "retrySummary", token: newToken() });
+}
+
+function dismissResult(): void {
+  dispatch({ type: "dismissResult" });
 }
 
 /** Share dialog state and the actions that change it. */
@@ -213,14 +337,23 @@ export function getSharing() {
     get access(): ScopeAccess | null { return shareAccess(state); },
     get busy(): boolean { return isShareBusy(state); },
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
-    get notice(): ShareNotice | null { return shareNotice(state); },
     get membership(): ChildMembership { return shareMembership(state); },
-    get choice(): FoundingChoice | null { return state.phase === "closed" ? null : foundingChoice(state.target, shareAccess(state)); },
+    get pending(): ShareRequest | null { return pendingRequest(state); },
+    get failure(): Extract<ShareResult, { kind: "failed" }> | null { return changeFailure(state); },
+    get canRetry(): boolean { return canRetry(state); },
+    get choice(): FoundingChoice | null {
+      return state.phase === "closed" ? null : foundingChoice(state.target, shareAccess(state));
+    },
+    get toast(): ShareToast | null { return toast; },
     open,
     close,
     submit,
     chooseMembership,
     retry,
-    dismissError,
+    retrySummary,
+    dismissResult,
+    dismissToast(id: number): void {
+      if (toast?.id === id) toast = null;
+    },
   };
 }

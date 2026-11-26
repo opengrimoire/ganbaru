@@ -79,9 +79,9 @@ describe("buildAccessView", () => {
       }),
     );
     const byKey = Object.fromEntries(view.rows.map((row) => [row.personKey, row.actions]));
-    expect(byKey.direct).toEqual({ setLevel: true, setEndDate: true, remove: true, withdraw: false, transfer: false });
-    expect(byKey.owner).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, transfer: false });
-    expect(byKey.inherited).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, transfer: false });
+    expect(byKey.direct).toEqual({ setLevel: true, setEndDate: true, remove: true, withdraw: false, restore: false, transfer: "none" });
+    expect(byKey.owner).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" });
+    expect(byKey.inherited).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" });
   });
 
   it("gives a member who cannot manage no actions except leaving", () => {
@@ -92,7 +92,7 @@ describe("buildAccessView", () => {
       }),
     );
     const byKey = Object.fromEntries(view.rows.map((row) => [row.personKey, row.actions]));
-    expect(byKey.me).toEqual({ setLevel: false, setEndDate: false, remove: true, withdraw: false, transfer: false });
+    expect(byKey.me).toEqual({ setLevel: false, setEndDate: false, remove: true, withdraw: false, restore: false, transfer: "none" });
     expect(byKey.other.remove).toBe(false);
     expect(view.canInvite).toBe(false);
     expect(view.canManageMembers).toBe(false);
@@ -122,9 +122,28 @@ describe("buildAccessView", () => {
     });
   });
 
-  it("grants nothing on a private scope", () => {
-    const view = buildAccessView(access({ sharing: "private", ownCapabilities: [], members: [], invitations: [] }));
-    expect(view).toMatchObject({ rows: [], canInvite: false, canStopSharing: false });
+  it("lets the first invite share a private scope at any level, from this device", () => {
+    const view = buildAccessView(
+      access({ sharing: "private", ownCapabilities: [], members: [], invitations: [], anchoredHere: false }),
+    );
+    expect(view).toMatchObject({ rows: [], canInvite: true, anchoredHere: true, canStopSharing: false, canTransfer: false });
+    expect(view.grantableLevels).toEqual(["can_view", "can_comment", "can_edit", "full_access"]);
+  });
+
+  it("offers no invite while a share is still finishing", () => {
+    expect(buildAccessView(access({ sharing: "pending", members: [], invitations: [] })).canInvite).toBe(false);
+  });
+
+  it("offers restoring an expired person instead of a level change", () => {
+    const [row] = buildAccessView(access({ members: [member({ personKey: "old", status: "expired" })] })).rows;
+    expect(row.actions).toMatchObject({ setLevel: false, setEndDate: false, restore: true, remove: true });
+  });
+
+  it("carries the expiry of an invitation", () => {
+    const [row] = buildAccessView(
+      access({ invitations: [invitation({ id: "a".repeat(32), inviteeKey: "x", expiresAt: "2026-12-05T00:00:00.000Z" })] }),
+    ).rows;
+    expect(row.expiresAt).toBe("2026-12-05T00:00:00.000Z");
   });
 
   it("shows general access only for a child space, read-only with its fixed mode", () => {
@@ -158,7 +177,7 @@ describe("buildAccessView", () => {
     expect(buildAccessView(access({ isChild: true })).showGeneralAccess).toBe(true);
   });
 
-  it("offers ownership transfer only to the owner, only for direct people with full access", () => {
+  it("offers ownership transfer only to the owner, ready for full access and disabled below it", () => {
     const members = [
       member({ personKey: "full", level: "full_access", capabilities: ["comment"] }),
       member({ personKey: "edit" }),
@@ -166,11 +185,11 @@ describe("buildAccessView", () => {
       member({ personKey: "me", level: "full_access", isSelf: true }),
     ];
     const asOwner = buildAccessView(access({ isOwner: true, ownCapabilities: [], members }));
-    const transferable = asOwner.rows.filter((row) => row.actions.transfer).map((row) => row.personKey);
-    expect(transferable).toEqual(["full"]);
+    const byKey = Object.fromEntries(asOwner.rows.map((row) => [row.personKey, row.actions.transfer]));
+    expect(byKey).toEqual({ full: "ready", edit: "needsFullAccess", inheritedFull: "none", me: "none" });
     expect(asOwner.canTransfer).toBe(true);
     const asManager = buildAccessView(access({ members }));
-    expect(asManager.rows.some((row) => row.actions.transfer)).toBe(false);
+    expect(asManager.rows.every((row) => row.actions.transfer === "none")).toBe(true);
     expect(asManager.canTransfer).toBe(false);
   });
 

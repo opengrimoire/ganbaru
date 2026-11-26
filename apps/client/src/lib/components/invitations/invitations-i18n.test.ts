@@ -19,7 +19,7 @@ describe("invitations inbox text", () => {
   });
 
   it.each(catalogs)("keeps descriptions to one sentence in %s", (_language, collaboration) => {
-    const { inbox, code, connectivity } = collaboration;
+    const { inbox, connectivity } = collaboration;
     const descriptions = [
       inbox.redeem.description,
       inbox.redeem.verificationHint,
@@ -27,8 +27,6 @@ describe("invitations inbox text", () => {
       inbox.approvals.description,
       inbox.empty.receivedDescription,
       inbox.empty.sentDescription,
-      code.description,
-      code.noMailbox,
       connectivity.line,
     ];
     for (const text of descriptions) expect(isOneSentence(text), text).toBe(true);

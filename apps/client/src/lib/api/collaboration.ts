@@ -251,6 +251,8 @@ export interface ScopeMember {
   nameSource: PersonNameSource;
   status: MemberStatus;
   source: MemberGrantSource;
+  /** Title of the parent space that grants an inherited member's access; null for other members, or when the title is not known. */
+  parentTitle: string | null;
   /** Absent for a custom capability mask or an inactive member. */
   level: AccessLevel | null;
   capabilities: CollaborationCapability[];
@@ -278,6 +280,20 @@ export interface ScopeAccess {
   invitations: ScopeInvitation[];
   /** Whether the scope holds an explicit list of people instead of inheriting its parent space's. Absent from a response that predates the field, which reads as inheriting. */
   restricted: boolean;
+  /** Whether this device anchors the scope, which invitations, stopping the share, and ownership transfer require. Absent from a response that predates the field, which reads as true so the commands stay reachable. */
+  anchoredHere: boolean;
+  /** Whether the scope hangs from a parent space whose members it can inherit. Absent from a response that predates the field, which reads as false. */
+  isChild: boolean;
+}
+
+/** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
+export interface ShareSummary {
+  pages: number;
+  tasks: number;
+  channels: number;
+  files: number;
+  /** Total size in bytes of the files and images that would be shared. */
+  assetBytes: number;
 }
 
 const MAX_HUE = 359;
@@ -301,6 +317,7 @@ function readScopeMember(value: unknown, label: string): ScopeMember {
     nameSource: readEnum(record.nameSource, PERSON_NAME_SOURCES, `${label}.nameSource`),
     status: readEnum(record.status, MEMBER_STATUSES, `${label}.status`),
     source: readEnum(record.source, MEMBER_GRANT_SOURCES, `${label}.source`),
+    parentTitle: record.parentTitle === undefined ? null : readNullable(record.parentTitle, `${label}.parentTitle`, readString),
     level: readNullable(record.level, `${label}.level`, (item, itemLabel) => readEnum(item, ACCESS_LEVELS, itemLabel)),
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
@@ -330,6 +347,8 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     members: readArray(record.members, "scope access.members", readScopeMember),
     invitations: readArray(record.invitations, "scope access.invitations", readScopeInvitation),
     restricted: record.restricted === undefined ? false : readBoolean(record.restricted, "scope access.restricted"),
+    anchoredHere: record.anchoredHere === undefined ? true : readBoolean(record.anchoredHere, "scope access.anchoredHere"),
+    isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");
@@ -337,8 +356,25 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
   return access;
 }
 
+/** Reads the counts of what sharing a scope would share. */
+export function parseShareSummary(value: unknown): ShareSummary {
+  const record = readRecord(value, "share summary");
+  return {
+    pages: readNonNegativeSafeInteger(record.pages, "share summary.pages"),
+    tasks: readNonNegativeSafeInteger(record.tasks, "share summary.tasks"),
+    channels: readNonNegativeSafeInteger(record.channels, "share summary.channels"),
+    files: readNonNegativeSafeInteger(record.files, "share summary.files"),
+    assetBytes: readNonNegativeSafeInteger(record.assetBytes, "share summary.assetBytes"),
+  };
+}
+
 function scopeArg(scope: ScopeRef): { kind: SharedScopeKind; rootKey: string } {
   return { kind: scope.kind, rootKey: scope.rootKey };
+}
+
+/** What sharing the scope for the first time would share: counts of pages, tasks, channels, and files, and their total size. */
+export function shareSummary(scope: ScopeRef): Promise<ShareSummary> {
+  return invokeCollaboration("collaboration_share_summary", parseShareSummary, { request: { scope: scopeArg(scope) } });
 }
 
 /** How the scope is shared, with its members and, for managers, the invitations issued for it. */

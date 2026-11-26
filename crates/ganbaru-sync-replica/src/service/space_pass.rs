@@ -37,15 +37,17 @@ use std::time::{Duration, Instant};
 mod enrollment;
 #[cfg(desktop)]
 mod follow_anchor;
-#[cfg(all(desktop, any(test, feature = "test-support")))]
+#[cfg(desktop)]
 mod founding;
 #[cfg(test)]
 mod tests;
+mod transfer;
 
-#[cfg(all(desktop, any(test, feature = "test-support")))]
+#[cfg(desktop)]
 pub(super) use founding::SharedSpaceRequest;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use founding::install_shared_charter;
+pub use transfer::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 
 /// How often a space whose operation lanes are in step with the coordinator still exchanges
 /// authorization records, which the head digest does not cover.
@@ -261,19 +263,22 @@ fn shared_anchors(
 #[derive(Default)]
 pub(super) struct SharedAnchorLinks {
     pub(super) links: Vec<SpaceLink>,
-    /// The device ids of the anchors neither the peer book nor a joined invitation names an
-    /// endpoint for, see [`SpaceStatus::anchor_unreachable`].
+    /// The device ids of the anchors no peer book entry, joined invitation, or transfer hint
+    /// names an endpoint for, see [`SpaceStatus::anchor_unreachable`].
     pub(super) unreachable: BTreeSet<String>,
 }
 
-/// Links to the desktops that anchor a shared space this device is live in, one per device and
+/// Links to the desktops that anchor a shared space this device is live in, and to the taking
+/// desktop an ownership transfer of a space this device anchors names, one per device and
 /// certificate, leaving out this device and the devices in `linked`, which the pass already
 /// reaches. An anchor is dialed at the endpoints the peer book holds for it, which keeps the
 /// person's own devices, or else at the endpoints of a joined invitation whose anchor has the
 /// same device id and certificate fingerprint as the log's anchor, the rule the join itself
-/// dials by; an anchor neither names is not linked and is returned as unreachable. The space
-/// handshake then names to each link only the spaces whose state shows that peer, so the
-/// anchor of one space learns nothing of the others.
+/// dials by, or else at the endpoints of the space's transfer hint while the hinted desktop
+/// anchors the space or holds the admin role this anchor offered it; an anchor none names is
+/// not linked and is returned as unreachable. The space handshake then names to each link only
+/// the spaces whose state shows that peer, so the anchor of one space learns nothing of the
+/// others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
@@ -293,11 +298,14 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
                 .authorization(&mut conn, ctx)
                 .await
                 .map_err(|error| format!("read sync authorization: {error}"))?;
-            views.extend(view);
+            views.extend(view.map(|view| (ctx.space, view)));
         }
         views
     };
-    let anchors = shared_anchors(&views, own_device_id, linked);
+    let hinted = transfer_targets(personal, &views, own_device_id, linked).await;
+    let views: Vec<AuthorizationView> = views.into_iter().map(|(_, view)| view).collect();
+    let mut anchors = shared_anchors(&views, own_device_id, linked);
+    anchors.extend(hinted.keys().cloned());
     if anchors.is_empty() {
         return Ok(SharedAnchorLinks::default());
     }
@@ -313,11 +321,12 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
     let mut result = SharedAnchorLinks::default();
     for (device_id, fingerprint) in anchors {
         let mut endpoints = book.endpoints(&device_id);
+        let key = (device_id.clone(), fingerprint.clone());
         if endpoints.is_empty() {
-            endpoints = invited
-                .get(&(device_id.clone(), fingerprint.clone()))
-                .cloned()
-                .unwrap_or_default();
+            endpoints = invited.get(&key).cloned().unwrap_or_default();
+        }
+        if endpoints.is_empty() {
+            endpoints = hinted.get(&key).cloned().unwrap_or_default();
         }
         if endpoints.is_empty() {
             result.unreachable.insert(device_id);
@@ -340,6 +349,38 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
         });
     }
     Ok(result)
+}
+
+/// The desktops an ownership transfer hint of a space in `views` names, with the endpoints it
+/// keeps, by device id and certificate fingerprint: the desktop that took a space from this
+/// device, and, while this device anchors the space, the desktop it offered the space to. The
+/// devices in `linked` are left out. A hint that cannot be read is reported and skipped.
+async fn transfer_targets<H: SyncHost>(
+    personal: &Session<'_, H>,
+    views: &[(SpaceId, AuthorizationView)],
+    own_device_id: &str,
+    linked: &BTreeSet<String>,
+) -> BTreeMap<(String, String), Vec<String>> {
+    let mut targets = BTreeMap::new();
+    for (space, view) in views {
+        let path = personal.files.space(space).transfer_hint_path();
+        let hint = match blocking(move || transfer::read_hint(&path)).await {
+            Ok(Some(hint)) => hint,
+            Ok(None) => continue,
+            Err(error) => {
+                eprintln!("sync: space {}: {error}", space.to_hex());
+                continue;
+            }
+        };
+        if !linked.contains(&hint.device_id)
+            && !hint.endpoints.is_empty()
+            && crate::hub::log_refusal(view, own_device_id).is_none()
+            && transfer::hinted_target(view, own_device_id, &hint)
+        {
+            targets.insert((hint.device_id, hint.fingerprint), hint.endpoints);
+        }
+    }
+    targets
 }
 
 /// The dialable endpoints each joined invitation names for its anchor, by the anchor's device
@@ -779,8 +820,9 @@ async fn handshake(
 }
 
 /// Answers the queued proposals of a space that is neither the personal space nor one of the
-/// `known` shared spaces of this pass. A proposal of a known space that arrived after its turn
-/// waits for the next pass, and the personal space sequences its own.
+/// `known` shared spaces of this pass, and the queued checkpoint uploads of any space that is not
+/// one of them. A request of a known space that arrived after its turn waits for the next pass,
+/// and the personal space sequences its own proposals.
 fn refuse_unknown_proposals<H: SyncHost>(
     personal: &Session<'_, H>,
     runtime: &RuntimeState,
@@ -791,6 +833,12 @@ fn refuse_unknown_proposals<H: SyncHost>(
         .take_proposal_requests(|space| unknown_proposal_space(space, &personal.ctx.space, known))
     {
         let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
+    }
+    #[cfg(desktop)]
+    for request in runtime.take_checkpoint_uploads(|space| !known.contains(space)) {
+        let _ = request.reply.send(Err(
+            "this device holds no shared space to upload from".to_string()
+        ));
     }
     #[cfg(mobile)]
     let _ = (personal, runtime, known);
@@ -988,11 +1036,18 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         #[cfg(desktop)]
         {
             outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            self.upload_joiner_checkpoints(state).await;
             if self.moves_operations(state) {
                 match self.take_from_old_anchor(state).await {
                     Ok(sealed) => outcome.more |= sealed,
                     Err(error) => state.status.report(error),
                 }
+            }
+            match self.run_transfer(state).await {
+                Ok(sealed) => outcome.more |= sealed,
+                Err(error) => state
+                    .status
+                    .report(format!("transfer ownership of the space: {error}")),
             }
             match self.maintain_people(state).await {
                 Ok(sealed) => outcome.more |= sealed,
@@ -1115,6 +1170,30 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             state.status.report(problem);
         }
         transfer.more
+    }
+
+    /// Answers the queued relay checkpoint uploads of this space. A space that does not move
+    /// operations here refuses them.
+    #[cfg(desktop)]
+    async fn upload_joiner_checkpoints(&self, state: &SpaceState) {
+        let space = self.session.ctx.space;
+        for request in self
+            .runtime
+            .take_checkpoint_uploads(|wanted| *wanted == space)
+        {
+            let outcome = if self.moves_operations(state) {
+                super::checkpoint_upload::upload_joiner_checkpoint(
+                    self.session,
+                    &state.writer,
+                    self.own_device_id,
+                    &request.device_id,
+                )
+                .await
+            } else {
+                Err("the space is paused, closed, or removed here".to_string())
+            };
+            let _ = request.reply.send(outcome);
+        }
     }
 
     /// Sequences the queued proposals of the space when this device anchors it, may sequence,
@@ -1305,10 +1384,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
     }
 
-    /// Places the proven enrollment requests of the space in its outbox when the selected log
-    /// holds this device live. The next exchange carries them to the anchor; a desktop or
-    /// server that anchors the space and may sequence sequences its outbox here, since no
-    /// exchange reaches itself. Returns whether an entry was sealed.
+    /// Places the proven enrollment requests of the space, and the removals of this person's
+    /// devices the personal log removed in a space another person owns, in its outbox when the
+    /// selected log holds this device live. The next exchange carries them to the anchor; a
+    /// desktop or server that anchors the space and may sequence sequences its outbox here,
+    /// since no exchange reaches itself. Returns whether an entry was sealed.
     async fn forward_enrollments(&self, state: &mut SpaceState) -> Result<bool, String> {
         let Some(view) = read_head(self.session).await?.view else {
             return Ok(false);
@@ -1317,6 +1397,31 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         }
         enrollment::forward(self.session, &view).await?;
+        if let Some(personal) = self.personal_view {
+            enrollment::remove_dropped(self.session, &view, personal, self.own_device_id).await?;
+        }
+        #[cfg(desktop)]
+        {
+            let space = self.session.ctx.space;
+            let requested = self.runtime.take_space_proposals(space);
+            if !requested.is_empty() {
+                let proposals = requested
+                    .iter()
+                    .map(|queued| queued.proposal.clone())
+                    .collect();
+                match enrollment::place_requested(self.session, &view, proposals).await {
+                    Ok(outcomes) => {
+                        for (queued, outcome) in requested.into_iter().zip(outcomes) {
+                            let _ = queued.reply.send(outcome);
+                        }
+                    }
+                    Err(error) => {
+                        self.runtime.return_space_proposals(space, requested);
+                        return Err(error);
+                    }
+                }
+            }
+        }
         #[cfg(desktop)]
         if self.may_sequence
             && view.anchor_device_id == self.own_device_id

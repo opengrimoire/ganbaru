@@ -10,21 +10,22 @@ use crate::limits::{
     FIRST_ACCEPTANCE_RESEND_MS, MAX_ACCEPTANCE_RESEND_MS, MAX_REGRANTS, MIN_REGRANT_SPACING_MS,
 };
 
-/// The checkpoint grants the inviter has sent for one accepted invitation.
+/// The checkpoint grants the inviter has sent for one accepted invitation. Every grant answers
+/// a repeated acceptance, since the first acceptance only forwards the enrollment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Regrants {
-    /// Grants sent, the first one included.
+    /// Grants delivered to the invitee's mailbox.
     pub sent: u32,
-    /// When the last grant was sent, in Unix milliseconds.
+    /// When the last grant was attempted, delivered or not, in Unix milliseconds.
     pub last_at_ms: Option<i64>,
 }
 
 impl Regrants {
-    /// Whether another grant may be sent at `now_ms`: at most [`MAX_REGRANTS`] after the
-    /// first, and at least [`MIN_REGRANT_SPACING_MS`] after the last. A clock that moved back
-    /// before the last grant waits as if no time had passed.
+    /// Whether another grant may be attempted at `now_ms`: fewer than [`MAX_REGRANTS`] were
+    /// delivered, and at least [`MIN_REGRANT_SPACING_MS`] passed since the last attempt. A
+    /// clock that moved back before the last attempt waits as if no time had passed.
     pub fn permits(&self, now_ms: i64) -> bool {
-        if self.sent > MAX_REGRANTS {
+        if self.sent >= MAX_REGRANTS {
             return false;
         }
         match self.last_at_ms {
@@ -33,7 +34,13 @@ impl Regrants {
         }
     }
 
-    /// Records a grant sent at `now_ms`.
+    /// Records a grant attempted at `now_ms`, before its upload and delivery, so a failing
+    /// delivery still waits the spacing before the next attempt.
+    pub fn attempt(&mut self, now_ms: i64) {
+        self.last_at_ms = Some(now_ms);
+    }
+
+    /// Records a grant delivered at `now_ms`.
     pub fn record(&mut self, now_ms: i64) {
         self.sent = self.sent.saturating_add(1);
         self.last_at_ms = Some(now_ms);

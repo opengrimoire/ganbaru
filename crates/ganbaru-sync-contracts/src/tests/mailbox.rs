@@ -389,7 +389,7 @@ fn reserved_kinds_are_refused_until_their_formats_exist() {
         );
     }
     assert_eq!(MailboxMessageKind::from_code(0), None);
-    assert_eq!(MailboxMessageKind::from_code(9), None);
+    assert_eq!(MailboxMessageKind::from_code(11), None);
 }
 
 #[test]
@@ -400,6 +400,8 @@ fn collaboration_kinds_open_with_their_bodies_intact() {
         (MailboxMessageKind::Acceptance, 4),
         (MailboxMessageKind::CodeRedemption, 7),
         (MailboxMessageKind::CheckpointGrant, 8),
+        (MailboxMessageKind::TransferOffer, 9),
+        (MailboxMessageKind::TransferAnswer, 10),
     ] {
         assert_eq!(kind.code(), code);
         assert_eq!(MailboxMessageKind::from_code(code), Some(kind));

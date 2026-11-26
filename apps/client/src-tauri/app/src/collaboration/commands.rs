@@ -13,8 +13,8 @@ use ganbaru_collaboration::{
     Receipt, ReceivedInvitation, ReceivedState, read_acceptance,
 };
 use ganbaru_sync_contracts::{
-    Capabilities, DeviceCertificate, DeviceKind, ScopeKind, sign_device_certificate,
-    tls_fingerprint,
+    Capabilities, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionPublicKey, ScopeKind,
+    SignedDeviceCertificate, sign_device_certificate, tls_fingerprint,
 };
 use ganbaru_sync_replica::service::resends;
 use serde::{Deserialize, Serialize};
@@ -242,6 +242,32 @@ pub async fn collaboration_invitations<R: Runtime>(
     current_views(&app, &pool).await
 }
 
+/// The certificate `person` signs for this desktop: its pairing device id, its sync device and
+/// encryption keys, and the fingerprint of its TLS certificate `tls_der`, which the anchor and
+/// the join pass pin.
+pub(super) fn desktop_certificate(
+    person: &ganbaru_contacts::PersonKeyPair,
+    device_id: String,
+    device: &DeviceKeyPair,
+    tls_der: &[u8],
+    encryption_key: EncryptionPublicKey,
+    now_ms: i64,
+) -> Result<SignedDeviceCertificate, CollaborationError> {
+    sign_device_certificate(
+        &DeviceCertificate {
+            person_key: person.public_key(),
+            device_id,
+            device_key: device.public_key(),
+            tls_fingerprint: tls_fingerprint(tls_der),
+            encryption_key,
+            device_kind: DeviceKind::Desktop,
+            issued_at_ms: now_ms,
+        },
+        person,
+    )
+    .map_err(|error| CollaborationError::Failed(format!("sign the device certificate: {error}")))
+}
+
 /// Accepts a pending invitation as this device: signs the acceptance with a certificate for
 /// this device, records the join, and keeps the acceptance so the mailbox pass sends it to
 /// the inviter and resends it until a grant answers or the join ends.
@@ -267,19 +293,14 @@ pub async fn collaboration_accept<R: Runtime>(
         .state::<crate::vault::handoff::pairing::PairingManager>()
         .identity()?;
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let certificate = sign_device_certificate(
-        &DeviceCertificate {
-            person_key: person.public_key(),
-            device_id,
-            device_key: device.public_key(),
-            tls_fingerprint: tls_fingerprint(tls.certificate.as_ref()),
-            encryption_key,
-            device_kind: DeviceKind::Desktop,
-            issued_at_ms: now_ms,
-        },
+    let certificate = desktop_certificate(
         person,
-    )
-    .map_err(|error| CollaborationError::Failed(format!("sign the device certificate: {error}")))?;
+        device_id,
+        &device,
+        tls.certificate.as_ref(),
+        encryption_key,
+        now_ms,
+    )?;
 
     let mut records = records_store::load(&pool).await?;
     let inviter = records

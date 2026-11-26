@@ -108,7 +108,7 @@ impl ServiceState {
 }
 
 /// The relay the selected chain names, `None` when the space has no relay.
-async fn relay_target<H: SyncHost>(
+pub(super) async fn relay_target<H: SyncHost>(
     session: &Session<'_, H>,
 ) -> Result<Option<RelayTarget>, String> {
     let mut conn = acquire(&session.pool).await?;

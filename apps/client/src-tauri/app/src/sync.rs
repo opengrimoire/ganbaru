@@ -18,7 +18,7 @@ mod contests;
 pub(crate) mod devices;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
-mod host;
+pub(crate) mod host;
 pub(crate) mod key_protection;
 mod recovery;
 mod recovery_kit;
@@ -53,8 +53,8 @@ pub(crate) use service::{
 };
 #[cfg(desktop)]
 pub(crate) use service::{
-    accepting_device_keys, enrollment_sealer, ensure_admin_key, log_admission_source,
-    quarantined_devices, stored_admin_key, sync_hub,
+    accepting_device_keys, enrollment_sealer, ensure_admin_key, ensure_space_admin_key,
+    log_admission_source, quarantined_devices, stored_admin_key, sync_hub,
 };
 pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]

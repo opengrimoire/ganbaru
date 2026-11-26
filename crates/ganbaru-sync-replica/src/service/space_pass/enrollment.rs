@@ -31,8 +31,9 @@ use ganbaru_sync::domains::enrollment::{
 };
 use ganbaru_sync::{AuthorizationView, SpaceContext, SyncError};
 use ganbaru_sync_contracts::{
-    AdminPublicKey, DeviceCertificate, Entry, PersonDevice, Proposal, SignedCharter,
-    SignedProposal, SpaceKind, sign_device_certificate, sign_device_proposal, tls_fingerprint,
+    AdminPublicKey, DeviceCertificate, Entry, PersonDevice, PersonDeviceRemove, Proposal,
+    SignedCharter, SignedProposal, SpaceKind, sign_device_certificate, sign_device_proposal,
+    tls_fingerprint,
 };
 
 /// One stored row of `device_enrollments`.
@@ -442,6 +443,160 @@ pub(super) async fn forward<H: SyncHost>(
         Ok(())
     })
     .await
+}
+
+/// The removal step of a shared space another person owns, whose selected log is `view` and
+/// holds this device live. For each device of this person that the space holds live and the
+/// personal log of this device names as removed, places a `PersonDeviceRemove` signed by this
+/// device's key in the space's outbox, once, so a device the person removed leaves every
+/// space they joined. Nothing is proposed while this device is not live in its own personal
+/// log, for a device that log never named, for the anchor, or in a space the person owns, whose
+/// devices leave through the anchor's admin removal instead.
+pub(super) async fn remove_dropped<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+    personal: &AuthorizationView,
+    own_device_id: &str,
+) -> Result<(), String> {
+    let person = personal.owner;
+    if view.owner == person || !holds_live(personal, own_device_id) {
+        return Ok(());
+    }
+    let access = {
+        let mut conn = acquire(&session.pool).await?;
+        session
+            .engine
+            .person_access(&mut conn, &session.ctx, &person)
+            .await
+            .map_err(|error| format!("read person access: {error}"))?
+    };
+    let Some(access) = access else {
+        return Ok(());
+    };
+    let dropped = dropped_devices(personal, &access.devices, own_device_id, view);
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    let keys = session.keys.clone();
+    let vault_id = session.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let space = session.ctx.space;
+    let charter = view.charter;
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        for device_id in dropped {
+            let entry = Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: person,
+                device_id,
+            });
+            if outbox
+                .entries()
+                .iter()
+                .any(|queued| queued.proposal.proposal.entry == entry)
+            {
+                continue;
+            }
+            let proposal = sign_device_proposal(
+                &Proposal {
+                    space,
+                    charter,
+                    author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                    created_at_ms,
+                    entry,
+                },
+                &device,
+            )
+            .map_err(|error| format!("sign the person device removal: {error}"))?;
+            outbox.add(proposal)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Places the person entries the collaboration commands requested for the space whose selected
+/// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
+/// log's charter, and an entry the outbox already holds is not queued twice. A signed proposal
+/// for another charter is dropped, since the anchor would refuse it. Returns the outcome of each
+/// request in order: placed or already queued, or why it was dropped.
+#[cfg(desktop)]
+pub(super) async fn place_requested<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+    requested: Vec<crate::service::SpaceProposal>,
+) -> Result<Vec<Result<(), String>>, String> {
+    use crate::service::SpaceProposal;
+    let keys = session.keys.clone();
+    let vault_id = session.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let space = session.ctx.space;
+    let charter = view.charter;
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        let mut outcomes = Vec::with_capacity(requested.len());
+        for request in requested {
+            if outbox
+                .entries()
+                .iter()
+                .any(|queued| queued.proposal.proposal.entry == *request.entry())
+            {
+                outcomes.push(Ok(()));
+                continue;
+            }
+            let proposal = match request {
+                SpaceProposal::Signed(signed) => {
+                    if signed.proposal.charter != charter {
+                        outcomes.push(Err(
+                            "the proposal names another charter of the space".to_string()
+                        ));
+                        continue;
+                    }
+                    signed
+                }
+                SpaceProposal::Sign(entry) => sign_device_proposal(
+                    &Proposal {
+                        space,
+                        charter,
+                        author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                        created_at_ms,
+                        entry,
+                    },
+                    &device,
+                )
+                .map_err(|error| format!("sign the requested person entry: {error}"))?,
+            };
+            outbox.add(proposal)?;
+            outcomes.push(Ok(()));
+        }
+        Ok(outcomes)
+    })
+    .await
+}
+
+/// The devices of this person, live in the space as `live` lists them, that `personal` names as
+/// removed: never this device, the space's anchor, or a device `personal` never named.
+fn dropped_devices(
+    personal: &AuthorizationView,
+    live: &[String],
+    own_device_id: &str,
+    view: &AuthorizationView,
+) -> Vec<String> {
+    live.iter()
+        .filter(|device_id| *device_id != own_device_id && **device_id != view.anchor_device_id)
+        .filter(|device_id| {
+            personal
+                .devices
+                .iter()
+                .any(|device| device.device_id == **device_id && device.removed_revision.is_some())
+        })
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

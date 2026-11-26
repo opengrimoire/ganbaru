@@ -17,14 +17,16 @@ use crate::contacts::mailbox::{MailboxRequestOutcome, contact_address, receive_m
 use crate::contacts::store::{self, ContactState, TrustGrant};
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::{
-    JoinStatus, Receipt, SenderStanding, ShareableScopes, acceptance_message, read_acceptance,
+    CollaborationRecords, JoinStatus, Receipt, SenderStanding, ShareableScopes, SignedAcceptance,
+    acceptance_message, checkpoint_grant_message, read_acceptance,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
+use ganbaru_sync_contracts::DeviceCertificate;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_replica::relay::RelayTarget;
 use ganbaru_sync_replica::relay::mailbox::{
-    MailboxConnection, MailboxInbox, deposit_message, person_inbox_key, person_owner_key,
-    seal_for_contact,
+    InboxRefusal, MailboxConnection, MailboxInbox, deposit_message, person_inbox_key,
+    person_owner_key, seal_for_contact,
 };
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
 use sqlx::SqlitePool;
@@ -32,6 +34,11 @@ use std::collections::HashSet;
 
 /// Most pages one pass polls, so a relay that always reports more cannot hold the pass.
 const MAX_POLL_PAGES: usize = 16;
+
+/// How long the pass waits for the sync service to upload a joining device's checkpoint. A
+/// pass of the space answers the request; a pass stuck longer leaves the grant to a later
+/// acceptance resend.
+const CHECKPOINT_UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// What one pass needs from the app beyond the vault database.
 pub(crate) struct PassContext<'a> {
@@ -46,8 +53,9 @@ pub(crate) struct PassContext<'a> {
     pub now: DateTime<Utc>,
 }
 
-/// The replay memory of the mailbox the loop polls, kept across passes and dropped when the
-/// mailbox changes or a pass fails before acknowledging what it admitted.
+/// The replay memory of the mailbox the loop polls, kept across passes, restored from the ids
+/// stored with the last acknowledged page, and dropped when the mailbox changes or a pass fails
+/// before acknowledging what it admitted.
 #[derive(Default)]
 pub(crate) struct InboxMemory {
     inbox: Option<MailboxInbox>,
@@ -55,12 +63,13 @@ pub(crate) struct InboxMemory {
 }
 
 impl InboxMemory {
-    fn for_mailbox(&mut self, id: MailboxId) -> &mut MailboxInbox {
-        if self.mailbox != Some(id) {
-            self.mailbox = Some(id);
+    fn for_mailbox(&mut self, mailbox: &PersonMailbox, now_ms: i64) -> &mut MailboxInbox {
+        if self.mailbox != Some(mailbox.id) {
+            self.mailbox = Some(mailbox.id);
             self.inbox = None;
         }
-        self.inbox.get_or_insert_with(|| MailboxInbox::new(id))
+        self.inbox
+            .get_or_insert_with(|| MailboxInbox::restore(mailbox.id, &mailbox.seen, now_ms))
     }
 
     fn forget(&mut self) {
@@ -86,6 +95,7 @@ pub(crate) async fn run(
         }
     }
     changed |= resend_acceptances(context).await?;
+    changed |= super::transfer::carry_out_transfers(context).await?;
     Ok(changed)
 }
 
@@ -98,7 +108,9 @@ pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]
 }
 
 /// Polls `mailbox` page by page, routes each admitted message, and acknowledges each page
-/// after routing it, refused entries included, so a hostile entry is never served again.
+/// through the last entry it handled, refused entries included, so a hostile entry is never
+/// served again. An entry refused because the inbox is saturated ends the poll unacknowledged,
+/// with every entry after it.
 async fn poll(
     context: &PassContext<'_>,
     mailbox: &PersonMailbox,
@@ -125,26 +137,36 @@ async fn poll(
             .poll(after)
             .await
             .map_err(|error| format!("poll the mailbox: {error}"))?;
+        let mut handled = None;
+        let mut saturated = false;
         for polled in &page.entries {
-            let Ok(sealed) = &polled.sealed else {
-                continue;
-            };
-            let inbox = memory.for_mailbox(mailbox.id);
-            match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
-                Ok(message) => changed |= route(context, &message).await?,
-                Err(refusal) => eprintln!("collaboration: mailbox message refused: {refusal}"),
+            if let Ok(sealed) = &polled.sealed {
+                let inbox = memory.for_mailbox(mailbox, now_ms);
+                match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
+                    Ok(message) => changed |= route(context, &message).await?,
+                    Err(InboxRefusal::Saturated) => {
+                        // The entry and those after it stay on the relay until tracked ids
+                        // lapse, so a full inbox delays mail but never drops it. Each sender
+                        // holds a bounded share of the ids, so no one contact fills it.
+                        saturated = true;
+                        break;
+                    }
+                    Err(refusal) => eprintln!("collaboration: mailbox message refused: {refusal}"),
+                }
             }
+            handled = Some(polled.seq);
         }
-        let Some(last) = page.last_seq() else {
+        let Some(last) = handled else {
             break;
         };
         connection
             .acknowledge(last)
             .await
             .map_err(|error| format!("acknowledge the mailbox: {error}"))?;
-        mailbox_store::acknowledged(context.pool, &mailbox.id, last).await?;
+        let seen = memory.for_mailbox(mailbox, now_ms).seen_bytes();
+        mailbox_store::acknowledged(context.pool, &mailbox.id, last, &seen).await?;
         after = last;
-        if !page.more {
+        if saturated || !page.more {
             break;
         }
     }
@@ -181,12 +203,25 @@ pub(super) async fn route(
         }
         MailboxMessageKind::Invitation => receive_invitation(context, message).await,
         MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
+        MailboxMessageKind::CodeRedemption => {
+            super::codes::receive_redemption(context, message).await
+        }
+        MailboxMessageKind::TransferOffer => super::transfer::receive_offer(context, message).await,
+        MailboxMessageKind::TransferAnswer => {
+            super::transfer::receive_answer(context, message).await
+        }
         MailboxMessageKind::CheckpointGrant => {
             context.runtime.deliver_checkpoint_grant(message.clone())?;
             context.runtime.sync_now();
             Ok(false)
         }
-        _ => Ok(false),
+        MailboxMessageKind::ContactResponse => {
+            eprintln!(
+                "collaboration: contact response refused: this build does not read contact responses yet"
+            );
+            Ok(false)
+        }
+        MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
     }
 }
 
@@ -317,9 +352,16 @@ async fn answer_acceptance(
             }
         };
     records_store::save(context.pool, &records).await?;
-    let outcome = context
-        .runtime
-        .request_proposal(answer.enrollment().clone())?;
+    if let resends::AcceptanceAnswer::Grant { device } = &answer {
+        if let Err(error) = send_checkpoint_grant(context, &records, &acceptance, device).await {
+            eprintln!("collaboration: send a checkpoint grant: {error}");
+        }
+        return Ok(false);
+    }
+    let Some(enrollment) = answer.enrollment() else {
+        return Ok(false);
+    };
+    let outcome = context.runtime.request_proposal(enrollment.clone())?;
     tauri::async_runtime::spawn(async move {
         match outcome.await {
             Ok(Ok(Ok(_))) => {}
@@ -367,17 +409,70 @@ async fn send_acceptance(
     pending: &resends::PendingAcceptance,
     now_ms: i64,
 ) -> Result<(), String> {
-    let address = contact_address(context.pool, &pending.inviter)
-        .await
-        .map_err(|error| error.into_message())?;
     let message =
         acceptance_message(&pending.acceptance, now_ms).map_err(|error| error.to_string())?;
+    deposit_for_contact(context.pool, context.key, &pending.inviter, &message).await
+}
+
+/// Has the sync service upload the checkpoint of the enrolled `device` that accepted through
+/// `acceptance` to the relay of the invitation's space, then sends the grant that opens it to
+/// the invitee's mailbox and counts it against the regrant budget. The attempt is recorded
+/// before the upload, so a failure waits the regrant spacing before a later resend tries
+/// again, while only a delivered grant spends the budget.
+async fn send_checkpoint_grant(
+    context: &PassContext<'_>,
+    records: &CollaborationRecords,
+    acceptance: &SignedAcceptance,
+    device: &DeviceCertificate,
+) -> Result<(), String> {
+    let id = acceptance.acceptance.invitation_id;
+    let issued = records
+        .ledger
+        .get(&id)
+        .ok_or("the accepted invitation is unknown")?;
+    let invitation = &issued.invitation.invitation;
+    let space = invitation.space();
+    resends::record_grant_attempt(context.pool, &id, Utc::now().timestamp_millis()).await?;
+    let upload = context
+        .runtime
+        .request_checkpoint_upload(space, device.device_id.clone())?;
+    let checkpoint = tokio::time::timeout(CHECKPOINT_UPLOAD_WAIT, upload)
+        .await
+        .map_err(|_| "the checkpoint upload did not finish in time".to_string())?
+        .map_err(|_| "the checkpoint upload got no answer".to_string())??;
+    let grant = checkpoint.grant(id, space, device.device_key);
+    let now_ms = Utc::now().timestamp_millis();
+    let message =
+        checkpoint_grant_message(&grant, invitation, now_ms).map_err(|error| error.to_string())?;
+    deposit_for_contact(context.pool, context.key, &invitation.invitee, &message).await?;
+    resends::record_grant(context.pool, &id, now_ms).await
+}
+
+/// Seals `message` for the contact `person` and leaves it in the mailbox their card names.
+pub(super) async fn deposit_for_contact(
+    pool: &SqlitePool,
+    key: &PersonKeyPair,
+    person: &PersonPublicKey,
+    message: &MailboxMessage,
+) -> Result<(), String> {
+    let address = contact_address(pool, person)
+        .await
+        .map_err(|error| error.into_message())?;
+    deposit_to_address(key, &address, message).await
+}
+
+/// Seals `message` for the person at `address` and leaves it in the mailbox it names.
+pub(super) async fn deposit_to_address(
+    key: &PersonKeyPair,
+    address: &ganbaru_collaboration::ContactAddress,
+    message: &MailboxMessage,
+) -> Result<(), String> {
     let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
-    let sealed = seal_for_contact(&message, context.key, &mailbox, &address.encryption_key)
-        .map_err(|error| format!("seal the acceptance: {error}"))?;
+    let sealed = seal_for_contact(message, key, &mailbox, &address.encryption_key)
+        .map_err(|error| format!("seal the message: {error}"))?;
     let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
     deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed)
         .await
-        .map_err(|error| format!("deposit the acceptance: {error}"))?;
+        .map_err(|error| format!("deposit the message: {error}"))?;
     Ok(())
 }

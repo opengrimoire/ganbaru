@@ -88,6 +88,9 @@ pub(super) struct JoinPassReport {
     /// The purge of each held space whose join ended: why the engine refused it, `None` once
     /// it went through, or why it failed.
     pub purges: Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>,
+    /// Whether the pass changed a join record or purged the space of an ended join, which the
+    /// invitation list shows.
+    pub changed: bool,
 }
 
 impl Joins {
@@ -107,18 +110,31 @@ impl Joins {
             purges: purge_ended(session, &stored, &device_id).await?,
             ..JoinPassReport::default()
         };
+        report.changed = report
+            .purges
+            .iter()
+            .any(|(_, outcome)| matches!(outcome, Ok(None)));
+        let kept = super::resends::kept_invitations(&session.pool).await?;
+        let held: BTreeSet<SpaceId> = {
+            let mut conn = session
+                .pool
+                .acquire()
+                .await
+                .map_err(|error| format!("acquire sync connection: {error}"))?;
+            ganbaru_sync::local::space_contexts(&mut conn, &session.files.vault_id)
+                .await
+                .map_err(|error| format!("read sync spaces: {error}"))?
+                .into_iter()
+                .map(|ctx| ctx.space)
+                .collect()
+        };
         let open: Vec<_> = stored
             .joins
             .values()
-            .filter(|record| {
-                record.device == device_id && !matches!(record.status, JoinStatus::Ended(_))
-            })
+            .filter_map(|record| driven(record, &device_id, &kept, &held))
             .filter_map(|record| {
                 let received = stored.inbox.get(&record.invitation)?;
-                Some((
-                    record.clone(),
-                    received.invitation.invitation.anchor.clone(),
-                ))
+                Some((record, received.invitation.invitation.anchor.clone()))
             })
             .collect();
         report.inviters = open
@@ -181,6 +197,10 @@ impl Joins {
             }
             report.progress.push((record.invitation, outcome));
         }
+        // A failed read reports a change, which only costs a list refresh.
+        report.changed |= super::join::load_records(&session.pool)
+            .await
+            .map_or(true, |records| records.joins != stored.joins);
         Ok(report)
     }
 }
@@ -271,6 +291,30 @@ impl Joins {
     }
 }
 
+/// The open join `record` as this device drives it, or `None` when another device of the
+/// person drives it. Two devices of the person may accept one invitation before their records
+/// sync, and the merged record then names only one of them while the inviter enrolled the
+/// first acceptance it received. So a device drives a join the record names, one it keeps its
+/// own acceptance of, and one of a space it holds; only the enrolled device can ever fetch the
+/// checkpoint, and the other one waits until it lapses.
+fn driven(
+    record: &JoinRecord,
+    device_id: &str,
+    kept: &BTreeSet<InvitationId>,
+    held: &BTreeSet<SpaceId>,
+) -> Option<JoinRecord> {
+    if matches!(record.status, JoinStatus::Ended(_)) {
+        return None;
+    }
+    (record.device == device_id
+        || kept.contains(&record.invitation)
+        || held.contains(&record.space))
+    .then(|| JoinRecord {
+        device: device_id.to_owned(),
+        ..record.clone()
+    })
+}
+
 async fn drive_one(
     steps: &LinkSteps<'_>,
     record: &JoinRecord,
@@ -308,5 +352,41 @@ mod tests {
         }
         assert_eq!(seen.locators.len(), MAX_SEEN_LOCATORS);
         assert!(!seen.locators.contains(&[1; CHECKPOINT_GRANT_FIELD_BYTES]));
+    }
+
+    #[test]
+    fn a_device_drives_a_join_it_accepted_or_holds_even_when_a_sibling_is_named() {
+        let space = SpaceId::personal("shared-stand-in");
+        let record = JoinRecord {
+            invitation: InvitationId::generate().unwrap(),
+            device: "guest-laptop".to_string(),
+            space,
+            charter: [0x42; 32],
+            scope: None,
+            enroll_by_ms: 10_000,
+            status: JoinStatus::Waiting,
+        };
+        let no_kept = BTreeSet::new();
+        let no_held = BTreeSet::new();
+        let kept = BTreeSet::from([record.invitation]);
+        let held = BTreeSet::from([space]);
+        // The named device drives it as stored.
+        assert_eq!(
+            driven(&record, "guest-laptop", &no_kept, &no_held),
+            Some(record.clone())
+        );
+        // A sibling drives it only with its own acceptance or the held space, as itself.
+        assert_eq!(driven(&record, "guest-desktop", &no_kept, &no_held), None);
+        for (kept, held) in [(&kept, &no_held), (&no_kept, &held)] {
+            let own = driven(&record, "guest-desktop", kept, held).unwrap();
+            assert_eq!(own.device, "guest-desktop");
+            assert_eq!(own.invitation, record.invitation);
+        }
+        // An ended join is driven by nobody.
+        let ended = JoinRecord {
+            status: JoinStatus::Ended(ganbaru_collaboration::JoinEnd::Lapsed),
+            ..record
+        };
+        assert_eq!(driven(&ended, "guest-laptop", &kept, &held), None);
     }
 }

@@ -6,10 +6,18 @@
 //! spaces stays in the sync service, which these commands only ask.
 
 #[cfg(desktop)]
+pub(crate) mod codes;
+#[cfg(desktop)]
 pub(crate) mod commands;
 pub(crate) mod mailbox;
 #[cfg(desktop)]
 mod pass;
+#[cfg(desktop)]
+mod scope_context;
+#[cfg(desktop)]
+pub(crate) mod scoped;
+#[cfg(desktop)]
+pub(crate) mod transfer;
 
 #[cfg(desktop)]
 use serde::Serialize;
@@ -48,6 +56,17 @@ pub enum CollaborationError {
     /// The records refuse the request, for example an unknown, answered, or expired
     /// invitation, or a join another device drives.
     Refused(String),
+    /// The build opens no sharing for the scope's kind.
+    NotShareable(String),
+    /// The scope belongs to no active shared space.
+    NotShared(String),
+    /// The caller's standing in the space does not allow the request.
+    NotPermitted(String),
+    /// Invitations are issued only on the device that polls the person mailbox, and this device
+    /// polls none.
+    NoMailbox(String),
+    /// Other shared spaces hang from the space, so its owner cannot change.
+    HasChildSpaces(String),
     /// Any other failure, with its context.
     Failed(String),
 }
@@ -59,11 +78,14 @@ impl From<String> for CollaborationError {
     }
 }
 
-/// Wakes the mailbox pass ahead of its interval.
+/// Wakes the mailbox pass ahead of its interval, and keeps mailbox creation to one at a time.
 #[cfg(desktop)]
 #[derive(Default)]
 pub(crate) struct CollaborationPass {
     wake: Arc<Notify>,
+    /// Held while a mailbox is created, so a second submit cannot spend another setup token
+    /// on a mailbox no row would name.
+    creating_mailbox: tokio::sync::Mutex<()>,
 }
 
 #[cfg(desktop)]
@@ -79,6 +101,9 @@ impl CollaborationPass {
 pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     let wake = app.state::<CollaborationPass>().wake.clone();
+    let mut joins = app
+        .state::<crate::sync::SyncRuntime>()
+        .collaboration_changes();
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
         loop {
@@ -87,9 +112,23 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
             }
-            tokio::select! {
-                () = wake.notified() => {}
-                () = tokio::time::sleep(PASS_INTERVAL) => {}
+            publish_member_rows(&app).await;
+            loop {
+                tokio::select! {
+                    () = wake.notified() => break,
+                    () = tokio::time::sleep(PASS_INTERVAL) => break,
+                    changed = joins.changed() => {
+                        if changed.is_err() {
+                            // The sync runtime lives as long as the app, so this ends only at
+                            // shutdown.
+                            return;
+                        }
+                        // The join pass changed a join: the list refreshes without a mailbox
+                        // pass.
+                        emit_changed(&app);
+                        publish_member_rows(&app).await;
+                    }
+                }
             }
         }
     });
@@ -142,6 +181,69 @@ pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Publishes this person's member directory rows from the current profile, then the scope
+/// context of the spaces they manage and the shells of the spaces they joined. It runs with
+/// every mailbox pass and join change, so a profile or ancestor rename reaches the shared
+/// spaces within one pass interval, and a new join gets its row and shell once the join pass
+/// reports it.
+#[cfg(desktop)]
+async fn publish_member_rows<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = scoped::reconcile_member_rows(app).await {
+        eprintln!("collaboration: publish member rows: {error}");
+    }
+    reconcile_scope_context(app).await;
+}
+
+/// Refreshes the scope context this person manages and the shells of their joined spaces.
+#[cfg(desktop)]
+async fn reconcile_scope_context<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+        return;
+    };
+    match crate::contacts::identity::load_identity_row(&pool).await {
+        Ok(Some(identity)) => {
+            if let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
+                && let Err(error) = scope_context::refresh_scope_context(
+                    &pool,
+                    &own,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+                .await
+            {
+                eprintln!("collaboration: publish scope context: {error}");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("collaboration: read the person identity: {error}"),
+    }
+    fill_member_shells(app, &pool).await;
+}
+
+/// Fills or refreshes the shells of the person's joined spaces, and tells windows when one
+/// changed.
+#[cfg(desktop)]
+async fn fill_member_shells<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool) {
+    match scope_context::fill_member_shells(pool).await {
+        Ok(true) => emit_changed(app),
+        Ok(false) => {}
+        Err(error) => eprintln!("collaboration: fill shared root shells: {error}"),
+    }
+}
+
+/// Refreshes the shells of joined spaces after a sync pass applied scope context rows.
+#[cfg(desktop)]
+pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String]) {
+    if !scope_context::applied_scope_context(tables) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(pool) = crate::contacts::contacts_pool(&app).await {
+            fill_member_shells(&app, &pool).await;
+        }
+    });
+}
+
 /// Creates the person mailbox on the relay a setup code names and stores it as the one this
 /// device polls and publishes in its card. The setup code must be its own: the code a sync
 /// server was added with is spent by claiming the vault's space.
@@ -167,6 +269,11 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
                 "the code names no relay address a card can carry".to_string(),
             )
         })?;
+    let Ok(_creating) = pass.creating_mailbox.try_lock() else {
+        return Err(CollaborationError::Refused(
+            "a mailbox is already being created".to_string(),
+        ));
+    };
     let pool = crate::contacts::contacts_pool(&app).await?;
     if mailbox::load(&pool).await?.is_some() {
         return Err(CollaborationError::MailboxExists(
@@ -188,6 +295,7 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         relay_pin: code.certificate_fingerprint,
         id,
         read_through: 0,
+        seen: Vec::new(),
     };
     let target = pass::relay_target(&created.relay, created.relay_pin);
     create_mailbox(
@@ -209,5 +317,7 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
     Ok(())
 }
 
+#[cfg(test)]
+mod flow_tests;
 #[cfg(test)]
 mod tests;

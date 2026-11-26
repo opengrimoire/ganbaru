@@ -20,7 +20,7 @@ use ganbaru_collaboration::{
     acceptance_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
-use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage};
+use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{
     AdminKeyPair, Capabilities, Charter, DeviceCertificate, DeviceKeyPair, DeviceKind,
     EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCharter, SignedDeviceCertificate,
@@ -35,6 +35,7 @@ fn person_mailbox(id: u8) -> PersonMailbox {
         relay_pin: [9; 32],
         id: MailboxId::from_bytes([id; 16]),
         read_through: 0,
+        seen: Vec::new(),
     }
 }
 
@@ -54,11 +55,20 @@ async fn a_device_keeps_one_mailbox_and_its_sequence_only_rises() {
     );
     assert_eq!(mailbox::load(&pool).await.unwrap(), Some(first.clone()));
 
-    mailbox::acknowledged(&pool, &first.id, 7).await.unwrap();
+    mailbox::acknowledged(&pool, &first.id, 7, &[5; 24])
+        .await
+        .unwrap();
     assert_eq!(read_through(&pool).await, 7);
-    mailbox::acknowledged(&pool, &first.id, 3).await.unwrap();
+    mailbox::acknowledged(&pool, &first.id, 3, &[6; 48])
+        .await
+        .unwrap();
     assert_eq!(read_through(&pool).await, 7, "a late page never moves back");
-    mailbox::acknowledged(&pool, &MailboxId::from_bytes([2; 16]), 40)
+    assert_eq!(
+        mailbox::load(&pool).await.unwrap().unwrap().seen,
+        vec![6; 48],
+        "the admitted ids are the latest written"
+    );
+    mailbox::acknowledged(&pool, &MailboxId::from_bytes([2; 16]), 40, &[])
         .await
         .unwrap();
     assert_eq!(
@@ -110,6 +120,19 @@ async fn the_mailbox_row_rejects_malformed_values() {
         .execute(&pool)
         .await;
         assert!(inserted.is_err(), "{relay:?} {read_through} was stored");
+    }
+    for seen in [vec![1u8; 23], vec![1u8; 98_304 + 24]] {
+        let inserted = sqlx::query(
+            "INSERT INTO collaboration_mailbox
+               (singleton, relay_address, relay_pin, mailbox_id, read_through, seen)
+             VALUES (1, 'relay.example.org:7443', ?, ?, 0, ?)",
+        )
+        .bind([9u8; 32].as_slice())
+        .bind([1u8; 16].as_slice())
+        .bind(seen.as_slice())
+        .execute(&pool)
+        .await;
+        assert!(inserted.is_err(), "{} seen bytes were stored", seen.len());
     }
 }
 
@@ -635,5 +658,155 @@ async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
         [serde_json::json!(invitation_id_text(
             &readable.invitation.id
         ))]
+    );
+}
+
+#[test]
+fn withdrawing_revokes_a_pending_invitation_of_the_space_once_and_names_its_invitee() {
+    let world = World::new();
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    let device = &world.owner_device.key;
+    let other = SpaceId::from_slice(&[0x55; 16]).unwrap();
+
+    let refused = super::scoped::plan_withdraw(&mut records, &id, other, device, NOW_MS);
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+    let unknown = InvitationId::generate().unwrap();
+    let refused = super::scoped::plan_withdraw(&mut records, &unknown, space, device, NOW_MS);
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+
+    let remove = super::scoped::plan_withdraw(&mut records, &id, space, device, NOW_MS).unwrap();
+    assert_eq!(remove.proposal.space, space);
+    assert_eq!(
+        remove.proposal.entry,
+        ganbaru_sync_contracts::Entry::PersonRemove(ganbaru_sync_contracts::PersonRemove {
+            person_key: world.guest.public_key(),
+        })
+    );
+    let again = super::scoped::plan_withdraw(&mut records, &id, space, device, NOW_MS);
+    assert!(
+        matches!(again, Err(CollaborationError::Refused(_))),
+        "already revoked"
+    );
+}
+
+/// Answers the queued space proposals with `outcome` once the command has queued one.
+async fn answer_proposals(
+    runtime: &SyncRuntime,
+    outcome: Result<(), String>,
+) -> Vec<(SpaceId, ganbaru_sync_replica::service::SpaceProposal)> {
+    loop {
+        let (_, answered) = runtime.answer_queued_for_tests("no pass", outcome.clone());
+        if !answered.is_empty() {
+            return answered;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_proposal_the_pass_never_answers_is_cancelled_so_it_cannot_land_after_the_failure() {
+    let world = World::new();
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    let remove =
+        super::scoped::plan_withdraw(&mut records, &id, space, &world.owner_device.key, NOW_MS)
+            .unwrap();
+    let proposal = ganbaru_sync_replica::service::SpaceProposal::Signed(remove);
+    let runtime = SyncRuntime::default();
+    let wait = std::time::Duration::from_millis(20);
+
+    let failed = super::scoped::place_proposal(&runtime, space, proposal.clone(), "queue", wait)
+        .await
+        .unwrap_err();
+    assert!(matches!(failed, CollaborationError::Failed(_)));
+    let (_, left) = runtime.answer_queued_for_tests("no pass", Ok(()));
+    assert!(left.is_empty(), "the request is no longer queued");
+
+    let (placed, answered) = tokio::join!(
+        super::scoped::place_proposal(
+            &runtime,
+            space,
+            proposal.clone(),
+            "queue",
+            std::time::Duration::from_secs(60),
+        ),
+        answer_proposals(&runtime, Ok(())),
+    );
+    placed.unwrap();
+    assert_eq!(answered, [(space, proposal)]);
+}
+
+#[tokio::test]
+async fn a_withdrawn_invitation_is_saved_revoked_only_after_its_removal_is_queued() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let mut records = CollaborationRecords::default();
+    let invitation = world.issue(&mut records);
+    let id = invitation.invitation.id;
+    let space = invitation.invitation.charter.charter.space;
+    records_store::save(&pool, &records).await.unwrap();
+    let state = |records: &CollaborationRecords| records.ledger.get(&id).unwrap().state;
+    let runtime = SyncRuntime::default();
+
+    let mut withdrawn = records.clone();
+    let remove =
+        super::scoped::plan_withdraw(&mut withdrawn, &id, space, &world.owner_device.key, NOW_MS)
+            .unwrap();
+    let (refused, answered) = tokio::join!(
+        super::scoped::withdraw(&pool, &runtime, space, &withdrawn, remove.clone()),
+        answer_proposals(&runtime, Err("not live in the space".to_string())),
+    );
+    assert!(matches!(refused, Err(CollaborationError::Refused(_))));
+    assert_eq!(answered.len(), 1);
+    let stored = records_store::load(&pool).await.unwrap();
+    assert_eq!(
+        state(&stored),
+        ganbaru_collaboration::IssuedState::Pending,
+        "a removal the pass did not place leaves the invitation pending"
+    );
+
+    let (placed, answered) = tokio::join!(
+        super::scoped::withdraw(&pool, &runtime, space, &withdrawn, remove.clone()),
+        answer_proposals(&runtime, Ok(())),
+    );
+    placed.unwrap();
+    assert!(matches!(
+        answered.as_slice(),
+        [(of, ganbaru_sync_replica::service::SpaceProposal::Signed(queued))]
+            if *of == space && *queued == remove
+    ));
+    let stored = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        state(&stored),
+        ganbaru_collaboration::IssuedState::Revoked { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_contact_response_is_refused_without_touching_contacts_or_records() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let sender = PersonKeyPair::generate().unwrap().1;
+    let message = MailboxMessage::new(
+        MailboxMessageKind::ContactResponse,
+        sender.public_key(),
+        NOW_MS,
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    assert!(!route_as(&pool, &world.owner, "owner-desktop", &message).await);
+    let contacts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM contacts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(contacts, 0);
+    assert_eq!(
+        records_store::load(&pool).await.unwrap(),
+        CollaborationRecords::default()
     );
 }

@@ -30,6 +30,8 @@ pub const MAX_RECEIVED: usize = 64;
 pub const MAX_RECEIVED_FROM_UNKNOWN: usize = 16;
 /// Most invitation codes one device keeps open at once, issued or awaiting approval.
 pub const MAX_OPEN_CODES: usize = 16;
+/// Longest time an ownership offer stays open for its candidate to answer.
+pub const MAX_TRANSFER_OFFER_LIFETIME_MS: i64 = 7 * DAY_MS;
 /// How long after honoring an acceptance the inviter still answers the same acceptance again
 /// with a checkpoint grant, covering a grant lost to a crash or an offline invitee.
 pub const REGRANT_WINDOW_MS: i64 = 7 * DAY_MS;

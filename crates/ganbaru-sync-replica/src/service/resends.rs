@@ -11,45 +11,62 @@ use ganbaru_collaboration::{
     SignedAcceptance,
 };
 use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync::{Engine, PersonAccessView, SpaceContext};
 use sqlx::SqlitePool;
 
 /// What the inviting device does with an acceptance it received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceptanceAnswer {
-    /// Forward the enrollment to the anchor and send the first checkpoint grant.
+    /// The first acceptance of the invitation: forward the enrollment to the anchor. No grant
+    /// follows yet, since a checkpoint can only be built once the log enrolls the device.
     First(ganbaru_sync_contracts::SignedProposal),
-    /// Forward the enrollment again if the log lacks the device, and send another grant.
-    Regrant(ganbaru_sync_contracts::SignedProposal),
-    /// The same acceptance arrived again, but the regrant budget is spent or the last grant
-    /// is too recent; forward the enrollment again if the log lacks the device, and send no grant.
+    /// The same acceptance arrived again and the log does not enroll its device yet: forward
+    /// the enrollment again.
     ForwardOnly(ganbaru_sync_contracts::SignedProposal),
+    /// The same acceptance arrived again although the log enrolls its device, so the invitee
+    /// could not fetch its checkpoint from the anchor, and the regrant budget permits a grant:
+    /// upload the checkpoint of `device` to the space's relay and send the grant.
+    Grant {
+        /// The enrolled device the checkpoint is built for.
+        device: ganbaru_sync_contracts::DeviceCertificate,
+    },
+    /// The same acceptance arrived again, the log enrolls its device, and the regrant budget
+    /// is spent or the last grant is too recent: nothing to send.
+    Settled,
 }
 
 impl AcceptanceAnswer {
-    /// The enrollment proposal to forward.
-    pub fn enrollment(&self) -> &ganbaru_sync_contracts::SignedProposal {
+    /// The enrollment proposal to forward, if any.
+    pub fn enrollment(&self) -> Option<&ganbaru_sync_contracts::SignedProposal> {
         match self {
-            Self::First(enrollment) | Self::Regrant(enrollment) | Self::ForwardOnly(enrollment) => {
-                enrollment
-            }
+            Self::First(enrollment) | Self::ForwardOnly(enrollment) => Some(enrollment),
+            Self::Grant { .. } | Self::Settled => None,
         }
-    }
-
-    /// Whether the answer includes a checkpoint grant.
-    pub fn grants(&self) -> bool {
-        !matches!(self, Self::ForwardOnly(_))
     }
 }
 
-/// Honors `acceptance` in `records` at `now_ms` and decides whether a grant follows within the
-/// regrant budget stored for the invitation. The caller saves `records` and, only once the grant
-/// is sent, calls [`record_grant`].
+/// Honors `acceptance` in `records` at `now_ms` and decides whether it is forwarded or answered
+/// with a grant within the regrant budget stored for the invitation. The caller saves `records`
+/// and, before a grant is uploaded, calls [`record_grant_attempt`], then, only once it is
+/// sent, [`record_grant`].
+///
+/// The invitee must hold access in the invitation's space as this device's selected log leaves
+/// it, so a person removed after admission, or never admitted, gets no enrollment forwarded and
+/// no grant. The check runs before the ledger records the acceptance, so an acceptance that
+/// arrives before the admission reaches this device is answered when it is resent.
+///
+/// An invitee resends its acceptance until its join confirms, so a repeat after the log enrolls
+/// the device means the device could not reach the anchor, which is when a relay grant helps.
 pub async fn answer_acceptance(
     pool: &SqlitePool,
     records: &mut CollaborationRecords,
     acceptance: &SignedAcceptance,
     now_ms: i64,
 ) -> Result<AcceptanceAnswer, String> {
+    let access = invitee_access(pool, records, acceptance).await?;
+    if !access.member {
+        return Err("the acceptance was refused: the invitee holds no access in the space".into());
+    }
     let honored = records
         .ledger
         .accept(acceptance, now_ms)
@@ -58,13 +75,51 @@ pub async fn answer_acceptance(
         Honored::First(enrollment) => AcceptanceAnswer::First(enrollment),
         Honored::Again(enrollment) => {
             let id = acceptance.acceptance.invitation_id;
-            if load_regrants(pool, &id).await?.permits(now_ms) {
-                AcceptanceAnswer::Regrant(enrollment)
-            } else {
-                AcceptanceAnswer::ForwardOnly(enrollment)
+            let enrolled = acceptance
+                .acceptance
+                .device_certificate()
+                .map(|device| &device.certificate)
+                .filter(|device| access.devices.contains(&device.device_id));
+            match enrolled {
+                None => AcceptanceAnswer::ForwardOnly(enrollment),
+                Some(device) if load_regrants(pool, &id).await?.permits(now_ms) => {
+                    AcceptanceAnswer::Grant {
+                        device: device.clone(),
+                    }
+                }
+                Some(_) => AcceptanceAnswer::Settled,
             }
         }
     })
+}
+
+/// What the invitee of `acceptance` holds in the space of the invitation it answers. An
+/// acceptance of an invitation this ledger did not issue, or of a space without a log here, is
+/// refused.
+async fn invitee_access(
+    pool: &SqlitePool,
+    records: &CollaborationRecords,
+    acceptance: &SignedAcceptance,
+) -> Result<PersonAccessView, String> {
+    let answer = &acceptance.acceptance;
+    let issued = records
+        .ledger
+        .get(&answer.invitation_id)
+        .ok_or("the acceptance was refused: the invitation is unknown")?;
+    let invitee = issued.invitation.invitation.invitee;
+    let ctx = SpaceContext {
+        space: issued.invitation.invitation.space(),
+        person_key: issued.invitation.invitation.charter.charter.founder,
+    };
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("acquire sync connection: {error}"))?;
+    Engine::vault()
+        .person_access(&mut conn, &ctx, &invitee)
+        .await
+        .map_err(|error| format!("failed to read the invitee's access: {error}"))?
+        .ok_or_else(|| "the acceptance was refused: the space has no log here".to_string())
 }
 
 /// The grants sent for the invitation `id`.
@@ -85,10 +140,32 @@ pub async fn load_regrants(pool: &SqlitePool, id: &InvitationId) -> Result<Regra
     })
 }
 
-/// Records a grant sent at `now_ms` for the invitation `id`.
+/// Records a grant attempted at `now_ms` for the invitation `id`, before its checkpoint is
+/// uploaded, so the spacing applies to attempts and a delivery that keeps failing never
+/// uploads a checkpoint more often than [`Regrants::permits`] allows.
+pub async fn record_grant_attempt(
+    pool: &SqlitePool,
+    id: &InvitationId,
+    now_ms: i64,
+) -> Result<(), String> {
+    let mut regrants = load_regrants(pool, id).await?;
+    regrants.attempt(now_ms);
+    store_regrants(pool, id, regrants).await
+}
+
+/// Records a grant delivered at `now_ms` for the invitation `id`.
 pub async fn record_grant(pool: &SqlitePool, id: &InvitationId, now_ms: i64) -> Result<(), String> {
     let mut regrants = load_regrants(pool, id).await?;
     regrants.record(now_ms);
+    store_regrants(pool, id, regrants).await
+}
+
+/// Writes the regrant budget of the invitation `id`.
+async fn store_regrants(
+    pool: &SqlitePool,
+    id: &InvitationId,
+    regrants: Regrants,
+) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO collaboration_regrants (invitation_id, sent, last_at_ms) VALUES (?, ?, ?)
          ON CONFLICT (invitation_id) DO UPDATE SET
@@ -223,6 +300,22 @@ pub async fn acceptance_sent(
     .await
     .map_err(|error| format!("failed to schedule an acceptance resend: {error}"))?;
     Ok(())
+}
+
+/// The invitations this device accepted and still keeps an acceptance of, whatever device the
+/// person's join record names. A row whose id does not have the id length is left out.
+pub async fn kept_invitations(
+    pool: &SqlitePool,
+) -> Result<std::collections::BTreeSet<InvitationId>, String> {
+    let ids: Vec<(Vec<u8>,)> =
+        sqlx::query_as("SELECT invitation_id FROM collaboration_acceptances")
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("failed to read kept acceptances: {error}"))?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|(id,)| id.try_into().ok().map(InvitationId::from_bytes))
+        .collect())
 }
 
 /// Stops resending the acceptance of invitation `id`, once a grant answered it or its join

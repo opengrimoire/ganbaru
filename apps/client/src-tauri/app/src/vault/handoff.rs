@@ -362,6 +362,26 @@ impl MemberListenerLifecycle {
     }
 }
 
+/// The endpoints the sync listener of this desktop is reachable at now: the coordinator's while
+/// it runs, else the member listener's, else none.
+#[cfg(desktop)]
+pub(crate) fn sync_listener_endpoints<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<Vec<String>, String> {
+    let port = match app.state::<CoordinatorLifecycle>().port()? {
+        Some(port) => port,
+        None => match app
+            .state::<MemberListenerLifecycle>()
+            .port
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => return Ok(Vec::new()),
+            port => port,
+        },
+    };
+    Ok(local_addresses::reported_endpoints(port))
+}
+
 /// Keeps the member listener of the pinned vault running while this device is a linked member,
 /// and returns the endpoints it is reachable at. A device without a coordinator pin stops it,
 /// since it either coordinates the vault itself or is not linked.

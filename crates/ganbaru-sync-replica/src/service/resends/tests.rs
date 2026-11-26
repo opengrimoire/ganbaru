@@ -39,16 +39,32 @@ fn the_regrant_budget_survives_a_reload() {
             Regrants::default()
         );
         let mut at = NOW;
-        for _ in 0..=MAX_REGRANTS {
+        for _ in 0..MAX_REGRANTS {
             assert!(load_regrants(&pool, &id).await.unwrap().permits(at));
+            record_grant_attempt(&pool, &id, at).await.unwrap();
+            assert!(!load_regrants(&pool, &id).await.unwrap().permits(at));
             record_grant(&pool, &id, at).await.unwrap();
             at += MIN_REGRANT_SPACING_MS;
         }
         let stored = load_regrants(&pool, &id).await.unwrap();
-        assert_eq!(stored.sent, MAX_REGRANTS + 1);
+        assert_eq!(stored.sent, MAX_REGRANTS);
         assert!(!stored.permits(at + MIN_REGRANT_SPACING_MS));
         let other = InvitationId::from_bytes([4; 16]);
         assert!(load_regrants(&pool, &other).await.unwrap().permits(at));
+    });
+}
+
+#[test]
+fn a_failed_grant_attempt_spaces_the_next_one_without_spending_the_budget() {
+    block_on(async {
+        let pool = pool().await;
+        let id = InvitationId::from_bytes([5; 16]);
+        record_grant_attempt(&pool, &id, NOW).await.unwrap();
+        let stored = load_regrants(&pool, &id).await.unwrap();
+        assert_eq!(stored.sent, 0);
+        assert_eq!(stored.last_at_ms, Some(NOW));
+        assert!(!stored.permits(NOW + MIN_REGRANT_SPACING_MS - 1));
+        assert!(stored.permits(NOW + MIN_REGRANT_SPACING_MS));
     });
 }
 

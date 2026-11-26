@@ -384,6 +384,16 @@ impl Device {
         self.pass_next().await;
     }
 
+    /// Runs one pass unless one already runs here, as when the pass of the device this one
+    /// dialed dials back. A service runs one pass at a time, and its listener answers each
+    /// connection on a task of its own that waits on the pass only for a proposal, and then
+    /// at most `DELEGATED_PASS_TIMEOUT`.
+    async fn pass_unless_running(&self) {
+        if let Ok(mut state) = self.state.try_lock() {
+            state.pass(&self.host, &self.runtime, &self.gate).await;
+        }
+    }
+
     /// Runs one pass and returns what the service waits for after it.
     async fn pass_next(&self) -> Next {
         let mut state = self.state.lock().await;
@@ -645,7 +655,7 @@ impl Pair {
         let answer = self
             .coordinator
             .runtime
-            .request_shared_space(project.to_string())
+            .request_shared_space(project_root(project))
             .expect("request shared space");
         self.coordinator.pass().await;
         let charter = answer
@@ -1231,7 +1241,7 @@ fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
         let answer = pair
             .coordinator
             .runtime
-            .request_shared_space("one".to_string())
+            .request_shared_space(project_root("one"))
             .expect("request shared space");
         pair.coordinator.pass().await;
         let refusal = answer
@@ -1383,7 +1393,12 @@ async fn start_relay() -> TestRelay {
         listener,
         identity.server_config().expect("relay TLS"),
         store.clone(),
-        ConnectionLimits::default(),
+        // Every simulated person reaches the relay from the same loopback address, so the
+        // per-source mailbox rate of one real person would throttle the whole test.
+        ConnectionLimits {
+            mailbox_rate_burst: u32::MAX,
+            ..ConnectionLimits::default()
+        },
     );
     let address = server.local_addr().expect("relay address");
     TestRelay {
@@ -1865,4 +1880,12 @@ fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
         pair.member.pass().await;
         assert_eq!(pair.member.status().state(), SyncState::Idle);
     });
+}
+
+/// The scope root of the project row `key`.
+fn project_root(key: &str) -> ganbaru_sync_contracts::ScopeRoot {
+    ganbaru_sync_contracts::ScopeRoot {
+        kind: ganbaru_sync_contracts::ScopeKind::Project,
+        key: ganbaru_sync_contracts::RowKey::new(key).expect("project row key"),
+    }
 }

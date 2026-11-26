@@ -4,6 +4,7 @@ import {
   readArray,
   readBoolean,
   readEnum,
+  readNonNegativeSafeInteger,
   readNullable,
   readRecord,
   readString,
@@ -21,6 +22,11 @@ export const COLLABORATION_ERROR_CODES = [
   "mailbox_exists",
   "relay_unavailable",
   "refused",
+  "not_shareable",
+  "not_shared",
+  "not_permitted",
+  "no_mailbox",
+  "has_child_spaces",
   "failed",
 ] as const;
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
@@ -174,7 +180,12 @@ async function invokeCollaboration<T>(
   } catch (error) {
     throw normalizeCollaborationError(error);
   }
-  return parse(value);
+  try {
+    return parse(value);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CollaborationError("failed", `${command} returned an unexpected response: ${detail}`);
+  }
 }
 
 /** The mailbox this device polls, or null when it has none. */
@@ -204,6 +215,380 @@ export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
 /** Leaves the space this device joined through the invitation. */
 export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_leave", parseReceivedInvitations, { request: { id } });
+}
+
+export const SCOPE_SHARING_STATES = ["private", "pending", "shared"] as const;
+export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
+
+export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
+export type MemberStatus = (typeof MEMBER_STATUSES)[number];
+
+export const MEMBER_GRANT_SOURCES = ["owner", "direct", "inherited"] as const;
+export type MemberGrantSource = (typeof MEMBER_GRANT_SOURCES)[number];
+
+export const ACCESS_LEVELS = ["can_view", "can_comment", "can_edit", "full_access", "owner"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+
+/** Which source named a person: the own profile, a contact, a member directory row, or none. */
+export const PERSON_NAME_SOURCES = ["own", "contact", "member", "unknown"] as const;
+export type PersonNameSource = (typeof PERSON_NAME_SOURCES)[number];
+
+export const ISSUED_INVITATION_STATES = ["pending", "accepted", "revoked"] as const;
+export type IssuedInvitationState = (typeof ISSUED_INVITATION_STATES)[number];
+
+/** A shared scope root as the Rust side names it. */
+export interface ScopeRef {
+  kind: SharedScopeKind;
+  rootKey: string;
+}
+
+export interface ScopeMember {
+  personKey: string;
+  /** Absent for a person no source names, so the UI supplies the localized text. */
+  name: string | null;
+  /** Hue in degrees, 0 to 359. */
+  hue: number;
+  nameSource: PersonNameSource;
+  status: MemberStatus;
+  source: MemberGrantSource;
+  /** Absent for a custom capability mask or an inactive member. */
+  level: AccessLevel | null;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+  isSelf: boolean;
+}
+
+export interface ScopeInvitation {
+  id: string;
+  inviteeKey: string;
+  name: string | null;
+  hue: number;
+  capabilities: CollaborationCapability[];
+  state: IssuedInvitationState;
+  /** Absent when the expiry falls outside what the UI can show. */
+  expiresAt: UtcTimestamp | null;
+}
+
+export interface ScopeAccess {
+  sharing: ScopeSharingState;
+  ownCapabilities: CollaborationCapability[];
+  isOwner: boolean;
+  members: ScopeMember[];
+  /** Listed only for a member who may invite or manage members. */
+  invitations: ScopeInvitation[];
+}
+
+const MAX_HUE = 359;
+
+function readHue(value: unknown, label: string): number {
+  const hue = readNonNegativeSafeInteger(value, label);
+  if (hue > MAX_HUE) throw new Error(`${label} must be a hue below 360`);
+  return hue;
+}
+
+function readCapabilities(value: unknown, label: string): CollaborationCapability[] {
+  return readArray(value, label, (item, itemLabel) => readEnum(item, COLLABORATION_CAPABILITIES, itemLabel));
+}
+
+function readScopeMember(value: unknown, label: string): ScopeMember {
+  const record = readRecord(value, label);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    hue: readHue(record.hue, `${label}.hue`),
+    nameSource: readEnum(record.nameSource, PERSON_NAME_SOURCES, `${label}.nameSource`),
+    status: readEnum(record.status, MEMBER_STATUSES, `${label}.status`),
+    source: readEnum(record.source, MEMBER_GRANT_SOURCES, `${label}.source`),
+    level: readNullable(record.level, `${label}.level`, (item, itemLabel) => readEnum(item, ACCESS_LEVELS, itemLabel)),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+  };
+}
+
+function readScopeInvitation(value: unknown, label: string): ScopeInvitation {
+  const record = readRecord(value, label);
+  return {
+    id: readInvitationId(record.id, `${label}.id`),
+    inviteeKey: readString(record.inviteeKey, `${label}.inviteeKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    hue: readHue(record.hue, `${label}.hue`),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    state: readEnum(record.state, ISSUED_INVITATION_STATES, `${label}.state`),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+  };
+}
+
+export function parseScopeAccess(value: unknown): ScopeAccess {
+  const record = readRecord(value, "scope access");
+  const access: ScopeAccess = {
+    sharing: readEnum(record.sharing, SCOPE_SHARING_STATES, "scope access.sharing"),
+    ownCapabilities: readCapabilities(record.ownCapabilities, "scope access.ownCapabilities"),
+    isOwner: readBoolean(record.isOwner, "scope access.isOwner"),
+    members: readArray(record.members, "scope access.members", readScopeMember),
+    invitations: readArray(record.invitations, "scope access.invitations", readScopeInvitation),
+  };
+  if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
+    throw new Error("scope access lists members only for a shared scope");
+  }
+  return access;
+}
+
+function scopeArg(scope: ScopeRef): { kind: SharedScopeKind; rootKey: string } {
+  return { kind: scope.kind, rootKey: scope.rootKey };
+}
+
+/** How the scope is shared, with its members and, for managers, the invitations issued for it. */
+export function loadScopeAccess(scope: ScopeRef): Promise<ScopeAccess> {
+  return invokeCollaboration("collaboration_scope_access", parseScopeAccess, { scope: scopeArg(scope) });
+}
+
+/** Proposes a new access for a member; the list changes once the space's anchor applies it. */
+export function setMemberAccess(
+  scope: ScopeRef,
+  personKey: string,
+  capabilities: CollaborationCapability[],
+  accessEndsAt: UtcTimestamp | null,
+): Promise<void> {
+  return invokeCollaboration("collaboration_set_access", () => undefined, {
+    request: { scope: scopeArg(scope), personKey, capabilities, accessEndsAt },
+  });
+}
+
+/** Proposes removing a person from the scope; a person may always remove themselves. */
+export function removeMember(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_remove_person", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** Withdraws a pending invitation issued for the scope. */
+export function withdrawInvitation(scope: ScopeRef, id: string): Promise<void> {
+  return invokeCollaboration("collaboration_withdraw_invitation", () => undefined, {
+    request: { scope: scopeArg(scope), id },
+  });
+}
+
+/** Shares the scope as a new space. Release builds refuse with `not_shareable`. */
+export function shareScope(scope: ScopeRef): Promise<void> {
+  return invokeCollaboration("collaboration_share", () => undefined, { scope: scopeArg(scope) });
+}
+
+/** What the invitation offers the invitee. */
+export interface InvitationOffer {
+  /** The scope's name as the invitee sees it before joining. */
+  title: string;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+}
+
+/** An issued invitation, with its pasteable text for a code or QR when it did not reach the invitee's mailbox. */
+export interface IssuedInvitation {
+  id: string;
+  expiresAt: UtcTimestamp | null;
+  delivered: boolean;
+  text: string;
+}
+
+export function parseIssuedInvitation(value: unknown): IssuedInvitation {
+  const record = readRecord(value, "issued invitation");
+  return {
+    id: readInvitationId(record.id, "issued invitation.id"),
+    expiresAt: readNullable(record.expiresAt, "issued invitation.expiresAt", readUtcTimestamp),
+    delivered: readBoolean(record.delivered, "issued invitation.delivered"),
+    text: readString(record.text, "issued invitation.text"),
+  };
+}
+
+/** Invites a person to the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
+export function issueInvitation(scope: ScopeRef, personKey: string, offer: InvitationOffer): Promise<IssuedInvitation> {
+  return invokeCollaboration("collaboration_issue_invitation", parseIssuedInvitation, {
+    request: {
+      scope: scopeArg(scope),
+      personKey,
+      title: offer.title,
+      capabilities: offer.capabilities,
+      accessEndsAt: offer.accessEndsAt,
+    },
+  });
+}
+
+/** Stops sharing the scope; only the owner on the anchoring device may, and not while other spaces hang from it. */
+export function stopSharingScope(scope: ScopeRef): Promise<void> {
+  return invokeCollaboration("collaboration_stop_sharing", () => undefined, { scope: scopeArg(scope) });
+}
+
+/** Offers ownership to another active member through their mailbox; the member accepts or declines with `answerTransferOffer`. Refused with `has_child_spaces` when other spaces hang from the scope, and offered only from the device that anchors it. */
+export function transferOwnership(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaboration("collaboration_transfer_ownership", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** An invitation code this device issued, with the pasteable text to hand to the person invited. */
+export interface IssuedCode {
+  id: string;
+  text: string;
+  expiresAt: UtcTimestamp | null;
+}
+
+/** The inviter of a redeemed code, with the verification code both people can compare. */
+export interface RedeemedCode {
+  inviterKey: string;
+  inviterName: string | null;
+  verificationCode: string;
+}
+
+export const PENDING_APPROVAL_STATES = ["redeemed", "approved"] as const;
+export type PendingApprovalState = (typeof PENDING_APPROVAL_STATES)[number];
+
+/** A redemption of a code this device issued: waiting for a decision, or approved with its invitation not yet issued. */
+export interface PendingApproval {
+  codeId: string;
+  state: PendingApprovalState;
+  redeemerKey: string;
+  redeemerName: string | null;
+  /** Shown while the redemption waits, so the inviter can compare it with the redeemer. */
+  verificationCode: string | null;
+  scopeKind: SharedScopeKind;
+  rootKey: string;
+  title: string;
+  capabilities: CollaborationCapability[];
+  accessEndsAt: UtcTimestamp | null;
+}
+
+export function parseIssuedCode(value: unknown): IssuedCode {
+  const record = readRecord(value, "issued code");
+  return {
+    id: readInvitationId(record.id, "issued code.id"),
+    text: readString(record.text, "issued code.text"),
+    expiresAt: readNullable(record.expiresAt, "issued code.expiresAt", readUtcTimestamp),
+  };
+}
+
+export function parseRedeemedCode(value: unknown): RedeemedCode {
+  const record = readRecord(value, "redeemed code");
+  return {
+    inviterKey: readString(record.inviterKey, "redeemed code.inviterKey"),
+    inviterName: readNullable(record.inviterName, "redeemed code.inviterName", readString),
+    verificationCode: readString(record.verificationCode, "redeemed code.verificationCode"),
+  };
+}
+
+function readPendingApproval(value: unknown, label: string): PendingApproval {
+  const record = readRecord(value, label);
+  const approval: PendingApproval = {
+    codeId: readInvitationId(record.codeId, `${label}.codeId`),
+    state: readEnum(record.state, PENDING_APPROVAL_STATES, `${label}.state`),
+    redeemerKey: readString(record.redeemerKey, `${label}.redeemerKey`),
+    redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+    verificationCode: readNullable(record.verificationCode, `${label}.verificationCode`, readString),
+    scopeKind: readEnum(record.scopeKind, SHARED_SCOPE_KINDS, `${label}.scopeKind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    title: readString(record.title, `${label}.title`),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+  };
+  if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
+    throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);
+  }
+  return approval;
+}
+
+export function parsePendingApprovals(value: unknown): PendingApproval[] {
+  return readArray(value, "pending approvals", readPendingApproval);
+}
+
+/** Issues an invitation code for the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
+export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): Promise<IssuedCode> {
+  return invokeCollaboration("collaboration_create_code", parseIssuedCode, {
+    request: {
+      scope: scopeArg(scope),
+      title: offer.title,
+      capabilities: offer.capabilities,
+      accessEndsAt: offer.accessEndsAt,
+    },
+  });
+}
+
+/** Redeems a pasted invitation code; the inviter sees the redemption and decides whether to invite. Refused with `invalid_code` for text that is not a current code. */
+export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
+  return invokeCollaboration("collaboration_redeem_code", parseRedeemedCode, { request: { text } });
+}
+
+/** Redemptions of codes this device issued that wait for a decision. */
+export function listPendingApprovals(): Promise<PendingApproval[]> {
+  return invokeCollaboration("collaboration_pending_approvals", parsePendingApprovals);
+}
+
+/** Approves or declines a redemption. An approval returns the invitation it issued; a decline returns null. */
+export function answerCodeRedemption(codeId: string, approve: boolean): Promise<IssuedInvitation | null> {
+  return invokeCollaboration(
+    "collaboration_approve",
+    (value) => readNullable(value, "code answer", (item) => parseIssuedInvitation(item)),
+    { request: { codeId, approve } },
+  );
+}
+
+export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;
+export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
+export const TRANSFER_OFFER_STATES = ["open", "accepted"] as const;
+export type TransferOfferState = (typeof TRANSFER_OFFER_STATES)[number];
+
+/** An ownership offer this device sent as owner or holds as the candidate. Ownership moves only once the space log records the take. */
+export interface TransferOffer {
+  offerId: string;
+  direction: TransferDirection;
+  state: TransferOfferState;
+  spaceId: string;
+  /** The scope the space shares on this device, null when its root is not known here. */
+  scopeKind: SharedScopeKind | null;
+  rootKey: string | null;
+  ownerKey: string;
+  candidateKey: string;
+  /** The other person's contact name, when one is stored. */
+  otherName: string | null;
+  offeredAt: UtcTimestamp | null;
+  expiresAt: UtcTimestamp | null;
+}
+
+function readTransferOffer(value: unknown, label: string): TransferOffer {
+  const record = readRecord(value, label);
+  const offer: TransferOffer = {
+    offerId: readInvitationId(record.offerId, `${label}.offerId`),
+    direction: readEnum(record.direction, TRANSFER_DIRECTIONS, `${label}.direction`),
+    state: readEnum(record.state, TRANSFER_OFFER_STATES, `${label}.state`),
+    spaceId: readInvitationId(record.spaceId, `${label}.spaceId`),
+    scopeKind: readNullable(record.scopeKind, `${label}.scopeKind`, (item, itemLabel) =>
+      readEnum(item, SHARED_SCOPE_KINDS, itemLabel),
+    ),
+    rootKey: readNullable(record.rootKey, `${label}.rootKey`, readString),
+    ownerKey: readString(record.ownerKey, `${label}.ownerKey`),
+    candidateKey: readString(record.candidateKey, `${label}.candidateKey`),
+    otherName: readNullable(record.otherName, `${label}.otherName`, readString),
+    offeredAt: readNullable(record.offeredAt, `${label}.offeredAt`, readUtcTimestamp),
+    expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
+  };
+  if ((offer.scopeKind === null) !== (offer.rootKey === null)) {
+    throw new Error(`${label}.rootKey must be set exactly with its scope kind`);
+  }
+  return offer;
+}
+
+export function parseTransferOffers(value: unknown): TransferOffer[] {
+  return readArray(value, "transfer offers", readTransferOffer);
+}
+
+/** The ownership offers this device sent or holds. */
+export function listTransferOffers(): Promise<TransferOffer[]> {
+  return invokeCollaboration("collaboration_transfer_offers", parseTransferOffers);
+}
+
+/** Accepts or declines a received ownership offer and sends the answer to the owner. An acceptance names this desktop as the one that takes the space. */
+export function answerTransferOffer(offerId: string, accept: boolean): Promise<void> {
+  return invokeCollaboration("collaboration_answer_transfer", () => undefined, {
+    request: { offerId, accept },
+  });
 }
 
 /** Calls `handler` whenever collaboration state changes. */

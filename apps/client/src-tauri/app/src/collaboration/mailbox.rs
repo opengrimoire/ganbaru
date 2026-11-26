@@ -21,6 +21,11 @@ pub(crate) struct PersonMailbox {
     pub id: MailboxId,
     /// The last sequence this device acknowledged.
     pub read_through: u64,
+    /// The admitted message ids as [`MailboxInbox::seen_bytes`] wrote them when this device
+    /// last acknowledged a page.
+    ///
+    /// [`MailboxInbox::seen_bytes`]: ganbaru_sync_replica::relay::mailbox::MailboxInbox::seen_bytes
+    pub seen: Vec<u8>,
 }
 
 impl PersonMailbox {
@@ -38,7 +43,7 @@ impl PersonMailbox {
 /// card bounds is refused rather than published.
 pub(crate) async fn load(pool: &SqlitePool) -> Result<Option<PersonMailbox>, String> {
     let row = sqlx::query(
-        "SELECT relay_address, relay_pin, mailbox_id, read_through
+        "SELECT relay_address, relay_pin, mailbox_id, read_through, seen
          FROM collaboration_mailbox WHERE singleton = 1",
     )
     .fetch_optional(pool)
@@ -51,6 +56,7 @@ pub(crate) async fn load(pool: &SqlitePool) -> Result<Option<PersonMailbox>, Str
     let pin: Vec<u8> = row.get("relay_pin");
     let id: Vec<u8> = row.get("mailbox_id");
     let read_through: i64 = row.get("read_through");
+    let seen: Vec<u8> = row.get("seen");
     let relay = RelayAddress::parse(&relay)
         .map_err(|error| format!("the stored mailbox relay is malformed: {error}"))?;
     let relay_pin = <[u8; RELAY_PIN_BYTES]>::try_from(pin.as_slice())
@@ -64,6 +70,7 @@ pub(crate) async fn load(pool: &SqlitePool) -> Result<Option<PersonMailbox>, Str
         relay_pin,
         id: MailboxId::from_bytes(id),
         read_through,
+        seen,
     }))
 }
 
@@ -89,23 +96,25 @@ pub(crate) async fn insert(pool: &SqlitePool, mailbox: &PersonMailbox) -> Result
     Ok(result.rows_affected() == 1)
 }
 
-/// Records that this device acknowledged `id` through `through`. The stored sequence only
-/// rises, and a row for another mailbox is left alone.
+/// Records that this device acknowledged `id` through `through` and had admitted the message
+/// ids `seen` by then. The stored sequence only rises, and a row for another mailbox is left
+/// alone.
 #[cfg(any(desktop, test))]
 pub(crate) async fn acknowledged(
     pool: &SqlitePool,
     id: &MailboxId,
     through: u64,
+    seen: &[u8],
 ) -> Result<(), String> {
     let through =
         i64::try_from(through).map_err(|_| "the mailbox sequence is out of range".to_string())?;
     sqlx::query(
-        "UPDATE collaboration_mailbox SET read_through = ?
-         WHERE singleton = 1 AND mailbox_id = ? AND read_through < ?",
+        "UPDATE collaboration_mailbox SET read_through = max(read_through, ?), seen = ?
+         WHERE singleton = 1 AND mailbox_id = ?",
     )
     .bind(through)
+    .bind(seen)
     .bind(id.as_bytes().as_slice())
-    .bind(through)
     .execute(pool)
     .await
     .map_err(|error| format!("store the mailbox sequence: {error}"))?;

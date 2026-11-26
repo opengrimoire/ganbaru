@@ -27,6 +27,7 @@ use ganbaru_sync_contracts::mailbox::{
     mailbox_owner_key,
 };
 use ganbaru_sync_contracts::{EncryptionKeyPair, EncryptionPublicKey, MailboxOwnerKeyPair};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;
 use zeroize::Zeroizing;
@@ -34,11 +35,19 @@ use zeroize::Zeroizing;
 /// Most message ids one inbox remembers. Admitted messages are current, so ids lapse with the
 /// longest message lifetime; a hostile relay that fills the set only delays further messages.
 pub const MAX_INBOX_SEEN_MESSAGES: usize = 4096;
+/// Bytes one remembered id takes in [`MailboxInbox::seen_bytes`]: the id and its expiry.
+const INBOX_SEEN_RECORD_BYTES: usize = MAILBOX_MESSAGE_ID_BYTES + 8;
+/// Most bytes [`MailboxInbox::seen_bytes`] writes.
+pub const MAX_INBOX_SEEN_BYTES: usize = MAX_INBOX_SEEN_MESSAGES * INBOX_SEEN_RECORD_BYTES;
 /// Most messages one sender the application does not know may have admitted at once, within
 /// the longest message lifetime.
 pub const MAX_UNKNOWN_SENDER_MESSAGES: usize = 4;
 /// Most distinct senders the application does not know an inbox tracks at once.
 pub const MAX_UNKNOWN_SENDERS: usize = 256;
+/// Most messages one sender the application knows may have admitted at once, within the longest
+/// message lifetime. A share well below [`MAX_INBOX_SEEN_MESSAGES`], so one contact cannot fill
+/// the inbox and hold back every other sender's mail.
+pub const MAX_KNOWN_SENDER_MESSAGES: usize = MAX_INBOX_SEEN_MESSAGES / 16;
 
 /// One TLS connection to the relay, working on one mailbox.
 pub struct MailboxConnection {
@@ -272,9 +281,14 @@ pub enum InboxRefusal {
     Replayed,
     /// A sender the application does not know already left the most messages it may.
     SenderOverQuota,
-    /// The inbox tracks the most message ids or unknown senders it may; the message waits for
-    /// tracked ones to lapse.
+    /// A sender the application knows already left [`MAX_KNOWN_SENDER_MESSAGES`] current
+    /// messages.
+    ContactOverQuota,
+    /// The inbox tracks the most message ids it may. The message is not lost: the owner leaves
+    /// it on the relay unacknowledged and polls it again once tracked ids lapse.
     Saturated,
+    /// The inbox tracks the most unknown senders it may, and this sender is another one.
+    TooManyUnknownSenders,
 }
 
 impl fmt::Display for InboxRefusal {
@@ -285,7 +299,13 @@ impl fmt::Display for InboxRefusal {
             Self::SenderOverQuota => {
                 formatter.write_str("an unknown sender left too many mailbox messages")
             }
+            Self::ContactOverQuota => {
+                formatter.write_str("a contact left too many mailbox messages")
+            }
             Self::Saturated => formatter.write_str("mailbox inbox is full"),
+            Self::TooManyUnknownSenders => {
+                formatter.write_str("mailbox inbox tracks too many unknown senders")
+            }
         }
     }
 }
@@ -293,13 +313,20 @@ impl fmt::Display for InboxRefusal {
 impl std::error::Error for InboxRefusal {}
 
 /// The recipient's admission of polled messages for one mailbox: open, verify, drop replays,
-/// and cap unknown senders. Every set it keeps is bounded, and each entry lapses with the
-/// message that added it.
+/// and cap each sender. Every set it keeps is bounded, and each entry lapses with the message
+/// that added it.
+///
+/// An acceptance whose body repeats one the inbox admitted from the same sender is a resend
+/// asking for a lost grant: it is admitted again without taking a sender share or an id
+/// slot, so an invitee that keeps resending never pushes its other mail over the share.
 #[derive(Debug)]
 pub struct MailboxInbox {
     mailbox: MailboxId,
     seen: HashMap<[u8; MAILBOX_MESSAGE_ID_BYTES], i64>,
     unknown: HashMap<PersonPublicKey, Vec<i64>>,
+    known: HashMap<PersonPublicKey, Vec<i64>>,
+    /// Digests of admitted acceptance bodies by sender, at most one per tracked id.
+    acceptances: HashMap<(PersonPublicKey, [u8; 32]), i64>,
 }
 
 impl MailboxInbox {
@@ -309,12 +336,14 @@ impl MailboxInbox {
             mailbox,
             seen: HashMap::new(),
             unknown: HashMap::new(),
+            known: HashMap::new(),
+            acceptances: HashMap::new(),
         }
     }
 
     /// Opens `sealed` with `pair` at `now_ms` and admits it once. `known_sender` tells whether
-    /// the application already trusts a sender; others are capped at
-    /// [`MAX_UNKNOWN_SENDER_MESSAGES`] each.
+    /// the application already trusts a sender; such a sender is capped at
+    /// [`MAX_KNOWN_SENDER_MESSAGES`], and others at [`MAX_UNKNOWN_SENDER_MESSAGES`] each.
     pub fn admit(
         &mut self,
         sealed: &SealedMailboxMessage,
@@ -329,16 +358,30 @@ impl MailboxInbox {
         if self.seen.contains_key(&message.message_id) {
             return Err(InboxRefusal::Replayed);
         }
+        let acceptance = (message.kind == MailboxMessageKind::Acceptance)
+            .then(|| (message.sender, Sha256::digest(&message.body).into()));
+        if acceptance
+            .as_ref()
+            .is_some_and(|key| self.acceptances.contains_key(key))
+        {
+            return Ok(message);
+        }
         if self.seen.len() >= MAX_INBOX_SEEN_MESSAGES {
             return Err(InboxRefusal::Saturated);
         }
-        if !known_sender(&message.sender) {
+        if known_sender(&message.sender) {
+            let held = self.known.entry(message.sender).or_default();
+            if held.len() >= MAX_KNOWN_SENDER_MESSAGES {
+                return Err(InboxRefusal::ContactOverQuota);
+            }
+            held.push(message.expires_at_ms);
+        } else {
             match self.unknown.get(&message.sender) {
                 Some(held) if held.len() >= MAX_UNKNOWN_SENDER_MESSAGES => {
                     return Err(InboxRefusal::SenderOverQuota);
                 }
                 None if self.unknown.len() >= MAX_UNKNOWN_SENDERS => {
-                    return Err(InboxRefusal::Saturated);
+                    return Err(InboxRefusal::TooManyUnknownSenders);
                 }
                 _ => {}
             }
@@ -348,21 +391,64 @@ impl MailboxInbox {
                 .push(message.expires_at_ms);
         }
         self.seen.insert(message.message_id, message.expires_at_ms);
+        if let Some(key) = acceptance {
+            self.acceptances.insert(key, message.expires_at_ms);
+        }
         Ok(message)
     }
 
-    /// Forgets ids and sender counts whose messages expired by `now_ms`.
+    /// Forgets ids, acceptance digests, and sender counts whose messages expired by `now_ms`.
     fn lapse(&mut self, now_ms: i64) {
         self.seen.retain(|_, expires| *expires > now_ms);
-        self.unknown.retain(|_, held| {
-            held.retain(|expires| *expires > now_ms);
-            !held.is_empty()
-        });
+        self.acceptances.retain(|_, expires| *expires > now_ms);
+        for senders in [&mut self.unknown, &mut self.known] {
+            senders.retain(|_, held| {
+                held.retain(|expires| *expires > now_ms);
+                !held.is_empty()
+            });
+        }
     }
 
     /// How many message ids the inbox tracks.
     pub fn tracked(&self) -> usize {
         self.seen.len()
+    }
+
+    /// The admitted message ids with their expiry, in the form [`MailboxInbox::restore`]
+    /// reads: each id followed by its big-endian expiry, at most [`MAX_INBOX_SEEN_BYTES`].
+    pub fn seen_bytes(&self) -> Vec<u8> {
+        let mut seen: Vec<_> = self.seen.iter().collect();
+        seen.sort_unstable();
+        let mut bytes = Vec::with_capacity(seen.len() * INBOX_SEEN_RECORD_BYTES);
+        for (id, expires_at_ms) in seen {
+            bytes.extend_from_slice(id);
+            bytes.extend_from_slice(&expires_at_ms.to_be_bytes());
+        }
+        bytes
+    }
+
+    /// An inbox for `mailbox` that remembers the ids [`MailboxInbox::seen_bytes`] wrote, so a
+    /// restart does not admit a message again. Ids that expired by `now_ms` are dropped, and
+    /// bytes past the bound or of another shape restore nothing, since this device wrote them.
+    /// Sender counts are not kept and start empty.
+    pub fn restore(mailbox: MailboxId, bytes: &[u8], now_ms: i64) -> Self {
+        let mut inbox = Self::new(mailbox);
+        if bytes.len() > MAX_INBOX_SEEN_BYTES
+            || !bytes.len().is_multiple_of(INBOX_SEEN_RECORD_BYTES)
+        {
+            return inbox;
+        }
+        for record in bytes.as_chunks::<INBOX_SEEN_RECORD_BYTES>().0 {
+            let (id, expires) = record.split_at(MAILBOX_MESSAGE_ID_BYTES);
+            let (Ok(id), Ok(expires)) = (id.try_into(), expires.try_into()) else {
+                return Self::new(mailbox);
+            };
+            let expires_at_ms = i64::from_be_bytes(expires);
+            if expires_at_ms > now_ms {
+                inbox.seen.insert(id, expires_at_ms);
+            }
+        }
+        inbox
     }
 }
 

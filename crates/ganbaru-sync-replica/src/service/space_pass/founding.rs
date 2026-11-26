@@ -1,6 +1,6 @@
-//! Founds a shared space on the coordinator for tests: the bind of a project in the personal
-//! log, the charter of the new space, and the enrollment of every linked device. Founding and
-//! membership that people reach are not built here, so nothing outside tests calls this.
+//! Founds a shared space on the coordinator: the bind of a scope root in the personal log, the
+//! charter of the new space, and the enrollment of every linked device. The collaboration
+//! share command asks for it after checking that the build opens the scope kind.
 
 use super::{SpaceState, Spaces, shared_session};
 use crate::authority::{self, Enrollment, ensure_admin_key};
@@ -10,22 +10,22 @@ use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
 use crate::writer::{ActiveWriter, ensure_device_key};
 use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_sync::{AuthorizationView, SpaceContext, SyncError, local};
+use ganbaru_sync::{AuthorizationView, SpaceContext};
 use ganbaru_sync_contracts::{
-    Charter, ChildSpace, Entry, RowKey, ScopeKind, ScopeRoot, SetRole, SignedCharter, SpaceKind,
-    SpaceMembership, sign_charter,
+    Charter, ChildSpace, Entry, ScopeRoot, SetRole, SignedCharter, SpaceKind, SpaceMembership,
+    sign_charter,
 };
 use tokio::sync::oneshot;
 
-/// A request to found a shared space rooted at one project, waiting for the anchor pass.
+/// A request to found a shared space rooted at one scope root, waiting for the anchor pass.
 pub(in crate::service) struct SharedSpaceRequest {
-    /// The key of the project row the space is rooted at.
-    pub(in crate::service) root: String,
+    /// The row the space is rooted at.
+    pub(in crate::service) root: ScopeRoot,
     pub(in crate::service) reply: oneshot::Sender<Result<SignedCharter, String>>,
 }
 
 impl Spaces {
-    /// Founds the shared spaces tests asked for and answers each request with the charter of
+    /// Founds the requested shared spaces and answers each request with the charter of
     /// its space.
     pub(in crate::service) async fn found_requested<H: SyncHost>(
         &mut self,
@@ -43,7 +43,7 @@ impl Spaces {
         }
     }
 
-    /// Founds a shared space rooted at the project `root`, anchored by this device: sequences
+    /// Founds a shared space rooted at `root`, anchored by this device: sequences
     /// the bind in the personal log, installs the charter, and enrolls every device the
     /// personal log holds. The personal admin key signs the bind; the charter names an admin key
     /// derived from the new space's id, which leaves the admin key out, so a relay cannot link
@@ -54,7 +54,7 @@ impl Spaces {
         manager: &PairingManager,
         writer: &mut Option<ActiveWriter>,
         records: &RecordExchange,
-        root: &str,
+        root: &ScopeRoot,
     ) -> Result<SignedCharter, String> {
         let Some(active) = writer.as_mut() else {
             return Err("founding a shared space waits for the sync writer".to_string());
@@ -79,10 +79,7 @@ impl Spaces {
         let vault_id = personal.files.vault_id.clone();
         let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
         let now = now_ms()?;
-        let root = ScopeRoot {
-            kind: ScopeKind::Project,
-            key: RowKey::new(root).map_err(|error| format!("shared space root: {error}"))?,
-        };
+        let root = root.clone();
         // A share whose baseline could not restate every row it moves is refused before
         // anything is proposed, naming those rows.
         {
@@ -91,7 +88,7 @@ impl Spaces {
                 .engine
                 .check_shareable(&mut conn, personal.ctx.space, &root, &person.public_key())
                 .await
-                .map_err(|error| format!("share the project: {error}"))?;
+                .map_err(|error| format!("share the scope: {error}"))?;
         }
         let mut charter = Charter {
             space: personal.ctx.space,
@@ -250,12 +247,16 @@ fn recovery_entries(personal: &AuthorizationView, founded: &AuthorizationView) -
     entries
 }
 
-/// Installs the charter of a shared space the personal log of this device binds. Returns
-/// whether the space is known here yet; the bind arrives through the personal log.
+/// Installs the charter of a shared space the personal log of this device binds, for tests:
+/// the founder's other linked devices learn the charter through no production path yet.
+/// Returns whether the space is known here yet; the bind arrives through the personal log.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn install_shared_charter<H: SyncHost>(
     host: &H,
     charter: &SignedCharter,
 ) -> Result<bool, String> {
+    use ganbaru_sync::{SyncError, local};
+
     let pool = host.connect_for_sync().await?;
     let vault_id = host.active_vault_id()?;
     let mut conn = acquire(&pool).await?;

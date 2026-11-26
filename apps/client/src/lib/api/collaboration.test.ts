@@ -84,4 +84,268 @@ describe("collaboration client", () => {
     expect(normalizeCollaborationError({ code: "surprise", message: "x" }).code).toBe("failed");
     expect(normalizeCollaborationError("plain").message).toBe("plain");
   });
+
+  it("reports a malformed response as a failed collaboration error", async () => {
+    invokeMock.mockResolvedValueOnce({ relayAddress: 7 });
+    const { CollaborationError, loadPersonMailbox } = await import("./collaboration");
+    const failure = await loadPersonMailbox().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CollaborationError);
+    expect(failure).toMatchObject({ code: "failed" });
+  });
+});
+
+const member = {
+  personKey: "b".repeat(43),
+  name: "Ana",
+  hue: 210,
+  nameSource: "member",
+  status: "active",
+  source: "direct",
+  level: "can_comment",
+  capabilities: ["comment"],
+  accessEndsAt: null,
+  isSelf: false,
+};
+
+const issued = {
+  id: "0123456789abcdef0123456789abcdef",
+  inviteeKey: "c".repeat(43),
+  name: null,
+  hue: 12,
+  capabilities: ["comment"],
+  state: "pending",
+  expiresAt: "2026-12-01T10:00:00.000Z",
+};
+
+const sharedAccess = {
+  sharing: "shared",
+  ownCapabilities: ["comment", "manage_members"],
+  isOwner: false,
+  members: [member],
+  invitations: [issued],
+};
+
+const scope = { kind: "project", rootKey: "p1" } as const;
+
+describe("scoped collaboration client", () => {
+  it("reads the access of a shared scope with resolved people", async () => {
+    invokeMock.mockResolvedValue(sharedAccess);
+    const { loadScopeAccess } = await import("./collaboration");
+    const access = await loadScopeAccess(scope);
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_scope_access", { scope: { kind: "project", rootKey: "p1" } });
+    expect(access.members[0]).toEqual(member);
+    expect(access.invitations[0].state).toBe("pending");
+  });
+
+  it("reads a private scope with no members", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const access = parseScopeAccess({ ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] });
+    expect(access.sharing).toBe("private");
+  });
+
+  it.each([
+    ["a hue of 360", { ...sharedAccess, members: [{ ...member, hue: 360 }] }],
+    ["a negative hue", { ...sharedAccess, members: [{ ...member, hue: -1 }] }],
+    ["an unknown level", { ...sharedAccess, members: [{ ...member, level: "admin" }] }],
+    ["an unknown name source", { ...sharedAccess, members: [{ ...member, nameSource: "guess" }] }],
+    ["a malformed invitation id", { ...sharedAccess, invitations: [{ ...issued, id: "XYZ" }] }],
+    ["an unknown invitation state", { ...sharedAccess, invitations: [{ ...issued, state: "lapsed" }] }],
+    ["members of a private scope", { ...sharedAccess, sharing: "private" }],
+    ["an unknown sharing state", { ...sharedAccess, sharing: "public" }],
+  ])("refuses %s", async (_label, value) => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(() => parseScopeAccess(value)).toThrow();
+  });
+
+  it("sends member changes with the scope and the person", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { removeMember, setMemberAccess, withdrawInvitation } = await import("./collaboration");
+    await setMemberAccess(scope, member.personKey, ["comment"], null);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_access", {
+      request: { scope, personKey: member.personKey, capabilities: ["comment"], accessEndsAt: null },
+    });
+    await removeMember(scope, member.personKey);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_remove_person", {
+      request: { scope, personKey: member.personKey },
+    });
+    await withdrawInvitation(scope, issued.id);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_withdraw_invitation", {
+      request: { scope, id: issued.id },
+    });
+  });
+
+  it("sends the offer of an invitation and reads back whether it was delivered", async () => {
+    const answer = { id: issued.id, expiresAt: issued.expiresAt, delivered: false, text: "ganbaru-invite:abc" };
+    invokeMock.mockResolvedValue(answer);
+    const { issueInvitation } = await import("./collaboration");
+    const offer = { title: "Plans", capabilities: ["comment" as const], accessEndsAt: null };
+    await expect(issueInvitation(scope, member.personKey, offer)).resolves.toEqual(answer);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_issue_invitation", {
+      request: { scope, personKey: member.personKey, title: "Plans", capabilities: ["comment"], accessEndsAt: null },
+    });
+  });
+
+  it.each([
+    ["a malformed id", { id: "XYZ", expiresAt: null, delivered: true, text: "t" }],
+    ["a missing delivery flag", { id: issued.id, expiresAt: null, text: "t" }],
+    ["a missing text", { id: issued.id, expiresAt: null, delivered: true }],
+  ])("refuses an issued invitation with %s", async (_label, value) => {
+    const { parseIssuedInvitation } = await import("./collaboration");
+    expect(() => parseIssuedInvitation(value)).toThrow();
+  });
+
+  it.each([
+    ["not_shareable", "shareScope"],
+    ["no_mailbox", "issueInvitation"],
+    ["has_child_spaces", "transferOwnership"],
+    ["not_permitted", "stopSharingScope"],
+  ] as const)("surfaces the %s refusal of %s", async (code, name) => {
+    invokeMock.mockRejectedValueOnce({ code, message: "refused" });
+    const client = await import("./collaboration");
+    const call =
+      name === "shareScope" || name === "stopSharingScope"
+        ? client[name](scope)
+        : name === "issueInvitation"
+          ? client.issueInvitation(scope, member.personKey, { title: "Plans", capabilities: [], accessEndsAt: null })
+          : client[name](scope, member.personKey);
+    await expect(call).rejects.toMatchObject({ code });
+  });
+});
+
+const waiting = {
+  codeId: "fedcba9876543210fedcba9876543210",
+  state: "redeemed",
+  redeemerKey: "d".repeat(43),
+  redeemerName: "Bo",
+  verificationCode: "1234 5678",
+  scopeKind: "project",
+  rootKey: "p1",
+  title: "Plans",
+  capabilities: ["comment"],
+  accessEndsAt: null,
+};
+
+describe("invitation codes", () => {
+  it("sends the offer of a code and reads back its text", async () => {
+    const answer = { id: waiting.codeId, text: "GANBC-abc", expiresAt: "2026-12-01T10:00:00.000Z" };
+    invokeMock.mockResolvedValue(answer);
+    const { createInvitationCode } = await import("./collaboration");
+    const offer = { title: "Plans", capabilities: ["comment" as const], accessEndsAt: null };
+    await expect(createInvitationCode(scope, offer)).resolves.toEqual(answer);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_create_code", {
+      request: { scope, title: "Plans", capabilities: ["comment"], accessEndsAt: null },
+    });
+  });
+
+  it("redeems pasted text and reads the inviter", async () => {
+    const answer = { inviterKey: "a".repeat(43), inviterName: null, verificationCode: "1234 5678" };
+    invokeMock.mockResolvedValue(answer);
+    const { redeemInvitationCode } = await import("./collaboration");
+    await expect(redeemInvitationCode("GANBC-abc")).resolves.toEqual(answer);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_redeem_code", { request: { text: "GANBC-abc" } });
+  });
+
+  it("reads waiting and approved redemptions", async () => {
+    const approved = { ...waiting, state: "approved", verificationCode: null, redeemerName: null };
+    invokeMock.mockResolvedValue([waiting, approved]);
+    const { listPendingApprovals } = await import("./collaboration");
+    const approvals = await listPendingApprovals();
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_pending_approvals", undefined);
+    expect(approvals.map((approval) => approval.state)).toEqual(["redeemed", "approved"]);
+  });
+
+  it.each([
+    ["a malformed code id", { ...waiting, codeId: "XYZ" }],
+    ["an unknown state", { ...waiting, state: "declined" }],
+    ["an unknown scope kind", { ...waiting, scopeKind: "diary" }],
+    ["an unknown capability", { ...waiting, capabilities: ["own"] }],
+    ["a waiting redemption without a verification code", { ...waiting, verificationCode: null }],
+    ["an approved redemption with a verification code", { ...waiting, state: "approved" }],
+  ])("refuses a pending approval with %s", async (_label, value) => {
+    const { parsePendingApprovals } = await import("./collaboration");
+    expect(() => parsePendingApprovals([value])).toThrow();
+  });
+
+  it.each([
+    ["a malformed id", { id: "XYZ", text: "t", expiresAt: null }],
+    ["a missing text", { id: waiting.codeId, expiresAt: null }],
+  ])("refuses an issued code with %s", async (_label, value) => {
+    const { parseIssuedCode } = await import("./collaboration");
+    expect(() => parseIssuedCode(value)).toThrow();
+  });
+
+  it("refuses a redeemed code without a verification code", async () => {
+    const { parseRedeemedCode } = await import("./collaboration");
+    expect(() => parseRedeemedCode({ inviterKey: "a", inviterName: null })).toThrow();
+  });
+
+  it("returns the invitation an approval issued and nothing for a decline", async () => {
+    const invitation = { id: issued.id, expiresAt: null, delivered: true, text: "ganbaru-invite:abc" };
+    invokeMock.mockResolvedValueOnce(invitation).mockResolvedValueOnce(null);
+    const { answerCodeRedemption } = await import("./collaboration");
+    await expect(answerCodeRedemption(waiting.codeId, true)).resolves.toEqual(invitation);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_approve", {
+      request: { codeId: waiting.codeId, approve: true },
+    });
+    await expect(answerCodeRedemption(waiting.codeId, false)).resolves.toBeNull();
+  });
+
+  it("surfaces an invalid code as its own refusal", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "invalid_code", message: "not a code" });
+    const { redeemInvitationCode } = await import("./collaboration");
+    await expect(redeemInvitationCode("nonsense")).rejects.toMatchObject({ code: "invalid_code" });
+  });
+});
+
+describe("ownership transfer offers", () => {
+  const received = {
+    offerId: "fedcba9876543210fedcba9876543210",
+    direction: "received",
+    state: "open",
+    spaceId: "0123456789abcdef0123456789abcdef",
+    scopeKind: "project",
+    rootKey: "p1",
+    ownerKey: "a".repeat(43),
+    candidateKey: "b".repeat(43),
+    otherName: "Ada",
+    offeredAt: "2026-11-25T10:00:00.000Z",
+    expiresAt: "2026-12-02T10:00:00.000Z",
+  };
+
+  it("lists sent and received offers", async () => {
+    const sent = { ...received, direction: "sent", state: "accepted", scopeKind: null, rootKey: null };
+    invokeMock.mockResolvedValue([received, sent]);
+    const { listTransferOffers } = await import("./collaboration");
+    const offers = await listTransferOffers();
+    expect(invokeMock).toHaveBeenCalledWith("collaboration_transfer_offers", undefined);
+    expect(offers.map((offer) => [offer.direction, offer.state])).toEqual([
+      ["received", "open"],
+      ["sent", "accepted"],
+    ]);
+  });
+
+  it.each([
+    ["a malformed offer id", { ...received, offerId: "XYZ" }],
+    ["an unknown direction", { ...received, direction: "forwarded" }],
+    ["an unknown state", { ...received, state: "taken" }],
+    ["a root key without its scope kind", { ...received, scopeKind: null }],
+    ["a scope kind without its root key", { ...received, rootKey: null }],
+    ["a missing owner key", { ...received, ownerKey: undefined }],
+  ])("refuses an offer with %s", async (_label, value) => {
+    const { parseTransferOffers } = await import("./collaboration");
+    expect(() => parseTransferOffers([value])).toThrow();
+  });
+
+  it("sends the offer and the answer with their requests", async () => {
+    invokeMock.mockResolvedValue(null);
+    const { answerTransferOffer, transferOwnership } = await import("./collaboration");
+    await transferOwnership({ kind: "project", rootKey: "p1" }, "b".repeat(43));
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_transfer_ownership", {
+      request: { scope: { kind: "project", rootKey: "p1" }, personKey: "b".repeat(43) },
+    });
+    await answerTransferOffer(received.offerId, false);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_answer_transfer", {
+      request: { offerId: received.offerId, accept: false },
+    });
+  });
 });

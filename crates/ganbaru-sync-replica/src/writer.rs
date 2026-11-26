@@ -608,6 +608,12 @@ impl SpaceFiles {
         self.space_directory().join("anchor.json")
     }
 
+    /// The desktop an ownership transfer offered the space to, with where this device dials
+    /// it.
+    pub fn transfer_hint_path(&self) -> PathBuf {
+        self.space_directory().join("transfer.json")
+    }
+
     /// The discovery keys the log names and when this device first saw the current one.
     pub fn discovery_keys_path(&self) -> PathBuf {
         self.space_directory().join("discovery.json")

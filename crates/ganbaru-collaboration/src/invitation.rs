@@ -45,7 +45,8 @@ pub const INVITATION_TEXT_PREFIX: &str = "GANBI-";
 /// Length of an invitation id.
 pub const INVITATION_ID_BYTES: usize = 16;
 
-const ENDPOINT_LIST_BYTES: usize = 1 + MAX_ANCHOR_ENDPOINTS * (1 + MAX_SERVER_ENDPOINT_BYTES);
+pub(crate) const ENDPOINT_LIST_BYTES: usize =
+    1 + MAX_ANCHOR_ENDPOINTS * (1 + MAX_SERVER_ENDPOINT_BYTES);
 const RELAY_BYTES: usize =
     1 + 1 + 1 + MAX_SERVER_ENDPOINTS * (1 + MAX_SERVER_ENDPOINT_BYTES) + TLS_FINGERPRINT_BYTES;
 
@@ -395,14 +396,17 @@ fn validate_server(server: &Server) -> Result<(), CollaborationError> {
     Ok(())
 }
 
-fn write_endpoints(writer: &mut Writer, endpoints: &[String]) {
+pub(crate) fn write_endpoints(writer: &mut Writer, endpoints: &[String]) {
     writer.u8(u8::try_from(endpoints.len()).unwrap_or(u8::MAX));
     for endpoint in endpoints {
         writer.bytes_u8(endpoint.as_bytes());
     }
 }
 
-fn read_endpoints(reader: &mut Reader<'_>, max: usize) -> Result<Vec<String>, CollaborationError> {
+pub(crate) fn read_endpoints(
+    reader: &mut Reader<'_>,
+    max: usize,
+) -> Result<Vec<String>, CollaborationError> {
     let count = usize::from(reader.u8()?);
     if count > max {
         return Err(CodecError::Bounds("endpoints").into());

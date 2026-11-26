@@ -25,8 +25,8 @@ use crate::service::transport::{MemberTransport, SyncDialer};
 use crate::writer::{SpaceFiles, SyncFiles};
 use ganbaru_collaboration::JoinStatus;
 use ganbaru_collaboration::{
-    CollaborationRecords, Join, JoinPhase, JoinRecord, LogAnchor, RecordKind, StoredRecord,
-    join_row,
+    CollaborationRecords, Join, JoinEnd, JoinPhase, JoinRecord, LogAnchor, RecordKind,
+    StoredRecord, join_row,
 };
 use ganbaru_handoff::dial::validate_dial_endpoint;
 use ganbaru_handoff::pairing::PairingManager;
@@ -536,6 +536,16 @@ impl JoinSteps for LinkSteps<'_> {
     }
 
     async fn save(&self, record: &JoinRecord) -> Result<(), String> {
+        if matches!(
+            record.status,
+            JoinStatus::Ended(JoinEnd::Lapsed | JoinEnd::Refused)
+        ) && self.log_anchor(record.space).await?.is_none()
+        {
+            let stored = load_records(self.pool).await?;
+            if !ends_person_join(stored.joins.get(&record.invitation)) {
+                return Ok(());
+            }
+        }
         let mut conn = self.conn().await?;
         upsert(&mut conn, &join_row(record)).await.map(|_| ())
     }
@@ -610,22 +620,33 @@ pub fn purge_refusal_message(refusal: PurgeRefusal) -> String {
     }
 }
 
-/// The spaces whose join on `device_id` ended and that no open join of the device names
-/// again: the join was refused, removed, left, or lapsed. Such a space seals, exchanges, and
-/// serves nothing on the device, and every pass purges it until the purge succeeds.
+/// Whether a lapse or refusal seen by a device that does not hold the space may end the
+/// person's join stored as `stored`. Another device of the person that recorded the join as
+/// joined was the one the inviter enrolled, so the losing device of a double acceptance
+/// leaves that join to it.
+fn ends_person_join(stored: Option<&JoinRecord>) -> bool {
+    !stored.is_some_and(|record| matches!(record.status, JoinStatus::Joined { .. }))
+}
+
+/// The spaces whose join ended for `device_id` and that no open join names again. A join
+/// record belongs to the person and names whichever device last drove it, so an end counts
+/// here when the record names this device (refused, lapsed, removed, or left), or when it ends
+/// the person's access whatever device it names (removed or left): a sibling's removal or
+/// leave reaches every device of the person, while a sibling's refusal or lapse concerns that
+/// sibling alone. Such a space seals, exchanges, and serves nothing on the device, and every
+/// pass purges it until the purge succeeds.
 pub fn ended_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<SpaceId> {
-    let mine = || {
-        stored
-            .joins
-            .values()
-            .filter(move |record| record.device == device_id)
-    };
-    let open: BTreeSet<SpaceId> = mine()
+    let records = || stored.joins.values();
+    let open: BTreeSet<SpaceId> = records()
         .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
         .map(|record| record.space)
         .collect();
-    mine()
-        .filter(|record| matches!(record.status, JoinStatus::Ended(_)))
+    records()
+        .filter(|record| match record.status {
+            JoinStatus::Ended(JoinEnd::Removed | JoinEnd::Left) => true,
+            JoinStatus::Ended(JoinEnd::Refused | JoinEnd::Lapsed) => record.device == device_id,
+            JoinStatus::Waiting | JoinStatus::Joined { .. } => false,
+        })
         .map(|record| record.space)
         .filter(|space| !open.contains(space))
         .collect()

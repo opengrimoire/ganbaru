@@ -108,7 +108,8 @@ impl JoinStatus {
 pub struct JoinRecord {
     /// The accepted invitation, which keys the record.
     pub invitation: InvitationId,
-    /// Handoff device id of the device that accepted, the only device that drives the join.
+    /// Handoff device id of the device that accepted. Another device of the person drives the
+    /// join too when it holds its own acceptance of the invitation or the space.
     pub device: String,
     /// The shared space.
     pub space: SpaceId,

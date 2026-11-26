@@ -126,3 +126,11 @@ pub const MAX_COLLABORATION_RECORD_BYTES: usize =
 /// Largest encoded state of a collaboration record: its merge rank and tag, and at most one
 /// contact card or anchor description.
 pub const MAX_COLLABORATION_STATE_BYTES: usize = 2 * 1024;
+/// Most ancestors a scope context names above one shared root, nearest first.
+pub const MAX_SCOPE_CONTEXT_ANCESTORS: usize = 4;
+/// Most characters of a scope context title, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_TITLE_CHARS: usize = 200;
+/// Most characters of a scope context icon, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_ICON_CHARS: usize = 128;
+/// Highest palette color slot a scope context names, the Projects palette.
+pub const MAX_SCOPE_CONTEXT_COLOR: u8 = 31;

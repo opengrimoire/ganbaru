@@ -150,7 +150,7 @@ fn the_inbox_bounds_how_many_unknown_senders_it_tracks() {
     let sealed = seal(&request("request-1"), &extra, &mailbox, &recipient, NOW_MS);
     assert_eq!(
         inbox.admit(&sealed, &recipient, NOW_MS, nobody_known),
-        Err(InboxRefusal::Saturated)
+        Err(InboxRefusal::TooManyUnknownSenders)
     );
     // A known sender still gets through.
     let extra_key = extra.public_key();
@@ -285,4 +285,193 @@ fn the_owner_key_is_the_same_on_every_device_and_differs_per_mailbox() {
         person_owner_key(&owner, &first).unwrap().public_key(),
         person_owner_key(&person(2), &first).unwrap().public_key()
     );
+}
+
+fn remembered(ids: impl IntoIterator<Item = (u16, i64)>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (index, expires_at_ms) in ids {
+        let mut id = [0u8; MAILBOX_MESSAGE_ID_BYTES];
+        id[..2].copy_from_slice(&index.to_be_bytes());
+        bytes.extend_from_slice(&id);
+        bytes.extend_from_slice(&expires_at_ms.to_be_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_restored_inbox_refuses_messages_it_admitted_before_the_restart() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sender = person(2);
+    let sealed = seal(&request("request-1"), &sender, &mailbox, &recipient, NOW_MS);
+    let mut inbox = MailboxInbox::new(mailbox);
+    inbox
+        .admit(&sealed, &recipient, NOW_MS, nobody_known)
+        .unwrap();
+    let bytes = inbox.seen_bytes();
+    assert_eq!(bytes.len(), INBOX_SEEN_RECORD_BYTES);
+
+    let mut restored = MailboxInbox::restore(mailbox, &bytes, NOW_MS);
+    assert_eq!(
+        restored.admit(&sealed, &recipient, NOW_MS, nobody_known),
+        Err(InboxRefusal::Replayed)
+    );
+    assert_eq!(restored.seen_bytes(), bytes);
+    // Expired ids are dropped on restore.
+    let lapsed = MailboxInbox::restore(mailbox, &bytes, NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS);
+    assert_eq!(lapsed.tracked(), 0);
+}
+
+#[test]
+fn a_restore_of_bytes_of_another_shape_remembers_nothing() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let good = remembered([(1, NOW_MS + 1), (2, NOW_MS + 1)]);
+    assert_eq!(MailboxInbox::restore(mailbox, &good, NOW_MS).tracked(), 2);
+    let ragged = &good[..good.len() - 1];
+    assert_eq!(MailboxInbox::restore(mailbox, ragged, NOW_MS).tracked(), 0);
+    let over = remembered(
+        (0..=u16::try_from(MAX_INBOX_SEEN_MESSAGES).unwrap()).map(|index| (index, NOW_MS + 1)),
+    );
+    assert!(over.len() > MAX_INBOX_SEEN_BYTES);
+    assert_eq!(MailboxInbox::restore(mailbox, &over, NOW_MS).tracked(), 0);
+}
+
+#[test]
+fn one_contact_cannot_fill_the_inbox_for_other_senders() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let noisy = person(3);
+    let other = person(4);
+    let keys = [noisy.public_key(), other.public_key()];
+    let known = |sender: &PersonPublicKey| keys.contains(sender);
+    let mut inbox = MailboxInbox::new(mailbox);
+    for index in 0..MAX_KNOWN_SENDER_MESSAGES {
+        let sealed = seal(
+            &request(&format!("noisy-{index}")),
+            &noisy,
+            &mailbox,
+            &recipient,
+            NOW_MS,
+        );
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    let over = seal(&request("noisy-over"), &noisy, &mailbox, &recipient, NOW_MS);
+    assert_eq!(
+        inbox.admit(&over, &recipient, NOW_MS, known),
+        Err(InboxRefusal::ContactOverQuota)
+    );
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES);
+    let sealed = seal(&request("other-1"), &other, &mailbox, &recipient, NOW_MS);
+    inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    // The contact's share frees once its messages lapse.
+    let later = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    let fresh = seal(&request("noisy-later"), &noisy, &mailbox, &recipient, later);
+    inbox.admit(&fresh, &recipient, later, known).unwrap();
+}
+
+/// An acceptance sealed from `sender` carrying `body` under a fresh message id.
+fn acceptance(
+    body: &[u8],
+    sender: &PersonKeyPair,
+    mailbox: &MailboxId,
+    recipient: &EncryptionKeyPair,
+) -> SealedMailboxMessage {
+    MailboxMessage::new(
+        MailboxMessageKind::Acceptance,
+        sender.public_key(),
+        NOW_MS,
+        body.to_vec(),
+    )
+    .unwrap()
+    .seal(sender, mailbox, &recipient.public_key())
+    .unwrap()
+}
+
+#[test]
+fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let invitee = person(3);
+    let invitee_key = invitee.public_key();
+    let known = |sender: &PersonPublicKey| *sender == invitee_key;
+    let mut inbox = MailboxInbox::new(mailbox);
+    inbox
+        .admit(
+            &acceptance(b"accepted", &invitee, &mailbox, &recipient),
+            &recipient,
+            NOW_MS,
+            known,
+        )
+        .unwrap();
+    for index in 1..MAX_KNOWN_SENDER_MESSAGES {
+        let sealed = seal(
+            &request(&format!("request-{index}")),
+            &invitee,
+            &mailbox,
+            &recipient,
+            NOW_MS,
+        );
+        inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
+    }
+    for _ in 0..8 {
+        let resent = acceptance(b"accepted", &invitee, &mailbox, &recipient);
+        let message = inbox.admit(&resent, &recipient, NOW_MS, known).unwrap();
+        assert_eq!(message.body, b"accepted");
+    }
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES);
+    // Another acceptance body still counts against the share.
+    assert_eq!(
+        inbox.admit(
+            &acceptance(b"another", &invitee, &mailbox, &recipient),
+            &recipient,
+            NOW_MS,
+            known
+        ),
+        Err(InboxRefusal::ContactOverQuota)
+    );
+    // A sender the application does not know resends past its cap too.
+    let stranger = person(4);
+    for _ in 0..=MAX_UNKNOWN_SENDER_MESSAGES {
+        let resent = acceptance(b"accepted", &stranger, &mailbox, &recipient);
+        inbox
+            .admit(&resent, &recipient, NOW_MS, nobody_known)
+            .unwrap();
+    }
+    assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES + 1);
+    // The repeat lapses with the acceptance it repeats.
+    let later = NOW_MS + MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+    let fresh = MailboxMessage::new(
+        MailboxMessageKind::Acceptance,
+        invitee_key,
+        later,
+        b"accepted".to_vec(),
+    )
+    .unwrap()
+    .seal(&invitee, &mailbox, &recipient.public_key())
+    .unwrap();
+    inbox.admit(&fresh, &recipient, later, known).unwrap();
+    assert_eq!(inbox.tracked(), 1);
+}
+
+#[test]
+fn a_saturated_inbox_refuses_even_known_senders_until_ids_lapse() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let friend = person(3);
+    let friend_key = friend.public_key();
+    let known = |sender: &PersonPublicKey| *sender == friend_key;
+    let expires = NOW_MS + 60_000;
+    let full = remembered(
+        (0..u16::try_from(MAX_INBOX_SEEN_MESSAGES).unwrap()).map(|index| (index, expires)),
+    );
+    let mut inbox = MailboxInbox::restore(mailbox, &full, NOW_MS);
+    assert_eq!(inbox.tracked(), MAX_INBOX_SEEN_MESSAGES);
+    let sealed = seal(&request("request-1"), &friend, &mailbox, &recipient, NOW_MS);
+    assert_eq!(
+        inbox.admit(&sealed, &recipient, NOW_MS, known),
+        Err(InboxRefusal::Saturated)
+    );
+    // The same message is admitted once the remembered ids lapse.
+    inbox.admit(&sealed, &recipient, expires, known).unwrap();
+    assert_eq!(inbox.tracked(), 1);
 }

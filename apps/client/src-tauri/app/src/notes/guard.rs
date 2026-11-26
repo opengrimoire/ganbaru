@@ -1,0 +1,455 @@
+//! Capability checks a Notes command runs before it writes.
+//!
+//! A Notes row in a shared space changes only when the person's access in that space allows
+//! it. The anchor judges every sealed change, and the local seal drops a change the person may
+//! not make, but the dropped change would still stay in the local domain rows and leave this
+//! device out of step with the space. These checks refuse the command first, so a refused
+//! change never touches the vault.
+//!
+//! The check resolves each named row's home through the same scope rules the seal uses, read
+//! from the domain rows so a row created and not yet sealed resolves too. A row in the personal
+//! space needs nothing. A row in an active space needs the person's active entry with the
+//! capability the write asks for. A row in a space this device is still binding is let through,
+//! as the seal holds its change until the binding finishes and judges it then; only the device
+//! that began the share holds such a binding. A row whose home cannot be confirmed is refused.
+
+use ganbaru_collaboration::{MemberStatus, members_of_space};
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync::Engine;
+use ganbaru_sync::manifest::vault::notes as tables;
+use ganbaru_sync::manifest::vault::projects::PROJECTS_TABLE;
+use ganbaru_sync::scope::{Home, Resolver};
+use ganbaru_sync_contracts::{Capabilities, ScopeKind, SpaceId, TableId};
+use sqlx::SqlitePool;
+
+/// Refusal for a person whose access in the space does not allow the change.
+pub(crate) const NOT_PERMITTED: &str = "your access to this shared space does not allow the change";
+/// Refusal for a row whose space cannot be confirmed.
+pub(crate) const UNRESOLVED: &str =
+    "the space this belongs to could not be confirmed, so the change was refused";
+/// Refusal for a shared row on a device without the person identity.
+pub(crate) const NO_IDENTITY: &str = "the person identity is not ready";
+
+/// What a command does to the rows it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteWrite {
+    /// Changes content: blocks, titles, properties, databases, templates, or aliases.
+    Content,
+    /// Adds or changes a comment, a reaction, a thread, or a suggestion.
+    Comment,
+    /// Accepts or rejects a suggestion.
+    Decide,
+    /// Moves, trashes, restores, archives, or deletes a row. When the row is itself the root of
+    /// its space, this changes the space and needs space management.
+    Placement,
+}
+
+/// One row a command writes or writes under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    table: TableId,
+    key: String,
+}
+
+impl Item {
+    fn of(table: TableId, key: &str) -> Self {
+        Self {
+            table,
+            key: key.trim().to_string(),
+        }
+    }
+
+    /// A Notes page.
+    pub(crate) fn page(id: &str) -> Self {
+        Self::of(tables::PAGES_TABLE, id)
+    }
+
+    /// A Notes folder.
+    pub(crate) fn folder(id: &str) -> Self {
+        Self::of(tables::FOLDERS_TABLE, id)
+    }
+
+    /// A Notes block.
+    pub(crate) fn block(id: &str) -> Self {
+        Self::of(tables::BLOCKS_TABLE, id)
+    }
+
+    /// A Notes database.
+    pub(crate) fn database(id: &str) -> Self {
+        Self::of(tables::DATABASES_TABLE, id)
+    }
+
+    /// A Notes data source.
+    pub(crate) fn data_source(id: &str) -> Self {
+        Self::of(tables::DATA_SOURCES_TABLE, id)
+    }
+
+    /// A database view.
+    pub(crate) fn view(id: &str) -> Self {
+        Self::of(tables::VIEWS_TABLE, id)
+    }
+
+    /// A page template.
+    pub(crate) fn page_template(id: &str) -> Self {
+        Self::of(tables::PAGE_TEMPLATES_TABLE, id)
+    }
+
+    /// A data source template.
+    pub(crate) fn data_source_template(id: &str) -> Self {
+        Self::of(tables::DATA_SOURCE_TEMPLATES_TABLE, id)
+    }
+
+    /// A comment thread.
+    pub(crate) fn thread(id: &str) -> Self {
+        Self::of(tables::THREADS_TABLE, id)
+    }
+
+    /// A comment.
+    pub(crate) fn comment(id: &str) -> Self {
+        Self::of(tables::COMMENTS_TABLE, id)
+    }
+
+    /// A suggestion.
+    pub(crate) fn suggestion(id: &str) -> Self {
+        Self::of(tables::SUGGESTIONS_TABLE, id)
+    }
+
+    /// A project, for Notes rows created at a project's top level.
+    pub(crate) fn project(id: &str) -> Self {
+        Self::of(PROJECTS_TABLE, id)
+    }
+
+    /// The root kind this row would be recorded as, for rows that can be a space root.
+    fn root_kind(&self) -> Option<ScopeKind> {
+        match self.table {
+            table if table == tables::PAGES_TABLE => Some(ScopeKind::NotesPage),
+            table if table == tables::FOLDERS_TABLE => Some(ScopeKind::NotesFolder),
+            _ => None,
+        }
+    }
+}
+
+/// The parent row a page or block names, when it names one.
+pub(crate) fn parent_item(parent: &ganbaru_notes::models::NoteParent) -> Option<Item> {
+    use ganbaru_notes::models::NoteParent;
+    match parent {
+        NoteParent::Workspace { .. } => None,
+        NoteParent::PageId { page_id } => Some(Item::page(page_id)),
+        NoteParent::BlockId { block_id } => Some(Item::block(block_id)),
+        NoteParent::DataSourceId { data_source_id } => Some(Item::data_source(data_source_id)),
+    }
+}
+
+/// The thread or the commented row a new comment writes under.
+pub(crate) fn comment_target(request: &ganbaru_notes::models::NoteCommentCreate) -> Vec<Item> {
+    request
+        .discussion_id
+        .as_deref()
+        .map(Item::thread)
+        .into_iter()
+        .chain(request.parent.as_ref().and_then(parent_item))
+        .collect()
+}
+
+/// The blocks a new database block is placed after or replaces, with its parent.
+pub(crate) fn database_placement(
+    parent: Option<&ganbaru_notes::models::NoteParent>,
+    after_block_id: Option<&str>,
+    replace_block_id: Option<&str>,
+) -> Vec<Item> {
+    parent
+        .and_then(parent_item)
+        .into_iter()
+        .chain(after_block_id.map(Item::block))
+        .chain(replace_block_id.map(Item::block))
+        .collect()
+}
+
+/// The rows a new or moved page or block lands under: its parent, folder, and project.
+pub(crate) fn under(
+    parent: Option<&ganbaru_notes::models::NoteParent>,
+    folder_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Vec<Item> {
+    parent
+        .and_then(parent_item)
+        .into_iter()
+        .chain(folder_id.map(Item::folder))
+        .chain(project_id.map(Item::project))
+        .collect()
+}
+
+/// The rows a layout change writes: the data source, and the database and view it is shown
+/// through when named, since a linked view lives in its own database's space.
+pub(crate) fn view_rows(
+    data_source_id: &str,
+    database_id: Option<&str>,
+    view_id: Option<&str>,
+) -> Vec<Item> {
+    std::iter::once(Item::data_source(data_source_id))
+        .chain(database_id.map(Item::database))
+        .chain(view_id.map(Item::view))
+        .collect()
+}
+
+/// The rows a page lives under, read from its stored parent columns, for a command that adds a
+/// sibling next to it. A missing page has none.
+pub(crate) async fn page_container(pool: &SqlitePool, page_id: &str) -> Result<Vec<Item>, String> {
+    type Parents = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let row: Option<Parents> = sqlx::query_as(
+        "SELECT child_block_id, parent_data_source_id, parent_row_page_id, folder_id, project_id
+         FROM notes_pages WHERE id = ?",
+    )
+    .bind(page_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("read Notes page parents: {error}"))?;
+    let Some((block, data_source, row_page, folder, project)) = row else {
+        return Ok(Vec::new());
+    };
+    Ok(block
+        .map(|id| Item::block(&id))
+        .into_iter()
+        .chain(data_source.map(|id| Item::data_source(&id)))
+        .chain(row_page.map(|id| Item::page(&id)))
+        .chain(folder.map(|id| Item::folder(&id)))
+        .chain(project.map(|id| Item::project(&id)))
+        .collect())
+}
+
+/// Refuses unless this person may make `write` to every row of `items`.
+pub(crate) async fn require(
+    pool: &SqlitePool,
+    items: &[Item],
+    write: NoteWrite,
+) -> Result<(), String> {
+    let needs = needs(pool, items, write).await?;
+    if needs.is_empty() {
+        return Ok(());
+    }
+    let own = own_person(pool).await?;
+    check_needs(pool, &needs, own.as_ref(), now_ms()).await
+}
+
+/// Whether this person may make `write` to every row of `items`. Only a failure to read the
+/// vault is an error, so a caller can skip the rows it may not change.
+pub(crate) async fn allows(
+    pool: &SqlitePool,
+    items: &[Item],
+    write: NoteWrite,
+) -> Result<bool, String> {
+    let needs = match needs(pool, items, write).await {
+        Ok(needs) => needs,
+        Err(error) if is_refusal(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if needs.is_empty() {
+        return Ok(true);
+    }
+    let own = own_person(pool).await?;
+    match check_needs(pool, &needs, own.as_ref(), now_ms()).await {
+        Ok(()) => Ok(true),
+        Err(error) if is_refusal(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `item` lives in the same space as any row of `others`, for a rule kept per space
+/// such as page names. A space still binding counts as the space it binds, and a row of
+/// `others` whose home cannot be confirmed counts as elsewhere, since the engine's repair
+/// still keeps one value per space once it resolves. Refuses when `item` itself cannot be
+/// placed.
+pub(crate) async fn shares_space_with(
+    pool: &SqlitePool,
+    item: &Item,
+    others: &[Item],
+) -> Result<bool, String> {
+    if others.is_empty() {
+        return Ok(false);
+    }
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes space check: {error}"))?;
+    let mut space_of = async |item: &Item| {
+        resolver
+            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .await
+            .map(|home| match home {
+                Home::Personal => Some(None),
+                Home::Space(space) | Home::Pending(space) => Some(Some(space)),
+                Home::Unresolved(_) => None,
+            })
+            .map_err(|error| format!("resolve Notes space: {error}"))
+    };
+    let Some(own) = space_of(item).await? else {
+        return Err(UNRESOLVED.to_string());
+    };
+    for other in others {
+        if space_of(other).await? == Some(own) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A shared root a row lives under, as the frontend capability guard names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SharedRoot {
+    /// Scope kind of the root row.
+    pub(crate) kind: String,
+    /// Key of the root row.
+    pub(crate) root_key: String,
+}
+
+/// The shared roots of the space `item` lives in, empty for a personal row, so an editor
+/// opens read-only only under a shared root and judges it with the person's access there. A
+/// row whose home cannot be confirmed is refused, so the editor fails closed.
+pub(crate) async fn shared_roots_of(
+    pool: &SqlitePool,
+    item: &Item,
+) -> Result<Vec<SharedRoot>, String> {
+    let engine = Engine::vault();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes space read: {error}"))?;
+    let home = Resolver::new()
+        .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+        .await
+        .map_err(|error| format!("resolve Notes space: {error}"))?;
+    let space = match home {
+        Home::Personal => return Ok(Vec::new()),
+        Home::Space(space) | Home::Pending(space) => space,
+        Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
+    };
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT scope_kind, root_key FROM sync_scopes WHERE space_id = ?
+         ORDER BY scope_kind, root_key",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| format!("read Notes shared roots: {error}"))?;
+    if rows.is_empty() {
+        return Err(UNRESOLVED.to_string());
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(kind, root_key)| SharedRoot { kind, root_key })
+        .collect())
+}
+
+fn is_refusal(error: &str) -> bool {
+    [NOT_PERMITTED, UNRESOLVED, NO_IDENTITY].contains(&error)
+}
+
+/// The capability each shared space asks for, with personal rows and rows of a space still
+/// binding left out. Refuses a row whose home cannot be confirmed.
+async fn needs(
+    pool: &SqlitePool,
+    items: &[Item],
+    write: NoteWrite,
+) -> Result<Vec<(SpaceId, Capabilities)>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes access check: {error}"))?;
+    let mut needs: Vec<(SpaceId, Capabilities)> = Vec::new();
+    for item in items {
+        let home = resolver
+            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .await
+            .map_err(|error| format!("resolve Notes access: {error}"))?;
+        let space = match home {
+            Home::Personal | Home::Pending(_) => continue,
+            Home::Space(space) => space,
+            Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
+        };
+        let capability = capability(write, is_space_root(&mut conn, item).await?);
+        match needs.iter_mut().find(|(known, _)| *known == space) {
+            Some((_, held)) => *held = held.union(capability),
+            None => needs.push((space, capability)),
+        }
+    }
+    Ok(needs)
+}
+
+/// The capability `write` asks for, given whether the row is the root of its space.
+pub(crate) fn capability(write: NoteWrite, space_root: bool) -> Capabilities {
+    match write {
+        NoteWrite::Content | NoteWrite::Decide => Capabilities::EDIT_NOTES,
+        NoteWrite::Comment => Capabilities::COMMENT,
+        NoteWrite::Placement if space_root => Capabilities::MANAGE_SPACE,
+        NoteWrite::Placement => Capabilities::EDIT_NOTES,
+    }
+}
+
+async fn is_space_root(conn: &mut sqlx::SqliteConnection, item: &Item) -> Result<bool, String> {
+    let Some(kind) = item.root_kind() else {
+        return Ok(false);
+    };
+    sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM sync_scopes WHERE scope_kind = ? AND root_key = ? AND state = 'active'",
+    )
+    .bind(kind.as_str())
+    .bind(&item.key)
+    .fetch_optional(&mut *conn)
+    .await
+    .map(|row| row.is_some())
+    .map_err(|error| format!("read Notes space root: {error}"))
+}
+
+/// Refuses unless `own` holds an active entry granting the capability in every space.
+async fn check_needs(
+    pool: &SqlitePool,
+    needs: &[(SpaceId, Capabilities)],
+    own: Option<&PersonPublicKey>,
+    now_ms: i64,
+) -> Result<(), String> {
+    let own = own.ok_or_else(|| NO_IDENTITY.to_string())?;
+    for (space, capability) in needs {
+        let members = members_of_space(pool, space, now_ms)
+            .await
+            .map_err(|error| format!("read Notes space access: {error}"))?;
+        let permitted = members.iter().any(|member| {
+            member.person == *own
+                && member.status == MemberStatus::Active
+                && member.capabilities.grants(*capability)
+        });
+        if !permitted {
+            return Err(NOT_PERMITTED.to_string());
+        }
+    }
+    Ok(())
+}
+
+async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
+    let key: Option<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| format!("read person identity: {error}"))?;
+    Ok(key.and_then(|key| PersonPublicKey::from_text(&key).ok()))
+}
+
+fn now_ms() -> i64 {
+    crate::vault::now_utc().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests;

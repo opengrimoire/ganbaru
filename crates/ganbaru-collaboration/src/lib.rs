@@ -34,6 +34,7 @@ mod scope_context;
 mod scopes;
 mod space_read;
 mod store;
+mod transfer;
 mod wire;
 
 #[cfg(test)]
@@ -88,4 +89,9 @@ pub use space_read::{
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,
     received_row,
+};
+pub use transfer::{
+    MAX_TRANSFER_ANSWER_BYTES, TRANSFER_OFFER_BYTES, TRANSFER_OFFER_ID_BYTES, TakingDevice,
+    TransferAnswer, TransferOffer, TransferOfferId, read_transfer_answer, read_transfer_offer,
+    transfer_answer_message, transfer_answer_offer, transfer_offer_message,
 };

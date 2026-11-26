@@ -6,12 +6,16 @@
 //! spaces stays in the sync service, which these commands only ask.
 
 #[cfg(desktop)]
+pub(crate) mod codes;
+#[cfg(desktop)]
 pub(crate) mod commands;
 pub(crate) mod mailbox;
 #[cfg(desktop)]
 mod pass;
 #[cfg(desktop)]
 pub(crate) mod scoped;
+#[cfg(desktop)]
+pub(crate) mod transfer;
 
 #[cfg(desktop)]
 use serde::Serialize;
@@ -61,8 +65,6 @@ pub enum CollaborationError {
     NoMailbox(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
-    /// The request is understood but this build has no path to carry it out yet.
-    Unavailable(String),
     /// Any other failure, with its context.
     Failed(String),
 }

@@ -139,7 +139,6 @@ fn code(error: CollaborationError) -> &'static str {
         CollaborationError::NotPermitted(_) => "not_permitted",
         CollaborationError::NoMailbox(_) => "no_mailbox",
         CollaborationError::HasChildSpaces(_) => "has_child_spaces",
-        CollaborationError::Unavailable(_) => "unavailable",
         CollaborationError::Refused(_) => "refused",
         CollaborationError::InvalidRequest(_) => "invalid_request",
         _ => "other",
@@ -442,7 +441,7 @@ async fn transfer_refuses_a_space_with_child_spaces() {
     assert_eq!(transfer(2, 3).await, Err("not_permitted"));
     assert_eq!(transfer(1, 1).await, Err("refused"));
     assert_eq!(transfer(1, 4).await, Err("refused"), "expired candidate");
-    assert_eq!(transfer(1, 3).await, Err("unavailable"));
+    assert_eq!(transfer(1, 3).await, Ok(shared));
     insert_space(&pool, space(7), Some(shared), true).await;
     assert_eq!(transfer(1, 3).await, Err("has_child_spaces"));
 }

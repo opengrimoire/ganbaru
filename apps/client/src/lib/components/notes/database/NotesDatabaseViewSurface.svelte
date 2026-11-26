@@ -93,6 +93,7 @@
     onCopyViewLink,
     onOpenFullPage,
     editingLocked = false,
+    lockEditable = true,
     onEditingLockChange = () => {},
     onSavingChange = () => {},
     onReady = () => {},
@@ -115,6 +116,8 @@
     /** Opens this database alone in the note pane, keeping the selected view. */
     onOpenFullPage?: () => void;
     editingLocked?: boolean;
+    /** False on a page the person may not edit: the lock switch and new row controls are hidden. */
+    lockEditable?: boolean;
     onEditingLockChange?: (locked: boolean) => void;
     onSavingChange?: (saving: boolean) => void;
     onReady?: () => void;
@@ -333,7 +336,7 @@
   }
 
   async function toggleEditingLock(): Promise<void> {
-    if (!databaseId || selectionDisabled) return;
+    if (!databaseId || selectionDisabled || !lockEditable) return;
     busy = true;
     viewError = null;
     try {
@@ -747,12 +750,14 @@
     </div>
   {/if}
   {@render sourcePage()}
+  {#if lockEditable}
   <label class="flex min-h-(--panel-row-height) w-full min-w-0 cursor-pointer items-center gap-2 px-2" aria-busy={selectionDisabled} use:settingsRowSwitch>
     {#if editingLocked}<Lock class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />{:else}<LockOpen class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />{/if}
     <span class="min-w-0 flex-1 truncate">{t("notes.databaseLockLayout")}</span>
     <Switch size="compact" checked={editingLocked} ariaLabel={t("notes.databaseEditingLock")} onChange={() => { void toggleEditingLock(); }} />
   </label>
-  {#if editingLocked}<p class="px-2 py-1 text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
+  {/if}
+  {#if editingLocked && lockEditable}<p class="px-2 py-1 text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
   <CollectionMenuSeparator />
 {/snippet}
 
@@ -919,6 +924,7 @@
     </CollectionMenu>
   </div>
   <button bind:this={settingsAnchor} type="button" class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" class:bg-accent={viewSettingsOpen} aria-label={t("notes.databaseViewSettings")} aria-haspopup="dialog" aria-expanded={viewSettingsOpen} title={t("notes.databaseViewSettings")} onclick={() => { viewSettingsOpen = !viewSettingsOpen; }}><SlidersHorizontal class="size-4" aria-hidden="true" /></button>
+  {#if lockEditable}
   <div class="inline-flex shrink-0 items-center rounded-md bg-primary">
     <button type="button" class="min-h-8 rounded-l-md px-3 text-[0.866667rem] font-medium text-primary-foreground hover:bg-primary/90" disabled={busy} onclick={() => { void createNewRow(); }}>{t("notes.databaseNew")}</button>
     <span class="h-5 w-px bg-primary-foreground/25" aria-hidden="true"></span>
@@ -940,6 +946,7 @@
       </div>
     </CollectionMenu>
   </div>
+  {/if}
 </div>
 
 {#if pendingDeleteView}

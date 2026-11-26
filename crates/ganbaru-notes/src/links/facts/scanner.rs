@@ -1,6 +1,4 @@
-use crate::links::{
-    LocalLinkResolver, block_id_from_local_notes_url, page_ids_from_local_notes_url,
-};
+use crate::links::{PageLinks, block_id_from_local_notes_url, page_ids_from_local_notes_url};
 use serde_json::Value;
 
 pub(super) struct ScannedReference {
@@ -22,7 +20,7 @@ pub(super) enum ScannedTarget {
 
 pub(super) fn collect_json_references(
     value: &Value,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: PageLinks<'_>,
 ) -> Vec<ScannedReference> {
     let mut references = Vec::new();
     collect_value_references(value, link_resolver, &mut references);
@@ -42,7 +40,7 @@ pub(super) fn external_url_reference(
 
 fn collect_value_references(
     value: &Value,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: PageLinks<'_>,
     references: &mut Vec<ScannedReference>,
 ) {
     match value {
@@ -136,7 +134,7 @@ fn push_url_references(
     references: &mut Vec<ScannedReference>,
     url: &str,
     label: &str,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: PageLinks<'_>,
 ) {
     let label = label.trim().chars().take(200).collect::<String>();
     if url.contains("#notes?") {

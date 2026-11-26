@@ -1,3 +1,4 @@
+use super::spaces::{PageSpace, page_spaces};
 use crate::models::NotePageAliasRow;
 use crate::validation::require_uuid;
 use serde_json::Value;
@@ -48,28 +49,60 @@ pub async fn local_link_resolver(pool: &SqlitePool) -> Result<LocalLinkResolver,
     .await
     .map_err(|e| format!("load notes page aliases for local links: {e}"))?;
 
+    let page_spaces = page_spaces(pool).await?;
     let mut active_page_ids = HashSet::new();
-    let mut title_targets = HashMap::<String, Option<String>>::new();
+    let mut title_targets = HashMap::<NameKey, Option<String>>::new();
     for row in rows {
         active_page_ids.insert(row.id.clone());
+        let Some(space) = page_spaces.get(&row.id).cloned().flatten() else {
+            continue;
+        };
         if let Some(normalized) = normalize_alias(&row.title) {
-            insert_ambiguous_target(&mut title_targets, normalized, row.id);
+            insert_ambiguous_target(&mut title_targets, (space, normalized), row.id);
         }
     }
-    let alias_targets = aliases
-        .into_iter()
-        .map(|row| (row.normalized_alias, row.page_id))
-        .collect();
+    let alias_targets = preferred_alias_targets(aliases, &page_spaces);
     Ok(LocalLinkResolver {
         active_page_ids,
+        page_spaces,
         alias_targets,
         title_targets,
     })
 }
 
-pub fn page_ids_from_local_notes_url(url: &str, resolver: &LocalLinkResolver) -> Vec<String> {
-    resolver
-        .resolve_url(url)
+/// A normalized name within the space that holds it.
+type NameKey = (PageSpace, String);
+
+/// Maps each normalized name to one page per space. Names are unique per space, not per
+/// vault, so the same name can stand in two spaces; within a space the earliest created name
+/// wins, with the lowest row id as the tie break, so every device holding the space resolves
+/// the same link to the same page. A page whose space cannot be known holds no name.
+fn preferred_alias_targets(
+    mut aliases: Vec<NotePageAliasRow>,
+    page_spaces: &HashMap<String, Option<PageSpace>>,
+) -> HashMap<NameKey, String> {
+    aliases.sort_by(|left, right| {
+        (&left.created_time, &left.id).cmp(&(&right.created_time, &right.id))
+    });
+    let mut targets = HashMap::with_capacity(aliases.len());
+    for row in aliases {
+        let Some(space) = page_spaces.get(&row.page_id).cloned().flatten() else {
+            continue;
+        };
+        targets
+            .entry((space, row.normalized_alias))
+            .or_insert(row.page_id);
+    }
+    targets
+}
+
+/// The pages a local Notes link resolved through `links` points to. A link by name resolves
+/// only to a page in the source page's own space, so a link in a shared page never reaches a
+/// personal page of the reader and every member resolves it alike.
+pub fn page_ids_from_local_notes_url(url: &str, links: PageLinks<'_>) -> Vec<String> {
+    links
+        .resolver
+        .resolve_url(url, links.source_page_id)
         .page_id
         .into_iter()
         .collect::<Vec<_>>()
@@ -79,16 +112,19 @@ pub fn block_id_from_local_notes_url(url: &str) -> Option<String> {
     query_value(url, "block").and_then(|value| canonical_notes_id(&value))
 }
 
+/// The local Notes links in `value` that resolve through `links` to no page.
 pub(super) fn unresolved_candidates(
     value: &Value,
-    resolver: &LocalLinkResolver,
+    links: PageLinks<'_>,
 ) -> Vec<UnresolvedCandidate> {
     let mut candidates = Vec::new();
     collect_local_link_candidates(value, &mut candidates);
     candidates
         .into_iter()
         .filter_map(|candidate| {
-            let resolution = resolver.resolve_url(&candidate.raw_url);
+            let resolution = links
+                .resolver
+                .resolve_url(&candidate.raw_url, links.source_page_id);
             let target = resolution.unresolved_target?;
             Some(UnresolvedCandidate {
                 raw_url: candidate.raw_url,
@@ -167,8 +203,8 @@ fn push_local_link_candidate(candidates: &mut Vec<LocalLinkCandidate>, url: &str
 }
 
 fn insert_ambiguous_target(
-    targets: &mut HashMap<String, Option<String>>,
-    normalized: String,
+    targets: &mut HashMap<NameKey, Option<String>>,
+    normalized: NameKey,
     page_id: String,
 ) {
     match targets.get_mut(&normalized) {
@@ -260,12 +296,28 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 pub struct LocalLinkResolver {
     active_page_ids: HashSet<String>,
-    alias_targets: HashMap<String, String>,
-    title_targets: HashMap<String, Option<String>>,
+    page_spaces: HashMap<String, Option<PageSpace>>,
+    alias_targets: HashMap<NameKey, String>,
+    title_targets: HashMap<NameKey, Option<String>>,
+}
+
+/// The local link resolver read for links written on one page, whose space names resolve in.
+#[derive(Clone, Copy)]
+pub struct PageLinks<'a> {
+    resolver: &'a LocalLinkResolver,
+    source_page_id: &'a str,
 }
 
 impl LocalLinkResolver {
-    fn resolve_url(&self, url: &str) -> LocalLinkResolution {
+    /// Resolves links written on page `source_page_id`.
+    pub fn on_page<'a>(&'a self, source_page_id: &'a str) -> PageLinks<'a> {
+        PageLinks {
+            resolver: self,
+            source_page_id,
+        }
+    }
+
+    fn resolve_url(&self, url: &str, source_page_id: &str) -> LocalLinkResolution {
         if !url.contains("#notes?") {
             return LocalLinkResolution::none();
         }
@@ -277,12 +329,12 @@ impl LocalLinkResolver {
                 return LocalLinkResolution::unresolved(page_value);
             }
             if !page_value.trim().is_empty() {
-                return self.resolve_named_target(page_value);
+                return self.resolve_named_target(page_value, source_page_id);
             }
         }
         for key in ["alias", "target", "title"] {
             if let Some(value) = query_value(url, key).filter(|value| !value.trim().is_empty()) {
-                return self.resolve_named_target(value);
+                return self.resolve_named_target(value, source_page_id);
             }
         }
         for token in
@@ -298,15 +350,25 @@ impl LocalLinkResolver {
         LocalLinkResolution::none()
     }
 
-    fn resolve_named_target(&self, raw_target: String) -> LocalLinkResolution {
+    fn resolve_named_target(
+        &self,
+        raw_target: String,
+        source_page_id: &str,
+    ) -> LocalLinkResolution {
         let Some(normalized) = normalize_alias(&raw_target) else {
             return LocalLinkResolution::none();
         };
-        if let Some(page_id) = self.alias_targets.get(&normalized) {
-            return LocalLinkResolution::page(page_id.clone());
-        }
-        if let Some(Some(page_id)) = self.title_targets.get(&normalized) {
-            return LocalLinkResolution::page(page_id.clone());
+        // A name resolves within the source page's space only; a source whose space cannot be
+        // known resolves no name.
+        if let Some(space) = self.page_spaces.get(source_page_id).cloned().flatten() {
+            let key = (space, normalized);
+            if let Some(page_id) = self.alias_targets.get(&key) {
+                return LocalLinkResolution::page(page_id.clone());
+            }
+            if let Some(Some(page_id)) = self.title_targets.get(&key) {
+                return LocalLinkResolution::page(page_id.clone());
+            }
+            return LocalLinkResolution::unresolved_with_normalized(raw_target, key.1);
         }
         LocalLinkResolution::unresolved_with_normalized(raw_target, normalized)
     }

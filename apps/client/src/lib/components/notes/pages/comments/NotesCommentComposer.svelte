@@ -2,7 +2,7 @@
   import { pickNotesFileAsset } from "$lib/api/notes/file-assets";
   import { notesMentionData } from "$lib/components/notes/blocks/mention-data-controller.svelte";
   import { buildNotesMentionTargets } from "$lib/components/notes/blocks/mention-targets";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesRichTextInline from "$lib/components/notes/rich-text/NotesRichTextInline.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
@@ -61,7 +61,7 @@
     mode = "create",
     showAvatar = true,
     menuPlacement = "below",
-    disabled = false,
+    disabled: disabledByOwner = false,
     onSubmit,
     onCancel,
     onLeaveEmpty,
@@ -84,6 +84,9 @@
   } = $props();
 
   const notes = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
+  /** The owner can disable the composer, and a page the person may not comment on always does. */
+  const disabled = $derived(disabledByOwner || !pageAccess().comment);
   const localization = getLocalization();
   const preferences = getPreferences();
   const { t } = localization;

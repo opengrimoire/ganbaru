@@ -41,6 +41,8 @@ pub async fn notes_settle_mismatched_value<R: Runtime>(
     convert: bool,
 ) -> Result<(), String> {
     let pool = connect_notes(app, db_url).await?;
+    let page = [super::guard::Item::page(&page_id)];
+    super::guard::require(&pool, &page, super::guard::NoteWrite::Content).await?;
     ganbaru_notes::data_sources::settle_mismatched_value(&pool, &page_id, &property_id, convert)
         .await
 }
@@ -55,5 +57,7 @@ pub async fn notes_resolve_conflict<R: Runtime>(
     let vault_id = crate::vault::active_vault_id(&app)?;
     let now_ms = crate::sync::now_ms()?;
     let pool = connect_notes(app, db_url).await?;
+    let page = [super::guard::Item::page(&resolution.page_id)];
+    super::guard::require(&pool, &page, super::guard::NoteWrite::Content).await?;
     ganbaru_notes::conflicts::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
 }

@@ -275,6 +275,118 @@ fn duplicate_blocks_copies_loaded_subtrees_and_block_comments() {
 }
 
 #[test]
+fn duplicate_blocks_copies_only_own_comments_and_reopens_threads_others_resolved() {
+    crate::test_block_on(async {
+        const FOREIGN_THREAD: &str = "40404040-4040-4040-8040-404040404040";
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        comments::create_comment(
+            &pool,
+            NoteCommentCreate {
+                id: COMMENT_A.to_string(),
+                parent: Some(block_parent(BLOCK_A)),
+                discussion_id: None,
+                anchor: None,
+                rich_text: vec![rich_text("Mine")],
+                attachments: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (own_thread,): (String,) =
+            sqlx::query_as("SELECT thread_id FROM notes_comments WHERE id = ?")
+                .bind(COMMENT_A)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let other_person = format!("person:{}", "A".repeat(32));
+        sqlx::query(
+            "UPDATE notes_comment_threads
+             SET status = 'resolved',
+                 resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                 resolved_by = ?
+             WHERE id = ?",
+        )
+        .bind(&other_person)
+        .bind(&own_thread)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO notes_comment_threads (id, page_id, parent_type, parent_block_id)
+             VALUES (?, ?, 'block_id', ?)",
+        )
+        .bind(FOREIGN_THREAD)
+        .bind(PAGE_A)
+        .bind(BLOCK_A)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (comment_id, thread_id, text) in [
+            (COMMENT_B, own_thread.as_str(), "Their reply"),
+            (COMMENT_C, FOREIGN_THREAD, "Only theirs"),
+        ] {
+            sqlx::query(
+                "INSERT INTO notes_comments (id, thread_id, rich_text, plain_text, created_by)
+                 VALUES (?, ?, '[]', ?, ?)",
+            )
+            .bind(comment_id)
+            .bind(thread_id)
+            .bind(text)
+            .bind(&other_person)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        writes::duplicate_blocks(
+            &pool,
+            NoteDuplicateBlocks {
+                block_ids: vec![BLOCK_A.to_string()],
+                duplicated_block_ids: vec![NoteDuplicatedBlockId {
+                    source_id: BLOCK_A.to_string(),
+                    duplicate_id: BLOCK_B.to_string(),
+                }],
+                parent: page_parent(PAGE_A),
+                after: Some(BLOCK_A.to_string()),
+                before: None,
+                include_trashed_sources: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let copied: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
+            "SELECT thread.status, thread.resolved_by, comment.plain_text, comment.created_by
+             FROM notes_comment_threads AS thread
+             JOIN notes_comments AS comment ON comment.thread_id = thread.id
+             WHERE thread.parent_block_id = ?",
+        )
+        .bind(BLOCK_B)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let local_person_id = comments::current_local_person_id(&pool).await.unwrap();
+        assert_eq!(
+            copied,
+            vec![(
+                "open".to_string(),
+                None,
+                "Mine".to_string(),
+                local_person_id
+            )]
+        );
+        let (copied_threads,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM notes_comment_threads WHERE parent_block_id = ?")
+                .bind(BLOCK_B)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(copied_threads, 1);
+    });
+}
+
+#[test]
 fn duplicate_blocks_copies_nested_notes_after_cut_and_rolls_back_failed_copies() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;

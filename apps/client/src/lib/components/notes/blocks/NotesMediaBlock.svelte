@@ -8,6 +8,7 @@
   } from "$lib/api/notes/file-assets";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { notesErrorDetail } from "$lib/notes/failure";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -90,6 +91,8 @@
   } = $props();
 
   const localization = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   const { t } = localization;
   const locale = $derived(localization.locale);
   let urlInput: HTMLInputElement | null = $state(null);
@@ -239,7 +242,7 @@
   }
 
   function commitDrafts(): void {
-    if (draftIssue) return;
+    if (draftIssue || !editable) return;
     openError = null;
     if (localAssetPath) {
       onMediaChange(
@@ -357,6 +360,7 @@
             nameDraft = event.currentTarget.value;
             openError = null;
           }}
+          readonly={!editable}
           onblur={commitDrafts}
           onkeydown={handleKeydown}
         />
@@ -383,6 +387,7 @@
             urlDraft = event.currentTarget.value;
             openError = null;
           }}
+          readonly={!editable}
           onblur={commitDrafts}
           onkeydown={handleKeydown}
         />
@@ -397,6 +402,7 @@
           captionDraft = event.currentTarget.value;
           openError = null;
         }}
+        readonly={!editable}
         onblur={commitDrafts}
         onkeydown={handleKeydown}
       />
@@ -421,7 +427,7 @@
         <Notice class="text-[0.733333rem]" message={t("notes.openMediaFailed")} copy={openError} />
       {/if}
     </div>
-    {#if nativeFilePickerAvailable}
+    {#if nativeFilePickerAvailable && editable}
       <button
         type="button"
         class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-wait disabled:opacity-40"
@@ -436,7 +442,7 @@
         <Upload class="size-4" />
       </button>
     {/if}
-    {#if localAssetPath}
+    {#if localAssetPath && editable}
       <button
         type="button"
         class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"

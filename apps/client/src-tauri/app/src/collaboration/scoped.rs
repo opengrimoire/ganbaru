@@ -366,6 +366,9 @@ pub enum ShareBlock {
     NotParentOwner,
     /// The scope lives in a shared space another device anchors.
     ParentAnchoredElsewhere,
+    /// The scope lives in a shared space and holds a row another person or an agent created,
+    /// which the sharer's baseline could not restate into a space of its own.
+    HoldsOthersRows,
 }
 
 impl ShareBlock {
@@ -387,6 +390,10 @@ impl ShareBlock {
             ),
             Self::ParentAnchoredElsewhere => CollaborationError::Refused(
                 "a space inside a shared space is founded on the device that anchors it"
+                    .to_string(),
+            ),
+            Self::HoldsOthersRows => CollaborationError::HoldsOthersRows(
+                "the scope holds rows other people created, so it cannot be shared on its own"
                     .to_string(),
             ),
         }
@@ -1105,7 +1112,8 @@ async fn share_block(
 /// `child_spaces` switch, a caller who owns the parent and holds the manage space capability
 /// there, and this device anchoring the parent; the replica also refuses a founder other than the
 /// parent's owner (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`,
-/// `bind_log`). A parent that is closed shares nothing new. Each failed check is the
+/// `bind_log`). A parent that is closed shares nothing new, and a scope holding rows other
+/// people created stays in its parent, see [`holds_others_rows`]. Each failed check is the
 /// [`ShareBlock`] the access view reports and the share command refuses with.
 async fn founding(
     pool: &SqlitePool,
@@ -1141,7 +1149,33 @@ async fn founding(
     if !anchors_space(pool, &parent.space).await? {
         return Ok(Err(ShareBlock::ParentAnchoredElsewhere));
     }
+    if holds_others_rows(pool, &parent.space, root, caller).await? {
+        return Ok(Err(ShareBlock::HoldsOthersRows));
+    }
     Ok(Ok(Some(parent)))
+}
+
+/// Whether a share of `root` out of the shared space `parent` by `caller` would move a row its
+/// baseline could not restate: a row another person or an agent created, or one naming such a
+/// row. Restating those rows under a new space's log is not built, so the share is refused
+/// instead of leaving them behind in the parent.
+async fn holds_others_rows(
+    pool: &SqlitePool,
+    parent: &SpaceId,
+    root: &ScopeRoot,
+    caller: &PersonPublicKey,
+) -> Result<bool, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let rows = Engine::vault()
+        .unrestatable_rows(&mut conn, *parent, root, caller)
+        .await
+        .map_err(|error| {
+            CollaborationError::Failed(format!("read the rows the share would move: {error}"))
+        })?;
+    Ok(!rows.is_empty())
 }
 
 /// The root of `target` once checked shareable: a kind the build does not open is

@@ -60,6 +60,7 @@ import { loadPomodoroSchedulerEventsFromDb } from "$lib/stores/calendar/pomodoro
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { registerCalendarEventProjectAssignmentHandler } from "$lib/projects/calendar-assignments";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
 const WINDOW_CACHE_LIMIT = 12;
 
@@ -849,6 +850,10 @@ const stores: Record<WorkspacePaneScope, CalendarWindowStore> = {
 
 registerCalendarEventProjectAssignmentHandler((assignments) =>
   getCalendar().applyProjectAssignments(assignments));
+
+// An event mention resolves its title from the events the primary window holds, so a rename shows when it renders.
+registerNotesMentionLabelSource("calendar_event", (eventId) =>
+  stores.primary.sourceEvents.find((event) => event.id === eventId)?.title);
 
 // Sync recovery can restore events and calendars outside the Calendar, so the open windows reload.
 onCalendarSyncChanged(() => {

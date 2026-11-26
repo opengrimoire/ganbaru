@@ -101,4 +101,7 @@ export const collaboration = {
   shareRoleCommentDescription: "Sugerir y comentar",
   shareRoleEditDescription: "Editar, sugerir y comentar",
   shareRoleFullDescription: "Editar, sugerir, comentar y compartir",
+  pageAccessReadFailed: "No se pudo comprobar qué puedes hacer en esta página.",
+  pageReadOnly: "Puedes ver esta página.",
+  pageReadOnlyWithComments: "Puedes ver y comentar esta página.",
 } as const satisfies MessageShape<typeof enCollaboration>;

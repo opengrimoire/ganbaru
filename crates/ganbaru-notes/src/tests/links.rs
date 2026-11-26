@@ -129,3 +129,119 @@ fn resolving_unresolved_links_rewrites_source_urls() {
         }));
     });
 }
+
+/// Whether page `target` lists a link from block `source_block` among its backlinks.
+async fn has_backlink_from(pool: &SqlitePool, target: &str, source_block: &str) -> bool {
+    let backlinks = links::backlinks::list_backlinks(pool, target)
+        .await
+        .unwrap();
+    serde_json::to_value(backlinks)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|backlink| backlink["source_block_id"] == source_block)
+}
+
+#[test]
+fn a_name_in_a_shared_page_resolves_only_within_its_space() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+        create_page(&pool, PAGE_C, BLOCK_C).await;
+        writes::move_page(
+            &pool,
+            PAGE_C,
+            NoteMovePage {
+                parent: page_parent(PAGE_A),
+                folder_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        // Page A roots a shared space, still binding; page C sits under it and page B is personal.
+        sqlx::query(
+            "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+             VALUES (x'0123456789abcdef0123456789abcdef', 'vault', 'shared',
+                     (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state)
+             VALUES ('notes_page', ?, x'0123456789abcdef0123456789abcdef', 'pending')",
+        )
+        .bind(PAGE_A)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let alias_url = "http://localhost:1420/?view=notes#notes?alias=Legacy%20Target";
+        writes::append_block_children(
+            &pool,
+            NoteAppendBlockChildren {
+                parent: page_parent(PAGE_A),
+                after: Some(BLOCK_A.to_string()),
+                children: vec![block(
+                    BLOCK_D,
+                    "paragraph",
+                    json!({
+                        "rich_text": [linked_rich_text("Legacy Target", alias_url)],
+                        "color": "default"
+                    }),
+                )],
+            },
+        )
+        .await
+        .unwrap();
+        links::add_page_alias(
+            &pool,
+            PAGE_B,
+            NotePageAliasCreate {
+                id: BLOCK_E.to_string(),
+                alias: "Legacy Target".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // A personal page's name never answers a link in the shared page.
+        assert!(!has_backlink_from(&pool, PAGE_B, BLOCK_D).await);
+        let unresolved = links::list_unresolved_links(&pool, PAGE_A).await.unwrap();
+        let unresolved_json = serde_json::to_value(&unresolved).unwrap();
+        assert_eq!(unresolved_json.as_array().unwrap().len(), 1);
+        let link_id = unresolved_json[0]["id"].as_str().unwrap();
+        let refused = links::resolve_unresolved_link(
+            &pool,
+            link_id,
+            NoteUnresolvedLinkResolve {
+                target_page_id: PAGE_B.to_string(),
+            },
+        )
+        .await;
+        assert!(refused.is_err());
+
+        // The same name on a page of the shared space resolves the link there.
+        links::add_page_alias(
+            &pool,
+            PAGE_C,
+            NotePageAliasCreate {
+                id: BLOCK_F.to_string(),
+                alias: "Legacy Target".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(has_backlink_from(&pool, PAGE_C, BLOCK_D).await);
+        assert!(!has_backlink_from(&pool, PAGE_B, BLOCK_D).await);
+        assert!(
+            links::list_unresolved_links(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    });
+}

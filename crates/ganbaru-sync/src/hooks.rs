@@ -21,7 +21,7 @@ use std::pin::Pin;
 use ganbaru_sync_contracts::{GroupId, Hlc, TableId, Value, WriterId};
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
-use crate::manifest::{MergeKind, Resolution, TableSpec};
+use crate::manifest::{MergeKind, TableSpec};
 use crate::sql;
 
 /// Error a hook returns; it rolls the engine transaction back.
@@ -221,12 +221,12 @@ pub(crate) fn settle_problem(table: &TableSpec, group: GroupId) -> Option<&'stat
     if !spec.owned_tables().is_empty() {
         return Some("names a group with owned tables");
     }
-    let repaired = table.resolutions.iter().any(|resolution| match resolution {
-        Resolution::DuplicateRepair { columns, .. } => spec
-            .columns()
-            .iter()
-            .any(|column| columns.contains(&column.name)),
-        Resolution::WithinGroup { .. } => false,
+    let repaired = table.resolutions.iter().any(|resolution| {
+        resolution.duplicate_rule().is_some_and(|(columns, _)| {
+            spec.columns()
+                .iter()
+                .any(|column| columns.contains(&column.name))
+        })
     });
     if repaired {
         return Some("names a group with duplicate-repaired columns");

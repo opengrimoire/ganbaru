@@ -544,6 +544,7 @@ commands.allow = [
   "notes_page_cover_asset_data_url",
   "notes_page_icon_asset_data_url",
   "notes_page_location",
+  "notes_page_shared_roots",
   "notes_permanently_delete_page",
   "notes_pick_and_write_agent_bridge",
   "notes_pick_and_write_data_source_csv",

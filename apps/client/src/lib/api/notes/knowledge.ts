@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { SHARED_SCOPE_KINDS, type ScopeRef } from "$lib/api/collaboration";
 import { ensureDbUrl } from "$lib/api/db";
+import { readArray, readEnum, readRecord, readString } from "$lib/utils/readers";
 import {
   mapNotesBacklinkDto,
   mapNotesPageBreadcrumbItemDto,
@@ -115,6 +117,22 @@ export async function getNotesPageLocation(pageId: string): Promise<string[]> {
     throw new Error("notes_page_location returned an invalid payload");
   }
   return segments;
+}
+
+/**
+ * Read the shared roots of the space a page lives in, empty for a page of the personal space. The editor checks the
+ * person's access against them; a page whose space cannot be confirmed rejects, so the editor stays read-only.
+ */
+export async function getNotesPageSharedRoots(pageId: string): Promise<ScopeRef[]> {
+  const dbUrl = await ensureDbUrl();
+  const value = await invoke<unknown>("notes_page_shared_roots", { dbUrl, pageId });
+  return readArray(value, "notes_page_shared_roots", (item, label) => {
+    const record = readRecord(item, label);
+    return {
+      kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
+      rootKey: readString(record.rootKey, `${label}.rootKey`),
+    };
+  });
 }
 
 export async function searchNotes(

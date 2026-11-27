@@ -37,6 +37,7 @@ fn comment_attachment_asset_references_follow_local_file_payloads() {
         )
         .await
         .unwrap();
+        let comment_a = comment_key(&pool, COMMENT_A).await;
 
         let first_reference_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
@@ -49,9 +50,9 @@ fn comment_attachment_asset_references_follow_local_file_payloads() {
                AND role = 'comment_attachment'",
         )
         .bind(first_asset)
-        .bind(COMMENT_A)
+        .bind(&comment_a)
         .bind(PAGE_A)
-        .bind(COMMENT_A)
+        .bind(&comment_a)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -59,7 +60,7 @@ fn comment_attachment_asset_references_follow_local_file_payloads() {
 
         comments::update_comment(
             &pool,
-            COMMENT_A,
+            &comment_a,
             NoteCommentUpdate {
                 rich_text: vec![rich_text("Updated attachment")],
                 attachments: Some(vec![second_attachment]),
@@ -85,7 +86,7 @@ fn comment_attachment_asset_references_follow_local_file_payloads() {
 
         comments::update_comment(
             &pool,
-            COMMENT_A,
+            &comment_a,
             NoteCommentUpdate {
                 rich_text: vec![rich_text("Text only edit")],
                 attachments: None,
@@ -101,13 +102,13 @@ fn comment_attachment_asset_references_follow_local_file_payloads() {
                 .unwrap();
         assert_eq!(preserved_reference_count, 1);
 
-        comments::delete_comment(&pool, COMMENT_A).await.unwrap();
+        comments::delete_comment(&pool, &comment_a).await.unwrap();
         let remaining_references: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
              FROM notes_asset_references
              WHERE owner_type = 'comment' AND owner_id = ?",
         )
-        .bind(COMMENT_A)
+        .bind(&comment_a)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -169,10 +170,11 @@ fn attachment_comments_may_omit_text_but_plain_comments_may_not() {
             thread["comments"][0]["attachments"][0]["name"],
             "sketch.png"
         );
+        let comment_a = comment_key(&pool, COMMENT_A).await;
 
         let removed_attachment = comments::update_comment(
             &pool,
-            COMMENT_A,
+            &comment_a,
             NoteCommentUpdate {
                 rich_text: Vec::new(),
                 attachments: Some(Vec::new()),
@@ -183,7 +185,7 @@ fn attachment_comments_may_omit_text_but_plain_comments_may_not() {
 
         let captioned = comments::update_comment(
             &pool,
-            COMMENT_A,
+            &comment_a,
             NoteCommentUpdate {
                 rich_text: vec![rich_text("Caption")],
                 attachments: Some(vec![attachment]),

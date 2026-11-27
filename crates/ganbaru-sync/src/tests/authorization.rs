@@ -7,10 +7,9 @@ use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
     AccessLevel, AdminKeyPair, AdminPublicKey, AuthorizationRecord, Capabilities, Content,
     DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
-    Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, PersonAccess, PersonAdmit,
-    PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection, Remove,
-    Sequencing, SetRole, SignedProposal, SpaceId, SpaceMembership, SpaceParent, WriterKeyPair,
-    Yield, sign_device_proposal,
+    Entry, Envelope, Handover, PersonAccess, PersonAdmit, PersonDeviceRemove, PersonRemoval,
+    PersonRemove, Proposal, ProposalRejection, Remove, Sequencing, SetRole, SignedProposal,
+    SpaceId, SpaceMembership, SpaceParent, WriterKeyPair, Yield, sign_device_proposal,
 };
 
 use super::block_on;
@@ -22,6 +21,7 @@ use super::replica::{
 };
 use crate::authorization::tour_spans;
 use crate::store::MAX_UNSELECTED_WRITERS_PER_SPACE;
+pub(super) use crate::test_support::{seal_after, seal_at};
 use crate::{
     AuthorizationView, HoldReason, LateChange, MAX_EXCLUDED_PER_WRITER, StoreOutcome, StoreRefusal,
 };
@@ -113,51 +113,6 @@ pub(super) async fn forge(
         authorization_revision,
         replica.now_ms,
     )
-}
-
-/// The operation `key` seals with `content` right after `previous`, under the same writer and
-/// space, outside the engine.
-pub(super) fn seal_after(
-    previous: &[u8],
-    key: &WriterKeyPair,
-    content: Content,
-    authorization_revision: u64,
-    now_ms: u64,
-) -> Vec<u8> {
-    let last = Envelope::decode(previous).unwrap().operation().unwrap();
-    let clock = HlcClock::new(last.header.clock).tick(now_ms);
-    seal_at(previous, key, content, authorization_revision, clock)
-}
-
-/// The operation `key` seals with `content` right after `previous` at `clock`, which the engine
-/// would only choose past the writer's last clock.
-pub(super) fn seal_at(
-    previous: &[u8],
-    key: &WriterKeyPair,
-    content: Content,
-    authorization_revision: u64,
-    clock: Hlc,
-) -> Vec<u8> {
-    let envelope = Envelope::decode(previous).unwrap();
-    let previous = envelope.operation().unwrap();
-    Operation {
-        space: previous.space,
-        writer: previous.writer,
-        seq: previous.seq + 1,
-        previous_hash: envelope.hash(),
-        header: Header {
-            clock,
-            manifest_version: previous.header.manifest_version,
-            authorization_revision,
-            key_epoch: 0,
-            group_continues: false,
-            dependencies: Vec::new(),
-        },
-        content,
-    }
-    .seal(key)
-    .unwrap()
-    .into_bytes()
 }
 
 /// `genesis` sealed again as the genesis of `identity`, which the engine would refuse to seal

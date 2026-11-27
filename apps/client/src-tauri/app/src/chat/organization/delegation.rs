@@ -18,11 +18,13 @@ use super::workflow::{
     PostingDevice, create_assignment, insert_communication_message,
     new_assignment_executing_device, next_item_order_key, require_participating_agent,
 };
-use super::{identifier_error, now_timestamp, persistence_error};
+use super::{identifier_error, local_participant_id, now_timestamp, persistence_error};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::coordination::reductions::approval_rank;
 use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
-use ganbaru_chat::ids::derived_id;
+use ganbaru_chat::ids::{
+    CONVERSATION_ITEM_ID_PREFIX, MESSAGE_REVISION_ID_PREFIX, derived_creator_id, derived_id,
+};
 use ganbaru_chat::repository::state_writes::narrowed_sources_sql;
 use ganbaru_chat_contracts::models::*;
 use serde_json::{Value, json};
@@ -112,8 +114,14 @@ pub(super) async fn persist_delegation(
         request.parent_assignment_id.as_str(),
         request.client_request_id,
     ];
-    let item_id = ChatConversationItemId::new(derived_id("conversation-item", &parts)?)
-        .map_err(identifier_error)?;
+    // The executing device's person posts the delegation, so its ids commit to that person.
+    let person_id = local_participant_id(pool).await?;
+    let item_id = ChatConversationItemId::new(derived_creator_id(
+        CONVERSATION_ITEM_ID_PREFIX,
+        &person_id,
+        &parts,
+    )?)
+    .map_err(identifier_error)?;
     let thread_id = reply_thread_id(&item_id)?;
     let mut transaction = pool
         .begin_with("BEGIN IMMEDIATE")
@@ -166,8 +174,12 @@ pub(super) async fn persist_delegation(
     let message = delegation_message(&request, &target, &parts)?;
     validate_message_request(&message)?;
     let now = now_timestamp()?;
-    let revision_id = ChatMessageRevisionId::new(derived_id("message-revision", &parts)?)
-        .map_err(identifier_error)?;
+    let revision_id = ChatMessageRevisionId::new(derived_creator_id(
+        MESSAGE_REVISION_ID_PREFIX,
+        &person_id,
+        &parts,
+    )?)
+    .map_err(identifier_error)?;
     let order_key = next_item_order_key(&mut transaction, request.conversation_id, None).await?;
     insert_communication_message(
         &mut transaction,

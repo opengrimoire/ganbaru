@@ -7,6 +7,9 @@ license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+test-support = []
+
 [lib]
 doctest = false
 

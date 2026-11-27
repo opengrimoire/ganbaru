@@ -5,7 +5,7 @@
 //! proposal, so confirming one proposal on two devices yields one scheduled message. Dismissing
 //! a proposal is device-local.
 
-use super::super::common::scheduled_post_ids;
+use super::super::common::scheduled_post_item_pattern;
 use super::super::{
     ScheduledPostTarget, chat_pool, identifier_error, now_timestamp, persistence_error,
 };
@@ -221,14 +221,14 @@ pub(super) async fn proposal_states(
     let mut states = Vec::with_capacity(proposal_item_ids.len());
     for proposal_item_id in proposal_item_ids {
         let scheduled_message_id = confirmed_scheduled_message_id(proposal_item_id.as_str())?;
-        let posted_item_id =
-            scheduled_post_ids(&scheduled_message_id, ScheduledPostTarget::Message, None)?.item_id;
+        let posted_item_pattern =
+            scheduled_post_item_pattern(&scheduled_message_id, ScheduledPostTarget::Message, None)?;
         let confirmed: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM chat_scheduled_messages WHERE id = ?)
-                 OR EXISTS(SELECT 1 FROM chat_conversation_items WHERE id = ?)",
+                 OR EXISTS(SELECT 1 FROM chat_conversation_items WHERE id LIKE ?)",
         )
         .bind(&scheduled_message_id)
-        .bind(posted_item_id.as_str())
+        .bind(&posted_item_pattern)
         .fetch_one(pool)
         .await
         .map_err(persistence_error)?;

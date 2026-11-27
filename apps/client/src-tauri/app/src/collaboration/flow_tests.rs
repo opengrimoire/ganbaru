@@ -544,6 +544,29 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         "not_shareable",
         "a kind the build does not open is named before the parent"
     );
+    let page = ScopeTarget {
+        kind: ScopeKind::NotesPage,
+        root_key: "page-b".to_string(),
+    };
+    let page_access = serde_json::to_value(
+        access_view(
+            &pool,
+            &page,
+            &own,
+            &people,
+            &ShareableScopes::released(),
+            ChildSpaces::released(),
+            now,
+        )
+        .await
+        .expect("read the page's access"),
+    )
+    .expect("serialize the page's access");
+    assert_eq!(
+        page_access["shareBlock"],
+        serde_json::Value::Null,
+        "a release lets the owner on the anchoring device share a Notes page: {page_access}"
+    );
     assert_eq!(
         block(scopes.clone(), ChildSpaces::released()).await,
         serde_json::Value::Null,

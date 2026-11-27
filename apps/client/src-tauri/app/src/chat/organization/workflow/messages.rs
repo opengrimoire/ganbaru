@@ -12,7 +12,9 @@ use super::super::{
     u64_value,
 };
 use ganbaru_chat::coordination::contracts::*;
+use ganbaru_chat::ids::{MESSAGE_REFERENCE_ID_PREFIX, creator_id};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_sync_contracts::key_commits_to;
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 /// Who writes a communication message.
@@ -52,6 +54,17 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     transaction: &mut Transaction<'_, Sqlite>,
     write: CommunicationMessageWrite<'_>,
 ) -> ChatResult<()> {
+    // The local person writes every message this device posts, an agent's included, so its
+    // item and revision ids must commit to that person and its reference keys are minted for them.
+    let writer_id = local_participant_id(&mut **transaction).await?;
+    if !key_commits_to(write.item_id.as_str(), &writer_id)
+        || !key_commits_to(write.revision_id.as_str(), &writer_id)
+    {
+        return Err(ChatError::validation(
+            "id",
+            "The message ids do not commit to the person posting it",
+        ));
+    }
     sqlx::query(
         "INSERT INTO chat_conversation_items
             (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
@@ -94,7 +107,7 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     .await
     .map_err(persistence_error)?;
     for (index, reference) in write.request.references.iter().enumerate() {
-        insert_message_reference(transaction, &write, reference, index).await?;
+        insert_message_reference(transaction, &write, &writer_id, reference, index).await?;
     }
     insert_revision_attachments(transaction, write.revision_id.as_str(), write.attachments).await?;
     sqlx::query("UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?")
@@ -106,10 +119,13 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     Ok(())
 }
 
-/// Writes `reference` of the message `write` posts at `ordinal`.
+/// Writes `reference` of the message `write` posts at `ordinal`, under a key that commits to
+/// `writer_id`. A requested id that already commits to the writer is kept; any other id becomes
+/// the unique part of the minted key.
 async fn insert_message_reference(
     transaction: &mut Transaction<'_, Sqlite>,
     write: &CommunicationMessageWrite<'_>,
+    writer_id: &str,
     reference: &ChatMessageReference,
     ordinal: usize,
 ) -> ChatResult<()> {
@@ -118,6 +134,12 @@ async fn insert_message_reference(
     let invoked_agent_id = write.invoked_agent_id;
     let now = write.now;
     let metadata = reference.metadata();
+    let requested = metadata.reference_id.as_str();
+    let reference_key = if key_commits_to(requested, writer_id) {
+        requested.to_string()
+    } else {
+        creator_id(MESSAGE_REFERENCE_ID_PREFIX, writer_id, requested)?
+    };
     let reference_kind = match reference {
         ChatMessageReference::Participant { .. } => "participant",
         ChatMessageReference::Channel { .. } => "channel",
@@ -131,7 +153,7 @@ async fn insert_message_reference(
              plain_text_projection, start_offset, end_offset, ordinal, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(metadata.reference_id.as_str())
+    .bind(reference_key.as_str())
     .bind(revision_id.as_str())
     .bind(reference_kind)
     .bind(&metadata.label_snapshot)
@@ -170,7 +192,7 @@ async fn insert_message_reference(
                 "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
                  VALUES (?, ?)",
             )
-            .bind(metadata.reference_id.as_str())
+            .bind(reference_key.as_str())
             .bind(participant_id.as_str())
             .execute(&mut **transaction)
             .await
@@ -332,7 +354,7 @@ async fn insert_message_reference(
                      source_revision_cutoff_id)
                  VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
             )
-            .bind(metadata.reference_id.as_str())
+            .bind(reference_key.as_str())
             .bind(channel_id.as_str())
             .bind(&source_conversation_id)
             .bind(destination_conversation_id.as_str())
@@ -357,7 +379,7 @@ async fn insert_message_reference(
                 "INSERT INTO chat_working_folder_reference_targets
                     (reference_id, working_folder_id) VALUES (?, ?)",
             )
-            .bind(metadata.reference_id.as_str())
+            .bind(reference_key.as_str())
             .bind(working_folder_id.as_str())
             .execute(&mut **transaction)
             .await
@@ -384,7 +406,7 @@ async fn insert_message_reference(
                     (reference_id, working_folder_id, path_kind, relative_path)
                  VALUES (?, ?, ?, ?)",
             )
-            .bind(metadata.reference_id.as_str())
+            .bind(reference_key.as_str())
             .bind(working_folder_id.as_str())
             .bind(path_kind)
             .bind(relative_path)
@@ -425,7 +447,7 @@ async fn insert_message_reference(
                 "INSERT INTO chat_execution_environment_reference_targets
                     (reference_id, execution_environment_id) VALUES (?, ?)",
             )
-            .bind(metadata.reference_id.as_str())
+            .bind(reference_key.as_str())
             .bind(execution_environment_id.as_str())
             .execute(&mut **transaction)
             .await
@@ -480,7 +502,13 @@ pub(in crate::chat::organization) async fn insert_channel_copy(
 ) -> ChatResult<()> {
     let (item_id, revision_id) = match copy.ids {
         Some(ids) => (ids.item_id, ids.revision_id),
-        None => (conversation_item_id()?, message_revision_id()?),
+        None => {
+            let person_id = local_participant_id(&mut **transaction).await?;
+            (
+                conversation_item_id(&person_id)?,
+                message_revision_id(&person_id)?,
+            )
+        }
     };
     let order_key = next_item_order_key(transaction, conversation_id, None).await?;
     let mut copied_request = request.clone();

@@ -799,6 +799,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `chat_participants`. Only an agent a person named is ever deleted, which the adapter checks
@@ -1390,6 +1391,7 @@ pub const ITEMS: TableSpec = TableSpec {
     triggers: &[applier_visible(
         "chat_conversation_items_reply_thread_insert",
     )],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1437,6 +1439,7 @@ pub const MESSAGES: TableSpec = TableSpec {
         derived_index("chat_communication_search_delete"),
         gated("chat_communication_search_insert"),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1509,6 +1512,7 @@ pub const REVISIONS: TableSpec = TableSpec {
     triggers: &[applier_visible(
         "chat_communication_message_revision_immutable_update",
     )],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1534,6 +1538,7 @@ pub const REFERENCES: TableSpec = TableSpec {
         &["start_offset", "end_offset"],
         timeline_group::CREATED,
     )],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1542,6 +1547,7 @@ pub const REFERENCES: TableSpec = TableSpec {
 const TARGET: TableSpec = TableSpec {
     key_column: "reference_id",
     key_parent: Some(REFERENCES_TABLE),
+    creator_bound: true,
     ..BASE
 };
 

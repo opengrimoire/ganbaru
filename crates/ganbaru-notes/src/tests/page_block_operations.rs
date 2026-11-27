@@ -277,7 +277,14 @@ fn duplicate_blocks_copies_loaded_subtrees_and_block_comments() {
 #[test]
 fn duplicate_blocks_copies_only_own_comments_and_reopens_threads_others_resolved() {
     crate::test_block_on(async {
-        const FOREIGN_THREAD: &str = "40404040-4040-4040-8040-404040404040";
+        let other_person = format!("person:{}", "A".repeat(32));
+        let foreign_key = |prefix: &str, unique: &str| {
+            crate::creator_keys::mint(prefix, &other_person, unique).unwrap()
+        };
+        let foreign_thread = foreign_key(
+            crate::creator_keys::THREAD_KEY_PREFIX,
+            "40404040-4040-4040-8040-404040404040",
+        );
         let pool = migrated_memory_pool().await;
         create_page(&pool, PAGE_A, BLOCK_A).await;
         comments::create_comment(
@@ -295,11 +302,10 @@ fn duplicate_blocks_copies_only_own_comments_and_reopens_threads_others_resolved
         .unwrap();
         let (own_thread,): (String,) =
             sqlx::query_as("SELECT thread_id FROM notes_comments WHERE id = ?")
-                .bind(COMMENT_A)
+                .bind(comment_key(&pool, COMMENT_A).await)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        let other_person = format!("person:{}", "A".repeat(32));
         sqlx::query(
             "UPDATE notes_comment_threads
              SET status = 'resolved',
@@ -316,16 +322,17 @@ fn duplicate_blocks_copies_only_own_comments_and_reopens_threads_others_resolved
             "INSERT INTO notes_comment_threads (id, page_id, parent_type, parent_block_id)
              VALUES (?, ?, 'block_id', ?)",
         )
-        .bind(FOREIGN_THREAD)
+        .bind(&foreign_thread)
         .bind(PAGE_A)
         .bind(BLOCK_A)
         .execute(&pool)
         .await
         .unwrap();
-        for (comment_id, thread_id, text) in [
+        for (comment_unique, thread_id, text) in [
             (COMMENT_B, own_thread.as_str(), "Their reply"),
-            (COMMENT_C, FOREIGN_THREAD, "Only theirs"),
+            (COMMENT_C, foreign_thread.as_str(), "Only theirs"),
         ] {
+            let comment_id = foreign_key(crate::creator_keys::COMMENT_KEY_PREFIX, comment_unique);
             sqlx::query(
                 "INSERT INTO notes_comments (id, thread_id, rich_text, plain_text, created_by)
                  VALUES (?, ?, '[]', ?, ?)",

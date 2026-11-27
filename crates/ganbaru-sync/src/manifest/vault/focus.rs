@@ -358,6 +358,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `pomodoro_runs`, published once closed. The plan, outcome, and inheritance groups change only

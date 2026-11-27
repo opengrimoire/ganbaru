@@ -56,10 +56,11 @@ async fn a_proposal_posts_a_agent_card_in_the_reply_thread_and_schedules_nothing
             .unwrap(),
         HostCallOutcome::Posted
     );
-    let item_id = HostUpdateIds::derive(PROPOSAL_ID_PART, call("request-1"))
+    let mut connection = pool.acquire().await.unwrap();
+    let item_id = HostUpdateIds::derive(&mut connection, PROPOSAL_ID_PART, call("request-1"))
+        .await
         .unwrap()
         .item_id;
-    let mut connection = pool.acquire().await.unwrap();
     let stored = read_schedule_proposal(&mut connection, &item_id)
         .await
         .unwrap();
@@ -201,10 +202,11 @@ async fn reading_refuses_other_kinds_malformed_payloads_and_removed_agents() {
     propose(&pool, "request-1", &proposal("Nudge"), accept)
         .await
         .unwrap();
-    let item_id = HostUpdateIds::derive(PROPOSAL_ID_PART, call("request-1"))
+    let mut connection = pool.acquire().await.unwrap();
+    let item_id = HostUpdateIds::derive(&mut connection, PROPOSAL_ID_PART, call("request-1"))
+        .await
         .unwrap()
         .item_id;
-    let mut connection = pool.acquire().await.unwrap();
     let missing = read_schedule_proposal(&mut connection, "item:root")
         .await
         .unwrap_err();

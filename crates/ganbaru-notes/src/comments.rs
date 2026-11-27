@@ -8,7 +8,7 @@ use crate::validation::{
     require_uuid, rich_text_items_plain_text, validate_comment_body_rich_text,
     validate_comment_rich_text,
 };
-use crate::{assets, local_user, mention_notifications};
+use crate::{assets, creator_keys, local_user, mention_notifications};
 use serde_json::Value;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::{HashMap, HashSet};
@@ -112,7 +112,7 @@ pub async fn mark_comment_threads_read(
     let mut discussion_ids = Vec::with_capacity(request.discussion_ids.len());
     for discussion_id in request.discussion_ids {
         let discussion_id = discussion_id.trim().to_string();
-        require_uuid(&discussion_id, "discussion_id")?;
+        creator_keys::require_creator_key(&discussion_id, "discussion_id")?;
         if seen.insert(discussion_id.clone()) {
             discussion_ids.push(discussion_id);
         }
@@ -170,9 +170,14 @@ pub async fn create_comment(
         .await
         .map_err(|e| format!("begin notes comment create: {e}"))?;
     let local_user = local_user::current_local_user_tx(&mut tx).await?;
+    let comment_id = creator_keys::mint(
+        creator_keys::COMMENT_KEY_PREFIX,
+        &local_user.id,
+        request.id.trim(),
+    )?;
     let thread_id = if let Some(parent) = request.parent {
         let parent = resolve_comment_parent(&mut tx, &parent).await?;
-        let thread_id = new_comment_thread_id(&mut tx).await?;
+        let thread_id = new_comment_thread_id(&mut tx, &local_user.id).await?;
         sqlx::query(
             "INSERT INTO notes_comment_threads (
                 id,
@@ -208,7 +213,7 @@ pub async fn create_comment(
             .as_deref()
             .map(str::trim)
             .ok_or_else(|| "discussion_id is required".to_string())?;
-        require_uuid(thread_id, "discussion_id")?;
+        creator_keys::require_creator_key(thread_id, "discussion_id")?;
         let row = load_thread_row(&mut tx, thread_id).await?;
         if row.status != "open" {
             return Err("resolved comment threads cannot receive replies".to_string());
@@ -217,7 +222,7 @@ pub async fn create_comment(
     };
     let comment = insert_comment_row(
         &mut tx,
-        request.id.trim(),
+        &comment_id,
         &thread_id,
         &request.rich_text,
         &attachments,
@@ -232,7 +237,7 @@ pub async fn create_comment(
     let plain_text = rich_text_items_plain_text(&request.rich_text);
     mention_notifications::sync_comment_tx(
         &mut tx,
-        request.id.trim(),
+        &comment_id,
         &thread.page_id,
         thread.parent_block_id.as_deref(),
         &request.rich_text,
@@ -253,7 +258,7 @@ pub async fn update_comment(
     update: NoteCommentUpdate,
 ) -> Result<NoteCommentThreadDto, String> {
     let comment_id = comment_id.trim();
-    require_uuid(comment_id, "comment_id")?;
+    creator_keys::require_creator_key(comment_id, "comment_id")?;
     validate_comment_update(&update)?;
     ensure_comment_baseline(pool, comment_id).await?;
     let mut tx = pool
@@ -286,7 +291,7 @@ pub(crate) async fn update_comment_tx(
     comment_id: &str,
     update: NoteCommentUpdate,
 ) -> Result<String, String> {
-    require_uuid(comment_id, "comment_id")?;
+    creator_keys::require_creator_key(comment_id, "comment_id")?;
     validate_comment_update(&update)?;
     let plain_text = rich_text_items_plain_text(&update.rich_text);
     let row = load_comment_row(tx, comment_id).await?;
@@ -348,7 +353,7 @@ pub async fn delete_comment(
     comment_id: &str,
 ) -> Result<NoteCommentThreadDto, String> {
     let comment_id = comment_id.trim();
-    require_uuid(comment_id, "comment_id")?;
+    creator_keys::require_creator_key(comment_id, "comment_id")?;
     ensure_comment_baseline(pool, comment_id).await?;
     let mut tx = pool
         .begin()
@@ -386,7 +391,7 @@ pub async fn resolve_comment_thread(
     resolved: bool,
 ) -> Result<NoteCommentThreadDto, String> {
     let discussion_id = discussion_id.trim();
-    require_uuid(discussion_id, "discussion_id")?;
+    creator_keys::require_creator_key(discussion_id, "discussion_id")?;
     ensure_comment_thread_baseline(pool, discussion_id).await?;
     let mut tx = pool
         .begin()
@@ -419,7 +424,7 @@ pub(crate) async fn resolve_comment_thread_tx(
     discussion_id: &str,
     resolved: bool,
 ) -> Result<ThreadStatusWrite, String> {
-    require_uuid(discussion_id, "discussion_id")?;
+    creator_keys::require_creator_key(discussion_id, "discussion_id")?;
     let thread = load_thread_row(tx, discussion_id).await?;
     ensure_thread_target_active(tx, &thread).await?;
     let local_user = local_user::current_local_user_tx(tx).await?;
@@ -474,7 +479,7 @@ pub async fn toggle_comment_reaction(
     emoji: &str,
 ) -> Result<NoteCommentThreadDto, String> {
     let comment_id = comment_id.trim();
-    require_uuid(comment_id, "comment_id")?;
+    creator_keys::require_creator_key(comment_id, "comment_id")?;
     let emoji = validate_comment_reaction_emoji(emoji)?;
     ensure_comment_baseline(pool, comment_id).await?;
     let mut tx = pool
@@ -544,7 +549,7 @@ pub async fn set_comment_thread_muted(
     muted: bool,
 ) -> Result<NoteCommentThreadDto, String> {
     let discussion_id = discussion_id.trim();
-    require_uuid(discussion_id, "discussion_id")?;
+    creator_keys::require_creator_key(discussion_id, "discussion_id")?;
     let mut tx = pool
         .begin()
         .await
@@ -1120,9 +1125,13 @@ async fn ensure_thread_target_active(
     }
 }
 
-async fn new_comment_thread_id(tx: &mut Transaction<'_, Sqlite>) -> Result<String, String> {
+/// A fresh thread key committed to `person_id`, unused by any Notes row.
+async fn new_comment_thread_id(
+    tx: &mut Transaction<'_, Sqlite>,
+    person_id: &str,
+) -> Result<String, String> {
     for _ in 0..32 {
-        let id: String = sqlx::query_scalar(
+        let unique: String = sqlx::query_scalar(
             "SELECT lower(hex(randomblob(4))) || '-' ||
                     lower(hex(randomblob(2))) || '-' ||
                     lower(hex(randomblob(2))) || '-' ||
@@ -1132,7 +1141,8 @@ async fn new_comment_thread_id(tx: &mut Transaction<'_, Sqlite>) -> Result<Strin
         .fetch_one(&mut **tx)
         .await
         .map_err(|e| format!("generate notes comment thread id: {e}"))?;
-        require_uuid(&id, "generated_thread_id")?;
+        require_uuid(&unique, "generated_thread_id")?;
+        let id = creator_keys::mint(creator_keys::THREAD_KEY_PREFIX, person_id, &unique)?;
         let exists: Option<i64> = sqlx::query_scalar(
             "SELECT 1
              WHERE EXISTS (SELECT 1 FROM notes_comment_threads WHERE id = ?)

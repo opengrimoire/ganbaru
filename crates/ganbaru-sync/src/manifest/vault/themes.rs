@@ -251,6 +251,7 @@ pub const THEMES: TableSpec = TableSpec {
     key_rule: RowKeyRule::ThemeSlug,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// The user themes domain, the rest of the 16 to 31 range after portable preferences.

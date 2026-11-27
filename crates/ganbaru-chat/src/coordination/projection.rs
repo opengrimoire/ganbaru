@@ -11,6 +11,9 @@ use super::super::models::{
 use super::reports::{
     AgentUpdate, insert_agent_update, run_asked_host_question, run_result_report,
 };
+use crate::ids::{
+    ORGANIZATIONAL_ITEM_ID_PREFIX, ORGANIZATIONAL_REVISION_ID_PREFIX, derived_creator_id,
+};
 use crate::models::ChatTurnState;
 use crate::repository::state_writes::{
     GuardedRow, StateWriteColumns, StateWriteValue, persist_assignment_transition,
@@ -19,7 +22,6 @@ use crate::repository::state_writes::{
 use crate::state::ChatAgentRunState;
 use crate::usage_counters::record_run_usage;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
 /// State reason of an assignment whose run ended because the provider's usage limit was reached.
@@ -573,9 +575,11 @@ async fn insert_projected_agent_message(
     markdown: &str,
     payload: Value,
 ) -> ChatResult<bool> {
-    let event_hash = sha256_hex(runtime.event_id.as_str().as_bytes());
-    let item_id = format!("organizational-item:{event_hash}");
-    let revision_id = format!("organizational-revision:{event_hash}");
+    // The executing device's person posts the update, so the ids commit to that person.
+    let person_id = crate::local_participant::local_participant_id(&mut **transaction).await?;
+    let parts = [runtime.event_id.as_str()];
+    let item_id = derived_creator_id(ORGANIZATIONAL_ITEM_ID_PREFIX, &person_id, &parts)?;
+    let revision_id = derived_creator_id(ORGANIZATIONAL_REVISION_ID_PREFIX, &person_id, &parts)?;
     insert_agent_update(
         transaction,
         &AgentUpdate {
@@ -662,10 +666,6 @@ pub(crate) async fn update_assignment_and_run_state(
     )
     .await?;
     Ok(applied)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Reads the files recorded for the completed turn: every diff update, the completion

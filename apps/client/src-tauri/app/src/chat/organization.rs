@@ -650,16 +650,22 @@ async fn persist_post_with(
         require_reviewed_work_is_latest(resolved_invocation.as_ref(), review)?;
     }
     let now = now_timestamp()?;
+    // This device's person posts the message, so its ids commit to that person.
+    let person_id = local_participant_id(pool).await?;
     let (item_id, revision_id) = match scheduled {
         Some(scheduled) => {
             let ids = scheduled_post_ids(
+                &person_id,
                 scheduled.scheduled_message_id.as_str(),
                 ScheduledPostTarget::Message,
                 scheduled.occurrence.map(|occurrence| occurrence.key),
             )?;
             (ids.item_id, ids.revision_id)
         }
-        None => (conversation_item_id()?, message_revision_id()?),
+        None => (
+            conversation_item_id(&person_id)?,
+            message_revision_id(&person_id)?,
+        ),
     };
     let attachments = match scheduled {
         Some(scheduled) => AttachmentSource::Scheduled {
@@ -806,6 +812,7 @@ async fn persist_post_with(
                 ids: scheduled
                     .map(|scheduled| {
                         scheduled_post_ids(
+                            &person_id,
                             scheduled.scheduled_message_id.as_str(),
                             ScheduledPostTarget::ChannelCopy,
                             scheduled.occurrence.map(|occurrence| occurrence.key),

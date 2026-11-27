@@ -2503,6 +2503,40 @@ fn manifest_refuses_a_never_table_under_a_deletable_cascade_parent() {
 }
 
 #[test]
+fn manifest_refuses_a_creator_bound_derived_key_or_a_bound_child_of_an_unbound_parent() {
+    const DERIVED: TableSpec = TableSpec {
+        creator_bound: true,
+        ..notes::REACTIONS
+    };
+    const DERIVED_REFUSED: DomainManifest = DomainManifest {
+        tables: &[notes::THREADS, notes::COMMENTS, DERIVED],
+        ..notes::DOMAIN
+    };
+    let problems = validation_error(&[&DERIVED_REFUSED]);
+    assert!(
+        problems.contains("notes_comment_reactions: a creator-bound key is a plain row key"),
+        "{problems}"
+    );
+
+    const UNBOUND_PARENT: TableSpec = TableSpec {
+        creator_bound: false,
+        ..chat::ITEMS
+    };
+    const CHILD_REFUSED: DomainManifest = DomainManifest {
+        tables: &[UNBOUND_PARENT, chat::MESSAGES],
+        ..chat::DOMAIN
+    };
+    let problems = validation_error(&[&CHILD_REFUSED]);
+    assert!(
+        problems.contains(
+            "chat_communication_messages: a creator-bound key-parent child has a creator-bound \
+             parent"
+        ),
+        "{problems}"
+    );
+}
+
+#[test]
 fn a_tree_orders_siblings_by_a_position_group_or_by_none() {
     const UNORDERED: TableSpec = TableSpec {
         tree: Some(TreeSpec {

@@ -118,7 +118,7 @@ pub async fn record_host_schedule_proposal(
     now: &str,
 ) -> ChatResult<HostCallOutcome> {
     let payload = proposal_payload(proposal)?;
-    let ids = HostUpdateIds::derive(PROPOSAL_ID_PART, call)?;
+    let ids = HostUpdateIds::derive(&mut *connection, PROPOSAL_ID_PART, call).await?;
     if let Some(outcome) = replayed(
         connection,
         &ids.item_id,

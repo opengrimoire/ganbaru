@@ -17,7 +17,7 @@ use crate::log::{self, seq_i64, stored_u64};
 use crate::manifest::{MergeKind, TableSpec};
 use crate::merge::{self, Batch, RowState, group_id, mask_param, table_param};
 use crate::seal::{SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, sql, store, validate};
+use crate::{Engine, LocalWriter, SpaceContext, SyncError, enforce, sql, store, validate};
 
 use super::note_local_device;
 
@@ -768,11 +768,14 @@ async fn restoring_change(
     }))
 }
 
-/// Refuses a restoring change the manifest or its row owner would refuse. Sealing validates
-/// nothing, so peers would hold such an operation as invalid and stall the sealing writer. The
-/// listing stays, and an admin can discard it.
-fn admit_restoring_change(
+/// Refuses a restoring change the manifest or its row owner would refuse, or a create of a
+/// creator-bound row whose key does not commit to the sealing person. Sealing validates
+/// nothing, so peers would hold such an operation as invalid or denied and stall the sealing
+/// writer. The listing stays, and an admin can discard it.
+async fn admit_restoring_change(
     engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
     change: &Change,
     sealing_device: &str,
 ) -> SyncResult<()> {
@@ -781,7 +784,11 @@ fn admit_restoring_change(
     };
     validate::change(engine, change)
         .and_then(|()| validate::writer_change(spec, change, sealing_device))
-        .map_err(SyncError::InvalidRequest)
+        .map_err(SyncError::InvalidRequest)?;
+    if enforce::refuses_creator_key(conn, space, spec, change, sealing_device).await? {
+        return Err(SyncError::InvalidRequest(enforce::CREATOR_KEY));
+    }
+    Ok(())
 }
 
 impl Engine {
@@ -908,7 +915,14 @@ impl Engine {
         )
         .await?;
         if let Some(change) = &change {
-            admit_restoring_change(self, change, &writer.certificate.certificate.device_id)?;
+            admit_restoring_change(
+                self,
+                &mut tx,
+                ctx.space,
+                change,
+                &writer.certificate.certificate.device_id,
+            )
+            .await?;
         }
         let mut slot = SealSlot::new(Some(writer));
         let (sealer, writer) = slot

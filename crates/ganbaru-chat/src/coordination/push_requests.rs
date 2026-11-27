@@ -17,7 +17,7 @@ use crate::git::{
     GitPushTarget, GitWorktreeCommit, is_object_id, is_supported_push_url,
     normalize_commit_message, validate_branch_name,
 };
-use crate::ids::derived_id;
+use crate::ids::{derived_creator_id_pattern, derived_id};
 use crate::models::{ChatError, ChatErrorCode, ChatResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -227,7 +227,7 @@ pub async fn record_host_push_request(
         "source": HOST_TOOL_SOURCE,
         "push": request,
     });
-    let ids = HostUpdateIds::derive(PUSH_REQUEST_ID_PART, call)?;
+    let ids = HostUpdateIds::derive(&mut *connection, PUSH_REQUEST_ID_PART, call).await?;
     record_question_update(connection, call, &ids, payload, summary, now).await
 }
 
@@ -395,9 +395,23 @@ pub fn push_confirmation_id(prefix: &str, item_id: &str) -> ChatResult<String> {
     derived_id(prefix, &[PUSH_CONFIRMATION_ID_PART, item_id])
 }
 
-/// Reads where the push request `item_id` stands: pushed when its confirmation reply exists,
-/// else open, waiting, or closed from [`read_push_request`]. An unknown or malformed request is
-/// closed.
+/// The `LIKE` pattern matching the stored key of the confirmation mention of the push request
+/// `item_id` under any confirming person. A posted mention is stored under a key that commits
+/// to its writer, with the [`push_confirmation_id`] as its unique part.
+///
+/// # Errors
+///
+/// Returns a validation error for an unusable item id.
+pub fn push_confirmation_reference_pattern(item_id: &str) -> ChatResult<String> {
+    derived_creator_id_pattern(
+        PUSH_CONFIRMATION_REFERENCE_PREFIX,
+        &[PUSH_CONFIRMATION_ID_PART, item_id],
+    )
+}
+
+/// Reads where the push request `item_id` stands: pushed when a confirmation reply from any
+/// person exists, else open, waiting, or closed from [`read_push_request`]. An unknown or
+/// malformed request is closed.
 ///
 /// # Errors
 ///
@@ -406,10 +420,10 @@ pub async fn read_push_request_state(
     connection: &mut SqliteConnection,
     item_id: &str,
 ) -> ChatResult<ChatPushRequestState> {
-    let reference_id = push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, item_id)?;
+    let pattern = push_confirmation_reference_pattern(item_id)?;
     let pushed: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chat_message_references WHERE id = ?)")
-            .bind(&reference_id)
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chat_message_references WHERE id LIKE ?)")
+            .bind(&pattern)
             .fetch_one(&mut *connection)
             .await
             .map_err(persistence_error)?;

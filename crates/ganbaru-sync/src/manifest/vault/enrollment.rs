@@ -115,6 +115,7 @@ pub const ENROLLMENTS: TableSpec = TableSpec {
     key_rule: RowKeyRule::ExactChars(ENROLLMENT_KEY_CHARS),
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// The device enrollment domain. It takes table 448, the first of the collaboration range.

@@ -21,6 +21,7 @@ pub mod chat_remembered_approvals;
 pub mod chat_usage;
 pub mod checkpoint;
 pub mod codec;
+pub mod creator_key;
 pub mod crypto;
 pub mod device_certificate;
 pub mod device_root;
@@ -54,6 +55,10 @@ pub use certificate::{
 };
 pub use charter::{Charter, CharterError, SignedCharter, sign_charter};
 pub use codec::CodecError;
+pub use creator_key::{
+    CREATOR_TAG_HEX_CHARS, CreatorKeyError, creator_key, creator_tag, key_commits_to,
+    key_creator_tag,
+};
 pub use crypto::{
     ChainLink, CryptoError, EncryptionKeyPair, EncryptionPublicKey, KeyEnvelope, KeyId, SpaceKey,
     Subkey,

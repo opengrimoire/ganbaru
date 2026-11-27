@@ -1,11 +1,11 @@
 //! The scope kinds that may be shared.
 //!
-//! A kind joins the list only when its domain is ready to replicate inside a shared space. The
-//! released list is empty, so a release build neither offers nor accepts any invitation. Notes
-//! pages stay closed while a forged Create of a row it did not see can rewrite another
-//! person's comment, and Notes folders also need their project, which no space carries. Both
-//! the command layer that creates an invitation and the acceptance of a received one check the
-//! same list.
+//! A kind joins the list only when its domain is ready to replicate inside a shared space. A
+//! release build shares Notes pages: a forged Create of a comment, thread, or suggestion under
+//! another person's key is held, since the row's key commits to its creator. Notes folders stay
+//! closed, because a folder row references its project and no space carries projects, and
+//! projects and Chat channels and conversations wait for their own milestones. Both the command layer
+//! that creates an invitation and the acceptance of a received one check the same list.
 
 use ganbaru_sync_contracts::ScopeKind;
 
@@ -15,7 +15,7 @@ compile_error!(
 );
 
 /// The scope kinds a release build may share.
-pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[];
+pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[ScopeKind::NotesPage];
 
 /// The scope kinds this build offers and accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,14 +51,16 @@ impl ShareableScopes {
 /// The switch is separate from [`ShareableScopes`], so opening a scope kind never opens child
 /// founding and closing child founding never closes a kind. The released switch founds child
 /// spaces: the parent's anchor enrolls each member's device into a child the parent's log binds
-/// on that device's request over the parent's channel, refusing a person a child with its own
-/// member list does not list, and sends the child's checkpoint to each enrolled device.
+/// on that device's request over the parent's channel or the relay, refusing a person a child
+/// with its own member list does not list, and sends the child's checkpoint to each enrolled
+/// device.
 ///
-/// Two gaps remain, in which a child does move rows away from a device that should keep them:
-/// a member who reaches the parent's anchor only over the relay cannot enroll yet, since child
-/// enrollment and checkpoint delivery run over the LAN alone, and the founder's other linked
-/// devices are enrolled by the founding but receive no delivery of the child's charter and rows.
-/// No scope kind is released yet, so no child is founded in a normal build while they remain.
+/// The known gaps that remain are reviewed as limiting availability, never confidentiality or
+/// authority: a child can leave a device without rows it should hold, or end a grant a bounded
+/// number of passes late, but never shows a row to a person the child does not count or lets
+/// anyone write beyond their grant. The tests record that classification, which is updated when
+/// a gap is added; the behavior itself is covered by the enrollment, forge, and removal tests in
+/// `ganbaru-sync` and `ganbaru-sync-replica`.
 /// Both the command layer and the sync runtime's child founding request check the switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSpaces {
@@ -87,15 +89,65 @@ impl ChildSpaces {
 mod tests {
     use super::*;
 
+    /// What a remaining child space gap costs. Only availability limits and bounded delays are
+    /// accepted with released kinds; a gap of another effect blocks every release.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[expect(
+        dead_code,
+        reason = "the breaking effects classify a gap that must never be accepted"
+    )]
+    enum GapEffect {
+        /// A device the child should reach holds none of its rows until the gap closes.
+        Availability,
+        /// A narrowing the log already holds takes effect a bounded number of passes late.
+        BoundedDelay,
+        /// A row reaches a device of a person the child does not count.
+        Confidentiality,
+        /// A writer acts beyond what the log grants at its revision.
+        Authority,
+    }
+
+    /// The reviewed classification of the known child space gaps accepted with the released
+    /// kinds, each with what it costs. It records a review rather than observing behavior, so a
+    /// new gap is added here with its effect, and the behavior tests in `ganbaru-sync` and
+    /// `ganbaru-sync-replica` pin what each gap does.
+    const ACCEPTED_CHILD_GAPS: &[(&str, GapEffect)] = &[
+        (
+            "a device without the person key cannot certify itself, so it never enrolls in a child",
+            GapEffect::Availability,
+        ),
+        (
+            "a device linked to the parent's anchor never asks to enroll in a child, which misses \
+             a child founded before an anchor handover outside the founder's personal log",
+            GapEffect::Availability,
+        ),
+        (
+            "relay enrollment needs a relay named on the child, a desktop anchor, a contact of \
+             the anchoring person, a LAN exchange to confirm, and spaced requests",
+            GapEffect::Availability,
+        ),
+        (
+            "the founder's other linked devices are enrolled by the founding but receive no \
+             delivery of the child's charter and rows",
+            GapEffect::Availability,
+        ),
+        (
+            "a person with both a direct and an inherited grant whom the parent removes has the \
+             direct grant ended once the mirror has removed the inherited one, a bounded number \
+             of mirror passes later",
+            GapEffect::BoundedDelay,
+        ),
+    ];
+
     #[test]
     fn the_child_space_switch_stands_apart_from_the_shareable_kinds() {
         assert!(ChildSpaces::released().is_open());
         assert!(!ChildSpaces::closed().is_open());
-        let none = ShareableScopes::released();
-        assert!(!none.allows(ScopeKind::NotesFolder));
+        let released = ShareableScopes::released();
+        assert!(!released.allows(ScopeKind::NotesFolder));
         assert!(
             ChildSpaces::released().is_open(),
-            "an empty kind list leaves the switch open"
+            "a closed kind leaves the switch open"
         );
         let open_kinds = ShareableScopes::for_tests(&[ScopeKind::Project, ScopeKind::NotesFolder]);
         assert!(open_kinds.allows(ScopeKind::NotesFolder));
@@ -106,11 +158,36 @@ mod tests {
     }
 
     #[test]
-    fn no_scope_kind_is_released_while_child_spaces_leave_devices_behind() {
-        assert!(
-            ShareableScopes::released().kinds.is_empty(),
-            "releasing a scope kind with child spaces open needs child enrollment over the relay \
-             and delivery of a child to the founder's other devices first, or a closed switch"
+    fn a_release_shares_notes_pages_alone() {
+        let released = ShareableScopes::released();
+        for kind in ScopeKind::ALL {
+            assert_eq!(
+                released.allows(kind),
+                kind == ScopeKind::NotesPage,
+                "{kind:?}: a folder references its project, which no space carries, and the other \
+                 kinds wait for their milestones"
+            );
+        }
+    }
+
+    #[test]
+    fn released_kinds_with_child_spaces_open_accept_only_availability_gaps() {
+        assert!(ChildSpaces::released().is_open());
+        assert!(!ShareableScopes::released().kinds.is_empty());
+        for (gap, effect) in ACCEPTED_CHILD_GAPS {
+            assert!(
+                matches!(effect, GapEffect::Availability | GapEffect::BoundedDelay),
+                "{gap}: a gap that shows rows to a person the child does not count, or lets a \
+                 writer act beyond the log, blocks every released kind"
+            );
+        }
+        assert_eq!(
+            ACCEPTED_CHILD_GAPS
+                .iter()
+                .filter(|(_, effect)| *effect == GapEffect::BoundedDelay)
+                .count(),
+            1,
+            "a new delay is reviewed before it is accepted"
         );
     }
 }

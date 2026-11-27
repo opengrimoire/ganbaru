@@ -50,9 +50,14 @@ impl ShareableScopes {
 /// founding and closing child founding never closes a kind. The released switch founds child
 /// spaces: the parent's anchor enrolls each member's device into a child the parent's log binds
 /// on that device's request over the parent's channel, refusing a person a child with its own
-/// member list does not list, and sends the child's checkpoint to each enrolled device, so a
-/// child moves no row away from a member it admits. Both the command layer and the sync
-/// runtime's child founding request check it.
+/// member list does not list, and sends the child's checkpoint to each enrolled device.
+///
+/// Two gaps remain, in which a child does move rows away from a device that should keep them:
+/// a member who reaches the parent's anchor only over the relay cannot enroll yet, since child
+/// enrollment and checkpoint delivery run over the LAN alone, and the founder's other linked
+/// devices are enrolled by the founding but receive no delivery of the child's charter and rows.
+/// No scope kind is released yet, so no child is founded in a normal build while they remain.
+/// Both the command layer and the sync runtime's child founding request check the switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSpaces {
     open: bool,
@@ -95,6 +100,15 @@ mod tests {
         assert!(
             !ChildSpaces::closed().is_open(),
             "an open kind leaves a closed switch closed"
+        );
+    }
+
+    #[test]
+    fn no_scope_kind_is_released_while_child_spaces_leave_devices_behind() {
+        assert!(
+            ShareableScopes::released().kinds.is_empty(),
+            "releasing a scope kind with child spaces open needs child enrollment over the relay \
+             and delivery of a child to the founder's other devices first, or a closed switch"
         );
     }
 }

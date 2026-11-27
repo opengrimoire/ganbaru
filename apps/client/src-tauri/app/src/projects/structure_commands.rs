@@ -1,4 +1,5 @@
 use ganbaru_projects::lifecycle::{self, SectionLifecycleChange};
+use ganbaru_projects::shared_writes::SharedWrite;
 use ganbaru_projects::structure_commands;
 use ganbaru_projects::{
     GroupProjectReorder, ProjectGroupCreate, ProjectGroupReorder, ProjectGroupUpdate,
@@ -6,8 +7,12 @@ use ganbaru_projects::{
     ProjectStatusCreate, ProjectStatusUpdate, ProjectTagCreate, ProjectTagUpdate,
     ProjectsMutationRows,
 };
+use ganbaru_sync::manifest::vault::projects::{
+    PRIORITIES_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TAGS_TABLE,
+};
 use tauri::{AppHandle, Runtime};
 
+use super::guard;
 use crate::db::connect_sqlite;
 use crate::vault;
 
@@ -63,6 +68,7 @@ pub async fn projects_create_section<R: Runtime>(
     section: ProjectSectionCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &section).await?;
     structure_commands::create_section(&pool, section).await
 }
 
@@ -73,6 +79,7 @@ pub async fn projects_update_section<R: Runtime>(
     section: ProjectSectionUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &section).await?;
     structure_commands::update_section(&pool, section).await
 }
 
@@ -84,6 +91,7 @@ pub async fn projects_set_section_lifecycle<R: Runtime>(
     change: SectionLifecycleChange,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_row(&pool, SECTIONS_TABLE, &change.section_id).await?;
     lifecycle::set_section_lifecycle(&pool, change).await
 }
 
@@ -94,6 +102,7 @@ pub async fn projects_create_status<R: Runtime>(
     status: ProjectStatusCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &status).await?;
     structure_commands::create_status(&pool, status).await
 }
 
@@ -104,6 +113,7 @@ pub async fn projects_update_status<R: Runtime>(
     status: ProjectStatusUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &status).await?;
     structure_commands::update_status(&pool, status).await
 }
 
@@ -114,6 +124,7 @@ pub async fn projects_delete_status<R: Runtime>(
     status_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_row(&pool, STATUSES_TABLE, &status_id).await?;
     structure_commands::delete_status(&pool, status_id).await
 }
 
@@ -124,6 +135,7 @@ pub async fn projects_create_priority<R: Runtime>(
     priority: ProjectPriorityCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &priority).await?;
     structure_commands::create_priority(&pool, priority).await
 }
 
@@ -134,6 +146,7 @@ pub async fn projects_update_priority<R: Runtime>(
     priority: ProjectPriorityUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &priority).await?;
     structure_commands::update_priority(&pool, priority).await
 }
 
@@ -145,6 +158,7 @@ pub async fn projects_delete_priority<R: Runtime>(
     priority_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_in_project(&pool, PRIORITIES_TABLE, &project_id).await?;
     structure_commands::delete_priority(&pool, project_id, priority_id).await
 }
 
@@ -155,6 +169,7 @@ pub async fn projects_create_tag<R: Runtime>(
     tag: ProjectTagCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &tag).await?;
     structure_commands::create_tag(&pool, tag).await
 }
 
@@ -165,6 +180,7 @@ pub async fn projects_update_tag<R: Runtime>(
     tag: ProjectTagUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &tag).await?;
     structure_commands::update_tag(&pool, tag).await
 }
 
@@ -175,6 +191,14 @@ pub async fn projects_delete_tag<R: Runtime>(
     tag_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require(
+        &pool,
+        &[
+            SharedWrite::row(TAGS_TABLE, &tag_id),
+            SharedWrite::under(TAG_LINKS_TABLE, TAGS_TABLE, &tag_id),
+        ],
+    )
+    .await?;
     structure_commands::delete_tag(&pool, tag_id).await
 }
 

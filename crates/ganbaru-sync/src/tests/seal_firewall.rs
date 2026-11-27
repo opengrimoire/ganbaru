@@ -654,12 +654,14 @@ fn seal_verify_aborts_a_recorded_row_moved_under_a_parent_of_another_space() {
         second.seal(&mut replica).await;
         let before = change_ops(&mut replica, first.ctx.space).await;
 
-        // A write of the first space's task that carries the second project's values, as a
-        // repair that routing never saw would carry it.
+        // A write of the first space's task that carries the second project's id, as a repair
+        // that routing never saw would carry it. Only the project group travels, since the
+        // write rules already drop a task naming a section or status of another space.
         let mut change =
             sealed_create(&mut replica, &second.ctx, projects::TASKS_TABLE, "task-b").await;
         change.row = RowKey::new("task-a").unwrap();
         change.action = ChangeAction::Write;
+        change.groups.retain(|value| value.group.get() == 0);
         let refused = seal_past_routing(&mut replica, &mut first, vec![change]).await;
         assert!(
             matches!(

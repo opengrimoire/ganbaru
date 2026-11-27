@@ -264,6 +264,13 @@ fn carries_parent(engine: &Engine, spec: &TableSpec, change: &Change) -> SyncRes
                 Parent::Column(column) => Some(*column),
                 Parent::Key | Parent::ReferencedBy { .. } => None,
             })
+            .chain(match scope.rule {
+                ScopeRule::Under {
+                    personal_when: Some(when),
+                    ..
+                } => Some(when.column),
+                _ => None,
+            })
             .collect(),
     };
     Ok(columns.into_iter().any(|column| {

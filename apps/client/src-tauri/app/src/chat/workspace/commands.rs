@@ -14,6 +14,7 @@ use super::{
 };
 use crate::chat::revocation::ActiveRunSelector;
 use crate::db;
+use crate::projects::guard as project_guard;
 use crate::projects::working_folders::{
     WorkingFolderDeviceScope, read_active_working_folder_scope, update_active_working_folder_scope,
 };
@@ -504,6 +505,16 @@ async fn reconcile_working_folder_binding<R: Runtime>(
         initialized_repository_identity(&workspace, existing_binding, &probe);
 
     if let Some(logical_identity) = repository_transition_identity {
+        // The repository identity is a shared value of a shared project's folder. A person who
+        // may not change the folder leaves the transition unrecorded, binding included, so a
+        // device of someone who may records it later instead of this device holding a change
+        // the space refuses.
+        if project_guard::require_folder(pool, workspace.id.as_str())
+            .await
+            .is_err()
+        {
+            return Ok(workspace);
+        }
         let mut binding = existing_binding.clone();
         binding.repository_kind = probe.kind;
         binding.repository_identity = Some(logical_identity.clone());
@@ -545,6 +556,9 @@ async fn add_external_workspace(
     mut request: CreateProjectWorkingFolderRequest,
     selection: &Path,
 ) -> ChatResult<ProjectWorkingFolderRead> {
+    project_guard::require_external_folder_allowed(pool, &request.project_id)
+        .await
+        .map_err(guard_refusal)?;
     if request.display_name.trim().is_empty() {
         request.display_name = selection
             .file_name()
@@ -600,6 +614,9 @@ pub async fn projects_rename_working_folder(
     expected_revision: u64,
 ) -> ChatResult<ProjectWorkingFolderRead> {
     let pool = chat_pool(app.clone(), db_url).await?;
+    project_guard::require_folder(&pool, working_folder_id.as_str())
+        .await
+        .map_err(guard_refusal)?;
     let workspace = repository::rename_workspace(
         &pool,
         &working_folder_id,
@@ -703,6 +720,9 @@ pub async fn projects_remove_working_folder(
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<()> {
     let pool = chat_pool(app.clone(), db_url).await?;
+    project_guard::require_folder(&pool, working_folder_id.as_str())
+        .await
+        .map_err(guard_refusal)?;
     app.state::<crate::chat::terminal::ChatTerminalRegistry>()
         .shutdown_workspace(&working_folder_id)?;
     repository::remove_external_working_folder(&pool, &working_folder_id).await?;
@@ -789,6 +809,9 @@ async fn set_workspace_archived(
     let pool = chat_pool(app.clone(), db_url).await?;
     let existing = repository::read_workspace(&pool, &working_folder_id).await?;
     validate_archive_change(existing.kind, archived)?;
+    project_guard::require_folder(&pool, working_folder_id.as_str())
+        .await
+        .map_err(guard_refusal)?;
     let workspace = repository::set_workspace_archived(
         &pool,
         &working_folder_id,
@@ -848,6 +871,9 @@ async fn bind_workspace(
         ));
     }
     let working_folder_id = &workspace.id;
+    project_guard::require_folder(pool, working_folder_id.as_str())
+        .await
+        .map_err(guard_refusal)?;
     validate_external_folder_outside_vault(app, selection)?;
     ensure_unique_project_path(
         pool,
@@ -1188,6 +1214,15 @@ fn device_state_error(_error: String) -> ChatError {
         "Project working-folder device state could not be read",
         true,
     )
+}
+
+/// A shared project guard refusal, or a failure to read the project's sharing state.
+fn guard_refusal(error: String) -> ChatError {
+    if error.starts_with("Projects refused") {
+        ChatError::new(ChatErrorCode::Permission, error, false)
+    } else {
+        ChatError::new(ChatErrorCode::Persistence, error, true)
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ pub mod relationship_commands;
 pub mod reorder;
 mod routine;
 pub mod scheduling;
+pub mod shared_writes;
 pub mod shells;
 mod space;
 pub mod structure_commands;

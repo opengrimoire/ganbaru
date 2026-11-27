@@ -560,11 +560,11 @@ impl JoinSteps for LinkSteps<'_> {
 /// Removes everything of `space` from this device: first every space recorded under it, deepest
 /// first, then the space itself, each through [`purge_one`]. A child space reaches this device
 /// only through its parent's bind, so leaving the parent leaves its children too, enrolled or
-/// not. A child that an open join of its own names stays, and the engine then refuses the
-/// parent with [`PurgeRefusal::HasChildren`]. The children are listed before anything is
-/// removed, and a space this device no longer holds purges as a no-op, so a purge a crash
-/// interrupted runs again from the parent. Returns why the engine refused, which leaves the
-/// refused space's files in place.
+/// not. A child that an open join of its own names stays with every space below it, and the
+/// engine then refuses the parent with [`PurgeRefusal::HasChildren`]. The children are listed
+/// before anything is removed, and a space this device no longer holds purges as a no-op, so a
+/// purge a crash interrupted runs again from the parent. Returns why the engine refused, which
+/// leaves the refused space's files in place.
 pub async fn purge_held_space(
     pool: &SqlitePool,
     engine: &Engine,
@@ -584,7 +584,7 @@ pub async fn purge_held_space(
             .await
             .map_err(|error| format!("read the spaces under the space: {error}"))?
     };
-    let kept: BTreeSet<SpaceId> = if descendants.is_empty() {
+    let mut kept: BTreeSet<SpaceId> = if descendants.is_empty() {
         BTreeSet::new()
     } else {
         load_records(pool)
@@ -595,7 +595,12 @@ pub async fn purge_held_space(
             .map(|record| record.space)
             .collect()
     };
-    for child in descendants.iter().rev() {
+    for (child, parent) in &descendants {
+        if kept.contains(parent) {
+            kept.insert(*child);
+        }
+    }
+    for (child, _) in descendants.iter().rev() {
         if kept.contains(child) {
             continue;
         }
@@ -655,7 +660,7 @@ async fn purge_one(
 }
 
 /// Removes this installation's writer state of a purged space and the directory that held it.
-fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
+pub(super) fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
     crate::reset::remove_installation_state(files)?;
     match std::fs::remove_dir_all(files.space_directory()) {
         Ok(()) => Ok(()),

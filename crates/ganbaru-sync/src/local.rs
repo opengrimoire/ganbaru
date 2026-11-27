@@ -165,13 +165,13 @@ pub async fn staged_shared_spaces(
     Ok(spaces)
 }
 
-/// The spaces `conn` records under `space`, the space itself left out, each after every space
-/// above it, whatever their state or charter. The walk stops at the deepest nesting a bind
-/// records.
+/// The spaces `conn` records under `space`, the space itself left out, each paired with the
+/// space it is recorded under and listed after every space above it, whatever their state or
+/// charter. The walk stops at the deepest nesting a bind records.
 pub async fn descendant_spaces(
     conn: &mut SqliteConnection,
     space: SpaceId,
-) -> SyncResult<Vec<SpaceId>> {
+) -> SyncResult<Vec<(SpaceId, SpaceId)>> {
     let mut found = Vec::new();
     let mut level = vec![space];
     for _ in 0..crate::bind::MAX_SPACE_DEPTH {
@@ -186,8 +186,11 @@ pub async fn descendant_spaces(
             for child in children {
                 let child =
                     SpaceId::from_slice(&child).ok_or_else(|| corrupt("child space id length"))?;
-                if child != space && !found.contains(&child) {
-                    next.push(child);
+                if child != space
+                    && !found.iter().any(|(seen, _)| *seen == child)
+                    && !next.iter().any(|(seen, _)| *seen == child)
+                {
+                    next.push((child, *parent));
                 }
             }
         }
@@ -195,7 +198,7 @@ pub async fn descendant_spaces(
             break;
         }
         found.extend(next.iter().copied());
-        level = next;
+        level = next.into_iter().map(|(child, _)| child).collect();
     }
     Ok(found)
 }

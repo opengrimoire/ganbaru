@@ -137,14 +137,28 @@ pub(super) async fn channel_messages(
         let text = truncate_utf8(&text, 16 * 1024);
         let created_at: String = row.try_get("created_at").map_err(persistence_error)?;
         let item_id: String = row.try_get("item_id").map_err(persistence_error)?;
+        // A shared-space message names the author the signed log binds, never its snapshot.
+        let (author_id, author_name) =
+            match crate::chat::shared_authors::shared_message_author(context.pool, &item_id).await?
+            {
+                Some(author) => (author.participant_id, author.display_name),
+                None => (
+                    row.try_get::<Option<String>, _>("author_id")
+                        .map_err(persistence_error)?,
+                    Some(
+                        row.try_get::<String, _>("author_name")
+                            .map_err(persistence_error)?,
+                    ),
+                ),
+            };
         let candidate = json!({
             "messageId": item_id,
             "revisionId": row.try_get::<String, _>("revision_id").map_err(persistence_error)?,
             "revision": u64::try_from(row.try_get::<i64, _>("revision").map_err(persistence_error)?)
                 .map_err(|_| generic_denial_error())?,
             "author": {
-                "id": row.try_get::<Option<String>, _>("author_id").map_err(persistence_error)?,
-                "displayName": row.try_get::<String, _>("author_name").map_err(persistence_error)?,
+                "id": author_id,
+                "displayName": author_name,
             },
             "createdAt": created_at,
             "thread": {

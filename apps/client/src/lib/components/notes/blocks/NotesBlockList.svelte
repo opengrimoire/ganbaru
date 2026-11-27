@@ -412,7 +412,7 @@
     if (action.type === "toggle_block_open") {
       const block = notes.blockById(blockId);
       if (block?.type === "toggle") {
-        void notes.updateToggleOpen(blockId, block.toggle.ganbaru_open === false);
+        void notes.updateToggleOpen(blockId, block.toggle.ganbaru_open === false, pageAccess().edit);
       }
       return;
     }
@@ -692,7 +692,7 @@
     onComment: (id) => void notes.startBlockComment(id), onMoveUp: (id) => void notes.moveBlockUp(id),
     onMoveDown: (id) => void notes.moveBlockDown(id), onMoveToPage: (id, page) => void notes.moveBlockToPage(id, page),
     onDelete: (id) => void notes.deleteBlock(id), onToggleTodo: (id, checked) => void notes.toggleTodo(id, checked),
-    onToggleOpen: (id, open) => void notes.updateToggleOpen(id, open),
+    onToggleOpen: (id, open) => void notes.updateToggleOpen(id, open, pageAccess().edit),
     onCodeLanguageChange: (id, language) => void notes.updateCodeLanguage(id, language),
     onBookmarkChange: (id, url, caption) => void notes.updateBookmark(id, url, caption),
     onLinkPreviewUrlChange: (id, url) => void notes.updateLinkPreviewUrl(id, url),

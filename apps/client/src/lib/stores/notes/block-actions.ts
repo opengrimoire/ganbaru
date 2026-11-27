@@ -123,6 +123,11 @@ export interface NotesBlockPersistenceCapabilities {
   scheduleBlockSave: (blockId: string, update: NotesBlockUpdate) => void;
   flushBlockSave: (blockId: string) => Promise<void>;
   flushPendingBlockSaves: () => Promise<void>;
+  /**
+   * Checks a block move into another page before it is queued: "stays" when it remains in its space, "handled" when
+   * the copy across spaces flow took it over or refused it.
+   */
+  offerBlockSpaceMove?: (block: NotesBlock, pageId: string) => Promise<"stays" | "handled">;
 }
 
 export interface NotesBlockUndoCapabilities {

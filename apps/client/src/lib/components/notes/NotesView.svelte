@@ -38,6 +38,7 @@
   import NotesProjectHome from "./NotesProjectHome.svelte";
   import NotesProjectSettingsPanel from "$lib/components/notes/NotesProjectSettingsPanel.svelte";
   import NotesWorkspaceHeader from "./NotesWorkspaceHeader.svelte";
+  import NotesSpaceCopyNotices from "./NotesSpaceCopyNotices.svelte";
   import NotesWorkingMarkdownEditor from "$lib/components/notes/working-markdown/NotesWorkingMarkdownEditor.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -796,6 +797,7 @@
           mobileExplorerPanelOpen = false;
         }}
         projectId={selectedProjectId}
+        sharedShellsProjectId={projects.firstSidebarProjectId()}
         bind:explorerCollapsed={notes.explorerCollapsed}
         {creationFolderId}
         {selectedWorkingMarkdownFile}
@@ -930,6 +932,7 @@
       </div>
     {/if}
   </div>
+  <NotesSpaceCopyNotices projectId={selectedProjectId} />
 </div>
 
 <style>

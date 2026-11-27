@@ -34,10 +34,15 @@ export const collaboration = {
       line: (items: string) => `Comparte ${items}`,
       empty: "Comparte solo este elemento",
       pages: (count: number, text: string) => (count === 1 ? `${text} página` : `${text} páginas`),
+      databases: (count: number, text: string) => (count === 1 ? `${text} base de datos` : `${text} bases de datos`),
       tasks: (count: number, text: string) => (count === 1 ? `${text} tarea` : `${text} tareas`),
       channels: (count: number, text: string) => (count === 1 ? `${text} canal` : `${text} canales`),
       files: (count: number, text: string) => (count === 1 ? `${text} archivo` : `${text} archivos`),
       filesSize: (size: string) => `${size} de archivos`,
+      outsideLinks: (count: number, text: string) =>
+        count === 1
+          ? `${text} enlace apunta fuera de lo compartido, así que otros lo ven como "Sin acceso"`
+          : `${text} enlaces apuntan fuera de lo compartido, así que otros los ven como "Sin acceso"`,
     },
     invite: {
       label: "Agregar personas",

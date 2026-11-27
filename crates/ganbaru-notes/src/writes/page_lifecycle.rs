@@ -136,7 +136,7 @@ pub async fn move_page(
 
 /// The project a page keeps if a move places it at the workspace: the folder's project when
 /// it moves into a folder, otherwise the project it belongs to before the move.
-async fn workspace_move_project_tx(
+pub(super) async fn workspace_move_project_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     folder_id: Option<&str>,

@@ -34,10 +34,12 @@ import type {
   NotesLoadedPage,
   NotesPage,
   NotesPageCover,
+  NotesMovePageRequest,
   NotesPageIcon,
   NotesParent,
 } from "$lib/notes/types";
 import type { NotesTextSelection } from "$lib/notes/editor/selection";
+import { notesRefusalCode } from "$lib/notes/refusals";
 
 const START_OF_NOTES_BLOCK_SELECTION: NotesTextSelection = { start: 0, end: 0 };
 
@@ -45,7 +47,15 @@ export interface NotesMovePageOptions {
   preserveSelection?: boolean;
 }
 
+/** A page move either landed, or the guard refused it across spaces and the copy flow took it over. */
+export type NotesPageMoveOutcome = "moved" | "offeredCopy";
+
 interface NotesPageActionsContext {
+  /**
+   * Offers a copy for a move the guard refused across spaces. Resolves "stays" when the move turns out not to cross,
+   * "handled" when the copy flow took it over.
+   */
+  offerSpaceCopy?: (pageId: string, destination: NotesMovePageRequest) => Promise<"stays" | "handled">;
   readSelectedPageId: () => string | null;
   readPages: () => NotesPage[];
   readAllPages: () => NotesPage[];
@@ -267,14 +277,36 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     context.requestBlockFocus(planNotesPageLoadFocus(loaded.blocks.results.map((block) => block.id)));
   }
 
+  /**
+   * Copies a page with its subpages to `destination` and keeps the selection, for a move into another space. The copy
+   * carries the person's own comments only and starts without history. Returns the copy's id.
+   */
+  async function copyPageTo(pageId: string, destination: NotesMovePageRequest): Promise<string> {
+    await context.flushPendingBlockSaves();
+    const loaded = await duplicateNotesPage(pageId, { destination });
+    if (loaded.page.folder_id) context.setFolderCollapsed(loaded.page.folder_id, false);
+    context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
+    context.queueDescendantHydration();
+    return loaded.page.id;
+  }
+
   async function movePageWithPlacement(
     pageId: string,
     parent: NotesParent,
     folderId: string | null,
     options: NotesMovePageOptions = {},
-  ): Promise<void> {
+  ): Promise<NotesPageMoveOutcome> {
     await context.flushPendingBlockSaves();
-    const loaded = await moveNotesPage(pageId, { parent, folder_id: folderId });
+    const request = { parent, folder_id: folderId };
+    let loaded: NotesLoadedPage;
+    try {
+      loaded = await moveNotesPage(pageId, request);
+    } catch (error: unknown) {
+      // The guard refuses a move across spaces; asking first would cost every move within a space a second read.
+      if (notesRefusalCode(error) !== "across_spaces" || !context.offerSpaceCopy) throw error;
+      if (await context.offerSpaceCopy(pageId, request) === "stays") throw error;
+      return "offeredCopy";
+    }
     if (loaded.page.folder_id) context.setFolderCollapsed(loaded.page.folder_id, false);
     if (options.preserveSelection) {
       context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
@@ -285,6 +317,7 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
       context.requestPageLoadFocus();
     }
     context.queueDescendantHydration();
+    return "moved";
   }
 
   async function updatePageIcon(pageId: string, icon: NotesPageIcon | null): Promise<void> {
@@ -433,6 +466,7 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     createChildPageAfterBlock,
     renamePage,
     duplicatePage,
+    copyPageTo,
     movePage: (pageId: string, parent: NotesParent, options?: NotesMovePageOptions) => (
       movePageWithPlacement(pageId, parent, null, options)
     ),

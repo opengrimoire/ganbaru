@@ -179,6 +179,7 @@ describe("Chat provider contracts", () => {
           archivedAt: null,
         },
         authorLabelSnapshot: "You",
+        sharedAuthor: null,
         normalizedMarkdown: "Done",
         richContent: { schemaVersion: 1, value: {} },
         attachmentIds: [],

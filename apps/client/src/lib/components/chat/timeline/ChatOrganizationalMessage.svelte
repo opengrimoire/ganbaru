@@ -2,11 +2,10 @@
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import type { ChatMessageRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
   import { organizationalMessageActionTarget } from "$lib/chat/timeline/message-action-target";
-  import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
-  import { isTruncatedChatMessage } from "$lib/chat/timeline/organizational-message-model";
+  import { isTruncatedChatMessage, organizationalMessageAuthorName } from "$lib/chat/timeline/organizational-message-model";
   import { chatAgentUpdatePresentation, chatFailureTechnicalDetail, type ChatAgentFailureCause } from "$lib/chat/timeline/agent-update";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -55,10 +54,11 @@
   const preferences = getPreferences();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
-  // The local person always shows their current profile name; other authors keep the name they posted under.
-  const authorDisplayName = $derived(message.author && (message.author.kind === "local_user" || !message.authorLabelSnapshot)
-    ? chatParticipantDisplayName(message.author, preferences.profileDisplayName, t("chat.timeline.you"))
-    : message.authorLabelSnapshot);
+  const authorDisplayName = $derived(organizationalMessageAuthorName(message, {
+    localProfileDisplayName: preferences.profileDisplayName,
+    you: t("chat.timeline.you"),
+    unknownAuthor: t("chat.timeline.unknownAuthor"),
+  }));
   const actionTarget = $derived(organizationalMessageActionTarget(message));
   const agentUpdate = $derived(chatAgentUpdatePresentation(message.richContent));
   const failure = $derived(agentUpdate?.kind === "failure" ? agentUpdate : null);

@@ -129,6 +129,7 @@ describe("delegated work reads", () => {
       revision: 1,
       author: participant,
       authorLabelSnapshot: "Atlas",
+      sharedAuthor: null,
       normalizedMarkdown: "Root",
       richContent: { schemaVersion: 1, value: {} },
       attachmentIds: [],

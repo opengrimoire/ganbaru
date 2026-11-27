@@ -41,6 +41,8 @@ use crate::manifest::vault::notes::{
 use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
 use crate::{ApplyReport, SealReport, SpaceRecovery};
 
+mod chat;
+
 pub(super) const SALT: u64 = 631;
 const THREAD: &str = "thread-a";
 

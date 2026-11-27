@@ -214,6 +214,64 @@ pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String
     Ok(())
 }
 
+/// Counts the distinct pages and databases outside `page_ids` and `database_ids` that live
+/// content of those pages links to, mentions, or relates to. Child page blocks are structure,
+/// not links, so they are not counted. A target that no longer exists or sits in Trash is not
+/// counted, and neither is a relation from a page in Trash or archived.
+pub async fn outside_link_targets(
+    pool: &SqlitePool,
+    page_ids: &[String],
+    database_ids: &[String],
+) -> Result<u64, String> {
+    if page_ids.is_empty() {
+        return Ok(0);
+    }
+    ensure_index_current(pool).await?;
+    let pages = serde_json::to_string(page_ids)
+        .map_err(|error| format!("encode the scope's page ids: {error}"))?;
+    let databases = serde_json::to_string(database_ids)
+        .map_err(|error| format!("encode the scope's database ids: {error}"))?;
+    let query = format!(
+        "SELECT COUNT(*) FROM (
+           SELECT idx.target_type, idx.target_id
+           FROM notes_backlink_index AS idx
+           {VISIBLE_SOURCE_JOINS}
+           WHERE {VISIBLE_SOURCE_FILTER}
+             AND idx.reference_type != 'child_page'
+             AND idx.source_page_id IN (SELECT value FROM json_each(?1))
+             AND (
+               (idx.target_type = 'page'
+                AND idx.target_id NOT IN (SELECT value FROM json_each(?1))
+                AND EXISTS (
+                  SELECT 1 FROM notes_pages AS target
+                  WHERE target.id = idx.target_id AND target.in_trash = 0))
+               OR (idx.target_type = 'database'
+                AND EXISTS (
+                  SELECT 1 FROM notes_databases AS target
+                  WHERE target.id = idx.target_id
+                    AND target.id NOT IN (SELECT value FROM json_each(?2))
+                    AND target.block_id NOT IN (SELECT value FROM json_each(?2))))
+             )
+           UNION
+           SELECT 'page', edge.target_page_id
+           FROM notes_relation_edges AS edge
+           JOIN notes_pages AS source_page ON source_page.id = edge.source_page_id
+           JOIN notes_pages AS target ON target.id = edge.target_page_id
+           WHERE edge.source_page_id IN (SELECT value FROM json_each(?1))
+             AND edge.target_page_id NOT IN (SELECT value FROM json_each(?1))
+             AND source_page.in_trash = 0 AND source_page.archived = 0
+             AND target.in_trash = 0
+         )"
+    );
+    let count: i64 = sqlx::query_scalar(AssertSqlSafe(query))
+        .bind(pages)
+        .bind(databases)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("count links that leave the scope: {error}"))?;
+    Ok(u64::try_from(count).unwrap_or_default())
+}
+
 async fn build_index_entries(pool: &SqlitePool) -> Result<Vec<BacklinkIndexEntry>, String> {
     let mut entries = Vec::new();
     let link_resolver = crate::links::local_link_resolver(pool).await?;

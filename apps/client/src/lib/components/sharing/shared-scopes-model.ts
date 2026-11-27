@@ -179,17 +179,21 @@ export type SharedWithMeEntry =
 
 /**
  * Scopes the rows to one sidebar. `isHere` says whether the sidebar lists the root now, such as a page of the open
- * project. A joined root listed here opens; a root held without its project belongs to no sidebar, so it informs in
- * each one; any other root belongs to another sidebar (another project, or one that is archived, trashed, or still
- * loading) and is left out, so no row looks tappable and does nothing. Joining rows hold nothing yet, and an ended
- * root may no longer exist on this device, so both inform in every sidebar of their kind.
+ * project. A joined root listed here opens; a root held without its project belongs to no project, so only the one
+ * sidebar where `listsHeldWithoutParent` is true lists it, opening it when `isHere` accepts it and informing otherwise;
+ * any other root belongs to another sidebar (another project, or one that is archived, trashed, or still loading) and
+ * is left out, so no row looks tappable and does nothing. Joining rows hold nothing yet, and an ended root may no
+ * longer exist on this device, so both inform in every sidebar of their kind, apart from ended roots held without
+ * their parent, which stay in their one sidebar.
  */
 export function sharedWithMeEntries(
   rows: readonly SharedWithMeRow[],
   isHere: (row: HeldSharedWithMeRow) => boolean,
+  listsHeldWithoutParent = true,
 ): SharedWithMeEntry[] {
   const entries: SharedWithMeEntry[] = [];
   for (const row of rows) {
+    if (row.heldWithoutParent && !listsHeldWithoutParent) continue;
     if (row.rootKey === null) {
       entries.push({ action: "inform", row, note: "joining" });
       continue;
@@ -205,4 +209,13 @@ export function sharedWithMeEntries(
     else entries.push({ action: "inform", row, note: "notOpenable" });
   }
   return entries;
+}
+
+/**
+ * Whether the Notes home of `projectId` lists shared pages held without their project. Notes homes are always scoped to
+ * a project, so these pages show only in the home of the first project in sidebar order, or in the unscoped home when
+ * the vault has no projects, never once per project.
+ */
+export function listsSharedShells(projectId: string | null, firstSidebarProjectId: string | null): boolean {
+  return projectId === firstSidebarProjectId;
 }

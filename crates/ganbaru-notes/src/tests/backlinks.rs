@@ -442,3 +442,94 @@ fn backlinks_hide_trashed_blocks_and_source_pages() {
         );
     });
 }
+
+#[test]
+fn outside_link_targets_count_links_that_leave_the_page_set() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+        let target_url = format!("#notes?page={PAGE_B}&block={BLOCK_B}");
+        writes::append_block_children(
+            &pool,
+            NoteAppendBlockChildren {
+                parent: page_parent(PAGE_A),
+                after: Some(BLOCK_A.to_string()),
+                children: vec![block(
+                    BLOCK_C,
+                    "paragraph",
+                    json!({
+                        "rich_text": [
+                            linked_rich_text("See target", &target_url),
+                            linked_rich_text("See it again", &target_url)
+                        ],
+                        "color": "default"
+                    }),
+                )],
+            },
+        )
+        .await
+        .unwrap();
+
+        let count = async |pages: &[&str]| {
+            let pages: Vec<String> = pages.iter().map(|page| page.to_string()).collect();
+            links::backlinks::outside_link_targets(&pool, &pages, &[])
+                .await
+                .unwrap()
+        };
+        assert_eq!(
+            count(&[PAGE_A]).await,
+            1,
+            "two links to one page count once"
+        );
+        assert_eq!(count(&[PAGE_A, PAGE_B]).await, 0, "a link inside the set");
+        assert_eq!(count(&[PAGE_B]).await, 0, "a backlink into the set");
+        assert_eq!(count(&[]).await, 0, "an empty set");
+    });
+}
+
+#[test]
+fn outside_link_targets_count_live_relations_and_skip_trashed_targets() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+        create_page(&pool, PAGE_C, BLOCK_C).await;
+        for target in [PAGE_B, PAGE_C] {
+            let edge_key = crate::sync_keys::RELATION_EDGES
+                .key(&[PAGE_A, "relation", target])
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO notes_relation_edges
+                     (source_page_id, source_property_id, target_page_id, sync_key)
+                 VALUES (?, 'relation', ?, ?)",
+            )
+            .bind(PAGE_A)
+            .bind(target)
+            .bind(&edge_key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let count = async || {
+            links::backlinks::outside_link_targets(&pool, &[PAGE_A.to_string()], &[])
+                .await
+                .unwrap()
+        };
+        assert_eq!(count().await, 2, "two related pages outside the set");
+
+        sqlx::query("UPDATE notes_pages SET in_trash = 1, trashed_time = '2026-11-26T00:00:00.000Z', trash_owner = id WHERE id = ?")
+            .bind(PAGE_C)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count().await, 1, "a related page in Trash");
+
+        sqlx::query("UPDATE notes_pages SET in_trash = 1, trashed_time = '2026-11-26T00:00:00.000Z', trash_owner = id WHERE id = ?")
+            .bind(PAGE_A)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count().await, 0, "relations from a page in Trash");
+    });
+}

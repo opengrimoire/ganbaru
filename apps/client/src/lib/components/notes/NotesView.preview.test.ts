@@ -108,6 +108,7 @@ vi.mock("$lib/stores/projects.svelte", async () => {
     projectById: (id: string) => projects.find((project) => project.id === id),
     groupById: (id: string) => groups.find((group) => group.id === id),
     visibleGroups: () => groups,
+    firstSidebarProjectId: () => project.id,
     projectsForGroup: (id: string) => projects.filter((project) => project.groupId === id),
     projectsForGroupIncludingInactive: (id: string) => projects.filter((project) => project.groupId === id),
     isProjectStarred: () => false,

@@ -5,7 +5,7 @@ use super::copy_budget::{CopyBudget, CopyContext};
 use super::database_copy::{DatabaseCopy, insert_database_copy, plan_database_copy};
 use super::ids::new_note_id;
 use super::pages::load_page_row;
-use super::parents::{parent_target_from_block_row, touch_page, touch_parent_block};
+use super::parents::{ParentTarget, parent_target_from_block_row, touch_page, touch_parent_block};
 use super::payloads::child_page_payload;
 use super::sort::next_order_keys;
 use crate::block_storage::{
@@ -26,6 +26,16 @@ pub(super) struct DuplicatePagePlan {
     parent: NoteParent,
     blocks: Vec<NoteBlockRow>,
     is_root: bool,
+    /// Where a root copy goes instead of next to its original.
+    destination: Option<RootDestination>,
+}
+
+/// The resolved destination of a root copy: its parent page when it nests, and for a
+/// workspace copy the folder and project it is placed in.
+pub(super) struct RootDestination {
+    parent_target: Option<ParentTarget>,
+    folder_id: Option<String>,
+    project_id: Option<String>,
 }
 
 /// A complete page graph captured before inserting anything into its possible descendants.
@@ -205,6 +215,7 @@ pub(crate) async fn plan_child_page_copy(
             parent,
             blocks,
             is_root: false,
+            destination: None,
         });
     }
     Ok(DuplicatePageGraph {
@@ -309,11 +320,30 @@ pub async fn duplicate_page(
         )
         .await?;
     }
-    if matches!(root_page.parent_type.as_str(), "page_id" | "block_id") {
-        let source_block = load_child_page_block_row(&mut tx, page_id).await?;
-        page_history::record_page_snapshot_tx(&mut tx, &source_block.page_id, "duplicate_page")
-            .await?;
+    let destination = match request.destination.as_ref() {
+        Some(destination) => {
+            Some(resolve_root_destination(&mut tx, page_id, &root_page, destination).await?)
+        }
+        None => None,
+    };
+    let snapshot_page_id = match &destination {
+        Some(destination) => destination
+            .parent_target
+            .as_ref()
+            .map(|target| target.page_id.clone()),
+        None if matches!(root_page.parent_type.as_str(), "page_id" | "block_id") => {
+            Some(load_child_page_block_row(&mut tx, page_id).await?.page_id)
+        }
+        None => None,
+    };
+    if let Some(snapshot_page_id) = snapshot_page_id {
+        page_history::record_page_snapshot_tx(&mut tx, &snapshot_page_id, "duplicate_page").await?;
     }
+    let root_parent = request
+        .destination
+        .as_ref()
+        .map(|destination| destination.parent.clone());
+    let mut destination = destination;
     let root_duplicate_title = request
         .title
         .as_deref()
@@ -330,7 +360,7 @@ pub async fn duplicate_page(
         page_id.to_string(),
         root_duplicate_id.clone(),
         Some(root_duplicate_title),
-        None::<NoteParent>,
+        root_parent,
         true,
     )]);
     while let Some((source_page_id, duplicate_id, title_override, parent_override, is_root)) =
@@ -408,6 +438,7 @@ pub async fn duplicate_page(
             parent,
             blocks,
             is_root,
+            destination: if is_root { destination.take() } else { None },
         });
     }
     let duplicate_titles = plans
@@ -416,8 +447,14 @@ pub async fn duplicate_page(
         .collect::<HashMap<_, _>>();
     let mut inserted_block_ids = HashSet::new();
     let mut databases = Vec::new();
-    let destination_project_id =
-        project_history::resolve_project_id_for_page_tx(&mut tx, page_id).await?;
+    let destination_project_id = match plans.first().and_then(|plan| plan.destination.as_ref()) {
+        Some(RootDestination {
+            parent_target: Some(target),
+            ..
+        }) => project_history::resolve_project_id_for_page_tx(&mut tx, &target.page_id).await?,
+        Some(destination) => destination.project_id.clone(),
+        None => project_history::resolve_project_id_for_page_tx(&mut tx, page_id).await?,
+    };
     let mut context = CopyContext {
         reserved_ids: &mut reserved_ids,
         budget: &mut budget,
@@ -471,6 +508,42 @@ pub async fn duplicate_page(
         .await
         .map_err(|e| format!("commit duplicate notes page: {e}"))?;
     reads::load_page(pool, &root_duplicate_id).await
+}
+
+/// Resolves where a root copy goes, with the rules of a page move: a workspace parent,
+/// optionally in a folder of that folder's project, or a live page that is not the original or
+/// below it. A workspace copy without a folder stays in the original's project. A database row
+/// is copied only within its database.
+async fn resolve_root_destination(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    page_id: &str,
+    root_page: &NotePageRow,
+    destination: &crate::models::NoteMovePage,
+) -> Result<RootDestination, String> {
+    if root_page.parent_type == "data_source_id" {
+        return Err("a database row is copied only within its database".to_string());
+    }
+    validate_parent(&destination.parent)?;
+    let folder_id = destination
+        .folder_id
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_string);
+    if let Some(folder_id) = &folder_id {
+        require_uuid(folder_id, "folder_id")?;
+        if !matches!(destination.parent, NoteParent::Workspace { .. }) {
+            return Err("folder_id requires a workspace parent".to_string());
+        }
+    }
+    let project_id =
+        super::page_lifecycle::workspace_move_project_tx(tx, page_id, folder_id.as_deref()).await?;
+    let parent_target =
+        super::page_lifecycle::resolve_page_move_parent(tx, page_id, &destination.parent).await?;
+    Ok(RootDestination {
+        parent_target,
+        folder_id,
+        project_id,
+    })
 }
 
 pub(super) fn page_parent_from_columns(
@@ -527,10 +600,17 @@ pub(super) async fn insert_duplicated_page(
     validate_parent(&plan.parent)?;
     let (parent_type, parent_page_id, parent_block_id, parent_data_source_id) =
         page_parent_columns(&plan.parent);
-    let folder_id = if plan.is_root && parent_type == "workspace" {
-        plan.source_page.folder_id.as_deref()
-    } else {
-        None
+    let workspace_root = plan.is_root && parent_type == "workspace";
+    let (folder_id, project_id) = match &plan.destination {
+        Some(destination) if workspace_root => (
+            destination.folder_id.as_deref(),
+            destination.project_id.as_deref(),
+        ),
+        _ if workspace_root => (
+            plan.source_page.folder_id.as_deref(),
+            plan.source_page.project_id.as_deref(),
+        ),
+        _ => (None, plan.source_page.project_id.as_deref()),
     };
     sqlx::query(
         "INSERT INTO notes_pages (
@@ -561,7 +641,7 @@ pub(super) async fn insert_duplicated_page(
     .bind(folder_id)
     .bind(crate::structure::stored_page_project(
         parent_type,
-        plan.source_page.project_id.as_deref(),
+        project_id,
     ))
     .bind(&plan.duplicate_title)
     .bind(&plan.source_page.icon)
@@ -577,6 +657,21 @@ pub(super) async fn insert_root_duplicate_child_page_block(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     plan: &DuplicatePagePlan,
 ) -> Result<(), String> {
+    if let Some(destination) = &plan.destination {
+        if let Some(target) = &destination.parent_target {
+            super::page_lifecycle::upsert_moved_child_page_block(
+                tx,
+                &plan.duplicate_id,
+                &plan.duplicate_title,
+                target,
+                None,
+            )
+            .await?;
+            touch_parent_block(tx, target).await?;
+            touch_page(tx, &target.page_id).await?;
+        }
+        return Ok(());
+    }
     if plan.source_page.parent_type == "workspace"
         || plan.source_page.parent_type == "data_source_id"
     {

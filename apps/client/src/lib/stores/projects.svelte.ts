@@ -1091,6 +1091,7 @@ function createProjectsStore(pane: ProjectsPane) {
     projectsForGroupIncludingInactive: sidebarProjectsForGroupIncludingInactive,
     visibleGroups: sidebarGroups,
     projectLists: sidebarProjectLists,
+    firstSidebarProjectId,
     sectionsForProject,
     sectionsForProjectIncludingInactive,
     statusesForProject,

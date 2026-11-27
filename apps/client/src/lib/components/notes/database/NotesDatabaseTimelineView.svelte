@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
@@ -111,6 +112,9 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
@@ -260,6 +264,7 @@
   }
 
   async function createRow(date: string): Promise<void> {
+    if (rowsReadOnly) return;
     if (!timeline || !configuration.date_property_id) return;
     const title = t("notes.untitled");
     mutating = true;
@@ -285,6 +290,7 @@
   }
 
   async function resizeRow(row: NotesPage, start: string, end: string): Promise<void> {
+    if (rowsReadOnly) return;
     if (!configuration.date_property_id) return;
     mutating = true;
     error = null;
@@ -302,6 +308,7 @@
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -316,6 +323,7 @@
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -546,7 +554,7 @@
                     <button
                       type="button"
                       class="inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent disabled:pointer-events-none"
-                      disabled={loading || mutating}
+                      disabled={rowsReadOnly || loading || mutating}
                       aria-label={t("notes.databaseTimelineCreateOnDate", date)}
                       title={t("notes.databaseTimelineCreateOnDate", date)}
                       onclick={() => createRow(date)}
@@ -596,7 +604,7 @@
                             type="date"
                             class="field h-7 min-h-0 min-w-0 px-1 text-foreground"
                             value={item.start}
-                            disabled={mutating}
+                            disabled={rowsReadOnly || mutating}
                             onchange={(event) => {
                               void resizeRow(item.row, event.currentTarget.value, item.end);
                             }}
@@ -609,7 +617,7 @@
                             type="date"
                             class="field h-7 min-h-0 min-w-0 px-1 text-foreground"
                             value={item.end}
-                            disabled={mutating}
+                            disabled={rowsReadOnly || mutating}
                             onchange={(event) => {
                               void resizeRow(item.row, item.start, event.currentTarget.value);
                             }}
@@ -630,7 +638,7 @@
                         <button
                           type="button"
                           class="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent disabled:pointer-events-none"
-                          disabled={mutating}
+                          disabled={rowsReadOnly || mutating}
                           aria-label={t("notes.databaseRowsDuplicate", rowTitle(item.row))}
                           title={t("notes.databaseRowsDuplicate", rowTitle(item.row))}
                           onclick={() => duplicateRow(item.row)}
@@ -640,7 +648,7 @@
                         <button
                           type="button"
                           class="inline-flex size-6 items-center justify-center rounded-md text-destructive hover:bg-destructive/10 disabled:pointer-events-none"
-                          disabled={mutating}
+                          disabled={rowsReadOnly || mutating}
                           aria-label={t("notes.databaseRowsTrash", rowTitle(item.row))}
                           title={t("notes.databaseRowsTrash", rowTitle(item.row))}
                           onclick={() => trashRow(item.row)}

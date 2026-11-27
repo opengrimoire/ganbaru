@@ -3,12 +3,14 @@ use ganbaru_chat::repository::project_files;
 use ganbaru_projects::lifecycle::{self, ProjectLifecycleChange};
 use ganbaru_projects::project_commands;
 use ganbaru_projects::{ProjectCreate, ProjectUpdate, ProjectsMutationRows};
+use ganbaru_sync::manifest::vault::projects::PROJECTS_TABLE;
 #[cfg(desktop)]
 use sqlx::SqlitePool;
 #[cfg(desktop)]
 use std::path::Path;
 use tauri::{AppHandle, Runtime};
 
+use super::guard;
 use crate::chat::sync::RevocationWake;
 use crate::db::connect_sqlite;
 use crate::vault;
@@ -32,6 +34,7 @@ pub async fn projects_update_project<R: Runtime>(
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
+    guard::require_request(&pool, &project).await?;
     let mutation = project_commands::update_project(&pool, &vault_root, project).await?;
     // An update may move the project to another group, which changes the scope of its Chat runs.
     crate::chat::authority_epoch::bump_authority_epoch(&app);
@@ -47,6 +50,7 @@ pub async fn projects_set_project_lifecycle<R: Runtime>(
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     vault::active_writable_vault_path(&app)?;
+    guard::require_row(&pool, PROJECTS_TABLE, &change.project_id).await?;
     let mutation = lifecycle::set_project_lifecycle(&pool, change).await?;
     // Archiving a project ends the live authority of its Chat runs.
     crate::chat::authority_epoch::bump_authority_epoch(&app);
@@ -62,6 +66,7 @@ pub async fn projects_update_notes_settings<R: Runtime>(
     notes_history_retention_days: Option<i64>,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_row(&pool, PROJECTS_TABLE, &project_id).await?;
     project_commands::update_notes_settings(
         &pool,
         project_id,
@@ -89,6 +94,7 @@ pub async fn projects_delete_project<R: Runtime>(
         project_files::managed_file_paths_of_projects(&pool, std::slice::from_ref(&project_id))
             .await
             .map_err(|error| format!("list Chat files of the project: {}", error.message))?;
+    guard::require_row(&pool, PROJECTS_TABLE, &project_id).await?;
     let mutation = delete_project_and_wake(&pool, project_id, &app).await?;
     #[cfg(desktop)]
     remove_deleted_project_chat_files(&pool, &vault_root, &chat_files).await;

@@ -36,6 +36,7 @@ mod owned;
 mod people;
 mod preferences;
 mod projects;
+mod projects_scope_rules;
 mod provenance;
 mod publication;
 mod purge;

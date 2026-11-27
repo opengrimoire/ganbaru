@@ -63,6 +63,12 @@ impl Capability {
             Self::Member => "member",
         }
     }
+
+    /// The capability bit a person's access must grant, or none for membership, which the
+    /// admission record decides.
+    pub const fn bits(self) -> ganbaru_sync_contracts::Capabilities {
+        crate::enforce::capability_bits(self)
+    }
 }
 
 /// One parent a home walk may follow.
@@ -179,8 +185,8 @@ pub struct WriteRule {
     pub activity: Option<(Capability, &'static [&'static str])>,
     /// Whether rows never enter a shared space, as they hold device-local values.
     pub device_local: bool,
-    /// Text columns a shared space holds only empty, as their values stay personal, such as
-    /// agent instructions that steer one person's agents.
+    /// Columns a shared space holds only null or as empty text, as their values stay personal,
+    /// such as agent instructions that steer one person's agents or a task's date reminders.
     pub withheld: &'static [&'static str],
 }
 
@@ -478,8 +484,14 @@ pub const MUSIC: &[TableScope] = &[
     personal(music::ASSIGNMENTS_TABLE),
 ];
 
-/// A project roots its space. Project groups, view preferences, and custom emojis are each
-/// person's own arrangement.
+/// A project roots its space. Project groups, placements, view preferences, custom emojis, and
+/// the primary working folder choice are each person's own arrangement. Changing the project
+/// itself, its structure, custom field definitions, and shared views needs `manage_space`;
+/// changing tasks and their checklists, assignees, dependencies, tags, values, and history needs
+/// `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
+/// work environment, or blocker rule reference and a shared task no date reminder, as those
+/// point into or belong to one person's own data. A task, dependency, tag link, or value names
+/// only rows of its own space.
 pub const PROJECTS: &[TableScope] = &[
     personal(projects::GROUPS_TABLE),
     personal(projects::PLACEMENTS_TABLE),
@@ -487,18 +499,19 @@ pub const PROJECTS: &[TableScope] = &[
         projects::PROJECTS_TABLE,
         ScopeKind::Project,
         &[],
-        MANAGE_SPACE,
+        MANAGE_SPACE.withheld(&[
+            "focus_playlist_id",
+            "break_playlist_id",
+            "work_environment_id",
+            "blocker_ruleset_id",
+        ]),
     ),
     under(
         projects::FOLDERS_TABLE,
         &[column("project_id")],
         MANAGE_SPACE,
     ),
-    under(
-        projects::PRIMARY_FOLDERS_TABLE,
-        &[Parent::Key],
-        MANAGE_SPACE,
-    ),
+    personal(projects::PRIMARY_FOLDERS_TABLE),
     under(
         projects::SECTIONS_TABLE,
         &[column("project_id")],
@@ -515,26 +528,44 @@ pub const PROJECTS: &[TableScope] = &[
         MANAGE_SPACE,
     ),
     under(projects::TAGS_TABLE, &[column("project_id")], EDIT_TASKS),
-    under(projects::TASKS_TABLE, &[column("project_id")], EDIT_TASKS),
+    under(
+        projects::TASKS_TABLE,
+        &[column("project_id")],
+        EDIT_TASKS
+            .withheld(&["start_reminder_minutes", "due_reminder_minutes"])
+            .in_space(&[
+                ("parent_task_id", projects::TASKS_TABLE),
+                ("section_id", projects::SECTIONS_TABLE),
+                ("status_id", projects::STATUSES_TABLE),
+            ]),
+    ),
     under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
     under(projects::ASSIGNEES_TABLE, &[column("task_id")], EDIT_TASKS),
     under(
         projects::DEPENDENCIES_TABLE,
         &[column("blocking_task_id")],
-        EDIT_TASKS,
+        EDIT_TASKS.in_space(&[("blocked_task_id", projects::TASKS_TABLE)]),
     ),
-    under(projects::TAG_LINKS_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::TAG_LINKS_TABLE,
+        &[column("task_id")],
+        EDIT_TASKS.in_space(&[("tag_id", projects::TAGS_TABLE)]),
+    ),
     under(
         projects::FIELDS_TABLE,
         &[column("project_id")],
         MANAGE_SPACE,
     ),
     under(projects::OPTIONS_TABLE, &[column("field_id")], MANAGE_SPACE),
-    under(projects::VALUES_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::VALUES_TABLE,
+        &[column("task_id")],
+        EDIT_TASKS.in_space(&[("field_id", projects::FIELDS_TABLE)]),
+    ),
     under(
         projects::CHANGE_EVENTS_TABLE,
         &[column("task_id")],
-        EDIT_TASKS.append_only(),
+        EDIT_TASKS.append_only().author("actor_person_id"),
     ),
     under(projects::VIEWS_TABLE, &[column("project_id")], MANAGE_SPACE),
     personal(projects::VIEW_PREFERENCES_TABLE),

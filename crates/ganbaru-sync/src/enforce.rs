@@ -65,9 +65,9 @@ const PARTICIPANT: Denial = "participant column names an agent the writer does n
 /// A row of a table whose rows hold device-local values, in a shared space.
 const DEVICE_LOCAL: Denial = "device-local row in a shared space";
 /// A column naming a row that does not live in the row's space.
-const OUTSIDE_SPACE: Denial = "names a row outside the space";
+pub(crate) const OUTSIDE_SPACE: Denial = "names a row outside the space";
 /// A column a shared space holds only empty, written with a value.
-const WITHHELD: Denial = "personal value in a shared space";
+pub(crate) const WITHHELD: Denial = "personal value in a shared space";
 
 /// The capability bit of a manifest capability.
 pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
@@ -243,6 +243,15 @@ impl<'a> Siblings<'a> {
     /// Changes of one operation, with no later operations.
     pub(crate) fn of(own: &'a [Change]) -> Self {
         Self { own, later: &[] }
+    }
+
+    /// Whether the operation itself creates or writes row `key` of `table`.
+    fn writes(&self, table: TableId, key: &str) -> bool {
+        self.own.iter().any(|change| {
+            change.action != ChangeAction::Tombstone
+                && change.table == table
+                && change.row.as_str() == key
+        })
     }
 
     fn tombstone(&self, table: TableId, key: &str) -> Option<&'a Change> {
@@ -602,6 +611,12 @@ impl Judge {
                     Some(Field::Text(key)) => key,
                     Some(_) => return Ok(Some(OUTSIDE_SPACE)),
                 };
+                // A row the same operation writes lives in its space, as every change of one
+                // operation must, so a row created together with the rows naming it counts as
+                // inside before any replica records it.
+                if siblings.writes(*target, key) {
+                    continue;
+                }
                 let inside = match resolver.resolve(engine, conn, *target, key).await? {
                     Home::Space(space) => space == self.space,
                     Home::Personal => self.personal,

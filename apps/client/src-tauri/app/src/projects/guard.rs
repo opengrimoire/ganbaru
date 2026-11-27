@@ -1,0 +1,230 @@
+//! Capability checks a Projects command runs before it writes.
+//!
+//! A row of a shared project changes only when the person's access in that space allows it.
+//! The anchor judges every sealed change and the local seal holds a change the person may not
+//! make, but the held change would still stay in the local domain rows and leave this device
+//! out of step with the space, so these checks refuse the command first.
+//!
+//! Each change names the table whose write rule it needs, and the capability comes from that
+//! rule: `manage_space` for the project, its structure, custom field definitions, shared views,
+//! and working folder rows; `edit_tasks` for tasks and what hangs off them. The home is read
+//! from the domain rows through the same scope rules the seal uses. A personal row needs
+//! nothing, a row of an active space needs the person's active entry with the capability, and a
+//! row of a space this device is still binding is let through, as the seal holds its change
+//! until the binding finishes and judges it then. A row whose home cannot be confirmed is
+//! refused. Values a shared project holds only empty, and external working folders, are refused
+//! in any shared space, a binding one included.
+
+use ganbaru_collaboration::{MemberStatus, members_of_space};
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_projects::shared_writes::{SharedWrite, SharedWrites};
+use ganbaru_sync::Engine;
+use ganbaru_sync::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE};
+use ganbaru_sync::scope::{Home, Resolver};
+use ganbaru_sync_contracts::{Capabilities, SpaceId, TableId};
+use sqlx::SqlitePool;
+
+// Every refusal starts with `Projects refused (<code>):`, so the interface can recognize it by
+// its code; the rest is diagnostic text for logs.
+/// Refusal for a person whose access in the space does not allow the change.
+pub(crate) const NOT_PERMITTED: &str = "Projects refused (not_permitted): your access to this shared project does not allow the change";
+/// Refusal for a row whose space cannot be confirmed.
+pub(crate) const UNRESOLVED: &str =
+    "Projects refused (unresolved): the space this belongs to could not be confirmed";
+/// Refusal for a shared row on a device without the person identity.
+pub(crate) const NO_IDENTITY: &str =
+    "Projects refused (no_identity): the person identity is not ready";
+/// Refusal for a value that stays personal, written into a shared project.
+pub(crate) const PERSONAL_VALUE: &str = "Projects refused (personal_value): reminders and Focus playlist, work environment, and blocker choices stay personal in a shared project";
+/// Refusal for an external working folder added to a shared project.
+#[cfg_attr(mobile, allow(dead_code))]
+pub(crate) const EXTERNAL_FOLDER: &str =
+    "Projects refused (external_folder): a shared project cannot hold a folder of this device";
+
+/// Refuses unless this person may make every change of `request`, and the request carries no
+/// value a shared project holds only empty.
+pub(crate) async fn require_request<T: SharedWrites>(
+    pool: &SqlitePool,
+    request: &T,
+) -> Result<(), String> {
+    let writes = request.shared_writes();
+    if request.carries_personal_values() {
+        for write in &writes {
+            if shared_space(pool, write.home, &write.key).await?.is_some() {
+                return Err(PERSONAL_VALUE.to_string());
+            }
+        }
+    }
+    require(pool, &writes).await
+}
+
+/// Refuses unless this person may make every change of `writes`.
+pub(crate) async fn require(pool: &SqlitePool, writes: &[SharedWrite]) -> Result<(), String> {
+    let needs = needs(pool, writes).await?;
+    if needs.is_empty() {
+        return Ok(());
+    }
+    let own = own_person(pool).await?;
+    check_needs(pool, &needs, own.as_ref(), now_ms()).await
+}
+
+/// Refuses unless this person may change row `key` of `table`.
+pub(crate) async fn require_row(
+    pool: &SqlitePool,
+    table: TableId,
+    key: &str,
+) -> Result<(), String> {
+    require(pool, &[SharedWrite::row(table, key)]).await
+}
+
+/// Refuses unless this person may write rows of `table` under project `project_id`.
+pub(crate) async fn require_in_project(
+    pool: &SqlitePool,
+    table: TableId,
+    project_id: &str,
+) -> Result<(), String> {
+    require(
+        pool,
+        &[SharedWrite::under(table, PROJECTS_TABLE, project_id)],
+    )
+    .await
+}
+
+/// Refuses an external working folder for project `project_id` when the project lives in a
+/// shared space. The folder row would replicate to every member while the folder it names
+/// exists only on this device.
+#[cfg_attr(mobile, allow(dead_code))]
+pub(crate) async fn require_external_folder_allowed(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<(), String> {
+    if shared_space(pool, PROJECTS_TABLE, project_id)
+        .await?
+        .is_some()
+    {
+        return Err(EXTERNAL_FOLDER.to_string());
+    }
+    Ok(())
+}
+
+/// Refuses unless this person may change working folder row `folder_id`.
+#[cfg_attr(mobile, allow(dead_code))]
+pub(crate) async fn require_folder(pool: &SqlitePool, folder_id: &str) -> Result<(), String> {
+    require_row(pool, FOLDERS_TABLE, folder_id).await
+}
+
+/// The shared space row `key` of `table` lives in, a space still binding included, or `None`
+/// for a personal row. Refuses a row whose home cannot be confirmed.
+async fn shared_space(
+    pool: &SqlitePool,
+    table: TableId,
+    key: &str,
+) -> Result<Option<SpaceId>, String> {
+    let engine = Engine::vault();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Projects space read: {error}"))?;
+    let home = Resolver::new()
+        .resolve_materialized(&engine, &mut conn, table, key)
+        .await
+        .map_err(|error| format!("resolve Projects space: {error}"))?;
+    match home {
+        Home::Personal => Ok(None),
+        Home::Space(space) | Home::Pending(space) => Ok(Some(space)),
+        Home::Unresolved(_) => Err(UNRESOLVED.to_string()),
+    }
+}
+
+/// The capability a change to a row of `table` needs, from the table's write rule, or `None`
+/// for a personal table.
+pub(crate) fn capability(table: TableId) -> Option<Capabilities> {
+    Engine::vault()
+        .manifest()
+        .scope(table)
+        .and_then(|scope| scope.write)
+        .map(|rule| rule.capability.bits())
+}
+
+/// The capability each shared space asks for, with personal rows and rows of a space still
+/// binding left out. Refuses a row whose home cannot be confirmed.
+async fn needs(
+    pool: &SqlitePool,
+    writes: &[SharedWrite],
+) -> Result<Vec<(SpaceId, Capabilities)>, String> {
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let mut conn = None;
+    let mut needs: Vec<(SpaceId, Capabilities)> = Vec::new();
+    for write in writes {
+        let Some(capability) = capability(write.table) else {
+            continue;
+        };
+        let conn = match &mut conn {
+            Some(conn) => conn,
+            None => conn.insert(
+                pool.acquire()
+                    .await
+                    .map_err(|error| format!("open Projects access check: {error}"))?,
+            ),
+        };
+        let home = resolver
+            .resolve_materialized(&engine, conn, write.home, &write.key)
+            .await
+            .map_err(|error| format!("resolve Projects access: {error}"))?;
+        let space = match home {
+            Home::Personal | Home::Pending(_) => continue,
+            Home::Space(space) => space,
+            Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
+        };
+        match needs.iter_mut().find(|(known, _)| *known == space) {
+            Some((_, held)) => *held = held.union(capability),
+            None => needs.push((space, capability)),
+        }
+    }
+    Ok(needs)
+}
+
+/// Refuses unless `own` holds an active entry granting the capability in every space.
+///
+/// Expiry is judged against `now_ms`, this device's clock, so a grant near its expiry may pass
+/// here and still be refused by a member whose clock is ahead; the engine's check on receipt
+/// stays the authority.
+async fn check_needs(
+    pool: &SqlitePool,
+    needs: &[(SpaceId, Capabilities)],
+    own: Option<&PersonPublicKey>,
+    now_ms: i64,
+) -> Result<(), String> {
+    let own = own.ok_or_else(|| NO_IDENTITY.to_string())?;
+    for (space, capability) in needs {
+        let members = members_of_space(pool, space, now_ms)
+            .await
+            .map_err(|error| format!("read Projects space access: {error}"))?;
+        let permitted = members.iter().any(|member| {
+            member.person == *own
+                && member.status == MemberStatus::Active
+                && member.capabilities.grants(*capability)
+        });
+        if !permitted {
+            return Err(NOT_PERMITTED.to_string());
+        }
+    }
+    Ok(())
+}
+
+async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
+    let key: Option<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| format!("read person identity: {error}"))?;
+    Ok(key.and_then(|key| PersonPublicKey::from_text(&key).ok()))
+}
+
+fn now_ms() -> i64 {
+    crate::vault::now_utc().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests;

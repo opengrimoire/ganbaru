@@ -733,7 +733,7 @@ table 305 notes_comment_thread_anchors replicated key thread_id rule any
   group 3 max last_edited_time:timestamp
   check start_offset,end_offset within 2
   scope under key
-  write comment delete edit_notes creator block_id,start_offset,end_offset,anchor_text,prefix_text,suffix_text
+  write comment delete edit_notes parent creator
 table 306 notes_comments replicated key id rule any
   group 0 immutable thread_id:row_key->304:cascade created_by:text(..=200) display_name:optional_text(..=262144) created_time:timestamp
   group 1 register source_provider:optional_text(..=262144) source_object_id:optional_text(..=262144) source_workspace_id:optional_text(..=262144) source_last_edited_time:optional_text(..=262144)

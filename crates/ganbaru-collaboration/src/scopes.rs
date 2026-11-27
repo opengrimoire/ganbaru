@@ -1,10 +1,11 @@
 //! The scope kinds that may be shared.
 //!
-//! A kind joins the list only when its domain is ready to replicate inside a shared space. A
-//! release build shares Notes pages only: a Notes folder row needs its project, which no space
-//! carries, so a shared folder would never appear for a member, and projects and Chat stay
-//! closed until their domains replicate inside a shared space. Both the command layer that
-//! creates an invitation and the acceptance of a received one check the same list.
+//! A kind joins the list only when its domain is ready to replicate inside a shared space. The
+//! released list is empty, so a release build neither offers nor accepts any invitation. Notes
+//! pages stay closed while a forged Create of a row it did not see can rewrite another
+//! person's comment, and Notes folders also need their project, which no space carries. Both
+//! the command layer that creates an invitation and the acceptance of a received one check the
+//! same list.
 
 use ganbaru_sync_contracts::ScopeKind;
 
@@ -14,7 +15,7 @@ compile_error!(
 );
 
 /// The scope kinds a release build may share.
-pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[ScopeKind::NotesPage];
+pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[];
 
 /// The scope kinds this build offers and accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]

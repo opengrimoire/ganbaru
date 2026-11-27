@@ -397,32 +397,53 @@ async fn a_page_name_is_taken_only_within_its_own_space() {
     // The shared child sees the name its space root holds, and a personal page the name of
     // another personal page, but neither sees the other space's.
     assert!(
-        shares_space_with(&pool, &Item::page("n2"), &holders[..1])
-            .await
-            .unwrap()
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n2"),
+            &holders[..1]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n2"), &holders[1..])
-            .await
-            .unwrap()
+        !shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n2"),
+            &holders[1..]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        shares_space_with(&pool, &Item::page("n4"), &holders)
-            .await
-            .unwrap()
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n4"),
+            &holders
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n4"), &holders[..1])
-            .await
-            .unwrap()
+        !shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("n4"),
+            &holders[..1]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        !shares_space_with(&pool, &Item::page("n4"), &[])
+        !shares_space_with(&mut pool.acquire().await.unwrap(), &Item::page("n4"), &[])
             .await
             .unwrap()
     );
     assert_eq!(
-        shares_space_with(&pool, &Item::page("gone"), &holders).await,
+        shares_space_with(
+            &mut pool.acquire().await.unwrap(),
+            &Item::page("gone"),
+            &holders
+        )
+        .await,
         Err(UNRESOLVED.to_string())
     );
 }
@@ -501,9 +522,13 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
     }
     for a in pages {
         for b in pages {
-            let engine = shares_space_with(&pool, &Item::page(a), &[Item::page(b)])
-                .await
-                .unwrap();
+            let engine = shares_space_with(
+                &mut pool.acquire().await.unwrap(),
+                &Item::page(a),
+                &[Item::page(b)],
+            )
+            .await
+            .unwrap();
             assert_eq!(engine, spaces[a] == spaces[b], "{a} and {b}");
         }
     }
@@ -693,11 +718,13 @@ const UNGUARDED: &[&str] = &[
 ];
 
 /// Calls that count as a guard in a command body.
-const GUARD_CALLS: [&str; 4] = [
+const GUARD_CALLS: [&str; 6] = [
     "require(",
     "guard_folder_update(",
     "guard_page_update(",
     "purge_expired_trashed_pages(",
+    "require_trash(",
+    "require_permanent_delete(",
 ];
 
 /// Each Tauri command in `source` with whether its own body runs a guard. A body ends at the
@@ -754,6 +781,31 @@ fn every_notes_command_is_guarded_or_named_as_writing_no_shared_row() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_notion_import_under_a_shared_page_names_the_importer_as_comment_author() {
+    use crate::notes::notion_comment_authors;
+    use ganbaru_notes::transfers::notion_api_import::NotionCommentAuthors;
+    let pool = migrated_memory_pool().await;
+    shared_page(&pool).await;
+    insert_page(&pool, "mine", None).await;
+    assert_eq!(
+        notion_comment_authors(&pool, &[Item::page("mine")])
+            .await
+            .unwrap(),
+        NotionCommentAuthors::Source
+    );
+    assert_eq!(
+        notion_comment_authors(&pool, &[]).await.unwrap(),
+        NotionCommentAuthors::Source
+    );
+    assert_eq!(
+        notion_comment_authors(&pool, &[Item::page("mine"), Item::page("n2")])
+            .await
+            .unwrap(),
+        NotionCommentAuthors::Importer
+    );
 }
 
 #[tokio::test]
@@ -1071,4 +1123,71 @@ fn every_refusal_carries_a_code_the_interface_reads() {
             "{code} is missing from refusals.ts"
         );
     }
+}
+
+async fn trash_states(pool: &SqlitePool) -> Vec<(String, i64)> {
+    sqlx::query_as("SELECT id, in_trash FROM notes_pages ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+const MINE: &str = "11111111-1111-4111-8111-111111111111";
+const SHARED: &str = "22222222-2222-4222-8222-222222222222";
+
+/// Builds a personal page holding a page shared in a space where person 1
+/// views and person 4 manages, with the local identity set to `own`.
+async fn shared_page_nested_in_a_personal_one(own: u8) -> SqlitePool {
+    let pool = migrated_memory_pool().await;
+    insert_space(&pool, space(1), None).await;
+    insert_space(&pool, space(2), Some(space(1))).await;
+    insert_page(&pool, MINE, None).await;
+    insert_page(&pool, SHARED, Some(MINE)).await;
+    bind_page(&pool, SHARED, space(2), "active").await;
+    insert_person(&pool, space(2), &person(1), 0).await;
+    let manage = Capabilities::COMMENT
+        .union(Capabilities::EDIT_NOTES)
+        .union(Capabilities::MANAGE_SPACE);
+    insert_person(&pool, space(2), &person(4), manage.bits()).await;
+    set_local_person(&pool, own).await;
+    pool
+}
+
+#[tokio::test]
+async fn a_viewer_of_a_shared_page_nested_in_a_personal_one_cannot_trash_restore_or_delete_it() {
+    use crate::notes::{require_permanent_delete, require_trash};
+    use ganbaru_notes::writes::{self, NoteTrashRoot};
+    let pool = shared_page_nested_in_a_personal_one(1).await;
+    let page = [NoteTrashRoot::Page(MINE.to_string())];
+    let block = [NoteTrashRoot::Block(SHARED.to_string())];
+    let live = trash_states(&pool).await;
+
+    for roots in [&page[..], &block[..]] {
+        assert_eq!(
+            require_trash(&pool, roots, true).await,
+            Err(NOT_PERMITTED.to_string()),
+            "trashing {roots:?} would trash the shared page"
+        );
+    }
+    assert_eq!(trash_states(&pool).await, live);
+
+    writes::trash_page(&pool, MINE, true).await.unwrap();
+    let trashed = trash_states(&pool).await;
+    assert!(trashed.iter().all(|(_, in_trash)| *in_trash == 1));
+    assert_eq!(
+        require_trash(&pool, &page, false).await,
+        Err(NOT_PERMITTED.to_string()),
+        "restoring the personal page would restore the shared page"
+    );
+    assert_eq!(
+        require_permanent_delete(&pool, MINE).await,
+        Err(NOT_PERMITTED.to_string()),
+        "deleting the personal page would delete the shared page"
+    );
+    assert_eq!(trash_states(&pool).await, trashed);
+
+    let manager = shared_page_nested_in_a_personal_one(4).await;
+    writes::trash_page(&manager, MINE, true).await.unwrap();
+    require_trash(&manager, &page, false).await.unwrap();
+    require_permanent_delete(&manager, MINE).await.unwrap();
 }

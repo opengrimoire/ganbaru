@@ -4,6 +4,7 @@ use crate::conflicts::{
     block_text_plain_text, conflicts_from_pool, property_value_text, resolve_from_pool,
     write_version_tx,
 };
+use crate::people::NotesPersonLabel;
 use ganbaru_sync::DeviceNames;
 use ganbaru_sync_contracts::{Field, Value as SyncValue};
 
@@ -75,7 +76,7 @@ fn a_vault_that_does_not_sync_reads_no_conflicts_and_refuses_resolutions() {
         let pool = migrated_memory_pool().await;
         create_page(&pool, PAGE_A, BLOCK_A).await;
         let devices = DeviceNames::new("device", std::collections::HashMap::new());
-        let read = conflicts_from_pool(&pool, "vault", &devices, PAGE_A)
+        let read = conflicts_from_pool(&pool, &devices, &|_| NotesPersonLabel::unknown(), PAGE_A)
             .await
             .expect("read conflicts of an unlinked vault");
         let read = serde_json::to_value(read).unwrap();
@@ -84,7 +85,6 @@ fn a_vault_that_does_not_sync_reads_no_conflicts_and_refuses_resolutions() {
 
         let refused = resolve_from_pool(
             &pool,
-            "vault",
             NotesConflictResolution {
                 page_id: PAGE_A.to_string(),
                 target: NotesConflictTarget::BlockText,
@@ -139,7 +139,6 @@ fn a_resolution_finds_each_field_only_on_its_own_page() {
             let resolve = |page_id: &str| {
                 resolve_from_pool(
                     &pool,
-                    "vault",
                     NotesConflictResolution {
                         page_id: page_id.to_string(),
                         target,

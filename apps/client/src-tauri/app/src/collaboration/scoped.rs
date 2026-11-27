@@ -649,7 +649,7 @@ async fn member_rows(
 
 /// The people sources for viewing the scope's space: the own profile name, every contact, and
 /// the directory rows the space's members published.
-pub(super) async fn people_sources(
+pub(crate) async fn people_sources(
     pool: &SqlitePool,
     own: Option<(PersonPublicKey, String)>,
     space: Option<SpaceId>,

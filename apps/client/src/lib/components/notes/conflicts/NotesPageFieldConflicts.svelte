@@ -5,6 +5,7 @@
     type NotesConflictVersion,
     type NotesFieldConflict,
   } from "$lib/api/notes/conflicts";
+  import { notesPersonName } from "$lib/notes/people";
   import SyncConflictCard from "$lib/components/sync/SyncConflictCard.svelte";
   import SyncConflictChoice from "$lib/components/sync/SyncConflictChoice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -58,7 +59,8 @@
 
   function source(version: NotesConflictVersion): string {
     return t(
-      "notes.conflict.versionFrom",
+      "notes.conflict.versionBy",
+      notesPersonName(version.person, t("notes.conflict.you"), t("notes.conflict.unknownPerson")),
       syncDeviceName(version.device, t("notes.conflict.thisDevice"), t("notes.conflict.otherDevice")),
       formatSyncTime(t, localization.locale, version.editedAtMs, Date.now()),
     );

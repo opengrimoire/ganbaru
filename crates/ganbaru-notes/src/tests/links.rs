@@ -37,6 +37,7 @@ fn aliases_resolve_local_links_backlinks_and_search() {
                 id: BLOCK_D.to_string(),
                 alias: "Legacy Target".to_string(),
             },
+            async |_, _| Ok(false),
         )
         .await
         .unwrap();
@@ -204,6 +205,7 @@ fn a_name_in_a_shared_page_resolves_only_within_its_space() {
                 id: BLOCK_E.to_string(),
                 alias: "Legacy Target".to_string(),
             },
+            async |_, _| Ok(false),
         )
         .await
         .unwrap();
@@ -232,6 +234,7 @@ fn a_name_in_a_shared_page_resolves_only_within_its_space() {
                 id: BLOCK_F.to_string(),
                 alias: "Legacy Target".to_string(),
             },
+            async |_, _| Ok(false),
         )
         .await
         .unwrap();
@@ -242,6 +245,67 @@ fn a_name_in_a_shared_page_resolves_only_within_its_space() {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    });
+}
+
+#[test]
+fn a_page_name_its_space_holds_is_refused_inside_the_write() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+        let name = |id: &str| NotePageAliasCreate {
+            id: id.to_string(),
+            alias: "Home".to_string(),
+        };
+        links::add_page_alias(&pool, PAGE_B, name(BLOCK_C), async |_, holders| {
+            assert!(
+                holders.is_empty(),
+                "the space check runs only on a held name"
+            );
+            Ok(true)
+        })
+        .await
+        .unwrap();
+
+        let refused = links::add_page_alias(&pool, PAGE_A, name(BLOCK_D), async |conn, holders| {
+            assert_eq!(holders, vec![PAGE_B.to_string()]);
+            // The check reads through the write transaction.
+            let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_page_aliases")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(|error| error.to_string())?;
+            assert_eq!(held, 1);
+            Ok(true)
+        })
+        .await;
+        assert_eq!(refused.err().as_deref(), Some(links::PAGE_ALIAS_TAKEN));
+        assert!(
+            links::list_page_aliases(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let errored = links::add_page_alias(&pool, PAGE_A, name(BLOCK_D), async |_, _| {
+            Err("space check failed".to_string())
+        })
+        .await;
+        assert_eq!(errored.err().as_deref(), Some("space check failed"));
+        assert!(
+            links::list_page_aliases(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        links::add_page_alias(&pool, PAGE_A, name(BLOCK_D), async |_, _| Ok(false))
+            .await
+            .unwrap();
+        assert_eq!(
+            links::list_page_aliases(&pool, PAGE_A).await.unwrap().len(),
+            1
         );
     });
 }

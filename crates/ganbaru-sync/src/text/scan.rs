@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use yrs::Any;
+
 use super::{TEXT_ROOT, TextError, TextLimits};
 
 /// Largest client id `yrs` accepts: ids are 53 bits so they survive JavaScript numbers.
@@ -54,27 +56,65 @@ pub struct UpdateShape {
     pub delete_ranges: usize,
 }
 
+impl UpdateShape {
+    /// Structs and delete ranges together: the references whose integration can split an
+    /// existing item.
+    pub fn refs(&self) -> usize {
+        self.structs.saturating_add(self.delete_ranges)
+    }
+}
+
+/// The bounds one kind of input is scanned against.
+struct Bounds {
+    what: &'static str,
+    bytes: usize,
+    structs: usize,
+    delete_ranges: usize,
+    refs: usize,
+}
+
 /// Checks that `bytes` is one bounded text update with no trailing bytes.
 pub fn check_update(bytes: &[u8], limits: &TextLimits) -> Result<UpdateShape, TextError> {
-    scan(bytes, "update", limits.max_update_bytes, limits)
+    let bounds = Bounds {
+        what: "update",
+        bytes: limits.max_update_bytes,
+        structs: limits.max_update_structs,
+        delete_ranges: limits.max_update_delete_ranges,
+        refs: usize::MAX,
+    };
+    scan(bytes, &bounds, limits)
 }
 
-/// Checks that `bytes` is one bounded document state.
+/// Checks that `bytes` is one bounded integrated document state.
 pub fn check_state(bytes: &[u8], limits: &TextLimits) -> Result<UpdateShape, TextError> {
-    scan(bytes, "state", limits.max_state_bytes, limits)
+    let bounds = Bounds {
+        what: "state",
+        bytes: limits.max_state_bytes,
+        structs: limits.max_state_structs,
+        delete_ranges: limits.max_state_delete_ranges,
+        refs: usize::MAX,
+    };
+    scan(bytes, &bounds, limits)
 }
 
-fn scan(
-    bytes: &[u8],
-    what: &'static str,
-    max_bytes: usize,
-    limits: &TextLimits,
-) -> Result<UpdateShape, TextError> {
-    if bytes.len() > max_bytes {
+/// Checks that `bytes` is one bounded pending part of a document.
+pub fn check_pending(bytes: &[u8], limits: &TextLimits) -> Result<UpdateShape, TextError> {
+    let bounds = Bounds {
+        what: "pending part",
+        bytes: limits.max_pending_bytes,
+        structs: limits.max_pending_refs,
+        delete_ranges: limits.max_pending_refs,
+        refs: limits.max_pending_refs,
+    };
+    scan(bytes, &bounds, limits)
+}
+
+fn scan(bytes: &[u8], bounds: &Bounds, limits: &TextLimits) -> Result<UpdateShape, TextError> {
+    if bytes.len() > bounds.bytes {
         return Err(TextError::Oversized {
-            what,
+            what: bounds.what,
             len: bytes.len(),
-            max: max_bytes,
+            max: bounds.bytes,
         });
     }
     let mut reader = Reader { bytes, pos: 0 };
@@ -85,7 +125,7 @@ fn scan(
     let mut seen = BTreeSet::new();
     for _ in 0..shape.clients {
         let structs = reader.var_u32()?;
-        shape.structs = bounded_sum(shape.structs, structs, "structs", limits.max_structs)?;
+        shape.structs = bounded_sum(shape.structs, structs, "structs", bounds.structs)?;
         if !seen.insert(reader.client()?) {
             return Err(TextError::Malformed("client listed twice"));
         }
@@ -108,8 +148,15 @@ fn scan(
             shape.delete_ranges,
             ranges,
             "delete ranges",
-            limits.max_delete_ranges,
+            bounds.delete_ranges,
         )?;
+        if shape.refs() > bounds.refs {
+            return Err(TextError::TooMany {
+                what: "structs and delete ranges",
+                count: shape.refs(),
+                max: bounds.refs,
+            });
+        }
         for _ in 0..ranges {
             let clock = reader.var_u32()?;
             let len = nonzero(reader.var_u32()?, "empty delete range")?;
@@ -225,8 +272,8 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(bytes).map_err(|_| TextError::Malformed("string is not UTF-8"))
     }
 
-    /// Reads an embed or formatting value, or a formatting key.
-    fn value(&mut self, limits: &TextLimits) -> Result<(), TextError> {
+    /// Reads a formatting key or the JSON source of a value, bounded in size.
+    fn bounded_string(&mut self, limits: &TextLimits) -> Result<&'a str, TextError> {
         let value = self.string()?;
         if value.len() > limits.max_value_bytes {
             return Err(TextError::Oversized {
@@ -234,6 +281,30 @@ impl<'a> Reader<'a> {
                 len: value.len(),
                 max: limits.max_value_bytes,
             });
+        }
+        Ok(value)
+    }
+
+    /// Reads an embed or formatting value.
+    ///
+    /// Values are JSON scalars (strings, numbers, booleans, or null) written exactly as `yrs`
+    /// writes them back. `yrs` keeps an object in a hash map with per-instance key order and
+    /// rewrites numbers in its own form, so admitting objects or non-canonical scalars would let
+    /// equal documents encode to different bytes and let a state grow on re-encoding.
+    fn value(&mut self, limits: &TextLimits) -> Result<(), TextError> {
+        let source = self.bounded_string(limits)?;
+        if source.starts_with(['{', '[']) {
+            return Err(TextError::Unsupported("JSON object or array value"));
+        }
+        let value =
+            Any::from_json(source).map_err(|_| TextError::Malformed("value is not JSON"))?;
+        if matches!(value, Any::Map(_) | Any::Array(_)) {
+            return Err(TextError::Unsupported("JSON object or array value"));
+        }
+        let mut canonical = String::with_capacity(source.len());
+        value.to_json(&mut canonical);
+        if canonical != source {
+            return Err(TextError::Malformed("value is not in canonical JSON form"));
         }
         Ok(())
     }
@@ -282,7 +353,7 @@ impl<'a> Reader<'a> {
                 Ok(1)
             }
             CONTENT_FORMAT => {
-                self.value(limits)?;
+                self.bounded_string(limits)?;
                 self.value(limits)?;
                 Ok(1)
             }

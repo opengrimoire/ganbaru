@@ -274,3 +274,7 @@ opt-level = 3
 
 [profile.dev.package.sqlx-sqlite]
 opt-level = 3
+
+# Text merge tests assert worst-case integration time, which unoptimized CRDT code overstates many times over.
+[profile.dev.package.yrs]
+opt-level = 3

@@ -1,34 +1,48 @@
 //! Bounded decoding and merging of collaborative text documents.
 //!
 //! A text document is a Yjs document holding one root text named [`TEXT_ROOT`], exchanged as
-//! Yjs version 1 updates and stored as one compacted version 1 state. Updates come from other
-//! people, so every input passes a structural scan before `yrs` sees it. The scan accepts only
-//! what plain and formatted text needs (GC and skip ranges, deleted runs, strings, embeds carried
-//! as JSON, and formatting marks under the one named root), bounds byte size, client count,
-//! struct count, delete ranges, and value sizes, and rejects clock overflow, client ids above 53
-//! bits, overlong varints, duplicate clients, and trailing bytes.
+//! Yjs version 1 updates and stored as two version 1 updates: the integrated state and the
+//! pending part whose dependencies have not arrived. Updates come from other people, so every
+//! input passes a structural scan before `yrs` sees it. The scan accepts only what plain and
+//! formatted text needs (GC and skip ranges, deleted runs, strings, embeds and formatting marks
+//! carrying canonical JSON scalars, all under the one named root), bounds byte size, client
+//! count, struct count, delete ranges, and value sizes, and rejects clock overflow, client ids
+//! above 53 bits, overlong varints, duplicate clients, and trailing bytes.
 //!
 //! The scan exists because `yrs` decoding alone is not safe on hostile bytes: its `Any` decoding
 //! recurses without a depth limit, so nested arrays overflow the stack and abort; its clock and
 //! range arithmetic overflows (a panic in debug builds, silent wrapping in release); declared
-//! counts drive fallible but real reservations; and it ignores trailing bytes. Merging then runs
-//! in a scratch document inside `catch_unwind` as a backstop, and the merged state is bounded
-//! again, pending structs included, before it is returned.
+//! counts drive fallible but real reservations; and it ignores trailing bytes.
+//!
+//! Integration cost is bounded separately. Every struct and every delete range of an incoming
+//! update or of the pending part can split an existing item, and a split walks and copies that
+//! item's text, so a merge bounds its references, and those references times its input bytes.
+//! The integrated state adds no references: its blocks are already split wherever its own
+//! origins and deletions point, which is why the pending part is stored apart from it. A
+//! struct inserted where other items were inserted concurrently also scans past them, so the
+//! merge bounds its references times the structs they can scan past as well. Merging runs in a
+//! scratch document inside `catch_unwind` as a backstop, and both merged parts are bounded
+//! again before they are returned.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
+use yrs::updates::encoder::{Encode, EncoderV1};
 use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
 
 use crate::apply::MAX_BYTES_PER_APPLY;
 
 mod scan;
 
-pub use scan::{UpdateShape, check_state, check_update};
+pub use scan::{UpdateShape, check_pending, check_state, check_update};
 
 #[cfg(test)]
 mod tests;
+
+// The merge relies on unwinding to contain a `yrs` panic; aborting would take the process down.
+#[cfg(panic = "abort")]
+compile_error!("ganbaru-sync text merging requires the unwind panic strategy");
 
 /// Name of the one root text every document holds.
 pub const TEXT_ROOT: &str = "text";
@@ -37,53 +51,100 @@ pub const TEXT_ROOT: &str = "text";
 /// the id with an input's author is harmless: only that author's structs carry it.
 const SCRATCH_CLIENT: u64 = 0;
 
-/// Bounds for text updates and document states.
+/// Bounds for text updates, stored documents, and merges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextLimits {
     /// Largest accepted update, in bytes.
     pub max_update_bytes: usize,
-    /// Largest accepted document state, in bytes, before and after a merge.
+    /// Most structs one update may declare.
+    pub max_update_structs: usize,
+    /// Most delete ranges one update may declare.
+    pub max_update_delete_ranges: usize,
+    /// Largest integrated state, in bytes.
     pub max_state_bytes: usize,
-    /// Most updates merged in one call.
-    pub max_updates: usize,
-    /// Most clients one update or state may name in its structs or its delete set.
+    /// Most structs an integrated state may hold.
+    pub max_state_structs: usize,
+    /// Most delete ranges an integrated state may hold.
+    pub max_state_delete_ranges: usize,
+    /// Largest pending part, in bytes.
+    pub max_pending_bytes: usize,
+    /// Most structs and delete ranges together the pending part may hold.
+    pub max_pending_refs: usize,
+    /// Most clients any one input may name in its structs or its delete set.
     pub max_clients: usize,
-    /// Most structs one update or state may declare.
-    pub max_structs: usize,
-    /// Most delete ranges one update or state may declare.
-    pub max_delete_ranges: usize,
     /// Largest embed or formatting value and formatting key, in bytes.
     pub max_value_bytes: usize,
-    /// Most bytes one merge reads across the state and its updates.
+    /// Most updates merged in one call.
+    pub max_updates: usize,
+    /// Most bytes one merge reads across the stored parts and the updates.
     pub max_merge_bytes: usize,
-    /// Most structs one merge decodes across the state and its updates, which bounds the
-    /// memory of the scratch document.
-    pub max_merge_structs: usize,
+    /// Most structs and delete ranges together one merge integrates from the pending part and
+    /// the updates, which bounds how many existing items the merge can split.
+    pub max_merge_refs: usize,
+    /// Most conflict scan steps one merge may need, estimated as its references times the
+    /// structs each can scan past: the stored state's structs plus the references themselves.
+    /// Items inserted concurrently at one position are ordered by scanning one another, so a
+    /// reference can step over every struct of the document once.
+    pub max_merge_scan_steps: usize,
+    /// Most bytes one merge may walk while splitting items, estimated as its references times
+    /// its input bytes. A split walks the item's text to the split point and copies both
+    /// halves, so a reference can cost the length of the longest item once.
+    pub max_merge_split_bytes: usize,
 }
 
 impl TextLimits {
-    /// Limits for Notes block text: a block holds at most 256 KiB of rendered rich text, so an
-    /// update converting a full block fits with room for formatting, and a state keeps space for
-    /// the deleted-run structure of a long editing history.
+    /// Limits for Notes block text. A block holds at most 256 KiB of rendered rich text, so an
+    /// update converting a full block fits, and the state keeps room for the deleted-run
+    /// structure of a long editing history. Updates are small next to the stored budgets: an
+    /// edit saved from a diff names a few structs, and one maximal update never fills a state.
+    /// The work budgets keep the worst merge, a conflict scan at about 100 ns per step or a
+    /// split walk at about 1 ns per byte, within the time `text_merge_worst_case_*` tests
+    /// assert. Against a state near its bounds they admit several hundred references per merge,
+    /// which covers edits saved from diffs; a caller merges larger backlogs in smaller batches.
     pub const STANDARD: Self = Self {
         max_update_bytes: 512 * 1024,
+        max_update_structs: 1024,
+        max_update_delete_ranges: 1024,
         max_state_bytes: 1024 * 1024,
-        max_updates: 64,
+        max_state_structs: 65_536,
+        max_state_delete_ranges: 65_536,
+        max_pending_bytes: 1024 * 1024,
+        max_pending_refs: 4096,
         max_clients: 4096,
-        max_structs: 65_536,
-        max_delete_ranges: 65_536,
         max_value_bytes: 16 * 1024,
+        max_updates: 64,
         max_merge_bytes: 4 * 1024 * 1024,
-        max_merge_structs: 262_144,
+        max_merge_refs: 8192,
+        max_merge_scan_steps: 1 << 24,
+        max_merge_split_bytes: 1 << 30,
     };
 }
 
-const _: () = assert!(TextLimits::STANDARD.max_update_bytes <= MAX_BYTES_PER_APPLY);
+const _: () = {
+    let limits = TextLimits::STANDARD;
+    assert!(limits.max_update_bytes <= MAX_BYTES_PER_APPLY);
+    assert!(limits.max_update_bytes < limits.max_state_bytes);
+    assert!(limits.max_update_structs < limits.max_state_structs);
+    assert!(limits.max_update_delete_ranges < limits.max_state_delete_ranges);
+    // One maximal update always fits next to a full pending part.
+    assert!(
+        limits.max_update_structs + limits.max_update_delete_ranges + limits.max_pending_refs
+            <= limits.max_merge_refs
+    );
+    assert!(
+        limits.max_state_bytes + limits.max_pending_bytes + limits.max_update_bytes
+            <= limits.max_merge_bytes
+    );
+    // One maximal update always merges into a new document.
+    let update_refs = limits.max_update_structs + limits.max_update_delete_ranges;
+    assert!(update_refs * update_refs <= limits.max_merge_scan_steps);
+    assert!(update_refs * limits.max_update_bytes <= limits.max_merge_split_bytes);
+};
 
-/// Why a text update or state was refused.
+/// Why one input or merged part was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextError {
-    /// An input or the merged state is larger than its bound.
+    /// An input or a merged part is larger than its bound.
     Oversized {
         /// What was too large.
         what: &'static str,
@@ -109,7 +170,7 @@ pub enum TextError {
     TrailingBytes,
     /// `yrs` refused an input that passed the scan.
     Rejected(String),
-    /// `yrs` panicked while merging an input that passed the scan.
+    /// `yrs` panicked while merging inputs that passed the scan.
     Panicked,
 }
 
@@ -122,7 +183,7 @@ impl fmt::Display for TextError {
             Self::TooMany { what, count, max } => {
                 write!(
                     f,
-                    "text update declares {count} {what}, above the bound of {max}"
+                    "text input declares {count} {what}, above the bound of {max}"
                 )
             }
             Self::Malformed(reason) => write!(f, "malformed text update: {reason}"),
@@ -136,42 +197,159 @@ impl fmt::Display for TextError {
 
 impl std::error::Error for TextError {}
 
-/// The result of merging updates into a document state.
+/// Why a merge failed, classified by what the failure says about the operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Merged {
-    /// The merged document state, a version 1 update that passes [`check_state`].
-    pub state: Vec<u8>,
-    /// The root text without formatting or embeds.
-    pub plain: String,
-    /// Whether the state holds structs or deletions whose dependencies are still missing. They
-    /// stay in [`Merged::state`] and integrate once a later merge supplies the dependencies.
-    pub pending: bool,
+pub enum MergeError {
+    /// An update is invalid on its own bytes: malformed, unsupported, or over a per-update
+    /// limit. Every replica reaches the same verdict for the same bytes, so this is the only
+    /// failure that may hold the operation carrying the update invalid.
+    Operation {
+        /// Position of the update in the merged slice.
+        index: usize,
+        /// What is wrong with it.
+        error: TextError,
+    },
+    /// The stored state or pending part fails its scan. This is local data damage, not a fault
+    /// of any operation.
+    Stored(TextError),
+    /// The merge would exceed a budget, or `yrs` refused or panicked on inputs that each passed
+    /// the scan. The outcome depends on what else is merged, on batching, and on delivery
+    /// order, so it never invalidates an operation; a caller must decide it from the full set
+    /// of operations, the same way on every replica.
+    Budget(TextError),
 }
 
-/// Merges `updates` into `state` and returns the new state.
+impl MergeError {
+    /// Position of the update this failure holds invalid, if it is an operation fault.
+    pub fn invalid_update(&self) -> Option<usize> {
+        match self {
+            Self::Operation { index, .. } => Some(*index),
+            Self::Stored(_) | Self::Budget(_) => None,
+        }
+    }
+
+    /// The underlying refusal.
+    pub fn error(&self) -> &TextError {
+        match self {
+            Self::Operation { error, .. } | Self::Stored(error) | Self::Budget(error) => error,
+        }
+    }
+}
+
+impl fmt::Display for MergeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Operation { index, error } => {
+                write!(f, "text update {index} is invalid: {error}")
+            }
+            Self::Stored(error) => write!(f, "stored text document is damaged: {error}"),
+            Self::Budget(error) => write!(f, "text merge is over budget: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for MergeError {}
+
+/// A stored text document: the integrated state and the pending part.
 ///
-/// `state` is a previous [`Merged::state`] or empty for a new document. Every input is checked
-/// against `limits` before decoding, the merge runs in a scratch document, and the merged state
-/// must fit `limits.max_state_bytes`. The inputs together must fit `limits.max_merge_bytes` and
-/// `limits.max_merge_structs`. Merging is commutative and idempotent: the same set of
-/// updates gives the same rendered text in any order.
-pub fn merge(state: &[u8], updates: &[&[u8]], limits: &TextLimits) -> Result<Merged, TextError> {
-    if updates.len() > limits.max_updates {
+/// Both are byte strings a previous [`merge`] returned, or empty for a new document. The bytes
+/// are a deterministic encoding of the document but are not compared or hashed as an identity;
+/// equality of documents is equality of what they render.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stored<'a> {
+    /// The integrated state, a version 1 update that passes [`check_state`].
+    pub state: &'a [u8],
+    /// Structs and deletions waiting for dependencies, a version 1 update that passes
+    /// [`check_pending`], or empty when nothing waits.
+    pub pending: &'a [u8],
+}
+
+/// The result of merging updates into a stored document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    /// The integrated state.
+    pub state: Vec<u8>,
+    /// Structs and deletions whose dependencies are still missing, empty when nothing waits.
+    /// They integrate once a later merge supplies the dependencies.
+    pub pending: Vec<u8>,
+    /// The root text without formatting or embeds.
+    pub plain: String,
+}
+
+impl Merged {
+    /// The stored form to pass to the next merge.
+    pub fn stored(&self) -> Stored<'_> {
+        Stored {
+            state: &self.state,
+            pending: &self.pending,
+        }
+    }
+
+    /// Whether anything waits for missing dependencies.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
+/// Merges `updates` into `stored` and returns the new document.
+///
+/// Each update is scanned on its own first, so an [`MergeError::Operation`] depends only on that
+/// update's bytes. The stored parts are scanned next ([`MergeError::Stored`]). The merge then
+/// checks its batch budgets (update count, total bytes, total references, and conflict scan
+/// scan and split work), runs in a
+/// scratch document, and bounds both merged parts; each of these is a [`MergeError::Budget`].
+/// Merging is commutative and idempotent for the rendered text: the same set of updates gives
+/// the same text in any order.
+pub fn merge(
+    stored: Stored<'_>,
+    updates: &[&[u8]],
+    limits: &TextLimits,
+) -> Result<Merged, MergeError> {
+    let mut refs = 0usize;
+    let mut bytes = 0usize;
+    for (index, update) in updates.iter().enumerate() {
+        let shape =
+            check_update(update, limits).map_err(|error| MergeError::Operation { index, error })?;
+        refs = refs.saturating_add(shape.refs());
+        bytes = bytes.saturating_add(update.len());
+    }
+    let mut state_structs = 0usize;
+    if !stored.state.is_empty() {
+        state_structs = check_state(stored.state, limits)
+            .map_err(MergeError::Stored)?
+            .structs;
+    }
+    if !stored.pending.is_empty() {
+        let shape = check_pending(stored.pending, limits).map_err(MergeError::Stored)?;
+        refs = refs.saturating_add(shape.refs());
+    }
+    bytes = bytes
+        .saturating_add(stored.state.len())
+        .saturating_add(stored.pending.len());
+    check_budget(updates.len(), bytes, refs, state_structs, limits).map_err(MergeError::Budget)?;
+    let merged = catch_unwind(AssertUnwindSafe(|| merge_checked(stored, updates)))
+        .map_err(|_| MergeError::Budget(TextError::Panicked))??;
+    check_state(&merged.state, limits).map_err(MergeError::Budget)?;
+    if merged.has_pending() {
+        check_pending(&merged.pending, limits).map_err(MergeError::Budget)?;
+    }
+    Ok(merged)
+}
+
+/// Checks the batch budgets of one merge.
+fn check_budget(
+    updates: usize,
+    bytes: usize,
+    refs: usize,
+    state_structs: usize,
+    limits: &TextLimits,
+) -> Result<(), TextError> {
+    if updates > limits.max_updates {
         return Err(TextError::TooMany {
-            what: "updates",
-            count: updates.len(),
+            what: "updates in one merge",
+            count: updates,
             max: limits.max_updates,
         });
-    }
-    let mut bytes = state.len();
-    let mut structs = 0;
-    if !state.is_empty() {
-        structs = check_state(state, limits)?.structs;
-    }
-    for update in updates {
-        let shape = check_update(update, limits)?;
-        bytes = bytes.saturating_add(update.len());
-        structs = structs.saturating_add(shape.structs);
     }
     if bytes > limits.max_merge_bytes {
         return Err(TextError::Oversized {
@@ -180,44 +358,85 @@ pub fn merge(state: &[u8], updates: &[&[u8]], limits: &TextLimits) -> Result<Mer
             max: limits.max_merge_bytes,
         });
     }
-    if structs > limits.max_merge_structs {
+    if refs > limits.max_merge_refs {
         return Err(TextError::TooMany {
-            what: "structs in one merge",
-            count: structs,
-            max: limits.max_merge_structs,
+            what: "structs and delete ranges in one merge",
+            count: refs,
+            max: limits.max_merge_refs,
         });
     }
-    let merged = catch_unwind(AssertUnwindSafe(|| merge_checked(state, updates)))
-        .map_err(|_| TextError::Panicked)??;
-    if merged.state.len() > limits.max_state_bytes {
-        return Err(TextError::Oversized {
-            what: "merged state",
-            len: merged.state.len(),
-            max: limits.max_state_bytes,
+    let work = refs.saturating_mul(state_structs.saturating_add(refs));
+    if work > limits.max_merge_scan_steps {
+        return Err(TextError::TooMany {
+            what: "conflict scan steps in one merge",
+            count: work,
+            max: limits.max_merge_scan_steps,
         });
     }
-    check_state(&merged.state, limits)?;
-    Ok(merged)
+    let walk = refs.saturating_mul(bytes);
+    if walk > limits.max_merge_split_bytes {
+        return Err(TextError::TooMany {
+            what: "split walk bytes in one merge",
+            count: walk,
+            max: limits.max_merge_split_bytes,
+        });
+    }
+    Ok(())
 }
 
 /// Applies already checked inputs to a scratch document and encodes the result.
-fn merge_checked(state: &[u8], updates: &[&[u8]]) -> Result<Merged, TextError> {
+fn merge_checked(stored: Stored<'_>, updates: &[&[u8]]) -> Result<Merged, MergeError> {
     let doc = Doc::with_client_id(SCRATCH_CLIENT);
     let text = doc.get_or_insert_text(TEXT_ROOT);
     {
         let mut txn = doc.transact_mut();
-        let inputs = (!state.is_empty()).then_some(state).into_iter();
-        for bytes in inputs.chain(updates.iter().copied()) {
-            txn.apply_update(decode(bytes)?)
-                .map_err(|error| TextError::Rejected(error.to_string()))?;
+        for part in [stored.state, stored.pending] {
+            if !part.is_empty() {
+                let update = decode(part).map_err(MergeError::Stored)?;
+                apply(&mut txn, update)?;
+            }
+        }
+        for (index, bytes) in updates.iter().enumerate() {
+            let update = decode(bytes).map_err(|error| MergeError::Operation { index, error })?;
+            apply(&mut txn, update)?;
         }
     }
     let txn = doc.transact();
+    let mut encoder = EncoderV1::new();
+    txn.encode_state_as_update(&StateVector::default(), &mut encoder);
     Ok(Merged {
-        state: txn.encode_state_as_update_v1(&StateVector::default()),
+        state: yrs::updates::encoder::Encoder::to_vec(encoder),
+        pending: encode_pending(&txn)?,
         plain: text.get_string(&txn),
-        pending: txn.has_missing_updates(),
     })
+}
+
+/// Integrates one decoded input. A refusal can depend on what was integrated before, so it is
+/// a budget fault rather than a fault of the input.
+fn apply(txn: &mut yrs::TransactionMut<'_>, update: Update) -> Result<(), MergeError> {
+    txn.apply_update(update)
+        .map_err(|error| MergeError::Budget(TextError::Rejected(error.to_string())))
+}
+
+/// Encodes the pending structs and the pending delete set as one update, or nothing.
+fn encode_pending(txn: &yrs::Transaction<'_>) -> Result<Vec<u8>, MergeError> {
+    let store = txn.store();
+    let mut parts = Vec::new();
+    if let Some(pending) = store.pending_update() {
+        parts.push(pending.update.encode_v1());
+    }
+    if let Some(deletes) = store.pending_ds() {
+        // An update with no structs followed by the delete set.
+        let mut part = vec![0];
+        part.extend(deletes.encode_v1());
+        parts.push(part);
+    }
+    match parts.len() {
+        0 => Ok(Vec::new()),
+        1 => Ok(parts.remove(0)),
+        _ => yrs::merge_updates_v1(&parts)
+            .map_err(|error| MergeError::Budget(TextError::Rejected(error.to_string()))),
+    }
 }
 
 /// Decodes one checked update, refusing bytes left after it.

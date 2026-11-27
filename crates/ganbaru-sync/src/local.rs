@@ -241,7 +241,7 @@ pub struct BoundChild {
 }
 
 /// The child spaces `conn` records under `parent` that the parent's selected log binds, one per
-/// bind revision, in bind order. A child recorded with a membership this build does not know
+/// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with a membership this build does not know
 /// fails as corrupt.
 pub async fn bound_children(
     conn: &mut SqliteConnection,
@@ -252,7 +252,7 @@ pub async fn bound_children(
          FROM sync_binds bind
          JOIN sync_spaces space
            ON space.space_id = bind.child_space_id AND space.parent_space_id = bind.space_id
-         WHERE bind.space_id = ? AND bind.charter_digest IS NOT NULL
+         WHERE bind.space_id = ? AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void'
          ORDER BY bind.revision",
     )
     .bind(parent.as_bytes().as_slice())

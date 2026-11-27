@@ -1025,8 +1025,8 @@ pub(super) fn plan_withdraw(
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
 /// scope kinds, which open none in a release build, so the command refuses there before anything
-/// is written. A scope whose root lives in a shared space would become a child space of it, which
-/// no build founds yet: see [`ChildSpaces`].
+/// is written. A scope whose root lives in a shared space becomes a child space of it when the
+/// [`ChildSpaces`] switch is open, as the released one is.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(

@@ -307,7 +307,7 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
             &project("p9"),
             &person(1),
             &released,
-            ChildSpaces::released()
+            ChildSpaces::closed()
         )
         .await
         .map_err(code),
@@ -320,7 +320,7 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
             &project("p1"),
             &person(1),
             &released,
-            ChildSpaces::released()
+            ChildSpaces::closed()
         )
         .await
         .map_err(code),
@@ -335,7 +335,7 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
             &project("p1"),
             &person(1),
             &open,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await
         .map_err(code),
@@ -370,7 +370,7 @@ async fn a_share_the_pass_refuses_names_the_reason() {
             &target,
             &founder,
             &open,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         ),
         refuse
     );
@@ -567,7 +567,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
             &person(1),
             &PeopleSources::default(),
             &ShareableScopes::released(),
-            ChildSpaces::released(),
+            ChildSpaces::closed(),
             NOW
         )
         .await
@@ -588,7 +588,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         &person(1),
         &people,
         &ShareableScopes::released(),
-        ChildSpaces::released(),
+        ChildSpaces::closed(),
         NOW,
     )
     .await
@@ -618,7 +618,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         &person(3),
         &people,
         &ShareableScopes::released(),
-        ChildSpaces::released(),
+        ChildSpaces::closed(),
         NOW,
     )
     .await
@@ -633,7 +633,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
             &person(5),
             &people,
             &ShareableScopes::released(),
-            ChildSpaces::released(),
+            ChildSpaces::closed(),
             NOW
         )
         .await
@@ -681,7 +681,7 @@ async fn the_access_view_reports_a_child_space_its_mode_its_anchor_and_where_gra
                 &person(1),
                 &people,
                 &ShareableScopes::released(),
-                ChildSpaces::released(),
+                ChildSpaces::closed(),
                 NOW,
             )
             .await
@@ -763,7 +763,7 @@ async fn restricting_keeps_a_child_in_its_founded_mode_and_refuses_what_is_not_a
                 restricted,
                 &person(seed),
                 open,
-                ChildSpaces::open_for_tests(),
+                ChildSpaces::released(),
             )
             .await
             .map_err(code)
@@ -787,7 +787,7 @@ async fn restricting_keeps_a_child_in_its_founded_mode_and_refuses_what_is_not_a
             true,
             &person(1),
             &ShareableScopes::released(),
-            ChildSpaces::released()
+            ChildSpaces::closed()
         )
         .await
         .map_err(code),
@@ -868,15 +868,9 @@ async fn a_member_who_manages_the_parent_but_does_not_own_it_founds_no_child() {
         let pool = pool.clone();
         let folder = folder.clone();
         async move {
-            founding(
-                &pool,
-                &folder,
-                &person(seed),
-                ChildSpaces::open_for_tests(),
-                NOW,
-            )
-            .await
-            .unwrap()
+            founding(&pool, &folder, &person(seed), ChildSpaces::released(), NOW)
+                .await
+                .unwrap()
         }
     };
 
@@ -930,14 +924,8 @@ async fn the_owner_founds_no_child_of_a_parent_another_device_anchors() {
         kind: ScopeKind::NotesFolder,
         key: ganbaru_sync_contracts::RowKey::new("f1").unwrap(),
     };
-    let found = founding(
-        &pool,
-        &folder,
-        &person(1),
-        ChildSpaces::open_for_tests(),
-        NOW,
-    )
-    .await
-    .unwrap();
+    let found = founding(&pool, &folder, &person(1), ChildSpaces::released(), NOW)
+        .await
+        .unwrap();
     assert_eq!(found.err(), Some(ShareBlock::ParentAnchoredElsewhere));
 }

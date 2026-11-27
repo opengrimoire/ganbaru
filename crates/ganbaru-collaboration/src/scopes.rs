@@ -44,18 +44,14 @@ impl ShareableScopes {
     }
 }
 
-#[cfg(all(feature = "test-child-spaces", not(debug_assertions)))]
-compile_error!(
-    "the test-child-spaces feature opens child space founding for tests and is refused in release builds"
-);
-
 /// Whether this build founds a space inside a shared space.
 ///
 /// The switch is separate from [`ShareableScopes`], so opening a scope kind never opens child
-/// founding. Every build founds none: a child bound in the parent's log would move rows away
-/// from the parent's other members before their devices can be enrolled into the child: no
-/// device delivers the child's charter to them or enrolls them, over the LAN or the relay.
-/// Both the command layer and the sync
+/// founding and closing child founding never closes a kind. The released switch founds child
+/// spaces: the parent's anchor enrolls each member's device into a child the parent's log binds
+/// on that device's request over the parent's channel, refusing a person a child with its own
+/// member list does not list, and sends the child's checkpoint to each enrolled device, so a
+/// child moves no row away from a member it admits. Both the command layer and the sync
 /// runtime's child founding request check it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSpaces {
@@ -63,16 +59,15 @@ pub struct ChildSpaces {
 }
 
 impl ChildSpaces {
-    /// The released switch, which founds no child space.
+    /// The released switch, which founds child spaces.
     pub const fn released() -> Self {
-        Self { open: false }
+        Self { open: true }
     }
 
-    /// A switch that founds child spaces, for tests only: this crate's, and other crates'
-    /// through the `test-child-spaces` feature, which a release build refuses.
-    #[cfg(any(test, feature = "test-child-spaces"))]
-    pub const fn open_for_tests() -> Self {
-        Self { open: true }
+    /// A switch that founds no child space: a shared root that would become one is refused
+    /// before anything is asked.
+    pub const fn closed() -> Self {
+        Self { open: false }
     }
 
     /// Whether a space inside a shared space may be founded.
@@ -86,11 +81,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn released_child_spaces_stay_closed_whatever_kinds_are_shareable() {
-        assert!(!ChildSpaces::released().is_open());
+    fn the_child_space_switch_stands_apart_from_the_shareable_kinds() {
+        assert!(ChildSpaces::released().is_open());
+        assert!(!ChildSpaces::closed().is_open());
+        let none = ShareableScopes::released();
+        assert!(!none.allows(ScopeKind::NotesFolder));
+        assert!(
+            ChildSpaces::released().is_open(),
+            "an empty kind list leaves the switch open"
+        );
         let open_kinds = ShareableScopes::for_tests(&[ScopeKind::Project, ScopeKind::NotesFolder]);
         assert!(open_kinds.allows(ScopeKind::NotesFolder));
-        assert!(!ChildSpaces::released().is_open());
-        assert!(ChildSpaces::open_for_tests().is_open());
+        assert!(
+            !ChildSpaces::closed().is_open(),
+            "an open kind leaves a closed switch closed"
+        );
     }
 }

@@ -1306,12 +1306,12 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
             kind: ganbaru_sync_contracts::ScopeKind::NotesFolder,
             key: ganbaru_sync_contracts::RowKey::new(key.to_string()).expect("row key"),
         };
-        // The released switch founds no child space and queues nothing.
+        // A closed switch founds no child space and queues nothing.
         let closed = pair.coordinator.runtime.request_child_space(
             folder_root("folder-a"),
             parent,
             SpaceMembership::Inherit,
-            ChildSpaces::released(),
+            ChildSpaces::closed(),
         );
         assert!(closed.is_err(), "a closed switch refuses the request");
         pair.coordinator.pass().await;
@@ -1336,7 +1336,7 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
                     folder_root(folder),
                     parent,
                     membership,
-                    ChildSpaces::open_for_tests(),
+                    ChildSpaces::released(),
                 )
                 .expect("request a child space");
             pair.coordinator.pass().await;
@@ -1383,7 +1383,7 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
                 folder_root("folder-c"),
                 parent,
                 SpaceMembership::Inherit,
-                ChildSpaces::open_for_tests(),
+                ChildSpaces::released(),
             )
             .expect("request a child space");
         pair.coordinator.pass().await;
@@ -1400,7 +1400,7 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
                 folder_root("folder-c"),
                 SpaceId::from_bytes([0x5a; 16]),
                 SpaceMembership::Inherit,
-                ChildSpaces::open_for_tests(),
+                ChildSpaces::released(),
             )
             .expect("request a child space");
         pair.coordinator.pass().await;
@@ -1457,7 +1457,7 @@ async fn found_child(pair: &Pair, parent: SpaceId, key: &str) -> Result<SignedCh
             folder_root(key),
             parent,
             SpaceMembership::Inherit,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         )
         .expect("request a child space");
     pair.coordinator.pass().await;
@@ -2428,7 +2428,7 @@ async fn pair_with_bound_child() -> (Pair, SpaceId, SpaceId) {
             },
             parent,
             SpaceMembership::Inherit,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         )
         .expect("request a child space");
     pair.coordinator.pass().await;

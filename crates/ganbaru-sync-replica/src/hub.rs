@@ -1,7 +1,7 @@
 //! The hub side of sync. The coordinator stores what linked devices push, serves what they pull,
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
-mod child_enroll;
+pub(crate) mod child_enroll;
 
 use super::assets::{
     ASSET_REFUSED, ASSET_UNAVAILABLE, AssetStore, AssetStoreError, INVALID_ASSET,
@@ -221,6 +221,95 @@ async fn departing_refusal(
         .iter()
         .any(|departing| departing == device_id)
         .then_some(super::peers::admission::MemberRefusal::Removed))
+}
+
+/// The gate every sync request but record exchange passes for `device_id` in the space `ctx`
+/// that the hub device `hub_device_id` holds, `shared` unless it is the vault's personal space:
+/// the selected log enrolls the device live and no pending removal names it, the hub's own
+/// device is not removed, and the space is neither closed nor joining. It returns the writers
+/// of the device when a frozen contest holds it. A shared space refuses an unknown requester
+/// before anything else, so the requester cannot tell that the hub holds the space. The LAN
+/// hub and the relay child enrollment path answer through this one gate.
+pub(crate) async fn serving_gate(
+    conn: &mut sqlx::SqliteConnection,
+    ctx: &SpaceContext,
+    shared: bool,
+    hub_device_id: &str,
+    device_id: &str,
+) -> Result<Option<BTreeSet<WriterId>>, HubError> {
+    let view = Engine::vault()
+        .authorization(conn, ctx)
+        .await
+        .map_err(|error| HubError::failed(format!("read sync authorization: {error}")))?;
+    let hub_removed = view
+        .as_ref()
+        .is_some_and(|view| removes_device(view, hub_device_id));
+    let mut refusal = view.as_ref().and_then(|view| log_refusal(view, device_id));
+    if shared && refusal.is_none() {
+        refusal = departing_refusal(conn, ctx, device_id).await?;
+    }
+    // The personal space serves its paired devices before a charter exists. A shared
+    // space starts from its charter, so one without a selected log enrolls no device.
+    // A shared space checks the requester first, so a device it never enrolled gets the
+    // answer an absent space gives and cannot tell that the hub holds the space.
+    if shared {
+        if let Some(refusal) = refusal {
+            return Err(HubError::rejected(refusal.code(), refusal.describe()));
+        }
+        if view.is_none() {
+            return Err(not_enrolled());
+        }
+    }
+    if hub_removed {
+        return Err(HubError::rejected(
+            HUB_REMOVED,
+            "the selected log removed this device, so it answers record exchange only",
+        ));
+    }
+    if let Some(refusal) = refusal {
+        return Err(HubError::rejected(refusal.code(), refusal.describe()));
+    }
+    let read = |error: SyncError| HubError::failed(format!("read sync authorization: {error}"));
+    let engine = Engine::vault();
+    // A closed space keeps rows no selected entry orders, so it serves nothing but
+    // record exchange until an admin resolves it.
+    if engine
+        .space_suspended(conn, ctx.space)
+        .await
+        .map_err(read)?
+    {
+        return Err(HubError::rejected(
+            SPACE_CLOSED,
+            "the space is closed by its log or until an admin resolves a dropped bind",
+        ));
+    }
+    // A space this device joined from a checkpoint and has not confirmed with its
+    // anchor may hold a log a later entry ends, so it serves record exchange alone.
+    if engine
+        .joining_head(conn, ctx.space)
+        .await
+        .map_err(read)?
+        .is_some()
+    {
+        return Err(HubError::rejected(
+            SPACE_JOINING,
+            "this device has not confirmed its join of the space with the anchor",
+        ));
+    }
+    if engine
+        .device_held(conn, ctx, device_id)
+        .await
+        .map_err(read)?
+    {
+        Ok(Some(
+            engine
+                .device_writers(conn, ctx, device_id)
+                .await
+                .map_err(read)?,
+        ))
+    } else {
+        Ok(None)
+    }
 }
 
 /// The error code of every sync request but record exchange that a hub answers once its
@@ -652,80 +741,7 @@ impl SyncHub {
         }
         let held = {
             let mut conn = acquire(&vault.pool).await?;
-            let view = Engine::vault()
-                .authorization(&mut conn, &ctx)
-                .await
-                .map_err(|error| HubError::failed(format!("read sync authorization: {error}")))?;
-            let hub_removed = view
-                .as_ref()
-                .is_some_and(|view| removes_device(view, &vault.device_id));
-            let mut refusal = view.as_ref().and_then(|view| log_refusal(view, &device_id));
-            if shared && refusal.is_none() {
-                refusal = departing_refusal(&mut conn, &ctx, &device_id).await?;
-            }
-            // The personal space serves its paired devices before a charter exists. A shared
-            // space starts from its charter, so one without a selected log enrolls no device.
-            // A shared space checks the requester first, so a device it never enrolled gets the
-            // answer an absent space gives and cannot tell that the hub holds the space.
-            if shared {
-                if let Some(refusal) = refusal {
-                    return Err(HubError::rejected(refusal.code(), refusal.describe()));
-                }
-                if view.is_none() {
-                    return Err(not_enrolled());
-                }
-            }
-            if hub_removed {
-                return Err(HubError::rejected(
-                    HUB_REMOVED,
-                    "the selected log removed this device, so it answers record exchange only",
-                ));
-            }
-            if let Some(refusal) = refusal {
-                return Err(HubError::rejected(refusal.code(), refusal.describe()));
-            }
-            let read =
-                |error: SyncError| HubError::failed(format!("read sync authorization: {error}"));
-            let engine = Engine::vault();
-            // A closed space keeps rows no selected entry orders, so it serves nothing but
-            // record exchange until an admin resolves it.
-            if engine
-                .space_suspended(&mut conn, ctx.space)
-                .await
-                .map_err(read)?
-            {
-                return Err(HubError::rejected(
-                    SPACE_CLOSED,
-                    "the space is closed by its log or until an admin resolves a dropped bind",
-                ));
-            }
-            // A space this device joined from a checkpoint and has not confirmed with its
-            // anchor may hold a log a later entry ends, so it serves record exchange alone.
-            if engine
-                .joining_head(&mut conn, ctx.space)
-                .await
-                .map_err(read)?
-                .is_some()
-            {
-                return Err(HubError::rejected(
-                    SPACE_JOINING,
-                    "this device has not confirmed its join of the space with the anchor",
-                ));
-            }
-            if engine
-                .device_held(&mut conn, &ctx, &device_id)
-                .await
-                .map_err(read)?
-            {
-                Some(
-                    engine
-                        .device_writers(&mut conn, &ctx, &device_id)
-                        .await
-                        .map_err(read)?,
-                )
-            } else {
-                None
-            }
+            serving_gate(&mut conn, &ctx, shared, &vault.device_id, &device_id).await?
         };
         let asset_request = matches!(
             request,

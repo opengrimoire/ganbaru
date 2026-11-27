@@ -35,6 +35,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod child_enrollment;
+#[cfg(desktop)]
+mod child_relay;
 mod enrollment;
 #[cfg(desktop)]
 mod follow_anchor;
@@ -681,6 +683,10 @@ impl Spaces {
                     .send(Err("this device holds no shared space".to_string()));
             }
             refuse_unknown_proposals(personal, runtime, &BTreeSet::new());
+            #[cfg(desktop)]
+            for request in runtime.take_child_relay_requests() {
+                request.refuse();
+            }
             runtime.set_space_statuses(
                 self.states
                     .values()
@@ -716,6 +722,21 @@ impl Spaces {
         #[cfg(desktop)]
         let mut sequencing = BTreeSet::new();
         let held = contexts.clone();
+        // Relay child enrollment steps are answered before the spaces' passes, so a proposal one
+        // admits is sequenced by its child's pass below, and an upload reads the log the last
+        // pass left.
+        #[cfg(desktop)]
+        self.serve_child_relay(
+            personal,
+            manager,
+            runtime,
+            &child_relay::Serving {
+                held: &held,
+                own_device_id: &own_device_id,
+                may_sequence: options.may_sequence,
+            },
+        )
+        .await;
         for (index, ctx) in contexts.into_iter().enumerate() {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
@@ -763,6 +784,7 @@ impl Spaces {
             manager,
             links,
             options.records,
+            runtime,
             &held,
             &ended,
             &mut self.child_backoff,

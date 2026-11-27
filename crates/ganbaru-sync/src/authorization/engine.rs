@@ -300,6 +300,25 @@ impl Engine {
             .map(|selection| selection.state.person_access(person)))
     }
 
+    /// The person whose certificate enrolled the live device `device_id` at the selected head;
+    /// `None` without a charter, for an unknown or removed device, or for one a pending removal
+    /// names. The relay path uses it to address the parent's anchor and to recognize its
+    /// answers.
+    pub async fn device_person(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        device_id: &str,
+    ) -> SyncResult<Option<PersonPublicKey>> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space).await?.and_then(|selection| {
+            selection
+                .state
+                .enrolled_device(device_id)
+                .map(|(_, person)| person)
+        }))
+    }
+
     /// Every device the removal at the selected head names, which leave once the anchor's key
     /// epoch follows it: one for a device removal, every device of the person for a person
     /// removal. Empty without a pending removal or a charter.

@@ -1,7 +1,7 @@
 use super::helpers::*;
 use crate::sync_apply::refresh_after_apply;
 use crate::sync_repair::repair_structure;
-use ganbaru_sync::manifest::vault::notes::{BLOCKS_TABLE, PAGES_TABLE};
+use ganbaru_sync::manifest::vault::notes::{ASSETS_TABLE, BLOCKS_TABLE, PAGES_TABLE};
 
 fn chain_id(level: i64) -> String {
     format!("e0000000-0000-4000-8000-{level:012}")
@@ -651,6 +651,16 @@ fn sync_hook_recomputes_derived_columns_queues_history_and_drops_index_fingerpri
             reasons,
             vec![page_history::REMOTE_CHANGE_REASON.to_string()]
         );
+        // No merge state names who wrote these rows, so the snapshots name no one, and never
+        // this vault's person.
+        let authors: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT created_by FROM notes_page_history_snapshots WHERE reason = ?",
+        )
+        .bind(page_history::REMOTE_CHANGE_REASON)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(authors, vec![page_history::UNATTRIBUTED_AUTHOR.to_string()]);
     });
 }
 
@@ -933,5 +943,322 @@ fn purging_a_former_parent_keeps_a_moved_out_page_and_parks_its_published_block(
                 .await
                 .unwrap();
         assert_eq!(block, (PAGE_C.to_string(), 0));
+    });
+}
+
+/// Homes `key` of `table` in a shared space, recording a personal space first as a vault that
+/// holds a shared space does.
+async fn home_in_shared_space(
+    pool: &SqlitePool,
+    table: ganbaru_sync_contracts::TableId,
+    key: &str,
+) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (X'01010101010101010101010101010101', 'vault', 'shared', zeroblob(16), 0)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, X'01010101010101010101010101010101', 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn asset_rows(pool: &SqlitePool) -> Vec<(String, String, String)> {
+    sqlx::query_as("SELECT id, source_type, storage_state FROM notes_assets ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+async fn block_reference_count(pool: &SqlitePool, block_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM notes_asset_references WHERE block_id = ?")
+        .bind(block_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A page whose image block names the asset row of `digest`, with that row removed as on a
+/// vault that received the block from another person.
+async fn image_block_without_its_asset_row(pool: &SqlitePool, digest: &str) -> String {
+    let asset_path = format!("notes/files/{digest}.png");
+    file_block_without_its_asset_row(pool, "image", &asset_path, "image/png", 12, digest).await;
+    asset_path
+}
+
+/// A page whose `block_type` block names the file `asset_path` with the given content type, size,
+/// and digest, with its asset row removed as on a vault that received the block from another person.
+async fn file_block_without_its_asset_row(
+    pool: &SqlitePool,
+    block_type: &str,
+    asset_path: &str,
+    content_type: &str,
+    byte_size: i64,
+    digest: &str,
+) {
+    create_page(pool, PAGE_A, BLOCK_A).await;
+    writes::append_block_children(
+        pool,
+        NoteAppendBlockChildren {
+            parent: page_parent(PAGE_A),
+            after: Some(BLOCK_A.to_string()),
+            children: vec![block(
+                BLOCK_D,
+                block_type,
+                local_media_payload(asset_path, content_type, byte_size, digest, "Diagram", None),
+            )],
+        },
+    )
+    .await
+    .unwrap();
+    set_applying(pool, true).await;
+    sqlx::query("DELETE FROM notes_assets")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM sync_capture WHERE table_id = ?")
+        .bind(i64::from(ASSETS_TABLE.0))
+        .execute(pool)
+        .await
+        .unwrap();
+    set_applying(pool, false).await;
+}
+
+/// Records the bytes of `digest` locally as a Notes file upload would, through the same upsert.
+async fn upload_file(
+    pool: &SqlitePool,
+    asset_path: &str,
+    content_type: &str,
+    byte_size: i64,
+    digest: &str,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    crate::assets::upsert_managed_asset_tx(
+        &mut tx,
+        crate::assets::ManagedAssetWrite {
+            relative_path: asset_path,
+            original_name: Some("report.pdf"),
+            content_type,
+            byte_size,
+            sha256: digest,
+            source_type: crate::assets::ASSET_SOURCE_LOCAL_UPLOAD,
+            storage_state: crate::assets::ASSET_STATE_AVAILABLE,
+            missing_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn asset_content(pool: &SqlitePool) -> Vec<(String, String, i64, String, String)> {
+    sqlx::query_as(
+        "SELECT asset_path, content_type, byte_size, source_type, storage_state
+         FROM notes_assets ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Runs the apply hook for `block_id` with capture suppressed, as the engine runs it.
+async fn refresh_block(pool: &SqlitePool, block_id: &str) {
+    set_applying(pool, true).await;
+    let mut conn = pool.acquire().await.unwrap();
+    refresh_after_apply(&mut conn, BLOCKS_TABLE, &[block_id.to_string()])
+        .await
+        .unwrap();
+    drop(conn);
+    set_applying(pool, false).await;
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_the_asset_row_its_file_names() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        let digest = "a".repeat(64);
+        let asset_path = image_block_without_its_asset_row(&pool, &digest).await;
+
+        refresh_block(&pool, BLOCK_D).await;
+        assert!(
+            asset_rows(&pool).await.is_empty(),
+            "a personal row references only asset rows that replicated"
+        );
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+
+        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
+        refresh_block(&pool, BLOCK_D).await;
+        let id = crate::assets::managed_asset_id(&asset_path, &digest).unwrap();
+        assert_eq!(
+            asset_rows(&pool).await,
+            vec![(id, "imported".to_string(), "missing".to_string())],
+            "a derived row is missing until its bytes are read"
+        );
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 1);
+    });
+}
+
+#[test]
+fn a_local_upload_replaces_a_derived_asset_row_a_shared_reference_misdescribed() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        let digest = "d".repeat(64);
+        // A member names the bytes of a file the person will attach with a forged type and size.
+        let forged_name = ganbaru_sync::assets::file_name(&digest, "application/zip").unwrap();
+        let forged_path = format!("notes/files/{forged_name}");
+        file_block_without_its_asset_row(
+            &pool,
+            "file",
+            &forged_path,
+            "application/zip",
+            99,
+            &digest,
+        )
+        .await;
+        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
+        refresh_block(&pool, BLOCK_D).await;
+        assert_eq!(
+            asset_content(&pool).await,
+            vec![(
+                forged_path,
+                "application/zip".to_string(),
+                99,
+                "imported".to_string(),
+                "missing".to_string()
+            )]
+        );
+
+        let real_name = ganbaru_sync::assets::file_name(&digest, "application/pdf").unwrap();
+        let real_path = format!("notes/files/{real_name}");
+        upload_file(&pool, &real_path, "application/pdf", 2048, &digest).await;
+        assert_eq!(
+            asset_content(&pool).await,
+            vec![(
+                real_path,
+                "application/pdf".to_string(),
+                2048,
+                "local_upload".to_string(),
+                "available".to_string()
+            )],
+            "the verified local bytes replace the claim"
+        );
+        assert_eq!(
+            block_reference_count(&pool, BLOCK_D).await,
+            1,
+            "the shared block still references the row by its digest"
+        );
+        let captured: i64 = sqlx::query_scalar(
+            "SELECT created FROM sync_capture WHERE table_id = ? AND deleted = 0",
+        )
+        .bind(i64::from(ASSETS_TABLE.0))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(captured, 1, "the replacement seals as the row's creation");
+    });
+}
+
+#[test]
+fn a_derived_asset_row_no_reference_names_is_deleted() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        image_block_without_its_asset_row(&pool, &"e".repeat(64)).await;
+        home_in_shared_space(&pool, BLOCKS_TABLE, BLOCK_D).await;
+        refresh_block(&pool, BLOCK_D).await;
+        assert_eq!(asset_rows(&pool).await.len(), 1);
+
+        // The member deletes the block, the only row that named the file.
+        set_applying(&pool, true).await;
+        sqlx::query("DELETE FROM notes_blocks WHERE id = ?")
+            .bind(BLOCK_D)
+            .execute(&pool)
+            .await
+            .unwrap();
+        set_applying(&pool, false).await;
+        refresh_block(&pool, BLOCK_D).await;
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+        assert!(asset_rows(&pool).await.is_empty());
+    });
+}
+
+/// Rewrites `from` to `to` in the stored image block as a remote writer's sealed row would carry
+/// it, then homes the block in a shared space and refreshes its references.
+async fn forge_shared_block(pool: &SqlitePool, from: &str, to: &str) {
+    set_applying(pool, true).await;
+    sqlx::query(
+        "UPDATE notes_blocks
+         SET attrs = replace(attrs, ?1, ?2), text = replace(text, ?1, ?2)
+         WHERE id = ?3",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(BLOCK_D)
+    .execute(pool)
+    .await
+    .unwrap();
+    set_applying(pool, false).await;
+    let stored: String =
+        sqlx::query_scalar("SELECT json_patch(attrs, text) FROM notes_blocks WHERE id = ?")
+            .bind(BLOCK_D)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(stored.contains(to), "the forged value is stored: {stored}");
+    home_in_shared_space(pool, BLOCKS_TABLE, BLOCK_D).await;
+    refresh_block(pool, BLOCK_D).await;
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_an_invalid_file() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        image_block_without_its_asset_row(&pool, &"b".repeat(64)).await;
+        forge_shared_block(&pool, "image/png", "image/svg+xml").await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+    });
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_a_digest_its_path_lacks() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        let digest = "b".repeat(64);
+        image_block_without_its_asset_row(&pool, &digest).await;
+        let forged = "c".repeat(64);
+        forge_shared_block(
+            &pool,
+            &format!("\"sha256\":\"{digest}\""),
+            &format!("\"sha256\":\"{forged}\""),
+        )
+        .await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
+    });
+}
+
+#[test]
+fn a_replicated_block_of_a_shared_space_records_no_asset_row_for_a_type_its_path_contradicts() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        image_block_without_its_asset_row(&pool, &"b".repeat(64)).await;
+        forge_shared_block(&pool, "image/png", "text/html").await;
+        assert!(asset_rows(&pool).await.is_empty());
+        assert_eq!(block_reference_count(&pool, BLOCK_D).await, 0);
     });
 }

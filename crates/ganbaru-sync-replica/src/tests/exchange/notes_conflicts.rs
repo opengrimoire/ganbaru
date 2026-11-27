@@ -4,10 +4,11 @@
 use std::collections::HashMap;
 
 use super::projects_recovery::Pair;
-use super::{HUB_DEVICE, NOW_MS, PHONE_DEVICE, Replica, VAULT_ID, block_on};
+use super::{HUB_DEVICE, NOW_MS, PHONE_DEVICE, Replica, block_on};
 use ganbaru_notes::conflicts::{
     NotesConflictError, NotesConflictResolution, conflicts_from_pool, resolve_from_pool,
 };
+use ganbaru_notes::people::NotesPersonLabel;
 use ganbaru_sync::DeviceNames;
 use serde_json::{Value, json};
 
@@ -59,12 +60,22 @@ fn edit_block_sql(content: &str) -> String {
     )
 }
 
+/// Names every person by a fixed label, so a version whose device the chain ties to a person
+/// shows a name and the others show none.
+fn person_label(contact_id: &str) -> NotesPersonLabel {
+    NotesPersonLabel {
+        name: Some(format!("person {contact_id}")),
+        hue: Some(0),
+        own: false,
+    }
+}
+
 /// The Notes conflicts of the shared page on `replica`, as the frontend receives them.
 async fn conflicts(replica: &Replica, device: &str) -> Value {
     let read = conflicts_from_pool(
         &replica.pool,
-        VAULT_ID,
         &DeviceNames::new(device, HashMap::new()),
+        &person_label,
         PAGE,
     )
     .await
@@ -127,7 +138,44 @@ async fn single_conflict(pair: &Pair) -> Value {
             .map(|version| version["version"].clone())
     };
     assert_eq!(displayed(&hub), displayed(&phone));
+    let author = format!("person {}", super::person().public_key().contact_id());
+    for version in conflict["versions"].as_array().expect("versions") {
+        assert_eq!(version["person"]["name"], author.as_str(), "{version}");
+    }
     conflict
+}
+
+#[test]
+fn a_history_snapshot_of_a_remote_change_names_the_person_behind_the_writing_device() {
+    block_on(async {
+        let mut pair = Pair::new("notes-history-remote-author").await;
+        pair.hub_edit(&page_sql()).await;
+        pair.converge().await;
+        fill_block_page(&pair.phone).await;
+        sqlx::query("INSERT INTO notes_page_history_pending (page_id, queued_at) VALUES (?, ?)")
+            .bind(PAGE)
+            .bind(CREATED)
+            .execute(&pair.phone.pool)
+            .await
+            .expect("queue history snapshot");
+        let flushed = ganbaru_notes::page_history::flush_pending_remote_snapshots(&pair.phone.pool)
+            .await
+            .expect("flush history snapshots");
+        assert_eq!(flushed, 1);
+        let authors: Vec<String> = sqlx::query_scalar(
+            "SELECT created_by FROM notes_page_history_snapshots WHERE page_id = ?",
+        )
+        .bind(PAGE)
+        .fetch_all(&pair.phone.pool)
+        .await
+        .expect("read history authors");
+        assert_eq!(
+            authors,
+            vec![super::person().public_key().contact_id()],
+            "the hub's device is enrolled for the test person"
+        );
+        pair.finish().await;
+    });
 }
 
 #[test]
@@ -150,7 +198,6 @@ fn a_block_text_conflict_resolved_with_the_hidden_version_writes_it_everywhere()
 
         let refused = resolve_from_pool(
             &pair.hub.pool,
-            VAULT_ID,
             request(
                 OTHER_PAGE,
                 json!({ "kind": "version", "version": hidden["version"] }),
@@ -162,7 +209,6 @@ fn a_block_text_conflict_resolved_with_the_hidden_version_writes_it_everywhere()
 
         resolve_from_pool(
             &pair.hub.pool,
-            VAULT_ID,
             request(
                 PAGE,
                 json!({ "kind": "version", "version": hidden["version"] }),
@@ -205,7 +251,6 @@ fn a_block_text_conflict_kept_as_displayed_closes_everywhere() {
 
         resolve_from_pool(
             &pair.phone.pool,
-            VAULT_ID,
             request(PAGE, json!({ "kind": "displayed" })),
             NOW_MS + 1,
         )

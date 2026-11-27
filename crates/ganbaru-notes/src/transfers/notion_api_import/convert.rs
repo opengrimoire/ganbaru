@@ -59,6 +59,10 @@ const STATUS_GROUPS: &[&str] = &["To-do", "In progress", "Complete"];
 #[derive(Default)]
 pub(crate) struct NotionConvertOptions {
     pub(crate) keep_external_file_references: bool,
+    /// Whether database values that name Notion users (`people`, `created_by`, and
+    /// `last_edited_by`) are left empty, for pages of a shared space where nobody in the space
+    /// vouched for those names.
+    pub(crate) omit_notion_users: bool,
 }
 
 #[derive(Default)]
@@ -165,7 +169,12 @@ pub(crate) fn convert_data_source_row(
 ) -> ConvertedNotionRow {
     let source_id = notion_id(raw_page).unwrap_or_else(|| "unknown-row".to_string());
     let title = page_title(raw_page).unwrap_or_else(|| "Untitled".to_string());
-    let properties = row_properties(raw_page.get("properties"), schema_properties, &source_id);
+    let properties = row_properties(
+        raw_page.get("properties"),
+        schema_properties,
+        &source_id,
+        options.omit_notion_users,
+    );
     let converted_blocks = blocks
         .into_iter()
         .map(|block| convert_block(block, options, diagnostics, stats))
@@ -971,7 +980,12 @@ fn status_config(value: Option<&Value>) -> Value {
     })
 }
 
-fn row_properties(value: Option<&Value>, schema_properties: &Value, source_id: &str) -> Value {
+fn row_properties(
+    value: Option<&Value>,
+    schema_properties: &Value,
+    source_id: &str,
+    omit_notion_users: bool,
+) -> Value {
     let mut output = Map::new();
     let raw_properties = value.and_then(Value::as_object);
     let Some(schema) = schema_properties.as_object() else {
@@ -986,12 +1000,19 @@ fn row_properties(value: Option<&Value>, schema_properties: &Value, source_id: &
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or(name);
-        let raw = raw_properties.and_then(|properties| properties.get(name));
+        let raw = raw_properties
+            .and_then(|properties| properties.get(name))
+            .filter(|_| !(omit_notion_users && names_notion_users(property_type)));
         if let Some(value) = row_property_value(property_id, property_type, raw, source_id) {
             output.insert(name.clone(), value);
         }
     }
     Value::Object(output)
+}
+
+/// Whether values of a Notion property type carry Notion user objects, with their names.
+fn names_notion_users(property_type: &str) -> bool {
+    matches!(property_type, "people" | "created_by" | "last_edited_by")
 }
 
 fn row_property_value(
@@ -1251,6 +1272,33 @@ mod tests {
         assert_eq!(property["type"], "rich_text");
         let diagnostic = serde_json::to_value(&diagnostics[0]).unwrap();
         assert_eq!(diagnostic["code"], "unsupported_property_type");
+    }
+
+    #[test]
+    fn row_values_naming_notion_users_stay_empty_when_asked() {
+        let user = json!({ "object": "user", "id": "u1", "name": "Ada Lovelace" });
+        let schema = json!({
+            "Owner": { "id": "own", "type": "people" },
+            "Author": { "id": "aut", "type": "created_by" },
+            "Editor": { "id": "edi", "type": "last_edited_by" },
+            "Done": { "id": "don", "type": "checkbox" }
+        });
+        let raw = json!({
+            "Owner": { "type": "people", "people": [user] },
+            "Author": { "type": "created_by", "created_by": user },
+            "Editor": { "type": "last_edited_by", "last_edited_by": user },
+            "Done": { "type": "checkbox", "checkbox": true }
+        });
+        let kept = row_properties(Some(&raw), &schema, "row", false);
+        assert_eq!(kept["Owner"]["people"][0]["name"], "Ada Lovelace");
+        assert_eq!(kept["Author"]["created_by"]["name"], "Ada Lovelace");
+
+        let omitted = row_properties(Some(&raw), &schema, "row", true);
+        assert!(!omitted.to_string().contains("Ada Lovelace"));
+        assert_eq!(omitted["Owner"]["people"], json!([]));
+        assert_eq!(omitted["Author"]["created_by"], Value::Null);
+        assert_eq!(omitted["Editor"]["last_edited_by"], Value::Null);
+        assert_eq!(omitted["Done"]["checkbox"], true, "other values are kept");
     }
 
     fn convert_web_reference(notion_type: &str, url: &str) -> (ImportBlock, Vec<Value>) {

@@ -6,13 +6,17 @@
 //! group; using another version writes it through the same path as a local edit, then seals the
 //! group, so the conflict closes on every device.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::manifest::vault::notes::{
     BLOCKS_TABLE, COMMENTS_TABLE, PAGES_TABLE, THREADS_TABLE, VALUES_TABLE, block_group,
     comment_group, page_group, thread_group, value_group,
 };
-use ganbaru_sync::{ConflictDetail, ConflictVersion, DeviceNames, DeviceRef, Engine, local};
+use ganbaru_sync::{
+    ConflictDetail, ConflictVersion, DeviceNames, DeviceRef, Engine, local, provenance,
+};
 use ganbaru_sync_contracts::{Field, GroupId, SpaceId, TableId, Value as SyncValue, WriterId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +26,7 @@ use crate::block_storage::compose_block_content;
 use crate::comments::{resolve_comment_thread_tx, update_comment_tx};
 use crate::models::{NoteBlockUpdate, NoteCommentUpdate, NotePageUpdate};
 use crate::page_property_storage::write_page_property_value;
+use crate::people::{NotesPeople, NotesPersonLabel};
 use crate::project_history::{ensure_page_baseline_for_mutation, mark_page_dirty_tx};
 use crate::validation::{require_uuid, validate_page_update};
 use crate::writes::{rich_text, update_block_tx, update_page_tx};
@@ -134,6 +139,9 @@ pub struct NotesConflictVersion {
     /// Opaque version id for resolving.
     version: String,
     device: DeviceRef,
+    /// The person behind the version's device, as the authorization chain of the row's space
+    /// names them, or unknown when the chain names nobody.
+    person: NotesPersonLabel,
     /// When the version was written, in Unix milliseconds.
     edited_at_ms: u64,
     /// Whether this version is the one every device shows.
@@ -259,30 +267,74 @@ fn version_text(target: NotesConflictTarget, value: &SyncValue) -> Result<String
     })
 }
 
+/// Who wrote a conflict's versions: device labels, and the person the row's space names for
+/// each device.
+struct VersionAuthors<'a> {
+    devices: &'a DeviceNames,
+    device_people: &'a HashMap<String, PersonPublicKey>,
+    people: NotesPeople<'a>,
+}
+
+impl VersionAuthors<'_> {
+    fn person(&self, device_id: &str) -> NotesPersonLabel {
+        self.device_people
+            .get(device_id)
+            .map_or_else(NotesPersonLabel::unknown, |person| {
+                (self.people)(&person.contact_id())
+            })
+    }
+}
+
 fn version_read(
     target: NotesConflictTarget,
     version: &ConflictVersion,
-    devices: &DeviceNames,
+    authors: &VersionAuthors<'_>,
 ) -> Result<NotesConflictVersion, String> {
     Ok(NotesConflictVersion {
         version: version.writer.to_hex(),
-        device: devices.describe(&version.device_id),
+        device: authors.devices.describe(&version.device_id),
+        person: authors.person(&version.device_id),
         edited_at_ms: version.clock.physical_ms(),
         displayed: version.displayed,
         text: version_text(target, &version.value)?,
     })
 }
 
-/// The sync space of the vault, or `None` for a vault without a person identity, which does
-/// not sync.
-async fn linked_sync_space(
-    tx: &mut Transaction<'_, Sqlite>,
-    vault_id: &str,
-) -> Result<Option<SpaceId>, String> {
+/// Whether the vault syncs; a vault without a sync space holds no conflicts.
+async fn syncs(tx: &mut Transaction<'_, Sqlite>) -> Result<bool, String> {
     Ok(local::space_anchor(tx)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
-        .map(|_| SpaceId::personal(vault_id)))
+        .is_some())
+}
+
+/// The space merge state homes a row in: the personal space or the shared space the row's page
+/// belongs to. Versions are written by that space's writers, so its log names their devices.
+async fn row_space(
+    tx: &mut Transaction<'_, Sqlite>,
+    table: TableId,
+    key: &str,
+) -> Result<Option<SpaceId>, String> {
+    provenance::row_space(tx, table, key)
+        .await
+        .map_err(|error| format!("read notes conflict space: {error}"))
+}
+
+/// The person the chain of `space` names for each device, read once per space.
+async fn space_people<'a>(
+    tx: &mut Transaction<'_, Sqlite>,
+    cache: &'a mut HashMap<SpaceId, HashMap<String, PersonPublicKey>>,
+    space: SpaceId,
+) -> Result<&'a HashMap<String, PersonPublicKey>, String> {
+    match cache.entry(space) {
+        Entry::Occupied(people) => Ok(people.into_mut()),
+        Entry::Vacant(slot) => {
+            let people = provenance::device_people(tx, space)
+                .await
+                .map_err(|error| format!("read notes conflict authors: {error}"))?;
+            Ok(slot.insert(people))
+        }
+    }
 }
 
 async fn scope(
@@ -298,12 +350,16 @@ async fn scope(
     Ok(rows.into_iter().collect())
 }
 
-/// Reads the conflicts of a page. A vault that does not sync has none, so views can read them
-/// unconditionally.
+/// Reads the conflicts of a page, each version named by its device and the person behind it.
+/// A vault that does not sync has none, so views can read them unconditionally.
+///
+/// Each conflicted row is read in the space merge state homes it in, so a page in a shared space
+/// names the versions of that space's writers, and a conflict on another page in another space
+/// never stops this read.
 pub async fn conflicts_from_pool(
     pool: &SqlitePool,
-    vault_id: &str,
     devices: &DeviceNames,
+    people: NotesPeople<'_>,
     page_id: &str,
 ) -> Result<NotesConflictRead, NotesConflictError> {
     let page_id = page_id.trim();
@@ -313,11 +369,12 @@ pub async fn conflicts_from_pool(
         .await
         .map_err(|error| format!("begin notes conflict read: {error}"))?;
     let mut conflicts = Vec::new();
-    if let Some(space) = linked_sync_space(&mut tx, vault_id).await? {
+    if syncs(&mut tx).await? {
         let engine = Engine::vault();
+        let mut people_by_space = HashMap::new();
         for target in NotesConflictTarget::ALL {
             let open = engine
-                .open_conflicts(&mut tx, space, target.table())
+                .conflicts(&mut tx, target.table())
                 .await
                 .map_err(|error| format!("read notes conflicts: {error}"))?;
             if open.is_empty() {
@@ -328,15 +385,29 @@ pub async fn conflicts_from_pool(
                 let Some(id) = rows.get(&row.row_key) else {
                     continue;
                 };
-                for detail in row
-                    .groups
+                if !row.groups.contains(target.group()) {
+                    continue;
+                }
+                let Some(space) = row_space(&mut tx, target.table(), &row.row_key).await? else {
+                    continue;
+                };
+                let details = engine
+                    .conflict_details(&mut tx, space, target.table(), &row.row_key)
+                    .await
+                    .map_err(|error| format!("read notes conflicts: {error}"))?;
+                let authors = VersionAuthors {
+                    devices,
+                    device_people: space_people(&mut tx, &mut people_by_space, space).await?,
+                    people,
+                };
+                for detail in details
                     .iter()
                     .filter(|detail| detail.group == target.group())
                 {
                     let versions = detail
                         .versions
                         .iter()
-                        .map(|version| version_read(target, version, devices))
+                        .map(|version| version_read(target, version, &authors))
                         .collect::<Result<Vec<_>, _>>()?;
                     conflicts.push(NotesFieldConflict {
                         target,
@@ -375,13 +446,12 @@ async fn row_key(
 
 async fn open_detail(
     tx: &mut Transaction<'_, Sqlite>,
-    vault_id: &str,
     target: NotesConflictTarget,
     key: &str,
 ) -> Result<ConflictDetail, NotesConflictError> {
-    let space = linked_sync_space(tx, vault_id)
+    let space = row_space(tx, target.table(), key)
         .await?
-        .ok_or_else(|| NotesConflictError::Resolved("this vault does not sync".to_string()))?;
+        .ok_or_else(|| NotesConflictError::Resolved("the conflict is resolved".to_string()))?;
     let details = Engine::vault()
         .conflict_details(tx, space, target.table(), key)
         .await
@@ -489,7 +559,6 @@ pub(crate) async fn write_version_tx(
 /// still open.
 pub async fn resolve_from_pool(
     pool: &SqlitePool,
-    vault_id: &str,
     request: NotesConflictResolution,
     now_ms: u64,
 ) -> Result<(), NotesConflictError> {
@@ -508,7 +577,7 @@ pub async fn resolve_from_pool(
         .await
         .map_err(|error| format!("begin notes conflict resolution: {error}"))?;
     let key = row_key(&mut tx, target, page_id, id).await?;
-    let detail = open_detail(&mut tx, vault_id, target, &key).await?;
+    let detail = open_detail(&mut tx, target, &key).await?;
     if let NotesConflictChoice::Version { version } = &request.choice {
         let writer = WriterId::from_hex(version);
         let chosen = detail

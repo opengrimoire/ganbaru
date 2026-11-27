@@ -455,10 +455,48 @@ fn trashing_parent_page_updates_descendant_pages() {
         .await
         .unwrap();
 
+        let page_root = writes::NoteTrashRoot::Page(PAGE_A.to_string());
+        let mut nested = vec![PAGE_A.to_string(), PAGE_B.to_string(), PAGE_C.to_string()];
+        nested.sort();
+        let cascade = writes::trash_cascade(&pool, &page_root, true)
+            .await
+            .unwrap();
+        assert_eq!(cascade.pages, nested);
+        assert!(
+            writes::trash_cascade(&pool, &page_root, false)
+                .await
+                .unwrap()
+                .blocks
+                .is_empty(),
+            "a live page restores nothing beyond itself"
+        );
         writes::trash_page(&pool, PAGE_A, true).await.unwrap();
         assert!(reads::list_pages(&pool).await.unwrap().is_empty());
         assert_eq!(reads::list_trashed_pages(&pool).await.unwrap().len(), 3);
         assert!(reads::get_block(&pool, PAGE_B, false).await.is_err());
+        assert_eq!(
+            writes::trash_cascade(&pool, &page_root, true)
+                .await
+                .unwrap(),
+            writes::NoteTrashCascade::default(),
+            "a trashed page trashes nothing again"
+        );
+        assert_eq!(
+            writes::trash_cascade(&pool, &page_root, false)
+                .await
+                .unwrap()
+                .pages,
+            nested
+        );
+        assert!(
+            writes::trash_cascade(
+                &pool,
+                &writes::NoteTrashRoot::Page("44444444-4444-4444-8444-444444444444".to_string()),
+                true
+            )
+            .await
+            .is_err()
+        );
 
         writes::trash_page(&pool, PAGE_A, false).await.unwrap();
         assert_eq!(reads::list_pages(&pool).await.unwrap().len(), 3);
@@ -657,9 +695,16 @@ fn permanent_page_delete_removes_subtree_and_paired_blocks() {
         .unwrap();
 
         writes::trash_page(&pool, PAGE_A, true).await.unwrap();
+        let cascade = writes::permanent_delete_cascade(&pool, PAGE_A)
+            .await
+            .unwrap();
         let deleted_ids = writes::permanently_delete_page(&pool, PAGE_A)
             .await
             .unwrap();
+        assert_eq!(
+            cascade, deleted_ids,
+            "the read names every page the delete removes"
+        );
         assert!(deleted_ids.contains(&PAGE_A.to_string()));
         assert!(deleted_ids.contains(&PAGE_B.to_string()));
         assert!(deleted_ids.contains(&BLOCK_C.to_string()));

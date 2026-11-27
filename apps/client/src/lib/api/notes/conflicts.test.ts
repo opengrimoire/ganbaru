@@ -7,6 +7,7 @@ import {
 } from "./conflicts";
 
 const device = { deviceId: "device-a", deviceLabel: "Phone", ownDevice: false };
+const person = { name: "Ana", hue: 120, own: false };
 
 describe("Notes conflict mapping", () => {
   it("maps the conflicts of a page", () => {
@@ -16,14 +17,26 @@ describe("Notes conflict mapping", () => {
         target: "block_text",
         id: "block-1",
         versions: [
-          { version: "ab", device, editedAtMs: 5, displayed: true, text: "Mine" },
-          { version: "cd", device, editedAtMs: 7, displayed: false, text: "Theirs" },
+          { version: "ab", device, person, editedAtMs: 5, displayed: true, text: "Mine" },
+          { version: "cd", device, person: { name: null, hue: null, own: false }, editedAtMs: 7, displayed: false, text: "Theirs" },
         ],
       }],
     });
     expect(read.pageId).toBe("page-1");
     expect(read.conflicts[0]?.target).toBe("block_text");
     expect(read.conflicts[0]?.versions.map((version) => version.text)).toEqual(["Mine", "Theirs"]);
+    expect(read.conflicts[0]?.versions.map((version) => version.person.name)).toEqual(["Ana", null]);
+  });
+
+  it("rejects a version without a valid person", () => {
+    const withPerson = (value: unknown) => () => mapNotesPageConflicts({
+      pageId: "p",
+      conflicts: [{ target: "page_title", id: "p", versions: [{ version: "a", device, person: value, editedAtMs: 1, displayed: true, text: "" }] }],
+    });
+    expect(withPerson(undefined)).toThrow();
+    expect(withPerson({ name: "Ana", hue: 360, own: false })).toThrow();
+    expect(withPerson({ name: 3, hue: null, own: false })).toThrow();
+    expect(withPerson({ name: null, hue: null })).toThrow();
   });
 
   it("rejects a target the native side does not define", () => {
@@ -37,7 +50,7 @@ describe("Notes conflict mapping", () => {
     expect(() => mapNotesPageConflicts({ pageId: "p", conflicts: {} })).toThrow();
     expect(() => mapNotesPageConflicts({
       pageId: "p",
-      conflicts: [{ target: "page_title", id: "p", versions: [{ version: "a", device, editedAtMs: -1, displayed: true, text: "" }] }],
+      conflicts: [{ target: "page_title", id: "p", versions: [{ version: "a", device, person, editedAtMs: -1, displayed: true, text: "" }] }],
     })).toThrow();
     expect(() => mapNotesPageConflicts(null)).toThrow();
   });

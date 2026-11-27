@@ -832,3 +832,72 @@ fn a_scope_holding_rows_of_others_is_named_in_the_view_and_refused_with_its_own_
     let refusal = serde_json::to_value(ShareBlock::HoldsOthersRows.refusal()).unwrap();
     assert_eq!(refusal["code"], "holds_others_rows", "{refusal}");
 }
+
+/// Founding a child space takes the parent's owner: a member who holds the manage space
+/// capability in the parent is refused before anything reaches the sync pass.
+#[tokio::test]
+async fn a_member_who_manages_the_parent_but_does_not_own_it_founds_no_child() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    let space_manager = Row {
+        direct: Some((
+            Capabilities::MANAGE_SPACE.bits() | Capabilities::MANAGE_MEMBERS.bits(),
+            None,
+        )),
+        ..Row::default()
+    };
+    insert_person(&pool, space(2), &person(6), space_manager).await;
+    let table = Engine::vault()
+        .manifest()
+        .table_named("notes_folders")
+        .expect("notes folders table")
+        .id;
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, 'f1', ?, 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(space(2).as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let folder = ganbaru_sync_contracts::ScopeRoot {
+        kind: ScopeKind::NotesFolder,
+        key: ganbaru_sync_contracts::RowKey::new("f1").unwrap(),
+    };
+    let found = |seed: u8| {
+        let pool = pool.clone();
+        let folder = folder.clone();
+        async move {
+            founding(
+                &pool,
+                &folder,
+                &person(seed),
+                ChildSpaces::open_for_tests(),
+                NOW,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    assert!(
+        require_capability(
+            &pool,
+            &project("p1"),
+            &person(6),
+            Capabilities::MANAGE_SPACE,
+            NOW
+        )
+        .await
+        .is_ok(),
+        "the member holds the manage space capability"
+    );
+    assert_eq!(found(6).await.err(), Some(ShareBlock::NotParentOwner));
+    assert_eq!(found(2).await.err(), Some(ShareBlock::NotParentOwner));
+    assert_eq!(
+        found(1).await.map(|parent| parent.is_some()),
+        Err(ShareBlock::HoldsOthersRows),
+        "the owner on the anchor passes the owner and anchor checks and reaches the row check, \
+         which refuses the folder row because it records no creator"
+    );
+}

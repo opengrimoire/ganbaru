@@ -62,3 +62,52 @@ fn derived_id_rejects_invalid_inputs() {
     assert!(derived_id(REPLY_THREAD_ID_PREFIX, &[]).is_err());
     assert!(derived_id(REPLY_THREAD_ID_PREFIX, &["root\0item"]).is_err());
 }
+
+const ALICE: &str = "person:alice";
+const BOB: &str = "person:bob";
+
+#[test]
+fn a_creator_id_commits_to_its_creator_and_no_one_else() {
+    let random = new_creator_id(CONVERSATION_ITEM_ID_PREFIX, ALICE).expect("creator id");
+    let derived =
+        derived_creator_id(MESSAGE_REVISION_ID_PREFIX, ALICE, &["part"]).expect("creator id");
+
+    for id in [&random, &derived] {
+        assert!(ganbaru_sync_contracts::key_commits_to(id, ALICE), "{id}");
+        assert!(!ganbaru_sync_contracts::key_commits_to(id, BOB), "{id}");
+        assert!(id.len() <= MAX_ROW_KEY_BYTES);
+    }
+    assert!(random.starts_with("conversation-item:"));
+    assert!(derived.starts_with("message-revision:"));
+}
+
+#[test]
+fn a_derived_creator_id_repeats_for_its_creator_and_differs_for_another() {
+    let parts = ["scheduled", "scheduled-message:1"];
+    let alice = derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, ALICE, &parts).expect("id");
+
+    assert_eq!(
+        derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, ALICE, &parts).expect("id"),
+        alice
+    );
+    assert_ne!(
+        derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, BOB, &parts).expect("id"),
+        alice
+    );
+}
+
+#[test]
+fn a_derived_creator_id_pattern_matches_the_id_of_every_creator_only() {
+    let parts = ["outcome", "work-assignment:child"];
+    let pattern = derived_creator_id_pattern(CONVERSATION_ITEM_ID_PREFIX, &parts).expect("pattern");
+    let (head, tail) = pattern.split_once('%').expect("one wildcard");
+    for person in [ALICE, BOB] {
+        let id = derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, person, &parts).expect("id");
+        assert!(id.starts_with(head) && id.ends_with(tail), "{id} {pattern}");
+    }
+    let other =
+        derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, ALICE, &["outcome", "other"]).expect("id");
+    assert!(!other.ends_with(tail));
+    assert!(!pattern.contains('_'));
+    assert!(derived_creator_id_pattern("message_reference", &parts).is_err());
+}

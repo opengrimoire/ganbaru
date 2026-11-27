@@ -62,9 +62,10 @@ fn mention_notifications_sync_blocks_comments_and_delivery_state() {
                 "user_mention".to_string(),
             ]
         );
+        let comment_a = comment_key(&pool, COMMENT_A).await;
         assert!(pending_json.as_array().unwrap().iter().any(|notification| {
             notification["source_type"] == "comment"
-                && notification["comment_id"] == COMMENT_A
+                && notification["comment_id"] == comment_a.as_str()
                 && notification["page_title"] == "First page"
         }));
 

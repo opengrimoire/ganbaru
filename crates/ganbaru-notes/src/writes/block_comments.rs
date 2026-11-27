@@ -1,5 +1,5 @@
 use super::ids::new_note_id;
-use crate::{assets, local_user};
+use crate::{assets, creator_keys, local_user};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -121,7 +121,11 @@ pub(super) async fn duplicate_block_comment_threads(
                 } else {
                     ("open".to_string(), None, None)
                 };
-            let duplicate_thread_id = new_note_id(tx, &mut reserved_ids).await?;
+            let duplicate_thread_id = creator_keys::mint(
+                creator_keys::THREAD_KEY_PREFIX,
+                &person_id,
+                &new_note_id(tx, &mut reserved_ids).await?,
+            )?;
             sqlx::query(
                 "INSERT INTO notes_comment_threads (
                     id,
@@ -159,7 +163,11 @@ pub(super) async fn duplicate_block_comment_threads(
                 comment_last_edited_time,
             ) in comments
             {
-                let duplicate_comment_id = new_note_id(tx, &mut reserved_ids).await?;
+                let duplicate_comment_id = creator_keys::mint(
+                    creator_keys::COMMENT_KEY_PREFIX,
+                    &person_id,
+                    &new_note_id(tx, &mut reserved_ids).await?,
+                )?;
                 sqlx::query(
                     "INSERT INTO notes_comments (
                         id,

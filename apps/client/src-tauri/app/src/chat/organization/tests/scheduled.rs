@@ -228,13 +228,21 @@ fn scheduled_send_posts_stored_attachment_values_under_derived_ids() {
             .await
             .unwrap();
 
+        let person_id = ganbaru_chat::local_participant::local_participant_id(&pool)
+            .await
+            .unwrap();
         let expected = super::common::scheduled_post_ids(
+            &person_id,
             "scheduled:test",
             super::common::ScheduledPostTarget::Message,
             None,
         )
         .unwrap();
         assert_eq!(posted.item_id, expected.item_id);
+        assert!(ganbaru_sync_contracts::key_commits_to(
+            posted.item_id.as_str(),
+            &person_id
+        ));
         // The receipt is keyed by the replicated command id and names the derived post, so
         // every device that sends or reads it agrees on the post.
         let (receipt_state, receipt_data): (String, String) = sqlx::query_as(

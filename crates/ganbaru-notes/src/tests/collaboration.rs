@@ -56,7 +56,8 @@ fn local_authors_store_no_name_and_follow_the_profile_preference() {
             .as_str()
             .unwrap()
             .to_string();
-        comments::toggle_comment_reaction(&pool, COMMENT_A, "👍")
+        let comment_a = comment_key(&pool, COMMENT_A).await;
+        comments::toggle_comment_reaction(&pool, &comment_a, "👍")
             .await
             .unwrap();
         suggestions::create_suggestion(
@@ -114,7 +115,7 @@ fn local_authors_store_no_name_and_follow_the_profile_preference() {
             .unwrap();
         sqlx::query("UPDATE notes_comments SET display_name = ? WHERE id = ?")
             .bind(imported_name)
-            .bind(COMMENT_A)
+            .bind(&comment_a)
             .execute(&pool)
             .await
             .unwrap();

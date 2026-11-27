@@ -15,10 +15,11 @@ use super::block_on;
 use super::notes::{BLOCK_A, CREATED, EDITED, PAGE, page_sql, root_block_sql};
 use super::people::guest;
 use super::projects::{PROJECT, project_sql};
-use super::replica::{Replica, person, quoted};
+use super::replica::{Replica, committed, owner_id, person, quoted};
 use super::write_rules::{SALT, last_change, member};
 use crate::enforce::{
-    AUTHOR, CAPABILITY, DECISION, Denial, EDITOR, Judge, Seen, Siblings, capability_bits,
+    AUTHOR, CAPABILITY, CREATOR_KEY, DECISION, Denial, EDITOR, Judge, Seen, Siblings,
+    capability_bits,
 };
 use crate::manifest::scopes::Capability;
 use crate::manifest::vault::notes::{
@@ -29,12 +30,25 @@ use crate::scope::{Home, Resolver, Unresolved};
 /// The shared space the rules are judged in.
 const SPACE: SpaceId = SpaceId::from_bytes([0x5c; 16]);
 const FOLDER: &str = "folder-shared";
-const THREAD: &str = "thread-a";
-const SUGGESTION: &str = "suggestion-a";
 
 /// The contact id of the vault's owner, who wrote every row of the fixture.
 fn owner() -> PersonPublicKey {
     person().public_key()
+}
+
+/// The key of the fixture's thread, which the owner creates.
+fn thread() -> String {
+    committed("thread-a", &owner_id())
+}
+
+/// The key of the fixture's comment, which the owner creates.
+fn comment() -> String {
+    committed("comment-a", &owner_id())
+}
+
+/// The key of the fixture's open suggestion, which the owner creates.
+fn suggestion() -> String {
+    committed("suggestion-a", &owner_id())
 }
 
 /// The page with a thread, a comment, and an open suggestion by the owner, and a folder of
@@ -50,7 +64,7 @@ fn fixture_sql() -> String {
          VALUES ({thread}, {page_id}, 'block_id', {block}, {created}, {created});
          INSERT INTO notes_comments
              (id, thread_id, rich_text, plain_text, created_by, created_time, last_edited_time)
-         VALUES ('comment-a', {thread}, '[]', 'Check this', {owner}, {created}, {created});
+         VALUES ({comment}, {thread}, '[]', 'Check this', {owner}, {created}, {created});
          INSERT INTO notes_suggestions
              (id, page_id, block_id, created_by, range_start, range_end, original_text,
               proposed_text, created_time, last_edited_time)
@@ -60,10 +74,11 @@ fn fixture_sql() -> String {
         project = project_sql(),
         folder = quoted(FOLDER),
         project_id = quoted(PROJECT),
-        thread = quoted(THREAD),
+        thread = quoted(&thread()),
+        comment = quoted(&comment()),
         page_id = quoted(PAGE),
         block = quoted(BLOCK_A),
-        suggestion = quoted(SUGGESTION),
+        suggestion = quoted(&suggestion()),
         created = quoted(CREATED),
     )
 }
@@ -266,8 +281,8 @@ fn a_commenter_comments_and_suggests_but_only_an_editor_decides_a_suggestion() {
     block_on(async {
         let mut anchor = fixture().await;
         let owner_id = quoted(&owner().contact_id());
-        let comment = last_change(&mut anchor, COMMENTS_TABLE, "comment-a").await;
-        let suggestion = last_change(&mut anchor, SUGGESTIONS_TABLE, SUGGESTION).await;
+        let comment = last_change(&mut anchor, COMMENTS_TABLE, &comment()).await;
+        let suggestion = last_change(&mut anchor, SUGGESTIONS_TABLE, &suggestion()).await;
         let accept = sealed(
             &mut anchor,
             &format!(
@@ -276,12 +291,13 @@ fn a_commenter_comments_and_suggests_but_only_an_editor_decides_a_suggestion() {
                      last_edited_time = {edited}
                  WHERE id = {id};",
                 edited = quoted(EDITED),
-                id = quoted(SUGGESTION),
+                id = quoted(suggestion.row.as_str()),
             ),
             SUGGESTIONS_TABLE,
-            SUGGESTION,
+            suggestion.row.as_str(),
         )
         .await;
+        let decided_key = committed("suggestion-b", &owner().contact_id());
         let decided = sealed(
             &mut anchor,
             &format!(
@@ -289,15 +305,16 @@ fn a_commenter_comments_and_suggests_but_only_an_editor_decides_a_suggestion() {
                      (id, page_id, block_id, created_by, status, range_start, range_end,
                       original_text, proposed_text, accepted_at, accepted_by, created_time,
                       last_edited_time)
-                 VALUES ('suggestion-b', {page}, {block}, {owner_id}, 'accepted', 0, 5, 'first',
+                 VALUES ({id}, {page}, {block}, {owner_id}, 'accepted', 0, 5, 'first',
                          'other', {edited}, {owner_id}, {created}, {created});",
+                id = quoted(&decided_key),
                 page = quoted(PAGE),
                 block = quoted(BLOCK_A),
                 edited = quoted(EDITED),
                 created = quoted(CREATED),
             ),
             SUGGESTIONS_TABLE,
-            "suggestion-b",
+            &decided_key,
         )
         .await;
         root(&mut anchor, "notes_page", PAGE).await;
@@ -339,10 +356,17 @@ fn a_commenter_comments_and_suggests_but_only_an_editor_decides_a_suggestion() {
             Some(DECISION)
         );
 
-        // Anyone else writing the suggestion itself is still bound to its author.
+        // Anyone else writing the suggestion itself is still bound to its author, under a key
+        // of their own as under the key the author minted.
+        let mut restated = suggestion.clone();
+        restated.row = RowKey::new(committed("suggestion-a", &stranger.contact_id())).unwrap();
+        assert_eq!(
+            judged(&mut anchor, stranger, AccessLevel::CanComment, &restated).await,
+            Some(AUTHOR)
+        );
         assert_eq!(
             judged(&mut anchor, stranger, AccessLevel::CanComment, &suggestion).await,
-            Some(AUTHOR)
+            Some(CREATOR_KEY)
         );
     });
 }
@@ -360,10 +384,10 @@ fn a_thread_names_its_own_resolver() {
                  WHERE id = {thread};",
                 edited = quoted(EDITED),
                 owner = quoted(&owner().contact_id()),
-                thread = quoted(THREAD),
+                thread = quoted(&thread()),
             ),
             THREADS_TABLE,
-            THREAD,
+            &thread(),
         )
         .await;
         root(&mut anchor, "notes_page", PAGE).await;
@@ -418,8 +442,10 @@ fn a_copied_comment_or_resolved_thread_names_its_writer() {
                 author = quoted(&author.contact_id()),
             )
         };
-        let own = "thread-own-copy";
-        let theirs = "thread-their-copy";
+        // The owner writes both copies, so both commit to the owner.
+        let own_key = committed("thread-own-copy", &owner_id());
+        let their_key = committed("thread-their-copy", &owner_id());
+        let (own, theirs) = (own_key.as_str(), their_key.as_str());
         anchor.exec(&copy(own, &owner, &owner)).await;
         anchor.exec(&copy(theirs, &stranger, &stranger)).await;
         anchor.seal().await.unwrap();
@@ -485,19 +511,21 @@ fn a_page_or_folder_holding_rows_of_other_people_is_not_shareable_on_its_own() {
         let editing = AccessLevel::CanEdit.capabilities();
         let (holder, mut editor) = member(&mut anchor, 0x85, 1, editing).await;
         let holder_id = holder.public_key().contact_id();
+        let theirs = committed("comment-theirs", &holder_id);
         editor
             .exec(&format!(
                 "INSERT INTO notes_comments
                      (id, thread_id, rich_text, plain_text, created_by, created_time,
                       last_edited_time)
-                 VALUES ('comment-theirs', {thread}, '[]', 'Theirs', {author}, {created},
+                 VALUES ({comment}, {thread}, '[]', 'Theirs', {author}, {created},
                          {created});
                  INSERT INTO notes_pages
                      (id, parent_type, project_id, folder_id, title, created_time,
                       last_edited_time)
                  VALUES ('page-theirs', 'workspace', {project}, {folder}, 'Theirs', {created},
                          {created});",
-                thread = quoted(THREAD),
+                comment = quoted(&theirs),
+                thread = quoted(&thread()),
                 author = quoted(&holder_id),
                 project = quoted(PROJECT),
                 folder = quoted(FOLDER),
@@ -514,7 +542,7 @@ fn a_page_or_folder_holding_rows_of_other_people_is_not_shareable_on_its_own() {
 
         assert_eq!(
             unrestatable(&mut anchor, ScopeKind::NotesPage, PAGE).await,
-            vec![(COMMENTS_TABLE, "comment-theirs".to_string())]
+            vec![(COMMENTS_TABLE, theirs)]
         );
         assert_eq!(
             unrestatable(&mut anchor, ScopeKind::NotesFolder, FOLDER).await,
@@ -581,7 +609,7 @@ fn a_command_reads_the_home_of_an_unsealed_row_from_its_domain_rows() {
             Home::Space(SPACE)
         );
         assert_eq!(
-            homes(&mut anchor, COMMENTS_TABLE, "comment-a").await.0,
+            homes(&mut anchor, COMMENTS_TABLE, &comment()).await.0,
             Home::Personal,
             "a comment of a page outside the root stays personal"
         );

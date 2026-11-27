@@ -27,6 +27,7 @@ use ganbaru_sync_contracts::chat_agents::{
 };
 use ganbaru_sync_contracts::{
     Capabilities, Change, ChangeAction, Field, Seq, SpaceId, TableId, VersionVector, WriterId,
+    key_commits_to,
 };
 use sqlx::SqliteConnection;
 
@@ -50,6 +51,8 @@ pub(crate) const CAPABILITY: Denial = "capability not held";
 const OWNER_ONLY: Denial = "only the owner writes this table";
 /// A change or deletion of a row of an append-only table.
 const APPEND_ONLY: Denial = "append-only row changed";
+/// A create of a creator-bound row whose key does not commit to the writer's person.
+pub(crate) const CREATOR_KEY: Denial = "row key commits to another person";
 /// An author column naming someone else, or a change of a row someone else created.
 pub(crate) const AUTHOR: Denial = "row of another person";
 /// A deletion of a row that other people's rows cascade from, without the capability its rule
@@ -93,6 +96,37 @@ pub(crate) struct Person {
     pub(crate) id: String,
     /// Whether the person is the space's owner, who holds every capability.
     pub(crate) owner: bool,
+}
+
+/// Whether `change` creates a row of the creator-bound `table` under a key that does not commit
+/// to `person_id`. The check reads only the change, never the rows it saw.
+fn creates_under_another_key(table: &TableSpec, change: &Change, person_id: &str) -> bool {
+    table.creator_bound
+        && change.action == ChangeAction::Create
+        && !key_commits_to(change.row.as_str(), person_id)
+}
+
+/// Whether a writer of `device_id` sealing `change` into `space` would be held with
+/// [`CREATOR_KEY`] by every peer: the change creates a creator-bound row under a key that does
+/// not commit to the device's person, outside the owner's personal space. A device the chain
+/// names with no person is refused too, since peers deny all of its changes.
+pub(crate) async fn refuses_creator_key(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: &TableSpec,
+    change: &Change,
+    device_id: &str,
+) -> SyncResult<bool> {
+    if !table.creator_bound || change.action != ChangeAction::Create {
+        return Ok(false);
+    }
+    let Some(person) = device_person(conn, space, device_id).await? else {
+        return Ok(true);
+    };
+    if person.owner && crate::scope::personal_space(conn).await? == Some(space) {
+        return Ok(false);
+    }
+    Ok(creates_under_another_key(table, change, &person.id))
 }
 
 /// The person the selected chain of `space` maps `device_id` to, or `None` when the chain does
@@ -398,7 +432,8 @@ impl Judge {
         else {
             return Ok(None);
         };
-        if denial != EDITOR
+        if denial != CREATOR_KEY
+            && denial != EDITOR
             && denial != PARTICIPANT
             && denial != DECISION
             && self
@@ -490,6 +525,11 @@ impl Judge {
         };
         if rule.append_only && change.action != ChangeAction::Create {
             return Ok(Some(APPEND_ONLY));
+        }
+        // The key names its creator, so a create under a key another person minted is refused
+        // whether or not the writer saw that person's row: the check reads only the operation.
+        if creates_under_another_key(table, change, &person.id) {
+            return Ok(Some(CREATOR_KEY));
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's
         // deletion capability, not only the one that writes it.

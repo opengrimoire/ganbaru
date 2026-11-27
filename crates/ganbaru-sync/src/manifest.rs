@@ -804,6 +804,13 @@ pub struct TableSpec {
     pub deletion: Deletion,
     /// The rows a tombstone of their own does not remove while their parent lives.
     pub retained: Option<RowRetention>,
+    /// Whether the row key commits to the person who creates the row, see
+    /// [`ganbaru_sync_contracts::creator_key`]: a create in a shared space is accepted only
+    /// from a writer of the person the key names. A table whose key is its parent's key, see
+    /// [`Self::key_parent`], commits to the parent's creator. Domain code mints these keys in
+    /// every vault, so a later share restates its rows; a row under any other key stays out
+    /// of shared spaces.
+    pub creator_bound: bool,
 }
 
 /// Which rows of a table outlive a tombstone of their own: while the value of `column` in the

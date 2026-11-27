@@ -10,7 +10,8 @@ async fn requested_pool() -> (SqlitePool, String) {
     let pool = migrated_pool().await;
     seed(&pool, "working", "working").await;
     ask_push(&pool, "request-1").await.unwrap();
-    (pool, item_id("request-1"))
+    let item_id = item_id(&pool, "request-1").await;
+    (pool, item_id)
 }
 
 fn refusal(result: ChatResult<PushClaim>) -> Option<PushRequestRefusal> {

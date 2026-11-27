@@ -840,10 +840,11 @@ async fn delegation_columns(
 /// The outcome messages of `child` in the parent's reply thread, with the parent inputs that
 /// deliver them.
 async fn outcome_rows(pool: &SqlitePool, child: &ChatWorkAssignmentId) -> (i64, i64) {
-    let item_id = ganbaru_chat::coordination::delegation::outcome_item_id(child.as_str()).unwrap();
+    let item_id =
+        ganbaru_chat::coordination::delegation::outcome_item_id_pattern(child.as_str()).unwrap();
     let messages: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM chat_conversation_items
-         WHERE id = ? AND reply_thread_id = 'reply:folders'",
+         WHERE id LIKE ? AND reply_thread_id = 'reply:folders'",
     )
     .bind(item_id.as_str())
     .fetch_one(pool)
@@ -851,7 +852,7 @@ async fn outcome_rows(pool: &SqlitePool, child: &ChatWorkAssignmentId) -> (i64, 
     .unwrap();
     let inputs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM chat_work_assignment_inputs
-         WHERE message_item_id = ? AND assignment_id = ? AND routing_kind = 'queued_continuation'
+         WHERE message_item_id LIKE ? AND assignment_id = ? AND routing_kind = 'queued_continuation'
            AND delivery_state = 'pending'",
     )
     .bind(item_id.as_str())

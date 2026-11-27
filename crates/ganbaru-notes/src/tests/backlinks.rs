@@ -307,7 +307,9 @@ fn backlinks_index_rebuilds_comments_and_local_object_mentions() {
                 && backlink["reference_type"] == "comment_mention"
         }));
 
-        comments::delete_comment(&pool, COMMENT_A).await.unwrap();
+        comments::delete_comment(&pool, &comment_key(&pool, COMMENT_A).await)
+            .await
+            .unwrap();
         let after_delete = links::backlinks::list_backlinks(&pool, PAGE_B)
             .await
             .unwrap();

@@ -36,10 +36,17 @@ pub(super) async fn ask_push(
     .await
 }
 
-pub(super) fn item_id(client_request_id: &str) -> String {
-    HostUpdateIds::derive(PUSH_REQUEST_ID_PART, call(client_request_id))
-        .unwrap()
-        .item_id
+/// The item id the push request `client_request_id` posts under in `pool`.
+pub(super) async fn item_id(pool: &SqlitePool, client_request_id: &str) -> String {
+    let mut connection = pool.acquire().await.unwrap();
+    HostUpdateIds::derive(
+        &mut connection,
+        PUSH_REQUEST_ID_PART,
+        call(client_request_id),
+    )
+    .await
+    .unwrap()
+    .item_id
 }
 
 async fn read(pool: &SqlitePool, item_id: &str) -> ChatResult<StoredPushRequest> {
@@ -162,7 +169,7 @@ async fn a_push_request_is_a_question_that_waits_for_the_person() {
         HostCallOutcome::Posted
     );
     assert_eq!(states(&pool).await.0, "waiting_for_answer");
-    let item_id = item_id("request-1");
+    let item_id = item_id(&pool, "request-1").await;
     let stored = read(&pool, &item_id).await.unwrap();
     assert_eq!(stored.request, request());
     assert_eq!(stored.summary, "Push the docs fix");
@@ -199,7 +206,7 @@ async fn a_request_closes_once_a_person_replies_or_the_run_does_not_complete() {
     let pool = migrated_pool().await;
     seed(&pool, "working", "working").await;
     ask_push(&pool, "request-1").await.unwrap();
-    let item_id = item_id("request-1");
+    let item_id = item_id(&pool, "request-1").await;
     set_run_state(&pool, "failed").await;
     assert_eq!(
         read(&pool, &item_id).await.unwrap().state,
@@ -235,7 +242,10 @@ async fn a_newer_question_supersedes_a_push_request() {
     drop(connection);
     set_run_state(&pool, "completed").await;
     assert_eq!(
-        read(&pool, &item_id("request-1")).await.unwrap().state,
+        read(&pool, &item_id(&pool, "request-1").await)
+            .await
+            .unwrap()
+            .state,
         PushRequestState::Closed
     );
 }
@@ -278,10 +288,11 @@ async fn an_ordinary_question_or_a_tampered_payload_is_not_a_push_request() {
     )
     .await
     .unwrap();
-    drop(connection);
-    let question = HostUpdateIds::derive("ask", call("request-1"))
+    let question = HostUpdateIds::derive(&mut connection, "ask", call("request-1"))
+        .await
         .unwrap()
         .item_id;
+    drop(connection);
     assert_eq!(
         read(&pool, &question).await.unwrap_err().code,
         ChatErrorCode::NotFound
@@ -290,7 +301,7 @@ async fn an_ordinary_question_or_a_tampered_payload_is_not_a_push_request() {
     let pool = migrated_pool().await;
     seed(&pool, "working", "working").await;
     ask_push(&pool, "request-1").await.unwrap();
-    let item_id = item_id("request-1");
+    let item_id = item_id(&pool, "request-1").await;
     applied(
         &pool,
         &format!(
@@ -311,7 +322,7 @@ async fn the_state_read_follows_the_run_and_marks_a_confirmed_request_pushed() {
     let pool = migrated_pool().await;
     seed(&pool, "working", "working").await;
     ask_push(&pool, "request-1").await.unwrap();
-    let item_id = item_id("request-1");
+    let item_id = item_id(&pool, "request-1").await;
     let state = |item_id: String| {
         let pool = pool.clone();
         async move {
@@ -329,15 +340,22 @@ async fn the_state_read_follows_the_run_and_marks_a_confirmed_request_pushed() {
         ChatPushRequestState::Closed
     );
 
-    let reference_id = push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap();
+    let derived = push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap();
     assert_eq!(
-        reference_id,
+        derived,
         push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap()
     );
     assert_ne!(
-        reference_id,
+        derived,
         push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, "item:other").unwrap()
     );
+    // Another member confirms: the mention is stored under a key committing to that person.
+    let reference_id = crate::ids::creator_id(
+        PUSH_CONFIRMATION_REFERENCE_PREFIX,
+        "participant:collaborator",
+        &derived,
+    )
+    .unwrap();
     applied(
         &pool,
         &format!(

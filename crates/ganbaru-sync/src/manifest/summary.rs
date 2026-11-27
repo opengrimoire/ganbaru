@@ -33,6 +33,9 @@ impl Manifest {
                     Deletion::Never => " never_deleted",
                 }
             );
+            if table.creator_bound {
+                let _ = writeln!(text, "  creator bound key");
+            }
             if let Some(derived) = table.derived_key {
                 let _ = writeln!(
                     text,

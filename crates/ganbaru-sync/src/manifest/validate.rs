@@ -136,6 +136,7 @@ impl Manifest {
                 .chain(self.acyclic_cascade_problems(table))
                 .chain(self.publication_problems(table))
                 .chain(self.key_parent_problems(table))
+                .chain(self.creator_bound_problems(table))
                 .chain(self.deletion_problems(table))
                 .chain(self.retention_problems(table))
             {
@@ -178,6 +179,26 @@ impl Manifest {
                 problems.push("the key parent holds no deletes".to_string());
             }
             _ => {}
+        }
+        problems
+    }
+
+    /// Why a table cannot commit its keys to the creator: a derived or composite key is a
+    /// function of the row's content, not minted by its creator, and a key-parent child shares
+    /// its parent's key, so it commits to a creator only when its parent does.
+    fn creator_bound_problems(&self, table: &TableSpec) -> Vec<String> {
+        if !table.creator_bound {
+            return Vec::new();
+        }
+        let mut problems = Vec::new();
+        if table.has_composite_key() || table.derived_key.is_some() {
+            problems.push("a creator-bound key is a plain row key".to_string());
+        }
+        if let Some(parent) = table.key_parent.and_then(|parent| self.table(parent))
+            && !parent.creator_bound
+        {
+            problems
+                .push("a creator-bound key-parent child has a creator-bound parent".to_string());
         }
         problems
     }

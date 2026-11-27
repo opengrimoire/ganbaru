@@ -115,6 +115,7 @@ pub(super) const ITEMS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_items`.
@@ -189,6 +190,7 @@ pub(super) const CYCLE_A: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// The other table of the reference cycle with [`CYCLE_A`].
@@ -333,6 +335,7 @@ pub(super) const LINKS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// Prefix of [`MEMBERSHIPS`] keys.
@@ -458,6 +461,7 @@ pub(super) const MEMBERSHIPS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// Group ids of [`NODES`].
@@ -550,6 +554,7 @@ pub(super) const NODES: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_nodes`.
@@ -693,6 +698,7 @@ pub(super) const EDGES: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_edges`.
@@ -763,6 +769,7 @@ pub(super) const DRAFTS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_drafts`.

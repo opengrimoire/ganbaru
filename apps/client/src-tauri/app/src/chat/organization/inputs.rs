@@ -178,7 +178,7 @@ pub(super) async fn edit_assignment_input(
             "Message content is required",
         ));
     }
-    let revision_id = message_revision_id()?;
+    let revision_id = message_revision_id(&local_id)?;
     sqlx::query(
         "INSERT INTO chat_communication_message_revisions
             (id, message_item_id, normalized_markdown,

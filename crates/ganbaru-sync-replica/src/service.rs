@@ -41,6 +41,8 @@ use anchor::{AuthorityRequest, ForwardRequest};
 #[cfg(desktop)]
 pub use checkpoint_upload::CheckpointUploadOutcome;
 pub use child_relay::OutgoingChildEnroll;
+#[cfg(desktop)]
+pub use child_relay::anchors_parent_member;
 pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
@@ -235,9 +237,9 @@ pub struct RuntimeState {
     /// Relay child enrollment steps waiting for the space pass.
     #[cfg(desktop)]
     child_relay: Mutex<Vec<child_relay::ChildRelayRequest>>,
-    /// The creation time of the last relay child enrollment served, by child and device.
+    /// The relay child enrollment requests served, by child and device.
     #[cfg(desktop)]
-    child_requests_served: Mutex<BTreeMap<(SpaceId, String), i64>>,
+    child_requests_served: Mutex<child_relay::ServedChildRequests>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,

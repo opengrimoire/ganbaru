@@ -5,6 +5,7 @@
 //! The import waits for a LAN exchange with the anchor to confirm it.
 
 use super::*;
+use crate::quarantine::Quarantine;
 use crate::service::OutgoingChildEnroll;
 use ganbaru_collaboration::{
     ChildCheckpointGrant, ChildEnrollRequest, child_checkpoint_grant_message,
@@ -14,6 +15,8 @@ use ganbaru_collaboration::{
 /// How many passes of Alice's device serve one relay request: the gate, the sequencer, and the
 /// upload each wait for a pass.
 const SERVING_PASSES: usize = 6;
+/// How long a test lets the serving passes answer one request.
+const SERVING_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Alice and Bob as [`joined_with_folder`] leaves them, with the parent naming the relay on
 /// both devices and Alice's listener answering no dial from then on.
@@ -82,14 +85,21 @@ async fn bob_asks(alice: &Person, bob: &Person, child: SpaceId) -> OutgoingChild
 /// Has Alice's sync service serve `request` while her device runs its passes.
 async fn alice_serves(alice: &Person, request: ChildEnrollRequest) -> Option<ChildCheckpointGrant> {
     let (served, ()) = tokio::join!(
-        alice.device.runtime.serve_child_enrollment(request),
+        alice
+            .device
+            .runtime
+            .serve_child_enrollments(vec![request], SERVING_WAIT),
         async {
             for _ in 0..SERVING_PASSES {
                 alice.device.pass().await;
             }
         }
     );
-    served.expect("the anchor serves the request")
+    served
+        .into_iter()
+        .next()
+        .expect("one answer per request")
+        .expect("the anchor serves the request")
 }
 
 /// Carries `request` from Bob's mailbox key to Alice's mailbox and back as the collaboration
@@ -226,9 +236,82 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
     });
 }
 
-/// The anchor answers nothing over the relay to a request the parent's log does not vouch for:
-/// a forged person signature, an author other than the certified device, and any request once
-/// Alice removed Bob from the parent.
+/// Marks Bob's device held for data in `space` on Alice's device, as a frozen contest leaves it,
+/// or clears the mark.
+async fn set_held(alice: &Person, space: SpaceId, held: bool) {
+    let mut conn = acquire(&alice.device.pool).await.expect("connection");
+    sqlx::query("UPDATE sync_devices SET held = ? WHERE space_id = ? AND device_id = ?")
+        .bind(i64::from(held))
+        .bind(space.as_bytes().as_slice())
+        .bind(BOB)
+        .execute(&mut *conn)
+        .await
+        .expect("mark the device held");
+}
+
+/// `proposal` signed again by `author` with a creation time `shift_ms` later.
+fn shifted(proposal: &SignedProposal, author: &DeviceKeyPair, shift_ms: i64) -> SignedProposal {
+    sign_device_proposal(
+        &Proposal {
+            created_at_ms: proposal.proposal.created_at_ms + shift_ms,
+            ..proposal.proposal.clone()
+        },
+        author,
+    )
+    .expect("sign the proposal")
+}
+
+/// The anchor spaces the requests it serves for one child and device by its own clock, so a
+/// device that dates a second request later gets no second checkpoint upload, and a request
+/// dated outside the mailbox window gets nothing.
+#[test]
+fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (mut inviter, mut bob, _) = joined_over_relay(&network, &relay).await;
+        let parent = inviter.space();
+        let target = found_relay_child(&inviter, &relay, SpaceMembership::Inherit).await;
+        let person = bob.key();
+        let device = bob.device_key();
+        let request = |proposal| ChildEnrollRequest { parent, proposal };
+
+        let future = enrollment(&bob, &bob.device, &person, &device, target);
+        let future = shifted(&future, &device, 30 * 24 * 60 * 60 * 1000);
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(future))
+                .await
+                .is_none(),
+            "a request dated past the mailbox window"
+        );
+        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+
+        inviter
+            .alice
+            .device
+            .runtime
+            .set_child_request_spacing(std::time::Duration::from_secs(60));
+        let first = enrollment(&bob, &bob.device, &person, &device, target);
+        let later = shifted(&first, &device, 120_000);
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(first))
+                .await
+                .is_some(),
+            "the first request is served"
+        );
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(later))
+                .await
+                .is_none(),
+            "a request spaced only by its creation time is not served again"
+        );
+    });
+}
+
+/// The anchor answers nothing over the relay to a request the parent's log does not vouch for
+/// or that it must not serve: a forged person signature, an author other than the certified
+/// device, a quarantined device, a device held in a contest, a parent the sender is not in, and
+/// any request once Alice removed Bob from the parent.
 #[test]
 fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
     block_on(|| async {
@@ -268,6 +351,43 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .await
                 .is_none(),
             "an author other than the certified device"
+        );
+        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+
+        let quarantine = crate::service::sync_files(&inviter.alice.device.host, ALICE_VAULT)
+            .expect("sync files")
+            .quarantine_path();
+        let mut quarantined = Quarantine::load(&quarantine).expect("Alice's quarantine");
+        quarantined.add(BOB).expect("quarantine Bob's device");
+        let held = enrollment(&bob, &bob.device, &person, &device, target);
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(held))
+                .await
+                .is_none(),
+            "a quarantined device"
+        );
+        quarantined.lift(BOB).expect("lift the quarantine");
+
+        set_held(&inviter.alice, parent, true).await;
+        let contested = enrollment(&bob, &bob.device, &person, &device, target);
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(contested))
+                .await
+                .is_none(),
+            "a device held in a contest"
+        );
+        set_held(&inviter.alice, parent, false).await;
+
+        // Bob's personal space is a parent Alice holds no log of.
+        let elsewhere = ChildEnrollRequest {
+            parent: SpaceId::personal(BOB_VAULT),
+            proposal: enrollment(&bob, &bob.device, &person, &device, target),
+        };
+        assert!(
+            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &elsewhere)
+                .await
+                .is_none(),
+            "a parent the sender is not in"
         );
         assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
 

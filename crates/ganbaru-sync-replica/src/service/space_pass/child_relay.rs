@@ -5,9 +5,10 @@
 use super::{SpaceState, Spaces, shared_session};
 use crate::hub::child_enroll::{self, ChildEnrollment};
 use crate::hub::serving_gate;
+use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::service::checkpoint_upload::upload_joiner_checkpoint;
-use crate::service::child_relay::{ChildAdmission, ChildRelayRequest};
+use crate::service::child_relay::{ChildAdmission, ChildRelayRequest, fresh_child_request};
 use crate::service::host::SyncHost;
 use crate::service::relay_pass::relay_target;
 use crate::service::{RuntimeState, Session, acquire, blocking};
@@ -112,8 +113,13 @@ async fn admit<H: SyncHost>(
         return Ok(ChildAdmission::Refused);
     };
     let requester = device.certificate.certificate.device_id.clone();
+    let person = device.certificate.certificate.person_key;
     let created_at_ms = request.proposal.proposal.created_at_ms;
     let child = request.proposal.proposal.space;
+    let now = i64::try_from(now_ms()?).map_err(|_| "system clock is out of range".to_string())?;
+    if !fresh_child_request(created_at_ms, now) {
+        return Ok(ChildAdmission::Refused);
+    }
     let Some(parent) = held_ctx(serving, request.parent) else {
         return Ok(ChildAdmission::Refused);
     };
@@ -147,7 +153,7 @@ async fn admit<H: SyncHost>(
         ChildEnrollment::Answered(Err(_)) => return Ok(ChildAdmission::Refused),
         ChildEnrollment::Sequence(proposal) => Some(proposal),
     };
-    if !runtime.claim_child_request(child, &requester, created_at_ms) {
+    if !runtime.claim_child_request(child, &requester, &person, created_at_ms) {
         return Ok(ChildAdmission::Refused);
     }
     // The proposal is queued here, before the spaces' passes run, so the child's pass in this

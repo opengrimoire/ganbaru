@@ -7,24 +7,28 @@ use super::commands::{
     parse_invitation_id, time_text,
 };
 use super::mailbox::{self, PersonMailbox};
-use super::pass::{PassContext, resend_acceptances, route, sender_standing};
+use super::pass::{
+    ChildRequests, PassContext, handle, resend_acceptances, route, sender_standing,
+    serve_child_requests,
+};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::identity::LocalIdentity;
 use crate::contacts::store as contact_store;
 use crate::contacts::tests::migrated_memory_pool;
 use chrono::{TimeZone, Utc};
 use ganbaru_collaboration::{
-    AcceptingDevice, AnchorAddress, CollaborationRecords, InvitationDraft, InvitationId,
-    InviteeStanding, InviterDevice, InviterStanding, Join, JoinEnd, JoinStatus, Regrants,
-    SenderStanding, ShareableScopes, SignedAcceptance, SignedInvitation, accept_invitation,
-    acceptance_message, invitation_message,
+    AcceptingDevice, AnchorAddress, ChildEnrollRequest, CollaborationRecords, InvitationDraft,
+    InvitationId, InviteeStanding, InviterDevice, InviterStanding, Join, JoinEnd, JoinStatus,
+    Regrants, SenderStanding, ShareableScopes, SignedAcceptance, SignedInvitation,
+    accept_invitation, acceptance_message, child_enroll_request_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{
-    AdminKeyPair, Capabilities, Charter, DeviceCertificate, DeviceKeyPair, DeviceKind,
-    EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCharter, SignedDeviceCertificate,
-    SpaceId, SpaceKind, sign_charter, sign_device_certificate, tls_fingerprint,
+    AdminKeyPair, AdminPublicKey, Capabilities, Charter, DeviceCertificate, DeviceKeyPair,
+    DeviceKind, EncryptionKeyPair, Entry, PersonDevice, Proposal, RowKey, ScopeKind, ScopeRoot,
+    SignedCharter, SignedDeviceCertificate, SpaceId, SpaceKind, sign_charter,
+    sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
 use ganbaru_sync_replica::service::{SyncRuntime, resends};
 use sqlx::SqlitePool;
@@ -462,6 +466,81 @@ async fn a_one_time_invitation_grant_is_spent_by_the_invitation_it_presents() {
         TrustKind::parse(&contact.invite_trust),
         Some(TrustKind::NotAllowed)
     );
+}
+
+/// A child enrollment request from `person`'s device for a child of a parent space this vault
+/// does not hold.
+fn stranger_child_request(world: &World, person: &PersonKeyPair) -> MailboxMessage {
+    let device = Device::of(person, "stranger-desktop");
+    let entry = PersonDevice::prove(
+        device.certificate.clone(),
+        device.tls_certificate.clone(),
+        &device.tls_key,
+    )
+    .unwrap();
+    let proposal = sign_device_proposal(
+        &Proposal {
+            space: SpaceId::personal("vault-child"),
+            charter: world.charter().hash(),
+            author: AdminPublicKey::from_bytes(*device.key.public_key().as_bytes()),
+            created_at_ms: NOW_MS,
+            entry: Entry::PersonDevice(entry),
+        },
+        &device.key,
+    )
+    .unwrap();
+    let request = ChildEnrollRequest {
+        parent: SpaceId::personal("vault-parent"),
+        proposal,
+    };
+    child_enroll_request_message(&request, NOW_MS).unwrap()
+}
+
+#[tokio::test]
+async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let stranger = PersonKeyPair::generate().unwrap().1;
+    let request = stranger_child_request(&world, &stranger);
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let message = invitation_message(&invitation, NOW_MS).unwrap();
+
+    let identity = identity_of(&world.guest);
+    let runtime = SyncRuntime::default();
+    let scopes = scopes();
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &world.guest,
+        runtime: &runtime,
+        device_id: "guest-desktop",
+        scopes: &scopes,
+        now: Utc
+            .timestamp_millis_opt(NOW_MS + DAY_MS / 12)
+            .single()
+            .unwrap(),
+    };
+    let mut kept = ChildRequests::default();
+    // No sync service runs here, so a request that reached it would wait out the whole upload
+    // wait; the poll keeps it instead and the invitation behind it is routed at once.
+    let handled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        assert!(!handle(&context, &request, &mut kept).await.unwrap());
+        handle(&context, &message, &mut kept).await.unwrap()
+    })
+    .await
+    .expect("the poll does not wait for the child request");
+    assert!(handled, "the invitation is routed");
+    assert_eq!(kept.len(), 1, "the request is kept for the end of the pass");
+    let received = records_store::load(&pool).await.unwrap();
+    assert!(received.inbox.get(&invitation.invitation.id).is_some());
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        serve_child_requests(&context, kept),
+    )
+    .await
+    .expect("a request from a non-member never reaches the sync service");
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
 import type { ChatMessageRead, ChatReplyThreadSummaryRead } from "$lib/chat/contracts";
 
 export interface ChatMessageReactionParticipant {
@@ -23,6 +24,40 @@ export function unreadMessageStartIndex(
     if (remaining === 0) return index;
   }
   return 0;
+}
+
+/** Localized and profile labels the author name of a message falls back to. */
+export interface ChatMessageAuthorLabels {
+  /** Current folder-local profile display name. */
+  localProfileDisplayName: string;
+  /** Localized name of the local person when the profile name is empty. */
+  you: string;
+  /** Localized name of a shared-space author this device knows no name for. */
+  unknownAuthor: string;
+}
+
+/**
+ * Resolves the name shown for a message's author.
+ *
+ * The local person shows the current profile name. A message of a shared space shows the verified author's known name, or a neutral label, and never the snapshot, which any member who posts could set to another person's name. A personal-space message keeps the name it was posted under.
+ *
+ * @param message The message whose author is named.
+ * @param labels Profile and localized fallback labels.
+ * @returns The author name to display.
+ */
+export function organizationalMessageAuthorName(
+  message: Pick<ChatMessageRead, "author" | "authorLabelSnapshot" | "sharedAuthor">,
+  labels: ChatMessageAuthorLabels,
+): string {
+  const { author, sharedAuthor } = message;
+  if (author?.kind === "local_user") {
+    return chatParticipantDisplayName(author, labels.localProfileDisplayName, labels.you);
+  }
+  if (sharedAuthor) return sharedAuthor.displayName?.trim() || labels.unknownAuthor;
+  if (author && !message.authorLabelSnapshot) {
+    return chatParticipantDisplayName(author, labels.localProfileDisplayName, labels.you);
+  }
+  return message.authorLabelSnapshot;
 }
 
 /** Rich content key the native side sets when it shortened a projected message to fit shared history. */

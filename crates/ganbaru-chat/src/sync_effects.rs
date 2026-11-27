@@ -863,7 +863,9 @@ fn now() -> String {
 }
 
 /// Replaces the search row of a message with its current revision, or removes it when the
-/// message is gone or has no current revision yet.
+/// message is gone or has no current revision yet. An applied message whose author has no local
+/// participant is indexed without an author name, as its label snapshot is a writer claim that a
+/// member of a shared space could set to another person's name.
 async fn rebuild_message_search(
     connection: &mut SqliteConnection,
     message_item_id: &str,
@@ -882,7 +884,7 @@ async fn rebuild_message_search(
              author_display_name, normalized_markdown
          )
          SELECT message.item_id, item.conversation_id, item.reply_thread_id,
-                coalesce(participant.display_name, message.author_label_snapshot),
+                coalesce(participant.display_name, ''),
                 revision.normalized_markdown
          FROM chat_communication_messages message
          JOIN chat_conversation_items item ON item.id = message.item_id

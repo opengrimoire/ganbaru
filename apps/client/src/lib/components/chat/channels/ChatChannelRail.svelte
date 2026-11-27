@@ -181,7 +181,9 @@
   $effect(() => endChannelTouchDrag);
 
   function searchAuthorDisplayName(result: ChatMessageSearchResultRead): string {
-    if (result.authorParticipantId === null || result.authorKind === null) return result.authorDisplayName;
+    if (result.authorParticipantId === null || result.authorKind === null) {
+      return result.authorDisplayName || t("chat.timeline.unknownAuthor");
+    }
     return chatParticipantDisplayName(
       {
         id: result.authorParticipantId,

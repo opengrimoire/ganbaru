@@ -8,6 +8,7 @@ import {
   applyReplyThreadSummary,
   isChatMessageReactionValue,
   isTruncatedChatMessage,
+  organizationalMessageAuthorName,
   toggleChatMessageReactionParticipant,
   unreadMessageStartIndex,
 } from "./organizational-message-model";
@@ -121,5 +122,39 @@ describe("local message reactions", () => {
   it("removes a reaction when its final participant toggles it off", () => {
     const selected = toggleChatMessageReactionParticipant([], "custom-emoji:focus", localParticipant);
     expect(toggleChatMessageReactionParticipant(selected, "custom-emoji:focus", localParticipant)).toEqual([]);
+  });
+});
+
+describe("organizational message author names", () => {
+  const labels = { localProfileDisplayName: "Me", you: "You", unknownAuthor: "Unknown member" };
+
+  function remote(snapshot: string): ChatMessageRead {
+    return { ...message("remote", "human"), author: null, authorLabelSnapshot: snapshot };
+  }
+
+  it("names the verified author of a shared message, never the name its writer claimed", () => {
+    const spoofed = {
+      ...remote("Ana"),
+      sharedAuthor: { participantId: "person:bob", displayName: "Bob" },
+    };
+    expect(organizationalMessageAuthorName(spoofed, labels)).toBe("Bob");
+  });
+
+  it("shows a neutral label for a shared author this device knows no name for", () => {
+    const unknownName = { ...remote("Ana"), sharedAuthor: { participantId: "person:bob", displayName: null } };
+    const unknownAuthor = { ...remote("Ana"), sharedAuthor: { participantId: null, displayName: "  " } };
+    expect(organizationalMessageAuthorName(unknownName, labels)).toBe("Unknown member");
+    expect(organizationalMessageAuthorName(unknownAuthor, labels)).toBe("Unknown member");
+  });
+
+  it("keeps the posted name of a personal message whose author left", () => {
+    expect(organizationalMessageAuthorName({ ...remote("Former member"), sharedAuthor: null }, labels))
+      .toBe("Former member");
+    expect(organizationalMessageAuthorName(remote("Former member"), labels)).toBe("Former member");
+  });
+
+  it("names a known participant whose message carries no snapshot", () => {
+    expect(organizationalMessageAuthorName({ ...message("Atlas", "ai_agent"), authorLabelSnapshot: "" }, labels))
+      .toBe("Atlas");
   });
 });

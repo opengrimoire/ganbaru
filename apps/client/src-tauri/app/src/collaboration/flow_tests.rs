@@ -10,14 +10,15 @@ use super::CollaborationError;
 use super::mailbox::{self, PersonMailbox};
 use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, access_view, deliver_invitation,
-    issue_invitation, people_sources, set_restricted, share, share_summary,
+    issue_invitation, people_sources, set_restricted, share, share_keeping_separate, share_summary,
+    stop_sharing_space, transfer_ownership,
 };
 use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::vault::handoff::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
-use ganbaru_contacts::{PersonKeyPair, RelayAddress};
+use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind};
@@ -405,7 +406,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     };
     let scopes = ShareableScopes::for_tests(&[ScopeKind::Project, ScopeKind::NotesFolder]);
 
-    let before = share_summary(&pool, &folder("folder-a"))
+    let before = share_summary(&pool, &folder("folder-a"), None)
         .await
         .expect("summarize the folder");
     let wire = serde_json::to_value(&before).expect("serialize the summary");
@@ -417,7 +418,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(wire["files"], 0, "{wire}");
     assert_eq!(wire["assetBytes"], 0, "{wire}");
     assert_eq!(wire["capped"], false, "{wire}");
-    let whole = serde_json::to_value(share_summary(&pool, &project).await.expect("summary"))
+    let whole = serde_json::to_value(share_summary(&pool, &project, None).await.expect("summary"))
         .expect("serialize the summary");
     assert_eq!(whole["pages"], 2, "{whole}");
     assert_eq!(whole["outsideLinks"], 0, "{whole}");
@@ -650,7 +651,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(following["isOwner"], true, "{following}");
     assert_eq!(
         serde_json::to_value(
-            share_summary(&pool, &folder("folder-a"))
+            share_summary(&pool, &folder("folder-a"), None)
                 .await
                 .expect("summary")
         )
@@ -743,4 +744,271 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .await,
         Err(CollaborationError::NotPermitted(_))
     ));
+}
+
+/// Admits `invitee` to `target` with the comment capability through the issue command; the
+/// anchor sequences the admission on a later pass.
+async fn invite(
+    host: &HeadlessHost,
+    runtime: &SyncRuntime,
+    pool: &SqlitePool,
+    alice: &PersonKeyPair,
+    target: &ScopeTarget,
+    invitee: PersonPublicKey,
+    scopes: &ShareableScopes,
+) {
+    let keys = host.key_store().expect("key store");
+    let device = ganbaru_sync_replica::writer::ensure_device_key(keys.as_ref(), VAULT_ID)
+        .expect("device key");
+    let (device_id, tls) = host.pairing().identity().expect("pairing identity");
+    let now = chrono::Utc::now().timestamp_millis();
+    let certificate = super::commands::desktop_certificate(
+        alice,
+        device_id,
+        &device,
+        tls.certificate.as_ref(),
+        EncryptionKeyPair::generate()
+            .expect("encryption key")
+            .public_key(),
+        now,
+    )
+    .expect("device certificate");
+    let offer = InvitationOffer {
+        target: target.clone(),
+        invitee,
+        title: target.root_key.clone(),
+        capabilities: Capabilities::COMMENT,
+        access_end_ms: None,
+    };
+    let inviter = InvitingDevice {
+        person: alice,
+        device: &device,
+        certificate,
+        endpoints: vec!["127.0.0.1:1".to_string()],
+    };
+    with_passes(
+        host,
+        runtime,
+        issue_invitation(pool, runtime, VAULT_ID, &offer, inviter, scopes, now),
+    )
+    .await
+    .expect("issue the invitation");
+}
+
+/// The direct and inherited capabilities of an active grant, `None` when the space records none.
+type Grant = Option<(Option<i64>, Option<i64>)>;
+
+/// The [`Grant`] `person` holds in the space of `target`.
+async fn grant_of(pool: &SqlitePool, target: &ScopeTarget, person: &PersonPublicKey) -> Grant {
+    let space = ganbaru_collaboration::space_of_scope(pool, target.kind, &target.root_key)
+        .await
+        .expect("read the scope's space")
+        .expect("the scope is shared")
+        .space;
+    sqlx::query_as::<_, (Option<i64>, Option<i64>)>(
+        "SELECT direct_capabilities, inherited_capabilities FROM sync_people
+         WHERE space_id = ? AND person_key = ? AND removed_revision IS NULL
+           AND (direct_capabilities IS NOT NULL OR inherited_capabilities IS NOT NULL)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await
+    .expect("read the grant")
+}
+
+/// Runs passes until `ready` holds for the grant of `person` in `target`, at most
+/// [`MAX_PASSES`].
+async fn grant_after_passes(
+    host: &HeadlessHost,
+    runtime: &SyncRuntime,
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+    person: &PersonPublicKey,
+    ready: impl Fn(Grant) -> bool,
+) -> Grant {
+    let mut grant = grant_of(pool, target, person).await;
+    for _ in 0..MAX_PASSES {
+        if ready(grant) {
+            return grant;
+        }
+        Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+        grant = grant_of(pool, target, person).await;
+    }
+    panic!("the grant did not settle within {MAX_PASSES} passes: {grant:?}");
+}
+
+/// A project holding a folder shared with a guest and a folder kept to its own people is
+/// shared: the project's new member reaches the first folder through the project and never the
+/// second, the guest keeps the folder alone, and stopping the project share takes the project's
+/// people back out while the folder stays shared with its guest.
+#[tokio::test]
+async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that() {
+    let (person_pkcs8, alice) = PersonKeyPair::generate().expect("person key");
+    let own = alice.public_key();
+    let bob = PersonKeyPair::generate().expect("guest key").1.public_key();
+    let carol = PersonKeyPair::generate()
+        .expect("member key")
+        .1
+        .public_key();
+    let directory = TestDirectory::new("collaboration-project-adoption-flow");
+    let config_dir = directory.path().to_path_buf();
+    coordinator(&config_dir, &person_pkcs8, &alice).await;
+    let host =
+        HeadlessHost::open_with(&config_dir, &ProcessManagers::default()).expect("open the host");
+    host.sync_files(VAULT_ID)
+        .expect("sync files")
+        .mark_server_sync()
+        .expect("mark server sync");
+    let runtime = SyncRuntime::default();
+    let pool = host.connect_for_sync().await.expect("vault pool");
+    for folder in ["folder-guest", "folder-private"] {
+        sqlx::query(
+            "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
+             VALUES (?1, 'shared', ?1, ?2, ?2)",
+        )
+        .bind(folder)
+        .bind(TIMESTAMP)
+        .execute(&pool)
+        .await
+        .expect("insert a notes folder");
+    }
+    let mailbox = PersonMailbox {
+        relay: RelayAddress::parse("relay.example.org:7443").expect("relay address"),
+        relay_pin: [9; 32],
+        id: MailboxId::from_bytes([1; 16]),
+        read_through: 0,
+        seen: Vec::new(),
+    };
+    assert!(
+        mailbox::insert(&pool, &mailbox)
+            .await
+            .expect("insert the mailbox")
+    );
+    Box::pin(run_pass(&host, &runtime))
+        .await
+        .expect("founding pass");
+    let project = ScopeTarget {
+        kind: ScopeKind::Project,
+        root_key: "shared".to_string(),
+    };
+    let folder = |key: &str| ScopeTarget {
+        kind: ScopeKind::NotesFolder,
+        root_key: key.to_string(),
+    };
+    let guest_folder = folder("folder-guest");
+    let private_folder = folder("folder-private");
+    let scopes = ShareableScopes::for_tests(&[ScopeKind::Project, ScopeKind::NotesFolder]);
+
+    for target in [&guest_folder, &private_folder] {
+        let earlier = with_passes(
+            &host,
+            &runtime,
+            share(
+                &pool,
+                &runtime,
+                target,
+                &own,
+                &scopes,
+                ChildSpaces::released(),
+            ),
+        )
+        .await
+        .expect("share a folder before the project");
+        assert!(earlier.is_empty());
+        access_after_passes(&host, &runtime, &pool, target, &alice, |view| {
+            view["sharing"] == "shared"
+        })
+        .await;
+    }
+    invite(&host, &runtime, &pool, &alice, &guest_folder, bob, &scopes).await;
+    grant_after_passes(&host, &runtime, &pool, &guest_folder, &bob, |grant| {
+        grant.is_some()
+    })
+    .await;
+
+    let summary = serde_json::to_value(
+        share_summary(&pool, &project, Some(&own))
+            .await
+            .expect("summarize the project"),
+    )
+    .expect("serialize the summary");
+    assert_eq!(
+        summary["earlierShares"],
+        serde_json::json!([
+            { "kind": "notes_folder", "rootKey": "folder-guest", "title": "folder-guest", "others": 1, "effect": "joins" },
+            { "kind": "notes_folder", "rootKey": "folder-private", "title": "folder-private", "others": 0, "effect": "joins" },
+        ]),
+        "{summary}"
+    );
+
+    let outcome = with_passes(
+        &host,
+        &runtime,
+        share_keeping_separate(
+            &pool,
+            &runtime,
+            &project,
+            &own,
+            &scopes,
+            ChildSpaces::released(),
+            &[(ScopeKind::NotesFolder, "folder-private".to_string())],
+        ),
+    )
+    .await
+    .expect("share the project");
+    let effects = serde_json::to_value(&outcome).expect("serialize the outcome");
+    assert_eq!(effects[0]["effect"], "joins", "{effects}");
+    assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
+    access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
+        view["sharing"] == "shared"
+    })
+    .await;
+    invite(&host, &runtime, &pool, &alice, &project, carol, &scopes).await;
+    grant_after_passes(&host, &runtime, &pool, &project, &carol, |grant| {
+        grant.is_some()
+    })
+    .await;
+
+    let reached = grant_after_passes(&host, &runtime, &pool, &guest_folder, &carol, |grant| {
+        grant.is_some_and(|(_, inherited)| inherited.is_some())
+    })
+    .await;
+    assert_eq!(
+        reached.map(|(direct, _)| direct),
+        Some(None),
+        "the project's member reaches the folder through the project alone"
+    );
+    assert_eq!(grant_of(&pool, &private_folder, &carol).await, None);
+    assert_eq!(grant_of(&pool, &project, &bob).await, None);
+    let guest = grant_of(&pool, &guest_folder, &bob).await;
+    assert!(
+        guest.is_some_and(|(direct, _)| direct.is_some()),
+        "{guest:?}"
+    );
+    assert!(matches!(
+        transfer_ownership(
+            &pool,
+            &project,
+            &own,
+            &carol,
+            chrono::Utc::now().timestamp_millis()
+        )
+        .await,
+        Err(CollaborationError::HasChildSpaces(_))
+    ));
+
+    let space = stop_sharing_space(&pool, &project, &own, chrono::Utc::now().timestamp_millis())
+        .await
+        .expect("stop sharing the project");
+    runtime
+        .request_stop_sharing(space)
+        .expect("ask the pass to stop sharing");
+    grant_after_passes(&host, &runtime, &pool, &guest_folder, &carol, |grant| {
+        grant.is_none()
+    })
+    .await;
+    assert_eq!(grant_of(&pool, &guest_folder, &bob).await, guest);
+    let folder_view = access(&pool, &guest_folder, &alice).await;
+    assert_eq!(folder_view["sharing"], "shared", "{folder_view}");
 }

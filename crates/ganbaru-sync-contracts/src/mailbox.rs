@@ -236,6 +236,13 @@ pub enum MailboxMessageKind {
     /// The candidate's answer to an ownership offer. Its body format belongs to the
     /// collaboration crate.
     TransferAnswer,
+    /// A parent member's request that the parent's anchor enroll its device in a child space,
+    /// sent when the anchor is out of LAN reach. Its body format belongs to the collaboration
+    /// crate.
+    ChildEnrollRequest,
+    /// Where an enrolled child member fetches the child's checkpoint from a relay, sent in
+    /// answer to a child enrollment request. Its body format belongs to the collaboration crate.
+    ChildCheckpointGrant,
 }
 
 impl MailboxMessageKind {
@@ -252,6 +259,8 @@ impl MailboxMessageKind {
             Self::CheckpointGrant => 8,
             Self::TransferOffer => 9,
             Self::TransferAnswer => 10,
+            Self::ChildEnrollRequest => 11,
+            Self::ChildCheckpointGrant => 12,
         }
     }
 
@@ -268,6 +277,8 @@ impl MailboxMessageKind {
             8 => Some(Self::CheckpointGrant),
             9 => Some(Self::TransferOffer),
             10 => Some(Self::TransferAnswer),
+            11 => Some(Self::ChildEnrollRequest),
+            12 => Some(Self::ChildCheckpointGrant),
             _ => None,
         }
     }
@@ -285,6 +296,8 @@ impl MailboxMessageKind {
                 | Self::CheckpointGrant
                 | Self::TransferOffer
                 | Self::TransferAnswer
+                | Self::ChildEnrollRequest
+                | Self::ChildCheckpointGrant
         )
     }
 }

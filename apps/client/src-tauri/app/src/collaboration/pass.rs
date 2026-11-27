@@ -222,7 +222,10 @@ pub(super) async fn route(
             );
             Ok(false)
         }
-        MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
+        MailboxMessageKind::EnrollmentRequest
+        | MailboxMessageKind::ApprovalNotice
+        | MailboxMessageKind::ChildEnrollRequest
+        | MailboxMessageKind::ChildCheckpointGrant => Ok(false),
     }
 }
 

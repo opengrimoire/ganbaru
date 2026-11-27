@@ -2,7 +2,7 @@
 
 This file records reviewed Rust and npm advisory exceptions and allowed warnings. Lockfiles and current command output are authoritative; an old date or prior clean result is not evidence for the current lockfile.
 
-As of 2026-11-23, `pnpm -w run audit:deps` reports no known npm vulnerabilities beyond the two reviewed ignores below, and `pnpm -w run audit:rust` exits successfully with the one reviewed ignore and the six allowed warnings listed below.
+As of 2026-11-27, `pnpm -w run audit:deps` reports no known npm vulnerabilities beyond the two reviewed ignores below, and `pnpm -w run audit:rust` exits successfully with the one reviewed ignore and the seven allowed warnings listed below.
 
 A successful Rust audit exit does not mean warning-free. The cargo-audit output policy allows warnings, so maintainers must review new unsound, unmaintained, and yanked findings separately.
 
@@ -51,6 +51,16 @@ Both come through the Linux Tauri and Wry WebKit stack and native Linux integrat
 ### D-Bus split crates
 
 RUSTSEC-2026-0370, RUSTSEC-2026-0371, and RUSTSEC-2026-0372 report zvariant, zbus_names, and zvariant_derive as unmaintained because zbus 6 absorbed them. They are reached through zbus 5 in notify-rust (Linux notifications), secret-service (the Linux keyring store), and the Tauri opener and single-instance plugins. notify-rust 4.19 already uses zbus 6, but moving it alone would ship both zbus stacks. Remove them when the others move to zbus 6.
+
+### smallstr
+
+RUSTSEC-2026-0215 reports smallstr as unmaintained; it is not a vulnerability. `yrs` uses it for short inline strings in text content, and it is a thin wrapper over smallvec. Remove it when `yrs` drops it.
+
+## Collaborative text CRDT
+
+`yrs` is pinned exactly in the workspace manifest and builds without default features. It was reviewed for owners (the Yjs author and a long-standing co-maintainer, with no publisher change), cadence, advisories (none), build scripts (none), and the transitive crates it adds (arc-swap, dashmap, a second hashbrown, and smallstr). Its decoding is not safe on hostile bytes: `Any` decoding recurses without a depth limit, clock and range arithmetic can overflow, declared counts drive reservations, client ids above 53 bits are aliased, and trailing bytes are ignored. Peer bytes therefore reach it only through the `ganbaru-sync` text module, which scans every update against typed limits, admits only text content under one root, and bounds the merged state. Upgrades repeat this review against the decoder source.
+
+smallvec is held at 1.16.3, the last release published by its Servo maintainers. Later 1.16 releases come from a new publisher after the repository moved, with a large reformatting diff; move past 1.16.3 once that maintainership has an established record and the diff is reviewed.
 
 ## Bundled SQLite
 

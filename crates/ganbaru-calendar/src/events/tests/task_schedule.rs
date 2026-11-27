@@ -466,62 +466,66 @@ async fn shared_project_rows(pool: &sqlx::SqlitePool) -> Vec<(String, String)> {
 
 #[test]
 fn scheduling_a_shared_project_task_writes_only_personal_rows() {
-    crate::test_support::block_on(async {
-        let pool = seed().await;
-        share_project(&pool, true).await;
-        let before = shared_project_rows(&pool).await;
-        let request = request("2099-05-10T09:00", "UTC");
-        let mut tx = pool.begin().await.unwrap();
-        let prepared = request
-            .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
-            .unwrap();
-        prepared
-            .into_commit("schedule-1")
-            .write(&mut tx)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let links: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_task_event_links l JOIN calendar_events e
-             ON e.id = l.event_id AND e.project_id = 'project'
-             WHERE e.id LIKE 'calendar-schedule-%' AND l.link_kind = 'scheduled'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(links, 2);
-        let after = shared_project_rows(&pool).await;
-        assert_eq!(after, before);
-        assert!(
-            after
-                .iter()
-                .all(|(_, rows)| !rows.contains("calendar-schedule-"))
-        );
-    });
-}
-
-#[test]
-fn scheduling_a_shared_project_task_refuses_a_task_that_moved() {
-    crate::test_support::block_on(async {
-        let pool = seed().await;
-        share_project(&pool, false).await;
-        let request = request("2099-05-10T09:00", "UTC");
-        let mut tx = pool.begin().await.unwrap();
-        let prepared = request
-            .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
-            .unwrap();
-        sqlx::query("UPDATE project_tasks SET revision = revision + 1 WHERE id = 'task-2'")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        assert_eq!(
+    for bound in [false, true] {
+        crate::test_support::block_on(async {
+            let pool = seed().await;
+            share_project(&pool, bound).await;
+            let before = shared_project_rows(&pool).await;
+            let request = request("2099-05-10T09:00", "UTC");
+            let mut tx = pool.begin().await.unwrap();
+            let prepared = request
+                .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
+                .unwrap();
             prepared
                 .into_commit("schedule-1")
                 .write(&mut tx)
                 .await
-                .err()
-                .unwrap(),
-            "Scheduled task changed before writing"
-        );
-    });
+                .unwrap();
+            tx.commit().await.unwrap();
+            let links: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM project_task_event_links l JOIN calendar_events e
+                 ON e.id = l.event_id AND e.project_id = 'project'
+                 WHERE e.id LIKE 'calendar-schedule-%' AND l.link_kind = 'scheduled'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(links, 2);
+            let after = shared_project_rows(&pool).await;
+            assert_eq!(after, before);
+            assert!(
+                after
+                    .iter()
+                    .all(|(_, rows)| !rows.contains("calendar-schedule-"))
+            );
+        });
+    }
+}
+
+#[test]
+fn scheduling_a_shared_project_task_refuses_a_task_that_moved() {
+    for bound in [false, true] {
+        crate::test_support::block_on(async {
+            let pool = seed().await;
+            share_project(&pool, bound).await;
+            let request = request("2099-05-10T09:00", "UTC");
+            let mut tx = pool.begin().await.unwrap();
+            let prepared = request
+                .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
+                .unwrap();
+            sqlx::query("UPDATE project_tasks SET revision = revision + 1 WHERE id = 'task-2'")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(
+                prepared
+                    .into_commit("schedule-1")
+                    .write(&mut tx)
+                    .await
+                    .err()
+                    .unwrap(),
+                "Scheduled task changed before writing"
+            );
+        });
+    }
 }

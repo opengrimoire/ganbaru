@@ -37,7 +37,11 @@ impl Spaces {
         serving: &Serving<'_>,
     ) {
         for request in runtime.take_child_relay_requests() {
+            // A step whose caller stopped waiting is dropped, so it spends no claim, sequences
+            // nothing, and uploads no checkpoint for nobody.
             match request {
+                ChildRelayRequest::Admit { reply, .. } if reply.is_closed() => {}
+                ChildRelayRequest::Upload { reply, .. } if reply.is_closed() => {}
                 ChildRelayRequest::Admit { request, reply } => {
                     let admitted = admit(personal, manager, runtime, serving, *request).await;
                     let _ = reply.send(admitted);

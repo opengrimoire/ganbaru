@@ -32,6 +32,8 @@ const ALICE_COMMENT: &str = "00000000-0000-4000-8000-0000000c0001";
 const BOB_COMMENT: &str = "00000000-0000-4000-8000-0000000c0002";
 const BOB_REPLY: &str = "00000000-0000-4000-8000-0000000c0003";
 const FORGED_COMMENT: &str = "00000000-0000-4000-8000-0000000c0004";
+const ALICE_SUGGESTION: &str = "00000000-0000-4000-8000-0000000c0101";
+const BOB_SUGGESTION: &str = "00000000-0000-4000-8000-0000000c0102";
 const NOTES_PROJECT: &str = "notes-project";
 const SHARED_FOLDER: &str = "00000000-0000-4000-8000-0000000f0001";
 const SUB_FOLDER: &str = "00000000-0000-4000-8000-0000000f0002";
@@ -957,38 +959,131 @@ fn notes_forged_create_of_a_seen_comment_is_held() {
         .await;
         settle(alice, &bob).await;
 
-        forged_create_is_held(alice, &bob, space, &alice_comment).await;
+        let held = forged_create_is_held(
+            alice,
+            &bob,
+            space,
+            Forged::Comment,
+            &alice_comment,
+            Dated::Now,
+        )
+        .await;
+        assert_eq!(
+            held.kept,
+            format!("Alice asks:{}", alice.key().public_key().contact_id())
+        );
     });
 }
 
-/// Bob's writer sends Alice's sealed Create of `alice_comment` again, in Bob's name with Bob's
-/// words, chained after Bob's newest operation in `space`. Asserts Alice's replica holds it and
-/// keeps the comment as she wrote it.
-async fn forged_create_is_held(alice: &Person, bob: &Person, space: SpaceId, alice_comment: &str) {
-    let alice_id = alice.key().public_key().contact_id();
+/// A creator-bound Notes row Alice creates, which Bob's modified client creates again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forged {
+    Comment,
+    Thread,
+    Suggestion,
+}
+
+impl Forged {
+    fn table(self) -> ganbaru_sync_contracts::TableId {
+        use ganbaru_sync::manifest::vault::notes::{
+            COMMENTS_TABLE, SUGGESTIONS_TABLE, THREADS_TABLE,
+        };
+        match self {
+            Self::Comment => COMMENTS_TABLE,
+            Self::Thread => THREADS_TABLE,
+            Self::Suggestion => SUGGESTIONS_TABLE,
+        }
+    }
+
+    /// The columns Bob rewrites: his name where the row names its creator, and his own
+    /// content, which for a thread is another parent.
+    fn rewrite(self, bob_id: &str) -> Vec<(&'static str, ganbaru_sync_contracts::Field)> {
+        use ganbaru_sync_contracts::Field;
+        match self {
+            Self::Comment => vec![
+                ("created_by", Field::Text(bob_id.to_owned())),
+                ("plain_text", Field::Text(BOB_REWRITE.to_owned())),
+            ],
+            Self::Thread => vec![
+                ("parent_type", Field::Text("page_id".to_owned())),
+                ("parent_page_id", Field::Text(ROOT_PAGE.to_owned())),
+                ("parent_block_id", Field::Null),
+            ],
+            Self::Suggestion => vec![
+                ("created_by", Field::Text(bob_id.to_owned())),
+                ("proposed_text", Field::Text(BOB_REWRITE.to_owned())),
+            ],
+        }
+    }
+
+    /// The columns a forgery rewrites, of the row `id` on `device`, as text.
+    async fn kept(self, device: &Device, id: &str) -> Option<String> {
+        let sql = match self {
+            Self::Comment => {
+                "SELECT plain_text || ':' || created_by FROM notes_comments WHERE id = ?"
+            }
+            Self::Thread => {
+                "SELECT parent_type || ':' || coalesce(parent_page_id, '') || ':'
+                     || coalesce(parent_block_id, '')
+                 FROM notes_comment_threads WHERE id = ?"
+            }
+            Self::Suggestion => {
+                "SELECT proposed_text || ':' || created_by FROM notes_suggestions WHERE id = ?"
+            }
+        };
+        sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_optional(&device.pool)
+            .await
+            .expect("read the forged row")
+    }
+}
+
+/// The clock a forged Create claims.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dated {
+    /// The clock Bob's writer ticks to now.
+    Now,
+    /// A clock before every operation of the space, so before the original Create.
+    Backdated,
+}
+
+/// Content Bob's forgeries write in place of Alice's.
+const BOB_REWRITE: &str = "Bob rewrites";
+
+/// A forged Create one replica holds: the sealed operation, where it sits in Bob's lane, and
+/// the row as it stayed.
+struct Held {
+    operation: Vec<u8>,
+    writer: ganbaru_sync_contracts::WriterId,
+    seq: u64,
+    kept: String,
+}
+
+/// Bob's writer sends Alice's sealed Create of the `forged` row `id` again, rewritten in Bob's
+/// name, chained after Bob's newest operation in `space` and dated as `dated` says. Asserts
+/// Alice's replica holds it and keeps the row as she wrote it.
+async fn forged_create_is_held(
+    alice: &Person,
+    bob: &Person,
+    space: SpaceId,
+    forged: Forged,
+    id: &str,
+    dated: Dated,
+) -> Held {
     let bob_id = bob.key().public_key().contact_id();
     let ctx = SpaceContext {
         space,
         person_key: alice.key().public_key(),
     };
-    let comments = ganbaru_sync::manifest::vault::notes::COMMENTS_TABLE;
-    let original = sealed_create(&alice.device, space, comments, alice_comment).await;
+    let before = forged.kept(&alice.device, id).await.expect("Alice's row");
+    let original = sealed_create(&alice.device, space, forged.table(), id).await;
     let engine = Engine::vault();
     let table = engine
         .manifest()
-        .table(comments)
-        .expect("the comments table");
-    let forged = ganbaru_sync::test_support::rewritten(
-        table,
-        original,
-        &[
-            ("created_by", ganbaru_sync_contracts::Field::Text(bob_id)),
-            (
-                "plain_text",
-                ganbaru_sync_contracts::Field::Text("Bob rewrites".to_owned()),
-            ),
-        ],
-    );
+        .table(forged.table())
+        .expect("the forged row's table");
+    let change = ganbaru_sync::test_support::rewritten(table, original, &forged.rewrite(&bob_id));
     let writer = {
         let mut state = bob.device.state.lock().await;
         let space = state.spaces.states.get_mut(&space);
@@ -1015,114 +1110,216 @@ async fn forged_create_is_held(alice: &Person, bob: &Person, space: SpaceId, ali
             .get_mut(&space)
             .and_then(|space| space.writer.as_mut())
             .expect("Bob's shared writer");
-        ganbaru_sync::test_support::seal_after(
-            &previous,
-            writer.local().key,
-            ganbaru_sync_contracts::Content::Changes(vec![forged]),
-            revision,
-            crate::now_ms().expect("clock"),
-        )
+        let content = ganbaru_sync_contracts::Content::Changes(vec![change]);
+        match dated {
+            Dated::Now => ganbaru_sync::test_support::seal_after(
+                &previous,
+                writer.local().key,
+                content,
+                revision,
+                crate::now_ms().expect("clock"),
+            ),
+            Dated::Backdated => ganbaru_sync::test_support::seal_at(
+                &previous,
+                writer.local().key,
+                content,
+                revision,
+                ganbaru_sync_contracts::Hlc::new(1, 0),
+            ),
+        }
     };
 
-    {
-        let mut conn = acquire(&alice.device.pool).await.expect("connection");
-        let stored = engine
-            .store(&mut conn, &ctx, &operation, crate::now_ms().expect("clock"))
-            .await
-            .expect("store the forged operation");
-        assert!(
-            matches!(stored, ganbaru_sync::StoreOutcome::Stored { .. }),
-            "{stored:?}"
-        );
-    }
+    store_forged(&alice.device, &ctx, &operation).await;
     for _ in 0..3 {
         alice.device.pass().await;
     }
-    let state: String = sqlx::query_scalar(
+    assert_eq!(
+        op_state(&alice.device, space, writer, seq + 1).await,
+        "held",
+        "Alice's replica holds the forged Create of the {forged:?}"
+    );
+    let kept = forged.kept(&alice.device, id).await.expect("Alice's row");
+    assert_eq!(kept, before, "the {forged:?} stays as Alice wrote it");
+    Held {
+        operation,
+        writer,
+        seq: seq + 1,
+        kept,
+    }
+}
+
+/// Stores the forged `operation` on `device` as received from its writer.
+async fn store_forged(device: &Device, ctx: &SpaceContext, operation: &[u8]) {
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    let stored = Engine::vault()
+        .store(&mut conn, ctx, operation, crate::now_ms().expect("clock"))
+        .await
+        .expect("store the forged operation");
+    assert!(
+        matches!(stored, ganbaru_sync::StoreOutcome::Stored { .. }),
+        "{stored:?}"
+    );
+}
+
+/// The state of the operation `seq` of `writer` in `space` on `device`.
+async fn op_state(
+    device: &Device,
+    space: SpaceId,
+    writer: ganbaru_sync_contracts::WriterId,
+    seq: u64,
+) -> String {
+    sqlx::query_scalar(
         "SELECT state FROM sync_ops WHERE space_id = ? AND writer_id = ? AND seq = ?",
     )
     .bind(space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())
-    .bind(i64::try_from(seq + 1).expect("sequence"))
-    .fetch_one(&alice.device.pool)
+    .bind(i64::try_from(seq).expect("sequence"))
+    .fetch_one(&device.pool)
     .await
-    .expect("read the forged operation");
-    assert_eq!(state, "held", "Alice's replica holds the forged Create");
-    let kept: (String, String) =
-        sqlx::query_as("SELECT plain_text, created_by FROM notes_comments WHERE id = ?")
-            .bind(alice_comment)
-            .fetch_one(&alice.device.pool)
-            .await
-            .expect("read Alice's comment");
-    assert_eq!(kept, ("Alice asks".to_owned(), alice_id));
+    .expect("read the forged operation")
 }
 
-/// A modified client that never received Alice's comment sends a Create of it in Bob's name, so
-/// the forgery leaves her creation out: the comment key commits to Alice, so Alice's replica
-/// holds it all the same, and Bob later receives her comment as she wrote it.
+/// Alice creates the `forged` row through the Notes write paths while Bob's device runs no
+/// pass, and returns its id.
+async fn alice_creates(alice: &Person, forged: Forged) -> String {
+    match forged {
+        Forged::Comment | Forged::Thread => {
+            comment(
+                &alice.device,
+                ALICE_COMMENT,
+                Some(ROOT_BLOCK),
+                None,
+                "Alice asks",
+            )
+            .await;
+            let comment = comment_key(alice, ALICE_COMMENT);
+            if forged == Forged::Comment {
+                comment
+            } else {
+                thread_of(&alice.device, &comment).await
+            }
+        }
+        Forged::Suggestion => suggest(alice, ALICE_SUGGESTION, "Alice's notes").await,
+    }
+}
+
+/// `person` suggests `proposed` for the first word of the shared root block with request id
+/// `unique`, and returns the suggestion's key.
+async fn suggest(person: &Person, unique: &str, proposed: &str) -> String {
+    ganbaru_notes::suggestions::create_suggestion(
+        &person.device.pool,
+        request(json!({
+            "id": unique,
+            "block_id": ROOT_BLOCK,
+            "range_start": 0,
+            "range_end": 6,
+            "original_text": "Shared",
+            "proposed_text": proposed,
+            "prefix": "",
+            "suffix": " notes"
+        })),
+    )
+    .await
+    .expect("suggest");
+    ganbaru_notes::creator_keys::mint(
+        ganbaru_notes::creator_keys::SUGGESTION_KEY_PREFIX,
+        &person.key().public_key().contact_id(),
+        unique,
+    )
+    .expect("a suggestion key")
+}
+
+/// A modified client that never received Alice's `forged` row sends a Create of it in Bob's
+/// name, dated as `dated` says, so the forgery leaves her creation out. The row's key commits
+/// to Alice, so Alice's replica holds it, and so does Bob's own replica, which stores it before
+/// Alice's original arrives; Bob then receives the row as she wrote it. Bob's honest row of the
+/// same kind lands first, so the hold is not a refusal of every Create of the kind.
+async fn unseen_forgery_is_held(forged: Forged, dated: Dated) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let alice = alice_with(&network, &relay, |device| async move {
+        add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+    })
+    .await;
+    let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+    let space = inviter.space();
+    let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+    join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+    let alice = &inviter.alice;
+
+    // Bob's honest row of the same kind reaches Alice, so Bob's writer has an operation to
+    // chain after.
+    let honest = match forged {
+        Forged::Comment | Forged::Thread => {
+            comment(&bob.device, BOB_COMMENT, Some(ROOT_BLOCK), None, "Bob asks").await;
+            let comment = comment_key(&bob, BOB_COMMENT);
+            if forged == Forged::Comment {
+                comment
+            } else {
+                thread_of(&bob.device, &comment).await
+            }
+        }
+        Forged::Suggestion => suggest(&bob, BOB_SUGGESTION, "Bob's notes").await,
+    };
+    settle_until(alice, &bob, "Bob's honest row reaching Alice", || async {
+        forged.kept(&alice.device, &honest).await.is_some()
+    })
+    .await;
+    settle(alice, &bob).await;
+
+    let id = alice_creates(alice, forged).await;
+    for _ in 0..2 {
+        alice.device.pass().await;
+    }
+    assert_eq!(forged.kept(&bob.device, &id).await, None);
+    let held = forged_create_is_held(alice, &bob, space, forged, &id, dated).await;
+
+    // The forgery reaches Bob's own replica before Alice's original does.
+    let bob_ctx = SpaceContext {
+        space,
+        person_key: bob.key().public_key(),
+    };
+    store_forged(&bob.device, &bob_ctx, &held.operation).await;
+    settle_until(alice, &bob, "Alice's row reaching Bob", || async {
+        forged.kept(&bob.device, &id).await.is_some()
+    })
+    .await;
+    assert_eq!(
+        op_state(&bob.device, space, held.writer, held.seq).await,
+        "held",
+        "Bob's replica holds the forged Create of the {forged:?}"
+    );
+    assert_eq!(forged.kept(&bob.device, &id).await, Some(held.kept));
+}
+
 #[test]
 fn notes_forged_create_of_an_unseen_comment_is_held() {
-    block_on(|| async {
-        let relay = start_relay().await;
-        let network = Network::default();
-        let alice = alice_with(&network, &relay, |device| async move {
-            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
-        })
-        .await;
-        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
-        let space = inviter.space();
-        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
-        join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
-        let alice = &inviter.alice;
-        let (alice_comment, bob_comment) = (
-            comment_key(alice, ALICE_COMMENT),
-            comment_key(&bob, BOB_COMMENT),
-        );
+    block_on(|| unseen_forgery_is_held(Forged::Comment, Dated::Now));
+}
 
-        // Bob's honest comment reaches Alice, so Bob's writer has an operation to chain after.
-        comment(&bob.device, BOB_COMMENT, Some(ROOT_BLOCK), None, "Bob asks").await;
-        settle_until(
-            alice,
-            &bob,
-            "Bob's honest comment reaching Alice",
-            || async { alice.device.count("notes_comments", &bob_comment).await == 1 },
-        )
-        .await;
-        settle(alice, &bob).await;
+#[test]
+fn notes_backdated_forged_create_of_an_unseen_comment_is_held() {
+    block_on(|| unseen_forgery_is_held(Forged::Comment, Dated::Backdated));
+}
 
-        // Alice comments while Bob's device runs no pass, so his writer never sees it.
-        comment(
-            &alice.device,
-            ALICE_COMMENT,
-            Some(ROOT_BLOCK),
-            None,
-            "Alice asks",
-        )
-        .await;
-        for _ in 0..2 {
-            alice.device.pass().await;
-        }
-        assert_eq!(bob.device.count("notes_comments", &alice_comment).await, 0);
-        forged_create_is_held(alice, &bob, space, &alice_comment).await;
+#[test]
+fn notes_forged_create_of_an_unseen_thread_is_held() {
+    block_on(|| unseen_forgery_is_held(Forged::Thread, Dated::Now));
+}
 
-        settle_until(alice, &bob, "Alice's comment reaching Bob", || async {
-            bob.device.count("notes_comments", &alice_comment).await == 1
-        })
-        .await;
-        let kept: (String, String) =
-            sqlx::query_as("SELECT plain_text, created_by FROM notes_comments WHERE id = ?")
-                .bind(&alice_comment)
-                .fetch_one(&bob.device.pool)
-                .await
-                .expect("read Alice's comment on Bob's device");
-        assert_eq!(
-            kept,
-            (
-                "Alice asks".to_owned(),
-                alice.key().public_key().contact_id()
-            )
-        );
-    });
+#[test]
+fn notes_backdated_forged_create_of_an_unseen_thread_is_held() {
+    block_on(|| unseen_forgery_is_held(Forged::Thread, Dated::Backdated));
+}
+
+#[test]
+fn notes_forged_create_of_an_unseen_suggestion_is_held() {
+    block_on(|| unseen_forgery_is_held(Forged::Suggestion, Dated::Now));
+}
+
+#[test]
+fn notes_backdated_forged_create_of_an_unseen_suggestion_is_held() {
+    block_on(|| unseen_forgery_is_held(Forged::Suggestion, Dated::Backdated));
 }
 
 /// A shared folder, opened only for tests, carries its pages to a person without the project

@@ -545,36 +545,55 @@ fn the_lifetime_is_bounded() {
 
 #[test]
 /// Invariant 13.
-fn no_scope_kind_is_shareable_until_its_release() {
-    let mut world = World::new();
+fn only_released_scope_kinds_are_shareable() {
     let released = ShareableScopes::released();
-    for kind in [
-        ScopeKind::Project,
-        ScopeKind::NotesFolder,
-        ScopeKind::NotesPage,
-        ScopeKind::ChatChannel,
-        ScopeKind::ChatConversation,
-    ] {
-        assert!(!released.allows(kind));
+    for kind in ScopeKind::ALL {
+        assert_eq!(
+            released.allows(kind),
+            kind == ScopeKind::NotesPage,
+            "{kind:?}"
+        );
     }
-    let refused = world.ledger.issue(
-        world.draft(),
-        World::owner_standing(),
-        InviteeStanding::New,
-        world.owner_device.inviter(),
-        &released,
-        NOW,
-    );
-    assert_eq!(refused.err(), Some(CollaborationError::ScopeNotShareable));
 
-    let issued = world.issue();
-    assert_eq!(
-        issued
-            .invitation
-            .check_received(&world.guest.public_key(), &released, NOW)
-            .err(),
-        Some(CollaborationError::ScopeNotShareable)
-    );
+    let mut page = World::new();
+    page.scopes = released.clone();
+    let issued = page.issue();
+    issued
+        .invitation
+        .check_received(&page.guest.public_key(), &released, NOW)
+        .expect("a release accepts a Notes page invitation");
+
+    for (kind, root) in [
+        (ScopeKind::NotesFolder, "folder-1"),
+        (ScopeKind::Project, "project-1"),
+    ] {
+        let mut world = World::new();
+        world.charter = shared_charter(&world.owner, &world.owner_device, kind, root);
+        let refused = world.ledger.issue(
+            world.draft(),
+            World::owner_standing(),
+            InviteeStanding::New,
+            world.owner_device.inviter(),
+            &released,
+            NOW,
+        );
+        assert_eq!(
+            refused.err(),
+            Some(CollaborationError::ScopeNotShareable),
+            "{kind:?}"
+        );
+
+        world.scopes = ShareableScopes::for_tests(&[kind]);
+        let issued = world.issue();
+        assert_eq!(
+            issued
+                .invitation
+                .check_received(&world.guest.public_key(), &released, NOW)
+                .err(),
+            Some(CollaborationError::ScopeNotShareable),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]

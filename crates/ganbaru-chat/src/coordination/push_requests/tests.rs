@@ -340,15 +340,22 @@ async fn the_state_read_follows_the_run_and_marks_a_confirmed_request_pushed() {
         ChatPushRequestState::Closed
     );
 
-    let reference_id = push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap();
+    let derived = push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap();
     assert_eq!(
-        reference_id,
+        derived,
         push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, &item_id).unwrap()
     );
     assert_ne!(
-        reference_id,
+        derived,
         push_confirmation_id(PUSH_CONFIRMATION_REFERENCE_PREFIX, "item:other").unwrap()
     );
+    // Another member confirms: the mention is stored under a key committing to that person.
+    let reference_id = crate::ids::creator_id(
+        PUSH_CONFIRMATION_REFERENCE_PREFIX,
+        "participant:collaborator",
+        &derived,
+    )
+    .unwrap();
     applied(
         &pool,
         &format!(

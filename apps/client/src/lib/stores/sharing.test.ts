@@ -78,7 +78,7 @@ function member(personKey: string, isSelf: boolean, name: string | null): ScopeM
   };
 }
 
-const counts = { pages: 1, tasks: 2, channels: 0, files: 0, assetBytes: 0 };
+const counts = { pages: 1, tasks: 2, channels: 0, files: 0, assetBytes: 0, capped: false };
 
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
 const insideGarden = { ...projectOne, parent: { title: "Garden", foundable: true } } as const;

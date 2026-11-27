@@ -836,6 +836,8 @@ pub struct ShareSummaryView {
     files: u64,
     /// Total size of those files in bytes.
     asset_bytes: u64,
+    /// Whether the count stopped at the engine's walk limit, so every count is a lower bound.
+    capped: bool,
 }
 
 /// A request naming one scope.
@@ -890,6 +892,7 @@ pub(super) async fn share_summary(
             .iter()
             .map(|asset| u64::from(asset.byte_size()))
             .sum(),
+        capped: contents.capped,
     })
 }
 

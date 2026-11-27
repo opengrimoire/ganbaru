@@ -382,6 +382,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(wire["channels"], 0, "{wire}");
     assert_eq!(wire["files"], 0, "{wire}");
     assert_eq!(wire["assetBytes"], 0, "{wire}");
+    assert_eq!(wire["capped"], false, "{wire}");
     let whole = serde_json::to_value(share_summary(&pool, &project).await.expect("summary"))
         .expect("serialize the summary");
     assert_eq!(whole["pages"], 1, "{whole}");

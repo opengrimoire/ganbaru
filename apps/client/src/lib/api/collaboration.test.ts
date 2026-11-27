@@ -256,18 +256,22 @@ describe("scoped collaboration client", () => {
   });
 
   it("reads what a first share would share", async () => {
-    const counts = { pages: 3, tasks: 12, channels: 1, files: 2, assetBytes: 4096 };
+    const counts = { pages: 3, tasks: 12, channels: 1, files: 2, assetBytes: 4096, capped: false };
     invokeMock.mockResolvedValue(counts);
     const { shareSummary } = await import("./collaboration");
     expect(await shareSummary(scope)).toEqual(counts);
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share_summary", { request: { scope } });
+    invokeMock.mockResolvedValue({ ...counts, capped: true });
+    expect((await shareSummary(scope)).capped).toBe(true);
   });
 
   it.each([
-    ["a negative count", { pages: -1, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
-    ["a fractional count", { pages: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0 }],
-    ["a missing count", { pages: 0, tasks: 0, channels: 0, files: 0 }],
-    ["a non-numeric size", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big" }],
+    ["a negative count", { pages: -1, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false }],
+    ["a fractional count", { pages: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0, capped: false }],
+    ["a missing count", { pages: 0, tasks: 0, channels: 0, files: 0, capped: false }],
+    ["a non-numeric size", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big", capped: false }],
+    ["a missing capped flag", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
+    ["a non-boolean capped flag", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: 1 }],
   ])("refuses a share summary with %s", async (_label, value) => {
     const { parseShareSummary } = await import("./collaboration");
     expect(() => parseShareSummary(value)).toThrow();

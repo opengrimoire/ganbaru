@@ -46,6 +46,10 @@
       if (item.kind === "files" && size !== null) return t("collaboration.share.summary.filesSize", size);
       return t(`collaboration.share.summary.${item.kind}`, item.count, formatNumber(localization.locale, item.count));
     });
+    if (loaded.capped) {
+      if (parts.length === 0) return t("collaboration.share.summary.uncounted");
+      return t("collaboration.share.summary.lineAtLeast", formatList(localization.locale, parts));
+    }
     if (parts.length === 0) return t("collaboration.share.summary.empty");
     return t("collaboration.share.summary.line", formatList(localization.locale, parts));
   }

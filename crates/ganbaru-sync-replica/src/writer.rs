@@ -638,21 +638,37 @@ impl SpaceFiles {
         .map_err(|error| format!("keep the charter of a founding: {error}"))
     }
 
-    /// The charter kept at [`Self::founding_path`], `None` without one. Refuses a symbolic
-    /// link, a file past the charter bound, and bytes that do not decode as one charter.
-    pub fn read_founding(&self) -> Result<Option<SignedCharter>, String> {
+    /// The charter kept at [`Self::founding_path`]. A symbolic link, a file that is not
+    /// regular, a file past the charter bound, and bytes that do not decode as one charter are
+    /// [`KeptFounding::Unusable`]; any other read failure is an error, since it may pass.
+    pub fn read_founding(&self) -> Result<KeptFounding, String> {
         let bytes = match ganbaru_atomic_files::read_regular_file_capped(
             &self.founding_path(),
             ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES as u64,
             ganbaru_atomic_files::FinalSymlink::Refuse,
         ) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(KeptFounding::None);
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::FileTooLarge | std::io::ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(KeptFounding::Unusable(format!(
+                    "the kept charter of a founding is refused: {error}"
+                )));
+            }
             Err(error) => return Err(format!("read the charter of a founding: {error}")),
         };
-        SignedCharter::decode(&bytes)
-            .map(Some)
-            .map_err(|error| format!("decode the charter of a founding: {error}"))
+        Ok(match SignedCharter::decode(&bytes) {
+            Ok(charter) => KeptFounding::Charter(charter),
+            Err(error) => KeptFounding::Unusable(format!(
+                "the kept charter of a founding does not decode: {error}"
+            )),
+        })
     }
 
     /// Removes the charter at [`Self::founding_path`]; a missing one is already removed.
@@ -669,6 +685,17 @@ impl SpaceFiles {
         ganbaru_atomic_files::create_private_directories(&self.space_directory())
             .map_err(|error| format!("create the space sync directory: {error}"))
     }
+}
+
+/// What [`SpaceFiles::read_founding`] found at the founding path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptFounding {
+    /// No charter is kept.
+    None,
+    /// A charter that decodes, not yet checked against the founder or the parent's log.
+    Charter(SignedCharter),
+    /// A file no founding can finish from, with why.
+    Unusable(String),
 }
 
 /// Largest writer record read. A record holds one certificate and a few counters, far below

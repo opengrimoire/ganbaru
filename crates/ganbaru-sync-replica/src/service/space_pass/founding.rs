@@ -9,7 +9,7 @@ use crate::now_ms;
 use crate::records::RecordExchange;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
-use crate::writer::{ActiveWriter, ensure_device_key};
+use crate::writer::{ActiveWriter, KeptFounding, ensure_device_key};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{AuthorizationView, SpaceContext};
@@ -333,8 +333,8 @@ impl Spaces {
     /// [`SpaceFiles::write_founding`]. A kept charter whose bind the parent's selected log
     /// holds finishes as [`Self::finish_founding`] does; one whose bind never committed, which
     /// the founder sequences itself, is dropped, and the scope stays unshared for a new share.
-    /// A charter that does not verify as this person's founding on this device is left and
-    /// reported.
+    /// A kept file that does not decode, or does not verify as this person's founding on this
+    /// device, cannot finish either, so it is dropped and reported once.
     ///
     /// [`SpaceFiles::write_founding`]: crate::writer::SpaceFiles::write_founding
     pub(in crate::service) async fn resume_foundings<H: SyncHost>(
@@ -392,22 +392,31 @@ impl Spaces {
         files: crate::writer::SpaceFiles,
     ) -> Result<(), String> {
         let read = files.clone();
-        let Some(charter) = blocking(move || read.read_founding()).await? else {
-            return Ok(());
+        let charter = match blocking(move || read.read_founding()).await? {
+            KeptFounding::None => return Ok(()),
+            KeptFounding::Charter(charter) => charter,
+            KeptFounding::Unusable(problem) => {
+                drop_founding(files).await?;
+                return Err(problem);
+            }
         };
         let space = *files.space_id();
-        let SpaceKind::Shared { parent, .. } = &charter.charter.kind else {
-            return Err("the kept charter is not a shared charter".to_string());
+        let parent = match &charter.charter.kind {
+            SpaceKind::Shared { parent, .. }
+                if charter.charter.space == space
+                    && charter.charter.anchor_device_id == own_device_id
+                    && charter.verify(&personal.ctx.person_key).is_ok() =>
+            {
+                *parent
+            }
+            _ => {
+                drop_founding(files).await?;
+                return Err("the kept charter is not a founding of this device".to_string());
+            }
         };
-        if charter.charter.space != space
-            || charter.charter.anchor_device_id != own_device_id
-            || charter.verify(&personal.ctx.person_key).is_err()
-        {
-            return Err("the kept charter is not a founding of this device".to_string());
-        }
         let bound = {
             let mut conn = acquire(&personal.pool).await?;
-            ganbaru_sync::local::bound_charter_digests(&mut conn, *parent, space)
+            ganbaru_sync::local::bound_charter_digests(&mut conn, parent, space)
                 .await
                 .map_err(|error| format!("read the binds of the parent: {error}"))?
                 .contains(&charter.hash())
@@ -418,22 +427,7 @@ impl Spaces {
                 .finish_founding(personal, records, own_device_id, &charter, now)
                 .await;
         }
-        blocking(move || {
-            files.remove_founding()?;
-            match std::fs::remove_dir(files.space_directory()) {
-                Ok(()) => Ok(()),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-                    ) =>
-                {
-                    Ok(())
-                }
-                Err(error) => Err(format!("remove an unbound founding: {error}")),
-            }
-        })
-        .await
+        drop_founding(files).await
     }
 
     /// Finishes founding the space of `charter`, which the parent's selected log binds: installs
@@ -560,6 +554,27 @@ impl Spaces {
         let files = personal.files.space(&ctx.space);
         blocking(move || files.remove_founding()).await
     }
+}
+
+/// Removes the kept charter of a founding that cannot finish, and the space's directory when
+/// nothing else is left in it.
+async fn drop_founding(files: crate::writer::SpaceFiles) -> Result<(), String> {
+    blocking(move || {
+        files.remove_founding()?;
+        match std::fs::remove_dir(files.space_directory()) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(format!("remove an unfinished founding: {error}")),
+        }
+    })
+    .await
 }
 
 /// The entries that give the space `founded` shows the recovery state of the personal log

@@ -497,6 +497,9 @@ export interface ScopeAccess {
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
 export interface ShareSummary {
   pages: number;
+  databases: number;
+  /** Distinct pages and databases outside the scope that its pages link to, which other members see as "No access". */
+  outsideLinks: number;
   tasks: number;
   channels: number;
   files: number;
@@ -571,6 +574,8 @@ export function parseShareSummary(value: unknown): ShareSummary {
   const record = readRecord(value, "share summary");
   return {
     pages: readNonNegativeSafeInteger(record.pages, "share summary.pages"),
+    databases: readNonNegativeSafeInteger(record.databases, "share summary.databases"),
+    outsideLinks: readNonNegativeSafeInteger(record.outsideLinks, "share summary.outsideLinks"),
     tasks: readNonNegativeSafeInteger(record.tasks, "share summary.tasks"),
     channels: readNonNegativeSafeInteger(record.channels, "share summary.channels"),
     files: readNonNegativeSafeInteger(record.files, "share summary.files"),
@@ -582,7 +587,7 @@ function scopeArg(scope: ScopeRef): { kind: SharedScopeKind; rootKey: string } {
   return { kind: scope.kind, rootKey: scope.rootKey };
 }
 
-/** What sharing the scope for the first time would share: counts of pages, tasks, channels, and files, and their total size. */
+/** What sharing the scope for the first time would share: counts of pages, databases, tasks, channels, and files, their total size, and the links that leave it. */
 export function shareSummary(scope: ScopeRef): Promise<ShareSummary> {
   return invokeCollaboration("collaboration_share_summary", parseShareSummary, { request: { scope: scopeArg(scope) } });
 }

@@ -42,6 +42,7 @@ fn duplicate_page_copies_metadata_and_blocks() {
             PAGE_A,
             NoteDuplicatePage {
                 title: Some("Copy of First page".to_string()),
+                destination: None,
             },
         )
         .await
@@ -130,6 +131,7 @@ fn duplicate_page_copies_nested_child_pages() {
             PAGE_B,
             NoteDuplicatePage {
                 title: Some("Copy of Nested".to_string()),
+                destination: None,
             },
         )
         .await

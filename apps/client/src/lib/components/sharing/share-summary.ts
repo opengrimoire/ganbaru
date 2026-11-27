@@ -3,7 +3,7 @@ import { formatNumber } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 
 /** The kinds of item a first share counts, in display order. */
-export const SUMMARY_ITEM_KINDS = ["pages", "tasks", "channels", "files"] as const;
+export const SUMMARY_ITEM_KINDS = ["pages", "databases", "tasks", "channels", "files"] as const;
 export type SummaryItemKind = (typeof SUMMARY_ITEM_KINDS)[number];
 
 const BYTE_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;

@@ -40,6 +40,37 @@ export const pageActions = {
     "This removes the note without deleting it. It will be permanently deleted after 7 days, but you can restore it from Trash before then.",
   trashConfirm: "Move to trash",
   trashFailed: "The note could not be moved to Trash.",
+  spaceCopyTitle: (title: string) => `Copy ${title} to another space?`,
+  spaceCopyEnteringShared: (space: string, count: number) =>
+    count === 0
+      ? `The copy goes to ${space}, where no one else has access yet`
+      : `The copy goes to ${space}, where ${count} other ${count === 1 ? "person" : "people"} can see it`,
+  spaceCopyEnteringPersonal: "The copy is private to you",
+  spaceCopyLeaving: (space: string, count: number) =>
+    `${count} ${count === 1 ? "person" : "people"} with access to ${space} ${count === 1 ? "loses" : "lose"} it when the original goes to Trash`,
+  spaceCopyMessage: (entering: string, leaving: string | null) =>
+    leaving
+      ? `${entering}, ${leaving}, and comments by others and page history stay with the original.`
+      : `${entering}, and comments by others and page history stay with the original.`,
+  spaceCopyUnnamedSpace: "a shared space",
+  spaceCopyConfirm: "Copy and move the original to Trash",
+  spaceCopyCopying: (title: string) => `Copying ${title} to the other space`,
+  spaceCopyTrashing: (title: string) => `Moving the original of ${title} to Trash`,
+  spaceCopyCopied: (title: string, space: string) => `${title} now lives in ${space}, and the original is in Trash.`,
+  spaceCopyCopiedPersonal: (title: string) => `${title} is now private to you, and the original is in Trash.`,
+  spaceCopyBusy: "Wait for the copy in progress to finish before moving another note to a different space.",
+  spaceCopyRefusedNotPermitted: (title: string) => `Your access does not allow copying ${title} into that space.`,
+  spaceCopyRefusedSharedSubpages: (title: string, subpages: string, count: number) =>
+    `${title} cannot be copied to another space because ${subpages} inside it ${count === 1 ? "is shared on its own" : "are shared on their own"}.`,
+  spaceCopyRefusedBlock: "Moving this block would change who can see it, so it stays on its page.",
+  spaceCopyCheckFailed: "The block stays on its page because its space could not be checked.",
+  spaceCopyFailed: "The note could not be copied.",
+  spaceCopyTrashFailed: "The copy is in place, but the original could not be moved to Trash.",
+  refusedNotPermitted: "Your access to this shared space does not allow this change.",
+  refusedUnresolved: "The space this belongs to could not be confirmed, so nothing changed.",
+  refusedNoIdentity: "Your person identity is not ready yet, so shared notes cannot change.",
+  refusedAcrossSpaces: "Moving this would change who can see it, so it stays where it is.",
+  refusedSharedSubpages: "A page inside is shared on its own, so this cannot go to another space.",
   restorePage: (title: string) => `Restore ${title}`,
   restoreMovesToWorkspace: "Restores to Workspace because its parent is in Trash.",
   deleteForever: "Delete forever",

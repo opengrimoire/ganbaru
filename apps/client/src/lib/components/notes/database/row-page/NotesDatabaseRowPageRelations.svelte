@@ -24,6 +24,7 @@
     hierarchy,
     parent,
     subitems,
+    readOnly = false,
     onOpenPage,
     onSetParent,
     onCreateParent,
@@ -37,6 +38,8 @@
     hierarchy: NotesDatabaseRowHierarchyMetadata;
     parent: NotesPage | null;
     subitems: readonly NotesPage[];
+    /** Shows the parent and sub-items as links only, for a row this person may only read. */
+    readOnly?: boolean;
     onOpenPage: (pageId: string) => void;
     onSetParent: (parent: NotesPage | null) => Promise<void>;
     onCreateParent: (title: string) => Promise<void>;
@@ -83,7 +86,7 @@
 <div class="row-page-relations mt-2 grid min-w-0 gap-0.5" role="group" aria-label={t("notes.databaseRowPageRelations")}>
   <div class="flex h-8 min-w-0 items-center justify-between gap-2">
     <h3 class="truncate px-1.5 text-panel-detail font-medium text-muted-foreground">{t("notes.databaseRowPageRelations")}</h3>
-    {#if !parent}
+    {#if !parent && !readOnly}
       <button type="button" class="row-page-relations-button row-page-relations-reveal" aria-expanded={picker?.mode === "parent"}
         onclick={(event) => togglePicker("parent", event.currentTarget)}>
         <CornerLeftUp class="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -102,7 +105,7 @@
       <div class="flex min-h-8 min-w-0 flex-wrap items-center">
         <NotesDatabaseRowPageLink title={titleOf(parentPage)} icon={parentPage.icon} disabled={pending}
           removeLabel={t("notes.databaseRowPageRemoveParent", titleOf(parentPage) || t("notes.untitled"))}
-          onOpen={() => onOpenPage(parentPage.id)} onRemove={() => { void run(() => onSetParent(null)); }} />
+          onOpen={() => onOpenPage(parentPage.id)} onRemove={readOnly ? undefined : () => { void run(() => onSetParent(null)); }} />
       </div>
     </div>
   {/if}
@@ -117,20 +120,22 @@
         {#each subitems as subitem (subitem.id)}
           <NotesDatabaseRowPageLink title={titleOf(subitem)} icon={subitem.icon} disabled={pending}
             removeLabel={t("notes.databaseRowPageUnlinkSubitem", titleOf(subitem) || t("notes.untitled"))}
-            onOpen={() => onOpenPage(subitem.id)} onRemove={() => { void run(() => onUnlinkSubitem(subitem)); }} />
+            onOpen={() => onOpenPage(subitem.id)} onRemove={readOnly ? undefined : () => { void run(() => onUnlinkSubitem(subitem)); }} />
         {/each}
       </div>
     </div>
   {/if}
 
-  <!-- The wrapper carries the limit tooltip, since a disabled button receives no pointer events. -->
-  <span class="inline-flex min-w-0 justify-self-start" data-app-tooltip={canAddSubitems ? undefined : t("notes.databaseRowPageSubitemLimit")}>
-    <button type="button" class="row-page-relations-button" disabled={!canAddSubitems} aria-expanded={picker?.mode === "subitems"}
-      onclick={(event) => togglePicker("subitems", event.currentTarget)}>
-      <ListTree class="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-      <span class="truncate">{t("notes.databaseRowPageAddSubitems")}</span>
-    </button>
-  </span>
+  {#if !readOnly}
+    <!-- The wrapper carries the limit tooltip, since a disabled button receives no pointer events. -->
+    <span class="inline-flex min-w-0 justify-self-start" data-app-tooltip={canAddSubitems ? undefined : t("notes.databaseRowPageSubitemLimit")}>
+      <button type="button" class="row-page-relations-button" disabled={!canAddSubitems} aria-expanded={picker?.mode === "subitems"}
+        onclick={(event) => togglePicker("subitems", event.currentTarget)}>
+        <ListTree class="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span class="truncate">{t("notes.databaseRowPageAddSubitems")}</span>
+      </button>
+    </span>
+  {/if}
 
   {#if error}<Notice class="px-1.5 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
 </div>

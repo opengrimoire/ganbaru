@@ -21,11 +21,14 @@
 
   let {
     kinds,
+    listsHeldWithoutParent = true,
     isHere,
     onOpen,
   }: {
     /** The kinds this sidebar lists. */
     kinds: readonly SharedScopeKind[];
+    /** Whether this sidebar lists roots held without their parent; false where another sidebar of the same kinds lists them. */
+    listsHeldWithoutParent?: boolean;
     /** Whether this sidebar lists the root now, such as a page of the open project; other roots are left to their own sidebar. */
     isHere: (row: HeldSharedWithMeRow) => boolean;
     /** Opens a joined row that `isHere` accepted. */
@@ -47,7 +50,7 @@
   // The main window starts the invitations read; a sidebar starts the shared list, which the phone shell needs.
   onMount(() => shared.start());
 
-  const entries = $derived(sharedWithMeEntries(sharedWithMe(shared.roots, invitations.data?.invitations ?? [], kinds), isHere));
+  const entries = $derived(sharedWithMeEntries(sharedWithMe(shared.roots, invitations.data?.invitations ?? [], kinds), isHere, listsHeldWithoutParent));
   const failed = $derived(shared.state.phase === "failed" || (shared.state.phase === "ready" && shared.state.refreshError !== null));
 
   function rowTitle(row: SharedWithMeRow): string {

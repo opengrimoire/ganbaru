@@ -63,6 +63,11 @@
     />
   {:else if summary.status === "loaded"}
     <p class="text-panel-detail text-muted-foreground">{summaryLine(summary.summary)}</p>
+    {#if summary.summary.outsideLinks > 0}
+      <p class="text-panel-detail text-muted-foreground">
+        {t("collaboration.share.summary.outsideLinks", summary.summary.outsideLinks, formatNumber(localization.locale, summary.summary.outsideLinks))}
+      </p>
+    {/if}
   {/if}
 
   {#if choice.kind === "choose"}

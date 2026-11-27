@@ -39,6 +39,10 @@ pub struct NoteChildPageFromBlockCreate {
 #[derive(Deserialize)]
 pub struct NoteDuplicatePage {
     pub title: Option<String>,
+    /// Where the copy goes: the workspace, optionally in a folder, or another page. Without it
+    /// the copy is placed next to the original.
+    #[serde(default)]
+    pub destination: Option<NoteMovePage>,
 }
 
 #[derive(Deserialize)]

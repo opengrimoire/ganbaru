@@ -7,6 +7,7 @@ import {
 } from "$lib/api/notes";
 import { blockColor, blockWithColor, canBlockHaveColor } from "$lib/notes/blocks/color";
 import {
+  applyBlockUpdate,
   blockConvertedToType,
   blockPlainText,
   blockWithCodeLanguage,
@@ -92,7 +93,11 @@ export interface NotesStructuralBlockActions {
   updateCodeLanguage: (blockId: string, language: string) => Promise<void>;
   updateBlockColor: (blockId: string, color: NotesColor) => Promise<void>;
   updateCalloutIcon: (blockId: string, icon: NotesIcon | null) => Promise<void>;
-  updateToggleOpen: (blockId: string, open: boolean) => Promise<void>;
+  /**
+   * Opens or closes a toggle or toggle heading. `persist` false changes only this view, for a reader who may not edit
+   * the page, so nothing is written or added to Undo.
+   */
+  updateToggleOpen: (blockId: string, open: boolean, persist?: boolean) => Promise<void>;
   convertBlockToToggleHeading: (
     blockId: string,
     headingType: NotesHeadingBlockType,
@@ -308,24 +313,29 @@ export function createNotesStructuralBlockActions(
     recordUndoAfter("update", before, blockId);
   }
 
-  async function updateToggleOpen(blockId: string, open: boolean): Promise<void> {
+  async function updateToggleOpen(blockId: string, open: boolean, persist = true): Promise<void> {
     const block = context.blockById(blockId);
     if (!block) return;
-    const before = undoSnapshot(blockId);
+    let update: NotesBlockUpdate | null = null;
     if (block.type === "toggle") {
-      applyEditorUpdate(blockId, blockWithToggleOpen(block, open));
-      recordUndoAfter("update", before, blockId);
-      return;
-    }
-    if (
+      update = blockWithToggleOpen(block, open);
+    } else if (
       (block.type === "heading_1" && block.heading_1.is_toggleable === true)
       || (block.type === "heading_2" && block.heading_2.is_toggleable === true)
       || (block.type === "heading_3" && block.heading_3.is_toggleable === true)
       || (block.type === "heading_4" && block.heading_4.is_toggleable === true)
     ) {
-      applyEditorUpdate(blockId, blockWithHeadingToggleOpen(block, open));
-      recordUndoAfter("update", before, blockId);
+      update = blockWithHeadingToggleOpen(block, open);
     }
+    if (update === null) return;
+    if (!persist) {
+      // Marked canonical so the block is not held as an unsaved edit and still takes later refreshes.
+      context.applyPostMutation({ blocks: [applyBlockUpdate(block, update)], canonical: true });
+      return;
+    }
+    const before = undoSnapshot(blockId);
+    applyEditorUpdate(blockId, update);
+    recordUndoAfter("update", before, blockId);
   }
 
   async function convertBlockToToggleHeading(

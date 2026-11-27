@@ -33,8 +33,8 @@ mod tests;
 /// Name of the one root text every document holds.
 pub const TEXT_ROOT: &str = "text";
 
-/// Client id of the scratch document a merge runs in. Merges never author content, so the id
-/// never appears in a returned state.
+/// Client id of the scratch document a merge runs in. Merges never author content, so sharing
+/// the id with an input's author is harmless: only that author's structs carry it.
 const SCRATCH_CLIENT: u64 = 0;
 
 /// Bounds for text updates and document states.

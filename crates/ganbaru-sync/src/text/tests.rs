@@ -501,3 +501,108 @@ fn text_merge_never_panics_on_mutated_updates() {
         }
     }
 }
+
+/// An update with one client and one string item whose left origin is `origin`.
+fn string_after(client: u64, clock: u64, origin: (u64, u64), chunk: &str) -> Vec<u8> {
+    let mut out = vec![1, 1];
+    var(&mut out, client);
+    var(&mut out, clock);
+    out.push(0x84);
+    var(&mut out, origin.0);
+    var(&mut out, origin.1);
+    string(&mut out, chunk);
+    out.push(0);
+    out
+}
+
+#[test]
+fn text_merge_parks_origin_cycles_as_pending() {
+    let own = string_after(1, 0, (1, 0), "a");
+    let forward = string_after(1, 0, (1, 5), "a");
+    let left = string_after(1, 0, (2, 0), "a");
+    let right = string_after(2, 0, (1, 0), "b");
+    for updates in [vec![&own], vec![&forward], vec![&left, &right]] {
+        let refs: Vec<&[u8]> = updates.iter().map(|update| update.as_slice()).collect();
+        let merged = merge(&[], &refs, &LIMITS).expect("merge returns");
+        assert!(merged.pending);
+        assert_eq!(merged.plain, "");
+        check_state(&merged.state, &LIMITS).expect("state passes the scan");
+    }
+}
+
+#[test]
+fn text_merge_accepts_unsorted_overlapping_and_distant_delete_ranges() {
+    let base = merge(&[], &[&Writer::new(1).insert(0, "hello world")], &LIMITS).expect("base");
+    let mut deletes = vec![0, 1, 1, 4];
+    for (clock, len) in [(6, 5), (0, 2), (6, 5), (1_000_000, 7)] {
+        var(&mut deletes, clock);
+        var(&mut deletes, len);
+    }
+    check_update(&deletes, &LIMITS).expect("delete set passes the scan");
+    let merged = merge(&base.state, &[&deletes], &LIMITS).expect("merge");
+    assert_eq!(merged.plain, "llo ");
+    assert!(merged.pending, "the distant range waits for its structs");
+    check_state(&merged.state, &LIMITS).expect("state passes the scan");
+}
+
+#[test]
+fn text_merge_accepts_an_author_sharing_the_scratch_client_id() {
+    let zero = Writer::new(super::SCRATCH_CLIENT).insert(0, "zero");
+    let one = Writer::new(1).insert(0, "one");
+    let merged = merge(&[], &[&zero, &one], &LIMITS).expect("merge");
+    assert_eq!(merged.plain.len(), "zeroone".len());
+    assert!(merged.plain.contains("zero") && merged.plain.contains("one"));
+    let again = merge(&merged.state, &[&zero], &LIMITS).expect("merge");
+    assert_eq!(again.state, merged.state);
+}
+
+#[test]
+fn text_merge_agrees_on_utf16_lengths_for_non_ascii_text() {
+    let writer = Writer::new(4);
+    let first = writer.insert(0, "héllo 😀");
+    let second = writer.edit(|text, txn| {
+        let end = text.len(txn);
+        text.insert(txn, end, " 世界 👩‍💻");
+    });
+    let merged = merge(&[], &[&second, &first], &LIMITS).expect("merge");
+    assert!(!merged.pending);
+    assert_eq!(merged.plain, "héllo 😀 世界 👩‍💻");
+    let reloaded = merge(&merged.state, &[&first, &second], &LIMITS).expect("reload");
+    assert_eq!(reloaded.state, merged.state);
+}
+
+/// An update of `count` one-character root items without origins, split across two clients.
+fn originless_items(count: u64) -> Vec<u8> {
+    let mut out = vec![2];
+    for (client, items) in [(1, count / 2), (1 << 40, count - count / 2)] {
+        var(&mut out, items);
+        var(&mut out, client);
+        out.push(0);
+        for _ in 0..items {
+            out.push(4);
+            out.push(1);
+            string(&mut out, TEXT_ROOT);
+            string(&mut out, "a");
+        }
+    }
+    out.push(0);
+    out
+}
+
+#[test]
+fn text_merge_of_originless_items_at_the_struct_bound_finishes() {
+    let per_item = 9;
+    let header = 64;
+    let count = ((LIMITS.max_update_bytes - header) / per_item).min(LIMITS.max_structs) as u64;
+    let update = originless_items(count);
+    let shape = check_update(&update, &LIMITS).expect("update passes the scan");
+    let started = std::time::Instant::now();
+    let result = merge(&[], &[&update], &LIMITS);
+    eprintln!(
+        "originless merge of {} structs took {:?}: {:?}",
+        shape.structs,
+        started.elapsed(),
+        result.as_ref().map(|merged| merged.plain.len())
+    );
+    assert!(!matches!(result, Err(TextError::Panicked)));
+}

@@ -60,7 +60,7 @@ RUSTSEC-2026-0215 reports smallstr as unmaintained; it is not a vulnerability. `
 
 `yrs` is pinned exactly in the workspace manifest and builds without default features. It was reviewed for owners (the Yjs author and a long-standing co-maintainer, with no publisher change), cadence, advisories (none), build scripts (none), and the transitive crates it adds (arc-swap, dashmap, a second hashbrown, and smallstr). Its decoding is not safe on hostile bytes: `Any` decoding recurses without a depth limit, clock and range arithmetic can overflow, declared counts drive reservations, client ids above 53 bits are aliased, and trailing bytes are ignored. Peer bytes therefore reach it only through the `ganbaru-sync` text module, which scans every update against typed limits, admits only text content under one root, and bounds the merged state. Upgrades repeat this review against the decoder source.
 
-smallvec is held at 1.16.3, the last release published by its Servo maintainers. Later 1.16 releases come from a new publisher after the repository moved, with a large reformatting diff; move past 1.16.3 once that maintainership has an established record and the diff is reviewed.
+smallvec is held at 1.16.3 in `Cargo.lock`, the last release published by its Servo maintainers; a broad `cargo update` would lift it, so restore it with `cargo update -p smallvec --precise 1.16.3` until the hold ends. Later 1.16 releases come from a new publisher after the repository moved, with a large reformatting diff; move past 1.16.3 once that maintainership has an established record and the diff is reviewed.
 
 ## Bundled SQLite
 

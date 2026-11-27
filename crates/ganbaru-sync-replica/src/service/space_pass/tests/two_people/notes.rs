@@ -723,9 +723,8 @@ fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal
 }
 
 /// Can comment allows comments under the commenter's own name only: block edits, a comment
-/// forged in Alice's name, and an edit of Alice's comment never land on her replica, while an
-/// honest reply after them still does. A rewritten anchor of Alice's thread is the one write a
-/// commenter may make to a row Alice created, see the step's recorded limit.
+/// forged in Alice's name, an edit of Alice's comment, and a move of her thread's anchor never
+/// land on her replica, while an honest reply after them still does.
 #[test]
 fn notes_page_commenter_writes_only_its_own_comments() {
     block_on(|| async {
@@ -825,9 +824,11 @@ fn notes_page_commenter_writes_only_its_own_comments() {
         .fetch_one(&alice.device.pool)
         .await
         .expect("read the anchor");
-        // The anchor row carries no author, so its rule is `comment` alone: a commenter may
-        // move the highlight of any thread, attributed to its device and reversible.
-        assert_eq!(anchor, (7, 12, "notes".to_string()));
+        assert_eq!(
+            anchor,
+            (0, 6, "Shared".to_string()),
+            "only the thread's creator or an editor moves its anchor"
+        );
     });
 }
 

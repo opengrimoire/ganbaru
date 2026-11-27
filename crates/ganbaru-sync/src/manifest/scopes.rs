@@ -649,7 +649,21 @@ pub const NOTES: &[TableScope] = &[
             .editor("resolved_by")
             .deleted_with(Capability::ManageSpace),
     ),
-    under(notes::ANCHORS_TABLE, &[Parent::Key], COMMENT),
+    // Only the thread's creator, or an editor, moves the text a thread highlights.
+    under(
+        notes::ANCHORS_TABLE,
+        &[Parent::Key],
+        COMMENT
+            .creator_columns(&[
+                "block_id",
+                "start_offset",
+                "end_offset",
+                "anchor_text",
+                "prefix_text",
+                "suffix_text",
+            ])
+            .deleted_with(Capability::EditNotes),
+    ),
     under(
         notes::COMMENTS_TABLE,
         &[column("thread_id")],

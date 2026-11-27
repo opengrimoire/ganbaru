@@ -148,8 +148,23 @@ impl AssetRecording {
     }
 }
 
+/// SQL condition, over a `notes_assets` row aliased `a` and the table id bound as `?1`, true for
+/// an unverified derived row: one a shared-space reference recorded on apply (imported, its
+/// bytes never read here, never captured, and never published), whose content is another
+/// person's claim rather than this vault's.
+const UNVERIFIED_DERIVED_ASSET: &str = "a.source_type = 'imported'
+    AND a.storage_state = 'missing'
+    AND NOT EXISTS (SELECT 1 FROM sync_rows WHERE table_id = ?1 AND row_key = a.id)
+    AND NOT EXISTS (SELECT 1 FROM sync_capture WHERE table_id = ?1 AND row_key = a.id)";
+
+fn assets_table_param() -> i64 {
+    i64::from(ganbaru_sync::manifest::vault::notes::ASSETS_TABLE.0)
+}
+
 /// Records the asset row a shared-space reference names when this vault holds no row under its
-/// id or path. A reference that fails validation records nothing.
+/// id or path. A reference that fails validation records nothing. The row starts missing, since
+/// its bytes have not been read here; reading verified bytes marks it available, and a local
+/// write of the same bytes replaces it, see [`upsert_managed_asset_tx`].
 async fn derive_shared_asset_tx(
     tx: &mut Transaction<'_, Sqlite>,
     id: &str,
@@ -172,7 +187,7 @@ async fn derive_shared_asset_tx(
             id, asset_path, kind, source_type, original_name, content_type, byte_size, sha256,
             storage_state, missing_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
          ON CONFLICT DO NOTHING",
     )
     .bind(id)
@@ -188,7 +203,7 @@ async fn derive_shared_asset_tx(
     .bind(derived.content_type.trim())
     .bind(derived.byte_size)
     .bind(derived.sha256.trim())
-    .bind(derived.storage_state)
+    .bind(ASSET_STATE_MISSING)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("record shared notes asset: {e}"))?;
@@ -332,6 +347,7 @@ pub async fn upsert_managed_asset_tx(
             asset_path: relative_path.to_string(),
         });
     }
+    let replaced = replace_unverified_derived_tx(tx, &id, &asset).await?;
     let row = sqlx::query(
         "INSERT INTO notes_assets (
             id,
@@ -374,6 +390,16 @@ pub async fn upsert_managed_asset_tx(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| format!("record notes asset: {e}"))?;
+    if replaced {
+        // Deleting the derived row dropped the references other rows held to it. Refreshing
+        // them records assets again, so this call is boxed to bound the recursive future.
+        Box::pin(crate::sync_apply::refresh_after_apply(
+            tx,
+            ganbaru_sync::manifest::vault::notes::ASSETS_TABLE,
+            std::slice::from_ref(&id),
+        ))
+        .await?;
+    }
     Ok(ManagedAssetRecord {
         id: row
             .try_get("id")
@@ -382,6 +408,52 @@ pub async fn upsert_managed_asset_tx(
             .try_get("asset_path")
             .map_err(|e| format!("read notes asset path: {e}"))?,
     })
+}
+
+/// Removes the unverified derived row under `id` when a local write of verified bytes describes
+/// them otherwise, so the local path, content type, and size replace another person's claim.
+/// The row was never captured or published, so the local insert that follows seals as its
+/// creation. Returns whether a row was removed.
+async fn replace_unverified_derived_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    asset: &ManagedAssetWrite<'_>,
+) -> Result<bool, String> {
+    let sql = format!(
+        "DELETE FROM notes_assets AS a
+         WHERE a.id = ?2 AND {UNVERIFIED_DERIVED_ASSET}
+           AND (a.asset_path IS NOT ?3 OR a.content_type IS NOT ?4 OR a.byte_size IS NOT ?5)"
+    );
+    let removed = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(assets_table_param())
+        .bind(id)
+        .bind(asset.relative_path.trim())
+        .bind(asset.content_type.trim())
+        .bind(asset.byte_size)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("replace derived notes asset: {e}"))?;
+    Ok(removed.rows_affected() > 0)
+}
+
+/// Deletes the unverified derived asset rows that no reference or project history pin names
+/// any more, so references churned through a shared space leave no rows behind. A reference
+/// that returns derives its row again.
+pub(crate) async fn prune_unverified_derived_assets(
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<(), String> {
+    let sql = format!(
+        "DELETE FROM notes_assets AS a
+         WHERE {UNVERIFIED_DERIVED_ASSET}
+           AND NOT EXISTS (SELECT 1 FROM notes_asset_references WHERE asset_id = a.id)
+           AND NOT EXISTS (SELECT 1 FROM notes_project_history_asset_pins WHERE asset_id = a.id)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(assets_table_param())
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| format!("prune derived notes assets: {e}"))?;
+    Ok(())
 }
 
 /// Records whether the file of the asset row a reference to `relative_path` names is present.

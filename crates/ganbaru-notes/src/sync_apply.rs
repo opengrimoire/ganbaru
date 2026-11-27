@@ -13,8 +13,11 @@
 //! of the search and link indexes so the next read rebuilds them, queues history snapshots of
 //! the touched pages in `notes_page_history_pending`, queues the
 //! changed page and block keys for structure repair in `notes_sync_repair_pending`, and reports
-//! every changed row under its table name. It writes only device-local rows and hook-derived
-//! columns, which sync never captures.
+//! every changed row under its table name. It writes device-local rows and hook-derived
+//! columns, which sync never captures, and one kind of replicated-table row: a reference homed
+//! in a shared space that names a file this vault has no row for records an imported
+//! `notes_assets` row, missing until its bytes are read, which is never captured, is replaced
+//! by a local write of the same bytes, and is deleted once no reference names it.
 
 use crate::assets::AssetRecording;
 use crate::block_storage::compose_block_content;
@@ -185,6 +188,7 @@ pub async fn refresh_after_apply(
         stamp_assets(conn, keys).await?;
         refresh_asset_owners(conn, keys).await?;
     }
+    crate::assets::prune_unverified_derived_assets(conn).await?;
     invalidate_indexes(conn).await
 }
 

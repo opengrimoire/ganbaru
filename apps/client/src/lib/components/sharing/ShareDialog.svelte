@@ -240,7 +240,7 @@
 
   function stopSharing(): void {
     void confirmThen(
-      { title: t("collaboration.share.confirm.stop"), message: t("collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
+      { title: t("collaboration.share.confirm.stop"), message: t(kind === "project" ? "collaboration.share.confirm.stopMessageProject" : "collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
       { kind: "stopSharing" },
     );
   }
@@ -315,6 +315,7 @@
       {#if desktopActions && isPrivate && shareBlock === null && summaryRead !== null && choice !== null}
         <ShareFirstShare
           summary={summaryRead}
+          project={kind === "project"}
           {choice}
           membership={sharing.membership}
           disabled={sharing.busy}

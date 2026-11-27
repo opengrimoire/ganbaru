@@ -12,10 +12,12 @@
   /**
    * What a private item shows above the invite field: one line saying what sharing it includes, and, for an item inside
    * a shared parent, who can open it once shared. Like Google Docs' general access row, the choice sits in one quiet
-   * picker, and its fixed nature is said once in the picker's description.
+   * picker, and its fixed nature is said once in the picker's description. A project also says what stays private and
+   * lists the items inside it that were shared on their own, with what sharing the project does to each.
    */
   let {
     summary,
+    project,
     choice,
     membership,
     disabled,
@@ -23,6 +25,7 @@
     onRetrySummary,
   }: {
     summary: SummaryRead;
+    project: boolean;
     choice: FoundingChoice;
     membership: ChildMembership;
     disabled: boolean;
@@ -71,6 +74,22 @@
       <p class="text-panel-detail text-muted-foreground">
         {t("collaboration.share.summary.outsideLinks", summary.summary.outsideLinks, formatNumber(localization.locale, summary.summary.outsideLinks))}
       </p>
+    {/if}
+    {#if project}
+      <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.notShared")}</p>
+    {/if}
+    {#if summary.summary.earlierShares.length > 0}
+      <div class="flex flex-col gap-1">
+        <h3 class="menu-label -mx-2">{t("collaboration.share.summary.earlierHeading")}</h3>
+        <ul class="flex flex-col gap-1">
+          {#each summary.summary.earlierShares as earlier (`${earlier.kind}:${earlier.rootKey}`)}
+            <li class="flex min-w-0 flex-col">
+              <span class="truncate text-panel-detail">{earlier.title}</span>
+              <span class="text-panel-detail text-muted-foreground">{t(`collaboration.share.summary.earlier.${earlier.effect}`)}</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
     {/if}
   {/if}
 

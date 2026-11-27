@@ -507,6 +507,43 @@ export interface ShareSummary {
   assetBytes: number;
   /** Whether the count stopped before reading everything, so each count is a lower bound. */
   capped: boolean;
+  /** For a project, the items inside it that were shared on their own earlier, and what sharing the project does to each. */
+  earlierShares: EarlierShare[];
+}
+
+/** What sharing a whole project does to an item inside it that was shared on its own earlier. */
+export const EARLIER_SHARE_EFFECTS = ["joins", "kept_separate", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
+export type EarlierShareEffect = (typeof EARLIER_SHARE_EFFECTS)[number];
+
+/** An item inside a project that was shared on its own before the project. */
+export interface EarlierShare {
+  kind: SharedScopeKind;
+  rootKey: string;
+  title: string;
+  /** How many people other than the owner hold access to it. */
+  others: number;
+  effect: EarlierShareEffect;
+}
+
+/** Most earlier shares a project lists, as the backend bounds them. */
+export const MAX_EARLIER_SHARES = 200;
+
+function readEarlierShare(value: unknown, label: string): EarlierShare {
+  const record = readRecord(value, label);
+  return {
+    kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    title: readString(record.title, `${label}.title`),
+    others: readNonNegativeSafeInteger(record.others, `${label}.others`),
+    effect: readEnum(record.effect, EARLIER_SHARE_EFFECTS, `${label}.effect`),
+  };
+}
+
+/** Reads the earlier shares of a project, refusing more than a project lists. */
+export function parseEarlierShares(value: unknown, label = "earlier shares"): EarlierShare[] {
+  const shares = readArray(value, label, readEarlierShare);
+  if (shares.length > MAX_EARLIER_SHARES) throw new Error(`${label} lists more than ${MAX_EARLIER_SHARES} shares`);
+  return shares;
 }
 
 const MAX_HUE = 359;
@@ -583,6 +620,7 @@ export function parseShareSummary(value: unknown): ShareSummary {
     files: readNonNegativeSafeInteger(record.files, "share summary.files"),
     assetBytes: readNonNegativeSafeInteger(record.assetBytes, "share summary.assetBytes"),
     capped: readBoolean(record.capped, "share summary.capped"),
+    earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "share summary.earlierShares"),
   };
 }
 
@@ -678,9 +716,15 @@ export function listSharedScopes(): Promise<SharedScope[]> {
   return invokeCollaboration("collaboration_shared_scopes", parseSharedScopes);
 }
 
-/** Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. */
-export function shareScope(scope: ScopeRef): Promise<void> {
-  return invokeCollaborationChange("collaboration_share", () => undefined, { scope: scopeArg(scope) });
+/**
+ * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. Sharing a project
+ * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each.
+ */
+export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<EarlierShare[]> {
+  return invokeCollaborationChange("collaboration_share", (value) => parseEarlierShares(value), {
+    scope: scopeArg(scope),
+    keepSeparate: keepSeparate.map(scopeArg),
+  });
 }
 
 /** What the invitation offers the invitee. */

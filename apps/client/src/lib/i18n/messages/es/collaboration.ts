@@ -45,6 +45,16 @@ export const collaboration = {
         count === 1
           ? `${text} enlace apunta fuera de lo compartido, así que otros lo ven como "Sin acceso"`
           : `${text} enlaces apuntan fuera de lo compartido, así que otros los ven como "Sin acceso"`,
+      notShared: "Los archivos de su carpeta de trabajo, los eventos del Calendario y el historial del temporizador siguen siendo privados",
+      earlierHeading: "Compartidos por separado",
+      earlier: {
+        joins: "Se une al proyecto y sus personas conservan el acceso",
+        kept_separate: "Se queda solo con sus personas",
+        not_owner: "Se queda como está porque es de otra persona",
+        anchored_elsewhere: "Se queda como está porque se compartió desde otra computadora",
+        has_child_spaces: "Se queda como está porque contiene elementos compartidos por separado",
+        not_joined: "No se pudo unir al proyecto, así que se queda como está",
+      },
     },
     invite: {
       label: "Agregar personas",
@@ -117,6 +127,7 @@ export const collaboration = {
       transferConfirm: "Enviar oferta",
       stop: "¿Dejar de compartir?",
       stopMessage: "Los demás pierden el acceso.",
+      stopMessageProject: "Los demás pierden el acceso, y los elementos compartidos por separado siguen compartidos con sus personas.",
       stopConfirm: "Dejar de compartir",
     },
     generalAccess: {

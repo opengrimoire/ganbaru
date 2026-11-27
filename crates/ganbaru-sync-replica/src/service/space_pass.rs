@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod child_enrollment;
 mod enrollment;
 #[cfg(desktop)]
 mod follow_anchor;
@@ -461,6 +462,8 @@ pub(super) struct Spaces {
     turn: usize,
     /// Captures the seals of the last pass left in the vault.
     leftover: u64,
+    /// When each child space this device asks to enroll in may be asked again.
+    child_backoff: child_enrollment::ChildBackoff,
 }
 
 /// A session of the shared space `ctx` over the pool of the vault session `personal`.
@@ -712,6 +715,7 @@ impl Spaces {
         // this pass may bind in.
         #[cfg(desktop)]
         let mut sequencing = BTreeSet::new();
+        let held = contexts.clone();
         for (index, ctx) in contexts.into_iter().enumerate() {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
@@ -751,6 +755,22 @@ impl Spaces {
                     state.status.report(error);
                 }
             }
+        }
+        // A child the parent's log binds is enrolled in after the parent's pass applied what its
+        // anchor holds, and a child imported here joins the contexts of the next pass.
+        match child_enrollment::run(
+            personal,
+            manager,
+            links,
+            options.records,
+            &held,
+            &ended,
+            &mut self.child_backoff,
+        )
+        .await
+        {
+            Ok(imported) => more |= imported,
+            Err(error) => eprintln!("sync: enroll in child spaces: {error}"),
         }
         #[cfg(desktop)]
         {
@@ -1263,7 +1283,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         Ok(read_head(self.session).await?.records != before)
     }
 
-    /// Removes from the space a device of its owner that the parent's selected log removed,
+    /// Removes from the space a device that the parent's selected log removed,
     /// signed with this anchor's admin key, so a device removed from the personal space leaves
     /// every shared space it joined. One removal per pass, since the key epoch it opens seals
     /// before another entry may follow; a rejection that waits leaves it for a later pass.
@@ -1322,12 +1342,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             Ok(_) => Ok(true),
             Err(rejection) if !crate::outbox::is_final(rejection) => Ok(false),
             Err(rejection) => Err(format!(
-                "remove a device the personal space removed: {rejection}"
+                "remove a device the parent space removed: {rejection}"
             )),
         }
     }
 
-    /// Removes the owner's devices the parent removed, mirrors the parent's people into the
+    /// Removes the devices the parent removed, mirrors the parent's people into the
     /// space, and ends the grants whose end dates passed, when this device anchors the space,
     /// may sequence, and the space moves operations. Returns whether an entry was sealed or
     /// mirrored grants remain for the next pass.

@@ -11,7 +11,8 @@ pub(crate) use restore::{read_only_uri, repair_foreign_keys};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
     AdminPublicKey, Digest32, EncryptionPublicKey, Envelope, GroupId, RecoveryPublicKeys, Seq,
-    SignedCharter, SpaceId, TableId, Value, VersionVector, WriterId, WriterPublicKey,
+    SignedCharter, SpaceId, SpaceMembership, TableId, Value, VersionVector, WriterId,
+    WriterPublicKey,
 };
 use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection};
 use std::collections::BTreeSet;
@@ -165,6 +166,44 @@ pub async fn staged_shared_spaces(
     Ok(spaces)
 }
 
+/// The spaces `conn` records under `space`, the space itself left out, each paired with the
+/// space it is recorded under and listed after every space above it, whatever their state or
+/// charter. The walk stops at the deepest nesting a bind records.
+pub async fn descendant_spaces(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Vec<(SpaceId, SpaceId)>> {
+    let mut found = Vec::new();
+    let mut level = vec![space];
+    for _ in 0..crate::bind::MAX_SPACE_DEPTH {
+        let mut next = Vec::new();
+        for parent in &level {
+            let children: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT space_id FROM sync_spaces WHERE parent_space_id = ? ORDER BY space_id",
+            )
+            .bind(parent.as_bytes().as_slice())
+            .fetch_all(&mut *conn)
+            .await?;
+            for child in children {
+                let child =
+                    SpaceId::from_slice(&child).ok_or_else(|| corrupt("child space id length"))?;
+                if child != space
+                    && !found.iter().any(|(seen, _)| *seen == child)
+                    && !next.iter().any(|(seen, _)| *seen == child)
+                {
+                    next.push((child, *parent));
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        found.extend(next.iter().copied());
+        level = next.into_iter().map(|(child, _)| child).collect();
+    }
+    Ok(found)
+}
+
 /// The charter digests the binds of `parent` name for `child`, as the derived bind rows hold
 /// them. Read after the parent's log is verified, these are the charters it vouches for.
 pub async fn bound_charter_digests(
@@ -184,6 +223,56 @@ pub async fn bound_charter_digests(
         .into_iter()
         .map(|digest| {
             Digest32::try_from(digest.as_slice()).map_err(|_| corrupt("bind charter digest length"))
+        })
+        .collect()
+}
+
+/// A child space the selected log of a parent binds, as this replica records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundChild {
+    /// The child space.
+    pub space: SpaceId,
+    /// Who belongs to the child, as its bind declared.
+    pub membership: SpaceMembership,
+    /// The charter digest the bind names.
+    pub charter_digest: Digest32,
+    /// Whether this replica installed the child's charter.
+    pub chartered: bool,
+}
+
+/// The child spaces `conn` records under `parent` that the parent's selected log binds, one per
+/// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with a membership this build does not know
+/// fails as corrupt.
+pub async fn bound_children(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+) -> SyncResult<Vec<BoundChild>> {
+    let rows: Vec<(Vec<u8>, String, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT space.space_id, space.membership, bind.charter_digest, space.charter IS NOT NULL
+         FROM sync_binds bind
+         JOIN sync_spaces space
+           ON space.space_id = bind.child_space_id AND space.parent_space_id = bind.space_id
+         WHERE bind.space_id = ? AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void'
+         ORDER BY bind.revision",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(space, membership, digest, chartered)| {
+            let membership = match membership.as_str() {
+                "inherit" => SpaceMembership::Inherit,
+                "explicit" => SpaceMembership::Explicit,
+                _ => return Err(corrupt("child space membership")),
+            };
+            Ok(BoundChild {
+                space: SpaceId::from_slice(&space)
+                    .ok_or_else(|| corrupt("child space id length"))?,
+                membership,
+                charter_digest: Digest32::try_from(digest.as_slice())
+                    .map_err(|_| corrupt("bind charter digest length"))?,
+                chartered,
+            })
         })
         .collect()
 }

@@ -22,7 +22,7 @@ pub use sync::{
 pub use sync::{MAX_MEMBER_ENDPOINTS, MAX_SYNC_RECORDS, MemberEndpoint, SYNC_RECORD_CLASSES};
 pub use sync::{MAX_SYNC_CHECKPOINT_BYTES, MAX_SYNC_SPACES, SPACE_DIGEST_BYTES, SyncSpaceHead};
 
-pub const PROTOCOL_VERSION: u16 = 21;
+pub const PROTOCOL_VERSION: u16 = 22;
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 /// Frame bound before the peer presents a linked certificate. Enrollment (with its 8 KiB
 /// certificate) and contact requests fit well inside it.
@@ -524,6 +524,17 @@ pub enum ControlMessage {
         device_id: String,
         proposal: String,
     },
+    /// Authenticated: a member of the parent space `space_id` asks its anchor to enroll the
+    /// requesting device in a child space the parent's log binds. `proposal` is a `PersonDevice`
+    /// proposal for the child, signed by the certified device key, whose certificate the
+    /// member's person signed for the requesting device. [`Self::SyncProposed`] answers it,
+    /// with the enrolling revision when the child already enrolls the device.
+    SyncChildEnroll {
+        protocol_version: u16,
+        space_id: String,
+        device_id: String,
+        proposal: String,
+    },
     /// The revision that holds the proposal, or the wire value of the rejection.
     SyncProposed {
         revision: Option<u64>,
@@ -762,6 +773,11 @@ impl ControlMessage {
                 ..
             }
             | Self::SyncPropose {
+                space_id,
+                device_id,
+                ..
+            }
+            | Self::SyncChildEnroll {
                 space_id,
                 device_id,
                 ..
@@ -1191,6 +1207,12 @@ impl ControlMessage {
                 sync::validate_checkpoint_chunk(*size, digest, data)?;
             }
             Self::SyncPropose {
+                protocol_version,
+                space_id,
+                device_id,
+                proposal,
+            }
+            | Self::SyncChildEnroll {
                 protocol_version,
                 space_id,
                 device_id,

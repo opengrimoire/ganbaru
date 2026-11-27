@@ -1855,3 +1855,6 @@ fn a_narrowed_candidate_is_refused_before_and_after_the_offer() {
         assert_eq!(view.anchor_device_id, ALICE);
     });
 }
+
+#[cfg(desktop)]
+mod child_enrollment;

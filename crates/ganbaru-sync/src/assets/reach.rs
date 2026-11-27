@@ -90,9 +90,10 @@ impl Engine {
         Ok(assets)
     }
 
-    /// Every distinct asset the live versions of `rows` reference, as table id and key, ordered
-    /// by class name, digest, content type, and size. Empty unless the reach index was built
-    /// under the engine's asset groups.
+    /// Every distinct asset the live versions of `rows`, as table id and key, reference,
+    /// ordered by class name, digest, content type, and size. One query reads the references of
+    /// every row, which it takes as one JSON array. Empty unless the reach index was built under
+    /// the engine's asset groups.
     pub(crate) async fn row_assets(
         &self,
         conn: &mut SqliteConnection,
@@ -101,28 +102,29 @@ impl Engine {
         if rows.is_empty() || !self.asset_index_current(conn).await? {
             return Ok(Vec::new());
         }
+        let wanted = serde_json::to_string(rows)
+            .map_err(|error| corrupt(format!("encode the rows to read assets of: {error}")))?;
+        let indexed = sqlx::query(
+            "SELECT DISTINCT a.class, a.sha256, a.content_type, a.byte_size
+             FROM json_each(?) w
+             JOIN sync_version_assets a ON a.table_id = json_extract(w.value, '$[0]')
+                 AND a.row_key = json_extract(w.value, '$[1]')
+             JOIN sync_rows r ON r.table_id = a.table_id AND r.row_key = a.row_key
+             WHERE r.state = 'live'",
+        )
+        .bind(wanted)
+        .fetch_all(&mut *conn)
+        .await?;
         let mut found = std::collections::BTreeMap::new();
-        for (table, key) in rows {
-            let indexed = sqlx::query(
-                "SELECT DISTINCT a.class, a.sha256, a.content_type, a.byte_size
-                 FROM sync_version_assets a
-                 JOIN sync_rows r ON r.table_id = a.table_id AND r.row_key = a.row_key
-                 WHERE a.table_id = ? AND a.row_key = ? AND r.state = 'live'",
-            )
-            .bind(table)
-            .bind(key)
-            .fetch_all(&mut *conn)
-            .await?;
-            for row in indexed {
-                let asset = self.indexed_asset(&row)?;
-                let order = (
-                    asset.class.name,
-                    asset.sha256.clone(),
-                    asset.content_type.clone(),
-                    asset.byte_size,
-                );
-                found.insert(order, asset);
-            }
+        for row in indexed {
+            let asset = self.indexed_asset(&row)?;
+            let order = (
+                asset.class.name,
+                asset.sha256.clone(),
+                asset.content_type.clone(),
+                asset.byte_size,
+            );
+            found.insert(order, asset);
         }
         Ok(found.into_values().collect())
     }

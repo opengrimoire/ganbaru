@@ -1900,11 +1900,23 @@ pub enum ProposalRejection {
     SpaceClosed,
     /// The entry closes the space while a person other than the owner still holds a grant.
     PeopleRemain,
+    /// A child enrollment comes from a device whose person is not a member of the parent space.
+    NotParentMember,
+    /// A child enrollment certifies a device other than the requesting one, or keys the parent
+    /// space does not hold for it.
+    NotOwnDevice,
+    /// A child enrollment is signed by a key other than the certified device key.
+    AuthorNotDevice,
+    /// A child enrollment names a space or charter the parent space's selected log does not
+    /// bind.
+    ChildNotBound,
+    /// A child enrollment comes from a person a child with its own member list does not admit.
+    NotListed,
 }
 
 impl ProposalRejection {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 32] = [
         Self::NotAnchor,
         Self::WrongSpace,
         Self::NotAdmin,
@@ -1932,6 +1944,11 @@ impl ProposalRejection {
         Self::NamesOwner,
         Self::SpaceClosed,
         Self::PeopleRemain,
+        Self::NotParentMember,
+        Self::NotOwnDevice,
+        Self::AuthorNotDevice,
+        Self::ChildNotBound,
+        Self::NotListed,
     ];
 
     /// Wire value.
@@ -1964,6 +1981,11 @@ impl ProposalRejection {
             Self::NamesOwner => 24,
             Self::SpaceClosed => 25,
             Self::PeopleRemain => 26,
+            Self::NotParentMember => 27,
+            Self::NotOwnDevice => 28,
+            Self::AuthorNotDevice => 29,
+            Self::ChildNotBound => 30,
+            Self::NotListed => 31,
         }
     }
 
@@ -2002,6 +2024,11 @@ impl ProposalRejection {
             Self::NamesOwner => "names_owner",
             Self::SpaceClosed => "space_closed",
             Self::PeopleRemain => "people_remain",
+            Self::NotParentMember => "not_parent_member",
+            Self::NotOwnDevice => "not_own_device",
+            Self::AuthorNotDevice => "author_not_device",
+            Self::ChildNotBound => "child_not_bound",
+            Self::NotListed => "not_listed",
         }
     }
 }

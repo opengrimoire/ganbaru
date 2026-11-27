@@ -505,6 +505,8 @@ export interface ShareSummary {
   files: number;
   /** Total size in bytes of the files and images that would be shared. */
   assetBytes: number;
+  /** Whether the count stopped before reading everything, so each count is a lower bound. */
+  capped: boolean;
 }
 
 const MAX_HUE = 359;
@@ -580,6 +582,7 @@ export function parseShareSummary(value: unknown): ShareSummary {
     channels: readNonNegativeSafeInteger(record.channels, "share summary.channels"),
     files: readNonNegativeSafeInteger(record.files, "share summary.files"),
     assetBytes: readNonNegativeSafeInteger(record.assetBytes, "share summary.assetBytes"),
+    capped: readBoolean(record.capped, "share summary.capped"),
   };
 }
 

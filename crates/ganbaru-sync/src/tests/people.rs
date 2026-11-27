@@ -763,6 +763,130 @@ fn an_inheriting_child_mirrors_the_parent_people_and_keeps_the_broadest_grant() 
     });
 }
 
+async fn end_parent_removed(
+    anchor: &mut Replica,
+    child: &mut Shared,
+) -> Result<Vec<u64>, ProposalRejection> {
+    let ctx: SpaceContext = child.ctx.clone();
+    anchor
+        .engine
+        .end_parent_removed(
+            &mut anchor.conn,
+            &ctx,
+            &mut child.anchor.local(),
+            anchor.now_ms,
+            &mut || [8; 32],
+        )
+        .await
+        .unwrap()
+}
+
+/// A person the parent removes loses the direct grant they hold in the child too, so admitting
+/// them to the parent again gives back only what the child inherits; a guest the parent never
+/// named keeps their direct grant, and only the child's anchor ends one.
+#[test]
+fn a_parent_removal_ends_the_direct_grant_in_the_child() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 621).await;
+        let owner = anchor_device_key(&person());
+        let mut child = inheriting_child(&mut anchor, 66).await;
+        let space = child.ctx.space;
+        let ctx = child.ctx.clone();
+        let holder = guest(0x6c);
+        let holder_key = holder.public_key();
+        let visitor = guest(0x6d);
+        let visitor_key = visitor.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        let channels = Capabilities::COMMENT.union(Capabilities::MANAGE_CHANNELS);
+        propose(&mut anchor, &owner, admit(&holder_key, edit, None))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        for person in [&holder_key, &visitor_key] {
+            let direct = signed_in(
+                space,
+                child.charter,
+                &owner,
+                now(&anchor),
+                admit(person, channels, None),
+            );
+            anchor
+                .engine
+                .sequence_proposal(
+                    &mut anchor.conn,
+                    &ctx,
+                    &direct,
+                    [7; 32],
+                    &mut child.anchor.local(),
+                    anchor.now_ms,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(
+            end_parent_removed(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+
+        propose(&mut anchor, &owner, remove_person(&holder_key))
+            .await
+            .unwrap();
+        let refused = anchor
+            .engine
+            .end_parent_removed(
+                &mut anchor.conn,
+                &ctx,
+                &mut child.writer.local(),
+                anchor.now_ms,
+                &mut || [8; 32],
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused, Err(ProposalRejection::NotAnchor));
+        // The mirror takes the inherited grant first, and a later pass the direct one.
+        assert_eq!(
+            end_parent_removed(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        anchor.now_ms += 1;
+        assert_eq!(
+            end_parent_removed(&mut anchor, &mut child)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let (direct, inherited, removed) = person_row(&mut anchor, space, &holder_key).await;
+        assert_eq!((direct, inherited), (None, None));
+        assert!(removed.is_some(), "the person leaves the child");
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(channels.bits())), None, None),
+            "a guest the parent never named keeps their grant"
+        );
+        assert_eq!(
+            end_parent_removed(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+
+        // Admitted to the parent again, the person gets only the inherited grant back.
+        propose(&mut anchor, &owner, admit(&holder_key, edit, None))
+            .await
+            .unwrap();
+        assert_eq!(
+            end_parent_removed(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (None, Some(i64::from(edit.bits())), None)
+        );
+    });
+}
+
 pub(super) async fn end_expired(
     replica: &mut Replica,
     now_ms: u64,
@@ -1207,6 +1331,25 @@ fn a_pending_person_removal_lists_every_device_of_the_person() {
             .await
             .unwrap();
         assert_eq!(pending, ["holder.desktop", "holder.laptop"]);
+        // As the parent of a child, this chain no longer vouches for a device the waiting
+        // removal names, though its key epoch has not sealed the removal yet.
+        let selected = crate::authorization::select(&mut member.conn, ctx.space)
+            .await
+            .unwrap()
+            .unwrap();
+        let certificate = DeviceCertificate {
+            person_key: holder.public_key(),
+            device_id: "holder.desktop".to_owned(),
+            device_key: device_key(&holder, 1).public_key(),
+            tls_fingerprint: tls_digest(&tls_identity_at(101).0),
+            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+            device_kind: DeviceKind::Desktop,
+            issued_at_ms: 1,
+        };
+        assert_eq!(
+            selected.state.vouches_for(&certificate),
+            Err(ProposalRejection::DeviceRemoved)
+        );
         let head = view(&mut member).await;
         assert_eq!(head.pending_removal.as_deref(), Some("holder.desktop"));
         let anchor_ctx = anchor.ctx.clone();

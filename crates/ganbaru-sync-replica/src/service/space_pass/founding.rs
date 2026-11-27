@@ -9,7 +9,7 @@ use crate::now_ms;
 use crate::records::RecordExchange;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
-use crate::writer::{ActiveWriter, ensure_device_key};
+use crate::writer::{ActiveWriter, KeptFounding, ensure_device_key};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{AuthorizationView, SpaceContext};
@@ -39,13 +39,13 @@ pub(in crate::service) struct ChildOf {
 
 /// The log that sequences the bind of a new space: the personal log with its writer, or the
 /// log of a shared space this device anchors, whose writer the pass over shared spaces holds.
-enum BindIn<'w> {
+pub(super) enum BindIn<'w> {
     Personal(&'w mut ActiveWriter),
     Shared(ChildOf),
 }
 
 /// The log a bind is sequenced in, as [`Spaces::found`] reads it before anything is proposed.
-struct BindLog {
+pub(super) struct BindLog {
     space: SpaceId,
     charter: Digest32,
     admin: AdminKeyPair,
@@ -53,7 +53,8 @@ struct BindLog {
 }
 
 impl Spaces {
-    /// Founds the requested shared spaces under the personal space and answers each request
+    /// Resumes the foundings a failure or crash cut short, see [`Self::resume_foundings`], then
+    /// founds the requested shared spaces under the personal space and answers each request
     /// with the charter of its space.
     pub(in crate::service) async fn found_requested<H: SyncHost>(
         &mut self,
@@ -63,6 +64,7 @@ impl Spaces {
         records: &RecordExchange,
         requests: Vec<SharedSpaceRequest>,
     ) {
+        self.resume_foundings(personal, manager, records).await;
         for request in requests {
             let outcome = match writer.as_mut() {
                 Some(active) => {
@@ -119,7 +121,7 @@ impl Spaces {
     /// the bind, and the membership the bind gives. A shared log must name this device its
     /// anchor and `person` its owner, and must not be closed, which is checked before any key
     /// of the new space exists.
-    async fn bind_log<H: SyncHost>(
+    pub(super) async fn bind_log<H: SyncHost>(
         personal: &Session<'_, H>,
         personal_view: &AuthorizationView,
         own_device_id: &str,
@@ -298,28 +300,170 @@ impl Spaces {
         charter.anchor_admin_key = admin.public_key();
         let charter =
             sign_charter(&charter, &person).map_err(|error| format!("sign charter: {error}"))?;
-        let ctx = SpaceContext {
-            space: charter.charter.space,
-            person_key: personal.ctx.person_key,
-        };
+        // The charter is kept before the bind names its digest, so a founding cut short after
+        // the bind resumes with this charter, see [`Self::resume_foundings`].
+        let files = personal.files.space(&charter.charter.space);
+        let kept = charter.clone();
+        blocking(move || files.write_founding(&kept)).await?;
+        #[cfg(test)]
+        let cut_key = root.key.as_str().to_string();
         let bind = authority::propose(
             log.space,
             log.charter,
             &log.admin,
             Entry::ChildSpace(ChildSpace {
                 charter_digest: charter.hash(),
-                space: ctx.space,
+                space: charter.charter.space,
                 root,
                 membership: log.membership,
             }),
             now,
         )?;
+        #[cfg(test)]
+        cut::at(&cut::BEFORE_BIND, &cut_key)?;
         self.sequence_bind(personal, bind_in, &bind, now).await?;
+        #[cfg(test)]
+        cut::at(&cut::AFTER_BIND, &cut_key)?;
+        self.finish_founding(personal, records, &own_device_id, &charter, now)
+            .await?;
+        Ok(charter)
+    }
+
+    /// Resumes every founding this device kept a charter for, see
+    /// [`SpaceFiles::write_founding`]. A kept charter whose bind the parent's selected log
+    /// holds finishes as [`Self::finish_founding`] does; one whose bind never committed, which
+    /// the founder sequences itself, is dropped, and the scope stays unshared for a new share.
+    /// A kept file that does not decode, or does not verify as this person's founding on this
+    /// device, cannot finish either, so it is dropped and reported once.
+    ///
+    /// [`SpaceFiles::write_founding`]: crate::writer::SpaceFiles::write_founding
+    pub(in crate::service) async fn resume_foundings<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        manager: &PairingManager,
+        records: &RecordExchange,
+    ) {
+        let files = personal.files.clone();
+        let stored = blocking(move || {
+            let mut stored = Vec::new();
+            for space in files.stored_spaces()? {
+                let space_files = files.space(&space);
+                if space_files.founding_path().exists() {
+                    stored.push(space_files);
+                }
+            }
+            Ok(stored)
+        })
+        .await;
+        let stored = match stored {
+            Ok(stored) => stored,
+            Err(error) => {
+                eprintln!("sync: list the foundings to resume: {error}");
+                return;
+            }
+        };
+        if stored.is_empty() {
+            return;
+        }
+        let own_device_id = match manager.device_id() {
+            Ok(id) => id,
+            Err(error) => {
+                eprintln!("sync: resume the foundings: {error}");
+                return;
+            }
+        };
+        for files in stored {
+            let space = *files.space_id();
+            if let Err(error) = self
+                .resume_founding(personal, records, &own_device_id, files)
+                .await
+            {
+                eprintln!("sync: resume the founding of {}: {error}", space.to_hex());
+            }
+        }
+    }
+
+    /// Resumes the founding whose charter `files` keeps, see [`Self::resume_foundings`].
+    async fn resume_founding<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        records: &RecordExchange,
+        own_device_id: &str,
+        files: crate::writer::SpaceFiles,
+    ) -> Result<(), String> {
+        let read = files.clone();
+        let charter = match blocking(move || read.read_founding()).await? {
+            KeptFounding::None => return Ok(()),
+            KeptFounding::Charter(charter) => *charter,
+            KeptFounding::Unusable(problem) => {
+                drop_founding(files).await?;
+                return Err(problem);
+            }
+        };
+        let space = *files.space_id();
+        let parent = match &charter.charter.kind {
+            SpaceKind::Shared { parent, .. }
+                if charter.charter.space == space
+                    && charter.charter.anchor_device_id == own_device_id
+                    && charter.verify(&personal.ctx.person_key).is_ok() =>
+            {
+                *parent
+            }
+            _ => {
+                drop_founding(files).await?;
+                return Err("the kept charter is not a founding of this device".to_string());
+            }
+        };
+        let bound = {
+            let mut conn = acquire(&personal.pool).await?;
+            ganbaru_sync::local::bound_charter_digests(&mut conn, parent, space)
+                .await
+                .map_err(|error| format!("read the binds of the parent: {error}"))?
+                .contains(&charter.hash())
+        };
+        if bound {
+            let now = now_ms()?;
+            return self
+                .finish_founding(personal, records, own_device_id, &charter, now)
+                .await;
+        }
+        drop_founding(files).await
+    }
+
+    /// Finishes founding the space of `charter`, which the parent's selected log binds: installs
+    /// the charter, enrolls every device the personal log holds that the space does not name
+    /// yet, opens the key epochs, names the recovery kit, and drops the kept charter. Each step
+    /// leaves what an earlier run did in place, so a founding cut short runs this again.
+    async fn finish_founding<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        records: &RecordExchange,
+        own_device_id: &str,
+        charter: &SignedCharter,
+        now: u64,
+    ) -> Result<(), String> {
+        let view = {
+            let mut conn = acquire(&personal.pool).await?;
+            personal
+                .engine
+                .authorization(&mut conn, &personal.ctx)
+                .await
+                .map_err(|error| format!("read sync authorization: {error}"))?
+                .ok_or_else(|| "the personal space has no selected log".to_string())?
+        };
+        let ctx = SpaceContext {
+            space: charter.charter.space,
+            person_key: personal.ctx.person_key,
+        };
+        let keys = personal.keys.clone();
+        let vault_id = personal.files.vault_id.clone();
+        let space = ctx.space;
+        let admin = blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await?;
         {
             let mut conn = acquire(&personal.pool).await?;
             personal
                 .engine
-                .install_charter(&mut conn, &ctx, &charter)
+                .install_charter(&mut conn, &ctx, charter)
                 .await
                 .map_err(|error| format!("install shared charter: {error}"))?;
         }
@@ -336,8 +480,24 @@ impl Spaces {
         };
         {
             let mut conn = acquire(&session.pool).await?;
+            let named: BTreeSet<String> = session
+                .engine
+                .authorization(&mut conn, &ctx)
+                .await
+                .map_err(|error| format!("read shared authorization: {error}"))?
+                .map(|founded| {
+                    founded
+                        .devices
+                        .into_iter()
+                        .map(|device| device.device_id)
+                        .collect()
+                })
+                .unwrap_or_default();
             for enrolled in &view.devices {
-                if enrolled.device_id == own_device_id || enrolled.removed_revision.is_some() {
+                if enrolled.device_id == own_device_id
+                    || enrolled.removed_revision.is_some()
+                    || named.contains(&enrolled.device_id)
+                {
                     continue;
                 }
                 authority::enroll(
@@ -373,9 +533,7 @@ impl Spaces {
             .map_err(|error| format!("read shared authorization: {error}"))?
             .ok_or_else(|| "the shared space has no selected log".to_string())?;
         let entries = recovery_entries(&view, &founded);
-        if entries.is_empty() {
-            return Ok(charter);
-        }
+        let committed = !entries.is_empty();
         for entry in entries {
             let proposal = authority::propose(ctx.space, charter.hash(), &admin, entry, now)?;
             authority::sequence(
@@ -390,9 +548,33 @@ impl Spaces {
             .map_err(|rejection| format!("name the recovery kit: {rejection}"))?;
         }
         drop(conn);
-        session.record_commit(shared).await?;
-        Ok(charter)
+        if committed {
+            session.record_commit(shared).await?;
+        }
+        let files = personal.files.space(&ctx.space);
+        blocking(move || files.remove_founding()).await
     }
+}
+
+/// Removes the kept charter of a founding that cannot finish, and the space's directory when
+/// nothing else is left in it.
+async fn drop_founding(files: crate::writer::SpaceFiles) -> Result<(), String> {
+    blocking(move || {
+        files.remove_founding()?;
+        match std::fs::remove_dir(files.space_directory()) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(format!("remove an unfinished founding: {error}")),
+        }
+    })
+    .await
 }
 
 /// The entries that give the space `founded` shows the recovery state of the personal log
@@ -448,5 +630,31 @@ pub async fn install_shared_charter<H: SyncHost>(
         Ok(_) => Ok(true),
         Err(SyncError::UnknownSpace) => Ok(false),
         Err(error) => Err(format!("install shared charter: {error}")),
+    }
+}
+
+/// Points where a test cuts a founding short, as a failure or crash there would, named by the
+/// key of the root whose founding stops.
+#[cfg(test)]
+pub(in crate::service) mod cut {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    /// Roots whose founding stops after the charter is kept and before the bind is proposed.
+    pub(in crate::service) static BEFORE_BIND: Mutex<BTreeSet<String>> =
+        Mutex::new(BTreeSet::new());
+    /// Roots whose founding stops after the bind is sequenced and before the charter installs.
+    pub(in crate::service) static AFTER_BIND: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+    /// Fails when `point` names `root_key`.
+    pub(super) fn at(point: &Mutex<BTreeSet<String>>, root_key: &str) -> Result<(), String> {
+        let cut = point
+            .lock()
+            .map_err(|_| "founding cut lock poisoned".to_string())?
+            .contains(root_key);
+        if cut {
+            return Err("the founding was cut short".to_string());
+        }
+        Ok(())
     }
 }

@@ -140,3 +140,51 @@ fn space_assets_answer_nothing_from_a_stale_index_until_it_is_rebuilt() {
         assert!(reaches(&mut replica, shared.ctx.space, &icon()).await);
     });
 }
+
+/// A scope's contents name the assets its rows reference, and a walk stopped at its limit says
+/// so instead of counting short silently.
+#[test]
+fn scope_contents_read_the_root_assets_and_flag_a_capped_walk() {
+    block_on(async {
+        let (mut replica, _) = vault(94).await;
+        let root = ganbaru_sync_contracts::ScopeRoot {
+            kind: ganbaru_sync_contracts::ScopeKind::Project,
+            key: ganbaru_sync_contracts::RowKey::new(PROJECT).unwrap(),
+        };
+        let whole = replica
+            .engine
+            .scope_contents(&mut replica.conn, &root)
+            .await
+            .unwrap()
+            .expect("the project is homed");
+        assert!(!whole.capped);
+        assert!(
+            whole.rows.contains(&("projects", PROJECT.to_string())),
+            "{whole:?}"
+        );
+        assert_eq!(whole.assets, [icon()]);
+
+        let walked = whole.rows.len();
+        let capped = replica
+            .engine
+            .scope_contents_within(&mut replica.conn, &root, 0)
+            .await
+            .unwrap()
+            .expect("the project is homed");
+        assert!(capped.capped);
+        assert!(
+            capped.rows.is_empty() && capped.assets.is_empty(),
+            "{capped:?}"
+        );
+        let exact = replica
+            .engine
+            .scope_contents_within(&mut replica.conn, &root, walked)
+            .await
+            .unwrap()
+            .expect("the project is homed");
+        assert_eq!(
+            exact, whole,
+            "a limit the space's rows fit in reads everything"
+        );
+    });
+}

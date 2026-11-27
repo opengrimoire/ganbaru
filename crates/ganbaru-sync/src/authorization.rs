@@ -957,9 +957,15 @@ impl AuthState {
         })
     }
 
+    /// Whether this chain names `device_id`, live or removed.
+    pub(crate) fn names_device(&self, device_id: &str) -> bool {
+        self.devices.contains_key(device_id)
+    }
+
     /// Whether this chain, as the parent of a shared space, vouches for `certificate`: it names
     /// the certified device live, of the certified person, with the certified device key and
-    /// TLS fingerprint. A device the chain removed is refused with
+    /// TLS fingerprint. A device the chain removed, or names in a removal still waiting for its
+    /// key rotation, or of a person other than the owner who holds no grant here, is refused with
     /// [`ProposalRejection::DeviceRemoved`], one it names with other keys or of another person
     /// with [`ProposalRejection::UnknownDevice`], and one it does not name yet waits with
     /// [`ProposalRejection::CatchingUp`] until this replica of the parent catches up.
@@ -971,7 +977,15 @@ impl AuthState {
             .devices
             .get(&certificate.device_id)
             .ok_or(ProposalRejection::CatchingUp)?;
-        if device.removed.is_some() {
+        let removing = self
+            .pending_removal_devices()
+            .contains(&certificate.device_id);
+        let person_live = device.person == self.owner
+            || self
+                .people
+                .get(&device.person)
+                .is_some_and(PersonState::live);
+        if device.removed.is_some() || removing || !person_live {
             return Err(ProposalRejection::DeviceRemoved);
         }
         if device.person != certificate.person_key
@@ -983,19 +997,41 @@ impl AuthState {
         Ok(())
     }
 
-    /// The ids of the live devices of `person` here, other than the anchor, that `parent`
-    /// removed. The anchor removes them so a removal in the parent reaches this space too.
-    pub(crate) fn removed_in(&self, parent: &AuthState, person: &PersonPublicKey) -> Vec<String> {
+    /// The people other than the owner who hold a direct grant here and no inherited one and
+    /// whom `parent` names without a grant, because the parent removed them. The anchor ends each
+    /// direct grant, so a person removed from the parent leaves a child they entered through it,
+    /// and admitting them to the parent again does not give the child back. A person who still
+    /// inherits a grant waits for the mirror to remove it, so the two removals of one person are
+    /// never the same signed proposal within one pass, which would answer as a replay.
+    pub(crate) fn removed_people_in(&self, parent: &AuthState) -> Vec<PersonPublicKey> {
+        self.people
+            .iter()
+            .filter(|(person, held)| {
+                **person != self.owner
+                    && held.direct.is_some()
+                    && held.inherited.is_none()
+                    && parent
+                        .people
+                        .get(*person)
+                        .is_some_and(|there| !there.live() && there.removed.is_some())
+            })
+            .map(|(person, _)| *person)
+            .collect()
+    }
+
+    /// The ids of the live devices here, other than the anchor, that `parent` removed as a
+    /// device of the same person. The anchor removes them so a removal in the parent reaches
+    /// this space too, for the owner and for a member who enrolled through the parent alike.
+    pub(crate) fn removed_in(&self, parent: &AuthState) -> Vec<String> {
         self.devices
             .iter()
             .filter(|(device_id, device)| {
                 device.removed.is_none()
-                    && device.person == *person
                     && **device_id != self.anchor_device_id
                     && parent
                         .devices
                         .get(*device_id)
-                        .is_some_and(|held| held.removed.is_some() && held.person == *person)
+                        .is_some_and(|held| held.removed.is_some() && held.person == device.person)
             })
             .map(|(device_id, _)| device_id.clone())
             .collect()

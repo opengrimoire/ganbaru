@@ -11,7 +11,8 @@ use ganbaru_sync::{
 };
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DevicePublicKey, DeviceRootSecret, Digest32, SignedCertificate,
-    SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index, sign_certificate,
+    SignedCharter, SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index,
+    sign_certificate,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
@@ -619,11 +620,82 @@ impl SpaceFiles {
         self.space_directory().join("discovery.json")
     }
 
+    /// The signed charter of a space this device is founding, kept from before the bind is
+    /// proposed until the founding finished, so a founding a failure or crash cut short
+    /// resumes with the charter the bind names.
+    pub fn founding_path(&self) -> PathBuf {
+        self.space_directory().join("founding.charter")
+    }
+
+    /// Keeps `charter` at [`Self::founding_path`], creating the space's directory.
+    pub fn write_founding(&self, charter: &SignedCharter) -> Result<(), String> {
+        self.create_directory()?;
+        ganbaru_atomic_files::write_file_atomically(
+            &self.founding_path(),
+            &charter.encode(),
+            ganbaru_atomic_files::FileAccess::OwnerOnly,
+        )
+        .map_err(|error| format!("keep the charter of a founding: {error}"))
+    }
+
+    /// The charter kept at [`Self::founding_path`]. A symbolic link, a file that is not
+    /// regular, a file past the charter bound, and bytes that do not decode as one charter are
+    /// [`KeptFounding::Unusable`]; any other read failure is an error, since it may pass.
+    pub fn read_founding(&self) -> Result<KeptFounding, String> {
+        let bytes = match ganbaru_atomic_files::read_regular_file_capped(
+            &self.founding_path(),
+            ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES as u64,
+            ganbaru_atomic_files::FinalSymlink::Refuse,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(KeptFounding::None);
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::FileTooLarge | std::io::ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(KeptFounding::Unusable(format!(
+                    "the kept charter of a founding is refused: {error}"
+                )));
+            }
+            Err(error) => return Err(format!("read the charter of a founding: {error}")),
+        };
+        Ok(match SignedCharter::decode(&bytes) {
+            Ok(charter) => KeptFounding::Charter(Box::new(charter)),
+            Err(error) => KeptFounding::Unusable(format!(
+                "the kept charter of a founding does not decode: {error}"
+            )),
+        })
+    }
+
+    /// Removes the charter at [`Self::founding_path`]; a missing one is already removed.
+    pub fn remove_founding(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.founding_path()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("remove the charter of a founding: {error}")),
+        }
+    }
+
     /// Creates the space's directory owner-only when it is missing.
     pub fn create_directory(&self) -> Result<(), String> {
         ganbaru_atomic_files::create_private_directories(&self.space_directory())
             .map_err(|error| format!("create the space sync directory: {error}"))
     }
+}
+
+/// What [`SpaceFiles::read_founding`] found at the founding path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptFounding {
+    /// No charter is kept.
+    None,
+    /// A charter that decodes, not yet checked against the founder or the parent's log.
+    Charter(Box<SignedCharter>),
+    /// A file no founding can finish from, with why.
+    Unusable(String),
 }
 
 /// Largest writer record read. A record holds one certificate and a few counters, far below

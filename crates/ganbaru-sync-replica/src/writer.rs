@@ -11,7 +11,8 @@ use ganbaru_sync::{
 };
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DevicePublicKey, DeviceRootSecret, Digest32, SignedCertificate,
-    SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index, sign_certificate,
+    SignedCharter, SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index,
+    sign_certificate,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
@@ -617,6 +618,50 @@ impl SpaceFiles {
     /// The discovery keys the log names and when this device first saw the current one.
     pub fn discovery_keys_path(&self) -> PathBuf {
         self.space_directory().join("discovery.json")
+    }
+
+    /// The signed charter of a space this device is founding, kept from before the bind is
+    /// proposed until the founding finished, so a founding a failure or crash cut short
+    /// resumes with the charter the bind names.
+    pub fn founding_path(&self) -> PathBuf {
+        self.space_directory().join("founding.charter")
+    }
+
+    /// Keeps `charter` at [`Self::founding_path`], creating the space's directory.
+    pub fn write_founding(&self, charter: &SignedCharter) -> Result<(), String> {
+        self.create_directory()?;
+        ganbaru_atomic_files::write_file_atomically(
+            &self.founding_path(),
+            &charter.encode(),
+            ganbaru_atomic_files::FileAccess::OwnerOnly,
+        )
+        .map_err(|error| format!("keep the charter of a founding: {error}"))
+    }
+
+    /// The charter kept at [`Self::founding_path`], `None` without one. Refuses a symbolic
+    /// link, a file past the charter bound, and bytes that do not decode as one charter.
+    pub fn read_founding(&self) -> Result<Option<SignedCharter>, String> {
+        let bytes = match ganbaru_atomic_files::read_regular_file_capped(
+            &self.founding_path(),
+            ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES as u64,
+            ganbaru_atomic_files::FinalSymlink::Refuse,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("read the charter of a founding: {error}")),
+        };
+        SignedCharter::decode(&bytes)
+            .map(Some)
+            .map_err(|error| format!("decode the charter of a founding: {error}"))
+    }
+
+    /// Removes the charter at [`Self::founding_path`]; a missing one is already removed.
+    pub fn remove_founding(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.founding_path()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("remove the charter of a founding: {error}")),
+        }
     }
 
     /// Creates the space's directory owner-only when it is missing.

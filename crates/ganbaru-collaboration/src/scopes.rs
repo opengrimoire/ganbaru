@@ -53,8 +53,9 @@ compile_error!(
 ///
 /// The switch is separate from [`ShareableScopes`], so opening a scope kind never opens child
 /// founding. Every build founds none: a child bound in the parent's log would move rows away
-/// from the parent's other members before their devices can be enrolled into the child, and a
-/// parent member could no longer purge the parent. Both the command layer and the sync
+/// from the parent's other members before their devices can be enrolled into the child: no
+/// device delivers the child's charter to them or enrolls them, over the LAN or the relay.
+/// Both the command layer and the sync
 /// runtime's child founding request check it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSpaces {

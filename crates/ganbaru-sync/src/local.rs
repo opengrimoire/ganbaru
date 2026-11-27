@@ -165,6 +165,41 @@ pub async fn staged_shared_spaces(
     Ok(spaces)
 }
 
+/// The spaces `conn` records under `space`, the space itself left out, each after every space
+/// above it, whatever their state or charter. The walk stops at the deepest nesting a bind
+/// records.
+pub async fn descendant_spaces(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Vec<SpaceId>> {
+    let mut found = Vec::new();
+    let mut level = vec![space];
+    for _ in 0..crate::bind::MAX_SPACE_DEPTH {
+        let mut next = Vec::new();
+        for parent in &level {
+            let children: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT space_id FROM sync_spaces WHERE parent_space_id = ? ORDER BY space_id",
+            )
+            .bind(parent.as_bytes().as_slice())
+            .fetch_all(&mut *conn)
+            .await?;
+            for child in children {
+                let child =
+                    SpaceId::from_slice(&child).ok_or_else(|| corrupt("child space id length"))?;
+                if child != space && !found.contains(&child) {
+                    next.push(child);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        found.extend(next.iter().copied());
+        level = next;
+    }
+    Ok(found)
+}
+
 /// The charter digests the binds of `parent` name for `child`, as the derived bind rows hold
 /// them. Read after the parent's log is verified, these are the charters it vouches for.
 pub async fn bound_charter_digests(

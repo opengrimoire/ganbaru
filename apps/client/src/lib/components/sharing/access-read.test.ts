@@ -14,6 +14,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     childSpacesOpen: false,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...overrides,
   };
 }

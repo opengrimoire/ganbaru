@@ -10,6 +10,7 @@ mod invitations;
 mod join;
 mod messages;
 mod people;
+mod project_shares;
 mod resend;
 mod scope_context;
 mod space_read;

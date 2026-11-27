@@ -34,6 +34,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     childSpacesOpen: true,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...partial,
   };
 }

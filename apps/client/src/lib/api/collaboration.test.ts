@@ -243,6 +243,17 @@ describe("scoped collaboration client", () => {
     expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
   });
 
+  it("reads the earlier shares of a shared project with what its share did to each", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess(sharedAccess).earlierShares).toEqual([]);
+    const joined = { kind: "notes_folder", rootKey: "f1", title: "Plans", others: 2, effect: "joined" };
+    const refused = { ...joined, rootKey: "f2", effect: "not_joined" };
+    const access = parseScopeAccess({ ...sharedAccess, earlierShares: [joined, refused, { ...joined, rootKey: "f3", effect: "requested" }] });
+    expect(access.earlierShares.map((share) => share.effect)).toEqual(["joined", "not_joined", "requested"]);
+    expect(() => parseScopeAccess({ ...sharedAccess, earlierShares: [{ ...joined, effect: "merged" }] })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, earlierShares: Array.from({ length: 201 }, () => joined) })).toThrow();
+  });
+
   it("reads a response without the newer fields with safe defaults", async () => {
     const { parseScopeAccess } = await import("./collaboration");
     const access = parseScopeAccess(sharedAccess);
@@ -259,10 +270,51 @@ describe("scoped collaboration client", () => {
     const counts = { pages: 3, databases: 0, outsideLinks: 0, tasks: 12, channels: 1, files: 2, assetBytes: 4096, capped: false };
     invokeMock.mockResolvedValue(counts);
     const { shareSummary } = await import("./collaboration");
-    expect(await shareSummary(scope)).toEqual(counts);
+    expect(await shareSummary(scope)).toEqual({ ...counts, earlierShares: [] });
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share_summary", { request: { scope } });
     invokeMock.mockResolvedValue({ ...counts, capped: true });
     expect((await shareSummary(scope)).capped).toBe(true);
+    const earlierShares = [
+      { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
+      { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 0, effect: "anchored_elsewhere" },
+    ];
+    invokeMock.mockResolvedValue({ ...counts, earlierShares });
+    expect((await shareSummary(scope)).earlierShares).toEqual(earlierShares);
+  });
+
+  it.each([
+    ["an unknown effect", [{ kind: "notes_page", rootKey: "page-1", title: "Notes", others: 0, effect: "moved" }]],
+    ["an unknown kind", [{ kind: "calendar", rootKey: "page-1", title: "Notes", others: 0, effect: "joins" }]],
+    ["a negative count of people", [{ kind: "notes_page", rootKey: "page-1", title: "Notes", others: -1, effect: "joins" }]],
+    ["a missing title", [{ kind: "notes_page", rootKey: "page-1", others: 0, effect: "joins" }]],
+    ["a list that is not an array", { kind: "notes_page" }],
+  ])("refuses earlier shares with %s", async (_label, earlierShares) => {
+    const { parseShareSummary } = await import("./collaboration");
+    const counts = { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false };
+    expect(() => parseShareSummary({ ...counts, earlierShares })).toThrow();
+  });
+
+  it("refuses more earlier shares than a project lists", async () => {
+    const { MAX_EARLIER_SHARES, parseEarlierShares } = await import("./collaboration");
+    const share = { kind: "notes_page", rootKey: "page-1", title: "Notes", others: 0, effect: "joins" };
+    expect(parseEarlierShares(Array.from({ length: MAX_EARLIER_SHARES }, () => share))).toHaveLength(MAX_EARLIER_SHARES);
+    expect(() => parseEarlierShares(Array.from({ length: MAX_EARLIER_SHARES + 1 }, () => share))).toThrow();
+  });
+
+  it("shares a project keeping the named items separate and reads what it did to each", async () => {
+    const outcome = [
+      { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
+      { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 2, effect: "kept_separate" },
+    ];
+    invokeMock.mockResolvedValue(outcome);
+    const { shareScope } = await import("./collaboration");
+    const project = { kind: "project" as const, rootKey: "project-1" };
+    const channel = { kind: "chat_channel" as const, rootKey: "channel-1" };
+    await expect(shareScope(project, [channel])).resolves.toEqual(outcome);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope: project, keepSeparate: [channel] });
+    invokeMock.mockResolvedValue([]);
+    await expect(shareScope(scope)).resolves.toEqual([]);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope, keepSeparate: [] });
   });
 
   it.each([

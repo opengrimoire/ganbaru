@@ -195,6 +195,94 @@ fn task_event_link_and_unlink_on_a_personal_project_record_task_activity() {
     });
 }
 
+/// Before a project is shared, the activity that names Calendar events goes, so the space never
+/// restates a person's event ids; the rest of the task history and other projects stay.
+#[test]
+fn forgetting_event_activity_before_a_project_share_keeps_the_other_history() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        insert_dentist_event(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder');
+             INSERT INTO project_sections (id, project_id, name, order_key)
+             VALUES ('section-b', 'project-b', 'General', 'a1');
+             INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal)
+             VALUES ('status-b', 'project-b', 'To do', 'not_started', 'a1', 0);
+             INSERT INTO project_tasks
+                (id, project_id, section_id, status_id, title, section_order_key, status_order_key)
+             VALUES ('task-other', 'project-b', 'section-b', 'status-b', 'Other', 'a1', 'a1');
+             INSERT INTO calendar_events (id, title, start_time, end_time)
+             VALUES ('event-b', 'Gym', '2026-06-13T15:00:00Z', '2026-06-13T16:00:00Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (task_id, event_id) in [("task-a", "event-a"), ("task-other", "event-b")] {
+            let mut tx = pool.begin().await.unwrap();
+            link_task_event_with_project_assignment(
+                &mut tx,
+                &ProjectTaskEventLinkCreate {
+                    task_id: task_id.to_string(),
+                    event_id: event_id.to_string(),
+                    link_kind: "scheduled".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        crate::relationship_commands::unlink_task_event(
+            &pool,
+            "task-a".to_string(),
+            "event-a".to_string(),
+        )
+        .await
+        .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        crate::history::insert_task_change_event(
+            &mut tx,
+            "task-b",
+            "updated",
+            Some("title"),
+            Some("task-b"),
+            Some("Renamed"),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            crate::forget_event_activity(&mut conn, "project-a")
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            crate::forget_event_activity(&mut conn, "project-a")
+                .await
+                .unwrap(),
+            0
+        );
+        let left: Vec<(String, String)> = sqlx::query_as(
+            "SELECT task_id, event_type FROM project_task_change_events
+             WHERE task_id IN ('task-a', 'task-b', 'task-other')
+             ORDER BY task_id, event_type",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            left,
+            [
+                ("task-b".to_string(), "updated".to_string()),
+                ("task-other".to_string(), "scheduled".to_string()),
+            ]
+        );
+    });
+}
+
 #[test]
 fn task_event_link_on_a_shared_project_keeps_the_event_out_of_task_activity() {
     block_on(async {

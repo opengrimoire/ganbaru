@@ -93,6 +93,13 @@ pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
 pub const VIEW_PREFERENCE_KEY_PREFIX: &str = "view-preference";
 
+/// Publication predicate of task activity: a row recording which Calendar event a task was
+/// scheduled on or unlinked from names a personal event, so it stays a draft on the device that
+/// wrote it and never enters any space, whichever device wrote it and whenever the project is
+/// shared.
+pub const CHANGE_EVENT_PUBLISHED: &str =
+    "NOT (event_type IN ('scheduled', 'event_unlinked') AND field_name IS 'event_id')";
+
 /// Owned selected options of a custom field value.
 pub const OPTION_VALUES_OWNED: &str = "project_custom_field_option_values";
 
@@ -1543,6 +1550,7 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
         ],
         &[cascade("task_id", TASKS_TABLE)],
     )],
+    publish_when: Some(CHANGE_EVENT_PUBLISHED),
     ..BASE
 };
 

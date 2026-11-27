@@ -56,6 +56,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     childSpacesOpen: true,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...overrides,
   };
 }
@@ -78,7 +79,7 @@ function member(personKey: string, isSelf: boolean, name: string | null): ScopeM
   };
 }
 
-const counts = { pages: 1, databases: 0, outsideLinks: 0, tasks: 2, channels: 0, files: 0, assetBytes: 0, capped: false };
+const counts = { pages: 1, databases: 0, outsideLinks: 0, tasks: 2, channels: 0, files: 0, assetBytes: 0, capped: false, earlierShares: [] };
 
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
 const insideGarden = { ...projectOne, parent: { title: "Garden", foundable: true } } as const;
@@ -188,7 +189,7 @@ describe("sharing store", () => {
   it("shares a private scope with its first invite once the summary is shown", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
     api.shareSummary.mockResolvedValue(counts);
-    api.shareScope.mockResolvedValue(undefined);
+    api.shareScope.mockResolvedValue([]);
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
@@ -219,7 +220,7 @@ describe("sharing store", () => {
   it("retries a failed invite after a successful first share without sharing again", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
     api.shareSummary.mockResolvedValue(counts);
-    api.shareScope.mockResolvedValue(undefined);
+    api.shareScope.mockResolvedValue([]);
     api.issueInvitation.mockRejectedValueOnce({ code: "relay_unavailable", message: "down" }).mockResolvedValueOnce({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);

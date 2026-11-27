@@ -37,12 +37,13 @@ function shared(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     childSpacesOpen: true,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...overrides,
   };
 }
 
 const privateAccess = shared({ sharing: "private" });
-const summary: ShareSummary = { pages: 2, databases: 0, outsideLinks: 0, tasks: 5, channels: 1, files: 0, assetBytes: 0, capped: false };
+const summary: ShareSummary = { pages: 2, databases: 0, outsideLinks: 0, tasks: 5, channels: 1, files: 0, assetBytes: 0, capped: false, earlierShares: [] };
 
 function run(state: ShareState, ...events: ShareEvent[]): ShareState {
   return events.reduce(transition, state);

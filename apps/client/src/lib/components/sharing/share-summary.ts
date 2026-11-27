@@ -1,4 +1,4 @@
-import type { ShareSummary } from "$lib/api/collaboration";
+import type { EarlierShare, EarlierShareEffect, ShareSummary } from "$lib/api/collaboration";
 import { formatNumber } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 
@@ -34,4 +34,15 @@ export function formatAssetBytes(locale: AppLocale, bytes: number): string | nul
     unitDisplay: "short",
     maximumFractionDigits: unit === 0 || value >= 10 ? 0 : 1,
   });
+}
+
+/** The catalog line an earlier share's effect reads as, under `collaboration.share.summary.earlier`. */
+export type EarlierShareLine = EarlierShareEffect | "joinsAlone" | "joinedAlone";
+
+/** The line for an earlier share: one nobody else holds has no people to keep their access, so a join leaves that part out. */
+export function earlierShareLine(share: Pick<EarlierShare, "effect" | "others">): EarlierShareLine {
+  if (share.others > 0) return share.effect;
+  if (share.effect === "joins") return "joinsAlone";
+  if (share.effect === "joined") return "joinedAlone";
+  return share.effect;
 }

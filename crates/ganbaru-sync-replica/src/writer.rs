@@ -664,7 +664,7 @@ impl SpaceFiles {
             Err(error) => return Err(format!("read the charter of a founding: {error}")),
         };
         Ok(match SignedCharter::decode(&bytes) {
-            Ok(charter) => KeptFounding::Charter(charter),
+            Ok(charter) => KeptFounding::Charter(Box::new(charter)),
             Err(error) => KeptFounding::Unusable(format!(
                 "the kept charter of a founding does not decode: {error}"
             )),
@@ -693,7 +693,7 @@ pub enum KeptFounding {
     /// No charter is kept.
     None,
     /// A charter that decodes, not yet checked against the founder or the parent's log.
-    Charter(SignedCharter),
+    Charter(Box<SignedCharter>),
     /// A file no founding can finish from, with why.
     Unusable(String),
 }

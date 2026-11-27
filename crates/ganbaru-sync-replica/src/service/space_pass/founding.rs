@@ -394,7 +394,7 @@ impl Spaces {
         let read = files.clone();
         let charter = match blocking(move || read.read_founding()).await? {
             KeptFounding::None => return Ok(()),
-            KeptFounding::Charter(charter) => charter,
+            KeptFounding::Charter(charter) => *charter,
             KeptFounding::Unusable(problem) => {
                 drop_founding(files).await?;
                 return Err(problem);

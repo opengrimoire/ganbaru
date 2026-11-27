@@ -817,6 +817,14 @@ async fn grant_of(pool: &SqlitePool, target: &ScopeTarget, person: &PersonPublic
     .expect("read the grant")
 }
 
+/// The ids of the task history rows of the vault, in order.
+async fn task_activity(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar("SELECT id FROM project_task_change_events ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .expect("read the task history")
+}
+
 /// Runs passes until `ready` holds for the grant of `person` in `target`, at most
 /// [`MAX_PASSES`].
 async fn grant_after_passes(
@@ -841,7 +849,8 @@ async fn grant_after_passes(
 /// A project holding a folder shared with a guest and a folder kept to its own people is
 /// shared: the project's new member reaches the first folder through the project and never the
 /// second, the guest keeps the folder alone, and stopping the project share takes the project's
-/// people back out while the folder stays shared with its guest.
+/// people back out while the folder stays shared with its guest. The share forgets the task
+/// activity naming personal events, and a build that does not share projects forgets nothing.
 #[tokio::test]
 async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that() {
     let (person_pkcs8, alice) = PersonKeyPair::generate().expect("person key");
@@ -873,6 +882,28 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
         .await
         .expect("insert a notes folder");
     }
+    sqlx::query(
+        "INSERT INTO project_tasks
+            (id, project_id, section_id, status_id, title, start_date, section_order_key,
+             status_order_key, created_at, updated_at)
+         VALUES ('task-planned', 'shared', 'shared-section', 'shared-status', 'Plan',
+                 '2027-01-02', 'a0', 'a0', ?1, ?1);
+         INSERT INTO project_task_change_events
+            (id, task_id, event_type, field_name, old_value, new_value, occurred_at,
+             actor_person_id)
+         VALUES
+            ('activity-scheduled', 'task-planned', 'scheduled', 'event_id', NULL,
+             'personal-event', ?1, ?2),
+            ('activity-unlinked', 'task-planned', 'event_unlinked', 'event_id',
+             'personal-event', NULL, ?1, ?2),
+            ('activity-date', 'task-planned', 'updated', 'start_date', NULL, '2027-01-02', ?1,
+             ?2)",
+    )
+    .bind(TIMESTAMP)
+    .bind(own.contact_id())
+    .execute(&pool)
+    .await
+    .expect("insert a task with event activity");
     let mailbox = PersonMailbox {
         relay: RelayAddress::parse("relay.example.org:7443").expect("relay address"),
         relay_pin: [9; 32],
@@ -892,6 +923,22 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
     };
+    let refused = share_keeping_separate(
+        &pool,
+        &runtime,
+        &project,
+        &own,
+        &ShareableScopes::released(),
+        ChildSpaces::released(),
+        &[],
+    )
+    .await;
+    assert!(matches!(refused, Err(CollaborationError::NotShareable(_))));
+    assert_eq!(
+        task_activity(&pool).await,
+        ["activity-date", "activity-scheduled", "activity-unlinked"],
+        "a build that does not share projects keeps the event activity"
+    );
     let folder = |key: &str| ScopeTarget {
         kind: ScopeKind::NotesFolder,
         root_key: key.to_string(),
@@ -960,6 +1007,11 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
     let effects = serde_json::to_value(&outcome).expect("serialize the outcome");
     assert_eq!(effects[0]["effect"], "joins", "{effects}");
     assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
+    assert_eq!(
+        task_activity(&pool).await,
+        ["activity-date"],
+        "the share forgets the personal event activity and keeps the task's dates"
+    );
     access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
         view["sharing"] == "shared"
     })

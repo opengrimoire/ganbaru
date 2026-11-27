@@ -861,6 +861,9 @@ async fn bind_workspace(
         ));
     }
     let working_folder_id = &workspace.id;
+    project_guard::require_folder(pool, working_folder_id.as_str())
+        .await
+        .map_err(guard_refusal)?;
     validate_external_folder_outside_vault(app, selection)?;
     ensure_unique_project_path(
         pool,

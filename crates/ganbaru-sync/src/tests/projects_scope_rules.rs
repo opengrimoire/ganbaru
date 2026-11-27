@@ -5,7 +5,7 @@
 //! working folder choice stays personal.
 
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_sync_contracts::{AccessLevel, Change, SpaceId, TableId};
+use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, SpaceId, TableId};
 
 use super::block_on;
 use super::people::guest;
@@ -433,6 +433,23 @@ fn a_shared_task_dependency_or_tag_link_names_only_rows_of_its_space() {
                 "{change:?}"
             );
         }
+
+        // A create of the recorded section carried beside the task does not move it inside.
+        let forged = last_change(&mut anchor, SECTIONS_TABLE, OTHER_SECTION).await;
+        assert_eq!(forged.action, ChangeAction::Create);
+        let changes = [foreign_section, forged];
+        let denial = Judge::member(SPACE, member, AccessLevel::CanEdit.capabilities())
+            .denies(
+                &anchor.engine,
+                &mut anchor.conn,
+                &changes[0],
+                Siblings::of(&changes),
+                Seen::Local,
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(denial, Some(OUTSIDE_SPACE));
     });
 }
 

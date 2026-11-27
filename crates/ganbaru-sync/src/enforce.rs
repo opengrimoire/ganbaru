@@ -36,7 +36,7 @@ use crate::manifest::scopes::{
 };
 use crate::manifest::{MergeKind, OnDelete, TableSpec};
 use crate::merge::{self, Version};
-use crate::scope::{Home, Resolver, column_position};
+use crate::scope::{Home, Resolver, Unresolved, column_position};
 use crate::{Engine, authorization};
 
 /// Why a change is denied.
@@ -245,10 +245,10 @@ impl<'a> Siblings<'a> {
         Self { own, later: &[] }
     }
 
-    /// Whether the operation itself creates or writes row `key` of `table`.
-    fn writes(&self, table: TableId, key: &str) -> bool {
+    /// Whether the operation itself creates row `key` of `table`.
+    fn creates(&self, table: TableId, key: &str) -> bool {
         self.own.iter().any(|change| {
-            change.action != ChangeAction::Tombstone
+            change.action == ChangeAction::Create
                 && change.table == table
                 && change.row.as_str() == key
         })
@@ -273,6 +273,9 @@ pub(crate) struct Judge {
     held: Capabilities,
     /// Whether the writer is a member of `space` at the judged revision.
     member: bool,
+    /// Whether the judged changes restate rows a share moves into `space`, so every create
+    /// among the siblings is a row of the space whatever home its walk reads before the bind.
+    restates: bool,
 }
 
 impl Judge {
@@ -305,11 +308,14 @@ impl Judge {
             person,
             held,
             member,
+            restates: false,
         })
     }
 
     /// The judge of the person `key` as the owner of the shared space `space`, who holds every
     /// capability: what the write rules leave the founder of a space whatever its log grants.
+    /// It judges the restatement of the rows a share moves, so a reference to a row the same
+    /// restatement creates counts as inside the space.
     pub(crate) fn owner(space: SpaceId, key: PersonPublicKey) -> Self {
         Self {
             space,
@@ -321,6 +327,7 @@ impl Judge {
             }),
             held: authorization::OWNER_CAPABILITIES,
             member: true,
+            restates: true,
         }
     }
 
@@ -347,6 +354,7 @@ impl Judge {
             }),
             held,
             member: true,
+            restates: false,
         }
     }
 
@@ -611,16 +619,20 @@ impl Judge {
                     Some(Field::Text(key)) => key,
                     Some(_) => return Ok(Some(OUTSIDE_SPACE)),
                 };
-                // A row the same operation writes lives in its space, as every change of one
-                // operation must, so a row created together with the rows naming it counts as
-                // inside before any replica records it.
-                if siblings.writes(*target, key) {
+                // A row that the same operation creates, while no replica records it yet, while
+                // a bind of this space has it pending, or in the restatement of a share, lives
+                // in the operation's space, as apply containment requires of every create, so a
+                // row created together with the rows naming it counts as inside. Otherwise a
+                // row keeps the home its walk reads whatever the operation carries for it.
+                if self.restates && siblings.creates(*target, key) {
                     continue;
                 }
                 let inside = match resolver.resolve(engine, conn, *target, key).await? {
                     Home::Space(space) => space == self.space,
                     Home::Personal => self.personal,
-                    Home::Pending(_) | Home::Unresolved(_) => false,
+                    Home::Pending(space) => space == self.space && siblings.creates(*target, key),
+                    Home::Unresolved(Unresolved::Missing) => siblings.creates(*target, key),
+                    Home::Unresolved(_) => false,
                 };
                 if !inside {
                     return Ok(Some(OUTSIDE_SPACE));

@@ -41,7 +41,7 @@ When a chain reselection drops a bind that had already applied, the rows it move
 
 ## Binds
 
-The anchor of a space sequences a bind with cutoffs: the applied sequence of every writer of the space at that moment. It refuses a bind whose root does not live in the space, whose child space charter does not match, whose space or root another bind already names, or whose space is four levels below the personal space.
+The anchor of a space sequences a bind with cutoffs: the applied sequence of every writer of the space at that moment. It refuses a bind whose root does not live in the space, whose child space charter does not match, whose space or root another bind already names, or whose space is four levels below the personal space. The founding device writes the child's signed charter to its writer folder before it proposes the bind, so a founding interrupted after the bind sequenced resumes from that charter, and one interrupted before it is dropped and founds again.
 
 Every replica settles a bind the same way, once it has applied the log's operations through the cutoffs:
 

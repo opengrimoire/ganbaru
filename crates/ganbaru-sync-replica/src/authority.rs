@@ -1011,11 +1011,13 @@ pub struct PeopleMaintenance {
     pub more: bool,
 }
 
-/// On the anchor of a space, mirrors the people of its parent into an inheriting space, round
-/// after round while a round fills [`ganbaru_sync::MAX_MIRRORED_PER_PASS`], and then removes the
-/// direct grants whose end dates passed at `now_ms`. A space that does not inherit mirrors
-/// nothing. A rejection, such as [`ProposalRejection::NotAnchor`] on a device that does not
-/// anchor the space, stops the step and is returned; entries sequenced before it stay sealed.
+/// On the anchor of a space, first ends the direct grants of the people the parent removed,
+/// then mirrors the people of its parent into an inheriting space, round after round while a
+/// round fills [`ganbaru_sync::MAX_MIRRORED_PER_PASS`], and then removes the direct grants whose
+/// end dates passed at `now_ms`. A space that does not inherit mirrors nothing. A parent removal
+/// that waits for an earlier key rotation leaves the rest for a later pass, reported as `more`.
+/// A rejection, such as [`ProposalRejection::NotAnchor`] on a device that does not anchor the
+/// space, stops the step and is returned; entries sequenced before it stay sealed.
 pub async fn maintain_people(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -1025,6 +1027,18 @@ pub async fn maintain_people(
 ) -> Result<Result<PeopleMaintenance, ProposalRejection>, String> {
     let mut keys = RotatedDiscoveryKeys::generate()?;
     let mut done = PeopleMaintenance::default();
+    let ended = engine
+        .end_parent_removed(conn, ctx, writer, now_ms, &mut || keys.next_key())
+        .await
+        .map_err(|error| format!("end access the parent removed: {error}"))?;
+    match ended {
+        Ok(revisions) => done.revisions.extend(revisions),
+        Err(ProposalRejection::RotationPending) => {
+            done.more = true;
+            return Ok(Ok(done));
+        }
+        Err(rejection) => return Ok(Err(rejection)),
+    }
     let mut rounds = 0;
     loop {
         let mirrored = engine

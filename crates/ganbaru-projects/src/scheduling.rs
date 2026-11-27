@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use super::ProjectTaskEventLinkCreate;
 use super::history::insert_task_change_event;
 use super::relationship_commands::link_task_event_with_project_assignment;
+use super::space::task_project_is_shared;
 
 pub const MAX_SCHEDULE_TASKS: usize = 1_000;
 const MAX_SNAPSHOT_BYTES: i64 = 64 * 1024;
@@ -169,12 +170,21 @@ pub struct ScheduledTaskWrite {
 }
 
 /// Called inside the same owner transaction as Calendar rows and its receipt.
+///
+/// A task of a personal project takes the scheduled day as its dates, with their history. A task
+/// of a shared project keeps its dates and activity, since scheduling is the person's own
+/// planning: only the personal link is written, after the same check that the task is unchanged.
 pub async fn write(
     tx: &mut Transaction<'_, Sqlite>,
     tasks: Vec<ScheduledTaskWrite>,
 ) -> Result<(), String> {
     for scheduled in tasks {
         let task = scheduled.task;
+        if task_project_is_shared(tx, &task.id).await? {
+            require_unchanged_task(tx, &task).await?;
+            link_scheduled_event(tx, task.id, scheduled.event_id).await?;
+            continue;
+        }
         let result = sqlx::query(
             "UPDATE project_tasks SET start_date = ?1, target_end_date = ?1,
              due_date = COALESCE(due_date, ?1), revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -206,15 +216,43 @@ pub async fn write(
                 .await?;
             }
         }
-        link_task_event_with_project_assignment(
-            tx,
-            &ProjectTaskEventLinkCreate {
-                task_id: task.id,
-                event_id: scheduled.event_id,
-                link_kind: "scheduled".into(),
-            },
-        )
-        .await?;
+        link_scheduled_event(tx, task.id, scheduled.event_id).await?;
     }
     Ok(())
+}
+
+/// Refuses a task whose revision moved, or that was archived, since the snapshot was read.
+async fn require_unchanged_task(
+    tx: &mut Transaction<'_, Sqlite>,
+    task: &ScheduleTask,
+) -> Result<(), String> {
+    let unchanged: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM project_tasks
+         WHERE id = ?1 AND revision = ?2 AND archived_at IS NULL)",
+    )
+    .bind(&task.id)
+    .bind(task.revision)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| format!("check scheduled task revision: {error}"))?;
+    if !unchanged {
+        return Err("Scheduled task changed before writing".into());
+    }
+    Ok(())
+}
+
+async fn link_scheduled_event(
+    tx: &mut Transaction<'_, Sqlite>,
+    task_id: String,
+    event_id: String,
+) -> Result<(), String> {
+    link_task_event_with_project_assignment(
+        tx,
+        &ProjectTaskEventLinkCreate {
+            task_id,
+            event_id,
+            link_kind: "scheduled".into(),
+        },
+    )
+    .await
 }

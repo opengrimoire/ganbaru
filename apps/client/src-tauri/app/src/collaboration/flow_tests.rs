@@ -155,7 +155,7 @@ async fn access(
         &own,
         &people,
         &ShareableScopes::for_tests(&[target.kind]),
-        ChildSpaces::open_for_tests(),
+        ChildSpaces::released(),
         now,
     )
     .await
@@ -200,7 +200,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
             &target,
             &alice.public_key(),
             &scopes,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         ),
     )
     .await
@@ -218,7 +218,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         &target,
         &alice.public_key(),
         &scopes,
-        ChildSpaces::open_for_tests(),
+        ChildSpaces::released(),
     )
     .await;
     assert!(matches!(again, Err(CollaborationError::Refused(_))));
@@ -416,6 +416,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(wire["channels"], 0, "{wire}");
     assert_eq!(wire["files"], 0, "{wire}");
     assert_eq!(wire["assetBytes"], 0, "{wire}");
+    assert_eq!(wire["capped"], false, "{wire}");
     let whole = serde_json::to_value(share_summary(&pool, &project).await.expect("summary"))
         .expect("serialize the summary");
     assert_eq!(whole["pages"], 2, "{whole}");
@@ -431,7 +432,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::NotChildSpace(_))
@@ -445,7 +446,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &project,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         ),
     )
     .await
@@ -458,7 +459,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(project_view["isChild"], false, "{project_view}");
     assert_eq!(project_view["anchoredHere"], true, "{project_view}");
 
-    // The released switch founds no child space, whichever kinds are open: both founding paths
+    // A closed switch founds no child space, whichever kinds are open: both founding paths
     // refuse before the pass is asked, so no space row appears and the folders stay private.
     let shared_spaces = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sync_spaces WHERE kind = 'shared'")
@@ -474,7 +475,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             &own,
             &scopes,
-            ChildSpaces::released()
+            ChildSpaces::closed()
         )
         .await,
         Err(CollaborationError::ChildSpacesClosed(_))
@@ -487,7 +488,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::released()
+            ChildSpaces::closed()
         )
         .await,
         Err(CollaborationError::ChildSpacesClosed(_))
@@ -507,7 +508,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &own,
             &people,
             &scopes,
-            ChildSpaces::released(),
+            ChildSpaces::closed(),
             now,
         )
         .await
@@ -539,16 +540,12 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         }
     };
     assert_eq!(
-        block(
-            ShareableScopes::for_tests(&[ScopeKind::Project]),
-            ChildSpaces::open_for_tests()
-        )
-        .await,
+        block(ShareableScopes::released(), ChildSpaces::released()).await,
         "not_shareable",
         "a kind the build does not open is named before the parent"
     );
     assert_eq!(
-        block(scopes.clone(), ChildSpaces::open_for_tests()).await,
+        block(scopes.clone(), ChildSpaces::released()).await,
         serde_json::Value::Null,
         "an open build lets the owner on the anchoring device share it"
     );
@@ -566,7 +563,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &stranger,
             &people,
             &scopes,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
             now,
         )
         .await
@@ -584,7 +581,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             &stranger,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::NotPermitted(_))
@@ -606,7 +603,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             .expect("read the local device");
     set_local_device("another.desktop".to_string()).await;
     assert_eq!(
-        block(scopes.clone(), ChildSpaces::open_for_tests()).await,
+        block(scopes.clone(), ChildSpaces::released()).await,
         "parent_anchored_elsewhere"
     );
     assert!(matches!(
@@ -616,7 +613,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             &own,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::Refused(_))
@@ -632,7 +629,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             &folder("folder-a"),
             &own,
             &scopes,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         ),
     )
     .await
@@ -672,7 +669,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests(),
+            ChildSpaces::released(),
         ),
     )
     .await
@@ -697,7 +694,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await
         .is_ok(),
@@ -711,7 +708,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::MembershipFixed(_))
@@ -724,7 +721,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &own,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::NotChildSpace(_))
@@ -741,7 +738,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
             true,
             &stranger,
             &scopes,
-            ChildSpaces::open_for_tests()
+            ChildSpaces::released()
         )
         .await,
         Err(CollaborationError::NotPermitted(_))

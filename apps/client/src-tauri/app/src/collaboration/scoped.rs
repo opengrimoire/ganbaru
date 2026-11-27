@@ -841,6 +841,8 @@ pub struct ShareSummaryView {
     files: u64,
     /// Total size of those files in bytes.
     asset_bytes: u64,
+    /// Whether the count stopped at the engine's walk limit, so every count is a lower bound.
+    capped: bool,
 }
 
 /// A request naming one scope.
@@ -907,6 +909,7 @@ pub(super) async fn share_summary(
             .iter()
             .map(|asset| u64::from(asset.byte_size()))
             .sum(),
+        capped: contents.capped,
     })
 }
 
@@ -1039,8 +1042,8 @@ pub(super) fn plan_withdraw(
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
 /// scope kinds, which open none in a release build, so the command refuses there before anything
-/// is written. A scope whose root lives in a shared space would become a child space of it, which
-/// no build founds yet: see [`ChildSpaces`].
+/// is written. A scope whose root lives in a shared space becomes a child space of it when the
+/// [`ChildSpaces`] switch is open, as the released one is.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(

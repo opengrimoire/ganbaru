@@ -2194,6 +2194,7 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-notes",
+ "ganbaru-projects",
  "ganbaru-sync-contracts",
  "ganbaru-working-folders",
  "rcgen",

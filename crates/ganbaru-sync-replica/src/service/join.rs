@@ -557,12 +557,14 @@ impl JoinSteps for LinkSteps<'_> {
     }
 }
 
-/// Removes everything of `space` from this device: its rows and log through
-/// [`Engine::purge_space`], then this installation's writer files of the space and their
-/// directory. A space this device no longer holds purges as a no-op, so a purge a crash
-/// interrupted runs again. Writer keys derive from the vault root secret at a fresh index for
-/// every writer, so no key is removed and a later join of the space never reuses a writer.
-/// Returns why the engine refused, which leaves every file in place.
+/// Removes everything of `space` from this device: first every space recorded under it, deepest
+/// first, then the space itself, each through [`purge_one`]. A child space reaches this device
+/// only through its parent's bind, so leaving the parent leaves its children too, enrolled or
+/// not. A child that an open join of its own names stays with every space below it, and the
+/// engine then refuses the parent with [`PurgeRefusal::HasChildren`]. The children are listed
+/// before anything is removed, and a space this device no longer holds purges as a no-op, so a
+/// purge a crash interrupted runs again from the parent. Returns why the engine refused, which
+/// leaves the refused space's files in place.
 pub async fn purge_held_space(
     pool: &SqlitePool,
     engine: &Engine,
@@ -573,19 +575,79 @@ pub async fn purge_held_space(
     if space == SpaceId::personal(&files.vault_id) {
         return Ok(Err(PurgeRefusal::Personal));
     }
+    let descendants = {
+        let mut conn = pool
+            .acquire()
+            .await
+            .map_err(|error| format!("acquire sync connection: {error}"))?;
+        ganbaru_sync::local::descendant_spaces(&mut conn, space)
+            .await
+            .map_err(|error| format!("read the spaces under the space: {error}"))?
+    };
+    let mut kept: BTreeSet<SpaceId> = if descendants.is_empty() {
+        BTreeSet::new()
+    } else {
+        load_records(pool)
+            .await?
+            .joins
+            .values()
+            .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
+            .map(|record| record.space)
+            .collect()
+    };
+    for (child, parent) in &descendants {
+        if kept.contains(parent) {
+            kept.insert(*child);
+        }
+    }
+    for (child, _) in descendants.iter().rev() {
+        if kept.contains(child) {
+            continue;
+        }
+        if let Err(refusal) = purge_one(pool, engine, files, device_id, *child).await? {
+            return Ok(Err(refusal));
+        }
+    }
+    purge_one(pool, engine, files, device_id, space).await
+}
+
+/// Removes `space` alone from this device: its rows and log through [`Engine::purge_space`],
+/// then this installation's writer files of the space and their directory. A child space whose
+/// charter never arrived, which only its parent's bind recorded, purges the same way. Writer
+/// keys derive from the vault root secret at a fresh index for every writer, so no key is
+/// removed and a later join of the space never reuses a writer.
+async fn purge_one(
+    pool: &SqlitePool,
+    engine: &Engine,
+    files: &SyncFiles,
+    device_id: &str,
+    space: SpaceId,
+) -> Result<Result<(), PurgeRefusal>, String> {
     {
         let mut conn = pool
             .acquire()
             .await
             .map_err(|error| format!("acquire sync connection: {error}"))?;
-        let ctx = ganbaru_sync::local::space_contexts(&mut conn, &files.vault_id)
+        let held: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_spaces WHERE space_id = ?)")
+                .bind(space.as_bytes().as_slice())
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(|error| format!("read the space: {error}"))?;
+        let personal = ganbaru_sync::local::space_context(&mut conn, &files.vault_id)
             .await
-            .map_err(|error| format!("read sync spaces: {error}"))?
-            .into_iter()
-            .find(|ctx| ctx.space == space);
-        if let Some(ctx) = ctx
+            .map_err(|error| format!("read the personal space: {error}"))?;
+        if held
+            && let Some(personal) = personal
             && let Err(refusal) = engine
-                .purge_space(&mut conn, &ctx, device_id)
+                .purge_space(
+                    &mut conn,
+                    &SpaceContext {
+                        space,
+                        person_key: personal.person_key,
+                    },
+                    device_id,
+                )
                 .await
                 .map_err(|error| format!("purge the space: {error}"))?
         {
@@ -598,7 +660,7 @@ pub async fn purge_held_space(
 }
 
 /// Removes this installation's writer state of a purged space and the directory that held it.
-fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
+pub(super) fn remove_space_files(files: &SpaceFiles) -> Result<(), String> {
     crate::reset::remove_installation_state(files)?;
     match std::fs::remove_dir_all(files.space_directory()) {
         Ok(()) => Ok(()),

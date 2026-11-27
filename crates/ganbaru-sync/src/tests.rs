@@ -35,6 +35,7 @@ mod op_state;
 mod owned;
 mod people;
 mod preferences;
+mod project_personal_egress;
 mod projects;
 mod provenance;
 mod publication;

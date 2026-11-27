@@ -45,7 +45,9 @@ async fn insert_projects(pool: &SqlitePool) {
          VALUES ('page-sub', 'page_id', 'page-sub', 'Guest notes');
          INSERT INTO notes_pages (id, parent_type, project_id, title)
          VALUES ('page-loop-a', 'workspace', 'project-a', 'Loop A'),
-                ('page-loop-b', 'workspace', 'project-a', 'Loop B');
+                ('page-loop-b', 'workspace', 'project-a', 'Loop B'),
+                ('page-closed', 'workspace', 'project-a', 'Closed'),
+                ('page-inner', 'workspace', 'project-a', 'Inner');
          UPDATE notes_pages SET project_id = NULL, parent_row_page_id = 'page-loop-b' WHERE id = 'page-loop-a';
          UPDATE notes_pages SET project_id = NULL, parent_row_page_id = 'page-loop-a' WHERE id = 'page-loop-b';
          INSERT INTO notes_pages (id, parent_type, project_id, title)
@@ -116,8 +118,9 @@ async fn insert_person(pool: &SqlitePool, tag: u8, key: &PersonPublicKey, owner:
 }
 
 /// The earlier shares of `project-a` are the top-level spaces rooted inside it, found through
-/// a folder, a child page block, and a channel. A project space, a child of it, a closed
-/// share, a share in another project, and a root whose parents loop are not.
+/// a folder, a child page block, and a channel. A project space, a child of it or of an earlier
+/// share, a closed share, a share in another project, and a root whose parents loop are not. A
+/// share with child spaces of its own stays as it is.
 #[tokio::test]
 async fn project_lists_the_earlier_shares_inside_it() {
     let pool = pool().await;
@@ -136,7 +139,9 @@ async fn project_lists_the_earlier_shares_inside_it() {
         (4, PERSONAL, "notes_page", "page-b", true, "active"),
         (5, PERSONAL, "project", "project-a", true, "active"),
         (6, 5, "notes_page", "page-top", true, "active"),
-        (7, PERSONAL, "notes_folder", "folder-a", true, "closed"),
+        (7, PERSONAL, "notes_folder", "folder-a", true, "active"),
+        (9, 7, "notes_page", "page-inner", true, "active"),
+        (10, PERSONAL, "notes_page", "page-closed", true, "closed"),
         (8, PERSONAL, "notes_page", "page-loop-a", true, "active"),
     ];
     for (tag, parent, kind, root, anchored, state) in rows {
@@ -156,7 +161,7 @@ async fn project_lists_the_earlier_shares_inside_it() {
     let owner = person().public_key();
     let guest = person().public_key();
     let stranger = person().public_key();
-    for tag in [2, 3] {
+    for tag in [2, 3, 7] {
         insert_person(&pool, tag, &owner, true).await;
     }
     insert_person(&pool, 2, &guest, false).await;
@@ -180,21 +185,23 @@ async fn project_lists_the_earlier_shares_inside_it() {
         listed,
         [
             (ScopeKind::ChatChannel, "channel-a", space(3), "design", 0),
+            (ScopeKind::NotesFolder, "folder-a", space(7), "Research", 0),
             (ScopeKind::NotesPage, "page-sub", space(2), "Guest notes", 1),
         ]
     );
     let none: [(ScopeKind, String); 0] = [];
     assert_eq!(shares[0].adoption(&none), Adoption::AnchoredElsewhere);
-    assert_eq!(shares[1].adoption(&none), Adoption::Inherit);
+    assert_eq!(shares[1].adoption(&none), Adoption::HasChildSpaces);
+    assert_eq!(shares[2].adoption(&none), Adoption::Inherit);
     let restricted = [(ScopeKind::NotesPage, "page-sub".to_string())];
-    assert_eq!(shares[1].adoption(&restricted), Adoption::Restricted);
+    assert_eq!(shares[2].adoption(&restricted), Adoption::Restricted);
     let mismatched = [(ScopeKind::NotesFolder, "page-sub".to_string())];
-    assert_eq!(shares[1].adoption(&mismatched), Adoption::Inherit);
+    assert_eq!(shares[2].adoption(&mismatched), Adoption::Inherit);
 
     let theirs = earlier_shares_in_project(&pool, "project-a", &stranger)
         .await
         .unwrap();
-    assert_eq!(theirs.len(), 2);
+    assert_eq!(theirs.len(), 3);
     assert!(
         theirs
             .iter()

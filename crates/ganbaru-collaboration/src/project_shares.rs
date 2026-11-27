@@ -47,6 +47,8 @@ pub struct EarlierShare {
     pub anchored_here: bool,
     /// How many people other than the owner hold a grant in the space.
     pub others: u64,
+    /// Whether child spaces of its own hang from the space.
+    pub has_child_spaces: bool,
 }
 
 /// What sharing the whole project does to one earlier share.
@@ -61,6 +63,9 @@ pub enum Adoption {
     NotOwner,
     /// Another device anchors the space, so it stays as it is until shared from there.
     AnchoredElsewhere,
+    /// Child spaces hang from the space, so it stays as it is: the anchor bounds the depth of
+    /// the space it adopts, not of the spaces under it.
+    HasChildSpaces,
 }
 
 impl EarlierShare {
@@ -72,6 +77,8 @@ impl EarlierShare {
             Adoption::NotOwner
         } else if !self.anchored_here {
             Adoption::AnchoredElsewhere
+        } else if self.has_child_spaces {
+            Adoption::HasChildSpaces
         } else if restricted
             .iter()
             .any(|(kind, key)| *kind == self.kind && *key == self.root_key)
@@ -106,7 +113,9 @@ pub async fn earlier_shares_in_project(
                  WHERE m.space_id = s.space_id AND m.is_owner = 0
                    AND m.removed_revision IS NULL
                    AND (m.direct_capabilities IS NOT NULL
-                        OR m.inherited_capabilities IS NOT NULL)) AS others
+                        OR m.inherited_capabilities IS NOT NULL)) AS others,
+                EXISTS(SELECT 1 FROM sync_spaces c WHERE c.parent_space_id = s.space_id)
+                    AS has_child_spaces
          FROM sync_scopes sc
          JOIN sync_spaces s ON s.space_id = sc.space_id
          JOIN sync_spaces p ON p.space_id = s.parent_space_id
@@ -149,6 +158,7 @@ pub async fn earlier_shares_in_project(
             owned: row.get("owned"),
             anchored_here: row.get("anchored_here"),
             others,
+            has_child_spaces: row.get("has_child_spaces"),
         });
     }
     Ok(shares)

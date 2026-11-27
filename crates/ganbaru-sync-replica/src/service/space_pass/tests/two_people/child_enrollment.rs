@@ -15,6 +15,8 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, Digest32, PersonAdmit, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
 };
 
+mod relay;
+
 const FOLDER: &str = "folder-child";
 
 /// Alice and Bob, with Bob joined to Alice's shared project and a notes folder of the project

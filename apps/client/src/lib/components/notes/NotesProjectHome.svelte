@@ -79,6 +79,7 @@
   import NotesNavigationDragCard from "$lib/components/notes/navigation/NotesNavigationDragCard.svelte";
   import NotesPageRow from "$lib/components/notes/navigation/NotesPageRow.svelte";
   import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
+  import { listsSharedShells } from "$lib/components/sharing/shared-scopes-model";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
@@ -95,6 +96,7 @@
     panel = false,
     onClosePanel = undefined,
     projectId = null,
+    sharedShellsProjectId = null,
     explorerCollapsed = $bindable(false),
     creationFolderId = null,
     onCreationFolderChange,
@@ -108,6 +110,8 @@
     /** Closes the panel presentation. */
     onClosePanel?: () => void;
     projectId?: string | null;
+    /** The one project whose home lists shared pages held without their project, or `null` when there are no projects. */
+    sharedShellsProjectId?: string | null;
     explorerCollapsed?: boolean;
     creationFolderId?: string | null;
     onCreationFolderChange: (folderId: string | null) => void;
@@ -1561,6 +1565,7 @@
     {#if !search.trim()}
       <SharedWithMeSection
         kinds={["notes_folder", "notes_page"]}
+        listsHeldWithoutParent={listsSharedShells(projectId, sharedShellsProjectId)}
         isHere={(row) => row.kind === "notes_page"
           ? row.heldWithoutParent || projectPages.some((page) => page.id === row.rootKey)
           : projectFolders.some((folder) => folder.id === row.rootKey)}

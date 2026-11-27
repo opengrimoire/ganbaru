@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReceivedInvitation, SharedScope } from "$lib/api/collaboration";
-import { can, indexSharedScopes, sharedBadge, sharedBadgeLabel, sharedWithMe, sharedWithMeEntries } from "./shared-scopes-model";
+import { can, indexSharedScopes, listsSharedShells, sharedBadge, sharedBadgeLabel, sharedWithMe, sharedWithMeEntries } from "./shared-scopes-model";
 
 function root(overrides: Partial<SharedScope> = {}): SharedScope {
   return {
@@ -188,5 +188,32 @@ describe("sharedWithMeEntries", () => {
     const entries = sharedWithMeEntries(rows, () => true);
     expect(entries.filter((entry) => entry.row.status === "ended").map((entry) => entry.action)).toEqual(["inform", "inform"]);
     expect(entries.filter((entry) => entry.action === "open").map((entry) => entry.row.rootKey)).toEqual(["here", "elsewhere", "shell"]);
+  });
+
+  it("lists roots held without their parent only in the one sidebar that lists them", () => {
+    const home = sharedWithMeEntries(rows, (row) => row.heldWithoutParent || row.rootKey === "here", true);
+    expect(home.filter((entry) => entry.row.heldWithoutParent).map((entry) => [entry.row.rootKey, entry.action])).toEqual([
+      ["shell", "open"],
+      ["gone", "inform"],
+    ]);
+    const other = sharedWithMeEntries(rows, (row) => row.heldWithoutParent || row.rootKey === "elsewhere", false);
+    expect(other.map((entry) => entry.row.key)).toEqual([
+      "root:notes_page:elsewhere",
+      "root:notes_page:gone-elsewhere",
+      "joining:0123456789abcdef0123456789abcdef",
+    ]);
+  });
+});
+
+describe("listsSharedShells", () => {
+  it("places shared pages held without their project in the first sidebar project only", () => {
+    expect(listsSharedShells("p1", "p1")).toBe(true);
+    expect(listsSharedShells("p2", "p1")).toBe(false);
+  });
+
+  it("places them in the unscoped Notes home only when the vault has no projects", () => {
+    expect(listsSharedShells(null, null)).toBe(true);
+    expect(listsSharedShells(null, "p1")).toBe(false);
+    expect(listsSharedShells("p1", null)).toBe(false);
   });
 });

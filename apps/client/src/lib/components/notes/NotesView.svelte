@@ -797,6 +797,7 @@
           mobileExplorerPanelOpen = false;
         }}
         projectId={selectedProjectId}
+        sharedShellsProjectId={projects.firstSidebarProjectId()}
         bind:explorerCollapsed={notes.explorerCollapsed}
         {creationFolderId}
         {selectedWorkingMarkdownFile}

@@ -247,7 +247,53 @@ async fn purge_ended<H: SyncHost>(
         .map(Result::err);
         purges.push((space, outcome));
     }
+    sweep_orphaned_files(session, stored).await?;
     Ok(purges)
+}
+
+/// Removes the installation files of every space this device keeps files for but no longer
+/// records, which a purge a crash interrupted between a child space's engine purge and the
+/// removal of its files leaves behind, since the rerun walks only the spaces still recorded.
+/// A directory that keeps a founding charter or a carried bundle, or whose space an open join
+/// names, is still in use and stays.
+async fn sweep_orphaned_files<H: SyncHost>(
+    session: &Session<'_, H>,
+    stored: &CollaborationRecords,
+) -> Result<(), String> {
+    let recorded: BTreeSet<SpaceId> = {
+        let mut conn = super::acquire(&session.pool).await?;
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT space_id FROM sync_spaces")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|error| format!("read sync spaces: {error}"))?;
+        rows.iter()
+            .map(|row| {
+                SpaceId::from_slice(row).ok_or_else(|| "a sync space id is malformed".to_string())
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let joining: BTreeSet<SpaceId> = stored
+        .joins
+        .values()
+        .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
+        .map(|record| record.space)
+        .collect();
+    let files = session.files.clone();
+    let personal = SpaceId::personal(&files.vault_id);
+    blocking(move || {
+        for space in files.stored_spaces()? {
+            if space == personal || recorded.contains(&space) || joining.contains(&space) {
+                continue;
+            }
+            let space_files = files.space(&space);
+            if space_files.founding_path().exists() || space_files.carry_path().exists() {
+                continue;
+            }
+            super::join::remove_space_files(&space_files)?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 impl Joins {

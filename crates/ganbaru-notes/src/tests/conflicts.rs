@@ -132,7 +132,7 @@ fn a_resolution_finds_each_field_only_on_its_own_page() {
             (
                 NotesConflictTarget::CommentBody,
                 PAGE_A,
-                COMMENT_A.to_string(),
+                comment_key(&pool, COMMENT_A).await,
             ),
         ];
         for (target, page_id, id) in fields {
@@ -278,18 +278,19 @@ fn a_chosen_thread_status_and_comment_body_are_written_as_local_edits() {
         assert_eq!(status, "resolved");
 
         let body = json!([rich_text("Theirs")]).to_string();
+        let comment_a = comment_key(&pool, COMMENT_A).await;
         write_chosen(
             &pool,
             NotesConflictTarget::CommentBody,
             PAGE_A,
-            COMMENT_A,
+            &comment_a,
             &texts(&[&body, "Theirs", "[]"]),
         )
         .await
         .unwrap();
         let plain: String =
             sqlx::query_scalar("SELECT plain_text FROM notes_comments WHERE id = ?")
-                .bind(COMMENT_A)
+                .bind(&comment_a)
                 .fetch_one(&pool)
                 .await
                 .unwrap();

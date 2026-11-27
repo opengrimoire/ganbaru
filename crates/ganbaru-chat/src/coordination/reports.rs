@@ -8,7 +8,7 @@
 //! repeated call writes nothing new.
 
 use super::delegation::MAX_REPORT_BODY_BYTES;
-use crate::ids::derived_id;
+use crate::ids::{CONVERSATION_ITEM_ID_PREFIX, MESSAGE_REVISION_ID_PREFIX, derived_creator_id};
 use crate::models::{ChatError, ChatErrorCode, ChatResult, ChatWorkAssignmentState};
 use crate::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use crate::state::ChatDispatchJobState;
@@ -182,7 +182,7 @@ pub async fn record_host_question(
         "choices": choices,
         "source": HOST_TOOL_SOURCE,
     });
-    let ids = HostUpdateIds::derive(ASK_ID_PART, call)?;
+    let ids = HostUpdateIds::derive(&mut *connection, ASK_ID_PART, call).await?;
     let markdown = question_markdown(question, choices);
     record_question_update(connection, call, &ids, payload, &markdown, now).await
 }
@@ -255,7 +255,7 @@ pub async fn record_host_report(
     now: &str,
 ) -> ChatResult<HostCallOutcome> {
     let payload = json!({ "kind": kind.as_str(), "source": HOST_TOOL_SOURCE });
-    let ids = HostUpdateIds::derive(REPORT_ID_PART, call)?;
+    let ids = HostUpdateIds::derive(&mut *connection, REPORT_ID_PART, call).await?;
     if let Some(outcome) = replayed_report(connection, &ids.item_id, kind, body).await? {
         return outcome;
     }
@@ -625,18 +625,24 @@ fn question_markdown(question: &str, choices: &[String]) -> String {
     format!("{question}\n\n{list}")
 }
 
-/// The item and revision ids of a host update, derived from the call.
+/// The item and revision ids of a host update, derived from the call and committed to the
+/// person of the executing device, which posts the update.
 pub(super) struct HostUpdateIds {
     pub(super) item_id: String,
     pub(super) revision_id: String,
 }
 
 impl HostUpdateIds {
-    pub(super) fn derive(part: &str, call: HostCall<'_>) -> ChatResult<Self> {
+    pub(super) async fn derive(
+        connection: &mut SqliteConnection,
+        part: &str,
+        call: HostCall<'_>,
+    ) -> ChatResult<Self> {
+        let person_id = crate::local_participant::local_participant_id(connection).await?;
         let parts = [part, call.run_id, call.client_request_id];
         Ok(Self {
-            item_id: derived_id("conversation-item", &parts)?,
-            revision_id: derived_id("message-revision", &parts)?,
+            item_id: derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, &person_id, &parts)?,
+            revision_id: derived_creator_id(MESSAGE_REVISION_ID_PREFIX, &person_id, &parts)?,
         })
     }
 }

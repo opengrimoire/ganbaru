@@ -180,9 +180,16 @@ async fn a_completed_child_posts_one_settled_update_and_a_continuation_of_its_wo
     settle_child_with_update(&pool, "completed", "result", "Notes are drafted").await;
 
     let outcome = post(&pool).await.expect("outcome");
-    let item_id = outcome_item_id(CHILD).unwrap();
+    let item_id = outcome.message_item_id.clone();
+    let pattern = outcome_item_id_pattern(CHILD).unwrap();
+    let matches: bool = sqlx::query_scalar("SELECT ? LIKE ?")
+        .bind(&item_id)
+        .bind(&pattern)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(matches, "{item_id} {pattern}");
     assert_eq!(outcome.parent_assignment_id.as_str(), PARENT);
-    assert_eq!(outcome.message_item_id, item_id);
     assert!(outcome.input_queued);
     assert_eq!(
         outcome_messages(&pool).await,

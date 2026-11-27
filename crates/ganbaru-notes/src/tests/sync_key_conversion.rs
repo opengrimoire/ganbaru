@@ -104,7 +104,7 @@ fn placeholder_keys_convert_to_derived_keys_once_and_gate_the_assertion() {
         )
         .await
         .unwrap();
-        comments::toggle_comment_reaction(&pool, COMMENT_A, "👍")
+        comments::toggle_comment_reaction(&pool, &comment_key(&pool, COMMENT_A).await, "👍")
             .await
             .unwrap();
 

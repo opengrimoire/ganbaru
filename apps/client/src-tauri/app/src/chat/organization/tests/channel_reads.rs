@@ -405,13 +405,22 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
             channel_id: ChatChannelId::new("channel:review").unwrap(),
         }];
         let agent_id = ChatParticipantId::new("participant:review-agent").unwrap();
+        let person_id = ganbaru_chat::local_participant::local_participant_id(&pool)
+            .await
+            .unwrap();
+        let reference_key = ganbaru_chat::ids::creator_id(
+            ganbaru_chat::ids::MESSAGE_REFERENCE_ID_PREFIX,
+            &person_id,
+            "reference:general",
+        )
+        .unwrap();
         let mut transaction = pool.begin().await.unwrap();
         super::workflow::insert_communication_message(
             &mut transaction,
             super::workflow::CommunicationMessageWrite {
                 author: super::workflow::MessageAuthor::LocalPerson,
-                item_id: &ChatConversationItemId::new("item:review-reference").unwrap(),
-                revision_id: &ChatMessageRevisionId::new("revision:review-reference").unwrap(),
+                item_id: &super::common::conversation_item_id(&person_id).unwrap(),
+                revision_id: &super::common::message_revision_id(&person_id).unwrap(),
                 conversation_id: &ChatConversationId::new("conversation:review").unwrap(),
                 reply_thread_id: request.reply_thread_id.as_ref(),
                 order_key: "a3",
@@ -428,8 +437,9 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
         let bounds: (String, String, String, String) = sqlx::query_as(
             "SELECT source_lower_order_key, source_lower_item_id,
                     source_high_order_key, source_high_item_id
-             FROM chat_channel_reference_targets WHERE reference_id = 'reference:general'",
+             FROM chat_channel_reference_targets WHERE reference_id = ?",
         )
+        .bind(&reference_key)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -447,7 +457,7 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
         let in_range: Vec<String> = sqlx::query_scalar(
             "SELECT item.id FROM chat_conversation_items item
              JOIN chat_channel_reference_targets target
-               ON target.reference_id = 'reference:general'
+               ON target.reference_id = ?
              WHERE item.conversation_id = target.source_conversation_id
                AND item.reply_thread_id IS NULL
                AND (item.order_key, item.id)
@@ -456,6 +466,7 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
                    <= (target.source_high_order_key, target.source_high_item_id)
              ORDER BY item.order_key, item.id",
         )
+        .bind(&reference_key)
         .fetch_all(&pool)
         .await
         .unwrap();

@@ -1,8 +1,12 @@
+use super::super::super::common::scheduled_post_ids;
 use super::*;
 use ganbaru_chat::coordination::reports::{HostCall, HostCallOutcome};
 use ganbaru_chat::coordination::schedule_proposals::record_host_schedule_proposal;
 use ganbaru_chat::project_defaults::{default_channel_ids, ensure_project_chat_defaults};
 use ganbaru_chat::scheduling::{QuietPolicy, RecurrenceRule, RecurrenceSpec, WeekdaySet};
+
+/// A person other than the vault's, whose devices post confirmations too.
+const OTHER_PERSON: &str = "person:AAAAAAAAAAAAAAAAAAAAAA";
 
 const NOW: &str = "2026-11-12T09:00:00.000Z";
 const FIRST_AT: &str = "2026-11-13T08:00:00.000Z";
@@ -249,11 +253,17 @@ async fn states_are_pending_dismissed_or_confirmed_and_confirmation_wins() {
             ChatScheduleProposalState::Dismissed
         ]
     );
-    // A one-time post that was already sent counts as confirmed even after its row is gone.
+    // A one-time post that was already sent, by any person, counts as confirmed even after its
+    // row is gone.
     let scheduled_id = confirmed_scheduled_message_id(item_id.as_str()).unwrap();
-    let posted = scheduled_post_ids(&scheduled_id, ScheduledPostTarget::Message, None)
-        .unwrap()
-        .item_id;
+    let posted = scheduled_post_ids(
+        OTHER_PERSON,
+        &scheduled_id,
+        ScheduledPostTarget::Message,
+        None,
+    )
+    .unwrap()
+    .item_id;
     let conversation = default_channel_ids(PROJECT_ID).unwrap().0;
     sqlx::query(
         "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)

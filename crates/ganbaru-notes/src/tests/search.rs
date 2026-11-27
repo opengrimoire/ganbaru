@@ -58,7 +58,10 @@ fn search_returns_page_block_and_comment_matches() {
         assert_eq!(results_json[1]["type"], "block");
         assert_eq!(results_json[1]["block_id"], BLOCK_C);
         assert_eq!(results_json[2]["type"], "comment");
-        assert_eq!(results_json[2]["comment_id"], COMMENT_A);
+        assert_eq!(
+            results_json[2]["comment_id"],
+            comment_key(&pool, COMMENT_A).await
+        );
     });
 }
 
@@ -210,7 +213,10 @@ fn search_indexes_comment_targets_authors_anchors_and_resolved_filter() {
         let discussion_json = serde_json::to_value(discussion_results).unwrap();
         assert_eq!(discussion_json.as_array().unwrap().len(), 1);
         assert_eq!(discussion_json[0]["type"], "comment");
-        assert_eq!(discussion_json[0]["comment_id"], COMMENT_A);
+        assert_eq!(
+            discussion_json[0]["comment_id"],
+            comment_key(&pool, COMMENT_A).await
+        );
         assert_eq!(discussion_json[0]["block_id"], serde_json::Value::Null);
         assert_eq!(discussion_json[0]["comment_status"], "open");
         assert_eq!(discussion_json[0]["comment_author"]["resolved_name"], "You");
@@ -221,7 +227,10 @@ fn search_indexes_comment_targets_authors_anchors_and_resolved_filter() {
         let block_json = serde_json::to_value(block_results).unwrap();
         assert_eq!(block_json.as_array().unwrap().len(), 1);
         assert_eq!(block_json[0]["type"], "comment");
-        assert_eq!(block_json[0]["comment_id"], COMMENT_B);
+        assert_eq!(
+            block_json[0]["comment_id"],
+            comment_key(&pool, COMMENT_B).await
+        );
         assert_eq!(block_json[0]["block_id"], BLOCK_B);
         assert_eq!(block_json[0]["comment_anchor"], serde_json::Value::Null);
 
@@ -241,7 +250,10 @@ fn search_indexes_comment_targets_authors_anchors_and_resolved_filter() {
             .unwrap();
         let included_json = serde_json::to_value(included_resolved).unwrap();
         assert_eq!(included_json.as_array().unwrap().len(), 1);
-        assert_eq!(included_json[0]["comment_id"], COMMENT_C);
+        assert_eq!(
+            included_json[0]["comment_id"],
+            comment_key(&pool, COMMENT_C).await
+        );
         assert_eq!(included_json[0]["block_id"], BLOCK_B);
         assert_eq!(included_json[0]["comment_status"], "resolved");
         assert_eq!(included_json[0]["comment_anchor"]["text"], "Anchor");
@@ -348,13 +360,10 @@ fn search_fts_rebuilds_and_indexes_titles_files_and_metadata() {
             .await
             .unwrap();
         let comment_file_json = serde_json::to_value(comment_file_results).unwrap();
-        assert!(
-            comment_file_json
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|result| { result["type"] == "comment" && result["comment_id"] == COMMENT_A })
-        );
+        let comment_a = comment_key(&pool, COMMENT_A).await;
+        assert!(comment_file_json.as_array().unwrap().iter().any(|result| {
+            result["type"] == "comment" && result["comment_id"] == comment_a.as_str()
+        }));
 
         sqlx::query("DELETE FROM notes_search_fts")
             .execute(&pool)

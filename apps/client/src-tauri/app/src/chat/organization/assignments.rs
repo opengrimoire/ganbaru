@@ -25,7 +25,7 @@ pub(super) use adoption::{
     adopt_queued_assignments, adopt_synced_assignment, read_assignment_subject,
 };
 use ganbaru_chat::coordination::contracts::PostChatMessageCommand;
-use ganbaru_chat::coordination::delegation::{outcome_item_id, post_delegation_outcome};
+use ganbaru_chat::coordination::delegation::{outcome_item_id_pattern, post_delegation_outcome};
 use ganbaru_chat::coordination::reports::requeue_answered_assignment;
 use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use ganbaru_chat::state::ChatDispatchJobState;
@@ -1202,12 +1202,12 @@ pub(super) async fn parents_with_pending_outcomes(
              JOIN chat_work_assignments parent ON parent.id = child.parent_assignment_id
              WHERE child.id = ?1 AND EXISTS(
                SELECT 1 FROM chat_work_assignment_inputs
-               WHERE assignment_id = parent.id AND message_item_id = ?2
+               WHERE assignment_id = parent.id AND message_item_id LIKE ?2
                  AND delivery_state = 'pending'
              )",
         )
         .bind(child_id)
-        .bind(outcome_item_id(child_id)?)
+        .bind(outcome_item_id_pattern(child_id)?)
         .fetch_optional(pool)
         .await
         .map_err(persistence_error)?;

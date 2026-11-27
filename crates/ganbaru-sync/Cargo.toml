@@ -7,6 +7,9 @@ license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+test-support = []
+
 [lib]
 doctest = false
 
@@ -20,6 +23,7 @@ ganbaru-working-folders = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
+yrs = { workspace = true }
 
 [dev-dependencies]
 ganbaru-calendar = { workspace = true }

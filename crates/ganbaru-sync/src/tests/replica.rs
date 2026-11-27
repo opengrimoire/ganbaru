@@ -1667,6 +1667,21 @@ pub(super) async fn sealed_change(
 }
 
 /// A SQL string literal.
+/// The row key `unique` takes when `person_id` creates it, as the domains mint keys of tables
+/// whose keys commit to their creator. The prefix is the text of `unique` before its first `-`,
+/// so `committed("comment-a", id)` reads as the comment `a` of that person.
+pub(super) fn committed(unique: &str, person_id: &str) -> String {
+    let prefix = unique.split_once('-').map_or(unique, |(prefix, _)| prefix);
+    ganbaru_sync_contracts::creator_key(prefix, person_id, unique)
+        .unwrap()
+        .into_string()
+}
+
+/// The person id of the test person who owns the anchor.
+pub(super) fn owner_id() -> String {
+    person().public_key().contact_id()
+}
+
 pub(super) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }

@@ -80,6 +80,25 @@ pub(super) async fn migrated_memory_pool() -> SqlitePool {
     pool
 }
 
+/// The key a comment created in `pool` with the request id `unique` is stored under.
+pub(super) async fn comment_key(pool: &SqlitePool, unique: &str) -> String {
+    local_key(pool, crate::creator_keys::COMMENT_KEY_PREFIX, unique).await
+}
+
+/// The key a suggestion created in `pool` with the request id `unique` is stored under.
+pub(super) async fn suggestion_key(pool: &SqlitePool, unique: &str) -> String {
+    local_key(pool, crate::creator_keys::SUGGESTION_KEY_PREFIX, unique).await
+}
+
+/// The key under `prefix` with the unique part `unique` that commits to the vault's person.
+pub(super) async fn local_key(pool: &SqlitePool, prefix: &str, unique: &str) -> String {
+    let mut connection = pool.acquire().await.unwrap();
+    let person_id = local_user::current_person_id(&mut connection)
+        .await
+        .unwrap();
+    crate::creator_keys::mint(prefix, &person_id, unique).unwrap()
+}
+
 /// Reads the composed schema object of a data source.
 pub(super) async fn stored_schema(pool: &SqlitePool, data_source_id: &str) -> serde_json::Value {
     let mut connection = pool.acquire().await.unwrap();

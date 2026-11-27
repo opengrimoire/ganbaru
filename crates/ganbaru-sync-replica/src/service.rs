@@ -13,6 +13,7 @@ mod anchor;
 pub mod asset_collection;
 #[cfg(desktop)]
 mod checkpoint_upload;
+mod child_relay;
 pub mod connectivity;
 pub mod devices;
 pub mod dial_report;
@@ -39,6 +40,9 @@ pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 use anchor::{AuthorityRequest, ForwardRequest};
 #[cfg(desktop)]
 pub use checkpoint_upload::CheckpointUploadOutcome;
+pub use child_relay::OutgoingChildEnroll;
+#[cfg(desktop)]
+pub use child_relay::anchors_parent_member;
 pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
@@ -222,6 +226,20 @@ pub struct RuntimeState {
     /// The inviters of this device's open joins, as the last join pass found them: the only
     /// senders whose checkpoint grants are kept for the next pass.
     grant_inviters: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
+    /// Child enrollment requests waiting for the collaboration pass to seal them for the
+    /// person who anchors their parent.
+    child_enroll_outbox: Mutex<Vec<OutgoingChildEnroll>>,
+    /// Opened child checkpoint grant messages waiting for the child enrollment pass.
+    child_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// The anchoring people the last child enrollment pass asked over the relay: the only
+    /// senders whose child checkpoint grants are kept.
+    child_grant_senders: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
+    /// Relay child enrollment steps waiting for the space pass.
+    #[cfg(desktop)]
+    child_relay: Mutex<Vec<child_relay::ChildRelayRequest>>,
+    /// The relay child enrollment requests served, by child and device.
+    #[cfg(desktop)]
+    child_requests_served: Mutex<child_relay::ServedChildRequests>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
@@ -276,6 +294,13 @@ impl Default for RuntimeState {
             leaving: Mutex::default(),
             delivered_grants: Mutex::default(),
             grant_inviters: Mutex::default(),
+            child_enroll_outbox: Mutex::default(),
+            child_grants: Mutex::default(),
+            child_grant_senders: Mutex::default(),
+            #[cfg(desktop)]
+            child_relay: Mutex::default(),
+            #[cfg(desktop)]
+            child_requests_served: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),

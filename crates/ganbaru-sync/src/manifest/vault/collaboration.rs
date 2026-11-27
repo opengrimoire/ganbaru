@@ -169,6 +169,7 @@ pub const RECORDS: TableSpec = TableSpec {
     key_rule: RowKeyRule::MaxChars(MAX_RECORD_KEY_CHARS),
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `collab_space_members`: the display name and color a member publishes in a space, one row

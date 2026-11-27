@@ -20,6 +20,7 @@
 mod acceptance;
 mod address;
 mod checkpoint_grant;
+mod child_enroll;
 mod code;
 mod contact_mail;
 mod error;
@@ -50,6 +51,11 @@ pub use address::ContactAddress;
 pub use checkpoint_grant::{
     CHECKPOINT_GRANT_BYTES, CHECKPOINT_GRANT_FIELD_BYTES, CheckpointGrant,
     checkpoint_grant_message, read_checkpoint_grant,
+};
+pub use child_enroll::{
+    CHILD_CHECKPOINT_GRANT_BYTES, ChildCheckpointGrant, ChildEnrollRequest,
+    MAX_CHILD_ENROLL_REQUEST_BYTES, child_checkpoint_grant_message, child_enroll_request_message,
+    read_child_checkpoint_grant, read_child_enroll_request,
 };
 pub use code::{
     CODE_ID_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES, CODE_VERSION,

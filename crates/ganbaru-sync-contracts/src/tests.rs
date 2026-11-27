@@ -5,6 +5,7 @@ mod certificates;
 mod charters;
 mod checkpoint;
 mod clock;
+mod creator_key;
 mod crypto;
 mod device_root;
 mod fixtures;

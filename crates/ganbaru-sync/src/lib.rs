@@ -38,6 +38,7 @@ pub mod relay;
 pub mod scope;
 pub mod seed;
 pub mod stability;
+pub mod text;
 pub mod triggers;
 
 mod apply;
@@ -73,6 +74,8 @@ mod validate;
 mod visibility;
 mod withheld;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;
 

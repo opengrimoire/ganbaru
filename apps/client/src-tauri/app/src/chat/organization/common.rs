@@ -3,7 +3,10 @@
 use super::super::channels::{identifier_error, persistence_error};
 use ganbaru_chat::coordination::contracts::*;
 pub(super) use ganbaru_chat::ids::new_id;
-use ganbaru_chat::ids::{REPLY_THREAD_ID_PREFIX, derived_id};
+use ganbaru_chat::ids::{
+    CONVERSATION_ITEM_ID_PREFIX, MESSAGE_REVISION_ID_PREFIX, REPLY_THREAD_ID_PREFIX,
+    derived_creator_id, derived_creator_id_pattern, derived_id, new_creator_id,
+};
 use ganbaru_chat_contracts::models::*;
 use serde_json::Value;
 #[cfg(desktop)]
@@ -411,12 +414,16 @@ fn safe_relative_path(path: &str) -> bool {
         && !path.contains('\\')
 }
 
-pub(super) fn conversation_item_id() -> ChatResult<ChatConversationItemId> {
-    ChatConversationItemId::new(new_id("conversation-item")?).map_err(identifier_error)
+/// Returns a random conversation item id that commits to its creator `person_id`.
+pub(super) fn conversation_item_id(person_id: &str) -> ChatResult<ChatConversationItemId> {
+    ChatConversationItemId::new(new_creator_id(CONVERSATION_ITEM_ID_PREFIX, person_id)?)
+        .map_err(identifier_error)
 }
 
-pub(super) fn message_revision_id() -> ChatResult<ChatMessageRevisionId> {
-    ChatMessageRevisionId::new(new_id("message-revision")?).map_err(identifier_error)
+/// Returns a random message revision id that commits to its creator `person_id`.
+pub(super) fn message_revision_id(person_id: &str) -> ChatResult<ChatMessageRevisionId> {
+    ChatMessageRevisionId::new(new_creator_id(MESSAGE_REVISION_ID_PREFIX, person_id)?)
+        .map_err(identifier_error)
 }
 
 /// Item and revision ids of one message a scheduled send posts, derived from the scheduled
@@ -437,28 +444,56 @@ pub(super) enum ScheduledPostTarget {
     ChannelCopy,
 }
 
-/// Returns the derived ids of a scheduled send's message or channel copy. A repeating message
-/// passes the key of the occurrence it posts, so each occurrence names its own rows; a one-time
-/// message passes `None`.
+/// Returns the derived ids of a scheduled send's message or channel copy, committed to
+/// `person_id`, the person of the device that sends it. A repeating message passes the key of
+/// the occurrence it posts, so each occurrence names its own rows; a one-time message passes
+/// `None`.
 pub(super) fn scheduled_post_ids(
+    person_id: &str,
     scheduled_message_id: &str,
     target: ScheduledPostTarget,
     occurrence_key: Option<&str>,
 ) -> ChatResult<ScheduledPostIds> {
+    let parts = scheduled_post_parts(scheduled_message_id, target, occurrence_key);
+    Ok(ScheduledPostIds {
+        item_id: ChatConversationItemId::new(derived_creator_id(
+            CONVERSATION_ITEM_ID_PREFIX,
+            person_id,
+            &parts,
+        )?)
+        .map_err(identifier_error)?,
+        revision_id: ChatMessageRevisionId::new(derived_creator_id(
+            MESSAGE_REVISION_ID_PREFIX,
+            person_id,
+            &parts,
+        )?)
+        .map_err(identifier_error)?,
+    })
+}
+
+/// The `LIKE` pattern that matches the item id [`scheduled_post_ids`] returns for these
+/// arguments under any sending person.
+pub(super) fn scheduled_post_item_pattern(
+    scheduled_message_id: &str,
+    target: ScheduledPostTarget,
+    occurrence_key: Option<&str>,
+) -> ChatResult<String> {
+    let parts = scheduled_post_parts(scheduled_message_id, target, occurrence_key);
+    derived_creator_id_pattern(CONVERSATION_ITEM_ID_PREFIX, &parts)
+}
+
+fn scheduled_post_parts<'a>(
+    scheduled_message_id: &'a str,
+    target: ScheduledPostTarget,
+    occurrence_key: Option<&'a str>,
+) -> Vec<&'a str> {
     let role = match target {
         ScheduledPostTarget::Message => "scheduled",
         ScheduledPostTarget::ChannelCopy => "scheduled-channel-copy",
     };
-    let parts: &[&str] = match occurrence_key {
-        Some(occurrence_key) => &[role, scheduled_message_id, occurrence_key],
-        None => &[role, scheduled_message_id],
-    };
-    Ok(ScheduledPostIds {
-        item_id: ChatConversationItemId::new(derived_id("conversation-item", parts)?)
-            .map_err(identifier_error)?,
-        revision_id: ChatMessageRevisionId::new(derived_id("message-revision", parts)?)
-            .map_err(identifier_error)?,
-    })
+    let mut parts = vec![role, scheduled_message_id];
+    parts.extend(occurrence_key);
+    parts
 }
 
 /// Returns the reply thread id derived from its root item, so every device that opens the thread

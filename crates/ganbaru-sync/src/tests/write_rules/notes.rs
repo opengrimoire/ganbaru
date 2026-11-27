@@ -1,18 +1,22 @@
 //! Notes write rules with hostile writers: a Create of a comment, reaction, suggestion, or
 //! thread anchor that already has a creator is judged as a Write of it, so only its creator
 //! sends it again, a Create that leaves the original out is refused by its key, which commits to
-//! the creator, and only a thread's creator or an editor places or moves its anchor.
+//! the creator, also when an admin restores it as a late change, and only a thread's creator or
+//! an editor places or moves its anchor.
 
 use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, Content, Field, Hlc, TableId};
 
 use super::super::authorization::{seal_at, view};
 use super::super::block_on;
+use super::super::exclusion::late_changes;
 use super::super::notes::CREATED;
 use super::super::replica::{Replica, committed, forge_changes, quoted, sealed_change};
 use super::{
     SALT, comment_sql, commented_page, deliver, forger_source, last_change, member, reaction_key,
     reaction_sql, seal, texts, thread,
 };
+use crate::SyncError;
+use crate::enforce::CREATOR_KEY;
 use crate::manifest::vault::notes::{
     ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE,
 };
@@ -479,5 +483,51 @@ fn a_backdated_unseen_create_is_held_before_or_after_the_original_arrives() {
             );
         }
         assert_eq!(anchor.domain_dump().await, early.domain_dump().await);
+    });
+}
+
+/// A comment a removed device sealed after its removal is a late create. When an admin who is
+/// not the commenter restores it, the change would create a row whose key commits to the
+/// commenter under the admin's writer, which every peer holds by its key and which would stall
+/// the admin's lane, so the restore is refused with nothing sealed and the listing stays.
+#[test]
+fn restoring_another_persons_late_comment_create_is_refused_by_its_key() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (alice, mut writer) = member(&mut anchor, 0x8d, 1, commenting).await;
+        let full = AccessLevel::FullAccess.capabilities();
+        let (_, mut admin) = member(&mut anchor, 0x8e, 2, full).await;
+        let alice_id = alice.public_key().contact_id();
+        let comment = comment(&alice_id);
+        writer.exec(&comment_sql(&comment, &alice_id, "late")).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        let device = writer.device_id.clone();
+        anchor.remove(&device).await.unwrap();
+        admin.pull(&mut anchor).await;
+        admin.pull(&mut writer).await;
+        let listed = late_changes(&mut admin).await;
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].row_key, comment);
+        let before = admin.stored_vector().await.get(&admin.writer());
+
+        let restored = admin
+            .engine
+            .restore_late_change(
+                &mut admin.conn,
+                &admin.ctx,
+                &listed[0],
+                &mut admin.identity.local(),
+                admin.now_ms,
+            )
+            .await;
+        assert!(
+            matches!(restored, Err(SyncError::InvalidRequest(denial)) if denial == CREATOR_KEY),
+            "{restored:?}"
+        );
+        assert_eq!(admin.stored_vector().await.get(&admin.writer()), before);
+        assert_eq!(late_changes(&mut admin).await, listed);
+        assert!(texts(&mut admin, BODIES).await.is_empty());
     });
 }

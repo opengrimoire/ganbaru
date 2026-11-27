@@ -98,6 +98,37 @@ pub(crate) struct Person {
     pub(crate) owner: bool,
 }
 
+/// Whether `change` creates a row of the creator-bound `table` under a key that does not commit
+/// to `person_id`. The check reads only the change, never the rows it saw.
+fn creates_under_another_key(table: &TableSpec, change: &Change, person_id: &str) -> bool {
+    table.creator_bound
+        && change.action == ChangeAction::Create
+        && !key_commits_to(change.row.as_str(), person_id)
+}
+
+/// Whether a writer of `device_id` sealing `change` into `space` would be held with
+/// [`CREATOR_KEY`] by every peer: the change creates a creator-bound row under a key that does
+/// not commit to the device's person, outside the owner's personal space. A device the chain
+/// names with no person is refused too, since peers deny all of its changes.
+pub(crate) async fn refuses_creator_key(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: &TableSpec,
+    change: &Change,
+    device_id: &str,
+) -> SyncResult<bool> {
+    if !table.creator_bound || change.action != ChangeAction::Create {
+        return Ok(false);
+    }
+    let Some(person) = device_person(conn, space, device_id).await? else {
+        return Ok(true);
+    };
+    if person.owner && crate::scope::personal_space(conn).await? == Some(space) {
+        return Ok(false);
+    }
+    Ok(creates_under_another_key(table, change, &person.id))
+}
+
 /// The person the selected chain of `space` maps `device_id` to, or `None` when the chain does
 /// not name the device.
 pub(crate) async fn device_person(
@@ -497,10 +528,7 @@ impl Judge {
         }
         // The key names its creator, so a create under a key another person minted is refused
         // whether or not the writer saw that person's row: the check reads only the operation.
-        if table.creator_bound
-            && change.action == ChangeAction::Create
-            && !key_commits_to(change.row.as_str(), &person.id)
-        {
+        if creates_under_another_key(table, change, &person.id) {
             return Ok(Some(CREATOR_KEY));
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's

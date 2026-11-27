@@ -1576,6 +1576,134 @@ fn a_founding_cut_short_before_its_bind_is_dropped_and_founds_again() {
     });
 }
 
+#[test]
+fn a_top_level_founding_cut_short_after_its_bind_resumes_under_the_personal_space() {
+    block_on(|| async {
+        let pair = Pair::linked().await;
+        pair.coordinator.add_project("cut-top", 0).await;
+        pair.settle().await;
+        super::founding::cut::AFTER_BIND
+            .lock()
+            .expect("cut lock")
+            .insert("cut-top".to_string());
+        let answer = pair
+            .coordinator
+            .runtime
+            .request_shared_space(project_root("cut-top"))
+            .expect("request shared space");
+        pair.coordinator.pass().await;
+        super::founding::cut::AFTER_BIND
+            .lock()
+            .expect("cut lock")
+            .remove("cut-top");
+        let refusal = answer.await.expect("founding answered");
+        assert!(refusal.expect_err("cut short").contains("cut short"));
+        let personal = SpaceId::personal(VAULT_ID);
+        let space = bound_child(&pair.coordinator, personal, "cut-top")
+            .await
+            .expect("the personal log binds the space");
+        assert_eq!(kept_foundings(&pair.coordinator), vec![space]);
+
+        pair.coordinator.pass().await;
+        let mut conn = acquire(&pair.coordinator.pool).await.expect("connection");
+        let charter = ganbaru_sync::local::installed_charter(&mut conn, space)
+            .await
+            .expect("read the charter")
+            .expect("the resumed founding installs the charter");
+        let bound = ganbaru_sync::local::bound_charter_digests(&mut conn, personal, space)
+            .await
+            .expect("read the bound digests");
+        drop(conn);
+        assert!(bound.contains(&charter.hash()));
+        assert!(kept_foundings(&pair.coordinator).is_empty());
+    });
+}
+
+/// Keeps `bytes` as the founding charter of `space` on `device`.
+fn keep_founding_bytes(device: &Device, space: SpaceId, bytes: &[u8]) -> PathBuf {
+    let files = device
+        .host
+        .sync_files(VAULT_ID)
+        .expect("sync files")
+        .space(&space);
+    files.create_directory().expect("space directory");
+    std::fs::write(files.founding_path(), bytes).expect("keep the founding bytes");
+    files.founding_path()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
+    block_on(|| async {
+        let (pair, parent) = pair_with_folders(&[]).await;
+        let mut conn = acquire(&pair.coordinator.pool).await.expect("connection");
+        let base = ganbaru_sync::local::installed_charter(&mut conn, parent)
+            .await
+            .expect("read the charter")
+            .expect("the parent charter")
+            .charter;
+        drop(conn);
+        let resign = |mut charter: ganbaru_sync_contracts::Charter, signer: &PersonKeyPair| {
+            charter.founder = signer.public_key();
+            charter.space = charter.shared_space_id().expect("shared space id");
+            sign_charter(&charter, signer).expect("sign charter")
+        };
+        let mut elsewhere = base.clone();
+        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        let elsewhere = resign(elsewhere, &person());
+        let stranger = PersonKeyPair::from_seed(&[0x33; 32]).expect("stranger");
+        let foreign = resign(base.clone(), &stranger);
+        let own = sign_charter(&base, &person()).expect("sign charter");
+        let misplaced = SpaceId::from_bytes([0x61; 16]);
+        let garbage = SpaceId::from_bytes([0x62; 16]);
+        let oversized = SpaceId::from_bytes([0x63; 16]);
+        let linked = SpaceId::from_bytes([0x64; 16]);
+        keep_founding_bytes(
+            &pair.coordinator,
+            elsewhere.charter.space,
+            &elsewhere.encode(),
+        );
+        keep_founding_bytes(&pair.coordinator, foreign.charter.space, &foreign.encode());
+        keep_founding_bytes(&pair.coordinator, misplaced, &own.encode());
+        keep_founding_bytes(&pair.coordinator, garbage, b"not a charter");
+        keep_founding_bytes(
+            &pair.coordinator,
+            oversized,
+            &vec![0u8; ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES + 1],
+        );
+        let target = pair.coordinator.host.0.root.join("founding-target");
+        std::fs::write(&target, own.encode()).expect("symlink target");
+        let link = keep_founding_bytes(&pair.coordinator, linked, b"");
+        std::fs::remove_file(&link).expect("remove the placeholder");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink the founding");
+        assert_eq!(kept_foundings(&pair.coordinator).len(), 6);
+
+        pair.coordinator.pass().await;
+        assert!(kept_foundings(&pair.coordinator).is_empty());
+        assert!(target.exists(), "the symlink is removed, never its target");
+        let mut conn = acquire(&pair.coordinator.pool).await.expect("connection");
+        for space in [
+            elsewhere.charter.space,
+            foreign.charter.space,
+            misplaced,
+            garbage,
+            oversized,
+            linked,
+        ] {
+            assert!(
+                ganbaru_sync::local::installed_charter(&mut conn, space)
+                    .await
+                    .expect("read the charter")
+                    .is_none()
+            );
+        }
+        drop(conn);
+        // Dropped once, they are not reported again.
+        pair.coordinator.pass().await;
+        assert!(kept_foundings(&pair.coordinator).is_empty());
+    });
+}
+
 /// The refusal `bind_log` gives `device` founding an inherit child of `parent` for `person`,
 /// or `None` when it would sequence the bind.
 async fn bind_log_refusal(
@@ -2274,53 +2402,99 @@ fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
     });
 }
 
+/// A linked pair whose shared space holds an inherit child space founded on folder `folder-a`,
+/// settled so the member records both. Returns the pair, the parent, and the child.
+async fn pair_with_bound_child() -> (Pair, SpaceId, SpaceId) {
+    let pair = Pair::linked().await;
+    pair.coordinator.add_project("one", 0).await;
+    sqlx::query(
+        "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
+         VALUES ('folder-a', 'one', 'folder-a', ?1, ?1)",
+    )
+    .bind(TIMESTAMP)
+    .execute(&pair.coordinator.pool)
+    .await
+    .expect("insert a notes folder");
+    pair.settle().await;
+    let parent = pair.share("one").await.charter.space;
+    pair.settle().await;
+    let answer = pair
+        .coordinator
+        .runtime
+        .request_child_space(
+            ganbaru_sync_contracts::ScopeRoot {
+                kind: ganbaru_sync_contracts::ScopeKind::NotesFolder,
+                key: ganbaru_sync_contracts::RowKey::new("folder-a").expect("row key"),
+            },
+            parent,
+            SpaceMembership::Inherit,
+            ChildSpaces::open_for_tests(),
+        )
+        .expect("request a child space");
+    pair.coordinator.pass().await;
+    let child = answer
+        .await
+        .expect("founding answered")
+        .expect("found the child space")
+        .charter
+        .space;
+    pair.settle().await;
+    assert_eq!(
+        recorded_membership(&pair.member, child).await,
+        Some((parent, "inherit".to_string())),
+        "the member records the child its parent's log binds"
+    );
+    (pair, parent, child)
+}
+
+/// Records on `device` a space `space` under `parent` that only a bind names, as a grandchild
+/// whose charter never arrived.
+async fn record_bound_space(device: &Device, space: SpaceId, parent: SpaceId) {
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms)
+         SELECT ?, vault_id, 'shared', space_id, 'explicit', 0 FROM sync_spaces
+         WHERE space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(parent.as_bytes().as_slice())
+    .execute(&device.pool)
+    .await
+    .expect("record a bound space");
+}
+
+/// Stores an open join of `space` on `device`, as a join of the space through its own
+/// invitation that still waits.
+async fn open_join(device: &Device, space: SpaceId) {
+    use ganbaru_collaboration::{CollaborationRecords, InvitationId, JoinRecord, JoinStatus};
+    let record = JoinRecord {
+        invitation: InvitationId::generate().expect("invitation id"),
+        device: device.host.device_id().expect("device id"),
+        space,
+        charter: [0x43; 32],
+        scope: None,
+        enroll_by_ms: i64::MAX,
+        status: JoinStatus::Waiting,
+    };
+    let mut records = CollaborationRecords::default();
+    records.joins.insert(record.invitation, record);
+    crate::service::join::save_records(&device.pool, &records)
+        .await
+        .expect("save the open join");
+}
+
 #[test]
 fn a_left_parent_is_purged_with_the_child_spaces_its_log_binds() {
     block_on(|| async {
-        let pair = Pair::linked().await;
-        pair.coordinator.add_project("one", 0).await;
-        sqlx::query(
-            "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
-             VALUES ('folder-a', 'one', 'folder-a', ?1, ?1)",
-        )
-        .bind(TIMESTAMP)
-        .execute(&pair.coordinator.pool)
-        .await
-        .expect("insert a notes folder");
-        pair.settle().await;
-        let parent = pair.share("one").await.charter.space;
-        pair.settle().await;
-        let answer = pair
-            .coordinator
-            .runtime
-            .request_child_space(
-                ganbaru_sync_contracts::ScopeRoot {
-                    kind: ganbaru_sync_contracts::ScopeKind::NotesFolder,
-                    key: ganbaru_sync_contracts::RowKey::new("folder-a").expect("row key"),
-                },
-                parent,
-                SpaceMembership::Inherit,
-                ChildSpaces::open_for_tests(),
-            )
-            .expect("request a child space");
-        pair.coordinator.pass().await;
-        let child = answer
-            .await
-            .expect("founding answered")
-            .expect("found the child space")
-            .charter
-            .space;
-        pair.settle().await;
-        assert_eq!(
-            recorded_membership(&pair.member, child).await,
-            Some((parent, "inherit".to_string())),
-            "the member records the child its parent's log binds"
-        );
+        let (pair, parent, child) = pair_with_bound_child().await;
+        let grandchild = SpaceId::from_bytes([0x5a; 16]);
+        record_bound_space(&pair.member, grandchild, child).await;
         // The child's row alone would make the engine refuse the parent with HasChildren.
         end_join(&pair.member, parent).await;
         pair.member.pass().await;
         assert!(!holds_space(&pair.member, parent).await);
         assert_eq!(recorded_membership(&pair.member, child).await, None);
+        assert_eq!(recorded_membership(&pair.member, grandchild).await, None);
         assert_eq!(shared_space_count(&pair.member).await, 0);
         let status = pair
             .member
@@ -2329,6 +2503,72 @@ fn a_left_parent_is_purged_with_the_child_spaces_its_log_binds() {
             .into_iter()
             .find(|status| status.space == parent);
         assert!(status.is_none_or(|status| status.purge_refusal.is_none()));
+    });
+}
+
+#[test]
+fn a_child_an_open_join_keeps_stays_with_every_space_below_it() {
+    block_on(|| async {
+        let (pair, parent, child) = pair_with_bound_child().await;
+        let grandchild = SpaceId::from_bytes([0x5b; 16]);
+        record_bound_space(&pair.member, grandchild, child).await;
+        open_join(&pair.member, child).await;
+        end_join(&pair.member, parent).await;
+        pair.member.pass().await;
+        assert!(holds_space(&pair.member, parent).await);
+        assert_eq!(
+            recorded_membership(&pair.member, child).await,
+            Some((parent, "inherit".to_string()))
+        );
+        assert_eq!(
+            recorded_membership(&pair.member, grandchild).await,
+            Some((child, "explicit".to_string())),
+            "a space below a kept child is kept with it"
+        );
+        assert_eq!(
+            space_status(&pair.member, parent).purge_refusal,
+            Some(ganbaru_sync::PurgeRefusal::HasChildren)
+        );
+    });
+}
+
+#[test]
+fn a_purge_interrupted_after_a_child_is_finished_from_the_parent() {
+    block_on(|| async {
+        let (pair, parent, child) = pair_with_bound_child().await;
+        let files = pair.member.host.sync_files(VAULT_ID).expect("sync files");
+        let child_files = files.space(&child);
+        child_files.create_directory().expect("child directory");
+        std::fs::write(child_files.outbox_path(), b"[]").expect("child outbox");
+        // The crash came after the child's engine purge committed and before its files went.
+        {
+            let mut conn = pair.member.pool.acquire().await.expect("acquire");
+            let personal = ganbaru_sync::local::space_context(&mut conn, VAULT_ID)
+                .await
+                .expect("personal space")
+                .expect("personal context");
+            Engine::vault()
+                .purge_space(
+                    &mut conn,
+                    &SpaceContext {
+                        space: child,
+                        person_key: personal.person_key,
+                    },
+                    MEMBER,
+                )
+                .await
+                .expect("purge the child")
+                .expect("the child purges");
+        }
+        assert!(child_files.space_directory().exists());
+        end_join(&pair.member, parent).await;
+        pair.member.pass().await;
+        assert!(!holds_space(&pair.member, parent).await);
+        assert!(!child_files.space_directory().exists());
+        assert!(!files.space(&parent).space_directory().exists());
+        // Another pass with nothing left to remove succeeds.
+        pair.member.pass().await;
+        assert_eq!(shared_space_count(&pair.member).await, 0);
     });
 }
 

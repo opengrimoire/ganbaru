@@ -619,20 +619,19 @@ impl Judge {
                     Some(Field::Text(key)) => key,
                     Some(_) => return Ok(Some(OUTSIDE_SPACE)),
                 };
-                // A row that the same operation creates, while no replica records it yet, while
-                // a bind of this space has it pending, or in the restatement of a share, lives
-                // in the operation's space, as apply containment requires of every create, so a
-                // row created together with the rows naming it counts as inside. Otherwise a
-                // row keeps the home its walk reads whatever the operation carries for it.
+                // A row that the same operation creates, while no replica records it yet or in
+                // the restatement of a share, lives in the operation's space, as apply
+                // containment requires of every create, so a row created together with the rows
+                // naming it counts as inside. Otherwise a row keeps the home its walk reads
+                // whatever the operation carries for it.
                 if self.restates && siblings.creates(*target, key) {
                     continue;
                 }
                 let inside = match resolver.resolve(engine, conn, *target, key).await? {
                     Home::Space(space) => space == self.space,
                     Home::Personal => self.personal,
-                    Home::Pending(space) => space == self.space && siblings.creates(*target, key),
                     Home::Unresolved(Unresolved::Missing) => siblings.creates(*target, key),
-                    Home::Unresolved(_) => false,
+                    Home::Pending(_) | Home::Unresolved(_) => false,
                 };
                 if !inside {
                     return Ok(Some(OUTSIDE_SPACE));

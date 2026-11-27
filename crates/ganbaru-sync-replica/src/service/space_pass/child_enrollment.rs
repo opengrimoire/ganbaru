@@ -13,15 +13,17 @@
 //!
 //! Nothing here is stored: each pass reads the parent's binds and the child's join state
 //! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
-//! answered with the revision that already enrolls the device. A refusal that waits for the
-//! anchor to catch up retries on a later pass, and any other refusal waits longer before it is
-//! asked again, since the child's member list may still change. A child whose join on this
-//! device ended is never asked for again.
+//! answered with the revision that already enrolls the device. A child the anchor cannot be
+//! asked for yet, or that failed, waits briefly, and a refusal waits longer, since the child's
+//! member list may still change; each wait doubles with every attempt in a row that does not
+//! succeed, up to a bound. A child whose join on this device ended is never asked for again.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, child_enroll};
+use crate::hub::SPACE_CLOSED;
 use crate::keys::SpaceKeys;
 use crate::now_ms;
+use crate::peers::admission::MemberRefusal;
 use crate::records::{RecordExchange, RecordSession, peer_class};
 use crate::service::host::SyncHost;
 use crate::service::join::{anchor_of, reported_head};
@@ -38,40 +40,95 @@ use ganbaru_sync_contracts::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-/// How long a child waits before it is asked again after a refusal that waits for the anchor
-/// or a failure. Tests settle in passes run back to back, so they wait for none.
+/// The first wait after a step that may succeed soon: the anchor is out of reach or catching
+/// up, or the step failed. Tests settle in passes run back to back, so they wait for none.
 const WAITING_BACKOFF: Duration = if cfg!(test) {
     Duration::ZERO
 } else {
     Duration::from_secs(30)
 };
-/// How long a child waits before it is asked again after any other refusal.
+/// The first wait after the anchor refused, the parent let this device go, or this device holds
+/// no person key, which only a change elsewhere can turn around.
 const REFUSED_BACKOFF: Duration = if cfg!(test) {
     Duration::ZERO
 } else {
     Duration::from_secs(10 * 60)
 };
+/// The longest wait a child grows to; each further attempt that does not succeed doubles the
+/// wait up to it.
+const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// When each child space may be asked for again, device-local and in memory only.
+/// Why a child is not enrolled on this pass, which sets how long it waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The anchor is out of reach, catching up, or not the anchor, or a step failed.
+    Waiting,
+    /// The anchor refused, the parent let this device go, or no person key is held here.
+    Refused,
+}
+
+impl Held {
+    /// How a rejection from the anchor waits.
+    fn of(rejection: ProposalRejection) -> Self {
+        match rejection {
+            ProposalRejection::CatchingUp | ProposalRejection::NotAnchor => Self::Waiting,
+            _ => Self::Refused,
+        }
+    }
+
+    /// How a failed step waits: a failure naming the error code that says the parent let this
+    /// device go or the space closed waits as a refusal, any other failure as a wait.
+    fn of_failure(error: &str) -> Self {
+        if error.contains(MemberRefusal::Removed.code()) || error.contains(SPACE_CLOSED) {
+            Self::Refused
+        } else {
+            Self::Waiting
+        }
+    }
+
+    fn first_wait(self) -> Duration {
+        match self {
+            Self::Waiting => WAITING_BACKOFF,
+            Self::Refused => REFUSED_BACKOFF,
+        }
+    }
+}
+
+/// When each child space may be asked for again and how many attempts in a row did not
+/// succeed, device-local and in memory only.
 #[derive(Default)]
 pub(in crate::service) struct ChildBackoff {
-    until: BTreeMap<SpaceId, Instant>,
+    until: BTreeMap<SpaceId, (Instant, u32)>,
 }
 
 impl ChildBackoff {
     fn waits(&self, child: SpaceId, now: Instant) -> bool {
-        self.until.get(&child).is_some_and(|until| *until > now)
+        self.until
+            .get(&child)
+            .is_some_and(|(until, _)| *until > now)
     }
 
-    fn hold(&mut self, child: SpaceId, now: Instant, rejection: Option<ProposalRejection>) {
-        let backoff = match rejection {
-            None | Some(ProposalRejection::CatchingUp | ProposalRejection::NotAnchor) => {
-                WAITING_BACKOFF
-            }
-            _ => REFUSED_BACKOFF,
-        };
-        self.until.insert(child, now + backoff);
+    /// Holds `child` back: the first wait `held` names, doubled for each earlier attempt in a
+    /// row that did not succeed, up to [`MAX_BACKOFF`].
+    fn hold(&mut self, child: SpaceId, now: Instant, held: Held) {
+        let attempts = self.until.get(&child).map_or(0, |(_, attempts)| *attempts);
+        let wait = grown(held.first_wait(), attempts);
+        self.until
+            .insert(child, (now + wait, attempts.saturating_add(1)));
     }
+
+    /// Forgets the waits of `child` once a step succeeds.
+    fn clear(&mut self, child: SpaceId) {
+        self.until.remove(&child);
+    }
+}
+
+/// The wait after `attempts` earlier attempts in a row that did not succeed: `first` doubled
+/// once for each, up to [`MAX_BACKOFF`].
+fn grown(first: Duration, attempts: u32) -> Duration {
+    first
+        .saturating_mul(2u32.saturating_pow(attempts.min(16)))
+        .min(MAX_BACKOFF)
 }
 
 /// What this device enrolls with: its keys and the facts the parent's log holds for it.
@@ -180,13 +237,16 @@ pub(in crate::service) async fn run<H: SyncHost>(
                 )
                 .await;
                 match enrolled {
-                    Ok(Ok(imported)) => Ok(imported),
-                    Ok(Err(rejection)) => {
-                        backoff.hold(child.space, now, rejection);
+                    Ok(Ok(imported)) => {
+                        backoff.clear(child.space);
+                        Ok(imported)
+                    }
+                    Ok(Err(held)) => {
+                        backoff.hold(child.space, now, held);
                         Ok(false)
                     }
                     Err(error) => {
-                        backoff.hold(child.space, now, None);
+                        backoff.hold(child.space, now, Held::of_failure(&error));
                         Err(error)
                     }
                 }
@@ -219,8 +279,9 @@ fn ids_in(link: &SpaceLink, space: SpaceId) -> PeerIds {
 
 /// Asks the parent's anchor to enroll this device in `child`, then fetches and imports the
 /// child's checkpoint and tries to confirm the join. Returns whether the child was imported,
-/// `Ok(Err(rejection))` when the anchor refused or the step cannot run yet, and `Err` on a
-/// failure.
+/// `Ok(Err(held))` when the anchor refused or the step cannot run yet, and `Err` on a failure.
+/// The person key is read only once the parent's anchor is in reach, so a device that cannot
+/// reach it, or holds no person key, does not read the keyring on every pass.
 #[allow(clippy::too_many_arguments)]
 async fn enroll<H: SyncHost>(
     personal: &Session<'_, H>,
@@ -232,7 +293,7 @@ async fn enroll<H: SyncHost>(
     parent_view: &AuthorizationView,
     child: SpaceId,
     charter: Digest32,
-) -> Result<Result<bool, Option<ProposalRejection>>, String> {
+) -> Result<Result<bool, Held>, String> {
     // A child is founded by the parent's anchor, which enrolls every device its personal log
     // holds, so a device linked to that anchor is in the child already and asks for nothing.
     if own.linked.contains(&parent_view.anchor_device_id) {
@@ -250,13 +311,13 @@ async fn enroll<H: SyncHost>(
     {
         return Ok(Ok(false));
     }
+    let Some(link) = link_to(links, &parent_view.anchor_device_id) else {
+        return Ok(Err(Held::Waiting));
+    };
     // Only a device holding the person key signs its own certificate; a device without it
     // waits for one of the person's devices that holds it.
     let Some(person) = personal.host.person_key(&personal.ctx.person_key).await? else {
-        return Ok(Ok(false));
-    };
-    let Some(link) = link_to(links, &parent_view.anchor_device_id) else {
-        return Ok(Err(Some(ProposalRejection::NotAnchor)));
+        return Ok(Err(Held::Refused));
     };
     let now = now_ms()?;
     let now_i64 = i64::try_from(now).map_err(|_| "the clock is out of range".to_string())?;
@@ -296,7 +357,7 @@ async fn enroll<H: SyncHost>(
     if let Err(rejection) =
         child_enroll(&link.transport, &ids_in(link, parent.space), &proposal).await?
     {
-        return Ok(Err(Some(rejection)));
+        return Ok(Err(Held::of(rejection)));
     }
     #[cfg(test)]
     cut::at(&cut::AFTER_ENROLL, child)?;
@@ -404,6 +465,37 @@ async fn confirm<H: SyncHost>(
         .await
         .map_err(|error| format!("commit the join confirmation: {error}"))?;
     Ok(confirmation == JoinConfirmation::Confirmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Held, MAX_BACKOFF, grown};
+    use ganbaru_sync_contracts::ProposalRejection;
+    use std::time::Duration;
+
+    #[test]
+    fn a_wait_doubles_with_each_attempt_up_to_the_bound() {
+        let first = Duration::from_secs(30);
+        assert_eq!(grown(first, 0), first);
+        assert_eq!(grown(first, 1), Duration::from_secs(60));
+        assert_eq!(grown(first, 3), Duration::from_secs(240));
+        assert_eq!(grown(first, 20), MAX_BACKOFF);
+        assert_eq!(grown(first, u32::MAX), MAX_BACKOFF);
+    }
+
+    #[test]
+    fn a_removal_or_closed_space_waits_as_a_refusal() {
+        assert_eq!(Held::of(ProposalRejection::CatchingUp), Held::Waiting);
+        assert_eq!(Held::of(ProposalRejection::NotAnchor), Held::Waiting);
+        assert_eq!(Held::of(ProposalRejection::NotListed), Held::Refused);
+        assert_eq!(Held::of_failure("member_removed"), Held::Refused);
+        assert_eq!(Held::of_failure("space_closed"), Held::Refused);
+        assert_eq!(
+            Held::of_failure("fetch the child checkpoint: Refused(\"member_removed\")"),
+            Held::Refused
+        );
+        assert_eq!(Held::of_failure("connection reset"), Held::Waiting);
+    }
 }
 
 /// Points where a test cuts a child enrollment short, as a failure or crash there would,

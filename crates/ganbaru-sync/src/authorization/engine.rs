@@ -671,6 +671,60 @@ impl Engine {
         .await
     }
 
+    /// Ends the direct grants of the people the parent of this shared space removed, on the
+    /// anchor of the space: each becomes a direct person removal the anchor's device signs and
+    /// sequences, which also removes every device of the person, and one that ends a membership
+    /// takes the next of `discovery_keys`. A restricted child keeps its own member list, so
+    /// without this a person removed from the parent and admitted to it again would find their
+    /// grant in the child waiting. Returns the revisions sequenced, none for a personal space,
+    /// a closed space, or while the parent is not held here, or why the anchor cannot sequence
+    /// them.
+    pub async fn end_parent_removed(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(charter) = load_charter(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+            return Ok(Ok(Vec::new()));
+        };
+        let (Some(child), Some(parent)) =
+            (select(conn, ctx.space).await?, select(conn, parent).await?)
+        else {
+            return Ok(Ok(Vec::new()));
+        };
+        if child.state.closed().is_some() {
+            return Ok(Ok(Vec::new()));
+        }
+        if writer.certificate.certificate.device_id != child.state.anchor_device_id {
+            return Ok(Err(ProposalRejection::NotAnchor));
+        }
+        let entries = child
+            .state
+            .removed_people_in(&parent.state)
+            .into_iter()
+            .map(|person_key| Entry::PersonRemove(PersonRemove { person_key }))
+            .collect();
+        let charter = child.state.charter;
+        self.sequence_own(
+            conn,
+            ctx,
+            charter,
+            entries,
+            false,
+            writer,
+            now_ms,
+            discovery_keys,
+        )
+        .await
+    }
+
     /// Removes the people admitted directly who enrolled no device by their deadline, on the
     /// anchor of the space. Each live person `deadlines` names becomes a direct person removal
     /// the anchor's device signs and sequences when `now_ms` reached the deadline, the direct

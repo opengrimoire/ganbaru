@@ -295,9 +295,11 @@ fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
         fs::create_dir_all(vault_root.join("projects").join("launch")).unwrap();
         insert_groups(&pool).await;
         let too_long = format!("projects/{}", "x".repeat(241));
+        let deep = format!("projects/{}", "d".repeat(200));
+        let deep_claim = "d".repeat(80);
         // A remote member chose each stored path and display name; the schema already refuses
         // absolute paths, parent segments, and backslashes in the stored path.
-        let cases: [(&str, &str, &str, &str); 7] = [
+        let cases: [(&str, &str, &str, &str); 8] = [
             ("joined-git", "projects/.git", "Git plan", "Git plan"),
             (
                 "joined-device",
@@ -312,6 +314,7 @@ fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
                 "Nested plan",
             ),
             ("joined-long", &too_long, "Long plan", "Long plan"),
+            ("joined-deep", &deep, "Deep plan", &deep_claim),
             (
                 "joined-invisible",
                 "projects/Zero\u{200b}width",

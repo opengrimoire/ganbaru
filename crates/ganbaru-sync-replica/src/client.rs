@@ -907,6 +907,34 @@ pub async fn propose<T: SyncTransport>(
     proposed_from_wire(revision, rejection)
 }
 
+/// Asks the anchor of the parent space `parent_ids` names to enroll this device in the child
+/// space `proposal` names, and returns the revision that enrolls it, or why the anchor
+/// refused. `proposal` is a person device proposal for the child that this device's key signs.
+pub async fn child_enroll<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+    proposal: &SignedProposal,
+) -> Result<Result<u64, ProposalRejection>, String> {
+    let request = ControlMessage::SyncChildEnroll {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+        proposal: encode_sync_proposal(proposal),
+    };
+    let (revision, rejection) = answer(
+        transport.request(request).await?,
+        "SyncProposed",
+        |response| match response {
+            ControlMessage::SyncProposed {
+                revision,
+                rejection,
+            } => Some((revision, rejection)),
+            _ => None,
+        },
+    )?;
+    proposed_from_wire(revision, rejection)
+}
+
 /// Sends every waiting proposal of the outbox to the hub and records each answer. A revision
 /// leaves the proposal waiting until [`Outbox::prune`] finds it in the selected chain, after the
 /// exchange brings the entry and the pass applies it. A final rejection settles the proposal only

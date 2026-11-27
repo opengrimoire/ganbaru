@@ -61,14 +61,18 @@ pub enum NoteTrashRoot {
     Block(String),
 }
 
-/// The pages and blocks a trash or restore changes, so a caller can check every one before
-/// it writes, not only the row it names.
+/// The pages, blocks, databases, and data sources a trash or restore changes, so a caller can
+/// check every one before it writes, not only the row it names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteTrashCascade {
     /// Pages the operation moves into or out of the trash.
     pub pages: Vec<String>,
     /// Blocks the operation moves into or out of the trash.
     pub blocks: Vec<String>,
+    /// Databases the operation moves into or out of the trash.
+    pub databases: Vec<String>,
+    /// Data sources the operation moves into or out of the trash.
+    pub sources: Vec<String>,
 }
 
 /// The rows `set_page_trash` or `set_block_trash` would change for `root`, read in a
@@ -97,16 +101,24 @@ pub async fn trash_cascade(
         Some(journal) => NoteTrashCascade {
             pages: journal.pages,
             blocks: journal.blocks,
+            databases: journal.databases,
+            sources: journal.sources,
         },
         None => NoteTrashCascade {
             pages: root_page.into_iter().collect(),
             blocks: root_block.into_iter().collect(),
+            ..NoteTrashCascade::default()
         },
     };
-    cascade.pages.sort();
-    cascade.pages.dedup();
-    cascade.blocks.sort();
-    cascade.blocks.dedup();
+    for ids in [
+        &mut cascade.pages,
+        &mut cascade.blocks,
+        &mut cascade.databases,
+        &mut cascade.sources,
+    ] {
+        ids.sort();
+        ids.dedup();
+    }
     Ok(cascade)
 }
 

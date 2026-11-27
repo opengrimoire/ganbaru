@@ -107,8 +107,27 @@ async fn compound_edit_rows(
     Ok(rows)
 }
 
-/// Every row a trash or restore of each root changes, so a shared page or block nested under
-/// a personal one is checked against its own space.
+/// Refuses a trash or restore of `roots` unless this person may place every row it changes:
+/// each root and everything nested under it.
+async fn require_trash(
+    pool: &SqlitePool,
+    roots: &[writes::NoteTrashRoot],
+    in_trash: bool,
+) -> Result<(), String> {
+    let rows = trash_rows(pool, roots, in_trash).await?;
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
+/// Refuses a permanent delete of `page_id` unless this person may place every page it removes.
+async fn require_permanent_delete(pool: &SqlitePool, page_id: &str) -> Result<(), String> {
+    let mut rows = vec![Item::page(page_id)];
+    rows.extend(permanent_delete_rows(pool, page_id).await?);
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
+/// Every row a trash or restore of each root changes, the roots included, so a shared page,
+/// block, database, or data source nested under a personal one is checked against its own
+/// space.
 async fn trash_rows(
     pool: &SqlitePool,
     roots: &[writes::NoteTrashRoot],
@@ -116,9 +135,15 @@ async fn trash_rows(
 ) -> Result<Vec<Item>, String> {
     let mut rows = Vec::new();
     for root in roots {
+        rows.push(match root {
+            writes::NoteTrashRoot::Page(id) => Item::page(id),
+            writes::NoteTrashRoot::Block(id) => Item::block(id),
+        });
         let cascade = writes::trash_cascade(pool, root, in_trash).await?;
         rows.extend(cascade.pages.iter().map(|id| Item::page(id)));
         rows.extend(cascade.blocks.iter().map(|id| Item::block(id)));
+        rows.extend(cascade.databases.iter().map(|id| Item::database(id)));
+        rows.extend(cascade.sources.iter().map(|id| Item::data_source(id)));
     }
     Ok(rows)
 }
@@ -1346,16 +1371,12 @@ pub async fn notes_trash_page<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
     let in_trash = in_trash.unwrap_or(true);
-    let mut rows = vec![Item::page(&page_id)];
-    rows.extend(
-        trash_rows(
-            &pool,
-            &[writes::NoteTrashRoot::Page(page_id.clone())],
-            in_trash,
-        )
-        .await?,
-    );
-    guard::require(&pool, &rows, NoteWrite::Placement).await?;
+    require_trash(
+        &pool,
+        &[writes::NoteTrashRoot::Page(page_id.clone())],
+        in_trash,
+    )
+    .await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_trash").await?;
     purge_expired_trashed_pages(&pool).await?;
     let value = writes::trash_page(&pool, &page_id, in_trash).await?;
@@ -1383,9 +1404,7 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let mut rows = vec![Item::page(&page_id)];
-    rows.extend(permanent_delete_rows(&pool, &page_id).await?);
-    guard::require(&pool, &rows, NoteWrite::Placement).await?;
+    require_permanent_delete(&pool, &page_id).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
         .await?;
     purge_expired_trashed_pages(&pool).await?;
@@ -1498,16 +1517,12 @@ pub async fn notes_trash_block<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
     let in_trash = in_trash.unwrap_or(true);
-    let mut rows = vec![Item::block(&block_id)];
-    rows.extend(
-        trash_rows(
-            &pool,
-            &[writes::NoteTrashRoot::Block(block_id.clone())],
-            in_trash,
-        )
-        .await?,
-    );
-    guard::require(&pool, &rows, NoteWrite::Placement).await?;
+    require_trash(
+        &pool,
+        &[writes::NoteTrashRoot::Block(block_id.clone())],
+        in_trash,
+    )
+    .await?;
     let value = writes::trash_block(&pool, &block_id, in_trash).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1519,14 +1534,12 @@ pub async fn notes_trash_blocks<R: Runtime>(
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let mut blocks: Vec<Item> = request.block_ids.iter().map(|id| Item::block(id)).collect();
     let roots: Vec<writes::NoteTrashRoot> = request
         .block_ids
         .iter()
         .map(|id| writes::NoteTrashRoot::Block(id.clone()))
         .collect();
-    blocks.extend(trash_rows(&pool, &roots, request.in_trash.unwrap_or(true)).await?);
-    guard::require(&pool, &blocks, NoteWrite::Placement).await?;
+    require_trash(&pool, &roots, request.in_trash.unwrap_or(true)).await?;
     let value = writes::trash_blocks(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }

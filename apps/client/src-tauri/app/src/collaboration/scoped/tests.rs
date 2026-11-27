@@ -895,9 +895,49 @@ async fn a_member_who_manages_the_parent_but_does_not_own_it_founds_no_child() {
     assert_eq!(found(6).await.err(), Some(ShareBlock::NotParentOwner));
     assert_eq!(found(2).await.err(), Some(ShareBlock::NotParentOwner));
     assert_eq!(
+        found(3).await.err(),
+        Some(ShareBlock::NotParentOwner),
+        "a plain member is refused as well"
+    );
+    assert_eq!(
         found(1).await.map(|parent| parent.is_some()),
         Err(ShareBlock::HoldsOthersRows),
         "the owner on the anchor passes the owner and anchor checks and reaches the row check, \
          which refuses the folder row because it records no creator"
     );
+}
+
+/// The owner of a parent this device does not anchor founds no child here: the child's bind is
+/// an entry only the parent's anchor signs.
+#[tokio::test]
+async fn the_owner_founds_no_child_of_a_parent_another_device_anchors() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, false).await;
+    let table = Engine::vault()
+        .manifest()
+        .table_named("notes_folders")
+        .expect("notes folders table")
+        .id;
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, 'f1', ?, 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(space(2).as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let folder = ganbaru_sync_contracts::ScopeRoot {
+        kind: ScopeKind::NotesFolder,
+        key: ganbaru_sync_contracts::RowKey::new("f1").unwrap(),
+    };
+    let found = founding(
+        &pool,
+        &folder,
+        &person(1),
+        ChildSpaces::open_for_tests(),
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.err(), Some(ShareBlock::ParentAnchoredElsewhere));
 }

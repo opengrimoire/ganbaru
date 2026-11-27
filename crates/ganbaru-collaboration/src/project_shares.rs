@@ -27,7 +27,8 @@ use crate::space_read::SpaceReadError;
 /// Most parent steps one walk from an earlier share's root to its project takes.
 pub const MAX_PROJECT_WALK: usize = 256;
 
-/// Most earlier shares a project lists; the rest are not read.
+/// Most earlier shares a project lists. A project holding more is refused rather than listed in
+/// part, since a share missing from the list would be neither shown nor adopted.
 pub const MAX_EARLIER_SHARES: usize = 200;
 
 /// A top-level shared space rooted inside a project.
@@ -93,15 +94,28 @@ impl EarlierShare {
 /// The earlier shares inside project `project_id`, ordered by kind and root key, as `reader`
 /// sees them. A vault without shared spaces lists none.
 ///
+/// Every top-level share in the vault is a candidate, and the cap applies to the project's own
+/// shares only, so shares in other projects never push this project's out of the list.
+///
 /// # Errors
 ///
-/// Returns [`SpaceReadError`] when a read fails or a stored space id is malformed.
+/// Returns [`SpaceReadError`] when a read fails, a stored space id is malformed, or the project
+/// holds more than [`MAX_EARLIER_SHARES`] earlier shares.
 pub async fn earlier_shares_in_project(
     pool: &SqlitePool,
     project_id: &str,
     reader: &PersonPublicKey,
 ) -> Result<Vec<EarlierShare>, SpaceReadError> {
-    let limit = i64::try_from(MAX_EARLIER_SHARES).unwrap_or(i64::MAX);
+    earlier_shares_up_to(pool, project_id, reader, MAX_EARLIER_SHARES).await
+}
+
+/// [`earlier_shares_in_project`] refusing more than `limit` shares.
+pub(crate) async fn earlier_shares_up_to(
+    pool: &SqlitePool,
+    project_id: &str,
+    reader: &PersonPublicKey,
+    limit: usize,
+) -> Result<Vec<EarlierShare>, SpaceReadError> {
     let candidates = sqlx::query(
         "SELECT sc.scope_kind, sc.root_key, s.space_id,
                 s.anchor_device_id IS NOT NULL AND s.anchor_device_id = s.local_device_id
@@ -122,11 +136,9 @@ pub async fn earlier_shares_in_project(
          WHERE sc.state = 'active' AND s.kind = 'shared' AND s.state = 'active'
            AND p.kind = 'personal'
            AND sc.scope_kind IN ('notes_folder', 'notes_page', 'chat_channel')
-         ORDER BY sc.scope_kind, sc.root_key
-         LIMIT ?",
+         ORDER BY sc.scope_kind, sc.root_key",
     )
     .bind(reader.as_bytes().as_slice())
-    .bind(limit)
     .fetch_all(pool)
     .await?;
     let mut shares = Vec::new();
@@ -145,6 +157,9 @@ pub async fn earlier_shares_in_project(
         };
         if project_of(pool, start, &root_key).await?.as_deref() != Some(project_id) {
             continue;
+        }
+        if shares.len() == limit {
+            return Err(SpaceReadError::TooMany { limit });
         }
         let space = SpaceId::from_slice(&row.get::<Vec<u8>, _>("space_id"))
             .ok_or(SpaceReadError::Malformed)?;

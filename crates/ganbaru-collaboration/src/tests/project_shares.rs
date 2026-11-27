@@ -1,7 +1,8 @@
 //! The earlier shares inside a project and what a whole-project share does to each.
 
 use super::fixtures::person;
-use crate::project_shares::{Adoption, earlier_shares_in_project};
+use crate::project_shares::{Adoption, earlier_shares_in_project, earlier_shares_up_to};
+use crate::space_read::SpaceReadError;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{ScopeKind, SpaceId};
 use sqlx::SqlitePool;
@@ -230,5 +231,69 @@ async fn project_without_shared_spaces_lists_no_earlier_shares() {
             .await
             .unwrap()
             .is_empty()
+    );
+}
+
+/// The cap counts the project's own earlier shares: shares in other projects that sort first never
+/// push them out, and a project holding more than the cap is refused instead of listed in part.
+#[tokio::test]
+async fn the_earlier_share_cap_counts_only_the_project_and_refuses_past_it() {
+    let pool = pool().await;
+    insert_projects(&pool).await;
+    sqlx::query(
+        "INSERT INTO sync_spaces (space_id, vault_id, kind, membership, created_at_ms)
+         VALUES (?, 'vault-personal', 'personal', 'explicit', 0)",
+    )
+    .bind(space(PERSONAL).as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (tag, root) in [(4, "page-b"), (2, "page-sub")] {
+        insert_space(
+            &pool,
+            SpaceRow {
+                tag,
+                parent: PERSONAL,
+                kind: "notes_page",
+                root,
+                anchored: true,
+                state: "active",
+            },
+        )
+        .await;
+    }
+    let owner = person().public_key();
+    let listed = earlier_shares_up_to(&pool, "project-a", &owner, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|share| share.root_key.as_str())
+            .collect::<Vec<_>>(),
+        ["page-sub"]
+    );
+    insert_space(
+        &pool,
+        SpaceRow {
+            tag: 3,
+            parent: PERSONAL,
+            kind: "chat_channel",
+            root: "channel-a",
+            anchored: true,
+            state: "active",
+        },
+    )
+    .await;
+    assert!(matches!(
+        earlier_shares_up_to(&pool, "project-a", &owner, 1).await,
+        Err(SpaceReadError::TooMany { limit: 1 })
+    ));
+    assert_eq!(
+        earlier_shares_up_to(&pool, "project-a", &owner, 2)
+            .await
+            .unwrap()
+            .len(),
+        2
     );
 }

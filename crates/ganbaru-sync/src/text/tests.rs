@@ -12,9 +12,9 @@ use super::{
 const LIMITS: TextLimits = TextLimits::STANDARD;
 
 /// Upper bound for the worst merges the standard limits admit. Measured worst cases on the
-/// development mini PC stay far below it; the bound only catches a regression to quadratic
-/// work, which takes minutes at these sizes.
-const WORST_MERGE: Duration = Duration::from_secs(5);
+/// development mini PC take about 2 s, leaving room for a loaded test machine; the bound
+/// catches work escaping the budgets, which takes minutes at these sizes.
+const WORST_MERGE: Duration = Duration::from_secs(20);
 
 /// A writer with a fixed client id over its own document.
 struct Writer {
@@ -394,11 +394,11 @@ fn text_merge_classifies_a_budget_overrun_the_same_in_both_delivery_orders() {
     reversed.push(insert.clone());
     assert!(
         deliver(&operations) > 0,
-        "inserting first overruns the state"
+        "inserting first overruns the state or a work budget"
     );
     assert!(
         deliver(&reversed) > 0,
-        "deleting first overruns the pending part"
+        "deleting first overruns the pending part or a work budget"
     );
 
     let forward: Vec<&[u8]> = operations.iter().map(Vec::as_slice).collect();
@@ -842,10 +842,15 @@ fn ran(result: &Result<Merged, MergeError>) -> bool {
     matches!(
         result,
         Ok(_)
-            | Err(MergeError::Budget(TextError::Oversized {
-                what: "state",
-                ..
-            }))
+            | Err(MergeError::Budget(
+                TextError::Oversized {
+                    what: "state" | "pending part",
+                    ..
+                } | TextError::TooMany {
+                    what: "structs" | "delete ranges" | "structs and delete ranges",
+                    ..
+                }
+            ))
     )
 }
 
@@ -938,6 +943,58 @@ fn text_merge_worst_case_concurrent_siblings_finish() {
         &as_slices(&over),
         &LIMITS
     )));
+}
+
+#[test]
+fn text_merge_worst_case_state_reload_finishes() {
+    // Clients in ascending order, each opening with an item after the last item of the client
+    // before it and continuing with originless siblings. Reloading integrates the clients in
+    // that order, and every originless item scans past the lower clients' items.
+    const CLIENTS: u64 = 8;
+    let per_client = LIMITS.max_state_structs as u64 / CLIENTS;
+    let builder = Writer::new(9);
+    let mut parts = Vec::new();
+    for index in 0..CLIENTS {
+        let client = (index + 1) << 40;
+        let first = if index == 0 {
+            0
+        } else {
+            parts.push(string_after(client, 0, (index << 40, per_client - 1), "b"));
+            1
+        };
+        for start in (first..per_client).step_by(LIMITS.max_update_structs) {
+            let count = (LIMITS.max_update_structs as u64).min(per_client - start);
+            parts.push(originless_items(client, start, count));
+        }
+    }
+    for part in &parts {
+        let update = super::decode(part).expect("decodes");
+        builder
+            .doc
+            .transact_mut()
+            .apply_update(update)
+            .expect("applies");
+    }
+    let state = builder
+        .doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    let shape = check_state(&state, &LIMITS).expect("state passes the scan");
+    eprintln!("hostile state holds {} structs", shape.structs);
+    let stored = Stored {
+        state: &state,
+        pending: &[],
+    };
+    let current = timed("hostile state reload", stored, &[]).expect("state reloads");
+
+    // The full state still admits an update of the most structs, each scanning past it all.
+    let update = originless_items((CLIENTS + 1) << 40, 0, LIMITS.max_update_structs as u64);
+    let result = timed(
+        "full update over a hostile state",
+        current.stored(),
+        &[update],
+    );
+    assert!(ran(&result), "{result:?}");
 }
 
 fn as_slices(updates: &[Vec<u8>]) -> Vec<&[u8]> {

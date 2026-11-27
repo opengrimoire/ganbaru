@@ -17,10 +17,11 @@
 //! Integration cost is bounded separately. Every struct and every delete range of an incoming
 //! update or of the pending part can split an existing item, and a split walks and copies that
 //! item's text, so a merge bounds its references, and those references times its input bytes.
-//! The integrated state adds no references: its blocks are already split wherever its own
-//! origins and deletions point, which is why the pending part is stored apart from it. A
-//! struct inserted where other items were inserted concurrently also scans past them, so the
-//! merge bounds its references times the structs they can scan past as well. Merging runs in a
+//! The integrated state adds no splits: its blocks are already split wherever its own origins
+//! and deletions point, which is why the pending part is stored apart from it. Every struct,
+//! the state's included since a merge integrates the state again, can scan past the items
+//! inserted concurrently at its position, so the merge bounds the square of the structs it
+//! integrates, and a state within its bounds always reloads. Merging runs in a
 //! scratch document inside `catch_unwind` as a backstop, and both merged parts are bounded
 //! again before they are returned.
 
@@ -81,10 +82,10 @@ pub struct TextLimits {
     /// Most structs and delete ranges together one merge integrates from the pending part and
     /// the updates, which bounds how many existing items the merge can split.
     pub max_merge_refs: usize,
-    /// Most conflict scan steps one merge may need, estimated as its references times the
-    /// structs each can scan past: the stored state's structs plus the references themselves.
-    /// Items inserted concurrently at one position are ordered by scanning one another, so a
-    /// reference can step over every struct of the document once.
+    /// Most conflict scan steps one merge may need, estimated as the square of the structs it
+    /// integrates: the stored state's structs plus its references. Items inserted concurrently
+    /// at one position are ordered by scanning one another, so each integrated struct can step
+    /// over every struct integrated before it, the state's own structs included.
     pub max_merge_scan_steps: usize,
     /// Most bytes one merge may walk while splitting items, estimated as its references times
     /// its input bytes. A split walks the item's text to the split point and copies both
@@ -99,14 +100,16 @@ impl TextLimits {
     /// edit saved from a diff names a few structs, and one maximal update never fills a state.
     /// The work budgets keep the worst merge, a conflict scan at about 100 ns per step or a
     /// split walk at about 1 ns per byte, within the time `text_merge_worst_case_*` tests
-    /// assert. Against a state near its bounds they admit several hundred references per merge,
-    /// which covers edits saved from diffs; a caller merges larger backlogs in smaller batches.
+    /// assert. The state struct bound follows from the scan budget: a full state reloads and
+    /// still admits an update of the most structs. Against a state near its bounds the budgets
+    /// admit fewer references per merge than one update may carry, so a caller merges larger
+    /// backlogs in smaller batches.
     pub const STANDARD: Self = Self {
         max_update_bytes: 512 * 1024,
         max_update_structs: 1024,
         max_update_delete_ranges: 1024,
         max_state_bytes: 1024 * 1024,
-        max_state_structs: 65_536,
+        max_state_structs: 4096,
         max_state_delete_ranges: 65_536,
         max_pending_bytes: 1024 * 1024,
         max_pending_refs: 4096,
@@ -115,7 +118,7 @@ impl TextLimits {
         max_updates: 64,
         max_merge_bytes: 4 * 1024 * 1024,
         max_merge_refs: 8192,
-        max_merge_scan_steps: 1 << 24,
+        max_merge_scan_steps: 1 << 25,
         max_merge_split_bytes: 1 << 30,
     };
 }
@@ -126,7 +129,8 @@ const _: () = {
     assert!(limits.max_update_bytes < limits.max_state_bytes);
     assert!(limits.max_update_structs < limits.max_state_structs);
     assert!(limits.max_update_delete_ranges < limits.max_state_delete_ranges);
-    // One maximal update always fits next to a full pending part.
+    // The reference and byte bounds never refuse a maximal update next to full stored parts;
+    // the work budgets may, and the caller then merges in smaller batches.
     assert!(
         limits.max_update_structs + limits.max_update_delete_ranges + limits.max_pending_refs
             <= limits.max_merge_refs
@@ -135,6 +139,9 @@ const _: () = {
         limits.max_state_bytes + limits.max_pending_bytes + limits.max_update_bytes
             <= limits.max_merge_bytes
     );
+    // A full state always reloads and admits an update of the most structs.
+    let reload = limits.max_state_structs + limits.max_update_structs;
+    assert!(reload * reload <= limits.max_merge_scan_steps);
     // One maximal update always merges into a new document.
     let update_refs = limits.max_update_structs + limits.max_update_delete_ranges;
     assert!(update_refs * update_refs <= limits.max_merge_scan_steps);
@@ -365,7 +372,8 @@ fn check_budget(
             max: limits.max_merge_refs,
         });
     }
-    let work = refs.saturating_mul(state_structs.saturating_add(refs));
+    let integrated = state_structs.saturating_add(refs);
+    let work = integrated.saturating_mul(integrated);
     if work > limits.max_merge_scan_steps {
         return Err(TextError::TooMany {
             what: "conflict scan steps in one merge",

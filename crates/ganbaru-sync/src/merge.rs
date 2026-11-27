@@ -592,7 +592,8 @@ struct Settle<'a> {
 
 /// Whether `change`, a Create of a row this replica holds, restates the versions the row
 /// brought from another space exactly: it carries the winner among those versions of every
-/// group they hold and nothing else. Only such a Create supersedes them. A Create with other
+/// group they hold, withheld columns emptied, and nothing else. Only such a Create supersedes
+/// them. A Create with other
 /// content, such as one of a member who learned the key of a row the baseline has not yet
 /// restated, leaves the base in place, so no writer takes over a row whose content it did not
 /// restate. The base froze at the bind's cutoffs on every replica that holds it, so all agree.
@@ -612,13 +613,7 @@ async fn restates_base(
             base.push(version);
         }
     }
-    let winners = winners(engine, table, &base);
-    Ok(winners.len() == change.groups.len()
-        && change.groups.iter().all(|group| {
-            winners
-                .get(&group.group)
-                .is_some_and(|winner| winner.hash == group.hash)
-        }))
+    crate::seal::baseline::restates_winners(engine, table, &base, change)
 }
 
 /// Settles a Create of a group [`keeps_immutable`] leaves as it is against the Creates the

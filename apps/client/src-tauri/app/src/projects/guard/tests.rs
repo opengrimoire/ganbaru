@@ -273,6 +273,28 @@ async fn reminders_are_refused_in_a_shared_project_only() {
 }
 
 #[tokio::test]
+async fn a_reminder_the_task_already_holds_may_be_resent_in_a_shared_project() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "pending").await;
+    let task = format!("{SHARED}-task");
+    sqlx::query(
+        "UPDATE project_tasks SET due_date = '2027-01-20', due_reminder_minutes = 30 WHERE id = ?",
+    )
+    .bind(&task)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        require_request(&pool, &task_update(&task, Some(30))).await,
+        Ok(())
+    );
+    assert_eq!(
+        require_request(&pool, &task_update(&task, Some(15))).await,
+        Err(PERSONAL_VALUE.into())
+    );
+}
+
+#[tokio::test]
 async fn external_folders_are_refused_in_a_shared_project() {
     for state in ["active", "pending"] {
         let pool = migrated_memory_pool().await;

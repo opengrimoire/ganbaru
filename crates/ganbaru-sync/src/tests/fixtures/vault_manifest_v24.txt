@@ -229,7 +229,7 @@ table 98 project_working_folders replicated key id rule any
   group 4 max updated_at:timestamp
   check kind,managed_relative_path within 0
   check repository_kind,repository_identity within 2
-  scope under project_id
+  scope under project_id personal when kind=external
   write manage_space
 table 99 project_primary_working_folders replicated key project_id rule any
   key parent 97

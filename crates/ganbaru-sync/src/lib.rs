@@ -71,6 +71,7 @@ mod store;
 mod tree;
 mod validate;
 mod visibility;
+mod withheld;
 
 #[cfg(test)]
 mod tests;

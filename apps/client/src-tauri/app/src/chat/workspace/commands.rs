@@ -505,6 +505,16 @@ async fn reconcile_working_folder_binding<R: Runtime>(
         initialized_repository_identity(&workspace, existing_binding, &probe);
 
     if let Some(logical_identity) = repository_transition_identity {
+        // The repository identity is a shared value of a shared project's folder. A person who
+        // may not change the folder leaves the transition unrecorded, binding included, so a
+        // device of someone who may records it later instead of this device holding a change
+        // the space refuses.
+        if project_guard::require_folder(pool, workspace.id.as_str())
+            .await
+            .is_err()
+        {
+            return Ok(workspace);
+        }
         let mut binding = existing_binding.clone();
         binding.repository_kind = probe.kind;
         binding.repository_identity = Some(logical_identity.clone());

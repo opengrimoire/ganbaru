@@ -53,11 +53,41 @@ pub trait SharedWrites {
     /// The changes the request makes.
     fn shared_writes(&self) -> Vec<SharedWrite>;
 
-    /// Whether the request carries a value a shared project holds only empty, as it stays
+    /// The values the request writes that a shared project holds only empty, as they stay
     /// personal: a Focus playlist, work environment, or blocker rule reference on the project,
-    /// or a date reminder on a task.
-    fn carries_personal_values(&self) -> bool {
-        false
+    /// or a date reminder on a task. Empty values are left out.
+    fn personal_values(&self) -> Option<PersonalValues> {
+        None
+    }
+}
+
+/// A value a shared project holds only empty, as a request writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PersonalValue {
+    /// A text value, such as a playlist id.
+    Text(String),
+    /// An integer value, such as reminder minutes.
+    Integer(i64),
+}
+
+/// The non-empty personal values a request writes into row `key` of `table`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonalValues {
+    /// The table of the written row.
+    pub table: TableId,
+    /// The key of the written row.
+    pub key: String,
+    /// Each written column with its value.
+    pub values: Vec<(&'static str, PersonalValue)>,
+}
+
+impl PersonalValues {
+    fn of(table: TableId, key: &str, values: Vec<(&'static str, PersonalValue)>) -> Option<Self> {
+        (!values.is_empty()).then(|| Self {
+            table,
+            key: key.trim().to_string(),
+            values,
+        })
     }
 }
 
@@ -66,15 +96,22 @@ impl SharedWrites for ProjectUpdate {
         vec![SharedWrite::row(PROJECTS_TABLE, &self.id)]
     }
 
-    fn carries_personal_values(&self) -> bool {
-        [
-            &self.focus_playlist_id,
-            &self.break_playlist_id,
-            &self.work_environment_id,
-            &self.blocker_ruleset_id,
+    fn personal_values(&self) -> Option<PersonalValues> {
+        let values = [
+            ("focus_playlist_id", &self.focus_playlist_id),
+            ("break_playlist_id", &self.break_playlist_id),
+            ("work_environment_id", &self.work_environment_id),
+            ("blocker_ruleset_id", &self.blocker_ruleset_id),
         ]
         .into_iter()
-        .any(|value| value.as_deref().is_some_and(|id| !id.is_empty()))
+        .filter_map(|(column, value)| {
+            value
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(|id| (column, PersonalValue::Text(id.to_string())))
+        })
+        .collect();
+        PersonalValues::of(PROJECTS_TABLE, &self.id, values)
     }
 }
 
@@ -93,8 +130,17 @@ impl SharedWrites for ProjectTaskUpdate {
         vec![SharedWrite::row(TASKS_TABLE, &self.id)]
     }
 
-    fn carries_personal_values(&self) -> bool {
-        self.start_reminder_minutes.is_some() || self.due_reminder_minutes.is_some()
+    fn personal_values(&self) -> Option<PersonalValues> {
+        let values = [
+            ("start_reminder_minutes", self.start_reminder_minutes),
+            ("due_reminder_minutes", self.due_reminder_minutes),
+        ]
+        .into_iter()
+        .filter_map(|(column, value)| {
+            value.map(|minutes| (column, PersonalValue::Integer(minutes)))
+        })
+        .collect();
+        PersonalValues::of(TASKS_TABLE, &self.id, values)
     }
 }
 

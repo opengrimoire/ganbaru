@@ -12,12 +12,12 @@
 //! nothing, a row of an active space needs the person's active entry with the capability, and a
 //! row of a space this device is still binding is let through, as the seal holds its change
 //! until the binding finishes and judges it then. A row whose home cannot be confirmed is
-//! refused. Values a shared project holds only empty, and external working folders, are refused
-//! in any shared space, a binding one included.
+//! refused. A value a shared project holds only empty is refused when it changes in any shared
+//! space, a binding one included, and so is an external working folder.
 
 use ganbaru_collaboration::{MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_projects::shared_writes::{SharedWrite, SharedWrites};
+use ganbaru_projects::shared_writes::{PersonalValue, PersonalValues, SharedWrite, SharedWrites};
 use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE};
 use ganbaru_sync::scope::{Home, Resolver};
@@ -41,21 +41,72 @@ pub(crate) const PERSONAL_VALUE: &str = "Projects refused (personal_value): remi
 pub(crate) const EXTERNAL_FOLDER: &str =
     "Projects refused (external_folder): a shared project cannot hold a folder of this device";
 
-/// Refuses unless this person may make every change of `request`, and the request carries no
-/// value a shared project holds only empty.
+/// Refuses unless this person may make every change of `request`, and the request sets no
+/// value a shared project holds only empty. A request that resends the value the row already
+/// holds passes, as an edit form sends every field: the seal empties it in the space, see
+/// `ganbaru_sync`'s withheld columns.
 pub(crate) async fn require_request<T: SharedWrites>(
     pool: &SqlitePool,
     request: &T,
 ) -> Result<(), String> {
-    let writes = request.shared_writes();
-    if request.carries_personal_values() {
-        for write in &writes {
-            if shared_space(pool, write.home, &write.key).await?.is_some() {
-                return Err(PERSONAL_VALUE.to_string());
+    if let Some(personal) = request.personal_values()
+        && shared_space(pool, personal.table, &personal.key)
+            .await?
+            .is_some()
+        && changes_personal_values(pool, &personal).await?
+    {
+        return Err(PERSONAL_VALUE.to_string());
+    }
+    require(pool, &request.shared_writes()).await
+}
+
+/// Whether `personal` sets any value other than the one its row holds.
+async fn changes_personal_values(
+    pool: &SqlitePool,
+    personal: &PersonalValues,
+) -> Result<bool, String> {
+    let manifest = Engine::vault().manifest();
+    let table = manifest
+        .table(personal.table)
+        .ok_or_else(|| UNRESOLVED.to_string())?;
+    let withheld = manifest
+        .scope(personal.table)
+        .and_then(|scope| scope.write)
+        .map_or(&[][..], |rule| rule.withheld);
+    for (column, value) in &personal.values {
+        if !withheld.contains(column) {
+            return Err(format!(
+                "Projects personal value {column} is not withheld in {}",
+                table.name
+            ));
+        }
+        // The table name comes from the manifest and the column from its withheld list, so the
+        // query names only static identifiers.
+        let query =
+            sqlx::AssertSqlSafe(format!("SELECT {column} FROM {} WHERE id = ?", table.name));
+        let unchanged = match value {
+            PersonalValue::Text(text) => {
+                let stored: Option<Option<String>> = sqlx::query_scalar(query)
+                    .bind(&personal.key)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|error| format!("read Projects personal value: {error}"))?;
+                stored.flatten().as_deref() == Some(text.as_str())
             }
+            PersonalValue::Integer(number) => {
+                let stored: Option<Option<i64>> = sqlx::query_scalar(query)
+                    .bind(&personal.key)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|error| format!("read Projects personal value: {error}"))?;
+                stored.flatten() == Some(*number)
+            }
+        };
+        if !unchanged {
+            return Ok(true);
         }
     }
-    require(pool, &writes).await
+    Ok(false)
 }
 
 /// Refuses unless this person may make every change of `writes`.
@@ -91,8 +142,8 @@ pub(crate) async fn require_in_project(
 }
 
 /// Refuses an external working folder for project `project_id` when the project lives in a
-/// shared space. The folder row would replicate to every member while the folder it names
-/// exists only on this device.
+/// shared space. The folder it names exists only on this device, so its row stays personal and
+/// never reaches the other members, and a shared project keeps to the folder every member has.
 #[cfg_attr(mobile, allow(dead_code))]
 pub(crate) async fn require_external_folder_allowed(
     pool: &SqlitePool,

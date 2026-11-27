@@ -90,6 +90,16 @@ pub enum Parent {
     },
 }
 
+/// A text value of an immutable column that keeps a row in the personal space, so a row that
+/// holds one person's own data never follows its parent into a shared space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersonalWhen {
+    /// Immutable text column.
+    pub column: &'static str,
+    /// Value that keeps the row personal.
+    pub value: &'static str,
+}
+
 /// Where the rows of a table live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeRule {
@@ -111,6 +121,8 @@ pub enum ScopeRule {
         /// Longest chain of rows of this table one walk follows, for a table that is its own
         /// parent.
         nesting: Option<u8>,
+        /// A value that keeps a row in the personal space whatever its parents.
+        personal_when: Option<PersonalWhen>,
     },
     /// A row whose immutable column names its space id directly.
     InSpace(&'static str),
@@ -411,8 +423,34 @@ pub const fn under(table: TableId, parents: &'static [Parent], write: WriteRule)
         rule: ScopeRule::Under {
             parents,
             nesting: None,
+            personal_when: None,
         },
         write: Some(write),
+    }
+}
+
+impl TableScope {
+    /// This table under its parents, except that a row whose immutable text `column` holds
+    /// `value` stays in the personal space.
+    ///
+    /// # Panics
+    ///
+    /// Panics, at compile time for a constant, when the table is not declared under parents.
+    pub const fn personal_when(self, column: &'static str, value: &'static str) -> Self {
+        let ScopeRule::Under {
+            parents, nesting, ..
+        } = self.rule
+        else {
+            panic!("only a table under parents stays personal by a value");
+        };
+        Self {
+            rule: ScopeRule::Under {
+                parents,
+                nesting,
+                personal_when: Some(PersonalWhen { column, value }),
+            },
+            ..self
+        }
     }
 }
 
@@ -428,6 +466,7 @@ pub const fn nested(
         rule: ScopeRule::Under {
             parents,
             nesting: Some(nesting),
+            personal_when: None,
         },
         write: Some(write),
     }
@@ -485,7 +524,8 @@ pub const MUSIC: &[TableScope] = &[
 ];
 
 /// A project roots its space. Project groups, placements, view preferences, custom emojis, and
-/// the primary working folder choice are each person's own arrangement. Changing the project
+/// the primary working folder choice are each person's own arrangement, and an external working
+/// folder, a directory on one person's device, stays personal under any project. Changing the project
 /// itself, its structure, custom field definitions, and shared views needs `manage_space`;
 /// changing tasks and their checklists, assignees, dependencies, tags, values, and history needs
 /// `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
@@ -510,7 +550,8 @@ pub const PROJECTS: &[TableScope] = &[
         projects::FOLDERS_TABLE,
         &[column("project_id")],
         MANAGE_SPACE,
-    ),
+    )
+    .personal_when("kind", "external"),
     personal(projects::PRIMARY_FOLDERS_TABLE),
     under(
         projects::SECTIONS_TABLE,
@@ -992,6 +1033,7 @@ impl Manifest {
             ScopeRule::Under {
                 nesting: Some(nesting),
                 parents,
+                ..
             } => {
                 if nesting == 0 {
                     problems.push("a nesting bound is at least one".to_string());
@@ -1003,16 +1045,18 @@ impl Manifest {
                     problems.push("a nesting bound needs the table as its own parent".to_string());
                 }
             }
-            ScopeRule::InSpace(column) => {
-                let immutable = table.groups.iter().any(|group| {
-                    group.kind == MergeKind::Immutable
-                        && group.columns().iter().any(|spec| spec.name == column)
-                });
-                if !immutable {
-                    problems.push(format!("space column {column} is not immutable"));
-                }
+            ScopeRule::InSpace(column) if !immutable_column(table, column) => {
+                problems.push(format!("space column {column} is not immutable"));
             }
             _ => {}
+        }
+        if let ScopeRule::Under {
+            personal_when: Some(PersonalWhen { column, .. }),
+            ..
+        } = scope.rule
+            && !immutable_column(table, column)
+        {
+            problems.push(format!("personal value column {column} is not immutable"));
         }
         for parent in scope.rule.parents() {
             match self.parent_table(table, *parent) {
@@ -1064,7 +1108,10 @@ impl Manifest {
     fn scope_cycle_problems(&self) -> Vec<String> {
         let mut edges: BTreeMap<TableId, BTreeSet<TableId>> = BTreeMap::new();
         for scope in self.scopes {
-            let ScopeRule::Under { parents, nesting } = scope.rule else {
+            let ScopeRule::Under {
+                parents, nesting, ..
+            } = scope.rule
+            else {
                 continue;
             };
             let Some(table) = self.table(scope.table) else {
@@ -1136,9 +1183,13 @@ impl Manifest {
             ScopeRule::Under {
                 parents: list,
                 nesting,
+                personal_when,
             } => {
                 let nesting = nesting.map_or_else(String::new, |depth| format!(" nesting {depth}"));
-                writeln!(text, "  scope under {}{nesting}", parents(list))
+                let personal = personal_when.map_or_else(String::new, |when| {
+                    format!(" personal when {}={}", when.column, when.value)
+                });
+                writeln!(text, "  scope under {}{nesting}{personal}", parents(list))
             }
             ScopeRule::InSpace(column) => writeln!(text, "  scope in space {column}"),
         };
@@ -1222,6 +1273,13 @@ impl Manifest {
 /// creator, only a table that may root a space has a root capability, open root groups and
 /// decision groups exist, and a decision binds an authored row and names its deciders in the
 /// decided group.
+/// Whether `column` of `table` belongs to an immutable group.
+fn immutable_column(table: &TableSpec, column: &str) -> bool {
+    table.groups.iter().any(|group| {
+        group.kind == MergeKind::Immutable && group.columns().iter().any(|spec| spec.name == column)
+    })
+}
+
 fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<String> {
     let mut problems = Vec::new();
     let has_column = |name: &str| {
@@ -1271,6 +1329,17 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
     for column in columns {
         if !has_column(column) || *column == table.key_column {
             problems.push(format!("column {column} is not a value column"));
+        }
+    }
+    for column in write.withheld {
+        let empty = table
+            .groups
+            .iter()
+            .flat_map(|group| group.columns())
+            .find(|spec| spec.name == *column)
+            .and_then(|spec| crate::withheld::empty_value(spec.ty));
+        if empty.is_none() {
+            problems.push(format!("withheld column {column} has no empty value"));
         }
     }
     if !write.creator_columns.is_empty()

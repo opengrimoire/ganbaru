@@ -55,10 +55,12 @@ impl ShareableScopes {
 /// with its own member list does not list, and sends the child's checkpoint to each enrolled
 /// device.
 ///
-/// The gaps that remain limit availability, never confidentiality or authority: a child can
-/// leave a device without rows it should hold, or end a grant one pass late, but never shows a
-/// row to a person the child does not count or lets anyone write beyond their grant. The tests
-/// list them and fail on any gap of another kind.
+/// The known gaps that remain are reviewed as limiting availability, never confidentiality or
+/// authority: a child can leave a device without rows it should hold, or end a grant a bounded
+/// number of passes late, but never shows a row to a person the child does not count or lets
+/// anyone write beyond their grant. The tests record that classification, which is updated when
+/// a gap is added; the behavior itself is covered by the enrollment, forge, and removal tests in
+/// `ganbaru-sync` and `ganbaru-sync-replica`.
 /// Both the command layer and the sync runtime's child founding request check the switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSpaces {
@@ -105,7 +107,10 @@ mod tests {
         Authority,
     }
 
-    /// The child space gaps accepted with the released kinds, each with what it costs.
+    /// The reviewed classification of the known child space gaps accepted with the released
+    /// kinds, each with what it costs. It records a review rather than observing behavior, so a
+    /// new gap is added here with its effect, and the behavior tests in `ganbaru-sync` and
+    /// `ganbaru-sync-replica` pin what each gap does.
     const ACCEPTED_CHILD_GAPS: &[(&str, GapEffect)] = &[
         (
             "a device without the person key cannot certify itself, so it never enrolls in a child",
@@ -128,7 +133,8 @@ mod tests {
         ),
         (
             "a person with both a direct and an inherited grant whom the parent removes has the \
-             direct grant ended one mirror pass after the inherited one",
+             direct grant ended once the mirror has removed the inherited one, a bounded number \
+             of mirror passes later",
             GapEffect::BoundedDelay,
         ),
     ];

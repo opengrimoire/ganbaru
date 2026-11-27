@@ -44,7 +44,7 @@ Scheduling creates a Calendar event from the task title and the project's color,
 
 The duration chosen in the scheduling form overrides the project default. Timed events in a batch run consecutively, and the task start and target end dates follow the scheduled day. Due dates, completion, status, and unrelated fields stay intact.
 
-In a shared project, scheduling is the person's own planning: the event and its link to the task stay personal, and the task's dates and activity do not change, so other members never see the event or its details. Linking or unlinking an event leaves no activity entry there either.
+In a shared project, scheduling is the person's own planning: the event and its link to the task stay personal, and the task's dates and activity do not change, so other members never see the event or its details. Linking or unlinking an event leaves no activity entry there either, and a dependency cascade does not treat a personally scheduled task as protected. This applies to a project that was ever shared, even after sharing stops, because a later share would admit people to the space history.
 
 A batch is one native transaction: it rejects entirely if any task is archived, missing, from another project, or changed since review, and a changed project default requires a new review. An uncertain response can be retried without creating duplicate events.
 
@@ -54,7 +54,7 @@ Existing project events can also be linked from task detail; a link is valid onl
 
 When dated tasks conflict with finish-to-start dependencies, the native service reads the complete canonical project graph and proposes downstream shifts. Gantt filters, collapsed sections, and paging do not limit the proposal. The preview lists every affected task with original and proposed dates and the dependencies that require each change. Durations and the set of populated date fields are preserved, and a milestone remains a single date.
 
-Completed tasks, archived tasks, and tasks with scheduled Calendar links are protected. Cycles, missing or foreign endpoints, undated dependencies, and invalid dates produce explicit conflicts, and a proposal with a conflict cannot be partially applied.
+Completed tasks, archived tasks, and, in a personal project, tasks with scheduled Calendar links are protected. Cycles, missing or foreign endpoints, undated dependencies, and invalid dates produce explicit conflicts, and a proposal with a conflict cannot be partially applied.
 
 Applying is explicit and transactional. If any task, dependency, completion state, or scheduling commitment changed after review, the apply is rejected and a new preview is required; an accepted cascade never silently expands. Only task date fields change, together with their history, and retrying after an uncertain response returns the original result.
 

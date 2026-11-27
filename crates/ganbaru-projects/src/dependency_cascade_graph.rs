@@ -3,6 +3,7 @@
 use super::dependency_cascade::{
     CascadeItem, MAX_BYTES, MAX_DEPENDENCIES, MAX_ID_BYTES, MAX_TASKS,
 };
+use super::space::project_is_shared;
 use ganbaru_db::impl_sqlite_from_row;
 use serde::Serialize;
 use sqlx::{AssertSqlSafe, Sqlite, Transaction};
@@ -103,13 +104,16 @@ pub(super) async fn load_graph(
     {
         return Err("dependency graph exceeds its count or byte limit".into());
     }
+    // Task to event links are each person's own planning, so on a shared project they never
+    // protect a task: every member computes the same cascade from the shared graph alone.
+    let shared = project_is_shared(tx, project_id).await?;
     let tasks = sqlx::query_as::<_, CascadeTask>("SELECT t.id, t.title, t.revision, t.start_date, t.due_date, t.target_end_date,
         (t.milestone != 0 OR t.task_type = 'milestone') AS milestone,
         (t.archived_at IS NOT NULL) AS archived,
         (s.terminal = 1) AS completed,
-        EXISTS(SELECT 1 FROM project_task_event_links l WHERE l.task_id = t.id AND l.link_kind = 'scheduled') AS scheduled
-        FROM project_tasks t JOIN project_statuses s ON s.id = t.status_id AND s.project_id = t.project_id WHERE t.project_id = ? ORDER BY t.id")
-        .bind(project_id).fetch_all(&mut **tx).await.map_err(|error| format!("read cascade task graph: {error}"))?;
+        (NOT ?2 AND EXISTS(SELECT 1 FROM project_task_event_links l WHERE l.task_id = t.id AND l.link_kind = 'scheduled')) AS scheduled
+        FROM project_tasks t JOIN project_statuses s ON s.id = t.status_id AND s.project_id = t.project_id WHERE t.project_id = ?1 ORDER BY t.id")
+        .bind(project_id).bind(shared).fetch_all(&mut **tx).await.map_err(|error| format!("read cascade task graph: {error}"))?;
     if tasks.len() as i64 != count {
         return Err("dependency graph contains a task without its status".into());
     }

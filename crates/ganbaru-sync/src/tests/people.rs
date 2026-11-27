@@ -1847,7 +1847,10 @@ fn the_access_of_a_person_lists_their_grant_and_enrolled_devices() {
             person_access(&mut anchor, &holder_key).await.devices,
             vec!["holder.desktop".to_owned()]
         );
-        assert_eq!(device_person(&mut anchor, "holder.desktop").await, Some(holder_key));
+        assert_eq!(
+            device_person(&mut anchor, "holder.desktop").await,
+            Some(holder_key)
+        );
         assert_eq!(
             device_person(&mut anchor, ANCHOR_DEVICE_ID).await,
             Some(person().public_key())

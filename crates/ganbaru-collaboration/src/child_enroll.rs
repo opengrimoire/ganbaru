@@ -24,9 +24,7 @@ use crate::error::CollaborationError;
 use ganbaru_contacts::{PUBLIC_KEY_BYTES, PersonPublicKey};
 use ganbaru_sync_contracts::codec::{Reader, Writer};
 use ganbaru_sync_contracts::ids::ID_BYTES;
-use ganbaru_sync_contracts::mailbox::{
-    MAX_MAILBOX_BODY_BYTES, MailboxMessage, MailboxMessageKind,
-};
+use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{CodecError, DevicePublicKey, Entry, SignedProposal, SpaceId};
 
 const CHILD_ENROLL_REQUEST_VERSION: u8 = 1;

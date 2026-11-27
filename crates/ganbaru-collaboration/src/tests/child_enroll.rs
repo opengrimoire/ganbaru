@@ -9,8 +9,8 @@ use crate::child_enroll::{
 use crate::error::CollaborationError;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationError, CodecError, DeviceKey, DeviceKeyPair, Entry, PersonDevice, Proposal,
-    SignedProposal, SpaceId, sign_device_proposal,
+    AdminPublicKey, AuthorizationError, CodecError, DeviceKey, DeviceKeyPair, Entry, PersonDevice,
+    Proposal, SignedProposal, SpaceId, sign_device_proposal,
 };
 
 /// A parent space id distinct from the world's space, which plays the child.

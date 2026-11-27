@@ -492,6 +492,8 @@ export interface ScopeAccess {
   childSpacesOpen: boolean;
   /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
   shareBlock: ShareBlock | null;
+  /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
+  earlierShares: EarlierShare[];
 }
 
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
@@ -511,8 +513,8 @@ export interface ShareSummary {
   earlierShares: EarlierShare[];
 }
 
-/** What sharing a whole project does to an item inside it that was shared on its own earlier. */
-export const EARLIER_SHARE_EFFECTS = ["joins", "kept_separate", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
+/** What sharing a whole project does, or did, to an item inside it that was shared on its own earlier: `joins` is the summary's prediction, `requested` a join the anchor has not accepted yet, and `joined` one it accepted. */
+export const EARLIER_SHARE_EFFECTS = ["joins", "requested", "joined", "kept_separate", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
 export type EarlierShareEffect = (typeof EARLIER_SHARE_EFFECTS)[number];
 
 /** An item inside a project that was shared on its own before the project. */
@@ -601,6 +603,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
+    earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");

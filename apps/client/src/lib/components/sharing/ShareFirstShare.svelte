@@ -6,6 +6,7 @@
   import { formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { isRetryableCollaborationError } from "$lib/api/collaboration";
+  import EarlierShareList from "./EarlierShareList.svelte";
   import { formatAssetBytes, summaryItems } from "./share-summary";
   import type { ChildMembership, FoundingChoice, SummaryRead } from "./sharing-flow";
 
@@ -78,19 +79,7 @@
     {#if project}
       <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.notShared")}</p>
     {/if}
-    {#if summary.summary.earlierShares.length > 0}
-      <div class="flex flex-col gap-1">
-        <h3 class="menu-label -mx-2">{t("collaboration.share.summary.earlierHeading")}</h3>
-        <ul class="flex flex-col gap-1">
-          {#each summary.summary.earlierShares as earlier (`${earlier.kind}:${earlier.rootKey}`)}
-            <li class="flex min-w-0 flex-col">
-              <span class="truncate text-panel-detail">{earlier.title}</span>
-              <span class="text-panel-detail text-muted-foreground">{t(`collaboration.share.summary.earlier.${earlier.effect}`)}</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
+    <EarlierShareList shares={summary.summary.earlierShares} />
   {/if}
 
   {#if choice.kind === "choose"}

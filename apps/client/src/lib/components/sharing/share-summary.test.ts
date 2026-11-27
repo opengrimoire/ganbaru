@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
+import { earlierShareLine, formatAssetBytes, summaryIsEmpty, summaryItems } from "./share-summary";
 
 describe("share summary", () => {
   it("lists only the kinds that hold something, in display order", () => {
@@ -27,5 +27,14 @@ describe("share summary", () => {
     expect(formatAssetBytes("en", 512)).toBe("512 byte");
     expect(formatAssetBytes("en", 1_500_000)).toBe("1.5 MB");
     expect(formatAssetBytes("en", 25_000_000_000)).toBe("25 GB");
+  });
+
+  it("leaves out the people who keep their access when an earlier share has nobody else", () => {
+    expect(earlierShareLine({ effect: "joins", others: 2 })).toBe("joins");
+    expect(earlierShareLine({ effect: "joins", others: 0 })).toBe("joinsAlone");
+    expect(earlierShareLine({ effect: "joined", others: 1 })).toBe("joined");
+    expect(earlierShareLine({ effect: "joined", others: 0 })).toBe("joinedAlone");
+    expect(earlierShareLine({ effect: "requested", others: 0 })).toBe("requested");
+    expect(earlierShareLine({ effect: "not_joined", others: 0 })).toBe("not_joined");
   });
 });

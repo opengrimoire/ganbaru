@@ -26,7 +26,7 @@ use ganbaru_collaboration::{
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
-use ganbaru_sync::{AuthorizationView, Engine};
+use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
 use ganbaru_sync_contracts::{
     AccessLevel, Capabilities, DeviceKeyPair, Entry, PersonAccess, PersonRemove, RowKey, ScopeKind,
     ScopeRoot, SignedCharter, SignedDeviceCertificate, SignedProposal, SpaceId, SpaceMembership,
@@ -350,6 +350,10 @@ pub struct ScopeAccessView {
     share_block: Option<ShareBlock>,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
+    /// For a shared project read by its owner, the shares made earlier inside it with what the
+    /// project share did to each as the space logs now say, so a request to join that is still
+    /// pending or was refused shows. Empty otherwise.
+    earlier_shares: Vec<EarlierShareView>,
 }
 
 /// Why a private scope cannot be shared from this build and device. The share command refuses
@@ -526,6 +530,7 @@ pub(super) async fn access_view(
             share_block,
             members: Vec::new(),
             invitations: Vec::new(),
+            earlier_shares: Vec::new(),
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
@@ -580,6 +585,11 @@ pub(super) async fn access_view(
     } else {
         Vec::new()
     };
+    let earlier_shares = if scope.kind == ScopeKind::Project && standing.is_owner() {
+        shared_project_earlier_shares(pool, standing.space, &scope.root_key, caller).await?
+    } else {
+        Vec::new()
+    };
     Ok(ScopeAccessView {
         sharing,
         own_capabilities: capability_names(standing.member.capabilities),
@@ -591,6 +601,7 @@ pub(super) async fn access_view(
         share_block: None,
         members,
         invitations,
+        earlier_shares,
     })
 }
 
@@ -869,8 +880,13 @@ pub struct EarlierShareView {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EarlierShareEffect {
-    /// The project's people reach it, and its own people keep their access.
+    /// Sharing the project asks it to join, a prediction the share summary makes.
     Joins,
+    /// The share command placed the request to join, and the anchor has not sequenced it yet.
+    Requested,
+    /// Its space follows the project: the project's people reach it, and its own people keep
+    /// their access.
+    Joined,
     /// The sharer keeps it to its own people.
     KeptSeparate,
     /// Another person owns it, so it stays as it is.
@@ -879,7 +895,8 @@ pub enum EarlierShareEffect {
     AnchoredElsewhere,
     /// Shares of its own hang from it, so it stays as it is.
     HasChildSpaces,
-    /// The share command asked for it to join and the sync pass refused or did not answer.
+    /// It could follow the project and does not: the share kept it separate, or the sync pass
+    /// or the anchor refused the request, or never answered it.
     NotJoined,
 }
 
@@ -1227,10 +1244,6 @@ pub(super) async fn share_keeping_separate(
                 publish_context(pool, &charter).await;
                 return Ok(Vec::new());
             };
-            // Activity a task recorded while the founding was asked is removed from the space.
-            if let Err(error) = forget_event_activity(pool, project).await {
-                eprintln!("collaboration: event activity after the project share: {error:?}");
-            }
             publish_context(pool, &charter).await;
             adopt_earlier_shares(
                 pool,
@@ -1258,7 +1271,9 @@ pub(super) async fn share_keeping_separate(
 }
 
 /// Forgets the Calendar event activity of the tasks of project `project_id`, which names
-/// personal events, so a share's baseline never restates it.
+/// personal events. The Projects manifest already keeps those rows out of every space wherever
+/// and whenever they are written; forgetting them here drops this device's copy too, so a shared
+/// project's history reads the same on every device.
 #[cfg(desktop)]
 async fn forget_event_activity(
     pool: &SqlitePool,
@@ -1276,10 +1291,12 @@ async fn forget_event_activity(
 
 /// Asks the pass of each earlier share inside project `project_id` that the caller owns and this
 /// device anchors to make it an `inherit` child of `project_space`, except those named in
-/// `keep_separate`, and returns what happened to each. Placing the space parent entry is all a
-/// command can see; the anchor still judges it when it sequences it, and refuses one whose
-/// owner, depth, or parent no longer fits. A share that stays separate keeps its own people, so a
-/// guest of one share never reaches the project.
+/// `keep_separate`, and returns what happened to each. Every entry is requested at once and
+/// the whole adoption waits at most [`PASS_ANSWER_TIMEOUT`]. A placed entry still waits for the
+/// anchor to sequence it, which refuses one whose owner, depth, or parent no longer fits, so a
+/// share counts as joined only once its space parent link names the project space, and as
+/// requested while the link has not arrived within [`ADOPTION_LINK_WAIT`]. A share that stays
+/// separate keeps its own people, so a guest of one share never reaches the project.
 #[cfg(desktop)]
 async fn adopt_earlier_shares(
     pool: &SqlitePool,
@@ -1289,34 +1306,132 @@ async fn adopt_earlier_shares(
     caller: &PersonPublicKey,
     keep_separate: &[(ScopeKind, String)],
 ) -> Result<Vec<EarlierShareView>, CollaborationError> {
+    const WHAT: &str = "bring an earlier share into the project";
+    let deadline = tokio::time::Instant::now() + PASS_ANSWER_TIMEOUT;
+    let shares = earlier_shares_in_project(pool, project_id, caller)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the earlier shares: {error}")))?;
+    let proposal = SpaceProposal::Sign(Entry::SpaceParent(SpaceParent {
+        parent: project_space,
+        membership: SpaceMembership::Inherit,
+    }));
+    // Each share's request, or the effect it ends with when none is made.
+    let requests: Vec<_> = shares
+        .iter()
+        .map(|share| match share.adoption(keep_separate) {
+            Adoption::Inherit => runtime
+                .request_space_proposal(share.space, proposal.clone())
+                .map_err(|error| {
+                    eprintln!("collaboration: earlier share {}: {error}", share.root_key);
+                    EarlierShareEffect::NotJoined
+                }),
+            other => Err(predicted_effect(other)),
+        })
+        .collect();
+    let mut effects = Vec::with_capacity(shares.len());
+    for (share, request) in shares.iter().zip(requests) {
+        let effect = match request {
+            Err(effect) => effect,
+            Ok(receiver) => {
+                let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
+                match placement_answer(runtime, share.space, &proposal, receiver, WHAT, wait).await
+                {
+                    Ok(()) => EarlierShareEffect::Requested,
+                    Err(error) => {
+                        eprintln!("collaboration: earlier share {}: {error:?}", share.root_key);
+                        EarlierShareEffect::NotJoined
+                    }
+                }
+            }
+        };
+        effects.push(effect);
+    }
+    let link_deadline = deadline.min(tokio::time::Instant::now() + ADOPTION_LINK_WAIT);
+    loop {
+        for (share, effect) in shares.iter().zip(effects.iter_mut()) {
+            if *effect == EarlierShareEffect::Requested
+                && joined_project(pool, share.space, project_space).await?
+            {
+                *effect = EarlierShareEffect::Joined;
+            }
+        }
+        let waiting = effects.contains(&EarlierShareEffect::Requested);
+        if !waiting || tokio::time::Instant::now() >= link_deadline {
+            break;
+        }
+        tokio::time::sleep_until(
+            link_deadline.min(tokio::time::Instant::now() + ADOPTION_LINK_POLL),
+        )
+        .await;
+    }
+    Ok(shares
+        .iter()
+        .zip(effects)
+        .map(|(share, effect)| EarlierShareView::of(share, effect))
+        .collect())
+}
+
+/// How long a project share waits, once its earlier shares' entries are placed, for the anchor
+/// to sequence them. The anchoring device sequences its own entries in the pass that placed them,
+/// so this covers that pass, and a share still unlinked after it reads as requested.
+#[cfg(desktop)]
+const ADOPTION_LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How often a project share reads the earlier shares' links while it waits for them.
+#[cfg(desktop)]
+const ADOPTION_LINK_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether the space parent link the selected chain of `space` sequenced names `project_space`,
+/// the one sign that an earlier share follows the project. A space this vault holds no charter
+/// for has no link.
+async fn joined_project(
+    pool: &SqlitePool,
+    space: SpaceId,
+    project_space: SpaceId,
+) -> Result<bool, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let Some(charter) = ganbaru_sync::local::installed_charter(&mut conn, space)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
+    else {
+        return Ok(false);
+    };
+    let ctx = SpaceContext {
+        space,
+        person_key: charter.charter.founder,
+    };
+    let link = Engine::vault()
+        .space_parent(&mut conn, &ctx)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space log: {error}")))?;
+    Ok(link.is_some_and(|link| link.parent == project_space))
+}
+
+/// The earlier shares inside the shared project `project_id`, whose space is `project_space`,
+/// with what its share did to each as the space logs now say: joined when the share's sequenced
+/// parent link names the project space, and otherwise the reason it stays as it is, which for a
+/// share the caller could have brought in is that it has not joined.
+async fn shared_project_earlier_shares(
+    pool: &SqlitePool,
+    project_space: SpaceId,
+    project_id: &str,
+    caller: &PersonPublicKey,
+) -> Result<Vec<EarlierShareView>, CollaborationError> {
     let shares = earlier_shares_in_project(pool, project_id, caller)
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the earlier shares: {error}")))?;
     let mut views = Vec::with_capacity(shares.len());
     for share in &shares {
-        let adoption = share.adoption(keep_separate);
-        let effect = if adoption == Adoption::Inherit {
-            let proposal = SpaceProposal::Sign(Entry::SpaceParent(SpaceParent {
-                parent: project_space,
-                membership: SpaceMembership::Inherit,
-            }));
-            match place_proposal(
-                runtime,
-                share.space,
-                proposal,
-                "bring an earlier share into the project",
-                PASS_ANSWER_TIMEOUT,
-            )
-            .await
-            {
-                Ok(()) => EarlierShareEffect::Joins,
-                Err(error) => {
-                    eprintln!("collaboration: earlier share {}: {error:?}", share.root_key);
-                    EarlierShareEffect::NotJoined
-                }
-            }
+        let effect = if joined_project(pool, share.space, project_space).await? {
+            EarlierShareEffect::Joined
         } else {
-            predicted_effect(adoption)
+            match share.adoption(&[]) {
+                Adoption::Inherit => EarlierShareEffect::NotJoined,
+                other => predicted_effect(other),
+            }
         };
         views.push(EarlierShareView::of(share, effect));
     }
@@ -1714,13 +1829,27 @@ pub(super) async fn place_proposal(
     what: &str,
     wait: std::time::Duration,
 ) -> Result<(), CollaborationError> {
-    let mut receiver = runtime.request_space_proposal(space, proposal.clone())?;
+    let receiver = runtime.request_space_proposal(space, proposal.clone())?;
+    placement_answer(runtime, space, &proposal, receiver, what, wait).await
+}
+
+/// The answer to a proposal already requested of the pass of `space`, as [`place_proposal`]
+/// waits for it.
+#[cfg(desktop)]
+async fn placement_answer(
+    runtime: &SyncRuntime,
+    space: SpaceId,
+    proposal: &SpaceProposal,
+    mut receiver: tokio::sync::oneshot::Receiver<Result<(), String>>,
+    what: &str,
+    wait: std::time::Duration,
+) -> Result<(), CollaborationError> {
     let mut limit = wait;
     loop {
         if let Ok(answer) = tokio::time::timeout(limit, &mut receiver).await {
             return answer_of(answer, what);
         }
-        if runtime.cancel_space_proposal(space, &proposal)? {
+        if runtime.cancel_space_proposal(space, proposal)? {
             return Err(not_answered(what));
         }
         limit = PROPOSAL_CANCEL_RETRY;
@@ -2088,20 +2217,22 @@ pub(super) async fn transfer_ownership(
         ));
     }
     // A share brought into a project follows it only while both have one owner, and the
-    // anchor's child space count does not see it, so a project holding the caller's earlier
-    // shares keeps its owner.
-    if target.kind == ScopeKind::Project
-        && earlier_shares_in_project(pool, &target.root_key, own)
+    // anchor's child space count does not see it, so a project an earlier share joined keeps its
+    // owner. A share kept separate, or one whose request to join never got sequenced, does not
+    // follow the project and blocks nothing.
+    if target.kind == ScopeKind::Project {
+        let shares = earlier_shares_in_project(pool, &target.root_key, own)
             .await
             .map_err(|error| {
                 CollaborationError::Failed(format!("read the earlier shares: {error}"))
-            })?
-            .iter()
-            .any(|share| share.owned)
-    {
-        return Err(CollaborationError::HasChildSpaces(
-            "a project holding earlier shares keeps its owner".to_string(),
-        ));
+            })?;
+        for share in shares.iter().filter(|share| share.owned) {
+            if joined_project(pool, share.space, caller.space).await? {
+                return Err(CollaborationError::HasChildSpaces(
+                    "a project an earlier share joined keeps its owner".to_string(),
+                ));
+            }
+        }
     }
     if !anchors_space(pool, &caller.space).await? {
         return Err(CollaborationError::Refused(

@@ -1005,17 +1005,40 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
     .await
     .expect("share the project");
     let effects = serde_json::to_value(&outcome).expect("serialize the outcome");
-    assert_eq!(effects[0]["effect"], "joins", "{effects}");
+    assert_eq!(
+        effects[0]["effect"], "joined",
+        "the anchor sequenced the link before the command answered: {effects}"
+    );
     assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
     assert_eq!(
         task_activity(&pool).await,
         ["activity-date"],
         "the share forgets the personal event activity and keeps the task's dates"
     );
-    access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
+    let shared_view = access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
         view["sharing"] == "shared"
     })
     .await;
+    let live: Vec<_> = shared_view["earlierShares"]
+        .as_array()
+        .expect("earlier shares")
+        .iter()
+        .map(|share| (share["rootKey"].clone(), share["effect"].clone()))
+        .collect();
+    assert_eq!(
+        live,
+        [
+            (
+                serde_json::json!("folder-guest"),
+                serde_json::json!("joined")
+            ),
+            (
+                serde_json::json!("folder-private"),
+                serde_json::json!("not_joined")
+            ),
+        ],
+        "the shared project shows which earlier shares follow it: {shared_view}"
+    );
     invite(&host, &runtime, &pool, &alice, &project, carol, &scopes).await;
     grant_after_passes(&host, &runtime, &pool, &project, &carol, |grant| {
         grant.is_some()

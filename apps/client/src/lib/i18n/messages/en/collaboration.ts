@@ -39,15 +39,19 @@ export const collaboration = {
         count === 1
           ? `${text} link points outside this share, so others see it as "No access"`
           : `${text} links point outside this share, so others see them as "No access"`,
-      notShared: "Files in its working folder, Calendar events, and timer history stay private",
+      notShared: "Files in its working folder, private channels, Calendar events, and timer history stay private",
       earlierHeading: "Shared on their own",
       earlier: {
-        joins: "Joins the project, and its people keep their access",
+        joins: "Will be asked to join the project, and its people keep their access",
+        joinsAlone: "Will be asked to join the project",
+        requested: "Asked to join the project and waiting for confirmation",
+        joined: "Part of the project, and its people keep their access",
+        joinedAlone: "Part of the project",
         kept_separate: "Stays with its own people",
         not_owner: "Stays as it is, since someone else owns it",
         anchored_elsewhere: "Stays as it is, since another computer shared it",
         has_child_spaces: "Stays as it is, since items inside it are shared on their own",
-        not_joined: "Couldn't join the project, so it stays as it is",
+        not_joined: "Not part of the project, so only its own people can open it",
       },
     },
     invite: {

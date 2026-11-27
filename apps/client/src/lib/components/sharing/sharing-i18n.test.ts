@@ -52,6 +52,7 @@ describe("share dialog text", () => {
   it.each(catalogs)("words every effect of a project share on an earlier share as one phrase in %s", (_language, collaboration) => {
     const { summary } = collaboration.share;
     for (const effect of EARLIER_SHARE_EFFECTS) expectPhrase(summary.earlier[effect]);
+    for (const text of [summary.earlier.joinsAlone, summary.earlier.joinedAlone]) expectPhrase(text);
     for (const text of [summary.notShared, summary.earlierHeading]) expectPhrase(text);
   });
 

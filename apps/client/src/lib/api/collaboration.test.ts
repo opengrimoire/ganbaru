@@ -243,6 +243,17 @@ describe("scoped collaboration client", () => {
     expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
   });
 
+  it("reads the earlier shares of a shared project with what its share did to each", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess(sharedAccess).earlierShares).toEqual([]);
+    const joined = { kind: "notes_folder", rootKey: "f1", title: "Plans", others: 2, effect: "joined" };
+    const refused = { ...joined, rootKey: "f2", effect: "not_joined" };
+    const access = parseScopeAccess({ ...sharedAccess, earlierShares: [joined, refused, { ...joined, rootKey: "f3", effect: "requested" }] });
+    expect(access.earlierShares.map((share) => share.effect)).toEqual(["joined", "not_joined", "requested"]);
+    expect(() => parseScopeAccess({ ...sharedAccess, earlierShares: [{ ...joined, effect: "merged" }] })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, earlierShares: Array.from({ length: 201 }, () => joined) })).toThrow();
+  });
+
   it("reads a response without the newer fields with safe defaults", async () => {
     const { parseScopeAccess } = await import("./collaboration");
     const access = parseScopeAccess(sharedAccess);

@@ -23,6 +23,7 @@ const ACCESS: ScopeAccess = {
   childSpacesOpen: false,
   isChild: false,
   shareBlock: null,
+  earlierShares: [],
 };
 
 let component: ReturnType<typeof mount> | undefined;

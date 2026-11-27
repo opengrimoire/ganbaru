@@ -37,6 +37,7 @@ function shared(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     childSpacesOpen: true,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...overrides,
   };
 }

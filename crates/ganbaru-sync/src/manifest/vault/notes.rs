@@ -612,6 +612,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `notes_folders`.
@@ -1400,6 +1401,7 @@ pub const THREADS: TableSpec = TableSpec {
             thread_group::STATUS,
         ),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1476,6 +1478,7 @@ pub const COMMENTS: TableSpec = TableSpec {
         ),
         updated(comment_group::UPDATED),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1571,6 +1574,7 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             suggestion_group::STATUS,
         ),
     ],
+    creator_bound: true,
     ..BASE
 };
 

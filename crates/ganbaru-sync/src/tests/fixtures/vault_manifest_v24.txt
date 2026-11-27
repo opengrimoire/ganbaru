@@ -716,6 +716,7 @@ table 300 notes_page_templates replicated key id rule any
   scope under source_page_id
   write edit_notes
 table 304 notes_comment_threads replicated key id rule any
+  creator bound key
   group 0 immutable parent_type:text(..=200) parent_page_id:optional_row_key->290:cascade parent_block_id:optional_row_key->292:cascade created_time:timestamp
   group 1 register source_provider:optional_text(..=262144) source_object_id:optional_text(..=262144) source_workspace_id:optional_text(..=262144) source_last_edited_time:optional_text(..=262144)
   group 2 coupled surfaced recoverable status:text(..=200) resolved_at:optional_timestamp resolved_by:optional_text(..=262144)
@@ -734,6 +735,7 @@ table 305 notes_comment_thread_anchors replicated key thread_id rule any
   scope under key
   write comment delete edit_notes parent creator
 table 306 notes_comments replicated key id rule any
+  creator bound key
   group 0 immutable thread_id:row_key->304:cascade created_by:text(..=200) display_name:optional_text(..=262144) created_time:timestamp
   group 1 register source_provider:optional_text(..=262144) source_object_id:optional_text(..=262144) source_workspace_id:optional_text(..=262144) source_last_edited_time:optional_text(..=262144)
   group 2 register surfaced recoverable rich_text:text(..=262144) plain_text:text(..=262144) attachments:text(..=262144)
@@ -749,6 +751,7 @@ table 309 notes_comment_reactions replicated key sync_key rule any
   scope under comment_id
   write comment author created_by
 table 307 notes_suggestions replicated key id rule any
+  creator bound key
   group 0 immutable block_id:row_key->292:cascade created_by:text(..=200) display_name:optional_text(..=262144) range_start:integer(0..=9223372036854775807) range_end:integer(1..=9223372036854775807) original_text:text(..=2000) proposed_text:text(..=2000) prefix_text:text(..=120) suffix_text:text(..=120) created_time:timestamp
   group 1 coupled status:text(..=200) accepted_at:optional_timestamp accepted_by:optional_text(..=200) rejected_at:optional_timestamp rejected_by:optional_text(..=200)
   group 2 max last_edited_time:timestamp
@@ -847,6 +850,7 @@ table 370 chat_reply_threads replicated key id rule any
   scope under conversation_id
   write comment delete manage_channels creator conversation_id,created_at
 table 371 chat_conversation_items replicated key id rule any
+  creator bound key
   group 0 immutable conversation_id:row_key->360:cascade reply_thread_id:optional_row_key->370:cascade item_kind:text(..=32)
   group 1 register order_key:order_key created_at:timestamp
   scope under conversation_id
@@ -860,6 +864,7 @@ table 400 chat_channel_notes replicated key id rule any
   scope under channel_id
   write comment editor edited_by_participant_id attributed proposed_by_participant_id
 table 372 chat_communication_messages replicated key item_id rule any
+  creator bound key
   key parent 371
   group 0 immutable author_label_snapshot:trimmed_text(1..=160) created_at:timestamp
   group 1 register author_participant_id:optional_row_key->352:set_null
@@ -868,38 +873,45 @@ table 372 chat_communication_messages replicated key item_id rule any
   scope under key
   write comment author author_participant_id delete manage_channels on behalf
 table 373 chat_communication_message_revisions replicated key id rule any
+  creator bound key
   group 0 immutable message_item_id:row_key->372:cascade normalized_markdown:text(..=131072) rich_content_schema_version:integer(1..=9223372036854775807) rich_content_data:text(..=196608) created_at:timestamp
   group 1 immutable
     owned chat_communication_attachment_references parent message_revision_id ordinal ordinal rows 20 codec custom attachment_id:text(..=128) working_folder_id:text(..=128) kind:text(..=32) original_display_name:trimmed_text(1..=1000) mime_type:text(..=64) byte_size:integer(0..=52428800) sha256:text(..=64)
   scope under message_item_id
   write comment append only parent author
 table 374 chat_message_references replicated key id rule any
+  creator bound key
   group 0 immutable message_revision_id:row_key->373:cascade reference_kind:text(..=32) label_snapshot:text(..=4096) plain_text_projection:text(..=4096) start_offset:integer(0..=9223372036854775807) end_offset:integer(1..=9223372036854775807) ordinal:integer(0..=9223372036854775807) created_at:timestamp
   check start_offset,end_offset within 0
   scope under message_revision_id
   write comment append only parent author
 table 375 chat_channel_reference_targets replicated key reference_id rule any
+  creator bound key
   key parent 374
   group 0 immutable channel_id:row_key source_conversation_id:row_key destination_conversation_id:row_key source_lower_order_key:optional_text(..=128) source_lower_item_id:optional_text(..=1024) source_high_order_key:optional_text(..=128) source_high_item_id:optional_row_key source_revision_cutoff_id:optional_row_key
   check source_lower_order_key,source_lower_item_id,source_high_order_key,source_high_item_id,source_revision_cutoff_id within 0
   scope under key
   write comment append only parent author in space channel_id->364,source_conversation_id->360,destination_conversation_id->360
 table 376 chat_execution_environment_reference_targets replicated key reference_id rule any
+  creator bound key
   key parent 374
   group 0 immutable execution_environment_id:text(..=2048)
   scope under key
   write manage_space device local
 table 377 chat_participant_reference_targets replicated key reference_id rule any
+  creator bound key
   key parent 374
   group 0 immutable participant_id:row_key
   scope under key
   write comment append only mentions participant_id parent author
 table 378 chat_working_folder_reference_targets replicated key reference_id rule any
+  creator bound key
   key parent 374
   group 0 immutable working_folder_id:row_key
   scope under key
   write comment append only parent author
 table 379 chat_workspace_path_reference_targets replicated key reference_id rule any
+  creator bound key
   key parent 374
   group 0 immutable working_folder_id:row_key path_kind:text(..=32) relative_path:text(..=4096)
   scope under key

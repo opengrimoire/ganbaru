@@ -1,7 +1,7 @@
 const NOTES_LINK_HASH_PREFIX = "notes";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-/** Discussion ids are random UUID-shaped hex without version bits, matching the backend's thread id check. */
-const DISCUSSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/** Discussion ids are creator keys: a prefix, the 32 hex creator tag, and the UUID-shaped hex the backend mints, without version bits. */
+const DISCUSSION_ID_PATTERN = /^[a-z0-9_-]+:[0-9a-f]{32}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export interface NotesBlockLinkTarget {
   pageId: string;
@@ -82,7 +82,7 @@ export function buildNotesDiscussionLink(
   target: NotesDiscussionLinkTarget,
 ): string {
   if (!isNotesUuid(target.pageId)) throw new Error("notes discussion link page id must be a UUID");
-  if (!isNotesDiscussionId(target.discussionId)) throw new Error("notes discussion link discussion id must be a UUID");
+  if (!isNotesDiscussionId(target.discussionId)) throw new Error("notes discussion link discussion id must be a thread key");
   return buildNotesLink(baseHref, { page: target.pageId, discussion: target.discussionId });
 }
 

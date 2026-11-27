@@ -227,7 +227,7 @@ pub async fn record_host_push_request(
         "source": HOST_TOOL_SOURCE,
         "push": request,
     });
-    let ids = HostUpdateIds::derive(PUSH_REQUEST_ID_PART, call)?;
+    let ids = HostUpdateIds::derive(&mut *connection, PUSH_REQUEST_ID_PART, call).await?;
     record_question_update(connection, call, &ids, payload, summary, now).await
 }
 

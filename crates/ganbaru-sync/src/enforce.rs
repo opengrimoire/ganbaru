@@ -27,6 +27,7 @@ use ganbaru_sync_contracts::chat_agents::{
 };
 use ganbaru_sync_contracts::{
     Capabilities, Change, ChangeAction, Field, Seq, SpaceId, TableId, VersionVector, WriterId,
+    key_commits_to,
 };
 use sqlx::SqliteConnection;
 
@@ -50,6 +51,8 @@ pub(crate) const CAPABILITY: Denial = "capability not held";
 const OWNER_ONLY: Denial = "only the owner writes this table";
 /// A change or deletion of a row of an append-only table.
 const APPEND_ONLY: Denial = "append-only row changed";
+/// A create of a creator-bound row whose key does not commit to the writer's person.
+pub(crate) const CREATOR_KEY: Denial = "row key commits to another person";
 /// An author column naming someone else, or a change of a row someone else created.
 pub(crate) const AUTHOR: Denial = "row of another person";
 /// A deletion of a row that other people's rows cascade from, without the capability its rule
@@ -398,7 +401,8 @@ impl Judge {
         else {
             return Ok(None);
         };
-        if denial != EDITOR
+        if denial != CREATOR_KEY
+            && denial != EDITOR
             && denial != PARTICIPANT
             && denial != DECISION
             && self
@@ -490,6 +494,14 @@ impl Judge {
         };
         if rule.append_only && change.action != ChangeAction::Create {
             return Ok(Some(APPEND_ONLY));
+        }
+        // The key names its creator, so a create under a key another person minted is refused
+        // whether or not the writer saw that person's row: the check reads only the operation.
+        if table.creator_bound
+            && change.action == ChangeAction::Create
+            && !key_commits_to(change.row.as_str(), &person.id)
+        {
+            return Ok(Some(CREATOR_KEY));
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's
         // deletion capability, not only the one that writes it.

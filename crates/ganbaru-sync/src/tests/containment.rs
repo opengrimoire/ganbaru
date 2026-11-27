@@ -14,7 +14,7 @@ use ganbaru_sync_contracts::{
 use super::block_on;
 use super::engine::replicas;
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Identity, Replica, VAULT_ID, converge, quoted};
+use super::replica::{Identity, Replica, VAULT_ID, committed, converge, quoted};
 use super::seal_firewall::{NOTE_SQL, Shared, project_b_sql, row_space, sealed_create};
 use crate::manifest::MergeKind;
 use crate::manifest::vault::{chat, projects, quick_notes};
@@ -774,10 +774,19 @@ fn quoted_blob(bytes: &[u8]) -> String {
     format!("X'{hex}'")
 }
 
+/// The keys `author` creates the message `item-b`, its first revision, and its reference
+/// `ref-b` under.
+fn outside_reference_keys(author: &str) -> (String, String, String) {
+    let item = committed("item-b", author);
+    let revision = format!("{item}:0");
+    (item, revision, committed("ref-b", author))
+}
+
 /// SQL posting, in [`CONVERSATION`] and as `author`, a message whose reference `ref-b` names
 /// the channel `channel-b` of the second project, which lives in the personal space.
 fn outside_reference_sql(author: &str) -> String {
     let created = quoted("2027-01-02T00:00:00.000Z");
+    let (item, revision, reference) = outside_reference_keys(author);
     let author = quoted(author);
     format!(
         "INSERT INTO chat_conversations
@@ -790,22 +799,23 @@ fn outside_reference_sql(author: &str) -> String {
          VALUES ({author}, 'human', 'Founder', {created}, {created});
          INSERT INTO chat_conversation_items
             (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
-         VALUES ('item-b', '{CONVERSATION}', NULL, 'message', 'c001', {created});
+         VALUES ('{item}', '{CONVERSATION}', NULL, 'message', 'c001', {created});
          INSERT INTO chat_communication_messages
             (item_id, author_participant_id, created_at, author_label_snapshot)
-         VALUES ('item-b', {author}, {created}, 'Founder');
+         VALUES ('{item}', {author}, {created}, 'Founder');
          INSERT INTO chat_communication_message_revisions
             (id, message_item_id, normalized_markdown, created_at)
-         VALUES ('item-b:0', 'item-b', '#private', {created});
+         VALUES ('{revision}', '{item}', '#private', {created});
          INSERT INTO chat_message_references
             (id, message_revision_id, reference_kind, label_snapshot, plain_text_projection,
              start_offset, end_offset, ordinal, created_at)
-         VALUES ('ref-b', 'item-b:0', 'channel', '#private', '#private', 0, 8, 0, {created});
+         VALUES ('{reference}', '{revision}', 'channel', '#private', '#private', 0, 8, 0,
+                 {created});
          INSERT INTO chat_channel_reference_targets
             (reference_id, channel_id, source_conversation_id, destination_conversation_id)
-         VALUES ('ref-b', 'channel-b', 'conversation-b', '{CONVERSATION}');
-         UPDATE chat_communication_messages SET current_revision_id = 'item-b:0'
-         WHERE item_id = 'item-b';"
+         VALUES ('{reference}', 'channel-b', 'conversation-b', '{CONVERSATION}');
+         UPDATE chat_communication_messages SET current_revision_id = '{revision}'
+         WHERE item_id = '{item}';"
     )
 }
 
@@ -814,16 +824,17 @@ fn a_chat_reference_to_a_channel_of_another_space_stays_out_of_the_space() {
     block_on(async {
         let (mut replica, mut shared) = shared_vault(0x5d).await;
         let author = replica.person.public_key().contact_id();
+        let (_, revision, reference) = outside_reference_keys(&author);
         replica.exec(&outside_reference_sql(&author)).await;
         replica.seal().await.unwrap();
         let sealed = shared.seal(&mut replica).await;
         assert!(sealed.denied_changes >= 1, "{sealed:?}");
         assert_eq!(
-            row_space(&mut replica, chat::REVISIONS_TABLE, "item-b:0").await,
+            row_space(&mut replica, chat::REVISIONS_TABLE, &revision).await,
             Some(shared.ctx.space)
         );
         assert_ne!(
-            row_space(&mut replica, chat::CHANNEL_TARGETS_TABLE, "ref-b").await,
+            row_space(&mut replica, chat::CHANNEL_TARGETS_TABLE, &reference).await,
             Some(shared.ctx.space)
         );
     });

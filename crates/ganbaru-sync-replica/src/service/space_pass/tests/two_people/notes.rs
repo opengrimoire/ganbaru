@@ -515,6 +515,16 @@ async fn comment(
     .expect("comment");
 }
 
+/// The key the comment `person` writes with request id `unique` is stored under.
+fn comment_key(person: &Person, unique: &str) -> String {
+    ganbaru_notes::creator_keys::mint(
+        ganbaru_notes::creator_keys::COMMENT_KEY_PREFIX,
+        &person.key().public_key().contact_id(),
+        unique,
+    )
+    .expect("a comment key")
+}
+
 async fn comment_author(device: &Device, id: &str) -> Option<String> {
     sqlx::query_scalar("SELECT created_by FROM notes_comments WHERE id = ?")
         .bind(id)
@@ -548,6 +558,10 @@ fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal
         let space = inviter.space();
         let alice_id = alice.key().public_key().contact_id();
         let bob_id = bob.key().public_key().contact_id();
+        let (alice_comment, bob_reply) = (
+            comment_key(alice, ALICE_COMMENT),
+            comment_key(&bob, BOB_REPLY),
+        );
 
         // Bob holds the subtree, its database and row, and nothing outside it.
         for (table, id) in [
@@ -600,22 +614,29 @@ fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal
         )
         .await;
         settle_until(alice, &bob, "Alice's comment reaching Bob", || async {
-            bob.device.count("notes_comments", ALICE_COMMENT).await == 1
+            bob.device
+                .count("notes_comments", alice_comment.as_str())
+                .await
+                == 1
         })
         .await;
-        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        let thread = thread_of(&bob.device, &alice_comment).await;
         comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
         settle_until(alice, &bob, "Bob's reply reaching Alice", || async {
-            alice.device.count("notes_comments", BOB_REPLY).await == 1
+            alice
+                .device
+                .count("notes_comments", bob_reply.as_str())
+                .await
+                == 1
         })
         .await;
         for device in [&alice.device, &bob.device] {
             assert_eq!(
-                comment_author(device, ALICE_COMMENT).await,
+                comment_author(device, &alice_comment).await,
                 Some(alice_id.clone())
             );
             assert_eq!(
-                comment_author(device, BOB_REPLY).await,
+                comment_author(device, &bob_reply).await,
                 Some(bob_id.clone())
             );
         }
@@ -708,8 +729,8 @@ fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal
             ("notes_pages", SHARED_ROW),
             ("notes_blocks", ROOT_BLOCK),
             ("notes_databases", SHARED_DATABASE),
-            ("notes_comments", ALICE_COMMENT),
-            ("notes_comments", BOB_REPLY),
+            ("notes_comments", alice_comment.as_str()),
+            ("notes_comments", bob_reply.as_str()),
         ] {
             assert_eq!(
                 bob.device.count(table, id).await,
@@ -717,7 +738,13 @@ fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal
                 "Bob purged {table} {id}"
             );
         }
-        assert_eq!(alice.device.count("notes_comments", BOB_REPLY).await, 1);
+        assert_eq!(
+            alice
+                .device
+                .count("notes_comments", bob_reply.as_str())
+                .await,
+            1
+        );
         assert!(holds(&bob, SpaceId::personal(BOB_VAULT)).await);
     });
 }
@@ -755,8 +782,12 @@ fn notes_page_commenter_writes_only_its_own_comments() {
         let alice = &inviter.alice;
         let alice_id = alice.key().public_key().contact_id();
         let bob_id = bob.key().public_key().contact_id();
-        assert_eq!(bob.device.count("notes_comments", ALICE_COMMENT).await, 1);
-        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        let (alice_comment, bob_reply) = (
+            comment_key(alice, ALICE_COMMENT),
+            comment_key(&bob, BOB_REPLY),
+        );
+        assert_eq!(bob.device.count("notes_comments", &alice_comment).await, 1);
+        let thread = thread_of(&bob.device, &alice_comment).await;
         let original = plain_text(&alice.device, ROOT_BLOCK).await;
 
         // An unguarded client writes past its grant.
@@ -776,7 +807,7 @@ fn notes_page_commenter_writes_only_its_own_comments() {
             "UPDATE notes_comments SET rich_text = ?, plain_text = 'Alice agrees' WHERE id = ?",
         )
         .bind(json!([text("Alice agrees")]).to_string())
-        .bind(ALICE_COMMENT)
+        .bind(&alice_comment)
         .execute(&bob.device.pool)
         .await
         .expect("edit Alice's comment");
@@ -794,11 +825,14 @@ fn notes_page_commenter_writes_only_its_own_comments() {
         // An honest reply after the refused writes still reaches Alice.
         comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
         settle_until(alice, &bob, "Bob's honest reply reaching Alice", || async {
-            alice.device.count("notes_comments", BOB_REPLY).await == 1
+            alice.device.count("notes_comments", &bob_reply).await == 1
         })
         .await;
         settle(alice, &bob).await;
-        assert_eq!(comment_author(&alice.device, BOB_REPLY).await, Some(bob_id));
+        assert_eq!(
+            comment_author(&alice.device, &bob_reply).await,
+            Some(bob_id)
+        );
         assert_eq!(
             plain_text(&alice.device, ROOT_BLOCK).await,
             original,
@@ -811,7 +845,7 @@ fn notes_page_commenter_writes_only_its_own_comments() {
         );
         let alice_words: String =
             sqlx::query_scalar("SELECT plain_text FROM notes_comments WHERE id = ?")
-                .bind(ALICE_COMMENT)
+                .bind(&alice_comment)
                 .fetch_one(&alice.device.pool)
                 .await
                 .expect("read Alice's comment");
@@ -885,8 +919,8 @@ async fn last_operation(
 }
 
 /// A modified client that saw Alice's comment sends its Create again in Bob's name with Bob's
-/// words, sealed by Bob's own writer: Alice's replica holds it invalid and keeps the comment as
-/// she wrote it.
+/// words, sealed by Bob's own writer: Alice's replica holds it and keeps the comment as she
+/// wrote it.
 #[test]
 fn notes_forged_create_of_a_seen_comment_is_held() {
     block_on(|| async {
@@ -909,106 +943,185 @@ fn notes_forged_create_of_a_seen_comment_is_held() {
         let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
         join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
         let alice = &inviter.alice;
-        let alice_id = alice.key().public_key().contact_id();
-        let bob_id = bob.key().public_key().contact_id();
-        let ctx = SpaceContext {
-            space,
-            person_key: alice.key().public_key(),
-        };
+        let (alice_comment, bob_reply) = (
+            comment_key(alice, ALICE_COMMENT),
+            comment_key(&bob, BOB_REPLY),
+        );
 
         // Bob's honest reply reaches Alice, so his last operation saw her comment.
-        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        let thread = thread_of(&bob.device, &alice_comment).await;
         comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
         settle_until(alice, &bob, "Bob's honest reply reaching Alice", || async {
-            alice.device.count("notes_comments", BOB_REPLY).await == 1
+            alice.device.count("notes_comments", &bob_reply).await == 1
         })
         .await;
         settle(alice, &bob).await;
 
-        let comments = ganbaru_sync::manifest::vault::notes::COMMENTS_TABLE;
-        let original = sealed_create(&alice.device, space, comments, ALICE_COMMENT).await;
-        let engine = Engine::vault();
-        let table = engine
-            .manifest()
-            .table(comments)
-            .expect("the comments table");
-        let forged = ganbaru_sync::test_support::rewritten(
-            table,
-            original,
-            &[
-                ("created_by", ganbaru_sync_contracts::Field::Text(bob_id)),
-                (
-                    "plain_text",
-                    ganbaru_sync_contracts::Field::Text("Bob rewrites".to_owned()),
-                ),
-            ],
-        );
-        let writer = {
-            let mut state = bob.device.state.lock().await;
-            let space = state.spaces.states.get_mut(&space);
-            space
-                .and_then(|space| space.writer.as_mut())
-                .expect("Bob's shared writer")
-                .id()
-        };
-        let (seq, previous) = last_operation(&bob.device, space, writer).await;
-        let revision = {
-            let mut conn = acquire(&bob.device.pool).await.expect("connection");
-            engine
-                .authorization(&mut conn, &ctx)
-                .await
-                .expect("authorization")
-                .expect("the space has a log")
-                .revision
-        };
-        let operation = {
-            let mut state = bob.device.state.lock().await;
-            let writer = state
-                .spaces
-                .states
-                .get_mut(&space)
-                .and_then(|space| space.writer.as_mut())
-                .expect("Bob's shared writer");
-            ganbaru_sync::test_support::seal_after(
-                &previous,
-                writer.local().key,
-                ganbaru_sync_contracts::Content::Changes(vec![forged]),
-                revision,
-                crate::now_ms().expect("clock"),
-            )
-        };
+        forged_create_is_held(alice, &bob, space, &alice_comment).await;
+    });
+}
 
-        {
-            let mut conn = acquire(&alice.device.pool).await.expect("connection");
-            let stored = engine
-                .store(&mut conn, &ctx, &operation, crate::now_ms().expect("clock"))
-                .await
-                .expect("store the forged operation");
-            assert!(
-                matches!(stored, ganbaru_sync::StoreOutcome::Stored { .. }),
-                "{stored:?}"
-            );
-        }
-        for _ in 0..3 {
+/// Bob's writer sends Alice's sealed Create of `alice_comment` again, in Bob's name with Bob's
+/// words, chained after Bob's newest operation in `space`. Asserts Alice's replica holds it and
+/// keeps the comment as she wrote it.
+async fn forged_create_is_held(alice: &Person, bob: &Person, space: SpaceId, alice_comment: &str) {
+    let alice_id = alice.key().public_key().contact_id();
+    let bob_id = bob.key().public_key().contact_id();
+    let ctx = SpaceContext {
+        space,
+        person_key: alice.key().public_key(),
+    };
+    let comments = ganbaru_sync::manifest::vault::notes::COMMENTS_TABLE;
+    let original = sealed_create(&alice.device, space, comments, alice_comment).await;
+    let engine = Engine::vault();
+    let table = engine
+        .manifest()
+        .table(comments)
+        .expect("the comments table");
+    let forged = ganbaru_sync::test_support::rewritten(
+        table,
+        original,
+        &[
+            ("created_by", ganbaru_sync_contracts::Field::Text(bob_id)),
+            (
+                "plain_text",
+                ganbaru_sync_contracts::Field::Text("Bob rewrites".to_owned()),
+            ),
+        ],
+    );
+    let writer = {
+        let mut state = bob.device.state.lock().await;
+        let space = state.spaces.states.get_mut(&space);
+        space
+            .and_then(|space| space.writer.as_mut())
+            .expect("Bob's shared writer")
+            .id()
+    };
+    let (seq, previous) = last_operation(&bob.device, space, writer).await;
+    let revision = {
+        let mut conn = acquire(&bob.device.pool).await.expect("connection");
+        engine
+            .authorization(&mut conn, &ctx)
+            .await
+            .expect("authorization")
+            .expect("the space has a log")
+            .revision
+    };
+    let operation = {
+        let mut state = bob.device.state.lock().await;
+        let writer = state
+            .spaces
+            .states
+            .get_mut(&space)
+            .and_then(|space| space.writer.as_mut())
+            .expect("Bob's shared writer");
+        ganbaru_sync::test_support::seal_after(
+            &previous,
+            writer.local().key,
+            ganbaru_sync_contracts::Content::Changes(vec![forged]),
+            revision,
+            crate::now_ms().expect("clock"),
+        )
+    };
+
+    {
+        let mut conn = acquire(&alice.device.pool).await.expect("connection");
+        let stored = engine
+            .store(&mut conn, &ctx, &operation, crate::now_ms().expect("clock"))
+            .await
+            .expect("store the forged operation");
+        assert!(
+            matches!(stored, ganbaru_sync::StoreOutcome::Stored { .. }),
+            "{stored:?}"
+        );
+    }
+    for _ in 0..3 {
+        alice.device.pass().await;
+    }
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM sync_ops WHERE space_id = ? AND writer_id = ? AND seq = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(i64::try_from(seq + 1).expect("sequence"))
+    .fetch_one(&alice.device.pool)
+    .await
+    .expect("read the forged operation");
+    assert_eq!(state, "held", "Alice's replica holds the forged Create");
+    let kept: (String, String) =
+        sqlx::query_as("SELECT plain_text, created_by FROM notes_comments WHERE id = ?")
+            .bind(alice_comment)
+            .fetch_one(&alice.device.pool)
+            .await
+            .expect("read Alice's comment");
+    assert_eq!(kept, ("Alice asks".to_owned(), alice_id));
+}
+
+/// A modified client that never received Alice's comment sends a Create of it in Bob's name, so
+/// the forgery leaves her creation out: the comment key commits to Alice, so Alice's replica
+/// holds it all the same, and Bob later receives her comment as she wrote it.
+#[test]
+fn notes_forged_create_of_an_unseen_comment_is_held() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+        })
+        .await;
+        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+        let space = inviter.space();
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let (alice_comment, bob_comment) = (
+            comment_key(alice, ALICE_COMMENT),
+            comment_key(&bob, BOB_COMMENT),
+        );
+
+        // Bob's honest comment reaches Alice, so Bob's writer has an operation to chain after.
+        comment(&bob.device, BOB_COMMENT, Some(ROOT_BLOCK), None, "Bob asks").await;
+        settle_until(
+            alice,
+            &bob,
+            "Bob's honest comment reaching Alice",
+            || async { alice.device.count("notes_comments", &bob_comment).await == 1 },
+        )
+        .await;
+        settle(alice, &bob).await;
+
+        // Alice comments while Bob's device runs no pass, so his writer never sees it.
+        comment(
+            &alice.device,
+            ALICE_COMMENT,
+            Some(ROOT_BLOCK),
+            None,
+            "Alice asks",
+        )
+        .await;
+        for _ in 0..2 {
             alice.device.pass().await;
         }
-        let state: String = sqlx::query_scalar(
-            "SELECT state FROM sync_ops WHERE space_id = ? AND writer_id = ? AND seq = ?",
-        )
-        .bind(space.as_bytes().as_slice())
-        .bind(writer.as_bytes().as_slice())
-        .bind(i64::try_from(seq + 1).expect("sequence"))
-        .fetch_one(&alice.device.pool)
-        .await
-        .expect("read the forged operation");
-        assert_eq!(state, "held", "Alice's replica holds the forged Create");
+        assert_eq!(bob.device.count("notes_comments", &alice_comment).await, 0);
+        forged_create_is_held(alice, &bob, space, &alice_comment).await;
+
+        settle_until(alice, &bob, "Alice's comment reaching Bob", || async {
+            bob.device.count("notes_comments", &alice_comment).await == 1
+        })
+        .await;
         let kept: (String, String) =
             sqlx::query_as("SELECT plain_text, created_by FROM notes_comments WHERE id = ?")
-                .bind(ALICE_COMMENT)
-                .fetch_one(&alice.device.pool)
+                .bind(&alice_comment)
+                .fetch_one(&bob.device.pool)
                 .await
-                .expect("read Alice's comment");
-        assert_eq!(kept, ("Alice asks".to_owned(), alice_id));
+                .expect("read Alice's comment on Bob's device");
+        assert_eq!(
+            kept,
+            (
+                "Alice asks".to_owned(),
+                alice.key().public_key().contact_id()
+            )
+        );
     });
 }
 
@@ -1098,6 +1211,12 @@ fn notes_folder_share_carries_pages_but_not_folders_to_a_viewer_and_leaks_nothin
         })
         .await;
         settle(alice, &bob).await;
-        assert_eq!(alice.device.count("notes_comments", BOB_COMMENT).await, 0);
+        assert_eq!(
+            alice
+                .device
+                .count("notes_comments", &comment_key(&bob, BOB_COMMENT))
+                .await,
+            0
+        );
     });
 }

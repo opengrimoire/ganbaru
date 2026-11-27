@@ -1,16 +1,17 @@
 //! Notes write rules with hostile writers: a Create of a comment, reaction, suggestion, or
 //! thread anchor that already has a creator is judged as a Write of it, so only its creator
-//! sends it again, and only a thread's creator or an editor places or moves its anchor.
+//! sends it again, a Create that leaves the original out is refused by its key, which commits to
+//! the creator, and only a thread's creator or an editor places or moves its anchor.
 
 use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, Content, Field, Hlc, TableId};
 
 use super::super::authorization::{seal_at, view};
 use super::super::block_on;
 use super::super::notes::CREATED;
-use super::super::replica::{Replica, forge_changes, quoted, sealed_change};
+use super::super::replica::{Replica, committed, forge_changes, quoted, sealed_change};
 use super::{
-    SALT, THREAD, comment_sql, commented_page, deliver, forger_source, last_change, member,
-    reaction_key, reaction_sql, seal, texts,
+    SALT, comment_sql, commented_page, deliver, forger_source, last_change, member, reaction_key,
+    reaction_sql, seal, texts, thread,
 };
 use crate::manifest::vault::notes::{
     ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE,
@@ -18,10 +19,27 @@ use crate::manifest::vault::notes::{
 use crate::store::{HoldReason, StoreOutcome};
 use crate::test_support;
 
-/// The thread a commenter starts and anchors.
+/// The unique part of the thread a commenter starts and anchors.
 const OWN_THREAD: &str = "thread-b";
+/// The unique part of the comment the tests' first commenter writes.
 const COMMENT: &str = "comment-a";
+/// The unique part of the suggestion the tests' first commenter makes.
 const SUGGESTION: &str = "suggestion-a";
+
+/// The key of the thread `person` starts and anchors.
+fn own_thread(person: &str) -> String {
+    committed(OWN_THREAD, person)
+}
+
+/// The key of the comment `person` writes.
+fn comment(person: &str) -> String {
+    committed(COMMENT, person)
+}
+
+/// The key of the suggestion `person` makes.
+fn suggestion(person: &str) -> String {
+    committed(SUGGESTION, person)
+}
 
 const BODIES: &str = "SELECT id || ':' || plain_text || ':' || created_by FROM notes_comments
                       ORDER BY id";
@@ -113,7 +131,7 @@ async fn seeing_commenter(anchor: &mut Replica, seed: u8, index: usize) -> (Stri
     let (holder, mut replica) = member(anchor, seed, index, commenting).await;
     let id = holder.public_key().contact_id();
     replica.pull(anchor).await;
-    let own = format!("comment-{seed:x}");
+    let own = committed(&format!("comment-{seed:x}"), &id);
     replica.exec(&comment_sql(&own, &id, "theirs")).await;
     assert_eq!(seal(&mut replica).await.denied_changes, 0);
     anchor.pull(&mut replica).await;
@@ -179,14 +197,19 @@ fn a_create_of_an_existing_comment_reaction_suggestion_or_anchor_comes_only_from
         let commenting = AccessLevel::CanComment.capabilities();
         let (alice, mut writer) = member(&mut anchor, 0x81, 1, commenting).await;
         let alice_id = alice.public_key().contact_id();
+        let (comment, suggestion, thread) = (
+            comment(&alice_id),
+            suggestion(&alice_id),
+            own_thread(&alice_id),
+        );
         writer
             .exec(&format!(
-                "{comment}{reaction}{suggestion}{thread}{anchor}",
-                comment = comment_sql(COMMENT, &alice_id, "mine"),
-                reaction = reaction_sql(COMMENT, &alice_id),
-                suggestion = suggestion_sql(SUGGESTION, &alice_id),
-                thread = thread_sql(OWN_THREAD),
-                anchor = anchor_sql(OWN_THREAD, 5),
+                "{comment_row}{reaction}{suggestion_row}{thread_row}{anchor}",
+                comment_row = comment_sql(&comment, &alice_id, "mine"),
+                reaction = reaction_sql(&comment, &alice_id),
+                suggestion_row = suggestion_sql(&suggestion, &alice_id),
+                thread_row = thread_sql(&thread),
+                anchor = anchor_sql(&thread, 5),
             ))
             .await;
         assert_eq!(seal(&mut writer).await.denied_changes, 0);
@@ -198,19 +221,20 @@ fn a_create_of_an_existing_comment_reaction_suggestion_or_anchor_comes_only_from
         let mut follower = Replica::new(6, SALT).await;
         follower.pull(&mut anchor).await;
 
-        let reaction = reaction_key(COMMENT, &alice_id);
+        let reaction = reaction_key(&comment, &alice_id);
         let rows = [
-            (COMMENTS_TABLE, COMMENT),
+            (COMMENTS_TABLE, comment.as_str()),
             (REACTIONS_TABLE, reaction.as_str()),
-            (SUGGESTIONS_TABLE, SUGGESTION),
-            (ANCHORS_TABLE, OWN_THREAD),
+            (SUGGESTIONS_TABLE, suggestion.as_str()),
+            (ANCHORS_TABLE, thread.as_str()),
         ];
         let originals = creates(&mut writer, &rows).await;
         let expected = comment_rows(&mut anchor).await;
-        assert!(expected[0].contains(&format!("{COMMENT}:mine:{alice_id}")));
-        assert_eq!(expected[3], vec![format!("{OWN_THREAD}:5")]);
+        assert!(expected[0].contains(&format!("{comment}:mine:{alice_id}")));
+        assert_eq!(expected[3], vec![format!("{thread}:5")]);
 
         // Each Create again in another commenter's name, with their text, is held everywhere.
+        // The comment and suggestion keys commit to Alice, so their key alone refuses them.
         let rewrites: [&[(&str, Field)]; 4] = [
             &[("plain_text", text("forged"))],
             &[("display_name", text("\"forged\""))],
@@ -251,48 +275,46 @@ fn only_the_threads_creator_or_an_editor_places_or_moves_its_anchor() {
         let mut anchor = Replica::anchor(0, SALT).await;
         commented_page(&mut anchor).await;
         let commenting = AccessLevel::CanComment.capabilities();
-        let (_, mut creator) = member(&mut anchor, 0x86, 1, commenting).await;
+        let (holder, mut creator) = member(&mut anchor, 0x86, 1, commenting).await;
+        let own = own_thread(&holder.public_key().contact_id());
+        let owners = thread();
         let editing = AccessLevel::CanEdit.capabilities();
         let (_, mut editor) = member(&mut anchor, 0x87, 2, editing).await;
 
         // The commenter starts and anchors a thread, then moves its anchor.
         creator
-            .exec(&format!(
-                "{}{}",
-                thread_sql(OWN_THREAD),
-                anchor_sql(OWN_THREAD, 5)
-            ))
+            .exec(&format!("{}{}", thread_sql(&own), anchor_sql(&own, 5)))
             .await;
         assert_eq!(seal(&mut creator).await.denied_changes, 0);
-        creator.exec(&move_anchor_sql(OWN_THREAD, 4)).await;
+        creator.exec(&move_anchor_sql(&own, 4)).await;
         assert_eq!(seal(&mut creator).await.denied_changes, 0);
         anchor.pull(&mut creator).await;
         let (_, mut other) = seeing_commenter(&mut anchor, 0x88, 3).await;
         let (_, mut third) = seeing_commenter(&mut anchor, 0x89, 4).await;
 
         // Another commenter neither moves it nor anchors the owner's thread.
-        other.exec(&move_anchor_sql(OWN_THREAD, 2)).await;
+        other.exec(&move_anchor_sql(&own, 2)).await;
         assert_eq!(seal(&mut other).await.denied_changes, 1);
-        third.exec(&anchor_sql(THREAD, 5)).await;
+        third.exec(&anchor_sql(&owners, 5)).await;
         assert_eq!(seal(&mut third).await.denied_changes, 1);
 
         // An editor moves it.
         editor.pull(&mut anchor).await;
-        editor.exec(&move_anchor_sql(OWN_THREAD, 3)).await;
+        editor.exec(&move_anchor_sql(&own, 3)).await;
         assert_eq!(seal(&mut editor).await.denied_changes, 0);
         anchor.pull(&mut editor).await;
         let mut follower = Replica::new(5, SALT).await;
         follower.pull(&mut anchor).await;
-        let expected = vec![format!("{OWN_THREAD}:3")];
+        let expected = vec![format!("{own}:3")];
         assert_eq!(texts(&mut anchor, ANCHORS).await, expected);
 
         // Forged, the move and the anchor of the owner's thread are held everywhere.
         let mut source = forger_source(&mut anchor, 6).await;
-        source.exec(&move_anchor_sql(OWN_THREAD, 2)).await;
-        source.exec(&anchor_sql(THREAD, 5)).await;
+        source.exec(&move_anchor_sql(&own, 2)).await;
+        source.exec(&anchor_sql(&owners, 5)).await;
         seal(&mut source).await;
-        let moved = last_change(&mut source, ANCHORS_TABLE, OWN_THREAD).await;
-        let placed = last_change(&mut source, ANCHORS_TABLE, THREAD).await;
+        let moved = last_change(&mut source, ANCHORS_TABLE, &own).await;
+        let placed = last_change(&mut source, ANCHORS_TABLE, &owners).await;
         held_everywhere(
             &mut other,
             moved,
@@ -321,7 +343,8 @@ fn a_backdated_create_that_sees_another_persons_comment_is_still_held() {
         let commenting = AccessLevel::CanComment.capabilities();
         let (alice, mut writer) = member(&mut anchor, 0x8c, 1, commenting).await;
         let alice_id = alice.public_key().contact_id();
-        writer.exec(&comment_sql(COMMENT, &alice_id, "mine")).await;
+        let comment = comment(&alice_id);
+        writer.exec(&comment_sql(&comment, &alice_id, "mine")).await;
         assert_eq!(seal(&mut writer).await.denied_changes, 0);
         anchor.pull(&mut writer).await;
         let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8d, 2).await;
@@ -331,7 +354,7 @@ fn a_backdated_create_that_sees_another_persons_comment_is_still_held() {
         // The forger saw the comment, so a clock before its creation changes nothing: the
         // creator is the original's, whatever clock the forged Create claims.
         let original =
-            sealed_change(&mut writer, COMMENTS_TABLE, COMMENT, ChangeAction::Create).await;
+            sealed_change(&mut writer, COMMENTS_TABLE, &comment, ChangeAction::Create).await;
         let forged = rewritten(
             &anchor,
             original,
@@ -349,7 +372,7 @@ fn a_backdated_create_that_sees_another_persons_comment_is_still_held() {
             revision,
             Hlc::new(1, 0),
         );
-        let mine = format!("{COMMENT}:mine:{alice_id}");
+        let mine = format!("{comment}:mine:{alice_id}");
         for replica in [&mut anchor, &mut follower] {
             assert_eq!(deliver(replica, &operation).await, 1);
             let bodies = texts(replica, BODIES).await;
@@ -359,14 +382,9 @@ fn a_backdated_create_that_sees_another_persons_comment_is_still_held() {
     });
 }
 
-/// A forged Create that leaves the row's creation out of its context, at any clock, is judged as
-/// a new row and merged against the original. The two cases a merge rule would have to tell
-/// apart are the same data: this one, and an honest Create by Bob concurrent with Alice's forged
-/// Create of his row that leaves Bob's creation out. Only a row key that commits to its
-/// creating person, as reaction keys do, closes it, which the domains that mint the keys own.
+/// A forged Create that leaves the row's creation out of its context is judged as a new row, so
+/// its key decides: a comment key commits to Alice, and Bob's writer cannot create it.
 #[test]
-#[ignore = "an unseen forged Create of a random-key row bound to its creator takes its groups \
-            by clock, and the forger chooses both its context and its clock"]
 fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
     block_on(async {
         let mut anchor = Replica::anchor(0, SALT).await;
@@ -375,14 +393,15 @@ fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
         let commenting = AccessLevel::CanComment.capabilities();
         let (alice, mut writer) = member(&mut anchor, 0x8b, 1, commenting).await;
         let alice_id = alice.public_key().contact_id();
-        writer.exec(&comment_sql(COMMENT, &alice_id, "mine")).await;
+        let comment = comment(&alice_id);
+        writer.exec(&comment_sql(&comment, &alice_id, "mine")).await;
         assert_eq!(seal(&mut writer).await.denied_changes, 0);
         anchor.pull(&mut writer).await;
         let mut follower = Replica::new(3, SALT).await;
         follower.pull(&mut anchor).await;
 
         let original =
-            sealed_change(&mut writer, COMMENTS_TABLE, COMMENT, ChangeAction::Create).await;
+            sealed_change(&mut writer, COMMENTS_TABLE, &comment, ChangeAction::Create).await;
         let forged = rewritten(
             &anchor,
             original,
@@ -392,10 +411,73 @@ fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
             ],
         );
         let operation = forge_changes(&mut forger, vec![forged]).await;
-        let mine = format!("{COMMENT}:mine:{alice_id}");
+        let mine = format!("{comment}:mine:{alice_id}");
         for replica in [&mut anchor, &mut follower] {
-            deliver(replica, &operation).await;
-            assert!(texts(replica, BODIES).await.contains(&mine));
+            assert_eq!(deliver(replica, &operation).await, 1);
+            let bodies = texts(replica, BODIES).await;
+            assert!(bodies.contains(&mine), "{bodies:?}");
+            assert!(
+                !bodies.iter().any(|body| body.contains("forged")),
+                "{bodies:?}"
+            );
         }
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+/// A forged Create of another person's comment that neither sees the original nor shares its
+/// clock, backdated before it, is held whether it arrives before or after the original, so
+/// replicas that receive the two in either order converge on the comment as written.
+#[test]
+fn a_backdated_unseen_create_is_held_before_or_after_the_original_arrives() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8e, 2).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (alice, mut writer) = member(&mut anchor, 0x8f, 1, commenting).await;
+        let alice_id = alice.public_key().contact_id();
+        // This replica knows both members but not the comment yet.
+        let mut early = Replica::new(3, SALT).await;
+        early.pull(&mut anchor).await;
+        let comment = comment(&alice_id);
+        writer.exec(&comment_sql(&comment, &alice_id, "mine")).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+
+        let original =
+            sealed_change(&mut writer, COMMENTS_TABLE, &comment, ChangeAction::Create).await;
+        let forged = rewritten(
+            &anchor,
+            original,
+            &[
+                ("created_by", text(&bob_id)),
+                ("plain_text", text("forged")),
+            ],
+        );
+        let previous = forger.own_ops().await.pop().unwrap();
+        let revision = view(&mut forger).await.revision;
+        let operation = seal_at(
+            &previous,
+            &forger.identity.key,
+            Content::Changes(vec![forged]),
+            revision,
+            Hlc::new(1, 0),
+        );
+
+        // Original first on the anchor, forgery first on the early replica.
+        anchor.pull(&mut writer).await;
+        assert_eq!(deliver(&mut anchor, &operation).await, 1);
+        assert_eq!(deliver(&mut early, &operation).await, 1);
+        early.pull(&mut writer).await;
+        let mine = format!("{comment}:mine:{alice_id}");
+        for replica in [&mut anchor, &mut early] {
+            let bodies = texts(replica, BODIES).await;
+            assert!(bodies.contains(&mine), "{bodies:?}");
+            assert!(
+                !bodies.iter().any(|body| body.contains("forged")),
+                "{bodies:?}"
+            );
+        }
+        assert_eq!(anchor.domain_dump().await, early.domain_dump().await);
     });
 }

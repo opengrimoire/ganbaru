@@ -4,13 +4,15 @@ use super::models::{
     ChatAgentRunId, ChatAuthorizationRevisionId, ChatError, ChatErrorCode, ChatResult,
     ChatThreadId, ChatTurnId, ChatWorkAssignmentId, ChatWorkAssignmentState, UtcTimestamp,
 };
+use crate::ids::{
+    ORGANIZATIONAL_ITEM_ID_PREFIX, ORGANIZATIONAL_REVISION_ID_PREFIX, derived_creator_id,
+};
 use crate::repository::state_writes::{
     GuardedRow, StateWriteColumns, StateWriteValue, persist_assignment_transition,
     persist_guarded_transition,
 };
 use crate::state::{ChatAgentRunState, ChatDispatchJobState};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
 /// Run states that end a run. A settled run never changes state again, so every run write
@@ -780,9 +782,12 @@ pub async fn insert_assignment_failure_message(
     let author_label_snapshot: String = row
         .try_get("author_label_snapshot")
         .map_err(persistence_error)?;
-    let hash = sha256_hex(format!("{}:{}", assignment_id.as_str(), attempt.key()).as_bytes());
-    let item_id = format!("organizational-item:{hash}");
-    let revision_id = format!("organizational-revision:{hash}");
+    // The executing device's person posts the message, so the ids commit to that person.
+    let person_id = crate::local_participant::local_participant_id(&mut *connection).await?;
+    let attempt_key = attempt.key();
+    let parts = [assignment_id.as_str(), attempt_key.as_str()];
+    let item_id = derived_creator_id(ORGANIZATIONAL_ITEM_ID_PREFIX, &person_id, &parts)?;
+    let revision_id = derived_creator_id(ORGANIZATIONAL_REVISION_ID_PREFIX, &person_id, &parts)?;
     let order_key =
         crate::timeline::next_order_key(connection, &conversation_id, Some(&reply_thread_id))
             .await?;
@@ -882,10 +887,6 @@ pub async fn insert_assignment_failure_message(
 
 fn i64_value(value: u64) -> ChatResult<i64> {
     i64::try_from(value).map_err(|_| ChatError::validation("number", "Value is too large"))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn persistence_error<T>(_error: T) -> ChatError {

@@ -5,7 +5,10 @@
 //! the device that settled the child and the parent's executing device, which writes it after
 //! sync applied the settled child, produce the same rows and sync merges them into one message.
 
-use crate::ids::{ASSIGNMENT_INPUT_ID_PREFIX, derived_id};
+use crate::ids::{
+    ASSIGNMENT_INPUT_ID_PREFIX, CONVERSATION_ITEM_ID_PREFIX, MESSAGE_REVISION_ID_PREFIX,
+    derived_creator_id, derived_creator_id_pattern, derived_id,
+};
 use crate::models::{
     ChatError, ChatErrorCode, ChatResult, ChatWorkAssignmentId, ChatWorkAssignmentState,
 };
@@ -36,13 +39,17 @@ pub struct DelegationOutcome {
     pub input_queued: bool,
 }
 
-/// Returns the conversation item id of the outcome of `child_assignment_id`.
+/// Returns the `LIKE` pattern that matches the conversation item id of the outcome of
+/// `child_assignment_id`, whichever person's device posted it.
 ///
 /// # Errors
 ///
 /// Returns a validation error when the id cannot be derived from `child_assignment_id`.
-pub fn outcome_item_id(child_assignment_id: &str) -> ChatResult<String> {
-    derived_id("conversation-item", &[OUTCOME_ID_PART, child_assignment_id])
+pub fn outcome_item_id_pattern(child_assignment_id: &str) -> ChatResult<String> {
+    derived_creator_id_pattern(
+        CONVERSATION_ITEM_ID_PREFIX,
+        &[OUTCOME_ID_PART, child_assignment_id],
+    )
 }
 
 /// Posts the outcome of the delegated child `child_assignment_id` in its parent's reply thread
@@ -67,23 +74,26 @@ pub async fn post_delegation_outcome(
     let Some(child) = read_settled_child(connection, child_assignment_id).await? else {
         return Ok(None);
     };
-    let item_id = outcome_item_id(child_assignment_id)?;
     let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chat_conversation_items WHERE id = ?)")
-            .bind(&item_id)
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chat_conversation_items WHERE id LIKE ?)")
+            .bind(outcome_item_id_pattern(child_assignment_id)?)
             .fetch_one(&mut *connection)
             .await
             .map_err(persistence_error)?;
     if exists {
         return Ok(None);
     }
+    // The executing device's person posts the outcome, so the ids commit to that person.
+    let person_id = crate::local_participant::local_participant_id(&mut *connection).await?;
+    let parts = [OUTCOME_ID_PART, child_assignment_id];
+    let item_id = derived_creator_id(CONVERSATION_ITEM_ID_PREFIX, &person_id, &parts)?;
     let body = child_result_body(connection, child_assignment_id).await?;
     let body = body
         .or_else(|| child.state_reason.clone())
         .filter(|body| !body.trim().is_empty())
         .unwrap_or_else(|| fallback_body(&child.state).to_owned());
     let (body, _) = truncate_at_char_boundary(&body, MAX_REPORT_BODY_BYTES);
-    let revision_id = derived_id("message-revision", &[OUTCOME_ID_PART, child_assignment_id])?;
+    let revision_id = derived_creator_id(MESSAGE_REVISION_ID_PREFIX, &person_id, &parts)?;
     let order_key = next_order_key(
         connection,
         &child.conversation_id,

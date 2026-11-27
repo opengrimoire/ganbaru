@@ -103,6 +103,7 @@ pub const PREFERENCES: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// Profile pictures that the profile image preference references.

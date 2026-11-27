@@ -280,6 +280,16 @@ async fn step<S: RowSource>(
                 source.field(spec, key, column).await?.as_ref(),
             )));
         }
+        ScopeRule::Under {
+            personal_when: Some(when),
+            ..
+        } if matches!(
+            source.field(spec, key, when.column).await?,
+            Some(Field::Text(value)) if value == when.value
+        ) =>
+        {
+            return Ok(Step::Home(Home::Personal));
+        }
         ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
     };
     for parent in parents {

@@ -29,7 +29,9 @@ use crate::manifest::{GroupSpec, TableSpec};
 use crate::materialize::Materialized;
 use crate::merge::{self, Batch};
 use crate::visibility::RowRef;
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery, sql, validate};
+use crate::{
+    Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery, sql, validate, withheld,
+};
 
 pub(crate) mod baseline;
 
@@ -670,7 +672,8 @@ impl Sealer {
     }
 
     /// The changes the write rules let the local writer seal at its revision, and how many of
-    /// the leading `whole` remain. A denied change would hold the writer's chain on every
+    /// the leading `whole` remain, every withheld column emptied in a shared space, see
+    /// [`crate::withheld`]. A denied change would hold the writer's chain on every
     /// receiver, so it is dropped, counted, and recorded as a recovery entry; its domain row
     /// keeps the local edit, as a capture of a row another device owns does. A kept change
     /// that names a row whose dropped create or tombstone it needs is dropped with it, and
@@ -690,7 +693,14 @@ impl Sealer {
         let device = certificate.certificate.device_id.as_str();
         let judge = Judge::load(conn, ctx.space, device, self.revision).await?;
         let mut positions: Vec<usize> = (0..changes.len()).collect();
-        let mut kept = changes;
+        let mut kept = if crate::scope::personal_space(conn).await? == Some(ctx.space) {
+            changes
+        } else {
+            changes
+                .into_iter()
+                .map(|change| withheld::withhold(engine, change))
+                .collect::<SyncResult<Vec<_>>>()?
+        };
         loop {
             let mut dropped: BTreeMap<usize, &str> = BTreeMap::new();
             for (index, change) in kept.iter().enumerate() {

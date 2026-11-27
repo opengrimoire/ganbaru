@@ -135,7 +135,6 @@ fn scope_rows_under_a_shared_project_live_in_its_space() {
     for (table, key) in [
         (projects::PROJECTS_TABLE, "p"),
         (projects::SECTIONS_TABLE, "s"),
-        (projects::PRIMARY_FOLDERS_TABLE, "p"),
         (projects::TASKS_TABLE, "t"),
         (projects::CHECKLIST_TABLE, "c"),
         (projects::DEPENDENCIES_TABLE, "d"),
@@ -148,6 +147,10 @@ fn scope_rows_under_a_shared_project_live_in_its_space() {
             "{table:?} {key}"
         );
     }
+    assert_eq!(
+        memory.resolve(projects::PRIMARY_FOLDERS_TABLE, "p"),
+        Home::Personal
+    );
 }
 
 #[test]

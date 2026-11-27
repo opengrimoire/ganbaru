@@ -219,7 +219,7 @@ table 97 projects replicated key id rule any
   check icon,icon_byte_size within 3
   check default_pomodoro_mode,default_pomodoro_preset_key,default_pomodoro_focus_minutes,default_pomodoro_short_break_minutes,default_pomodoro_long_break_minutes,default_pomodoro_long_break_after_focus_count within 8
   scope root project
-  write manage_space
+  write manage_space withheld focus_playlist_id,break_playlist_id,work_environment_id,blocker_ruleset_id
 table 98 project_working_folders replicated key id rule any
   retained group 0 kind=managed parent 97
   group 0 immutable project_id:row_key->97:cascade kind:text(..=32) managed_relative_path:optional_text(..=2048) sort_order:integer(0..=9223372036854775807) created_at:timestamp
@@ -229,15 +229,14 @@ table 98 project_working_folders replicated key id rule any
   group 4 max updated_at:timestamp
   check kind,managed_relative_path within 0
   check repository_kind,repository_identity within 2
-  scope under project_id
+  scope under project_id personal when kind=external
   write manage_space
 table 99 project_primary_working_folders replicated key project_id rule any
   key parent 97
   group 0 immutable created_at:timestamp
   group 1 register working_folder_id:text(..=1024)
   group 2 max updated_at:timestamp
-  scope under key
-  write manage_space
+  scope personal
 table 100 project_sections replicated key id rule any
   group 0 immutable project_id:row_key->97:cascade created_at:timestamp
   group 1 register name:trimmed_text(1..=1000)
@@ -297,7 +296,7 @@ table 104 project_tasks replicated key id rule any
   check due_reminder_minutes,due_date within 9
   check start_date,target_end_date within 9
   scope under project_id
-  write edit_tasks
+  write edit_tasks in space parent_task_id->104,section_id->100,status_id->101 withheld start_reminder_minutes,due_reminder_minutes
 table 105 project_checklist_items replicated key id rule any
   group 0 immutable task_id:row_key->104:cascade created_at:timestamp
   group 1 register surfaced title:trimmed_text(1..=2000)
@@ -315,14 +314,14 @@ table 106 project_task_dependencies replicated key id rule any
   group 3 register
   check blocking_task_id,blocked_task_id within 0
   scope under blocking_task_id
-  write edit_tasks
+  write edit_tasks in space blocked_task_id->104
 table 107 project_task_tag_links replicated key sync_key rule any
   derived key exists 2 inputs task_id,tag_id prefix task-tag
   group 0 immutable task_id:row_key->104:cascade tag_id:row_key->103:cascade
   group 1 register created_at:timestamp
   group 2 register
   scope under task_id
-  write edit_tasks
+  write edit_tasks in space tag_id->103
 table 108 project_custom_fields replicated key id rule any
   group 0 immutable project_id:row_key->97:cascade field_type:text(..=32) created_at:timestamp
   group 1 register name:trimmed_text(1..=1000)
@@ -348,11 +347,11 @@ table 110 project_custom_field_values replicated key sync_key rule any
   check text_value,number_value,date_value,checkbox_value within 1
   check text_value,number_value,date_value,checkbox_value,person_id within 1
   scope under task_id
-  write edit_tasks
+  write edit_tasks in space field_id->108
 table 111 project_task_change_events replicated key id rule any
   group 0 immutable task_id:row_key->104:cascade event_type:text(..=32) field_name:optional_text(..=32) old_value:optional_text(..=65536) new_value:optional_text(..=65536) reason:optional_text(..=65536) actor_person_id:optional_text(..=128) occurred_at:timestamp
   scope under task_id
-  write edit_tasks append only
+  write edit_tasks author actor_person_id append only
 table 112 project_views replicated key id rule any
   group 0 immutable project_id:row_key->97:cascade view_type:trimmed_text(1..=32) created_at:timestamp
   group 1 register name:optional_text(..=1000)

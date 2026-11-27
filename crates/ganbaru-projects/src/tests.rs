@@ -90,6 +90,31 @@ pub(super) async fn complete_fixture_task(pool: &SqlitePool, task_id: &str, comp
     .unwrap();
 }
 
+/// Records `project_id` as the root of a shared space, binding (`pending`) or bound (`active`).
+pub(super) async fn share_project_fixture(pool: &SqlitePool, project_id: &str, state: &str) {
+    sqlx::raw_sql(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0);
+         INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (x'0123456789abcdef0123456789abcdef', 'vault', 'shared',
+                 (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 0);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', ?, x'0123456789abcdef0123456789abcdef', ?,
+                 CASE ? WHEN 'active' THEN 1 END)",
+    )
+    .bind(project_id)
+    .bind(state)
+    .bind(state)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     ProjectTaskUpdate {
         id: task.id.clone(),

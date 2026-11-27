@@ -15,6 +15,7 @@ use super::mutations::{
     latest_task_change_events, tag_for_existing_task_tag_link, tag_for_task_tag_link,
     task_tag_link_mutation,
 };
+use super::space::task_project_is_shared;
 use super::validation::{
     normalize_optional_date_filter, require_non_empty, sql_like_contains_pattern,
     validate_task_dependency_create, validate_task_event_link_create,
@@ -236,6 +237,9 @@ async fn check_task_event_link_bound(
     Ok(())
 }
 
+/// Links a task to a Calendar event and assigns an unassigned event to the task's project. The
+/// link and the event are personal rows; on a shared project no activity row names the event, so
+/// other members never learn of it.
 pub(super) async fn link_task_event_with_project_assignment(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     link: &ProjectTaskEventLinkCreate,
@@ -282,15 +286,17 @@ pub(super) async fn link_task_event_with_project_assignment(
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("link project task event: {e}"))?;
-    insert_task_change_event(
-        tx,
-        &link.task_id,
-        "scheduled",
-        Some("event_id"),
-        None,
-        Some(&link.event_id),
-    )
-    .await?;
+    if !task_project_is_shared(tx, &link.task_id).await? {
+        insert_task_change_event(
+            tx,
+            &link.task_id,
+            "scheduled",
+            Some("event_id"),
+            None,
+            Some(&link.event_id),
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -324,15 +330,17 @@ pub async fn unlink_task_event(
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("unlink project task event: {e}"))?;
-    insert_task_change_event(
-        &mut tx,
-        task_id.trim(),
-        "event_unlinked",
-        Some("event_id"),
-        Some(event_id.trim()),
-        None,
-    )
-    .await?;
+    if !task_project_is_shared(&mut tx, task_id.trim()).await? {
+        insert_task_change_event(
+            &mut tx,
+            task_id.trim(),
+            "event_unlinked",
+            Some("event_id"),
+            Some(event_id.trim()),
+            None,
+        )
+        .await?;
+    }
     tx.commit().await.map_err(|e| format!("commit: {e}"))?;
     let mut mutation = ProjectsMutationRows {
         task_change_events: latest_task_change_events(pool, task_id.trim()).await?,

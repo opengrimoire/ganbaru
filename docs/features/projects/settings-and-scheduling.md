@@ -44,6 +44,8 @@ Scheduling creates a Calendar event from the task title and the project's color,
 
 The duration chosen in the scheduling form overrides the project default. Timed events in a batch run consecutively, and the task start and target end dates follow the scheduled day. Due dates, completion, status, and unrelated fields stay intact.
 
+In a shared project, scheduling is the person's own planning: the event and its link to the task stay personal, and the task's dates and activity do not change, so other members never see the event or its details. Linking or unlinking an event leaves no activity entry there either.
+
 A batch is one native transaction: it rejects entirely if any task is archived, missing, from another project, or changed since review, and a changed project default requires a new review. An uncertain response can be retried without creating duplicate events.
 
 Existing project events can also be linked from task detail; a link is valid only when task and event belong to the same project. Unlinking preserves both records, and archiving either side preserves the relationship as history.

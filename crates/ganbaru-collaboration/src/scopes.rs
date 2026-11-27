@@ -1,7 +1,9 @@
 //! The scope kinds that may be shared.
 //!
 //! A kind joins the list only when its domain is ready to replicate inside a shared space. The
-//! released list is empty, so a release build neither offers nor accepts any invitation. Both
+//! released list is empty, so a release build neither offers nor accepts any invitation. Notes
+//! pages stay closed while a forged Create of a row it did not see can rewrite another
+//! person's comment, and Notes folders also need their project, which no space carries. Both
 //! the command layer that creates an invitation and the acceptance of a received one check the
 //! same list.
 

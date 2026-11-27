@@ -445,5 +445,20 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
         }
         assert!(!child_enrolls(alice, target.0, BOB).await);
         assert!(!child_enrolls(alice, target.0, &format!("{BOB}-laptop")).await);
+
+        // The same manual device signature over an unaltered proposal is accepted, so the
+        // forged case above fails on the person signature alone.
+        let mut resigned = enrollment(&bob, &bob.device, &person, &device, target);
+        let encoded = resigned.encode();
+        let unsigned = &encoded[..encoded.len() - resigned.signature.len()];
+        resigned.signature = device.sign(DEVICE_PROPOSAL_DOMAIN, unsigned);
+        assert!(
+            matches!(
+                ask_enroll(&network, &bob.device, alice, parent, &resigned).await,
+                Ok(Ok(_))
+            ),
+            "an unaltered proposal under the manual signature"
+        );
+        assert!(child_enrolls(alice, target.0, BOB).await);
     });
 }

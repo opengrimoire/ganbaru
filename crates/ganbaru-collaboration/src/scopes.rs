@@ -112,8 +112,8 @@ mod tests {
             GapEffect::Availability,
         ),
         (
-            "a linked device the child enrollment skips after an anchor handover gets no child \
-             until it asks again",
+            "a device linked to the parent's anchor never asks to enroll in a child, which misses \
+             a child founded before an anchor handover outside the founder's personal log",
             GapEffect::Availability,
         ),
         (

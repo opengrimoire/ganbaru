@@ -149,6 +149,98 @@ fn task_event_link_assigns_missing_event_project() {
     });
 }
 
+/// An unlinked event, `event-a`, for the link tests.
+async fn insert_dentist_event(pool: &SqlitePool) {
+    sqlx::raw_sql(
+        "INSERT INTO calendar_events (id, title, start_time, end_time)
+         VALUES ('event-a', 'Dentist', '2026-06-12T15:00:00Z', '2026-06-12T16:00:00Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[test]
+fn task_event_link_and_unlink_on_a_personal_project_record_task_activity() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        insert_dentist_event(&pool).await;
+        let link = ProjectTaskEventLinkCreate {
+            task_id: "task-a".to_string(),
+            event_id: "event-a".to_string(),
+            link_kind: "scheduled".to_string(),
+        };
+        let mut tx = pool.begin().await.unwrap();
+        link_task_event_with_project_assignment(&mut tx, &link)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        crate::relationship_commands::unlink_task_event(
+            &pool,
+            "task-a".to_string(),
+            "event-a".to_string(),
+        )
+        .await
+        .unwrap();
+        let activity: Vec<String> = sqlx::query_scalar(
+            "SELECT event_type FROM project_task_change_events
+             WHERE task_id = 'task-a' AND (old_value = 'event-a' OR new_value = 'event-a')
+             ORDER BY event_type",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(activity, ["event_unlinked", "scheduled"]);
+    });
+}
+
+#[test]
+fn task_event_link_on_a_shared_project_keeps_the_event_out_of_task_activity() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        share_project_fixture(&pool, "project-a", "pending").await;
+        insert_dentist_event(&pool).await;
+        let link = ProjectTaskEventLinkCreate {
+            task_id: "task-a".to_string(),
+            event_id: "event-a".to_string(),
+            link_kind: "scheduled".to_string(),
+        };
+
+        let mut tx = pool.begin().await.unwrap();
+        link_task_event_with_project_assignment(&mut tx, &link)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let linked: (i64, Option<String>) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM project_task_event_links
+                     WHERE task_id = 'task-a' AND event_id = 'event-a'),
+                    (SELECT project_id FROM calendar_events WHERE id = 'event-a')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(linked, (1, Some("project-a".to_string())));
+
+        crate::relationship_commands::unlink_task_event(
+            &pool,
+            "task-a".to_string(),
+            "event-a".to_string(),
+        )
+        .await
+        .unwrap();
+        let activity: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM project_task_change_events
+             WHERE task_id = 'task-a' AND (old_value = 'event-a' OR new_value = 'event-a')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(activity, 0);
+    });
+}
+
 #[test]
 fn task_event_link_rejects_event_from_another_project() {
     block_on(async {

@@ -61,7 +61,8 @@ pub(crate) async fn insert_managed_working_folder(
 /// Returns the folder name this vault keeps the managed working folder `working_folder_id` under,
 /// claiming one first when the row arrived from another device or predates its claim.
 ///
-/// A new claim prefers the name the row stores and skips names other folders claimed and entries
+/// A new claim prefers the name the row stores, shortened like a locally generated name, and skips
+/// names other folders claimed and entries
 /// already inside `projects/` under `vault_root`.
 ///
 /// # Errors
@@ -94,10 +95,14 @@ pub async fn claim_managed_folder(
     if kind != "managed" {
         return Err("project working folder is not managed".to_string());
     }
-    let preferred = stored_path
-        .as_deref()
-        .and_then(managed_folder_name)
-        .map_or_else(|| portable_folder_name(&display_name), str::to_owned);
+    // A stored name another device wrote passes through the same bound as a local one, so no
+    // member can give the others a folder too deep for Windows paths.
+    let preferred = portable_folder_name(
+        stored_path
+            .as_deref()
+            .and_then(managed_folder_name)
+            .unwrap_or(&display_name),
+    );
     let folder_name = free_folder_name(&mut transaction, Some(vault_root), &preferred).await?;
     insert_location(&mut transaction, working_folder_id, &folder_name).await?;
     transaction

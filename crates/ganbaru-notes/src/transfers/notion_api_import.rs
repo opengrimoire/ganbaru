@@ -12,6 +12,7 @@ use self::convert::{
     FetchedNotionBlock, NotionConvertOptions, NotionConvertStats, convert_data_source,
     convert_data_source_row, convert_page,
 };
+pub use self::writer::NotionCommentAuthors;
 use self::writer::{
     create_imported_notion_data_source, create_imported_notion_page, import_comments,
     rebuild_indexes_after_import,
@@ -45,13 +46,18 @@ pub const MAX_IMPORT_ID_CHARS: usize = 128;
 ///
 /// Each source is written once it is fully fetched. When `cancellation` fires or an aggregate
 /// request or block budget runs out, the source in progress and later sources are skipped,
-/// sources already written are kept, and the summary carries a warning diagnostic.
+/// sources already written are kept, and the summary carries a warning diagnostic. Imported
+/// comments name their authors as `comment_authors` says, and under
+/// [`NotionCommentAuthors::Importer`] database values that name Notion users stay empty.
 pub async fn import_from_api(
     pool: &SqlitePool,
     request: NoteNotionApiImportRequest,
     cancellation: &NotionImportCancellation,
+    comment_authors: NotionCommentAuthors,
 ) -> Result<NoteNotionApiImportDto, String> {
-    let prepared = PreparedNotionImport::new(request)?;
+    let mut prepared = PreparedNotionImport::new(request)?;
+    prepared.comment_authors = comment_authors;
+    prepared.options.omit_notion_users = comment_authors == NotionCommentAuthors::Importer;
     let client = NotionApiClient::new(
         prepared.integration_token.clone(),
         prepared.page_size,
@@ -255,6 +261,7 @@ impl ImportRun {
                 prepared.source_workspace_id.as_deref(),
                 &comments,
                 prepared.options.keep_external_file_references,
+                prepared.comment_authors,
                 &mut self.diagnostics,
             )
             .await?;
@@ -332,6 +339,7 @@ impl ImportRun {
                     prepared.source_workspace_id.as_deref(),
                     &comments,
                     prepared.options.keep_external_file_references,
+                    prepared.comment_authors,
                     &mut self.diagnostics,
                 )
                 .await?;
@@ -503,6 +511,7 @@ struct PreparedNotionImport {
     data_source_ids: Vec<String>,
     include_comments: bool,
     include_users: bool,
+    comment_authors: NotionCommentAuthors,
     page_size: i64,
     options: NotionConvertOptions,
 }
@@ -537,11 +546,13 @@ impl PreparedNotionImport {
             data_source_ids,
             include_comments: request.include_comments.unwrap_or(true),
             include_users: request.include_users.unwrap_or(true),
+            comment_authors: NotionCommentAuthors::Source,
             page_size,
             options: NotionConvertOptions {
                 keep_external_file_references: request
                     .keep_external_file_references
                     .unwrap_or(false),
+                omit_notion_users: false,
             },
         })
     }
@@ -926,6 +937,63 @@ mod tests {
                     Some("comment-page".to_string())
                 ]
             );
+        });
+    }
+
+    #[test]
+    fn comments_imported_into_a_shared_space_name_the_importer_instead_of_the_notion_user() {
+        sqlx::__rt::test_block_on(async {
+            for (authors, expected_foreign) in [
+                (NotionCommentAuthors::Source, true),
+                (NotionCommentAuthors::Importer, false),
+            ] {
+                let pool = migrated_memory_pool().await;
+                let mut comment = json!({
+                    "object": "comment",
+                    "id": "comment-foreign",
+                    "discussion_id": "discussion-foreign",
+                    "parent": { "type": "page_id", "page_id": PAGE_1 },
+                    "created_by": { "object": "user", "id": "notion-user-elsewhere" },
+                    "display_name": { "type": "user", "resolved_name": "Someone else" },
+                    "rich_text": [{ "type": "text", "plain_text": "hello", "text": { "content": "hello" } }]
+                });
+                let comments = ScriptedResponse::json(
+                    "200 OK",
+                    json!({ "results": [comment.take()], "has_more": false, "next_cursor": null }),
+                );
+                let (base_url, _, server) = start_scripted_server(vec![
+                    notion_page(PAGE_1, "Discussed page"),
+                    comments,
+                    paragraphs_children(&[]),
+                ]);
+                let client =
+                    NotionApiClient::for_test(base_url, 100, NotionImportCancellation::new(), 100);
+                let mut prepared = prepared_page_import(&[PAGE_1], true);
+                prepared.comment_authors = authors;
+
+                run_import(&pool, &prepared, ImportRun::new(client))
+                    .await
+                    .expect("the import succeeds");
+                server.join().unwrap();
+
+                let (created_by, display_name): (String, Option<String>) =
+                    sqlx::query_as("SELECT created_by, display_name FROM notes_comments")
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                let mut tx = pool.begin().await.unwrap();
+                let person = crate::local_user::current_local_user_tx(&mut tx)
+                    .await
+                    .unwrap()
+                    .id;
+                if expected_foreign {
+                    assert_eq!(created_by, "notion-user-elsewhere");
+                    assert!(display_name.unwrap().contains("Someone else"));
+                } else {
+                    assert_eq!(created_by, person);
+                    assert_eq!(display_name, None);
+                }
+            }
         });
     }
 

@@ -37,6 +37,7 @@ pub(crate) mod guard;
 pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
+pub(crate) mod people;
 pub(crate) mod project_history;
 #[cfg(desktop)]
 pub mod working_markdown;
@@ -72,6 +73,17 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
     let pool = connect_notes(app, db_url).await?;
     let rows = compound_edit_rows(&pool, &request).await?;
     guard::require(&pool, &rows, NoteWrite::Content).await?;
+    for operation in &request.operations {
+        if let writes::compound::NoteEditOperation::MoveBetweenPages {
+            block_id,
+            destination_page_id,
+            ..
+        } = operation
+            && guard::block_move_crosses_spaces(&pool, block_id, destination_page_id).await?
+        {
+            return Err(guard::ACROSS_SPACES.to_string());
+        }
+    }
     let value = writes::compound::apply_compound_edit(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -106,12 +118,64 @@ async fn compound_edit_rows(
     Ok(rows)
 }
 
-/// Deletes the expired trashed pages this person may delete. A page in a shared space they
-/// may not change stays, so reading a list never deletes rows of other people.
+/// Refuses a trash or restore of `roots` unless this person may place every row it changes:
+/// each root and everything nested under it.
+async fn require_trash(
+    pool: &SqlitePool,
+    roots: &[writes::NoteTrashRoot],
+    in_trash: bool,
+) -> Result<(), String> {
+    let rows = trash_rows(pool, roots, in_trash).await?;
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
+/// Refuses a permanent delete of `page_id` unless this person may place every page it removes.
+async fn require_permanent_delete(pool: &SqlitePool, page_id: &str) -> Result<(), String> {
+    let mut rows = vec![Item::page(page_id)];
+    rows.extend(permanent_delete_rows(pool, page_id).await?);
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
+/// Every row a trash or restore of each root changes, the roots included, so a shared page,
+/// block, database, or data source nested under a personal one is checked against its own
+/// space.
+async fn trash_rows(
+    pool: &SqlitePool,
+    roots: &[writes::NoteTrashRoot],
+    in_trash: bool,
+) -> Result<Vec<Item>, String> {
+    let mut rows = Vec::new();
+    for root in roots {
+        rows.push(match root {
+            writes::NoteTrashRoot::Page(id) => Item::page(id),
+            writes::NoteTrashRoot::Block(id) => Item::block(id),
+        });
+        let cascade = writes::trash_cascade(pool, root, in_trash).await?;
+        rows.extend(cascade.pages.iter().map(|id| Item::page(id)));
+        rows.extend(cascade.blocks.iter().map(|id| Item::block(id)));
+        rows.extend(cascade.databases.iter().map(|id| Item::database(id)));
+        rows.extend(cascade.sources.iter().map(|id| Item::data_source(id)));
+    }
+    Ok(rows)
+}
+
+/// Every page a permanent delete of `page_id` removes.
+async fn permanent_delete_rows(pool: &SqlitePool, page_id: &str) -> Result<Vec<Item>, String> {
+    Ok(writes::permanent_delete_cascade(pool, page_id)
+        .await?
+        .iter()
+        .map(|id| Item::page(id))
+        .collect())
+}
+
+/// Deletes the expired trashed pages this person may delete with everything nested in them.
+/// A page holding a row of a shared space they may not change stays, so reading a list never
+/// deletes rows of other people.
 async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<(), String> {
     let mut permitted = Vec::new();
     for page_id in writes::expired_trashed_page_ids(pool).await? {
-        if guard::allows(pool, &[Item::page(&page_id)], NoteWrite::Placement).await? {
+        let rows = permanent_delete_rows(pool, &page_id).await?;
+        if guard::allows(pool, &rows, NoteWrite::Placement).await? {
             permitted.push(page_id);
         }
     }
@@ -226,7 +290,9 @@ async fn guard_folder_update(
         Some(parent) => Item::folder(parent),
         None => Item::project(&project_id),
     };
-    guard::require(pool, &[destination], NoteWrite::Content).await
+    let destination = [destination];
+    guard::require(pool, &destination, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(pool, &Item::folder(folder_id), &destination).await
 }
 
 #[tauri::command]
@@ -282,12 +348,43 @@ pub async fn notes_page_shared_roots<R: Runtime>(
     guard::shared_roots_of(&pool, &Item::page(&page_id)).await
 }
 
+/// The spaces moving a page to `request` would leave and enter, or None when it stays in its
+/// space, so the sidebar offers a copy before a move the guard refuses.
+#[tauri::command]
+pub async fn notes_page_move_spaces<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+    request: NoteMovePage,
+) -> Result<Option<guard::MoveSpaces>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    let under = guard::page_destination(
+        &pool,
+        &page_id,
+        &request.parent,
+        request.folder_id.as_deref(),
+    )
+    .await?;
+    guard::move_spaces(&pool, &page_id, &under).await
+}
+
+/// Whether moving block `block_id` into page `page_id` would carry it into another space, so
+/// the editor refuses the move before it is queued.
+#[tauri::command]
+pub async fn notes_block_move_crosses_spaces<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    block_id: String,
+    page_id: String,
+) -> Result<bool, String> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::block_move_crosses_spaces(&pool, &block_id, &page_id).await
+}
+
 /// Most tasks a page's mention menu offers from its project group.
 const MENTION_SCOPE_TASK_LIMIT: u32 = 500;
 /// Most Calendar events a page's mention menu offers from its project group.
 const MENTION_SCOPE_EVENT_LIMIT: u32 = 500;
-/// Refusal for a page name another page of the same space already holds.
-const PAGE_ALIAS_TAKEN: &str = "page alias already exists";
 
 /// The tasks and Calendar events a page may mention: those of the projects in its project group.
 #[derive(serde::Serialize)]
@@ -363,16 +460,12 @@ pub async fn notes_add_page_alias<R: Runtime>(
     let pool = connect_notes(app, db_url).await?;
     let page = Item::page(&page_id);
     guard::require(&pool, std::slice::from_ref(&page), NoteWrite::Content).await?;
-    let holders: Vec<Item> = links::pages_with_alias(&pool, &request.alias)
-        .await?
-        .iter()
-        .map(|id| Item::page(id))
-        .collect();
-    if guard::shares_space_with(&pool, &page, &holders).await? {
-        return Err(PAGE_ALIAS_TAKEN.to_string());
-    }
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
-    let value = links::add_page_alias(&pool, &page_id, request).await?;
+    let value = links::add_page_alias(&pool, &page_id, request, async |conn, holders| {
+        let holders: Vec<Item> = holders.iter().map(|id| Item::page(id)).collect();
+        guard::shares_space_with(conn, &page, &holders).await
+    })
+    .await?;
     project_history::mutation_result(&pool, value).await
 }
 
@@ -449,9 +542,30 @@ pub async fn notes_import_notion_api<R: Runtime>(
     let cancellation = registered
         .as_ref()
         .map_or(&unaddressed, |registered| registered.cancellation());
-    let value = transfers::notion_api_import::import_from_api(&pool, request, cancellation).await?;
+    let comment_authors = notion_comment_authors(&pool, &under).await?;
+    let value = transfers::notion_api_import::import_from_api(
+        &pool,
+        request,
+        cancellation,
+        comment_authors,
+    )
+    .await?;
     drop(registered);
     project_history::mutation_result(&pool, value).await
+}
+
+/// Imported Notion comments name the importing person under a shared space, since other
+/// members would otherwise read comments in names nobody in the space vouched for.
+async fn notion_comment_authors(
+    pool: &SqlitePool,
+    under: &[Item],
+) -> Result<transfers::notion_api_import::NotionCommentAuthors, String> {
+    for item in under {
+        if guard::home_space(pool, item).await?.is_some() {
+            return Ok(transfers::notion_api_import::NotionCommentAuthors::Importer);
+        }
+    }
+    Ok(transfers::notion_api_import::NotionCommentAuthors::Source)
 }
 
 /// Stops a running Notion API import; `false` when no import with that ID is running.
@@ -637,8 +751,14 @@ pub async fn notes_list_page_history_snapshots<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<Vec<NotePageHistorySnapshotDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    page_history::list_page_history_snapshots(&pool, &page_id).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    let snapshots = page_history::list_page_history_snapshots(&pool, &page_id).await?;
+    let people = people::for_page(&app, &pool, &page_id).await?;
+    let label = |contact_id: &str| people.label(contact_id);
+    Ok(snapshots
+        .into_iter()
+        .map(|snapshot| snapshot.with_author(&label))
+        .collect())
 }
 
 #[tauri::command]
@@ -1231,6 +1351,17 @@ pub async fn notes_duplicate_page<R: Runtime>(
     let mut sources = guard::page_container(&pool, &page_id).await?;
     sources.push(Item::page(&page_id));
     guard::require(&pool, &sources, NoteWrite::Content).await?;
+    if let Some(destination) = request.destination.as_ref() {
+        let under = guard::page_destination(
+            &pool,
+            &page_id,
+            &destination.parent,
+            destination.folder_id.as_deref(),
+        )
+        .await?;
+        guard::require(&pool, &under, NoteWrite::Content).await?;
+        guard::refuse_copy_over_shared_subpages(&pool, &page_id, &under).await?;
+    }
     let value = writes::duplicate_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1244,8 +1375,15 @@ pub async fn notes_move_page<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
-    let under = guard::under(Some(&request.parent), request.folder_id.as_deref(), None);
+    let under = guard::page_destination(
+        &pool,
+        &page_id,
+        &request.parent,
+        request.folder_id.as_deref(),
+    )
+    .await?;
     guard::require(&pool, &under, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(&pool, &Item::page(&page_id), &under).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;
     let value = writes::move_page(&pool, &page_id, request).await?;
     project_history::mutation_result(&pool, value).await
@@ -1276,12 +1414,9 @@ async fn guard_page_update(
         return guard::require(pool, &page, NoteWrite::Content).await;
     };
     guard::require(pool, &page, NoteWrite::Placement).await?;
-    guard::require(
-        pool,
-        &guard::under(Some(parent), None, None),
-        NoteWrite::Content,
-    )
-    .await?;
+    let under = guard::page_destination(pool, page_id, parent, None).await?;
+    guard::require(pool, &under, NoteWrite::Content).await?;
+    guard::refuse_move_across_spaces(pool, &page[0], &under).await?;
     if update.title.is_some() || update.properties.is_some() {
         guard::require(pool, &page, NoteWrite::Content).await?;
     }
@@ -1296,10 +1431,16 @@ pub async fn notes_trash_page<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
+    let in_trash = in_trash.unwrap_or(true);
+    require_trash(
+        &pool,
+        &[writes::NoteTrashRoot::Page(page_id.clone())],
+        in_trash,
+    )
+    .await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_trash").await?;
     purge_expired_trashed_pages(&pool).await?;
-    let value = writes::trash_page(&pool, &page_id, in_trash.unwrap_or(true)).await?;
+    let value = writes::trash_page(&pool, &page_id, in_trash).await?;
     project_history::mutation_result(&pool, value).await
 }
 
@@ -1324,7 +1465,7 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
+    require_permanent_delete(&pool, &page_id).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
         .await?;
     purge_expired_trashed_pages(&pool).await?;
@@ -1436,8 +1577,14 @@ pub async fn notes_trash_block<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
-    let value = writes::trash_block(&pool, &block_id, in_trash.unwrap_or(true)).await?;
+    let in_trash = in_trash.unwrap_or(true);
+    require_trash(
+        &pool,
+        &[writes::NoteTrashRoot::Block(block_id.clone())],
+        in_trash,
+    )
+    .await?;
+    let value = writes::trash_block(&pool, &block_id, in_trash).await?;
     project_history::mutation_result(&pool, value).await
 }
 
@@ -1448,8 +1595,12 @@ pub async fn notes_trash_blocks<R: Runtime>(
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let blocks: Vec<Item> = request.block_ids.iter().map(|id| Item::block(id)).collect();
-    guard::require(&pool, &blocks, NoteWrite::Placement).await?;
+    let roots: Vec<writes::NoteTrashRoot> = request
+        .block_ids
+        .iter()
+        .map(|id| writes::NoteTrashRoot::Block(id.clone()))
+        .collect();
+    require_trash(&pool, &roots, request.in_trash.unwrap_or(true)).await?;
     let value = writes::trash_blocks(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }
@@ -1465,6 +1616,8 @@ pub async fn notes_move_block<R: Runtime>(
     guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
     let under = guard::under(Some(&request.parent), None, None);
     guard::require(&pool, &under, NoteWrite::Content).await?;
+    let moved = guard::moved_block_item(&pool, &block_id).await?;
+    guard::refuse_move_across_spaces(&pool, &moved, &under).await?;
     let value = writes::move_block(&pool, &block_id, request).await?;
     project_history::mutation_result(&pool, value).await
 }

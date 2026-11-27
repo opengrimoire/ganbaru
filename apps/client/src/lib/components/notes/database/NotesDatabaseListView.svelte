@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
@@ -101,6 +102,9 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
@@ -240,6 +244,7 @@
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -254,6 +259,7 @@
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -455,7 +461,7 @@
                       <button
                         type="button"
                         class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[length:inherit] text-muted-foreground hover:bg-accent hover:text-foreground"
-                        disabled={mutating}
+                        disabled={rowsReadOnly || mutating}
                         aria-label={t("notes.databaseRowsDuplicate", title)}
                         title={t("notes.databaseRowsDuplicate", title)}
                         onclick={() => {
@@ -468,7 +474,7 @@
                       <button
                         type="button"
                         class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[length:inherit] text-muted-foreground hover:bg-accent hover:text-foreground"
-                        disabled={mutating}
+                        disabled={rowsReadOnly || mutating}
                         aria-label={t("notes.databaseRowsTrash", title)}
                         title={t("notes.databaseRowsTrash", title)}
                         onclick={() => {

@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import { mapNotesPersonLabel, type NotesPersonLabel } from "$lib/notes/people";
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
 import {
   readArray,
@@ -32,6 +33,8 @@ export interface NotesConflictVersion {
   /** Opaque id for choosing this version. */
   version: string;
   device: SyncDeviceRef;
+  /** The person the space's authorization chain names for the device. */
+  person: NotesPersonLabel;
   editedAtMs: number;
   /** Whether every device shows this version now. */
   displayed: boolean;
@@ -78,6 +81,7 @@ function mapVersion(value: unknown, label: string): NotesConflictVersion {
   return {
     version: readString(row.version, `${label}.version`),
     device: mapSyncDeviceRef(row.device, `${label}.device`),
+    person: mapNotesPersonLabel(row.person, `${label}.person`),
     editedAtMs: readNonNegativeSafeInteger(row.editedAtMs, `${label}.editedAtMs`),
     displayed: readBoolean(row.displayed, `${label}.displayed`),
     text: readString(row.text, `${label}.text`),

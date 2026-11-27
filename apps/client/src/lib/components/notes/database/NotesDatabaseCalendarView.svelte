@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
@@ -105,6 +106,9 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
@@ -244,6 +248,7 @@
   }
 
   async function createRow(date: string, title: string): Promise<boolean> {
+    if (rowsReadOnly) return false;
     if (!calendar || !configuration.date_property_id || mutating) return false;
     mutating = true;
     error = null;
@@ -270,6 +275,7 @@
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -284,6 +290,7 @@
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -482,7 +489,7 @@
                 <span class="flex size-7 items-center justify-center rounded-full text-[0.8rem] font-medium" class:bg-primary={day.date === Temporal.Now.plainDateISO().toString()} class:text-primary-foreground={day.date === Temporal.Now.plainDateISO().toString()}>{dayNumber(day.date)}</span>
                 {#if day.in_month && configuration.date_property_id}
                   <CollectionMenu kind="new" iconOnly label={t("notes.databaseCalendarCreateOnDate", day.date)}>
-                    <CollectionQuickAdd active label={t("notes.databaseRowsNewPlaceholder")} disabled={loading || mutating} onSubmit={(title) => createRow(day.date, title)} />
+                    <CollectionQuickAdd active label={t("notes.databaseRowsNewPlaceholder")} disabled={rowsReadOnly || loading || mutating} onSubmit={(title) => createRow(day.date, title)} />
                   </CollectionMenu>
                 {/if}
               </div>
@@ -492,8 +499,8 @@
                     {#snippet actions()}
                       <CollectionMenu kind="actions" iconOnly showHeader={false} label={t("notes.databaseTableRowActions")}>
                         <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" onclick={() => onSelectPage(row.id)}><ExternalLink class="size-4" />{t("notes.databaseRowsOpen", rowTitle(row))}</button>
-                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void duplicateRow(row); }}><Copy class="size-4" />{t("notes.duplicatePage")}</button>
-                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={mutating} onclick={() => { void trashRow(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", rowTitle(row))}</button>
+                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void duplicateRow(row); }}><Copy class="size-4" />{t("notes.duplicatePage")}</button>
+                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={rowsReadOnly || mutating} onclick={() => { void trashRow(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", rowTitle(row))}</button>
                       </CollectionMenu>
                     {/snippet}
                     {#each visibleColumns as column (column.id)}

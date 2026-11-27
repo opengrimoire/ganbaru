@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
@@ -104,6 +105,9 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
@@ -250,6 +254,7 @@
   }
 
   async function createCard(group: NotesDataSourceBoardGroup, title: string): Promise<boolean> {
+    if (rowsReadOnly) return false;
     mutating = true;
     error = null;
     let created = false;
@@ -270,6 +275,7 @@
   }
 
   async function moveCardToGroup(row: NotesPage, group: NotesDataSourceBoardGroup): Promise<void> {
+    if (rowsReadOnly) return;
     if (!canMoveCards || mutating) return;
     const resource = databaseResource("board", dataSourceId, viewScope());
     const epoch = notesDatabaseSession.epoch;
@@ -286,6 +292,7 @@
   }
 
   async function duplicateCard(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -300,6 +307,7 @@
   }
 
   async function trashCard(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -451,7 +459,7 @@
     <div use:rememberDatabaseScroll={databaseResource("board", dataSourceId, viewScope()).key} class="grid gap-2 @container">
       <CollectionBoard groups={visibleGroups} items={(group) => group.rows} label={(group) => group.name}
         emptyLabel={t("notes.databaseRowsEmpty")} dragLabel={(row) => t("notes.databaseBoardDragCard", rowTitle(row))}
-        canMove={() => canMoveCards} disabled={mutating} onMove={moveCardToGroup}>
+        canMove={() => canMoveCards} disabled={rowsReadOnly || mutating} onMove={moveCardToGroup}>
         {#snippet header(group)}
           <div class="min-w-0 flex-1"><NotesDatabaseOptionBadge label={group.name} color={group.color} /></div>
           <span class="text-[0.8rem] tabular-nums text-muted-foreground">{formatNumber(localization.locale, board?.group_counts[group.id] ?? group.rows.length)}</span>
@@ -468,11 +476,11 @@
                 <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" onclick={() => openCard(row)}><FileText class="size-4" />{t("notes.databaseRowsOpen", title)}</button>
                 {#if canMoveCards}
                   {#each visibleGroups.filter((entry) => entry.id !== group.id) as destination (destination.id)}
-                    <button type="button" class="min-h-9 w-full rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void moveCardToGroup(row, destination); }}>{t("notes.databaseBoardMoveCard", destination.name)}</button>
+                    <button type="button" class="min-h-9 w-full rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void moveCardToGroup(row, destination); }}>{t("notes.databaseBoardMoveCard", destination.name)}</button>
                   {/each}
                 {/if}
-                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void duplicateCard(row); }}><Copy class="size-4" />{t("notes.databaseRowsDuplicate", title)}</button>
-                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={mutating} onclick={() => { void trashCard(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", title)}</button>
+                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void duplicateCard(row); }}><Copy class="size-4" />{t("notes.databaseRowsDuplicate", title)}</button>
+                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={rowsReadOnly || mutating} onclick={() => { void trashCard(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", title)}</button>
               </CollectionMenu>
             {/snippet}
             {#if visibleColumns.length > 0}
@@ -486,7 +494,7 @@
           </CollectionCard>
         {/snippet}
         {#snippet footer(group)}
-          <CollectionQuickAdd label={t("notes.databaseBoardAddCard")} disabled={loading || mutating} onSubmit={(title) => createCard(group, title)} />
+          <CollectionQuickAdd label={t("notes.databaseBoardAddCard")} disabled={rowsReadOnly || loading || mutating} onSubmit={(title) => createCard(group, title)} />
         {/snippet}
       </CollectionBoard>
 

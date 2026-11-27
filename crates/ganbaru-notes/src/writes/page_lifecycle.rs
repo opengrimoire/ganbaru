@@ -136,7 +136,7 @@ pub async fn move_page(
 
 /// The project a page keeps if a move places it at the workspace: the folder's project when
 /// it moves into a folder, otherwise the project it belongs to before the move.
-async fn workspace_move_project_tx(
+pub(super) async fn workspace_move_project_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     folder_id: Option<&str>,
@@ -246,7 +246,9 @@ pub async fn purge_trashed_pages(
     Ok(deleted_page_ids)
 }
 
-pub async fn permanently_delete_page(
+/// Every page a permanent delete of `page_id` removes, so a caller can check each one before
+/// it deletes, not only the page it names.
+pub async fn permanent_delete_cascade(
     pool: &SqlitePool,
     page_id: &str,
 ) -> Result<Vec<String>, String> {
@@ -255,19 +257,21 @@ pub async fn permanently_delete_page(
     let mut tx = pool
         .begin()
         .await
-        .map_err(|e| format!("begin permanent notes page delete: {e}"))?;
-    let root_trash_state: Option<i64> =
-        sqlx::query_scalar("SELECT in_trash FROM notes_pages WHERE id = ?")
-            .bind(page_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| format!("load notes page before permanent delete: {e}"))?;
-    match root_trash_state {
-        Some(1) => {}
-        Some(_) => return Err("notes page must be in trash before permanent delete".to_string()),
-        None => return Err("notes page not found".to_string()),
-    }
-    let deleted_page_ids: Vec<String> = sqlx::query_scalar(
+        .map_err(|e| format!("begin permanent notes page delete read: {e}"))?;
+    let page_ids = permanent_delete_subtree_tx(&mut tx, page_id).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end permanent notes page delete read: {e}"))?;
+    Ok(page_ids)
+}
+
+/// The page subtree a permanent delete of `page_id` removes: nested pages, pages under its
+/// blocks, and the rows of databases it holds.
+async fn permanent_delete_subtree_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    page_id: &str,
+) -> Result<Vec<String>, String> {
+    sqlx::query_scalar(
         "WITH RECURSIVE page_subtree(id, depth) AS (
             SELECT id, 0 FROM notes_pages WHERE id = ?
             UNION
@@ -306,9 +310,33 @@ pub async fn permanently_delete_page(
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
-    .map_err(|e| format!("load permanent notes page delete subtree: {e}"))?;
+    .map_err(|e| format!("load permanent notes page delete subtree: {e}"))
+}
+
+pub async fn permanently_delete_page(
+    pool: &SqlitePool,
+    page_id: &str,
+) -> Result<Vec<String>, String> {
+    let page_id = page_id.trim();
+    require_uuid(page_id, "page_id")?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin permanent notes page delete: {e}"))?;
+    let root_trash_state: Option<i64> =
+        sqlx::query_scalar("SELECT in_trash FROM notes_pages WHERE id = ?")
+            .bind(page_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("load notes page before permanent delete: {e}"))?;
+    match root_trash_state {
+        Some(1) => {}
+        Some(_) => return Err("notes page must be in trash before permanent delete".to_string()),
+        None => return Err("notes page not found".to_string()),
+    }
+    let deleted_page_ids = permanent_delete_subtree_tx(&mut tx, page_id).await?;
     let child_parents = load_external_child_page_block_parents(&mut tx, page_id).await?;
     data_sources::rollups::invalidate_rollup_cache_for_page_tx(&mut tx, page_id).await?;
     sqlx::query(

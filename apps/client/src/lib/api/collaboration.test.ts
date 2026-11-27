@@ -256,7 +256,7 @@ describe("scoped collaboration client", () => {
   });
 
   it("reads what a first share would share", async () => {
-    const counts = { pages: 3, tasks: 12, channels: 1, files: 2, assetBytes: 4096, capped: false };
+    const counts = { pages: 3, databases: 0, outsideLinks: 0, tasks: 12, channels: 1, files: 2, assetBytes: 4096, capped: false };
     invokeMock.mockResolvedValue(counts);
     const { shareSummary } = await import("./collaboration");
     expect(await shareSummary(scope)).toEqual(counts);
@@ -266,12 +266,12 @@ describe("scoped collaboration client", () => {
   });
 
   it.each([
-    ["a negative count", { pages: -1, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false }],
-    ["a fractional count", { pages: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0, capped: false }],
-    ["a missing count", { pages: 0, tasks: 0, channels: 0, files: 0, capped: false }],
-    ["a non-numeric size", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big", capped: false }],
-    ["a missing capped flag", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
-    ["a non-boolean capped flag", { pages: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: 1 }],
+    ["a negative count", { pages: -1, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false }],
+    ["a fractional count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0, capped: false }],
+    ["a missing count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, capped: false }],
+    ["a non-numeric size", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big", capped: false }],
+    ["a missing capped flag", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
+    ["a non-boolean capped flag", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: 1 }],
   ])("refuses a share summary with %s", async (_label, value) => {
     const { parseShareSummary } = await import("./collaboration");
     expect(() => parseShareSummary(value)).toThrow();

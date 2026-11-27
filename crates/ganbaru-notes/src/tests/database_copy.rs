@@ -359,9 +359,16 @@ fn block_and_page_duplication_copy_database_graphs_instead_of_sharing_source_ids
             DATA_SOURCE_A
         );
         let duplicated = serde_json::to_value(
-            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
-                .await
-                .unwrap(),
+            writes::duplicate_page(
+                &pool,
+                PAGE_A,
+                NoteDuplicatePage {
+                    title: None,
+                    destination: None,
+                },
+            )
+            .await
+            .unwrap(),
         )
         .unwrap();
         let page_id = duplicated["page"]["id"].as_str().unwrap();
@@ -409,7 +416,24 @@ fn linked_database_placement_reference_and_trash_stay_in_destination_scope() {
         assert_eq!(reference["page_id"], PAGE_C);
         assert_eq!(reference["owned_data_source_count"], 0);
         assert_eq!(reference["is_linked"], true);
+        let page_root = writes::NoteTrashRoot::Page(PAGE_C.to_string());
+        let cascade = writes::trash_cascade(&pool, &page_root, true)
+            .await
+            .unwrap();
+        assert_eq!(cascade.databases, vec![LINKED_DATABASE_A.to_string()]);
+        assert!(
+            cascade.sources.is_empty(),
+            "a linked view owns no data source"
+        );
         writes::trash_page(&pool, PAGE_C, true).await.unwrap();
+        assert_eq!(
+            writes::trash_cascade(&pool, &page_root, false)
+                .await
+                .unwrap()
+                .databases,
+            vec![LINKED_DATABASE_A.to_string()],
+            "a restore checks the databases its journal names"
+        );
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT in_trash FROM notes_databases WHERE id = ?")
                 .bind(LINKED_DATABASE_A)
@@ -881,9 +905,16 @@ fn duplicating_imported_database_placeholders_preserves_the_placeholder_without_
         .await
         .unwrap();
         let copied = serde_json::to_value(
-            writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
-                .await
-                .unwrap(),
+            writes::duplicate_page(
+                &pool,
+                PAGE_A,
+                NoteDuplicatePage {
+                    title: None,
+                    destination: None,
+                },
+            )
+            .await
+            .unwrap(),
         )
         .unwrap();
         let page = copied["page"]["id"].as_str().unwrap();

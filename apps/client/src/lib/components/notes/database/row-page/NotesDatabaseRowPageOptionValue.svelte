@@ -18,13 +18,15 @@
    * searchable option list. Picks save at once, in the order they were made. A single choice closes the list, while a
    * multi-select stays open to toggle more, and typing a new name offers to create that option.
    */
-  let { row, column, rowIndex, columnIndex, options, onSave, onCreate, onNavigate, onEditingChange = () => {} }: {
+  let { row, column, rowIndex, columnIndex, options, disabled = false, onSave, onCreate, onNavigate, onEditingChange = () => {} }: {
     row: NotesPage;
     column: NotesDatabaseTableColumn;
     rowIndex: number;
     columnIndex: number;
     /** The property's options in display order, with the status group of each. */
     options: readonly NotesDataSourceSchemaOptionDraft[];
+    /** Keeps the list closed, for a value this person may only read; the cell still takes focus for navigation. */
+    disabled?: boolean;
     /** Saves option names: one name or null for a single choice, every chosen name for a multi-select. */
     onSave: (value: string | string[] | null) => Promise<boolean>;
     /** Adds an option with the given name; the create row is hidden without it. */
@@ -206,9 +208,9 @@
 
 <button bind:this={trigger} type="button"
   class="flex min-h-8 w-full min-w-0 cursor-pointer flex-wrap items-center gap-1 rounded-sm px-1.5 py-1 text-left outline-none focus-visible:bg-accent/60"
-  aria-label={column.name} aria-haspopup="dialog" aria-expanded={open}
+  aria-label={column.name} aria-haspopup="dialog" aria-expanded={open} aria-disabled={disabled || undefined}
   data-table-cell="true" data-collection-cell-primary data-row-index={rowIndex} data-column-index={columnIndex}
-  onclick={() => { if (open) close(false); else show(); }}
+  onclick={() => { if (open) close(false); else if (!disabled) show(); }}
   onkeydown={(event) => onNavigate(event, rowIndex, columnIndex)}>
   {#each shown as name, index (index)}
     <NotesDatabaseOptionBadge label={name} color={colorOf(name)} />

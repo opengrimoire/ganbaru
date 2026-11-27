@@ -17,11 +17,13 @@ use self::resolver::{UnresolvedCandidate, normalize_alias, unresolved_candidates
 
 use crate::page_history;
 use serde_json::Value;
-use sqlx::{FromRow, Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use std::collections::HashSet;
 
 const FINGERPRINT_KEY: &str = "source_fingerprint";
 const MAX_ALIAS_CHARS: usize = 200;
+/// The refusal of a page name the page's space already holds.
+pub const PAGE_ALIAS_TAKEN: &str = "page alias already exists";
 
 pub fn normalized_page_alias(value: &str) -> Option<String> {
     normalize_alias(value)
@@ -53,22 +55,35 @@ pub async fn pages_with_alias(pool: &SqlitePool, alias: &str) -> Result<Vec<Stri
     let alias = normalize_alias_display(alias)?;
     let normalized_alias = normalize_alias(&alias)
         .ok_or_else(|| "page alias must contain searchable text".to_string())?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("open notes page alias read: {e}"))?;
+    pages_with_normalized_alias(&mut conn, &normalized_alias).await
+}
+
+async fn pages_with_normalized_alias(
+    conn: &mut SqliteConnection,
+    normalized_alias: &str,
+) -> Result<Vec<String>, String> {
     sqlx::query_scalar(
         "SELECT DISTINCT page_id FROM notes_page_aliases WHERE normalized_alias = ? ORDER BY page_id",
     )
-    .bind(&normalized_alias)
-    .fetch_all(pool)
+    .bind(normalized_alias)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("list notes pages with alias: {e}"))
 }
 
-/// Adds a name to a page. Names are unique within each space, which the caller checks with
-/// [`pages_with_alias`] against the page's space; the schema keeps only a plain index, so a
-/// name another space holds is neither refused nor revealed here.
+/// Adds a name to a page. Names are unique within each space: inside the write transaction,
+/// `taken` receives the pages that already hold the name and answers whether one of them shares
+/// the page's space, which refuses the name. The schema keeps only a plain index, so a name
+/// another space holds is neither refused nor revealed here.
 pub async fn add_page_alias(
     pool: &SqlitePool,
     page_id: &str,
     request: NotePageAliasCreate,
+    taken: impl AsyncFnOnce(&mut SqliteConnection, Vec<String>) -> Result<bool, String>,
 ) -> Result<Vec<NotePageAliasDto>, String> {
     let page_id = page_id.trim();
     require_uuid(page_id, "page_id")?;
@@ -81,6 +96,10 @@ pub async fn add_page_alias(
         .await
         .map_err(|e| format!("begin notes page alias create: {e}"))?;
     ensure_active_page_tx(&mut tx, page_id).await?;
+    let holders = pages_with_normalized_alias(&mut tx, &normalized_alias).await?;
+    if !holders.is_empty() && taken(&mut tx, holders).await? {
+        return Err(PAGE_ALIAS_TAKEN.to_string());
+    }
     sqlx::query(
         "INSERT INTO notes_page_aliases (id, page_id, alias, normalized_alias)
          VALUES (?, ?, ?, ?)",
@@ -93,7 +112,7 @@ pub async fn add_page_alias(
     .await
     .map_err(|e| {
         if is_unique_error(&e) {
-            "page alias already exists".to_string()
+            PAGE_ALIAS_TAKEN.to_string()
         } else {
             format!("create notes page alias: {e}")
         }

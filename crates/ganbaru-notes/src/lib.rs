@@ -15,6 +15,7 @@ pub mod models;
 pub mod page_history;
 pub mod page_lifecycle;
 pub mod page_property_storage;
+pub mod people;
 pub mod project_history;
 pub mod property_storage;
 pub mod reads;

@@ -20,15 +20,23 @@ use ganbaru_sync::manifest::vault::notes as tables;
 use ganbaru_sync::manifest::vault::projects::PROJECTS_TABLE;
 use ganbaru_sync::scope::{Home, Resolver};
 use ganbaru_sync_contracts::{Capabilities, ScopeKind, SpaceId, TableId};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
+// Every refusal starts with `Notes refused (<code>):`, so the interface recognizes it by its
+// code and shows its own localized text; the rest is diagnostic text for logs.
 /// Refusal for a person whose access in the space does not allow the change.
-pub(crate) const NOT_PERMITTED: &str = "your access to this shared space does not allow the change";
+pub(crate) const NOT_PERMITTED: &str =
+    "Notes refused (not_permitted): your access to this shared space does not allow the change";
 /// Refusal for a row whose space cannot be confirmed.
 pub(crate) const UNRESOLVED: &str =
-    "the space this belongs to could not be confirmed, so the change was refused";
+    "Notes refused (unresolved): the space this belongs to could not be confirmed";
 /// Refusal for a shared row on a device without the person identity.
-pub(crate) const NO_IDENTITY: &str = "the person identity is not ready";
+pub(crate) const NO_IDENTITY: &str =
+    "Notes refused (no_identity): the person identity is not ready";
+/// Refusal for a move that would carry a row into another space.
+pub(crate) const ACROSS_SPACES: &str = "Notes refused (across_spaces): moving this would change who can see it, so it has to be copied instead";
+/// Refusal for copying a page into another space while a page inside it is shared on its own.
+pub(crate) const SHARED_SUBPAGES: &str = "Notes refused (shared_subpages): a page inside is shared on its own, so this cannot be copied to another space";
 
 /// What a command does to the rows it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,9 +299,10 @@ pub(crate) async fn allows(
 /// such as page names. A space still binding counts as the space it binds, and a row of
 /// `others` whose home cannot be confirmed counts as elsewhere, since the engine's repair
 /// still keeps one value per space once it resolves. Refuses when `item` itself cannot be
-/// placed.
+/// placed. Reads through `conn`, so a write transaction can check the rule it keeps before it
+/// writes.
 pub(crate) async fn shares_space_with(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     item: &Item,
     others: &[Item],
 ) -> Result<bool, String> {
@@ -302,13 +311,9 @@ pub(crate) async fn shares_space_with(
     }
     let engine = Engine::vault();
     let mut resolver = Resolver::new();
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| format!("open Notes space check: {error}"))?;
     let mut space_of = async |item: &Item| {
         resolver
-            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .resolve_materialized(&engine, &mut *conn, item.table, &item.key)
             .await
             .map(|home| match home {
                 Home::Personal => Some(None),
@@ -326,6 +331,293 @@ pub(crate) async fn shares_space_with(
         }
     }
     Ok(false)
+}
+
+/// The shared space `item` lives in, for choosing whose names a view shows: `None` for a
+/// personal row and for a row whose home cannot be confirmed, since a view never writes.
+pub(crate) async fn home_space(pool: &SqlitePool, item: &Item) -> Result<Option<SpaceId>, String> {
+    let engine = Engine::vault();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes space read: {error}"))?;
+    let home = Resolver::new()
+        .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+        .await
+        .map_err(|error| format!("resolve Notes space: {error}"))?;
+    Ok(match home {
+        Home::Space(space) | Home::Pending(space) => Some(space),
+        Home::Personal | Home::Unresolved(_) => None,
+    })
+}
+
+/// The spaces a move of `item` under `destination` would leave and enter, each `None` for the
+/// personal space, or None when the move stays in its space. The destination is the first row
+/// of `destination`, the most specific container, or the personal space when it names none. A
+/// row that is the root of its own space keeps that space wherever it moves, so it never
+/// crosses. Refuses when either home cannot be confirmed, so a move fails closed.
+async fn crossing(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<Option<(Option<SpaceId>, Option<SpaceId>)>, String> {
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Notes move check: {error}"))?;
+    if is_space_root(&mut conn, item).await? {
+        return Ok(None);
+    }
+    let mut space_of = async |item: &Item| {
+        let home = resolver
+            .resolve_materialized(&engine, &mut conn, item.table, &item.key)
+            .await
+            .map_err(|error| format!("resolve Notes space: {error}"))?;
+        match home {
+            Home::Personal => Ok(None),
+            Home::Space(space) | Home::Pending(space) => Ok(Some(space)),
+            Home::Unresolved(_) => Err(UNRESOLVED.to_string()),
+        }
+    };
+    let from = space_of(item).await?;
+    let to = match destination.first() {
+        Some(container) => space_of(container).await?,
+        None => None,
+    };
+    Ok((from != to).then_some((from, to)))
+}
+
+/// Whether moving `item` under `destination` would carry it into another space, by the rules
+/// of [`crossing`].
+pub(crate) async fn moves_across_spaces(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<bool, String> {
+    Ok(crossing(pool, item, destination).await?.is_some())
+}
+
+/// Refuses a move that would carry `item` into another space, since a move cannot change who
+/// can see a row; the caller copies the row instead.
+pub(crate) async fn refuse_move_across_spaces(
+    pool: &SqlitePool,
+    item: &Item,
+    destination: &[Item],
+) -> Result<(), String> {
+    if moves_across_spaces(pool, item, destination).await? {
+        return Err(ACROSS_SPACES.to_string());
+    }
+    Ok(())
+}
+
+/// The row a move of block `block_id` carries: a child page block moves with its page, so it
+/// is judged as the page and a space root stays free to move; any other block is itself.
+pub(crate) async fn moved_block_item(pool: &SqlitePool, block_id: &str) -> Result<Item, String> {
+    let block_id = block_id.trim();
+    let is_page: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM notes_pages WHERE id = ? AND child_block_id = ?)",
+    )
+    .bind(block_id)
+    .bind(block_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| format!("read Notes moved block: {error}"))?;
+    Ok(if is_page {
+        Item::page(block_id)
+    } else {
+        Item::block(block_id)
+    })
+}
+
+/// Whether moving block `block_id` into page `page_id` would carry it into another space.
+pub(crate) async fn block_move_crosses_spaces(
+    pool: &SqlitePool,
+    block_id: &str,
+    page_id: &str,
+) -> Result<bool, String> {
+    let item = moved_block_item(pool, block_id).await?;
+    moves_across_spaces(pool, &item, &[Item::page(page_id)]).await
+}
+
+/// Refuses copying page `page_id` under `destination` in another space while a page inside it
+/// is shared on its own, since sending the original to Trash afterwards would take that share
+/// with it.
+pub(crate) async fn refuse_copy_over_shared_subpages(
+    pool: &SqlitePool,
+    page_id: &str,
+    destination: &[Item],
+) -> Result<(), String> {
+    if moves_across_spaces(pool, &Item::page(page_id), destination).await?
+        && !shared_subpages(pool, page_id).await?.is_empty()
+    {
+        return Err(SHARED_SUBPAGES.to_string());
+    }
+    Ok(())
+}
+
+/// The pages below `page_id` that are the root of a shared space of their own, pending ones
+/// included, ordered by id.
+pub(crate) async fn shared_subpages(
+    pool: &SqlitePool,
+    page_id: &str,
+) -> Result<Vec<SharedSubpage>, String> {
+    let page_id = page_id.trim();
+    let roots: Vec<(String, String)> = sqlx::query_as(
+        "SELECT scopes.root_key, COALESCE(page.title, '')
+         FROM sync_scopes AS scopes
+         JOIN sync_spaces AS spaces ON spaces.space_id = scopes.space_id
+         JOIN notes_pages AS page ON page.id = scopes.root_key
+         WHERE scopes.scope_kind = 'notes_page' AND scopes.root_key <> ?
+           AND spaces.kind = 'shared' AND spaces.state = 'active'
+         ORDER BY scopes.root_key",
+    )
+    .bind(page_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read Notes shared subpages: {error}"))?;
+    let mut inside = Vec::new();
+    for (root, title) in roots {
+        let ancestors = ganbaru_notes::reads::page_ancestor_ids(pool, &root).await?;
+        if ancestors.iter().any(|ancestor| ancestor == page_id) {
+            inside.push(SharedSubpage {
+                page_id: root,
+                title: Some(title).filter(|title| !title.trim().is_empty()),
+            });
+        }
+    }
+    Ok(inside)
+}
+
+/// What moving page `page_id` under `destination` would do when it leaves its space, or None
+/// when it stays: both sides, whether the person may copy it there instead, and the shared
+/// subpages that keep the copy from being offered.
+pub(crate) async fn move_spaces(
+    pool: &SqlitePool,
+    page_id: &str,
+    destination: &[Item],
+) -> Result<Option<MoveSpaces>, String> {
+    let page = Item::page(page_id);
+    let Some((from_space, to_space)) = crossing(pool, &page, destination).await? else {
+        return Ok(None);
+    };
+    let to = match destination.first() {
+        Some(container) => shared_roots_of(pool, container).await?,
+        None => Vec::new(),
+    };
+    let mut sources = page_container(pool, page_id).await?;
+    sources.push(page.clone());
+    let shared_subpages = shared_subpages(pool, page_id).await?;
+    let verdict = if !shared_subpages.is_empty() {
+        CopyVerdict::SharedSubpages
+    } else if allows(pool, &sources, NoteWrite::Content).await?
+        && allows(pool, destination, NoteWrite::Content).await?
+        && allows(pool, std::slice::from_ref(&page), NoteWrite::Placement).await?
+    {
+        CopyVerdict::Allowed
+    } else {
+        CopyVerdict::NotPermitted
+    };
+    let own = own_person(pool).await?;
+    Ok(Some(MoveSpaces {
+        from: shared_roots_of(pool, &page).await?,
+        to,
+        leaving: space_summary(pool, from_space, own.as_ref()).await?,
+        entering: space_summary(pool, to_space, own.as_ref()).await?,
+        verdict,
+        shared_subpages,
+    }))
+}
+
+/// The title and audience of a shared space, or None for the personal space.
+async fn space_summary(
+    pool: &SqlitePool,
+    space: Option<SpaceId>,
+    own: Option<&PersonPublicKey>,
+) -> Result<Option<SpaceSummary>, String> {
+    let Some(space) = space else {
+        return Ok(None);
+    };
+    let members = members_of_space(pool, &space, now_ms())
+        .await
+        .map_err(|error| format!("read Notes space members: {error}"))?;
+    let other_people = members
+        .iter()
+        .filter(|member| Some(&member.person) != own && member.status == MemberStatus::Active)
+        .count();
+    Ok(Some(SpaceSummary {
+        title: crate::collaboration::scoped::space_title(pool, &space).await?,
+        other_people: u32::try_from(other_people).unwrap_or(u32::MAX),
+    }))
+}
+
+/// Whether the copy a move across spaces turns into may be offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CopyVerdict {
+    /// The person may copy the page there and send the original to Trash.
+    Allowed,
+    /// The person may not edit the page, may not add to the destination, or may not move the
+    /// original to Trash.
+    NotPermitted,
+    /// A page inside is shared on its own, and sending the original to Trash would take it.
+    SharedSubpages,
+}
+
+/// A shared space as the copy confirmation names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceSummary {
+    /// The shared root's title, None when it is empty or not held.
+    pub(crate) title: Option<String>,
+    /// How many people other than this person hold active access.
+    pub(crate) other_people: u32,
+}
+
+/// A page shared on its own below the page being copied.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SharedSubpage {
+    /// The page's id.
+    pub(crate) page_id: String,
+    /// The page's title, None when it is empty.
+    pub(crate) title: Option<String>,
+}
+
+/// What a move across spaces would change, for the copy the interface offers instead.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MoveSpaces {
+    /// Roots of the space the row lives in now, empty for the personal space.
+    pub(crate) from: Vec<SharedRoot>,
+    /// Roots of the destination's space, empty for the personal space.
+    pub(crate) to: Vec<SharedRoot>,
+    /// The space the original leaves, None for the personal space.
+    pub(crate) leaving: Option<SpaceSummary>,
+    /// The space the copy enters, None for the personal space.
+    pub(crate) entering: Option<SpaceSummary>,
+    /// Whether the copy may be offered.
+    pub(crate) verdict: CopyVerdict,
+    /// Pages inside that are shared on their own, which keep the copy from being offered.
+    pub(crate) shared_subpages: Vec<SharedSubpage>,
+}
+
+/// The containers a page placed at `parent` and `folder_id` lives under, most specific first.
+/// A workspace placement without a folder keeps the page's project, so that project is the
+/// container then.
+pub(crate) async fn page_destination(
+    pool: &SqlitePool,
+    page_id: &str,
+    parent: &ganbaru_notes::models::NoteParent,
+    folder_id: Option<&str>,
+) -> Result<Vec<Item>, String> {
+    let destination = under(Some(parent), folder_id, None);
+    if !destination.is_empty() {
+        return Ok(destination);
+    }
+    let project = ganbaru_notes::reads::page_project_id(pool, page_id).await?;
+    Ok(project.as_deref().map(Item::project).into_iter().collect())
 }
 
 /// A shared root a row lives under, as the frontend capability guard names it.

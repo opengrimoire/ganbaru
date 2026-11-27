@@ -596,7 +596,7 @@ pub(super) async fn access_view(
 /// The title of the scope `space` shares as this vault holds it: a project's or channel's
 /// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
 /// space, its title is empty, or the scope is a conversation, which has no title.
-pub(super) async fn space_title(
+pub(crate) async fn space_title(
     pool: &SqlitePool,
     space: &SpaceId,
 ) -> Result<Option<String>, String> {
@@ -649,7 +649,7 @@ async fn member_rows(
 
 /// The people sources for viewing the scope's space: the own profile name, every contact, and
 /// the directory rows the space's members published.
-pub(super) async fn people_sources(
+pub(crate) async fn people_sources(
     pool: &SqlitePool,
     own: Option<(PersonPublicKey, String)>,
     space: Option<SpaceId>,
@@ -828,6 +828,11 @@ pub async fn collaboration_scope_access<R: Runtime>(
 pub struct ShareSummaryView {
     /// Notes pages under the scope root.
     pages: u64,
+    /// Notes databases under the scope root.
+    databases: u64,
+    /// Distinct pages and databases outside the scope that its pages link to, mention, or
+    /// relate to, which other members see as "No access".
+    outside_links: u64,
     /// Project tasks under the scope root.
     tasks: u64,
     /// Chat channels under the scope root.
@@ -847,8 +852,8 @@ pub struct ScopeOnlyRequest {
     scope: ScopeRequest,
 }
 
-/// Counts what sharing the scope would share, or shares now: its pages, tasks, channels, and
-/// the managed files its rows reference.
+/// Counts what sharing the scope would share, or shares now: its pages, databases, tasks,
+/// channels, the managed files its rows reference, and the links that leave it.
 #[tauri::command]
 pub async fn collaboration_share_summary<R: Runtime>(
     app: AppHandle<R>,
@@ -875,15 +880,27 @@ pub(super) async fn share_summary(
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the scope's rows: {error}")))?
         .unwrap_or_default();
-    let count = |table: &str| {
+    // The outside link count reads through the pool, which may hold this one connection.
+    drop(conn);
+    let keys = |table: &str| -> Vec<String> {
         contents
             .rows
             .iter()
             .filter(|(name, _)| *name == table)
-            .count() as u64
+            .map(|(_, key)| key.clone())
+            .collect()
     };
+    let count = |table: &str| keys(table).len() as u64;
+    let pages = keys("notes_pages");
+    let databases = keys("notes_databases");
+    let outside_links =
+        ganbaru_notes::links::backlinks::outside_link_targets(pool, &pages, &databases)
+            .await
+            .map_err(|error| CollaborationError::Failed(format!("count outside links: {error}")))?;
     Ok(ShareSummaryView {
-        pages: count("notes_pages"),
+        pages: pages.len() as u64,
+        databases: databases.len() as u64,
+        outside_links,
         tasks: count("project_tasks"),
         channels: count("chat_channels"),
         files: contents.assets.len() as u64,

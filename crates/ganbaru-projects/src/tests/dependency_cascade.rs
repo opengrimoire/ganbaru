@@ -221,6 +221,40 @@ fn dependency_cascade_protects_archived_completed_and_scheduled_work() {
 }
 
 #[test]
+fn dependency_cascade_shifts_a_shared_task_a_member_scheduled_personally() {
+    block_on(async {
+        for state in ["pending", "active"] {
+            let pool = migrated_memory_pool().await;
+            dated_graph(&pool).await;
+            share_project_fixture(&pool, "project-a", state).await;
+            sqlx::raw_sql(
+                "INSERT INTO calendar_events(id, title, start_time, end_time, project_id)
+                 VALUES ('event-a', 'Scheduled', '2026-06-11T09:00:00Z', '2026-06-11T10:00:00Z', 'project-a');
+                 INSERT INTO project_task_event_links(task_id, event_id, sync_key)
+                 VALUES ('task-b', 'event-a', 'link-b')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let preview = preview_dependency_cascade(&pool, "project-a")
+                .await
+                .unwrap();
+            assert!(preview.conflicts.is_empty(), "{state}");
+            assert_eq!(preview.items[0].task_id, "task-b", "{state}");
+            apply_dependency_cascade(&pool, &request(&pool).await)
+                .await
+                .unwrap();
+            let shifted: Option<String> =
+                sqlx::query_scalar("SELECT start_date FROM project_tasks WHERE id = 'task-b'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(shifted.as_deref(), Some("2026-06-13"), "{state}");
+        }
+    });
+}
+
+#[test]
 fn dependency_cascade_second_write_failure_rolls_back_dates_history_and_receipt() {
     block_on(async {
         let pool = migrated_memory_pool().await;

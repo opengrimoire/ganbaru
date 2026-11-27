@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -150,7 +151,10 @@
   /** Set when a reload waits for open editors and saves to finish. */
   let stale = false;
 
-  const locked = $derived(context?.editing_locked ?? false);
+  const pageAccess = getNotesPageAccess();
+  /** Values, relations, and structure stay as they are on a row page this person may only read. */
+  const readOnly = $derived(!pageAccess().edit);
+  const locked = $derived(readOnly || (context?.editing_locked ?? false));
   const drafts = $derived(context ? notesDataSourceSchemaDraftFromDto(context.schema.data_source, context.schema.view) : []);
   const columns = $derived(new Map((context ? notesDatabaseTableColumns(context.schema.data_source, context.schema.view) : [])
     .map((column) => [column.id, pageColumn(column)])));
@@ -253,7 +257,7 @@
    */
   async function writeValue(column: NotesDatabaseTableColumn, value: NotesDatabaseTableEditValue): Promise<void> {
     const row = context?.row;
-    if (!row) return;
+    if (readOnly || !row) return;
     if (notesDatabaseTableEditValuesEqual(notesDatabaseTableCellEditValue(row, column), value)) return;
     keptIds.add(column.id);
     savingIds.add(column.id);
@@ -305,6 +309,7 @@
    * @throws An error with a message ready to show.
    */
   async function writeRelations<T>(task: () => Promise<T>, apply: (current: NotesDataSourceRowPageContext, result: T) => NotesDataSourceRowPageContext): Promise<void> {
+    if (readOnly) return;
     relationSaves += 1;
     writeEpoch += 1;
     try {
@@ -361,7 +366,7 @@
 
   async function runButton(column: NotesDatabaseTableColumn): Promise<void> {
     const row = context?.row;
-    if (!row || savingIds.has(column.id)) return;
+    if (readOnly || !row || savingIds.has(column.id)) return;
     const confirmed = column.buttonRequiresConfirmation && await confirm({
       title: t("notes.databaseRowPageButtonTitle"),
       message: t("notes.databaseButtonConfirm", column.name, notesDatabaseRowTitle(row, t("notes.untitled"))),
@@ -609,7 +614,7 @@
 </script>
 
 {#snippet messages()}
-  {#if locked}<p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
+  {#if locked && !readOnly}<p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
   {#if error}<Notice class="px-2 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
 {/snippet}
 
@@ -680,21 +685,21 @@
           <div class="min-w-0">
             {#if cell.kind === "mismatch"}
               <NotesDatabaseMismatchCell pageId={row.id} propertyId={column.id} storedType={cell.storedType}
-                disabled={savingIds.has(column.id)} onSettled={refresh} />
+                disabled={readOnly || savingIds.has(column.id)} onSettled={refresh} />
             {:else if column.type === "relation"}
-              <NotesDatabaseRowPageRelationValue {row} {column} rowIndex={index} columnIndex={0} disabled={savingIds.has(column.id)}
+              <NotesDatabaseRowPageRelationValue {row} {column} rowIndex={index} columnIndex={0} disabled={readOnly || savingIds.has(column.id)}
                 sourceName={sourceTitle(relationDataSources.find((source) => source.id === column.relationDataSourceId))}
                 onSave={(relationIds) => { error = null; return writeValue(column, relationIds); }}
                 onCreate={(title) => createRelationTarget(column, title)}
                 onNavigate={(event, rowIndex) => navigate(event, rowIndex)} {onOpenPage} />
             {:else if column.type === "select" || column.type === "status" || column.type === "multi_select"}
-              <NotesDatabaseRowPageOptionValue {row} {column} rowIndex={index} columnIndex={0} options={notesDataSourceVisibleOptions(property)}
+              <NotesDatabaseRowPageOptionValue {row} {column} rowIndex={index} columnIndex={0} options={notesDataSourceVisibleOptions(property)} disabled={readOnly}
                 onSave={(value) => saveValue(column, value)}
                 onCreate={locked || column.type === "status" ? undefined : (name) => editOptions(property.id, (target) => notesDataSourceAddOption(target, name))}
                 onNavigate={(event, rowIndex) => navigate(event, rowIndex)} onEditingChange={(editing) => trackEditing(column.id, editing)} />
             {:else}
               <NotesDatabasePropertyEditor {row} {column} rowIndex={index} columnIndex={0} variant="page"
-                value={notesDatabaseTableCellEditValue(row, column)} disabled={savingIds.has(column.id)}
+                value={notesDatabaseTableCellEditValue(row, column)} disabled={readOnly || savingIds.has(column.id)}
                 onSave={(value) => saveValue(column, value)} onNavigate={(event, rowIndex) => navigate(event, rowIndex)}
                 onEditingChange={(editing) => trackEditing(column.id, editing)} onRunButton={() => { void runButton(column); }} />
             {/if}
@@ -725,7 +730,7 @@
     </div>
     {#if error}<Notice class="px-1.5 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
     <NotesDatabaseRowPageRelations {dataSourceId} sourceName={sourceTitle(context.schema.data_source)} {row}
-      hierarchy={context.hierarchy} parent={context.parent} subitems={context.children} {onOpenPage}
+      hierarchy={context.hierarchy} parent={context.parent} subitems={context.children} {readOnly} {onOpenPage}
       onSetParent={setParent} onCreateParent={createParent} onLinkSubitem={linkSubitem} onUnlinkSubitem={unlinkSubitem}
       onCreateSubitem={createSubitem} />
   </section>

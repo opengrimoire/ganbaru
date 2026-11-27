@@ -2,10 +2,9 @@
 //! thread anchor that already has a creator is judged as a Write of it, so only its creator
 //! sends it again, and only a thread's creator or an editor places or moves its anchor.
 
-use ganbaru_sync_contracts::{
-    AccessLevel, Change, ChangeAction, Field, GroupValue, TableId, Value,
-};
+use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, Content, Field, Hlc, TableId};
 
+use super::super::authorization::{seal_at, view};
 use super::super::block_on;
 use super::super::notes::CREATED;
 use super::super::replica::{Replica, forge_changes, quoted, sealed_change};
@@ -16,8 +15,8 @@ use super::{
 use crate::manifest::vault::notes::{
     ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE,
 };
-use crate::scope::column_position;
 use crate::store::{HoldReason, StoreOutcome};
+use crate::test_support;
 
 /// The thread a commenter starts and anchors.
 const OWN_THREAD: &str = "thread-b";
@@ -34,20 +33,9 @@ const ANCHORS: &str = "SELECT thread_id || ':' || end_offset FROM notes_comment_
                        ORDER BY thread_id";
 
 /// `change` with each column of `columns` holding its paired value.
-fn rewritten(replica: &Replica, mut change: Change, columns: &[(&str, Field)]) -> Change {
+fn rewritten(replica: &Replica, change: Change, columns: &[(&str, Field)]) -> Change {
     let table = replica.engine.manifest().table(change.table).unwrap();
-    for (column, field) in columns {
-        let (group, index) = column_position(table, column).unwrap();
-        let value = change
-            .groups
-            .iter_mut()
-            .find(|value| value.group == group.id)
-            .unwrap();
-        let mut fields = value.value.fields().to_vec();
-        fields[index] = field.clone();
-        *value = GroupValue::new(change.table, group.id, Value::new(fields).unwrap());
-    }
-    change
+    test_support::rewritten(table, change, columns)
 }
 
 fn text(value: &str) -> Field {
@@ -326,8 +314,59 @@ fn only_the_threads_creator_or_an_editor_places_or_moves_its_anchor() {
 }
 
 #[test]
-#[ignore = "a Create whose context leaves out the row's creation is judged as a new row, and \
-            merge takes its editable groups by clock"]
+fn a_backdated_create_that_sees_another_persons_comment_is_still_held() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (alice, mut writer) = member(&mut anchor, 0x8c, 1, commenting).await;
+        let alice_id = alice.public_key().contact_id();
+        writer.exec(&comment_sql(COMMENT, &alice_id, "mine")).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+        let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8d, 2).await;
+        let mut follower = Replica::new(3, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        // The forger saw the comment, so a clock before its creation changes nothing: the
+        // creator is the original's, whatever clock the forged Create claims.
+        let original =
+            sealed_change(&mut writer, COMMENTS_TABLE, COMMENT, ChangeAction::Create).await;
+        let forged = rewritten(
+            &anchor,
+            original,
+            &[
+                ("created_by", text(&bob_id)),
+                ("plain_text", text("forged")),
+            ],
+        );
+        let previous = forger.own_ops().await.pop().unwrap();
+        let revision = view(&mut forger).await.revision;
+        let operation = seal_at(
+            &previous,
+            &forger.identity.key,
+            Content::Changes(vec![forged]),
+            revision,
+            Hlc::new(1, 0),
+        );
+        let mine = format!("{COMMENT}:mine:{alice_id}");
+        for replica in [&mut anchor, &mut follower] {
+            assert_eq!(deliver(replica, &operation).await, 1);
+            let bodies = texts(replica, BODIES).await;
+            assert!(bodies.contains(&mine), "{bodies:?}");
+        }
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+/// A forged Create that leaves the row's creation out of its context, at any clock, is judged as
+/// a new row and merged against the original. The two cases a merge rule would have to tell
+/// apart are the same data: this one, and an honest Create by Bob concurrent with Alice's forged
+/// Create of his row that leaves Bob's creation out. Only a row key that commits to its
+/// creating person, as reaction keys do, closes it, which the domains that mint the keys own.
+#[test]
+#[ignore = "an unseen forged Create of a random-key row bound to its creator takes its groups \
+            by clock, and the forger chooses both its context and its clock"]
 fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
     block_on(async {
         let mut anchor = Replica::anchor(0, SALT).await;

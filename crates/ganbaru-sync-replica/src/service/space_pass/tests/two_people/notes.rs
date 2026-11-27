@@ -832,6 +832,186 @@ fn notes_page_commenter_writes_only_its_own_comments() {
     });
 }
 
+/// The Create of `id` in `table` that a writer of `device` sealed in `space`.
+async fn sealed_create(
+    device: &Device,
+    space: SpaceId,
+    table: ganbaru_sync_contracts::TableId,
+    id: &str,
+) -> ganbaru_sync_contracts::Change {
+    let envelopes: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT envelope FROM sync_ops WHERE space_id = ? ORDER BY seq")
+            .bind(space.as_bytes().as_slice())
+            .fetch_all(&device.pool)
+            .await
+            .expect("read operations");
+    envelopes
+        .iter()
+        .filter_map(|bytes| {
+            ganbaru_sync_contracts::Envelope::decode(bytes)
+                .ok()?
+                .operation()
+                .ok()
+        })
+        .filter_map(|operation| match operation.content {
+            ganbaru_sync_contracts::Content::Changes(changes) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .find(|change| {
+            change.table == table
+                && change.row.as_str() == id
+                && change.action == ganbaru_sync_contracts::ChangeAction::Create
+        })
+        .expect("the sealed Create")
+}
+
+/// The newest operation `writer` sealed in `space` on `device`, with its sequence.
+async fn last_operation(
+    device: &Device,
+    space: SpaceId,
+    writer: ganbaru_sync_contracts::WriterId,
+) -> (u64, Vec<u8>) {
+    let (seq, envelope): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT seq, envelope FROM sync_ops WHERE space_id = ? AND writer_id = ?
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .fetch_one(&device.pool)
+    .await
+    .expect("read the writer's last operation");
+    (u64::try_from(seq).expect("sequence"), envelope)
+}
+
+/// A modified client that saw Alice's comment sends its Create again in Bob's name with Bob's
+/// words, sealed by Bob's own writer: Alice's replica holds it invalid and keeps the comment as
+/// she wrote it.
+#[test]
+fn notes_forged_create_of_a_seen_comment_is_held() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+        })
+        .await;
+        comment(
+            &alice.device,
+            ALICE_COMMENT,
+            Some(ROOT_BLOCK),
+            None,
+            "Alice asks",
+        )
+        .await;
+        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+        let space = inviter.space();
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let alice_id = alice.key().public_key().contact_id();
+        let bob_id = bob.key().public_key().contact_id();
+        let ctx = SpaceContext {
+            space,
+            person_key: alice.key().public_key(),
+        };
+
+        // Bob's honest reply reaches Alice, so his last operation saw her comment.
+        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
+        settle_until(alice, &bob, "Bob's honest reply reaching Alice", || async {
+            alice.device.count("notes_comments", BOB_REPLY).await == 1
+        })
+        .await;
+        settle(alice, &bob).await;
+
+        let comments = ganbaru_sync::manifest::vault::notes::COMMENTS_TABLE;
+        let original = sealed_create(&alice.device, space, comments, ALICE_COMMENT).await;
+        let engine = Engine::vault();
+        let table = engine
+            .manifest()
+            .table(comments)
+            .expect("the comments table");
+        let forged = ganbaru_sync::test_support::rewritten(
+            table,
+            original,
+            &[
+                ("created_by", ganbaru_sync_contracts::Field::Text(bob_id)),
+                (
+                    "plain_text",
+                    ganbaru_sync_contracts::Field::Text("Bob rewrites".to_owned()),
+                ),
+            ],
+        );
+        let writer = {
+            let mut state = bob.device.state.lock().await;
+            let space = state.spaces.states.get_mut(&space);
+            space
+                .and_then(|space| space.writer.as_mut())
+                .expect("Bob's shared writer")
+                .id()
+        };
+        let (seq, previous) = last_operation(&bob.device, space, writer).await;
+        let revision = {
+            let mut conn = acquire(&bob.device.pool).await.expect("connection");
+            engine
+                .authorization(&mut conn, &ctx)
+                .await
+                .expect("authorization")
+                .expect("the space has a log")
+                .revision
+        };
+        let operation = {
+            let mut state = bob.device.state.lock().await;
+            let writer = state
+                .spaces
+                .states
+                .get_mut(&space)
+                .and_then(|space| space.writer.as_mut())
+                .expect("Bob's shared writer");
+            ganbaru_sync::test_support::seal_after(
+                &previous,
+                writer.local().key,
+                ganbaru_sync_contracts::Content::Changes(vec![forged]),
+                revision,
+                crate::now_ms().expect("clock"),
+            )
+        };
+
+        {
+            let mut conn = acquire(&alice.device.pool).await.expect("connection");
+            let stored = engine
+                .store(&mut conn, &ctx, &operation, crate::now_ms().expect("clock"))
+                .await
+                .expect("store the forged operation");
+            assert!(
+                matches!(stored, ganbaru_sync::StoreOutcome::Stored { .. }),
+                "{stored:?}"
+            );
+        }
+        for _ in 0..3 {
+            alice.device.pass().await;
+        }
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM sync_ops WHERE space_id = ? AND writer_id = ? AND seq = ?",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(writer.as_bytes().as_slice())
+        .bind(i64::try_from(seq + 1).expect("sequence"))
+        .fetch_one(&alice.device.pool)
+        .await
+        .expect("read the forged operation");
+        assert_eq!(state, "held", "Alice's replica holds the forged Create");
+        let kept: (String, String) =
+            sqlx::query_as("SELECT plain_text, created_by FROM notes_comments WHERE id = ?")
+                .bind(ALICE_COMMENT)
+                .fetch_one(&alice.device.pool)
+                .await
+                .expect("read Alice's comment");
+        assert_eq!(kept, ("Alice asks".to_owned(), alice_id));
+    });
+}
+
 /// A shared folder, opened only for tests, carries its pages to a person without the project
 /// but not the folders themselves, and a viewer's comment never lands; the project, a sibling
 /// folder, and the private page stay home.

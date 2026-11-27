@@ -1677,6 +1677,15 @@ fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
                 Err(rejection)
             );
         }
+        assert_eq!(
+            anchor
+                .engine
+                .space_parent(&mut anchor.conn, &child.ctx)
+                .await
+                .unwrap(),
+            None,
+            "a refused link sets no parent"
+        );
 
         propose_in_child(
             &mut anchor,
@@ -1686,6 +1695,25 @@ fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
         )
         .await
         .unwrap();
+        assert_eq!(
+            anchor
+                .engine
+                .space_parent(&mut anchor.conn, &child.ctx)
+                .await
+                .unwrap(),
+            Some(SpaceParent {
+                parent: parent.ctx.space,
+                membership: inherit,
+            })
+        );
+        assert_eq!(
+            anchor
+                .engine
+                .space_parent(&mut anchor.conn, &parent.ctx)
+                .await
+                .unwrap(),
+            None
+        );
         assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
         assert_eq!(
             person_row(&mut anchor, space, &holder).await,

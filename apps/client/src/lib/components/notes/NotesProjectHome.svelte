@@ -52,24 +52,11 @@
     type NotesNavigationReorderPlacement,
     type NotesNavigationReorderRow,
   } from "$lib/notes/navigation/reorder";
-  import {
-    confirmSpaceCopy,
-    IDLE_SPACE_COPY,
-    retrySpaceCopyTrash,
-    settleSpaceCopy,
-    settleSpaceCopyTrash,
-    spaceCopyAudience,
-    startSpaceCopy,
-    type NotesSpaceCopy,
-    type SpaceCopySide,
-  } from "$lib/notes/navigation/space-copy";
-  import { getNotesPageMoveSpaces, type NotesMoveSpaces } from "$lib/api/notes";
-  import { indexSharedScopes } from "$lib/components/sharing/shared-scopes-model";
-  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
   import ShareDialogHost from "$lib/components/sharing/ShareDialogHost.svelte";
   import type { ScopeRef } from "$lib/api/collaboration";
   import { notesPageMoveTargets } from "$lib/notes/pages/move";
   import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
+  import type { NotesPageMoveOutcome } from "$lib/stores/notes/page-actions";
   import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
   import { notesPageContainingFolderId } from "$lib/notes/navigation/hierarchy-menu";
   import { notesPageTitle } from "$lib/notes/pages/title";
@@ -450,11 +437,10 @@
     const previousTops = navigationRowTops();
     const requestedProjectId = projectId;
     try {
-      if (source.kind === "page" && await offerSpaceCopy(source.id, navigationPageDestination(target))) {
+      if (await moveNavigationItem(source, target) === "offeredCopy") {
         returnNavigationDragCard();
         return;
       }
-      await moveNavigationItem(source, target);
     } catch (error: unknown) {
       navigationDragFailure = {
         projectId: requestedProjectId,
@@ -683,38 +669,11 @@
     returnNavigationDragCard();
   }
 
-  /** Where a page dropped on `target` would go, as a page move names it. */
-  function navigationPageDestination(target: NotesNavigationDropTarget): NotesMovePageRequest {
-    if (target.kind === "page") return { parent: { type: "page_id", page_id: target.id }, folder_id: null };
-    return { parent: { type: "workspace", workspace: true }, folder_id: target.kind === "folder" ? target.id : null };
-  }
-
-  /**
-   * Whether moving page `pageId` to `destination` would carry it into another space, and if so asks the person to
-   * confirm a copy instead. A space that cannot be confirmed rejects, so the drop fails closed.
-   */
-  async function offerSpaceCopy(pageId: string, destination: NotesMovePageRequest): Promise<boolean> {
-    sharedScopes.start();
-    const spaces = await getNotesPageMoveSpaces(pageId, destination);
-    if (spaces === null) return false;
-    const page = projectPages.find((candidate) => candidate.id === pageId) ?? null;
-    spaceCopyToken += 1;
-    spaceCopy = confirmSpaceCopy(
-      spaceCopyToken,
-      pageId,
-      page ? notesPageTitle(page, t("notes.untitled")) : t("notes.untitled"),
-      destination,
-      spaces,
-    );
-    return true;
-  }
-
-  /** Moves a page from its Move to menu, or offers a copy when the destination is in another space. */
+  /** Moves a page from its Move to menu; a destination in another space turns into the copy offer. */
   async function movePageFromMenu(pageId: string, destination: NotesMovePageRequest): Promise<void> {
     const requestedProjectId = projectId;
     navigationDragFailure = null;
     try {
-      if (await offerSpaceCopy(pageId, destination)) return;
       if (destination.parent.type === "workspace") {
         await notes.movePageToFolder(pageId, destination.folder_id);
       } else {
@@ -728,81 +687,30 @@
     }
   }
 
-  /** Copies the page, then sends the original to Trash; each step that fails waits in place for a retry. */
-  async function runSpaceCopy(): Promise<void> {
-    const started = startSpaceCopy(spaceCopy);
-    if (started.phase !== "copying") return;
-    spaceCopy = started;
-    let copyId: string;
-    try {
-      copyId = await notes.copyPageTo(started.pageId, started.destination);
-    } catch (error: unknown) {
-      spaceCopy = settleSpaceCopy(spaceCopy, started.token, {
-        ok: false,
-        failure: notesFailure(error, t("notes.spaceCopyFailed")),
-      });
-      return;
-    }
-    spaceCopy = settleSpaceCopy(spaceCopy, started.token, { ok: true, value: copyId });
-    await trashSpaceCopyOriginal();
-  }
-
-  async function trashSpaceCopyOriginal(): Promise<void> {
-    const trashing = retrySpaceCopyTrash(spaceCopy);
-    if (trashing.phase !== "trashing") return;
-    spaceCopy = trashing;
-    try {
-      await notes.trashPage(trashing.pageId);
-      spaceCopy = settleSpaceCopyTrash(spaceCopy, trashing.token, { ok: true, value: undefined });
-    } catch (error: unknown) {
-      spaceCopy = settleSpaceCopyTrash(spaceCopy, trashing.token, {
-        ok: false,
-        failure: notesFailure(error, t("notes.spaceCopyTrashFailed")),
-      });
-    }
-  }
-
-  function spaceCopySideName(side: SpaceCopySide): string {
-    return side.kind === "shared" && side.title ? side.title : t("notes.spaceCopyUnnamedSpace");
-  }
-
-  /** The confirmation text: who loses access with the original, who gains it with the copy, and what stays behind. */
-  function spaceCopyMessage(spaces: NotesMoveSpaces): string {
-    const { leaving, entering } = spaceCopyAudience(indexSharedScopes(sharedScopes.roots), spaces);
-    const lines: string[] = [];
-    if (leaving.kind === "shared" && leaving.otherPeople > 0) {
-      lines.push(t("notes.spaceCopyLeaving", spaceCopySideName(leaving), leaving.otherPeople));
-    }
-    lines.push(entering.kind === "shared"
-      ? t("notes.spaceCopyEntering", spaceCopySideName(entering), entering.otherPeople)
-      : t("notes.spaceCopyEnteringPersonal"));
-    lines.push(t("notes.spaceCopyNotCarried"));
-    return lines.join("\n");
-  }
-
+  /** Moves a dragged row; a page dropped into another space resolves "offeredCopy" so its card returns. */
   async function moveNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
-  ): Promise<void> {
+  ): Promise<NotesPageMoveOutcome> {
     if (source.kind === "folder") {
       await notes.moveFolder(source.id, target.kind === "folder" ? target.id : null);
       if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
-      return;
+      return "moved";
     }
     if (target.kind === "page") {
-      await notes.movePage(
+      return notes.movePage(
         source.id,
         { type: "page_id", page_id: target.id },
         { preserveSelection: true },
       );
-      return;
     }
-    await notes.movePageToFolder(
+    const outcome = await notes.movePageToFolder(
       source.id,
       target.kind === "folder" ? target.id : null,
       { preserveSelection: true },
     );
-    if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    if (outcome === "moved" && target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    return outcome;
   }
 
   let search = $state("");
@@ -822,13 +730,13 @@
   let folderRenameRequestId = $state(0);
   let folderActionFailure = $state.raw<ProjectNotesFailure | null>(null);
   let navigationDragFailure = $state.raw<ProjectNotesFailure | null>(null);
-  const sharedScopes = getSharedScopes();
-  let spaceCopy = $state.raw<NotesSpaceCopy>(IDLE_SPACE_COPY);
-  let spaceCopyToken = 0;
   /** The Share dialog opened from a row menu, beside the row it was opened from. */
   let rowShare = $state.raw<{ scope: ScopeRef; title: string; anchor: HTMLElement | null } | null>(null);
   const folderActionError = $derived(projectFailure(folderActionFailure, projectId));
   const navigationDragError = $derived(projectFailure(navigationDragFailure, projectId));
+  /** A page opened from this home that failed to open, kept with the project it was opened in so Retry reopens it. */
+  let pageOpenFailure = $state.raw<(ProjectNotesFailure & { pageId: string }) | null>(null);
+  const pageOpenError = $derived(pageOpenFailure && pageOpenFailure.projectId === projectId ? pageOpenFailure : null);
   let draggingNavigationItem = $state<NotesNavigationDragItem | null>(null);
   let navigationDropTarget = $state.raw<NotesNavigationDropTarget | null>(null);
   let navigationDropResolution = $state<NotesNavigationDropResolution | null>(null);
@@ -1030,11 +938,10 @@
     pendingArchivePage = null;
     pendingTrashPage = null;
     pendingDeleteFolder = null;
-    if (spaceCopy.phase === "confirming") spaceCopy = IDLE_SPACE_COPY;
   }
 
   $effect(() => {
-    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder || spaceCopy.phase === "confirming") {
+    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) {
       requestConfirmDialog();
     }
   });
@@ -1073,8 +980,14 @@
     if (!(await onBeforeDocumentNavigation())) return;
     if (notes.viewMode === "archive") notes.closeArchive();
     if (notes.viewMode === "trash") notes.closeTrash();
-    void notes.selectPage(pageId, { openMode: "full" }).catch((error) => {
-      console.error("open Notes page failed", error);
+    const requestedProjectId = projectId;
+    pageOpenFailure = null;
+    void notes.selectPage(pageId, { openMode: "full" }).catch((error: unknown) => {
+      pageOpenFailure = {
+        projectId: requestedProjectId,
+        pageId,
+        failure: notesFailure(error, t("notes.pageOpenFailed")),
+      };
     });
     closePanel();
   }
@@ -1477,18 +1390,14 @@
   {#if navigationDragError}
     <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={navigationDragError.message} copy={navigationDragError.detail} />
   {/if}
-  {#if spaceCopy.phase === "copyFailed" || spaceCopy.phase === "trashFailed"}
-    {@const failure = spaceCopy.failure}
+  {#if pageOpenError}
+    {@const failedPageId = pageOpenError.pageId}
     <Notice
       class="shrink-0 px-3 py-2 text-[0.8rem]"
-      message={failure.message}
-      copy={failure.detail}
-      onRetry={() => {
-        return spaceCopy.phase === "copyFailed" ? runSpaceCopy() : trashSpaceCopyOriginal();
-      }}
-      onDismiss={() => {
-        spaceCopy = IDLE_SPACE_COPY;
-      }}
+      message={pageOpenError.failure.message}
+      copy={pageOpenError.failure.detail}
+      onRetry={() => selectPrimaryPage(failedPageId)}
+      onDismiss={() => { pageOpenFailure = null; }}
     />
   {/if}
 
@@ -1723,7 +1632,7 @@
   {/key}
 {/if}
 
-{#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder || spaceCopy.phase === "confirming"}
+{#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder}
   {#if confirmDialogLoadState?.status === "ready" && confirmDialogLoadState.component.kind === "confirm-dialog"}
     {@const ConfirmDialog = confirmDialogLoadState.component.component}
     {#if pendingArchivePage}
@@ -1746,19 +1655,6 @@
         onConfirm={confirmTrashPage}
         onCancel={() => {
           pendingTrashPage = null;
-        }}
-      />
-    {:else if spaceCopy.phase === "confirming"}
-      <ConfirmDialog
-        title={t("notes.spaceCopyTitle", spaceCopy.title)}
-        message={spaceCopyMessage(spaceCopy.spaces)}
-        confirmLabel={t("notes.spaceCopyConfirm")}
-        cancelLabel={t("common.cancel")}
-        onConfirm={() => {
-          void runSpaceCopy();
-        }}
-        onCancel={() => {
-          spaceCopy = IDLE_SPACE_COPY;
         }}
       />
     {:else if pendingDeleteFolder}

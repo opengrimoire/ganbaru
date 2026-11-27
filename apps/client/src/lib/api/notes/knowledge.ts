@@ -1,7 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { SHARED_SCOPE_KINDS, type ScopeRef } from "$lib/api/collaboration";
 import { ensureDbUrl } from "$lib/api/db";
-import { readArray, readEnum, readRecord, readString } from "$lib/utils/readers";
+import {
+  readArray,
+  readEnum,
+  readNonNegativeSafeInteger,
+  readNullable,
+  readRecord,
+  readString,
+} from "$lib/utils/readers";
 import {
   mapNotesBacklinkDto,
   mapNotesPageBreadcrumbItemDto,
@@ -140,19 +147,60 @@ function readSharedRoots(value: unknown, label: string): ScopeRef[] {
   });
 }
 
-/** The spaces a page move would leave and enter, as their shared roots; an empty side is the personal space. */
+/** A shared space as the copy confirmation names it. */
+export interface NotesMoveSpaceSummary {
+  /** The shared root's title, null when it is empty or not held. */
+  title: string | null;
+  /** How many people other than this person hold active access. */
+  otherPeople: number;
+}
+
+/** A page shared on its own inside the page being copied. */
+export interface NotesSharedSubpage {
+  pageId: string;
+  title: string | null;
+}
+
+/** Whether the copy a move across spaces turns into may be offered. */
+export const NOTES_COPY_VERDICTS = ["allowed", "notPermitted", "sharedSubpages"] as const;
+export type NotesCopyVerdict = (typeof NOTES_COPY_VERDICTS)[number];
+
+/** What a page move across spaces would change; a null or empty side is the personal space. */
 export interface NotesMoveSpaces {
   from: ScopeRef[];
   to: ScopeRef[];
+  leaving: NotesMoveSpaceSummary | null;
+  entering: NotesMoveSpaceSummary | null;
+  verdict: NotesCopyVerdict;
+  sharedSubpages: NotesSharedSubpage[];
+}
+
+function readSpaceSummary(value: unknown, label: string): NotesMoveSpaceSummary {
+  const record = readRecord(value, label);
+  return {
+    title: readNullable(record.title, `${label}.title`, readString),
+    otherPeople: readNonNegativeSafeInteger(record.otherPeople, `${label}.otherPeople`),
+  };
 }
 
 /** Reads the answer of `notes_page_move_spaces`: null when the move stays in its space. */
 export function parseNotesMoveSpaces(value: unknown): NotesMoveSpaces | null {
   if (value === null) return null;
-  const record = readRecord(value, "notes_page_move_spaces");
+  const label = "notes_page_move_spaces";
+  const record = readRecord(value, label);
   return {
-    from: readSharedRoots(record.from, "notes_page_move_spaces.from"),
-    to: readSharedRoots(record.to, "notes_page_move_spaces.to"),
+    from: readSharedRoots(record.from, `${label}.from`),
+    to: readSharedRoots(record.to, `${label}.to`),
+    leaving: readNullable(record.leaving, `${label}.leaving`, readSpaceSummary),
+    entering: readNullable(record.entering, `${label}.entering`, readSpaceSummary),
+    verdict: readEnum(record.verdict, NOTES_COPY_VERDICTS, `${label}.verdict`),
+    sharedSubpages: readArray(record.sharedSubpages, `${label}.sharedSubpages`, (item, itemLabel) => {
+      const subpage = readRecord(item, itemLabel);
+      return {
+        pageId: readString(subpage.pageId, `${itemLabel}.pageId`),
+        title: readNullable(subpage.title, `${itemLabel}.title`, readString),
+      };
+    }),
   };
 }
 
@@ -166,6 +214,14 @@ export async function getNotesPageMoveSpaces(
 ): Promise<NotesMoveSpaces | null> {
   const dbUrl = await ensureDbUrl();
   return parseNotesMoveSpaces(await invoke<unknown>("notes_page_move_spaces", { dbUrl, pageId, request }));
+}
+
+/** Whether moving block `blockId` into page `pageId` would carry it into another space, which the guard refuses. */
+export async function getNotesBlockMoveCrossesSpaces(blockId: string, pageId: string): Promise<boolean> {
+  const dbUrl = await ensureDbUrl();
+  const value = await invoke<unknown>("notes_block_move_crosses_spaces", { dbUrl, blockId, pageId });
+  if (typeof value !== "boolean") throw new Error("notes_block_move_crosses_spaces returned a non-boolean payload");
+  return value;
 }
 
 export async function searchNotes(

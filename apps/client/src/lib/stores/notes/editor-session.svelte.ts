@@ -58,6 +58,11 @@ import { createNotesSidebarController } from "./sidebar.svelte";
 import { createNotesPageTemplatesController } from "./page-templates.svelte";
 import { createNotesFoldersController } from "./folders.svelte";
 import { createNotesPageActions } from "./page-actions";
+import {
+  offerNotesBlockSpaceMove,
+  offerNotesPageSpaceCopy,
+  type NotesSpaceCopyActions,
+} from "./space-copy.svelte";
 import { notesHeldEditNotice, notesRemovedHeldEditNotice } from "./held-edit-notice.svelte";
 import { notesBlockUpdateText } from "$lib/notes/conflicts/presentation";
 import { BLOCK_HYDRATION_LIMIT, createNotesHydrationController } from "./hydration";
@@ -1296,7 +1301,27 @@ export function createNotesEditorStore(
     requestPageLoadFocus: () => requestPageLoadFocus(),
   });
 
+  /** The session work a copy across spaces offered from this session runs through. */
+  const spaceCopyActions: NotesSpaceCopyActions = {
+    copy: (pageId, destination) => pageActions.copyPageTo(pageId, destination),
+    trash: (pageId) => pageActions.trashPage(pageId),
+    select: (pageId) => selectPage(pageId),
+    readProjectId: () => projects.selectedProjectId,
+  };
+
+  function spaceCopyPageTitle(pageId: string): string {
+    const page = allPages.find((candidate) => candidate.id === pageId)
+      ?? pages.find((candidate) => candidate.id === pageId);
+    return (page ? notesPageTitle(page) : "") || getLocalization().t("notes.untitled");
+  }
+
   const pageActions = createNotesPageActions({
+    offerSpaceCopy: (pageId, destination) => offerNotesPageSpaceCopy({
+      pageId,
+      title: spaceCopyPageTitle(pageId),
+      destination,
+      actions: spaceCopyActions,
+    }),
     readSelectedPageId: () => pageSession.selectedPageId,
     readPages: () => pages,
     readAllPages: () => allPages,
@@ -1348,6 +1373,12 @@ export function createNotesEditorStore(
   });
 
   const blockActions = createNotesBlockActions({
+    offerBlockSpaceMove: (block, pageId) => offerNotesBlockSpaceMove({
+      blockId: block.id,
+      pageId,
+      childPageTitle: block.type === "child_page" ? spaceCopyPageTitle(block.id) : null,
+      actions: spaceCopyActions,
+    }),
     readCanonicalRevision,
     reconcileCanonicalBlocks: undoController.reconcileCanonicalBlocks,
     reconcileCompoundUndo: undoController.reconcileCompoundUndo,

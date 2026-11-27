@@ -172,6 +172,8 @@
   let coverPosition = $state<{ pageId: string; cover: Exclude<CoverValue, { type: "design" }>; focal: NotesCoverFocalPoint } | null>(null);
   let coverPositionSaving = $state(false);
   let coverPositionError = $state<NotesFailure | null>(null);
+  /** A Move to choice from the page menu that failed, for the page it was made on. */
+  let pageMoveFailure = $state.raw<{ pageId: string; failure: NotesFailure } | null>(null);
   let coverStatus = $state<"loading" | "ready" | "error">("loading");
   let repositionButton: HTMLButtonElement | null = $state(null);
   let coverBanner: HTMLDivElement | null = $state(null);
@@ -1039,20 +1041,32 @@
     closePageMenu();
   }
 
+  /** Runs a Move to choice and keeps its failure beside the title of the page it was for. */
+  async function runPageMove(pageId: string, move: () => Promise<unknown>): Promise<void> {
+    pageMoveFailure = null;
+    try {
+      await move();
+    } catch (error: unknown) {
+      pageMoveFailure = { pageId, failure: notesFailure(error, t("notes.navigationMoveFailed")) };
+    }
+  }
+
   function moveToTarget(targetKey: string): void {
     if (!page) return;
+    const pageId = page.id;
     const target = moveTargets.find((candidate) => candidate.key === targetKey);
     if (!target) return;
     closePageMenu();
-    void notes.movePage(page.id, target.parent);
+    void runPageMove(pageId, () => notes.movePage(pageId, target.parent));
   }
 
   function moveToFolderTarget(targetKey: string): void {
     if (!page) return;
+    const pageId = page.id;
     const target = folderMoveTargets.find((candidate) => candidate.key === targetKey);
     if (!target) return;
     closePageMenu();
-    void notes.movePageToFolder(page.id, target.folderId);
+    void runPageMove(pageId, () => notes.movePageToFolder(pageId, target.folderId));
   }
 
   function confirmArchivePage(): void {
@@ -1857,6 +1871,14 @@
               if (pageAccess.edit) void saveTitle();
             }}
           />
+          {#if page && pageMoveFailure?.pageId === page.id}
+            <Notice
+              class="mt-2 text-sm"
+              message={pageMoveFailure.failure.message}
+              copy={pageMoveFailure.failure.detail}
+              onDismiss={() => { pageMoveFailure = null; }}
+            />
+          {/if}
           {#if page && pageRoots?.pageId === page.id && pageRoots.phase === "failed"}
             {@const failure = pageRoots.failure}
             <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) readPageRoots(page.id); }} />

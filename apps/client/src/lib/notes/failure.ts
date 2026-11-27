@@ -1,4 +1,15 @@
-import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
+import { translate, type TranslationKey } from "$lib/i18n/translator.svelte";
+import { localizedErrorText, technicalErrorDetail } from "$lib/i18n/user-errors";
+import { notesRefusalCode, type NotesRefusalCode } from "./refusals";
+
+/** The localized text each Notes guard refusal shows in place of the failed action's message. */
+const REFUSAL_MESSAGES = {
+  not_permitted: "notes.refusedNotPermitted",
+  unresolved: "notes.refusedUnresolved",
+  no_identity: "notes.refusedNoIdentity",
+  across_spaces: "notes.refusedAcrossSpaces",
+  shared_subpages: "notes.refusedSharedSubpages",
+} as const satisfies Record<NotesRefusalCode, TranslationKey>;
 
 /** A Notes failure ready to show: a localized message and optional technical detail for copying. */
 export interface NotesFailure {
@@ -12,10 +23,13 @@ export interface NotesFailure {
  * Describes a caught failure for display.
  *
  * @param error Any thrown or rejected value.
- * @param fallback Localized message for the failed action, used unless the error carries localized text.
+ * @param fallback Localized message for the failed action, used unless the error carries localized text or is a
+ * Notes guard refusal, which shows its own localized reason.
  */
 export function notesFailure(error: unknown, fallback: string): NotesFailure {
-  return { message: userErrorMessage(error, fallback), detail: technicalErrorDetail(error) ?? undefined };
+  const refusal = notesRefusalCode(error);
+  const message = localizedErrorText(error) ?? (refusal ? translate(REFUSAL_MESSAGES[refusal]) : fallback);
+  return { message, detail: technicalErrorDetail(error) ?? undefined };
 }
 
 /** Detail recorded when a failure carries no text, so a stored failure stays present. */

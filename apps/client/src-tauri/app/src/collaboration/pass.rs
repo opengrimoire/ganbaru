@@ -8,7 +8,9 @@
 //! Everything the relay returns is hostile. A message reaches routing only through
 //! [`MailboxInbox::admit`], and every route checks the body against the stores again: contact
 //! requests under the LAN rules, invitations against the sender's standing, acceptances against
-//! the ledger, and checkpoint grants against the open joins in the sync service.
+//! the ledger, and checkpoint grants against the open joins in the sync service. Child
+//! enrollment requests pass the sync service's child enrollment gate on the anchor, and child
+//! checkpoint grants are checked against the children the device asked for.
 
 use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
@@ -18,8 +20,10 @@ use crate::contacts::store::{self, ContactState, TrustGrant};
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::{
     CollaborationRecords, JoinStatus, Receipt, SenderStanding, ShareableScopes, SignedAcceptance,
-    acceptance_message, checkpoint_grant_message, read_acceptance,
+    acceptance_message, checkpoint_grant_message, child_enroll_request_message, read_acceptance,
 };
+#[cfg(desktop)]
+use ganbaru_collaboration::{child_checkpoint_grant_message, read_child_enroll_request};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::DeviceCertificate;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
@@ -94,6 +98,7 @@ pub(crate) async fn run(
             }
         }
     }
+    send_child_enroll_requests(context).await;
     changed |= resend_acceptances(context).await?;
     changed |= super::codes::redeliver_invitations(context).await?;
     changed |= super::transfer::carry_out_transfers(context).await?;
@@ -222,11 +227,88 @@ pub(super) async fn route(
             );
             Ok(false)
         }
-        MailboxMessageKind::EnrollmentRequest
-        | MailboxMessageKind::ApprovalNotice
-        | MailboxMessageKind::ChildEnrollRequest
-        | MailboxMessageKind::ChildCheckpointGrant => Ok(false),
+        MailboxMessageKind::ChildEnrollRequest => {
+            serve_child_enrollment(context, message).await?;
+            Ok(false)
+        }
+        MailboxMessageKind::ChildCheckpointGrant => {
+            context
+                .runtime
+                .deliver_child_checkpoint_grant(message.clone())?;
+            context.runtime.sync_now();
+            Ok(false)
+        }
+        MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
     }
+}
+
+/// Seals each child enrollment request the sync service queued into the mailbox of the person
+/// who anchors its parent space. A request that cannot be sent is logged and asked again by a
+/// later pass of the service.
+async fn send_child_enroll_requests(context: &PassContext<'_>) {
+    let now_ms = context.now.timestamp_millis();
+    for outgoing in context.runtime.take_child_enroll_requests() {
+        let sent = match child_enroll_request_message(&outgoing.request, now_ms) {
+            Ok(message) => {
+                deposit_for_contact(context.pool, context.key, &outgoing.anchor, &message).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = sent {
+            eprintln!("collaboration: send a child enrollment request: {error}");
+        }
+    }
+}
+
+/// Answers a child enrollment request a contact sent: the sync service runs it through the gate
+/// a request over the LAN meets, and only a request that passes gets a grant back. A refusal or
+/// a request that does not verify answers nothing, as a refused LAN request reveals nothing
+/// more than its rejection.
+#[cfg(desktop)]
+async fn serve_child_enrollment(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+) -> Result<(), String> {
+    let request = match read_child_enroll_request(message, context.now.timestamp_millis()) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("collaboration: child enrollment request refused: {error}");
+            return Ok(());
+        }
+    };
+    let served = tokio::time::timeout(
+        CHECKPOINT_UPLOAD_WAIT,
+        context.runtime.serve_child_enrollment(request),
+    )
+    .await
+    .map_err(|_| "the child enrollment did not finish in time".to_string())
+    .and_then(|served| served);
+    let grant = match served {
+        Ok(Some(grant)) => grant,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            eprintln!("collaboration: serve a child enrollment: {error}");
+            return Ok(());
+        }
+    };
+    let now_ms = Utc::now().timestamp_millis();
+    let answer = child_checkpoint_grant_message(&grant, context.key.public_key(), now_ms)
+        .map_err(|error| error.to_string())?;
+    if let Err(error) =
+        deposit_for_contact(context.pool, context.key, &message.sender, &answer).await
+    {
+        eprintln!("collaboration: send a child checkpoint grant: {error}");
+    }
+    Ok(())
+}
+
+/// A phone anchors no shared space, so it serves no child enrollment.
+#[cfg(mobile)]
+async fn serve_child_enrollment(
+    _context: &PassContext<'_>,
+    _message: &MailboxMessage,
+) -> Result<(), String> {
+    Ok(())
 }
 
 /// The sender's standing in the contacts store at `now`. A row whose trust does not decode

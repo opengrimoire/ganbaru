@@ -1,0 +1,923 @@
+//! Two people sharing Notes: Alice shares one page with its subpages, or one folder, and Bob
+//! joins through the same mailbox and checkpoint flow as a project. Content written through the
+//! Notes write paths moves both ways within what each grant allows, comments carry the person
+//! who wrote them, writes outside a grant never land on the other replica, and nothing about
+//! the pages, databases, project, or person name outside the share reaches Bob's vault or the
+//! shared space's sealed operations.
+
+use super::*;
+use ganbaru_sync_contracts::{RowKey, ScopeRoot};
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+const ROOT_PAGE: &str = "00000000-0000-4000-8000-00000000a001";
+const SUB_PAGE: &str = "00000000-0000-4000-8000-00000000a002";
+const PRIVATE_PAGE: &str = "00000000-0000-4000-8000-00000000a003";
+const ROOT_BLOCK: &str = "00000000-0000-4000-8000-00000000b001";
+const SUB_BLOCK: &str = "00000000-0000-4000-8000-00000000b002";
+const LATE_PAGE: &str = "00000000-0000-4000-8000-00000000a004";
+const LATE_BLOCK: &str = "00000000-0000-4000-8000-00000000b004";
+const PRIVATE_BLOCK: &str = "00000000-0000-4000-8000-00000000b003";
+const SHARED_DATABASE: &str = "00000000-0000-4000-8000-00000000d001";
+const SHARED_SOURCE: &str = "00000000-0000-4000-8000-00000000e001";
+const SHARED_VIEW: &str = "00000000-0000-4000-8000-00000000f001";
+const PRIVATE_DATABASE: &str = "00000000-0000-4000-8000-00000000d002";
+const PRIVATE_SOURCE: &str = "00000000-0000-4000-8000-00000000e002";
+const PRIVATE_VIEW: &str = "00000000-0000-4000-8000-00000000f002";
+const SHARED_ROW: &str = "00000000-0000-4000-8000-00000000c001";
+const SHARED_ROW_BLOCK: &str = "00000000-0000-4000-8000-00000000c101";
+const PRIVATE_ROW: &str = "00000000-0000-4000-8000-00000000c002";
+const PRIVATE_ROW_BLOCK: &str = "00000000-0000-4000-8000-00000000c102";
+const ALICE_COMMENT: &str = "00000000-0000-4000-8000-0000000c0001";
+const BOB_COMMENT: &str = "00000000-0000-4000-8000-0000000c0002";
+const BOB_REPLY: &str = "00000000-0000-4000-8000-0000000c0003";
+const FORGED_COMMENT: &str = "00000000-0000-4000-8000-0000000c0004";
+const NOTES_PROJECT: &str = "notes-project";
+const SHARED_FOLDER: &str = "00000000-0000-4000-8000-0000000f0001";
+const SUB_FOLDER: &str = "00000000-0000-4000-8000-0000000f0002";
+const PRIVATE_FOLDER: &str = "00000000-0000-4000-8000-0000000f0003";
+
+/// Text in the shared page itself, which Bob must receive: the positive control of every scan.
+const SHARED_MARKER: &str = "SHARED-BODY-MARKER-41c9";
+/// Titles, names, and text of rows outside the share.
+const PRIVATE_MARKERS: [&str; 6] = [
+    "PRIVATE-PAGE-MARKER-7f3a",
+    "PRIVATE-DATABASE-MARKER-2b81",
+    "PRIVATE-PROPERTY-MARKER-93de",
+    "PRIVATE-ROW-MARKER-5c07",
+    "PRIVATE-FOLDER-MARKER-d4e2",
+    "PRIVATE-PROJECT-MARKER-08aa",
+];
+/// The display name Alice's profile holds.
+const PERSON_MARKER: &str = "ALICE-NAME-MARKER-6e15";
+
+/// A Notes write request, built from the JSON a command receives.
+fn request<T: DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).expect("notes request")
+}
+
+fn text(content: &str) -> serde_json::Value {
+    json!({
+        "type": "text",
+        "text": { "content": content, "link": null },
+        "annotations": {
+            "bold": false, "italic": false, "strikethrough": false,
+            "underline": false, "code": false, "color": "default"
+        },
+        "plain_text": content,
+        "href": null
+    })
+}
+
+fn link(content: &str, page_id: &str) -> serde_json::Value {
+    let url = format!("http://localhost:1420/?view=notes#notes?page={page_id}");
+    let mut value = text(content);
+    value["text"]["link"] = json!({ "url": url });
+    value["href"] = json!(url);
+    value
+}
+
+fn page_mention(page_id: &str) -> serde_json::Value {
+    json!({
+        "type": "mention",
+        "mention": { "type": "page", "page": { "id": page_id } },
+        "annotations": {
+            "bold": false, "italic": false, "strikethrough": false,
+            "underline": false, "code": false, "color": "default"
+        },
+        "plain_text": "",
+        "href": format!("http://localhost:1420/?view=notes#notes?page={page_id}")
+    })
+}
+
+fn database_mention(database_id: &str) -> serde_json::Value {
+    let mut value = page_mention(database_id);
+    value["mention"] = json!({ "type": "database", "database": { "id": database_id } });
+    value
+}
+
+async fn set_paragraph(device: &Device, block: &str, rich_text: Vec<serde_json::Value>) {
+    if let Err(error) = ganbaru_notes::writes::update_block(
+        &device.pool,
+        block,
+        request(json!({
+            "type": "paragraph",
+            "paragraph": { "rich_text": rich_text, "color": "default" }
+        })),
+    )
+    .await
+    {
+        panic!("update block {block}: {error}");
+    }
+}
+
+async fn plain_text(device: &Device, block: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT plain_text FROM notes_blocks WHERE id = ?")
+        .bind(block)
+        .fetch_optional(&device.pool)
+        .await
+        .expect("read block text")
+}
+
+async fn create_page(
+    device: &Device,
+    page: &str,
+    block: &str,
+    title: &str,
+    parent: serde_json::Value,
+) {
+    ganbaru_notes::writes::create_page(
+        &device.pool,
+        request(json!({
+            "id": page,
+            "title": title,
+            "parent": parent,
+            "first_block_id": block,
+            "after_block_id": null,
+            "properties": null
+        })),
+    )
+    .await
+    .expect("create page");
+}
+
+async fn create_database(
+    device: &Device,
+    (database, source, view): (&str, &str, &str),
+    title: &str,
+    page: &str,
+    after: &str,
+) {
+    ganbaru_notes::databases::create_database(
+        &device.pool,
+        request(json!({
+            "id": database,
+            "data_source_id": source,
+            "view_id": view,
+            "title": title,
+            "parent": { "type": "page_id", "page_id": page },
+            "after_block_id": after,
+            "replace_block_id": null,
+            "icon": null,
+            "cover": null
+        })),
+    )
+    .await
+    .expect("create database");
+}
+
+async fn create_row(device: &Device, source: &str, row: &str, block: &str, title: &str) {
+    ganbaru_notes::data_sources::rows::create_data_source_row_page(
+        &device.pool,
+        source,
+        request(json!({ "id": row, "title": title, "first_block_id": block, "properties": null })),
+    )
+    .await
+    .expect("create database row");
+}
+
+/// Sets the profile name every comment Alice writes could carry.
+async fn name_person(device: &Device, name: &str) {
+    sqlx::query(
+        "INSERT OR REPLACE INTO vault_preferences (key, value, updated_at) VALUES (?, ?, ?)",
+    )
+    .bind(ganbaru_notes::local_user::PROFILE_DISPLAY_NAME_PREFERENCE_KEY)
+    .bind(json!(name).to_string())
+    .bind(TIMESTAMP)
+    .execute(&device.pool)
+    .await
+    .expect("name the person");
+}
+
+/// Alice's private page, beside the share: its title, a database with a named property and a
+/// titled row, all of which stay on her vault.
+async fn add_private_page(device: &Device) {
+    create_page(
+        device,
+        PRIVATE_PAGE,
+        PRIVATE_BLOCK,
+        PRIVATE_MARKERS[0],
+        json!({ "type": "workspace", "workspace": true }),
+    )
+    .await;
+    set_paragraph(device, PRIVATE_BLOCK, vec![text(PRIVATE_MARKERS[0])]).await;
+    create_database(
+        device,
+        (PRIVATE_DATABASE, PRIVATE_SOURCE, PRIVATE_VIEW),
+        PRIVATE_MARKERS[1],
+        PRIVATE_PAGE,
+        PRIVATE_BLOCK,
+    )
+    .await;
+    ganbaru_notes::data_sources::schema::update_data_source_schema(
+        &device.pool,
+        PRIVATE_SOURCE,
+        None,
+        None,
+        request(json!({ "properties": {
+            "Name": { "id": "title", "name": "Name", "type": "title", "title": {} },
+            PRIVATE_MARKERS[2]: {
+                "id": "private_text", "name": PRIVATE_MARKERS[2], "type": "rich_text", "rich_text": {}
+            }
+        }})),
+    )
+    .await
+    .expect("name a private property");
+    create_row(
+        device,
+        PRIVATE_SOURCE,
+        PRIVATE_ROW,
+        PRIVATE_ROW_BLOCK,
+        PRIVATE_MARKERS[3],
+    )
+    .await;
+}
+
+/// The shared page's content: a root that mentions and links the private page, names the
+/// private database, and holds a database whose relation points at the private one, plus a
+/// subpage. `parent` places the root.
+async fn add_shared_page(device: &Device, parent: serde_json::Value) {
+    create_page(device, ROOT_PAGE, ROOT_BLOCK, "Shared root", parent).await;
+    set_paragraph(
+        device,
+        ROOT_BLOCK,
+        vec![
+            text(&format!("Shared notes {SHARED_MARKER} see ")),
+            page_mention(PRIVATE_PAGE),
+            text(" and "),
+            link("the plan", PRIVATE_PAGE),
+            text(" in "),
+            database_mention(PRIVATE_DATABASE),
+        ],
+    )
+    .await;
+    create_page(
+        device,
+        SUB_PAGE,
+        SUB_BLOCK,
+        "Shared subpage",
+        json!({ "type": "page_id", "page_id": ROOT_PAGE }),
+    )
+    .await;
+    create_database(
+        device,
+        (SHARED_DATABASE, SHARED_SOURCE, SHARED_VIEW),
+        "Shared tasks",
+        ROOT_PAGE,
+        ROOT_BLOCK,
+    )
+    .await;
+    ganbaru_notes::data_sources::schema::update_data_source_schema(
+        &device.pool,
+        SHARED_SOURCE,
+        None,
+        None,
+        request(json!({ "properties": {
+            "Name": { "id": "title", "name": "Name", "type": "title", "title": {} },
+            "Link": {
+                "id": "out_relation", "name": "Link", "type": "relation",
+                "relation": { "data_source_id": PRIVATE_SOURCE }
+            }
+        }})),
+    )
+    .await
+    .expect("relate the shared database");
+    create_row(
+        device,
+        SHARED_SOURCE,
+        SHARED_ROW,
+        SHARED_ROW_BLOCK,
+        "Shared row",
+    )
+    .await;
+    ganbaru_notes::data_sources::layouts::table::update_data_source_row_property(
+        &device.pool,
+        SHARED_SOURCE,
+        SHARED_ROW,
+        request(json!({ "property_id": "out_relation", "value": [PRIVATE_ROW] })),
+    )
+    .await
+    .expect("relate a shared row to a private one");
+}
+
+/// Alice with a named profile, her private page, and the content `add` writes.
+async fn alice_with<F, Fut>(network: &Network, relay: &TestRelay, add: F) -> Person
+where
+    F: FnOnce(Device) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let alice = Person::new(network, relay, ALICE, ALICE_SEED, ALICE_VAULT).await;
+    name_person(&alice.device, PERSON_MARKER).await;
+    add_private_page(&alice.device).await;
+    add(alice.device.clone()).await;
+    alice.device.pass().await;
+    alice
+}
+
+/// Alice founds a shared space over `root` with the released shareable kinds.
+async fn share(alice: Person, kind: ScopeKind, key: &str) -> Inviter {
+    let answer = alice
+        .device
+        .runtime
+        .request_shared_space(ScopeRoot {
+            kind,
+            key: RowKey::new(key).expect("row key"),
+        })
+        .expect("request shared space");
+    alice.device.pass().await;
+    let charter = answer
+        .await
+        .expect("founding answered")
+        .expect("found shared space");
+    Inviter {
+        alice,
+        charter,
+        // A page share runs under the released list; a folder share opens only its own kind.
+        scopes: if ShareableScopes::released().allows(kind) {
+            ShareableScopes::released()
+        } else {
+            ShareableScopes::for_tests(&[kind])
+        },
+        relay: None,
+    }
+}
+
+/// Bob joins as [`enroll`] leaves him and his join pass imports the checkpoint.
+async fn join_notes(
+    inviter: &Inviter,
+    bob: &mut Person,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> Issued {
+    let issued = enroll(inviter, bob, relay, capabilities).await;
+    let id = issued.invitation.invitation.id;
+    settle_until(&inviter.alice, bob, "the join", || async {
+        matches!(join_status(bob, &id).await, JoinStatus::Joined { .. })
+    })
+    .await;
+    issued
+}
+
+/// Runs a few passes on both devices, for writes that must never arrive.
+async fn settle(alice: &Person, bob: &Person) {
+    for _ in 0..3 {
+        bob.device.pass().await;
+        alice.device.pass().await;
+    }
+}
+
+fn holds_marker(bytes: &[u8], marker: &str) -> bool {
+    bytes
+        .windows(marker.len())
+        .any(|window| window == marker.as_bytes())
+}
+
+/// The tables of `pool` with a row that holds `marker` in any column, as text or inside a blob.
+async fn tables_holding(pool: &SqlitePool, marker: &str) -> Vec<String> {
+    let tables: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, COALESCE(sql, '') FROM sqlite_master
+         WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("list tables");
+    let virtual_tables: Vec<&str> = tables
+        .iter()
+        .filter(|(_, sql)| sql.to_uppercase().starts_with("CREATE VIRTUAL"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let hex: String = marker.bytes().map(|byte| format!("{byte:02X}")).collect();
+    let mut holding = Vec::new();
+    for (table, _) in &tables {
+        if virtual_tables
+            .iter()
+            .any(|name| table == name || table.starts_with(&format!("{name}_")))
+        {
+            continue;
+        }
+        let columns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT name FROM pragma_table_info('{table}')"
+        )))
+        .fetch_all(pool)
+        .await
+        .expect("list columns");
+        let row_text = columns
+            .iter()
+            .map(|column| {
+                format!(
+                    "CASE typeof(\"{column}\") WHEN 'blob' THEN hex(\"{column}\")
+                     ELSE COALESCE(CAST(\"{column}\" AS TEXT), '') END"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" || '|' || ");
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM \"{table}\"
+             WHERE instr({row_text}, ?1) > 0 OR instr({row_text}, ?2) > 0"
+        )))
+        .bind(marker)
+        .bind(&hex)
+        .fetch_one(pool)
+        .await
+        .expect("scan table");
+        if found > 0 {
+            holding.push(table.clone());
+        }
+    }
+    holding
+}
+
+/// Invariants 1 and 12: every sealed operation of the shared space on Alice's device, and every
+/// row of Bob's vault (the imported checkpoint and every answer he stored), holds the shared
+/// page's own text and none of the private titles, names, or the person name.
+async fn assert_nothing_private_leaves(
+    alice: &Person,
+    bob: &Person,
+    space: SpaceId,
+    private: &[&str],
+) {
+    let envelopes: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT envelope FROM sync_ops WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_all(&alice.device.pool)
+            .await
+            .expect("read the shared space's operations");
+    assert!(
+        envelopes
+            .iter()
+            .any(|envelope| holds_marker(envelope, SHARED_MARKER)),
+        "the scan finds the shared page's own text in its sealed operations"
+    );
+    assert!(
+        !tables_holding(&bob.device.pool, SHARED_MARKER)
+            .await
+            .is_empty(),
+        "the scan finds the shared page's own text in Bob's vault"
+    );
+    for marker in private.iter().copied().chain([PERSON_MARKER]) {
+        assert!(
+            !envelopes
+                .iter()
+                .any(|envelope| holds_marker(envelope, marker)),
+            "a sealed operation of the shared space holds {marker}"
+        );
+        assert_eq!(
+            tables_holding(&bob.device.pool, marker).await,
+            Vec::<String>::new(),
+            "Bob's vault holds {marker}"
+        );
+        assert!(
+            !tables_holding(&alice.device.pool, marker).await.is_empty(),
+            "Alice keeps {marker} on her own vault"
+        );
+    }
+}
+
+/// Alice removes Bob from `space` with her device key.
+async fn remove(alice: &Person, bob: &Person, issued: &Issued, space: SpaceId) {
+    let device = alice.device_key();
+    let remove = sign_device_proposal(
+        &Proposal {
+            space,
+            charter: issued.invitation.invitation.charter_digest(),
+            author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+            created_at_ms: now_ms(),
+            entry: Entry::PersonRemove(PersonRemove {
+                person_key: bob.key().public_key(),
+            }),
+        },
+        &device,
+    )
+    .expect("sign person removal");
+    alice.sequence(remove).await;
+    assert!(!alice.access(space, &bob.key().public_key()).await.member);
+}
+
+async fn comment(
+    device: &Device,
+    id: &str,
+    parent_block: Option<&str>,
+    discussion: Option<&str>,
+    words: &str,
+) {
+    ganbaru_notes::comments::create_comment(
+        &device.pool,
+        request(json!({
+            "id": id,
+            "parent": parent_block.map(|block| json!({ "type": "block_id", "block_id": block })),
+            "discussion_id": discussion,
+            "anchor": null,
+            "rich_text": [text(words)],
+            "attachments": null
+        })),
+    )
+    .await
+    .expect("comment");
+}
+
+async fn comment_author(device: &Device, id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT created_by FROM notes_comments WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&device.pool)
+        .await
+        .expect("read comment author")
+}
+
+async fn thread_of(device: &Device, comment: &str) -> String {
+    sqlx::query_scalar("SELECT thread_id FROM notes_comments WHERE id = ?")
+        .bind(comment)
+        .fetch_one(&device.pool)
+        .await
+        .expect("read comment thread")
+}
+
+#[test]
+fn notes_page_share_edits_comments_both_ways_leaks_nothing_and_purges_on_removal() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+        })
+        .await;
+        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
+        let issued = join_notes(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let alice_id = alice.key().public_key().contact_id();
+        let bob_id = bob.key().public_key().contact_id();
+
+        // Bob holds the subtree, its database and row, and nothing outside it.
+        for (table, id) in [
+            ("notes_pages", ROOT_PAGE),
+            ("notes_pages", SUB_PAGE),
+            ("notes_pages", SHARED_ROW),
+            ("notes_databases", SHARED_DATABASE),
+        ] {
+            assert_eq!(
+                bob.device.count(table, id).await,
+                1,
+                "Bob holds {table} {id}"
+            );
+        }
+        for (table, id) in [
+            ("notes_pages", PRIVATE_PAGE),
+            ("notes_pages", PRIVATE_ROW),
+            ("notes_databases", PRIVATE_DATABASE),
+        ] {
+            assert_eq!(
+                bob.device.count(table, id).await,
+                0,
+                "Bob lacks {table} {id}"
+            );
+        }
+        assert_nothing_private_leaves(alice, &bob, space, &PRIVATE_MARKERS[..4]).await;
+
+        // Both edit a different block of the share, and each sees the other's edit.
+        set_paragraph(
+            &alice.device,
+            ROOT_BLOCK,
+            vec![text("Alice edits the root")],
+        )
+        .await;
+        set_paragraph(&bob.device, SUB_BLOCK, vec![text("Bob edits the subpage")]).await;
+        settle_until(alice, &bob, "both edits crossing", || async {
+            plain_text(&bob.device, ROOT_BLOCK).await.as_deref() == Some("Alice edits the root")
+                && plain_text(&alice.device, SUB_BLOCK).await.as_deref()
+                    == Some("Bob edits the subpage")
+        })
+        .await;
+
+        // A thread runs both ways, and each comment names the person who wrote it.
+        comment(
+            &alice.device,
+            ALICE_COMMENT,
+            Some(ROOT_BLOCK),
+            None,
+            "Alice asks",
+        )
+        .await;
+        settle_until(alice, &bob, "Alice's comment reaching Bob", || async {
+            bob.device.count("notes_comments", ALICE_COMMENT).await == 1
+        })
+        .await;
+        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
+        settle_until(alice, &bob, "Bob's reply reaching Alice", || async {
+            alice.device.count("notes_comments", BOB_REPLY).await == 1
+        })
+        .await;
+        for device in [&alice.device, &bob.device] {
+            assert_eq!(
+                comment_author(device, ALICE_COMMENT).await,
+                Some(alice_id.clone())
+            );
+            assert_eq!(
+                comment_author(device, BOB_REPLY).await,
+                Some(bob_id.clone())
+            );
+        }
+
+        // Editing below the root needs `edit_notes`; trashing the root needs `manage_space`,
+        // which Bob lacks, so his seal denies the trash and it stays on his own device.
+        ganbaru_notes::writes::trash_page(&bob.device.pool, ROOT_PAGE, true)
+            .await
+            .expect("an unguarded client trashes the root locally");
+        settle_until(alice, &bob, "Bob's seal denying the trash", || async {
+            let denied: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sync_denied_edits WHERE table_id = ? AND row_key = ?",
+            )
+            .bind(i64::from(
+                ganbaru_sync::manifest::vault::notes::PAGES_TABLE.0,
+            ))
+            .bind(ROOT_PAGE)
+            .fetch_one(&bob.device.pool)
+            .await
+            .expect("read denied edits");
+            denied == 1
+        })
+        .await;
+        settle(alice, &bob).await;
+        let in_trash: i64 = sqlx::query_scalar("SELECT in_trash FROM notes_pages WHERE id = ?")
+            .bind(ROOT_PAGE)
+            .fetch_one(&alice.device.pool)
+            .await
+            .expect("read the root");
+        assert_eq!(
+            in_trash, 0,
+            "a trash without manage_space never lands on Alice's root"
+        );
+        // The cascaded trash of the root's blocks is an edit, which Can edit allows.
+        let block_in_trash: i64 =
+            sqlx::query_scalar("SELECT in_trash FROM notes_blocks WHERE id = ?")
+                .bind(ROOT_BLOCK)
+                .fetch_one(&alice.device.pool)
+                .await
+                .expect("read the root block");
+        assert_eq!(
+            block_in_trash, 1,
+            "an editor may trash the blocks below the root"
+        );
+        assert_nothing_private_leaves(alice, &bob, space, &PRIVATE_MARKERS[..4]).await;
+
+        // Once removed, Bob gets no new operation and purges every row of the share.
+        remove(alice, &bob, &issued, space).await;
+        create_page(
+            &alice.device,
+            LATE_PAGE,
+            LATE_BLOCK,
+            "Alice writes after removal",
+            json!({ "type": "page_id", "page_id": ROOT_PAGE }),
+        )
+        .await;
+        alice.device.pass().await;
+        let removed_at = network.dials().len();
+        let mut purged = false;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+            assert_eq!(
+                network
+                    .dials_by(&bob.device, removed_at)
+                    .iter()
+                    .map(Dial::ops)
+                    .sum::<usize>(),
+                0,
+                "Alice's listener sent the removed person operations"
+            );
+            assert_eq!(
+                bob.device.count("notes_pages", LATE_PAGE).await,
+                0,
+                "a page Alice adds after the removal never reaches Bob"
+            );
+            if !holds(&bob, space).await {
+                purged = true;
+                break;
+            }
+        }
+        assert!(purged, "Bob never purged the space");
+        assert_eq!(
+            join_status(&bob, &issued.invitation.invitation.id).await,
+            JoinStatus::Ended(JoinEnd::Removed)
+        );
+        for (table, id) in [
+            ("notes_pages", ROOT_PAGE),
+            ("notes_pages", SUB_PAGE),
+            ("notes_pages", SHARED_ROW),
+            ("notes_blocks", ROOT_BLOCK),
+            ("notes_databases", SHARED_DATABASE),
+            ("notes_comments", ALICE_COMMENT),
+            ("notes_comments", BOB_REPLY),
+        ] {
+            assert_eq!(
+                bob.device.count(table, id).await,
+                0,
+                "Bob purged {table} {id}"
+            );
+        }
+        assert_eq!(alice.device.count("notes_comments", BOB_REPLY).await, 1);
+        assert!(holds(&bob, SpaceId::personal(BOB_VAULT)).await);
+    });
+}
+
+/// Can comment allows comments under the commenter's own name only: block edits, a comment
+/// forged in Alice's name, an edit of Alice's comment, and a move of her thread's anchor never
+/// land on her replica, while an honest reply after them still does.
+#[test]
+fn notes_page_commenter_writes_only_its_own_comments() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+        })
+        .await;
+        ganbaru_notes::comments::create_comment(
+            &alice.device.pool,
+            request(json!({
+                "id": ALICE_COMMENT,
+                "parent": { "type": "block_id", "block_id": ROOT_BLOCK },
+                "discussion_id": null,
+                "anchor": {
+                    "start": 0, "end": 6, "text": "Shared", "prefix": "", "suffix": " notes"
+                },
+                "rich_text": [text("Alice asks")],
+                "attachments": null
+            })),
+        )
+        .await
+        .expect("an anchored comment");
+        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join_notes(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let alice_id = alice.key().public_key().contact_id();
+        let bob_id = bob.key().public_key().contact_id();
+        assert_eq!(bob.device.count("notes_comments", ALICE_COMMENT).await, 1);
+        let thread = thread_of(&bob.device, ALICE_COMMENT).await;
+        let original = plain_text(&alice.device, ROOT_BLOCK).await;
+
+        // An unguarded client writes past its grant.
+        set_paragraph(&bob.device, ROOT_BLOCK, vec![text("Bob rewrites the root")]).await;
+        sqlx::query(
+            "INSERT INTO notes_comments (id, thread_id, rich_text, plain_text, created_by)
+             VALUES (?, ?, ?, 'Not from Alice', ?)",
+        )
+        .bind(FORGED_COMMENT)
+        .bind(&thread)
+        .bind(json!([text("Not from Alice")]).to_string())
+        .bind(&alice_id)
+        .execute(&bob.device.pool)
+        .await
+        .expect("forge a reply in Alice's name");
+        sqlx::query(
+            "UPDATE notes_comments SET rich_text = ?, plain_text = 'Alice agrees' WHERE id = ?",
+        )
+        .bind(json!([text("Alice agrees")]).to_string())
+        .bind(ALICE_COMMENT)
+        .execute(&bob.device.pool)
+        .await
+        .expect("edit Alice's comment");
+        settle(alice, &bob).await;
+        sqlx::query(
+            "UPDATE notes_comment_thread_anchors
+             SET start_offset = 7, end_offset = 12, anchor_text = 'notes', prefix_text = 'Shared '
+             WHERE thread_id = ?",
+        )
+        .bind(&thread)
+        .execute(&bob.device.pool)
+        .await
+        .expect("move Alice's anchor");
+
+        // An honest reply after the refused writes still reaches Alice.
+        comment(&bob.device, BOB_REPLY, None, Some(&thread), "Bob answers").await;
+        settle_until(alice, &bob, "Bob's honest reply reaching Alice", || async {
+            alice.device.count("notes_comments", BOB_REPLY).await == 1
+        })
+        .await;
+        settle(alice, &bob).await;
+        assert_eq!(comment_author(&alice.device, BOB_REPLY).await, Some(bob_id));
+        assert_eq!(
+            plain_text(&alice.device, ROOT_BLOCK).await,
+            original,
+            "a commenter edits no block"
+        );
+        assert_eq!(
+            comment_author(&alice.device, FORGED_COMMENT).await,
+            None,
+            "a comment in another person's name never lands"
+        );
+        let alice_words: String =
+            sqlx::query_scalar("SELECT plain_text FROM notes_comments WHERE id = ?")
+                .bind(ALICE_COMMENT)
+                .fetch_one(&alice.device.pool)
+                .await
+                .expect("read Alice's comment");
+        assert_eq!(alice_words, "Alice asks", "a comment stays its author's");
+        let anchor: (i64, i64, String) = sqlx::query_as(
+            "SELECT start_offset, end_offset, anchor_text FROM notes_comment_thread_anchors
+             WHERE thread_id = ?",
+        )
+        .bind(&thread)
+        .fetch_one(&alice.device.pool)
+        .await
+        .expect("read the anchor");
+        assert_eq!(
+            anchor,
+            (0, 6, "Shared".to_string()),
+            "only the thread's creator or an editor moves its anchor"
+        );
+    });
+}
+
+/// A shared folder, opened only for tests, carries its pages to a person without the project
+/// but not the folders themselves, and a viewer's comment never lands; the project, a sibling
+/// folder, and the private page stay home.
+#[test]
+fn notes_folder_share_carries_pages_but_not_folders_to_a_viewer_and_leaks_nothing() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            device.add_project(NOTES_PROJECT, 0).await;
+            sqlx::query("UPDATE projects SET name = ? WHERE id = ?")
+                .bind(PRIVATE_MARKERS[5])
+                .bind(NOTES_PROJECT)
+                .execute(&device.pool)
+                .await
+                .expect("name the project");
+            for (id, parent, name) in [
+                (SHARED_FOLDER, None, "Shared folder"),
+                (SUB_FOLDER, Some(SHARED_FOLDER), "Shared subfolder"),
+                (PRIVATE_FOLDER, None, PRIVATE_MARKERS[4]),
+            ] {
+                ganbaru_notes::folders::create_folder(
+                    &device.pool,
+                    request(json!({
+                        "id": id, "project_id": NOTES_PROJECT,
+                        "parent_folder_id": parent, "name": name
+                    })),
+                )
+                .await
+                .expect("create folder");
+            }
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+            sqlx::query("UPDATE notes_pages SET project_id = ?, folder_id = ? WHERE id = ?")
+                .bind(NOTES_PROJECT)
+                .bind(SUB_FOLDER)
+                .bind(ROOT_PAGE)
+                .execute(&device.pool)
+                .await
+                .expect("file the page in the subfolder");
+        })
+        .await;
+        let inviter = share(alice, ScopeKind::NotesFolder, SHARED_FOLDER).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join_notes(&inviter, &mut bob, &relay, Capabilities::NONE).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        settle(alice, &bob).await;
+        for (table, id) in [("notes_pages", ROOT_PAGE), ("notes_pages", SUB_PAGE)] {
+            assert_eq!(
+                bob.device.count(table, id).await,
+                1,
+                "Bob holds {table} {id}"
+            );
+        }
+        // A folder row needs its project, which no space carries, so the shared folders reach
+        // Bob's merge state but never his folder list. This is why folders are not shareable.
+        for (table, id) in [
+            ("notes_folders", SHARED_FOLDER),
+            ("notes_folders", SUB_FOLDER),
+            ("projects", NOTES_PROJECT),
+            ("notes_folders", PRIVATE_FOLDER),
+            ("notes_pages", PRIVATE_PAGE),
+        ] {
+            assert_eq!(
+                bob.device.count(table, id).await,
+                0,
+                "Bob lacks {table} {id}"
+            );
+        }
+        assert_nothing_private_leaves(alice, &bob, space, &PRIVATE_MARKERS).await;
+
+        // A viewer's comment stays on its own device.
+        comment(
+            &bob.device,
+            BOB_COMMENT,
+            Some(SUB_BLOCK),
+            None,
+            "A viewer comments",
+        )
+        .await;
+        set_paragraph(&alice.device, SUB_BLOCK, vec![text("Alice keeps writing")]).await;
+        settle_until(alice, &bob, "Alice's edit reaching the viewer", || async {
+            plain_text(&bob.device, SUB_BLOCK).await.as_deref() == Some("Alice keeps writing")
+        })
+        .await;
+        settle(alice, &bob).await;
+        assert_eq!(alice.device.count("notes_comments", BOB_COMMENT).await, 0);
+    });
+}

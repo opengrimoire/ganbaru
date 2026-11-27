@@ -471,8 +471,8 @@ impl Judge {
         Ok(Ok((table, rule)))
     }
 
-    /// Why the rule's append-only flag, author, editor, participant, creator, parent author, or
-    /// in-space columns, or its withheld columns, deny `change`.
+    /// Why the rule's append-only flag, author, editor, participant, creator, parent author or
+    /// creator, or in-space columns, or its withheld columns, deny `change`.
     #[allow(clippy::too_many_arguments)]
     async fn bindings(
         &self,
@@ -511,6 +511,15 @@ impl Judge {
                 return Ok(Some(DECISION));
             }
         }
+        // A Create of a row that already has a creator among the versions it saw is judged as a
+        // Write of that row: it keeps the creator, and only the creator re-sends it.
+        let recreates = change.action == ChangeAction::Create
+            && bound
+            && (rule.author.is_some() || !rule.creator_columns.is_empty())
+            && self
+                .created_by(engine, conn, table, change.row.as_str(), seen)
+                .await?
+                .is_some();
         let decided = rule
             .decision
             .is_some_and(|decision| decides(table, change, &decision));
@@ -525,7 +534,8 @@ impl Judge {
                 if !named {
                     return Ok(Some(AUTHOR));
                 }
-            } else {
+            }
+            if change.action != ChangeAction::Create || recreates {
                 // A later write keeps the creator or clears the column, as removing the
                 // creator's participant does.
                 if value.is_some_and(|value| {
@@ -591,7 +601,7 @@ impl Judge {
         if !bound {
             return Ok(None);
         }
-        if change.action == ChangeAction::Write
+        if (change.action == ChangeAction::Write || recreates)
             && rule
                 .creator_columns
                 .iter()
@@ -607,6 +617,14 @@ impl Judge {
         if rule.parent_author
             && !self
                 .speaks_for_parent(engine, conn, table, change, siblings, seen)
+                .await?
+        {
+            return Ok(Some(AUTHOR));
+        }
+        if rule.parent_creator
+            && !self.grants(rule.deletion.unwrap_or(Capability::ManageSpace))
+            && !self
+                .creates_for_parent(engine, conn, table, change, siblings, seen)
                 .await?
         {
             return Ok(Some(AUTHOR));
@@ -683,6 +701,40 @@ impl Judge {
         seen: Seen<'_>,
     ) -> SyncResult<Option<String>> {
         creating_person(engine, conn, self.space, table, key, seen).await
+    }
+
+    /// Whether the writer is the creator of the first parent of the row of `change`: the person
+    /// behind the writer of the parent's first group fixed at creation among the versions
+    /// `seen` covers, or, for a parent with no such version, the writer creating it in the same
+    /// operation. A parent the writer has not seen binds nothing to the writer.
+    async fn creates_for_parent(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: &TableSpec,
+        change: &Change,
+        siblings: Siblings<'_>,
+        seen: Seen<'_>,
+    ) -> SyncResult<bool> {
+        let Some(person) = &self.person else {
+            return Ok(false);
+        };
+        let Some((parent, parent_key)) =
+            first_parent(engine, conn, table, change.row.as_str(), Some(change), seen).await?
+        else {
+            return Ok(false);
+        };
+        if let Some(creator) = self
+            .created_by(engine, conn, parent, &parent_key, seen)
+            .await?
+        {
+            return Ok(creator == person.id);
+        }
+        Ok(siblings.own.iter().any(|sibling| {
+            sibling.action == ChangeAction::Create
+                && sibling.table == parent.id
+                && sibling.row.as_str() == parent_key
+        }))
     }
 
     /// Whether the writer speaks for the creator of the first parent of the row of `change`,

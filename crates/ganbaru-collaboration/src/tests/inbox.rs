@@ -139,7 +139,7 @@ fn an_invitation_is_filed_once_and_answered_once() {
 
 #[test]
 /// Invariants 9 and 13.
-fn an_invitation_for_someone_else_or_a_released_scope_is_refused() {
+fn an_invitation_for_someone_else_or_a_scope_the_build_does_not_open_is_refused() {
     let mut world = World::new();
     let message = message(&mut world);
     let mut inbox = InvitationInbox::new();
@@ -158,7 +158,7 @@ fn an_invitation_for_someone_else_or_a_released_scope_is_refused() {
             &message,
             &world.guest.public_key(),
             SenderStanding::Unknown,
-            &crate::ShareableScopes::released(),
+            &crate::ShareableScopes::for_tests(&[ScopeKind::Project]),
             NOW
         ),
         Err(CollaborationError::ScopeNotShareable)

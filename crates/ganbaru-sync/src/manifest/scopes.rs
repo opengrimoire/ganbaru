@@ -185,6 +185,11 @@ pub struct WriteRule {
     /// Whether the row belongs to the creator of its first parent, which is bound to an author
     /// or to its own first parent in turn: only a writer speaking for that creator writes it.
     pub parent_author: bool,
+    /// Whether a writer that lacks the deletion capability, `manage_space` when unset, writes
+    /// the row only as the creator of its first parent: the person behind the writer of the
+    /// parent's first group fixed at creation, or the writer creating the parent in the same
+    /// operation.
+    pub parent_creator: bool,
     /// Columns only the row's creator changes after the create, or a writer holding the
     /// deletion capability, `manage_space` when unset. The creator is the person behind the
     /// writer of the row's first group fixed at creation.
@@ -219,6 +224,7 @@ impl WriteRule {
             mentions: &[],
             attributed: &[],
             parent_author: false,
+            parent_creator: false,
             creator_columns: &[],
             in_space: &[],
             activity: None,
@@ -247,6 +253,15 @@ impl WriteRule {
     pub const fn parent_author(self) -> Self {
         Self {
             parent_author: true,
+            ..self
+        }
+    }
+
+    /// The same rule, written only by the creator of the row's first parent or with the
+    /// deletion capability.
+    pub const fn parent_creator(self) -> Self {
+        Self {
+            parent_creator: true,
             ..self
         }
     }
@@ -721,7 +736,12 @@ pub const NOTES: &[TableScope] = &[
             .editor("resolved_by")
             .deleted_with(Capability::ManageSpace),
     ),
-    under(notes::ANCHORS_TABLE, &[Parent::Key], COMMENT),
+    // Only the thread's creator, or an editor, places or moves the text a thread highlights.
+    under(
+        notes::ANCHORS_TABLE,
+        &[Parent::Key],
+        COMMENT.parent_creator().deleted_with(Capability::EditNotes),
+    ),
     under(
         notes::COMMENTS_TABLE,
         &[column("thread_id")],
@@ -973,8 +993,12 @@ impl Manifest {
     fn cascade_deletion_problems(&self) -> Vec<String> {
         let write = |table: TableId| self.scope(table).and_then(|scope| scope.write);
         let bound = |table: &TableSpec| {
-            write(table.id)
-                .is_some_and(|rule| rule.author.is_some() || rule.append_only || rule.parent_author)
+            write(table.id).is_some_and(|rule| {
+                rule.author.is_some()
+                    || rule.append_only
+                    || rule.parent_author
+                    || rule.parent_creator
+            })
         };
         let mut holding: BTreeSet<TableId> = BTreeSet::new();
         loop {
@@ -1237,6 +1261,9 @@ impl Manifest {
             if write.parent_author {
                 line.push_str(" parent author");
             }
+            if write.parent_creator {
+                line.push_str(" parent creator");
+            }
             if !write.creator_columns.is_empty() {
                 let _ = write!(line, " creator {}", write.creator_columns.join(","));
             }
@@ -1349,6 +1376,11 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
             .any(|group| group.kind == MergeKind::Immutable)
     {
         problems.push("creator columns need a group fixed at creation".to_string());
+    }
+    if write.parent_creator
+        && !matches!(rule, ScopeRule::Under { parents, .. } if matches!(parents.first(), Some(Parent::Key | Parent::Column(_))))
+    {
+        problems.push("a parent creator needs a first parent by key or column".to_string());
     }
     if write.parent_author
         && !matches!(rule, ScopeRule::Under { parents, .. } if matches!(parents.first(), Some(Parent::Key | Parent::Column(_))))

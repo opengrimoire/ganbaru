@@ -56,7 +56,7 @@ export const syncMessages = {
     keepThis: "Keep this",
     useOther: "Use this",
     keepBoth: "Keep both",
-    versionBy: (person: string, device: string, time: string) => `${person} on ${device}, ${time}`,
+    versionBy: (person: string, device: string, time: string) => `${person}, ${device}, ${time}`,
     you: "You",
     unknownPerson: "Unknown person",
     thisDevice: "This device",

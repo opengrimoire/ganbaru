@@ -47,7 +47,8 @@ pub const MAX_IMPORT_ID_CHARS: usize = 128;
 /// Each source is written once it is fully fetched. When `cancellation` fires or an aggregate
 /// request or block budget runs out, the source in progress and later sources are skipped,
 /// sources already written are kept, and the summary carries a warning diagnostic. Imported
-/// comments name their authors as `comment_authors` says.
+/// comments name their authors as `comment_authors` says, and under
+/// [`NotionCommentAuthors::Importer`] database values that name Notion users stay empty.
 pub async fn import_from_api(
     pool: &SqlitePool,
     request: NoteNotionApiImportRequest,
@@ -56,6 +57,7 @@ pub async fn import_from_api(
 ) -> Result<NoteNotionApiImportDto, String> {
     let mut prepared = PreparedNotionImport::new(request)?;
     prepared.comment_authors = comment_authors;
+    prepared.options.omit_notion_users = comment_authors == NotionCommentAuthors::Importer;
     let client = NotionApiClient::new(
         prepared.integration_token.clone(),
         prepared.page_size,
@@ -550,6 +552,7 @@ impl PreparedNotionImport {
                 keep_external_file_references: request
                     .keep_external_file_references
                     .unwrap_or(false),
+                omit_notion_users: false,
             },
         })
     }

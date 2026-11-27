@@ -73,7 +73,7 @@ export const syncMessages = {
     keepThis: "Conservar esta",
     useOther: "Usar esta",
     keepBoth: "Conservar ambas",
-    versionBy: (person: string, device: string, time: string) => `${person} en ${device}, ${time}`,
+    versionBy: (person: string, device: string, time: string) => `${person}, ${device}, ${time}`,
     you: "Tú",
     unknownPerson: "Persona desconocida",
     thisDevice: "Este dispositivo",

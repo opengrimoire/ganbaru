@@ -539,7 +539,11 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         }
     };
     assert_eq!(
-        block(ShareableScopes::released(), ChildSpaces::open_for_tests()).await,
+        block(
+            ShareableScopes::for_tests(&[ScopeKind::Project]),
+            ChildSpaces::open_for_tests()
+        )
+        .await,
         "not_shareable",
         "a kind the build does not open is named before the parent"
     );

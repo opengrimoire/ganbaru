@@ -231,8 +231,15 @@ impl SyncHost for TestHost {
         Ok(self.0.keys.clone())
     }
 
+    /// The vault engine with the Notes hooks the app registers, so a replicated page arrives
+    /// with the derived columns its edits need.
     fn engine(&self) -> Result<Engine, String> {
-        Ok(Engine::vault())
+        Engine::with(
+            &ganbaru_sync::manifest::vault::VAULT_MANIFEST,
+            ganbaru_sync::domains::vault_adapters(),
+            ganbaru_notes::sync_apply::with_hooks(ganbaru_sync::domains::vault_hooks()),
+        )
+        .map_err(|error| format!("build the test vault engine: {error}"))
     }
 
     fn dialer(&self) -> Arc<dyn SyncDialer> {

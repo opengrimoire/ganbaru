@@ -545,35 +545,52 @@ fn the_lifetime_is_bounded() {
 
 #[test]
 /// Invariant 13.
-fn no_scope_kind_is_shareable_until_its_release() {
+fn only_notes_pages_are_shareable_in_a_release() {
     let mut world = World::new();
     let released = ShareableScopes::released();
-    for kind in [
-        ScopeKind::Project,
-        ScopeKind::NotesFolder,
-        ScopeKind::NotesPage,
-        ScopeKind::ChatChannel,
-        ScopeKind::ChatConversation,
+    for (kind, shareable) in [
+        (ScopeKind::Project, false),
+        (ScopeKind::NotesFolder, false),
+        (ScopeKind::NotesPage, true),
+        (ScopeKind::ChatChannel, false),
+        (ScopeKind::ChatConversation, false),
     ] {
-        assert!(!released.allows(kind));
+        assert_eq!(released.allows(kind), shareable, "{kind:?}");
     }
-    let refused = world.ledger.issue(
-        world.draft(),
-        World::owner_standing(),
-        InviteeStanding::New,
-        world.owner_device.inviter(),
-        &released,
-        NOW,
+    let mut folder = world.draft();
+    folder.charter = shared_charter(
+        &world.owner,
+        &world.owner_device,
+        ScopeKind::NotesFolder,
+        "folder",
     );
-    assert_eq!(refused.err(), Some(CollaborationError::ScopeNotShareable));
-
-    let issued = world.issue();
+    let issue = |world: &mut World, draft| {
+        world.ledger.issue(
+            draft,
+            World::owner_standing(),
+            InviteeStanding::New,
+            world.owner_device.inviter(),
+            &released,
+            NOW,
+        )
+    };
     assert_eq!(
-        issued
-            .invitation
-            .check_received(&world.guest.public_key(), &released, NOW)
-            .err(),
+        issue(&mut world, folder).err(),
         Some(CollaborationError::ScopeNotShareable)
+    );
+    let page = world.draft();
+    let page = issue(&mut world, page).expect("a page is shareable");
+    let guest = world.guest.public_key();
+    assert_eq!(
+        page.invitation.check_received(&guest, &released, NOW),
+        Ok(())
+    );
+    assert_eq!(
+        page.invitation
+            .check_received(&guest, &ShareableScopes::for_tests(&[]), NOW)
+            .err(),
+        Some(CollaborationError::ScopeNotShareable),
+        "a build that does not open the kind refuses its invitation"
     );
 }
 

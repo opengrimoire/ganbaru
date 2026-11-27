@@ -675,7 +675,7 @@ export function listSharedScopes(): Promise<SharedScope[]> {
   return invokeCollaboration("collaboration_shared_scopes", parseSharedScopes);
 }
 
-/** Shares the scope as a new space. Release builds refuse with `not_shareable`. */
+/** Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. */
 export function shareScope(scope: ScopeRef): Promise<void> {
   return invokeCollaborationChange("collaboration_share", () => undefined, { scope: scopeArg(scope) });
 }

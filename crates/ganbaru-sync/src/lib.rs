@@ -38,6 +38,7 @@ pub mod relay;
 pub mod scope;
 pub mod seed;
 pub mod stability;
+pub mod text;
 pub mod triggers;
 
 mod apply;

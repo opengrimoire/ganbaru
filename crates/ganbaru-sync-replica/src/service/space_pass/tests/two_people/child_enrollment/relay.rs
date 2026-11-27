@@ -249,6 +249,26 @@ async fn set_held(alice: &Person, space: SpaceId, held: bool) {
         .expect("mark the device held");
 }
 
+/// Whether Bob's device is marked held in `space` on Alice's device.
+async fn is_held(alice: &Person, space: SpaceId) -> bool {
+    let mut conn = acquire(&alice.device.pool).await.expect("connection");
+    let held: i64 =
+        sqlx::query_scalar("SELECT held FROM sync_devices WHERE space_id = ? AND device_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .bind(BOB)
+            .fetch_one(&mut *conn)
+            .await
+            .expect("read the held mark");
+    held != 0
+}
+
+/// Whether the collaboration pass on Alice's device lets `request` through to her sync service.
+async fn vouched(alice: &Person, request: &ChildEnrollRequest) -> bool {
+    crate::service::anchors_parent_member(&alice.device.pool, ALICE, request)
+        .await
+        .expect("check the request")
+}
+
 /// `proposal` signed again by `author` with a creation time `shift_ms` later.
 fn shifted(proposal: &SignedProposal, author: &DeviceKeyPair, shift_ms: i64) -> SignedProposal {
     sign_device_proposal(
@@ -310,8 +330,9 @@ fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
 
 /// The anchor answers nothing over the relay to a request the parent's log does not vouch for
 /// or that it must not serve: a forged person signature, an author other than the certified
-/// device, a quarantined device, a device held in a contest, a parent the sender is not in, and
-/// any request once Alice removed Bob from the parent.
+/// device, a quarantined device, a device held in a contest, a parent Alice holds no log of,
+/// and any request once Alice removed Bob from the parent, which her collaboration pass also
+/// drops before serving.
 #[test]
 fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
     block_on(|| async {
@@ -367,6 +388,12 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
             "a quarantined device"
         );
         quarantined.lift(BOB).expect("lift the quarantine");
+        assert!(
+            !Quarantine::load(&quarantine)
+                .expect("Alice's quarantine")
+                .contains(BOB),
+            "the quarantine is lifted"
+        );
 
         set_held(&inviter.alice, parent, true).await;
         let contested = enrollment(&bob, &bob.device, &person, &device, target);
@@ -377,23 +404,34 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
             "a device held in a contest"
         );
         set_held(&inviter.alice, parent, false).await;
+        assert!(!is_held(&inviter.alice, parent).await, "the hold is lifted");
 
         // Bob's personal space is a parent Alice holds no log of.
         let elsewhere = ChildEnrollRequest {
             parent: SpaceId::personal(BOB_VAULT),
             proposal: enrollment(&bob, &bob.device, &person, &device, target),
         };
+        assert!(!vouched(&inviter.alice, &elsewhere).await);
         assert!(
             through_mailboxes(&relay, &mut inviter.alice, &mut bob, &elsewhere)
                 .await
                 .is_none(),
-            "a parent the sender is not in"
+            "a parent Alice holds no log of"
         );
         assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
 
+        let member = request(enrollment(&bob, &bob.device, &person, &device, target));
+        assert!(
+            vouched(&inviter.alice, &member).await,
+            "the collaboration pass lets a parent member's request through"
+        );
         let charter = issued.invitation.invitation.charter_digest();
         remove_bob(&inviter.alice, &bob, (parent, charter)).await;
         let removed = enrollment(&bob, &bob.device, &person, &device, target);
+        assert!(
+            !vouched(&inviter.alice, &request(removed.clone())).await,
+            "the collaboration pass drops a request once Bob is no parent member"
+        );
         assert!(
             through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(removed))
                 .await

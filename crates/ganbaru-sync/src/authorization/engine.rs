@@ -475,10 +475,11 @@ impl Engine {
         Ok(Ok(Some(revision)))
     }
 
-    /// The owner's live devices in this shared space, other than its anchor, that the selected
+    /// The live devices in this shared space, other than its anchor, that the selected
     /// log of the parent space removed; empty for a personal space or while the parent is not
     /// held here. The anchor removes each with an admin removal entry, the only way an owner's
-    /// device leaves, so a device the owner removed from the parent leaves the child too.
+    /// device leaves, so a device removed from the parent, the owner's or a member's that
+    /// enrolled through it, leaves the child too.
     pub async fn removed_in_parent(
         &self,
         conn: &mut SqliteConnection,
@@ -496,7 +497,7 @@ impl Engine {
         else {
             return Ok(Vec::new());
         };
-        Ok(child.state.removed_in(&parent.state, child.state.owner()))
+        Ok(child.state.removed_in(&parent.state))
     }
 
     /// Mirrors the members of the parent space into this inheriting child space, on its anchor:
@@ -1392,25 +1393,37 @@ async fn effective_parent(
         .transpose()
 }
 
+/// Whether the parent of the shared space `space` vouches for a person device `certificate`.
+/// A device of the owner must be held live with the certified keys by the anchor's replica of
+/// the parent, which waits with [`ProposalRejection::CatchingUp`] while that replica is absent.
+/// A device of anyone else that the parent names, as a child enrollment by a parent member
+/// does, must be held there just as strictly, so a device the parent removed or names with
+/// other keys never enters a child; a device the parent never named answers only to the
+/// space's own person checks.
 async fn parent_vouches(
     conn: &mut SqliteConnection,
     space: SpaceId,
     state: &AuthState,
     certificate: &DeviceCertificate,
 ) -> SyncResult<Result<(), ProposalRejection>> {
-    if certificate.person_key != *state.owner() {
-        return Ok(Ok(()));
-    }
     let Some(charter) = load_charter(conn, space).await? else {
         return Err(SyncError::ResetRequired("the space has no charter"));
     };
     let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
         return Ok(Ok(()));
     };
+    let owner = certificate.person_key == *state.owner();
     let Some(parent) = select(conn, parent).await? else {
-        return Ok(Err(ProposalRejection::CatchingUp));
+        return Ok(if owner {
+            Err(ProposalRejection::CatchingUp)
+        } else {
+            Ok(())
+        });
     };
-    Ok(parent.state.vouches_for(certificate))
+    if owner || parent.state.names_device(&certificate.device_id) {
+        return Ok(parent.state.vouches_for(certificate));
+    }
+    Ok(Ok(()))
 }
 
 /// What a person entry that ends the membership of `device_ids` removes: the removal cutoffs of

@@ -957,6 +957,11 @@ impl AuthState {
         })
     }
 
+    /// Whether this chain names `device_id`, live or removed.
+    pub(crate) fn names_device(&self, device_id: &str) -> bool {
+        self.devices.contains_key(device_id)
+    }
+
     /// Whether this chain, as the parent of a shared space, vouches for `certificate`: it names
     /// the certified device live, of the certified person, with the certified device key and
     /// TLS fingerprint. A device the chain removed is refused with
@@ -983,19 +988,19 @@ impl AuthState {
         Ok(())
     }
 
-    /// The ids of the live devices of `person` here, other than the anchor, that `parent`
-    /// removed. The anchor removes them so a removal in the parent reaches this space too.
-    pub(crate) fn removed_in(&self, parent: &AuthState, person: &PersonPublicKey) -> Vec<String> {
+    /// The ids of the live devices here, other than the anchor, that `parent` removed as a
+    /// device of the same person. The anchor removes them so a removal in the parent reaches
+    /// this space too, for the owner and for a member who enrolled through the parent alike.
+    pub(crate) fn removed_in(&self, parent: &AuthState) -> Vec<String> {
         self.devices
             .iter()
             .filter(|(device_id, device)| {
                 device.removed.is_none()
-                    && device.person == *person
                     && **device_id != self.anchor_device_id
                     && parent
                         .devices
                         .get(*device_id)
-                        .is_some_and(|held| held.removed.is_some() && held.person == *person)
+                        .is_some_and(|held| held.removed.is_some() && held.person == device.person)
             })
             .map(|(device_id, _)| device_id.clone())
             .collect()

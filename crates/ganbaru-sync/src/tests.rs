@@ -37,6 +37,7 @@ mod people;
 mod preferences;
 mod project_personal_egress;
 mod projects;
+mod projects_scope_rules;
 mod provenance;
 mod publication;
 mod purge;

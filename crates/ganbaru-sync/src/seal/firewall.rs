@@ -389,6 +389,17 @@ fn planned_step(
                 None => Step::Home(Home::Unresolved(Unresolved::Missing)),
             });
         }
+        ScopeRule::Under {
+            personal_when: Some(when),
+            parents,
+            ..
+        } => match planned(when.column) {
+            None if exists => return Ok(Step::Unplanned),
+            Some(Some(Field::Text(value))) if value == when.value => {
+                return Ok(Step::Home(Home::Personal));
+            }
+            _ => parents,
+        },
         ScopeRule::Root { parents, .. } | ScopeRule::Under { parents, .. } => parents,
     };
     for parent in parents {

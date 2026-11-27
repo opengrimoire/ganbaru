@@ -106,8 +106,9 @@ fn leaked_markers(changes: &[String]) -> Vec<&'static str> {
 
 /// A shared project with task [`TASK`] and the person's own planning around it, sealed shared
 /// space first, since the personal rows name the shared project and task and seal once those rows
-/// have reached their own space. `extra_sql` runs after the planning, before sealing.
-async fn sealed_planning(extra_sql: &str) -> (Replica, Shared) {
+/// have reached their own space. The SQL `extra_sql` builds from the replica runs after the
+/// planning, before sealing.
+async fn sealed_planning(extra_sql: impl FnOnce(&Replica) -> String) -> (Replica, Shared) {
     let mut replica = Replica::new(0, 431).await;
     let mut shared = Shared::found(&mut replica, PROJECT, 60).await;
     shared.root(&mut replica, PROJECT, "active").await;
@@ -121,8 +122,9 @@ async fn sealed_planning(extra_sql: &str) -> (Replica, Shared) {
         ))
         .await;
     schedule_task_on_event(&mut replica).await;
+    let extra_sql = extra_sql(&replica);
     if !extra_sql.is_empty() {
-        replica.exec(extra_sql).await;
+        replica.exec(&extra_sql).await;
     }
     let sealed = shared.seal(&mut replica).await;
     assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
@@ -171,7 +173,7 @@ fn personal_planning_sql() -> String {
 #[test]
 fn personal_calendar_and_focus_rows_around_a_shared_task_never_reach_its_space() {
     block_on(async {
-        let (mut replica, shared) = sealed_planning("").await;
+        let (mut replica, shared) = sealed_planning(|_| String::new()).await;
         let personal_ctx = replica.ctx.clone();
         let personal_changes = sealed_changes(&mut replica, &personal_ctx).await;
         let shared_changes = sealed_changes(&mut replica, &shared.ctx).await;
@@ -207,16 +209,20 @@ fn the_egress_scan_reports_task_activity_that_names_a_personal_event() {
     block_on(async {
         // Task activity is shared; a row naming the event and its day is the leak the scheduling
         // writer must never produce on a shared project.
-        let leak = format!(
-            "INSERT INTO project_task_change_events
-                 (id, task_id, event_type, field_name, new_value)
-             VALUES ('leak-scheduled', {task}, 'scheduled', 'event_id', {event}),
-                    ('leak-date', {task}, 'updated', 'start_date', {date});",
-            task = quoted(TASK),
-            event = quoted(EVENT),
-            date = quoted(SCHEDULED_DATE),
-        );
-        let (mut replica, shared) = sealed_planning(&leak).await;
+        // Shared history names its author, so the planted rows name the replica's person.
+        let leak = |replica: &Replica| {
+            format!(
+                "INSERT INTO project_task_change_events
+                     (id, task_id, event_type, field_name, new_value, actor_person_id)
+                 VALUES ('leak-scheduled', {task}, 'scheduled', 'event_id', {event}, {actor}),
+                        ('leak-date', {task}, 'updated', 'start_date', {date}, {actor});",
+                task = quoted(TASK),
+                event = quoted(EVENT),
+                date = quoted(SCHEDULED_DATE),
+                actor = quoted(&replica.person.public_key().contact_id()),
+            )
+        };
+        let (mut replica, shared) = sealed_planning(leak).await;
         let shared_changes = sealed_changes(&mut replica, &shared.ctx).await;
         assert_eq!(
             leaked_markers(&shared_changes),

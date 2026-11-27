@@ -1084,6 +1084,243 @@ fn baseline_converges_the_sharers_other_device_and_keeps_its_offline_edit() {
     });
 }
 
+/// An external working folder of the shared project stays in the personal space through the
+/// share and the baseline, and a later rename reaches the sharer's other device there.
+#[test]
+fn an_external_working_folder_stays_personal_through_the_share() {
+    block_on(async {
+        const FOLDER: &str = "folder-external";
+        let folder_name =
+            "SELECT display_name FROM project_working_folders WHERE id = 'folder-external'";
+        let (mut anchor, members) = vault(234, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let personal = anchor.ctx.space;
+        anchor
+            .exec(&format!(
+                "INSERT INTO project_working_folders
+                     (id, project_id, display_name, kind, created_at, updated_at)
+                 VALUES ('{FOLDER}', '{PROJECT}', 'Checkout', 'external', '{CREATED}',
+                         '{CREATED}');"
+            ))
+            .await;
+        anchor.seal().await.unwrap();
+        member.pull(&mut anchor).await;
+        let mut shared = Shared::found(&mut anchor, PROJECT, 234).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        let restated = shared.seal(&mut anchor).await;
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        assert!(restated.changes >= 2, "{restated:?}");
+        let contents = anchor
+            .engine
+            .scope_contents(&mut anchor.conn, &root(PROJECT))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            contents.rows.iter().any(|(_, key)| key == TASK),
+            "{contents:?}"
+        );
+        assert!(
+            contents.rows.iter().all(|(_, key)| key != FOLDER),
+            "{contents:?}"
+        );
+        member.pull(&mut anchor).await;
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(
+                row_space(replica, projects::FOLDERS_TABLE, FOLDER).await,
+                Some(personal),
+                "replica {}",
+                replica.index
+            );
+            assert_eq!(
+                row_space(replica, projects::TASKS_TABLE, TASK).await,
+                Some(space)
+            );
+        }
+
+        anchor
+            .exec(&format!(
+                "UPDATE project_working_folders SET display_name = 'Renamed' WHERE id = '{FOLDER}'"
+            ))
+            .await;
+        let renamed = anchor.seal().await.unwrap();
+        assert!(renamed.invalid_rows.is_empty(), "{renamed:?}");
+        assert_eq!(renamed.changes, 1, "{renamed:?}");
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            member.scalar_text(folder_name).await.as_deref(),
+            Some("Renamed")
+        );
+    });
+}
+
+/// Shares [`PROJECT`] from `anchor`, which also anchors the space, with the sharer's other
+/// device `member`, which pulls the bind, enrolled, and enters the space on both. The baseline
+/// is left to the caller.
+async fn share_with_member(anchor: &mut Replica, member: &mut Replica, salt: u8) -> SpaceId {
+    let mut shared = Shared::found(anchor, PROJECT, salt).await;
+    let space = shared.ctx.space;
+    anchor
+        .sequence(child_entry(&shared))
+        .await
+        .unwrap()
+        .unwrap();
+    anchor.apply_all().await.unwrap();
+    member.pull(anchor).await;
+    let writer = shared.enroll(anchor, 1, salt.wrapping_add(1)).await;
+    shared.install_on(member, writer).await;
+    let Shared {
+        ctx,
+        anchor: emitter,
+        ..
+    } = shared;
+    anchor.hold(ctx, emitter);
+    anchor.enter(space);
+    member.enter(space);
+    space
+}
+
+/// A member applying one operation that creates a section and a task in it lands both rows in
+/// the shared space.
+#[test]
+fn a_section_and_a_task_created_in_one_operation_both_land_on_a_member() {
+    block_on(async {
+        let (mut anchor, members) = vault(235, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        let space = share_with_member(&mut anchor, &mut member, 235).await;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        member.pull(&mut anchor).await;
+        let ops = "SELECT count(*) FROM sync_ops";
+        let before = member.count(ops).await;
+        anchor
+            .exec(&format!(
+                "INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
+                 VALUES ('section-new', '{PROJECT}', 'Later', '{CREATED}', '{CREATED}', {order});
+                 INSERT INTO project_tasks
+                     (id, project_id, section_id, status_id, title, section_order_key,
+                      status_order_key, created_at, updated_at)
+                 SELECT 'task-new', '{PROJECT}', 'section-new', status_id, 'Plan', {order},
+                        {order}, '{CREATED}', '{CREATED}'
+                 FROM project_tasks WHERE id = '{TASK}';",
+                order = quoted(&rank(9)),
+            ))
+            .await;
+        let sealed = anchor.seal().await.unwrap();
+        assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+        assert_eq!((sealed.sealed_ops, sealed.changes), (1, 2), "{sealed:?}");
+        member.pull(&mut anchor).await;
+        assert_eq!(member.count(ops).await, before + 1);
+        assert_eq!(
+            member
+                .scalar_text("SELECT section_id FROM project_tasks WHERE id = 'task-new'")
+                .await
+                .as_deref(),
+            Some("section-new")
+        );
+        for (table, key) in [
+            (projects::SECTIONS_TABLE, "section-new"),
+            (projects::TASKS_TABLE, "task-new"),
+        ] {
+            assert_eq!(row_space(&mut member, table, key).await, Some(space));
+        }
+        member.check_invariants().await;
+    });
+}
+
+/// The project's Focus references and the task's dates and reminders on `replica`.
+async fn personal_values(replica: &mut Replica) -> Vec<Option<String>> {
+    let mut values = Vec::new();
+    for sql in [
+        format!(
+            "SELECT coalesce(focus_playlist_id, '') || '|' || coalesce(break_playlist_id, '') || '|' \
+             || coalesce(work_environment_id, '') || '|' || coalesce(blocker_ruleset_id, '')
+             FROM projects WHERE id = '{PROJECT}'"
+        ),
+        format!(
+            "SELECT coalesce(due_date, '') || '|' || coalesce(due_reminder_minutes, '') || '|' \
+             || coalesce(start_date, '') || '|' || coalesce(start_reminder_minutes, '')
+             FROM project_tasks WHERE id = '{TASK}'"
+        ),
+    ] {
+        values.push(replica.scalar_text(&sql).await);
+    }
+    values
+}
+
+/// Sharing a project whose Focus references and task reminders were set before the share
+/// restates it with those values empty, clears them on the sharer's devices, and a later date
+/// edit seals with the reminder still empty; the space accepts every change.
+#[test]
+fn sharing_clears_withheld_values_set_before_the_share() {
+    block_on(async {
+        let (mut anchor, members) = vault(233, 1).await;
+        let mut member = members.into_iter().next().unwrap();
+        anchor
+            .exec(&format!(
+                "UPDATE projects SET focus_playlist_id = 'playlist-focus',
+                     break_playlist_id = 'playlist-break', work_environment_id = 'environment-a',
+                     blocker_ruleset_id = 'blocker-a' WHERE id = '{PROJECT}';
+                 UPDATE project_tasks SET start_date = '2027-01-15', start_reminder_minutes = 15,
+                     due_date = '2027-01-20', due_reminder_minutes = 30 WHERE id = '{TASK}';"
+            ))
+            .await;
+        anchor.seal().await.unwrap();
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            personal_values(&mut member).await,
+            [
+                Some("playlist-focus|playlist-break|environment-a|blocker-a".into()),
+                Some("2027-01-20|30|2027-01-15|15".into()),
+            ]
+        );
+        let space = share_with_member(&mut anchor, &mut member, 233).await;
+
+        let restated = anchor.seal().await.unwrap();
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        assert_eq!(restated.denied_changes, 0, "{restated:?}");
+        assert!(restated.changes >= 2, "{restated:?}");
+        let cleared = [
+            Some("|||".to_string()),
+            Some("2027-01-20||2027-01-15|".into()),
+        ];
+        // The restatement clears the sharer's device at once.
+        assert_eq!(personal_values(&mut anchor).await, cleared);
+        member.pull(&mut anchor).await;
+        anchor.pull(&mut member).await;
+        assert_eq!(personal_values(&mut anchor).await, cleared);
+        assert_eq!(personal_values(&mut member).await, cleared);
+
+        anchor
+            .exec(&format!(
+                "UPDATE project_tasks SET due_date = '2027-01-25' WHERE id = '{TASK}'"
+            ))
+            .await;
+        let edited = anchor.seal().await.unwrap();
+        assert!(edited.invalid_rows.is_empty(), "{edited:?}");
+        assert_eq!(edited.denied_changes, 0, "{edited:?}");
+        member.pull(&mut anchor).await;
+        let dated = [
+            Some("|||".to_string()),
+            Some("2027-01-25||2027-01-15|".into()),
+        ];
+        assert_eq!(personal_values(&mut anchor).await, dated);
+        assert_eq!(personal_values(&mut member).await, dated);
+        assert_eq!(
+            merge_state_in(&mut anchor, space).await,
+            merge_state_in(&mut member, space).await
+        );
+        for replica in [&mut anchor, &mut member] {
+            replica.check_invariants().await;
+        }
+    });
+}
+
 /// Stopping sharing after the baseline closes the space and leaves every moved row, restated,
 /// in place with its domain values.
 #[test]

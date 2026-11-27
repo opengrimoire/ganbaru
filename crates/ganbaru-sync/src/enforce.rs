@@ -36,7 +36,7 @@ use crate::manifest::scopes::{
 };
 use crate::manifest::{MergeKind, OnDelete, TableSpec};
 use crate::merge::{self, Version};
-use crate::scope::{Home, Resolver, column_position};
+use crate::scope::{Home, Resolver, Unresolved, column_position};
 use crate::{Engine, authorization};
 
 /// Why a change is denied.
@@ -65,9 +65,9 @@ const PARTICIPANT: Denial = "participant column names an agent the writer does n
 /// A row of a table whose rows hold device-local values, in a shared space.
 const DEVICE_LOCAL: Denial = "device-local row in a shared space";
 /// A column naming a row that does not live in the row's space.
-const OUTSIDE_SPACE: Denial = "names a row outside the space";
+pub(crate) const OUTSIDE_SPACE: Denial = "names a row outside the space";
 /// A column a shared space holds only empty, written with a value.
-const WITHHELD: Denial = "personal value in a shared space";
+pub(crate) const WITHHELD: Denial = "personal value in a shared space";
 
 /// The capability bit of a manifest capability.
 pub(crate) const fn capability_bits(capability: Capability) -> Capabilities {
@@ -245,6 +245,15 @@ impl<'a> Siblings<'a> {
         Self { own, later: &[] }
     }
 
+    /// Whether the operation itself creates row `key` of `table`.
+    fn creates(&self, table: TableId, key: &str) -> bool {
+        self.own.iter().any(|change| {
+            change.action == ChangeAction::Create
+                && change.table == table
+                && change.row.as_str() == key
+        })
+    }
+
     fn tombstone(&self, table: TableId, key: &str) -> Option<&'a Change> {
         self.own.iter().chain(self.later).find(|change| {
             change.action == ChangeAction::Tombstone
@@ -264,6 +273,9 @@ pub(crate) struct Judge {
     held: Capabilities,
     /// Whether the writer is a member of `space` at the judged revision.
     member: bool,
+    /// Whether the judged changes restate rows a share moves into `space`, so every create
+    /// among the siblings is a row of the space whatever home its walk reads before the bind.
+    restates: bool,
 }
 
 impl Judge {
@@ -296,11 +308,14 @@ impl Judge {
             person,
             held,
             member,
+            restates: false,
         })
     }
 
     /// The judge of the person `key` as the owner of the shared space `space`, who holds every
     /// capability: what the write rules leave the founder of a space whatever its log grants.
+    /// It judges the restatement of the rows a share moves, so a reference to a row the same
+    /// restatement creates counts as inside the space.
     pub(crate) fn owner(space: SpaceId, key: PersonPublicKey) -> Self {
         Self {
             space,
@@ -312,6 +327,7 @@ impl Judge {
             }),
             held: authorization::OWNER_CAPABILITIES,
             member: true,
+            restates: true,
         }
     }
 
@@ -338,6 +354,7 @@ impl Judge {
             }),
             held,
             member: true,
+            restates: false,
         }
     }
 
@@ -454,8 +471,8 @@ impl Judge {
         Ok(Ok((table, rule)))
     }
 
-    /// Why the rule's append-only flag, author, editor, participant, creator, parent author, or
-    /// in-space columns, or its withheld columns, deny `change`.
+    /// Why the rule's append-only flag, author, editor, participant, creator, parent author or
+    /// creator, or in-space columns, or its withheld columns, deny `change`.
     #[allow(clippy::too_many_arguments)]
     async fn bindings(
         &self,
@@ -494,6 +511,15 @@ impl Judge {
                 return Ok(Some(DECISION));
             }
         }
+        // A Create of a row that already has a creator among the versions it saw is judged as a
+        // Write of that row: it keeps the creator, and only the creator re-sends it.
+        let recreates = change.action == ChangeAction::Create
+            && bound
+            && (rule.author.is_some() || !rule.creator_columns.is_empty())
+            && self
+                .created_by(engine, conn, table, change.row.as_str(), seen)
+                .await?
+                .is_some();
         let decided = rule
             .decision
             .is_some_and(|decision| decides(table, change, &decision));
@@ -508,7 +534,8 @@ impl Judge {
                 if !named {
                     return Ok(Some(AUTHOR));
                 }
-            } else {
+            }
+            if change.action != ChangeAction::Create || recreates {
                 // A later write keeps the creator or clears the column, as removing the
                 // creator's participant does.
                 if value.is_some_and(|value| {
@@ -574,7 +601,7 @@ impl Judge {
         if !bound {
             return Ok(None);
         }
-        if change.action == ChangeAction::Write
+        if (change.action == ChangeAction::Write || recreates)
             && rule
                 .creator_columns
                 .iter()
@@ -594,6 +621,14 @@ impl Judge {
         {
             return Ok(Some(AUTHOR));
         }
+        if rule.parent_creator
+            && !self.grants(rule.deletion.unwrap_or(Capability::ManageSpace))
+            && !self
+                .creates_for_parent(engine, conn, table, change, siblings, seen)
+                .await?
+        {
+            return Ok(Some(AUTHOR));
+        }
         if !rule.in_space.is_empty() {
             let mut resolver = Resolver::new();
             for (column, target) in rule.in_space {
@@ -602,9 +637,18 @@ impl Judge {
                     Some(Field::Text(key)) => key,
                     Some(_) => return Ok(Some(OUTSIDE_SPACE)),
                 };
+                // A row that the same operation creates, while no replica records it yet or in
+                // the restatement of a share, lives in the operation's space, as apply
+                // containment requires of every create, so a row created together with the rows
+                // naming it counts as inside. Otherwise a row keeps the home its walk reads
+                // whatever the operation carries for it.
+                if self.restates && siblings.creates(*target, key) {
+                    continue;
+                }
                 let inside = match resolver.resolve(engine, conn, *target, key).await? {
                     Home::Space(space) => space == self.space,
                     Home::Personal => self.personal,
+                    Home::Unresolved(Unresolved::Missing) => siblings.creates(*target, key),
                     Home::Pending(_) | Home::Unresolved(_) => false,
                 };
                 if !inside {
@@ -657,6 +701,40 @@ impl Judge {
         seen: Seen<'_>,
     ) -> SyncResult<Option<String>> {
         creating_person(engine, conn, self.space, table, key, seen).await
+    }
+
+    /// Whether the writer is the creator of the first parent of the row of `change`: the person
+    /// behind the writer of the parent's first group fixed at creation among the versions
+    /// `seen` covers, or, for a parent with no such version, the writer creating it in the same
+    /// operation. A parent the writer has not seen binds nothing to the writer.
+    async fn creates_for_parent(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        table: &TableSpec,
+        change: &Change,
+        siblings: Siblings<'_>,
+        seen: Seen<'_>,
+    ) -> SyncResult<bool> {
+        let Some(person) = &self.person else {
+            return Ok(false);
+        };
+        let Some((parent, parent_key)) =
+            first_parent(engine, conn, table, change.row.as_str(), Some(change), seen).await?
+        else {
+            return Ok(false);
+        };
+        if let Some(creator) = self
+            .created_by(engine, conn, parent, &parent_key, seen)
+            .await?
+        {
+            return Ok(creator == person.id);
+        }
+        Ok(siblings.own.iter().any(|sibling| {
+            sibling.action == ChangeAction::Create
+                && sibling.table == parent.id
+                && sibling.row.as_str() == parent_key
+        }))
     }
 
     /// Whether the writer speaks for the creator of the first parent of the row of `change`,

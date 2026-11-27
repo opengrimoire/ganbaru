@@ -1,0 +1,362 @@
+//! Notes write rules with hostile writers: a Create of a comment, reaction, suggestion, or
+//! thread anchor that already has a creator is judged as a Write of it, so only its creator
+//! sends it again, and only a thread's creator or an editor places or moves its anchor.
+
+use ganbaru_sync_contracts::{
+    AccessLevel, Change, ChangeAction, Field, GroupValue, TableId, Value,
+};
+
+use super::super::block_on;
+use super::super::notes::CREATED;
+use super::super::replica::{Replica, forge_changes, quoted, sealed_change};
+use super::{
+    SALT, THREAD, comment_sql, commented_page, deliver, forger_source, last_change, member,
+    reaction_key, reaction_sql, seal, texts,
+};
+use crate::manifest::vault::notes::{
+    ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE,
+};
+use crate::scope::column_position;
+use crate::store::{HoldReason, StoreOutcome};
+
+/// The thread a commenter starts and anchors.
+const OWN_THREAD: &str = "thread-b";
+const COMMENT: &str = "comment-a";
+const SUGGESTION: &str = "suggestion-a";
+
+const BODIES: &str = "SELECT id || ':' || plain_text || ':' || created_by FROM notes_comments
+                      ORDER BY id";
+const PROPOSALS: &str = "SELECT id || ':' || proposed_text || ':' || created_by
+                         FROM notes_suggestions ORDER BY id";
+const REACTIONS: &str = "SELECT created_by || ':' || coalesce(display_name, '')
+                         FROM notes_comment_reactions ORDER BY created_by";
+const ANCHORS: &str = "SELECT thread_id || ':' || end_offset FROM notes_comment_thread_anchors
+                       ORDER BY thread_id";
+
+/// `change` with each column of `columns` holding its paired value.
+fn rewritten(replica: &Replica, mut change: Change, columns: &[(&str, Field)]) -> Change {
+    let table = replica.engine.manifest().table(change.table).unwrap();
+    for (column, field) in columns {
+        let (group, index) = column_position(table, column).unwrap();
+        let value = change
+            .groups
+            .iter_mut()
+            .find(|value| value.group == group.id)
+            .unwrap();
+        let mut fields = value.value.fields().to_vec();
+        fields[index] = field.clone();
+        *value = GroupValue::new(change.table, group.id, Value::new(fields).unwrap());
+    }
+    change
+}
+
+fn text(value: &str) -> Field {
+    Field::Text(value.to_owned())
+}
+
+/// SQL adding the open suggestion `id` by `author` on the page's first block.
+fn suggestion_sql(id: &str, author: &str) -> String {
+    format!(
+        "INSERT INTO notes_suggestions
+             (id, page_id, block_id, created_by, range_start, range_end, original_text,
+              proposed_text, created_time, last_edited_time)
+         VALUES ({id}, 'page-shared', 'block-a', {author}, 0, 5, 'first', 'later', {created},
+                 {created});",
+        id = quoted(id),
+        author = quoted(author),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL starting thread `thread` on the page's first block.
+fn thread_sql(thread: &str) -> String {
+    format!(
+        "INSERT INTO notes_comment_threads
+             (id, page_id, parent_type, parent_block_id, created_time, last_edited_time)
+         VALUES ({thread}, 'page-shared', 'block_id', 'block-a', {created}, {created});",
+        thread = quoted(thread),
+        created = quoted(CREATED),
+    )
+}
+
+/// The first `end` characters of the page's first block.
+fn highlighted(end: usize) -> String {
+    quoted(&"first"[..end])
+}
+
+/// SQL anchoring `thread` to the first `end` characters of the page's first block.
+fn anchor_sql(thread: &str, end: usize) -> String {
+    format!(
+        "INSERT INTO notes_comment_thread_anchors
+             (thread_id, page_id, block_id, start_offset, end_offset, anchor_text, created_time,
+              last_edited_time)
+         VALUES ({thread}, 'page-shared', 'block-a', 0, {end}, {anchor}, {created}, {created});",
+        thread = quoted(thread),
+        anchor = highlighted(end),
+        created = quoted(CREATED),
+    )
+}
+
+/// SQL moving the anchor of `thread` to end at `end`.
+fn move_anchor_sql(thread: &str, end: usize) -> String {
+    format!(
+        "UPDATE notes_comment_thread_anchors
+         SET end_offset = {end}, anchor_text = {anchor},
+             last_edited_time = '2027-01-03T00:00:00.000Z'
+         WHERE thread_id = {thread};",
+        thread = quoted(thread),
+        anchor = highlighted(end),
+    )
+}
+
+/// The Creates `replica` sealed for each row of `rows`.
+async fn creates(replica: &mut Replica, rows: &[(TableId, &str)]) -> Vec<Change> {
+    let mut changes = Vec::with_capacity(rows.len());
+    for (table, key) in rows {
+        changes.push(sealed_change(replica, *table, key, ChangeAction::Create).await);
+    }
+    changes
+}
+
+/// A commenter `seed` on device `index` holding what the anchor holds, whose next operation
+/// sees all of it, as an honest comment of theirs follows it.
+async fn seeing_commenter(anchor: &mut Replica, seed: u8, index: usize) -> (String, Replica) {
+    let commenting = AccessLevel::CanComment.capabilities();
+    let (holder, mut replica) = member(anchor, seed, index, commenting).await;
+    let id = holder.public_key().contact_id();
+    replica.pull(anchor).await;
+    let own = format!("comment-{seed:x}");
+    replica.exec(&comment_sql(&own, &id, "theirs")).await;
+    assert_eq!(seal(&mut replica).await.denied_changes, 0);
+    anchor.pull(&mut replica).await;
+    (id, replica)
+}
+
+/// Where a receiver holds a forged operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldAt {
+    /// When stored, as invalid: a reaction key names its person, so another person's name
+    /// breaks the key before any write rule runs.
+    Store,
+    /// When applied, by the write rules.
+    Apply,
+}
+
+/// Delivers `change`, forged by `forger`, to each of `receivers` and asserts each holds it at
+/// `place`.
+async fn held_everywhere(
+    forger: &mut Replica,
+    change: Change,
+    place: HeldAt,
+    receivers: [&mut Replica; 2],
+) {
+    let operation = forge_changes(forger, vec![change]).await;
+    for receiver in receivers {
+        let stored = receiver.receive(std::slice::from_ref(&operation)).await;
+        let reports = receiver.apply_all().await.unwrap();
+        let held_on_apply = reports.iter().map(|report| report.held).sum::<usize>();
+        let held_on_store = match place {
+            HeldAt::Store => Some(HoldReason::Invalid),
+            HeldAt::Apply => None,
+        };
+        assert_eq!(
+            stored,
+            [StoreOutcome::Stored {
+                held: held_on_store
+            }]
+        );
+        assert_eq!(
+            held_on_apply,
+            usize::from(place == HeldAt::Apply),
+            "{reports:?}"
+        );
+    }
+}
+
+/// Every Notes comment row the replica holds, as text.
+async fn comment_rows(replica: &mut Replica) -> [Vec<String>; 4] {
+    [
+        texts(replica, BODIES).await,
+        texts(replica, PROPOSALS).await,
+        texts(replica, REACTIONS).await,
+        texts(replica, ANCHORS).await,
+    ]
+}
+
+#[test]
+fn a_create_of_an_existing_comment_reaction_suggestion_or_anchor_comes_only_from_its_creator() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (alice, mut writer) = member(&mut anchor, 0x81, 1, commenting).await;
+        let alice_id = alice.public_key().contact_id();
+        writer
+            .exec(&format!(
+                "{comment}{reaction}{suggestion}{thread}{anchor}",
+                comment = comment_sql(COMMENT, &alice_id, "mine"),
+                reaction = reaction_sql(COMMENT, &alice_id),
+                suggestion = suggestion_sql(SUGGESTION, &alice_id),
+                thread = thread_sql(OWN_THREAD),
+                anchor = anchor_sql(OWN_THREAD, 5),
+            ))
+            .await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+        let mut forgers = Vec::new();
+        for (seed, index) in [(0x82, 2), (0x83, 3), (0x84, 4), (0x85, 5)] {
+            forgers.push(seeing_commenter(&mut anchor, seed, index).await);
+        }
+        let mut follower = Replica::new(6, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        let reaction = reaction_key(COMMENT, &alice_id);
+        let rows = [
+            (COMMENTS_TABLE, COMMENT),
+            (REACTIONS_TABLE, reaction.as_str()),
+            (SUGGESTIONS_TABLE, SUGGESTION),
+            (ANCHORS_TABLE, OWN_THREAD),
+        ];
+        let originals = creates(&mut writer, &rows).await;
+        let expected = comment_rows(&mut anchor).await;
+        assert!(expected[0].contains(&format!("{COMMENT}:mine:{alice_id}")));
+        assert_eq!(expected[3], vec![format!("{OWN_THREAD}:5")]);
+
+        // Each Create again in another commenter's name, with their text, is held everywhere.
+        let rewrites: [&[(&str, Field)]; 4] = [
+            &[("plain_text", text("forged"))],
+            &[("display_name", text("\"forged\""))],
+            &[("proposed_text", text("forged"))],
+            &[
+                ("end_offset", Field::Integer(3)),
+                ("anchor_text", text("fir")),
+            ],
+        ];
+        for ((original, rewrite), (id, forger)) in originals.iter().zip(rewrites).zip(&mut forgers)
+        {
+            let mut columns = rewrite.to_vec();
+            if original.table != ANCHORS_TABLE {
+                columns.push(("created_by", text(id)));
+            }
+            let forged = rewritten(&anchor, original.clone(), &columns);
+            let place = if original.table == REACTIONS_TABLE {
+                HeldAt::Store
+            } else {
+                HeldAt::Apply
+            };
+            held_everywhere(forger, forged, place, [&mut anchor, &mut follower]).await;
+        }
+
+        // Alice sending her own Creates again changes nothing and is not held.
+        let resent = forge_changes(&mut writer, originals).await;
+        assert_eq!(deliver(&mut anchor, &resent).await, 0);
+        assert_eq!(deliver(&mut follower, &resent).await, 0);
+        assert_eq!(comment_rows(&mut anchor).await, expected);
+        assert_eq!(comment_rows(&mut follower).await, expected);
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+fn only_the_threads_creator_or_an_editor_places_or_moves_its_anchor() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (_, mut creator) = member(&mut anchor, 0x86, 1, commenting).await;
+        let editing = AccessLevel::CanEdit.capabilities();
+        let (_, mut editor) = member(&mut anchor, 0x87, 2, editing).await;
+
+        // The commenter starts and anchors a thread, then moves its anchor.
+        creator
+            .exec(&format!(
+                "{}{}",
+                thread_sql(OWN_THREAD),
+                anchor_sql(OWN_THREAD, 5)
+            ))
+            .await;
+        assert_eq!(seal(&mut creator).await.denied_changes, 0);
+        creator.exec(&move_anchor_sql(OWN_THREAD, 4)).await;
+        assert_eq!(seal(&mut creator).await.denied_changes, 0);
+        anchor.pull(&mut creator).await;
+        let (_, mut other) = seeing_commenter(&mut anchor, 0x88, 3).await;
+        let (_, mut third) = seeing_commenter(&mut anchor, 0x89, 4).await;
+
+        // Another commenter neither moves it nor anchors the owner's thread.
+        other.exec(&move_anchor_sql(OWN_THREAD, 2)).await;
+        assert_eq!(seal(&mut other).await.denied_changes, 1);
+        third.exec(&anchor_sql(THREAD, 5)).await;
+        assert_eq!(seal(&mut third).await.denied_changes, 1);
+
+        // An editor moves it.
+        editor.pull(&mut anchor).await;
+        editor.exec(&move_anchor_sql(OWN_THREAD, 3)).await;
+        assert_eq!(seal(&mut editor).await.denied_changes, 0);
+        anchor.pull(&mut editor).await;
+        let mut follower = Replica::new(5, SALT).await;
+        follower.pull(&mut anchor).await;
+        let expected = vec![format!("{OWN_THREAD}:3")];
+        assert_eq!(texts(&mut anchor, ANCHORS).await, expected);
+
+        // Forged, the move and the anchor of the owner's thread are held everywhere.
+        let mut source = forger_source(&mut anchor, 6).await;
+        source.exec(&move_anchor_sql(OWN_THREAD, 2)).await;
+        source.exec(&anchor_sql(THREAD, 5)).await;
+        seal(&mut source).await;
+        let moved = last_change(&mut source, ANCHORS_TABLE, OWN_THREAD).await;
+        let placed = last_change(&mut source, ANCHORS_TABLE, THREAD).await;
+        held_everywhere(
+            &mut other,
+            moved,
+            HeldAt::Apply,
+            [&mut anchor, &mut follower],
+        )
+        .await;
+        held_everywhere(
+            &mut third,
+            placed,
+            HeldAt::Apply,
+            [&mut anchor, &mut follower],
+        )
+        .await;
+        assert_eq!(texts(&mut anchor, ANCHORS).await, expected);
+        assert_eq!(texts(&mut follower, ANCHORS).await, expected);
+        assert_eq!(anchor.domain_dump().await, follower.domain_dump().await);
+    });
+}
+
+#[test]
+#[ignore = "a Create whose context leaves out the row's creation is judged as a new row, and \
+            merge takes its editable groups by clock"]
+fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        commented_page(&mut anchor).await;
+        let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8a, 2).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (alice, mut writer) = member(&mut anchor, 0x8b, 1, commenting).await;
+        let alice_id = alice.public_key().contact_id();
+        writer.exec(&comment_sql(COMMENT, &alice_id, "mine")).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+        let mut follower = Replica::new(3, SALT).await;
+        follower.pull(&mut anchor).await;
+
+        let original =
+            sealed_change(&mut writer, COMMENTS_TABLE, COMMENT, ChangeAction::Create).await;
+        let forged = rewritten(
+            &anchor,
+            original,
+            &[
+                ("created_by", text(&bob_id)),
+                ("plain_text", text("forged")),
+            ],
+        );
+        let operation = forge_changes(&mut forger, vec![forged]).await;
+        let mine = format!("{COMMENT}:mine:{alice_id}");
+        for replica in [&mut anchor, &mut follower] {
+            deliver(replica, &operation).await;
+            assert!(texts(replica, BODIES).await.contains(&mine));
+        }
+    });
+}

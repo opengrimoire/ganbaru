@@ -45,7 +45,7 @@ use crate::manifest::{MergeKind, TableSpec};
 use crate::merge::{self, Batch, RowState, table_param};
 use crate::scope::Overlay;
 use crate::visibility::RowRef;
-use crate::{Engine, authorization, bind, log, validate};
+use crate::{Engine, authorization, bind, log, validate, withheld};
 
 /// A row of a table whose rows each device owns, which no other device may restate.
 const DEVICE_ROW: Denial = "device row";
@@ -278,8 +278,14 @@ async fn restatement(
     }
     let groups: Vec<GroupValue> = merge::winners(engine, table, &base)
         .into_values()
-        .map(|version| GroupValue::new(table.id, version.group, version.value.clone()))
-        .collect();
+        .map(|version| {
+            withheld::withhold_group(
+                engine,
+                table,
+                GroupValue::new(table.id, version.group, version.value.clone()),
+            )
+        })
+        .collect::<SyncResult<_>>()?;
     let change = Change {
         table: table.id,
         row,
@@ -661,13 +667,39 @@ async fn restates_exactly(
         .table(change.table)
         .ok_or_else(|| corrupt("a restatement of an unknown table"))?;
     let base = base_versions(engine, conn, Some(space), table.id, change.row.as_str()).await?;
-    let winners = merge::winners(engine, table, &base);
-    Ok(winners.len() == change.groups.len()
-        && change.groups.iter().all(|group| {
-            winners
-                .get(&group.group)
-                .is_some_and(|winner| winner.hash == group.hash)
-        }))
+    restates_winners(engine, table, &base, change)
+}
+
+/// Whether `change` carries exactly the winning version of every group among `base`, with the
+/// withheld columns a restatement empties, see [`crate::withheld`].
+pub(crate) fn restates_winners(
+    engine: &Engine,
+    table: &TableSpec,
+    base: &[merge::Version],
+    change: &Change,
+) -> SyncResult<bool> {
+    let winners = merge::winners(engine, table, base);
+    if winners.len() != change.groups.len() {
+        return Ok(false);
+    }
+    for group in &change.groups {
+        let Some(winner) = winners.get(&group.group) else {
+            return Ok(false);
+        };
+        let restated = withheld::withhold_group(
+            engine,
+            table,
+            GroupValue {
+                group: winner.group,
+                hash: winner.hash,
+                value: winner.value.clone(),
+            },
+        )?;
+        if restated.hash != group.hash {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// How an operation of `space` sealed by a writer of `device` meets the uncovered rows it

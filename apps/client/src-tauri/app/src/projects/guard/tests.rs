@@ -1,0 +1,311 @@
+//! Projects command guards against a migrated vault database: personal rows, each access level,
+//! spaces still binding, unconfirmed homes, personal values and external folders in a shared
+//! project, and the capability each table asks for.
+
+use super::*;
+use crate::contacts::tests::migrated_memory_pool;
+use ganbaru_contacts::PersonKeyPair;
+use ganbaru_projects::ProjectTaskUpdate;
+use ganbaru_sync::manifest::vault::projects::{
+    CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, FIELDS_TABLE, PRIMARY_FOLDERS_TABLE, SECTIONS_TABLE,
+    TASKS_TABLE, VIEWS_TABLE,
+};
+
+const NOW: i64 = 1_800_000_000_000;
+const SHARED: &str = "project-guard-shared";
+const PRIVATE: &str = "project-guard-private";
+const CREATED: &str = "2027-01-01T00:00:00.000Z";
+
+fn person(seed: u8) -> PersonPublicKey {
+    PersonKeyPair::from_seed(&[seed; 32]).unwrap().public_key()
+}
+
+fn space(tag: u8) -> SpaceId {
+    SpaceId::from_slice(&[tag; 16]).unwrap()
+}
+
+async fn insert_space(pool: &SqlitePool, id: SpaceId, parent: Option<SpaceId>) {
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms,
+             anchor_device_id, local_device_id)
+         VALUES (?, 'vault', ?, ?, 'explicit', 0, 'anchor.desktop', 'anchor.desktop')",
+    )
+    .bind(id.as_bytes().as_slice())
+    .bind(if parent.is_some() {
+        "shared"
+    } else {
+        "personal"
+    })
+    .bind(parent.map(|parent| parent.as_bytes().to_vec()))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn bind_project(pool: &SqlitePool, project: &str, id: SpaceId, state: &str) {
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', ?, ?, ?, CASE WHEN ? = 'active' THEN 1 END)",
+    )
+    .bind(project)
+    .bind(id.as_bytes().as_slice())
+    .bind(state)
+    .bind(state)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn insert_person(pool: &SqlitePool, id: SpaceId, key: &PersonPublicKey, bits: u32) {
+    sqlx::query(
+        "INSERT INTO sync_people
+            (space_id, person_key, is_owner, direct_capabilities, direct_expires_at_ms,
+             admitted_revision, removed_revision)
+         VALUES (?, ?, 0, ?, NULL, 1, NULL)",
+    )
+    .bind(id.as_bytes().as_slice())
+    .bind(key.as_bytes().as_slice())
+    .bind(i64::from(bits))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn order(position: u32) -> String {
+    ganbaru_sync_contracts::OrderKey::rank(position)
+        .unwrap()
+        .into_string()
+}
+
+/// Inserts project `id` with section `{id}-section`, status `{id}-status`, and task
+/// `{id}-task`.
+async fn insert_project(pool: &SqlitePool, id: &str) {
+    sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)")
+        .bind(id)
+        .bind(id)
+        .bind(CREATED)
+        .bind(CREATED)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
+         VALUES (?, ?, 'Backlog', ?, ?, ?)",
+    )
+    .bind(format!("{id}-section"))
+    .bind(id)
+    .bind(CREATED)
+    .bind(CREATED)
+    .bind(order(1))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO project_statuses
+            (id, project_id, name, category, terminal, created_at, updated_at, order_key)
+         VALUES (?, ?, 'Open', 'not_started', 0, ?, ?, ?)",
+    )
+    .bind(format!("{id}-status"))
+    .bind(id)
+    .bind(CREATED)
+    .bind(CREATED)
+    .bind(order(1))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO project_tasks
+            (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
+             created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'Task', ?, ?, ?, ?)",
+    )
+    .bind(format!("{id}-task"))
+    .bind(id)
+    .bind(format!("{id}-section"))
+    .bind(format!("{id}-status"))
+    .bind(order(1))
+    .bind(order(1))
+    .bind(CREATED)
+    .bind(CREATED)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A shared project where person 1 may view, person 2 may comment, person 3 may edit tasks,
+/// and person 4 may also manage the space, next to a personal project.
+async fn shared_project(pool: &SqlitePool, state: &str) -> SpaceId {
+    insert_space(pool, space(1), None).await;
+    insert_space(pool, space(2), Some(space(1))).await;
+    insert_project(pool, SHARED).await;
+    insert_project(pool, PRIVATE).await;
+    bind_project(pool, SHARED, space(2), state).await;
+    insert_person(pool, space(2), &person(1), 0).await;
+    insert_person(pool, space(2), &person(2), Capabilities::COMMENT.bits()).await;
+    let edit = Capabilities::COMMENT.union(Capabilities::EDIT_TASKS);
+    insert_person(pool, space(2), &person(3), edit.bits()).await;
+    let manage = edit.union(Capabilities::MANAGE_SPACE);
+    insert_person(pool, space(2), &person(4), manage.bits()).await;
+    space(2)
+}
+
+async fn check(pool: &SqlitePool, writes: &[SharedWrite], who: u8) -> Result<(), String> {
+    let needs = needs(pool, writes).await?;
+    check_needs(pool, &needs, Some(&person(who)), NOW).await
+}
+
+fn task_update(id: &str, due_reminder: Option<i64>) -> ProjectTaskUpdate {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "sectionId": format!("{}-section", id.trim_end_matches("-task")),
+        "statusId": format!("{}-status", id.trim_end_matches("-task")),
+        "parentTaskId": null,
+        "title": "Task",
+        "description": "",
+        "priority": "",
+        "taskType": "task",
+        "dueDate": "2027-01-20",
+        "dueReminderMinutes": due_reminder,
+        "milestone": false,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn each_table_asks_for_its_write_rule_capability() {
+    assert_eq!(capability(TASKS_TABLE), Some(Capabilities::EDIT_TASKS));
+    assert_eq!(capability(CHECKLIST_TABLE), Some(Capabilities::EDIT_TASKS));
+    assert_eq!(
+        capability(CHANGE_EVENTS_TABLE),
+        Some(Capabilities::EDIT_TASKS)
+    );
+    assert_eq!(capability(PROJECTS_TABLE), Some(Capabilities::MANAGE_SPACE));
+    assert_eq!(capability(SECTIONS_TABLE), Some(Capabilities::MANAGE_SPACE));
+    assert_eq!(capability(FIELDS_TABLE), Some(Capabilities::MANAGE_SPACE));
+    assert_eq!(capability(VIEWS_TABLE), Some(Capabilities::MANAGE_SPACE));
+    assert_eq!(capability(FOLDERS_TABLE), Some(Capabilities::MANAGE_SPACE));
+    assert_eq!(capability(PRIMARY_FOLDERS_TABLE), None);
+}
+
+#[tokio::test]
+async fn task_changes_need_edit_tasks_in_the_shared_project() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    let task = format!("{SHARED}-task");
+    let writes = [
+        SharedWrite::row(TASKS_TABLE, &task),
+        SharedWrite::under(CHECKLIST_TABLE, TASKS_TABLE, &task),
+    ];
+    assert_eq!(check(&pool, &writes, 1).await, Err(NOT_PERMITTED.into()));
+    assert_eq!(check(&pool, &writes, 2).await, Err(NOT_PERMITTED.into()));
+    assert_eq!(check(&pool, &writes, 3).await, Ok(()));
+    assert_eq!(check(&pool, &writes, 4).await, Ok(()));
+    assert_eq!(check(&pool, &writes, 9).await, Err(NOT_PERMITTED.into()));
+}
+
+#[tokio::test]
+async fn structure_changes_need_manage_space() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    let writes = [
+        SharedWrite::row(PROJECTS_TABLE, SHARED),
+        SharedWrite::row(SECTIONS_TABLE, &format!("{SHARED}-section")),
+        SharedWrite::under(FIELDS_TABLE, PROJECTS_TABLE, SHARED),
+    ];
+    for write in &writes {
+        let one = std::slice::from_ref(write);
+        assert_eq!(check(&pool, one, 3).await, Err(NOT_PERMITTED.into()));
+        assert_eq!(check(&pool, one, 4).await, Ok(()));
+    }
+}
+
+#[tokio::test]
+async fn personal_rows_and_binding_spaces_ask_nothing() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "pending").await;
+    let writes = [
+        SharedWrite::row(PROJECTS_TABLE, PRIVATE),
+        SharedWrite::row(TASKS_TABLE, &format!("{PRIVATE}-task")),
+        SharedWrite::row(PROJECTS_TABLE, SHARED),
+        SharedWrite::row(TASKS_TABLE, &format!("{SHARED}-task")),
+    ];
+    assert!(needs(&pool, &writes).await.unwrap().is_empty());
+    assert_eq!(require(&pool, &writes).await, Ok(()));
+}
+
+#[tokio::test]
+async fn a_shared_change_without_an_identity_is_refused() {
+    let pool = migrated_memory_pool().await;
+    let id = shared_project(&pool, "active").await;
+    let needs = [(id, Capabilities::EDIT_TASKS)];
+    assert_eq!(
+        check_needs(&pool, &needs, None, NOW).await,
+        Err(NO_IDENTITY.into())
+    );
+}
+
+#[tokio::test]
+async fn a_row_whose_home_cannot_be_confirmed_is_refused() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    let writes = [SharedWrite::row(TASKS_TABLE, "task-missing")];
+    assert_eq!(check(&pool, &writes, 4).await, Err(UNRESOLVED.into()));
+}
+
+#[tokio::test]
+async fn reminders_are_refused_in_a_shared_project_only() {
+    for state in ["active", "pending"] {
+        let pool = migrated_memory_pool().await;
+        shared_project(&pool, state).await;
+        let shared = task_update(&format!("{SHARED}-task"), Some(30));
+        assert_eq!(
+            require_request(&pool, &shared).await,
+            Err(PERSONAL_VALUE.into())
+        );
+        let private = task_update(&format!("{PRIVATE}-task"), Some(30));
+        assert_eq!(require_request(&pool, &private).await, Ok(()));
+    }
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "pending").await;
+    let plain = task_update(&format!("{SHARED}-task"), None);
+    assert_eq!(require_request(&pool, &plain).await, Ok(()));
+}
+
+#[tokio::test]
+async fn a_reminder_the_task_already_holds_may_be_resent_in_a_shared_project() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "pending").await;
+    let task = format!("{SHARED}-task");
+    sqlx::query(
+        "UPDATE project_tasks SET due_date = '2027-01-20', due_reminder_minutes = 30 WHERE id = ?",
+    )
+    .bind(&task)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        require_request(&pool, &task_update(&task, Some(30))).await,
+        Ok(())
+    );
+    assert_eq!(
+        require_request(&pool, &task_update(&task, Some(15))).await,
+        Err(PERSONAL_VALUE.into())
+    );
+}
+
+#[tokio::test]
+async fn external_folders_are_refused_in_a_shared_project() {
+    for state in ["active", "pending"] {
+        let pool = migrated_memory_pool().await;
+        shared_project(&pool, state).await;
+        assert_eq!(
+            require_external_folder_allowed(&pool, SHARED).await,
+            Err(EXTERNAL_FOLDER.into())
+        );
+        assert_eq!(
+            require_external_folder_allowed(&pool, PRIVATE).await,
+            Ok(())
+        );
+    }
+}

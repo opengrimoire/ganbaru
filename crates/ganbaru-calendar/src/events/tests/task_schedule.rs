@@ -405,3 +405,127 @@ fn scheduling_snapshots_soundtrack_and_custom_idle_and_rejects_changed_review() 
         assert_eq!(retained, "play-automatically");
     });
 }
+
+/// Marks the seeded project as the root of a shared space, binding or bound.
+async fn share_project(pool: &sqlx::SqlitePool, bound: bool) {
+    sqlx::raw_sql(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0);
+         INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (x'0123456789abcdef0123456789abcdef', 'vault', 'shared',
+                 (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 0);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', 'project', x'0123456789abcdef0123456789abcdef', ?, ?)",
+    )
+    .bind(if bound { "active" } else { "pending" })
+    .bind(bound.then_some(1_i64))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Every row of every Projects table except the personal task to event links, quoted in a stable
+/// order, so a comparison catches any write a shared space would carry.
+async fn shared_project_rows(pool: &sqlx::SqlitePool) -> Vec<(String, String)> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'project%'
+         AND name <> 'project_task_event_links' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut rows = Vec::new();
+    for table in tables {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                .bind(&table)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        let quoted = columns
+            .iter()
+            .map(|column| format!("quote(\"{column}\")"))
+            .collect::<Vec<_>>()
+            .join(" || ',' || ");
+        let dump: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT group_concat(row, '|') FROM
+             (SELECT {quoted} AS row FROM \"{table}\" ORDER BY row)"
+        )))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        rows.push((table, dump.unwrap_or_default()));
+    }
+    rows
+}
+
+#[test]
+fn scheduling_a_shared_project_task_writes_only_personal_rows() {
+    for bound in [false, true] {
+        crate::test_support::block_on(async {
+            let pool = seed().await;
+            share_project(&pool, bound).await;
+            let before = shared_project_rows(&pool).await;
+            let request = request("2099-05-10T09:00", "UTC");
+            let mut tx = pool.begin().await.unwrap();
+            let prepared = request
+                .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
+                .unwrap();
+            prepared
+                .into_commit("schedule-1")
+                .write(&mut tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let links: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM project_task_event_links l JOIN calendar_events e
+                 ON e.id = l.event_id AND e.project_id = 'project'
+                 WHERE e.id LIKE 'calendar-schedule-%' AND l.link_kind = 'scheduled'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(links, 2);
+            let after = shared_project_rows(&pool).await;
+            assert_eq!(after, before);
+            assert!(
+                after
+                    .iter()
+                    .all(|(_, rows)| !rows.contains("calendar-schedule-"))
+            );
+        });
+    }
+}
+
+#[test]
+fn scheduling_a_shared_project_task_refuses_a_task_that_moved() {
+    for bound in [false, true] {
+        crate::test_support::block_on(async {
+            let pool = seed().await;
+            share_project(&pool, bound).await;
+            let request = request("2099-05-10T09:00", "UTC");
+            let mut tx = pool.begin().await.unwrap();
+            let prepared = request
+                .prepare(request.read(&mut tx).await.unwrap(), "schedule-1", 1_000)
+                .unwrap();
+            sqlx::query("UPDATE project_tasks SET revision = revision + 1 WHERE id = 'task-2'")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(
+                prepared
+                    .into_commit("schedule-1")
+                    .write(&mut tx)
+                    .await
+                    .err()
+                    .unwrap(),
+                "Scheduled task changed before writing"
+            );
+        });
+    }
+}

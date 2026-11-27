@@ -32,6 +32,8 @@ export const collaboration = {
     summary: {
       loading: "Revisando qué se comparte",
       line: (items: string) => `Comparte ${items}`,
+      lineAtLeast: (items: string) => `Comparte al menos ${items}`,
+      uncounted: "Comparte este elemento y todo lo que contiene, demasiado para contarlo aquí",
       empty: "Comparte solo este elemento",
       pages: (count: number, text: string) => (count === 1 ? `${text} página` : `${text} páginas`),
       databases: (count: number, text: string) => (count === 1 ? `${text} base de datos` : `${text} bases de datos`),

@@ -69,17 +69,25 @@ pub struct UnrestatableRow {
     pub reason: String,
 }
 
+/// How many rows of the root's space [`Engine::scope_contents`] walks. The walk reads every
+/// live row homed where the root lives, usually the personal space, so a summary stops here
+/// and says so instead of reading a whole vault.
+pub const MAX_SCOPE_CONTENTS_WALK: usize = 20_000;
+
 /// What a scope holds: the live rows whose walk passes its root, and the managed assets those
-/// rows reference. A share of the scope moves exactly these rows.
+/// rows reference. A share of the scope moves exactly these rows, unless the walk was capped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeContents {
-    /// Every live row of the scope, the root included, as table name and key, ordered by
-    /// table id and key.
+    /// Every live row of the scope the walk reached, the root included, as table name and key,
+    /// ordered by table id and key.
     pub rows: Vec<(&'static str, String)>,
     /// Every distinct managed asset the rows reference, ordered by class name, digest, content
     /// type, and size. Empty while the reach index is not built under the engine's asset
     /// groups.
     pub assets: Vec<crate::assets::AssetRef>,
+    /// Whether the walk stopped at its limit with rows of the space left unread, so `rows` and
+    /// `assets` are a lower bound.
+    pub capped: bool,
 }
 
 /// Rows `r` homed in a shared space that no writer of that space created. A row waiting for a
@@ -804,16 +812,30 @@ impl Engine {
     /// What the scope of `root` holds, read from the space the merge state records its root
     /// row in, so the same rows whether the scope is shared yet or not. `None` when the root
     /// row is not homed on this replica. Rows of a space founded below the scope are not
-    /// counted: they live in that space.
+    /// counted: they live in that space. The walk reads at most [`MAX_SCOPE_CONTENTS_WALK`]
+    /// rows of that space and reports [`ScopeContents::capped`] when it stopped there.
     pub async fn scope_contents(
         &self,
         conn: &mut SqliteConnection,
         root: &ScopeRoot,
     ) -> SyncResult<Option<ScopeContents>> {
+        self.scope_contents_within(conn, root, MAX_SCOPE_CONTENTS_WALK)
+            .await
+    }
+
+    /// [`Self::scope_contents`] with a walk of at most `walk_limit` rows of the root's space.
+    pub async fn scope_contents_within(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+        walk_limit: usize,
+    ) -> SyncResult<Option<ScopeContents>> {
         let Some(space) = self.root_home(conn, root).await? else {
             return Ok(None);
         };
-        let rows = self.rows_under(conn, space, root).await?;
+        let (rows, capped) = self
+            .rows_under_within(conn, space, root, Some(walk_limit))
+            .await?;
         let assets = self.row_assets(conn, &rows).await?;
         let mut named = Vec::with_capacity(rows.len());
         for (table, key) in rows {
@@ -822,30 +844,55 @@ impl Engine {
         Ok(Some(ScopeContents {
             rows: named,
             assets,
+            capped,
         }))
     }
 
     /// The live rows homed in `space` whose planned walk passes the root row of `root`, the
-    /// root included, ordered by table and key.
+    /// root included, ordered by table and key. Every row of the space is walked: a share
+    /// judges each row it moves.
     async fn rows_under(
         &self,
         conn: &mut SqliteConnection,
         space: SpaceId,
         root: &ScopeRoot,
     ) -> SyncResult<Vec<(i64, String)>> {
+        let (rows, _) = self.rows_under_within(conn, space, root, None).await?;
+        Ok(rows)
+    }
+
+    /// [`Self::rows_under`] over at most `walk_limit` rows of `space`, in table and key order,
+    /// and whether rows of the space were left unwalked.
+    async fn rows_under_within(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        root: &ScopeRoot,
+        walk_limit: Option<usize>,
+    ) -> SyncResult<(Vec<(i64, String)>, bool)> {
         let Some(root_table) = bind::root_table(self, root.kind) else {
             return Err(SyncError::InvalidRequest(
                 "a share of an unknown scope kind",
             ));
         };
         let root_row = (root_table, root.key.as_str().to_string());
-        let homed: Vec<(i64, String)> = sqlx::query_as(
+        // One more row than the walk reads tells a capped walk from one that read everything.
+        let fetch = match walk_limit {
+            Some(limit) => i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX),
+            None => -1,
+        };
+        let mut homed: Vec<(i64, String)> = sqlx::query_as(
             "SELECT table_id, row_key FROM sync_rows WHERE space_id = ? AND state = 'live'
-             ORDER BY table_id, row_key",
+             ORDER BY table_id, row_key LIMIT ?",
         )
         .bind(space.as_bytes().as_slice())
+        .bind(fetch)
         .fetch_all(&mut *conn)
         .await?;
+        let capped = walk_limit.is_some_and(|limit| homed.len() > limit);
+        if let Some(limit) = walk_limit {
+            homed.truncate(limit);
+        }
         let overlay = Overlay::from_changes(std::iter::empty());
         let mut under = Vec::new();
         for (table, key) in homed {
@@ -855,6 +902,6 @@ impl Engine {
                 under.push((table, key));
             }
         }
-        Ok(under)
+        Ok((under, capped))
     }
 }

@@ -1,6 +1,8 @@
 //! The hub side of sync. The coordinator stores what linked devices push, serves what they pull,
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
+mod child_enroll;
+
 use super::assets::{
     ASSET_REFUSED, ASSET_UNAVAILABLE, AssetStore, AssetStoreError, INVALID_ASSET,
     STALE_STAGING_AGE, StagedAsset, blocking, partition_present, write_staged,
@@ -437,6 +439,54 @@ impl SyncHub {
         })
     }
 
+    /// Answers the child enrollment `proposal` that `device_id`, enrolled live in the parent
+    /// space `parent`, sent. The gate in [`child_enroll::admit`] answers what it refuses or
+    /// already holds, and the anchor's sequencer gets what passes.
+    async fn child_enroll(
+        &self,
+        vault: &HubVault,
+        parent: &SpaceContext,
+        contexts: &[SpaceContext],
+        device_id: &str,
+        proposal: &str,
+    ) -> Result<ControlMessage, HubError> {
+        let proposal = decode_sync_proposal(proposal).map_err(invalid)?;
+        let engine = Engine::vault();
+        let admitted = {
+            let mut conn = acquire(&vault.pool).await?;
+            let Some(view) = engine
+                .authorization(&mut conn, parent)
+                .await
+                .map_err(|error| HubError::failed(format!("read sync authorization: {error}")))?
+            else {
+                return Err(not_enrolled());
+            };
+            child_enroll::admit(
+                &engine,
+                &mut conn,
+                parent,
+                &view,
+                contexts,
+                &vault.device_id,
+                device_id,
+                proposal,
+            )
+            .await
+            .map_err(HubError::failed)?
+        };
+        let outcome = match admitted {
+            child_enroll::ChildEnrollment::Answered(outcome) => outcome,
+            child_enroll::ChildEnrollment::Sequence(proposal) => match self.proposals.as_ref() {
+                Some(sequence) => sequence(*proposal).await.map_err(HubError::unavailable)?,
+                None => Err(ProposalRejection::NotAnchor),
+            },
+        };
+        if outcome.is_ok() {
+            self.changes.send_modify(|generation| *generation += 1);
+        }
+        Ok(proposed_to_wire(outcome))
+    }
+
     /// The contact and stable vector a sync state of `space` reports. The member contact lists
     /// where the devices of the vault listen, which only the personal space of `vault_id`
     /// reports: a shared space reaches devices of other people, who are told no endpoints.
@@ -556,7 +606,7 @@ impl SyncHub {
         // A space the hub does not hold is answered like one that does not enroll the device,
         // so a request cannot probe which spaces exist here.
         let Some(ctx) = SpaceId::from_hex(space_id)
-            .and_then(|space| contexts.into_iter().find(|ctx| ctx.space == space))
+            .and_then(|space| contexts.iter().find(|ctx| ctx.space == space).cloned())
         else {
             return Err(not_enrolled());
         };
@@ -683,7 +733,10 @@ impl SyncHub {
                 | ControlMessage::SyncAssetGet { .. }
                 | ControlMessage::SyncAssetPut { .. }
         );
-        let checkpoint_request = matches!(request, ControlMessage::SyncCheckpointGet { .. });
+        let checkpoint_request = matches!(
+            request,
+            ControlMessage::SyncCheckpointGet { .. } | ControlMessage::SyncChildEnroll { .. }
+        );
         if held.is_some() && (asset_request || checkpoint_request) {
             let held = super::peers::admission::MemberRefusal::Held;
             return Err(HubError::rejected(held.code(), held.describe()));
@@ -695,7 +748,34 @@ impl SyncHub {
                     "the personal space has no checkpoint",
                 ));
             }
+            // A child checkpoint goes only to a device its parent still holds, so a device the
+            // parent let go gets nothing before the anchor carries the removal into the child.
+            let mut conn = acquire(&vault.pool).await?;
+            if child_enroll::parent_lets_go(
+                &Engine::vault(),
+                &mut conn,
+                &ctx,
+                &contexts,
+                &device_id,
+            )
+            .await
+            .map_err(HubError::failed)?
+            {
+                let removed = super::peers::admission::MemberRefusal::Removed;
+                return Err(HubError::rejected(removed.code(), removed.describe()));
+            }
+            drop(conn);
             return self.checkpoint(&vault, &ctx, &device_id, offset).await;
+        }
+        if let ControlMessage::SyncChildEnroll { proposal, .. } = request {
+            if !shared {
+                return Err(invalid(
+                    "a child enrollment names a shared parent space".to_string(),
+                ));
+            }
+            return self
+                .child_enroll(&vault, &ctx, &contexts, &device_id, &proposal)
+                .await;
         }
         let space = ctx.space;
         let assets = vault.assets;

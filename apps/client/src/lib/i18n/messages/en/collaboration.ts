@@ -26,6 +26,8 @@ export const collaboration = {
     summary: {
       loading: "Checking what this shares",
       line: (items: string) => `Shares ${items}`,
+      lineAtLeast: (items: string) => `Shares at least ${items}`,
+      uncounted: "Shares this item and everything inside it, too much to count here",
       empty: "Shares only this item",
       pages: (count: number, text: string) => (count === 1 ? `${text} page` : `${text} pages`),
       databases: (count: number, text: string) => (count === 1 ? `${text} database` : `${text} databases`),

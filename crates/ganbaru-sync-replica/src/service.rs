@@ -472,7 +472,7 @@ impl RuntimeState {
     /// every person of the parent, [`SpaceMembership::Explicit`] only the people the child
     /// admits itself. The answer is the charter of the child. A pass that does not hold
     /// `parent`, or that may not sequence in it, answers with an error. A closed `child_spaces`
-    /// switch, which every release build has, refuses before anything is queued.
+    /// switch refuses before anything is queued.
     ///
     /// [`SpaceMembership::Inherit`]: ganbaru_sync_contracts::SpaceMembership::Inherit
     /// [`SpaceMembership::Explicit`]: ganbaru_sync_contracts::SpaceMembership::Explicit

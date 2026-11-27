@@ -288,6 +288,84 @@ fn a_replicated_folder_claims_its_own_location_once() {
 }
 
 #[test]
+fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let vault_root = empty_vault_root("project-folder-hostile-claims");
+        fs::create_dir_all(vault_root.join("projects").join("launch")).unwrap();
+        insert_groups(&pool).await;
+        let too_long = format!("projects/{}", "x".repeat(241));
+        let deep = format!("projects/{}", "d".repeat(200));
+        let deep_claim = "d".repeat(80);
+        // A remote member chose each stored path and display name; the schema already refuses
+        // absolute paths, parent segments, and backslashes in the stored path.
+        let cases: [(&str, &str, &str, &str); 8] = [
+            ("joined-git", "projects/.git", "Git plan", "Git plan"),
+            (
+                "joined-device",
+                "projects/CON",
+                "Device plan",
+                "Device plan",
+            ),
+            (
+                "joined-nested",
+                "projects/a/b",
+                "Nested plan",
+                "Nested plan",
+            ),
+            ("joined-long", &too_long, "Long plan", "Long plan"),
+            ("joined-deep", &deep, "Deep plan", &deep_claim),
+            (
+                "joined-invisible",
+                "projects/Zero\u{200b}width",
+                "Invisible plan",
+                "Invisible plan",
+            ),
+            ("joined-dots", "elsewhere/Plan", "../..", "Project"),
+            ("joined-case", "projects/Launch", "Launch", "Launch 2"),
+        ];
+        for (index, (project, stored_path, display_name, expected)) in cases.iter().enumerate() {
+            sqlx::query("INSERT INTO projects (id, name, icon) VALUES (?, ?, 'lucide:folder')")
+                .bind(project)
+                .bind(display_name)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO collab_placements (id, group_id, order_key) VALUES (?, 'group-a', ?)",
+            )
+            .bind(project)
+            .bind(format!("a{index}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO project_working_folders
+                     (id, project_id, display_name, kind, managed_relative_path, sort_order)
+                 VALUES (?, ?, ?, 'managed', ?, 0)",
+            )
+            .bind(format!("working-folder:{project}"))
+            .bind(project)
+            .bind(display_name)
+            .bind(stored_path)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let claimed = crate::managed_folders::claim_managed_folder(
+                &pool,
+                &vault_root,
+                &format!("working-folder:{project}"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(&claimed, expected, "{project}");
+            ganbaru_working_folders::validate_managed_folder_name(&claimed).unwrap();
+        }
+        fs::remove_dir_all(vault_root).unwrap();
+    });
+}
+
+#[test]
 fn project_names_are_unique_within_a_group_ignoring_case() {
     block_on(async {
         let pool = migrated_memory_pool().await;

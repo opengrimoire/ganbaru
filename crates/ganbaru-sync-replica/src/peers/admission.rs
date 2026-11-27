@@ -286,9 +286,9 @@ impl MemberAdmission {
     /// enrolled in that space, and only record exchange when the space's selected log removed
     /// that device. A space the listener does not hold is answered like one that never
     /// enrolled the device. The space handshake names no space and is answered for a device
-    /// any space enrolled. A proposal is answered only by the listener of the anchor of the
-    /// space it names, and a forward request never, since the coordinator holds proposals for
-    /// an anchor that is not reachable directly. A phone runs a member listener only while the
+    /// any space enrolled. A proposal or child enrollment is answered only by the listener of
+    /// the anchor of the space it names, and a forward request never, since the coordinator
+    /// holds proposals for an anchor that is not reachable directly. A phone runs a member listener only while the
     /// app is in the foreground.
     pub fn request(
         &self,
@@ -308,7 +308,9 @@ impl MemberAdmission {
         };
         let enrolled = self.enrolled_in(devices, fingerprint, request.is_record_exchange())?;
         match request {
-            ControlMessage::SyncPropose { .. } if !self.anchors(&space) => {
+            ControlMessage::SyncPropose { .. } | ControlMessage::SyncChildEnroll { .. }
+                if !self.anchors(&space) =>
+            {
                 return Err(MemberRefusal::Proposal);
             }
             ControlMessage::SyncForward { .. } if !(personal && self.answers_forwards) => {

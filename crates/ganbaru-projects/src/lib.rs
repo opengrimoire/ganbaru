@@ -35,6 +35,7 @@ mod routine;
 pub mod scheduling;
 pub mod shared_writes;
 pub mod shells;
+mod space;
 pub mod structure_commands;
 pub mod task_bulk;
 pub mod task_commands;

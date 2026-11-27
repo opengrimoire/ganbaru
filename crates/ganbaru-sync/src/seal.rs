@@ -33,7 +33,7 @@ use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery,
 
 pub(crate) mod baseline;
 
-pub use baseline::{ScopeContents, UnrestatableRow};
+pub use baseline::{MAX_SCOPE_CONTENTS_WALK, ScopeContents, UnrestatableRow};
 mod capture;
 mod firewall;
 

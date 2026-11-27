@@ -685,7 +685,7 @@ fn member_endpoints_keep_their_wire_shape() {
     };
     let wire = serde_json::to_value(&hello).expect("serialize sync hello");
     assert_eq!(wire["listening"], serde_json::json!(["192.168.1.20:43821"]));
-    assert_eq!(wire["protocol_version"], serde_json::json!(21));
+    assert_eq!(wire["protocol_version"], serde_json::json!(22));
     assert_eq!(wire["space_id"], serde_json::json!(SPACE));
     assert_eq!(frame_round_trip(&hello), Ok(hello));
 }
@@ -979,8 +979,38 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
     let last = forged.len() - 1;
     forged[last] ^= 1;
     let forged = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, forged);
-    for invalid in [String::new(), forged, "not base64!".to_string()] {
+    for invalid in [String::new(), forged.clone(), "not base64!".to_string()] {
         assert!(propose(invalid.clone()).validate().is_err(), "{invalid:?}");
+    }
+
+    let enroll = |version: u16, space: &str, proposal: String| ControlMessage::SyncChildEnroll {
+        protocol_version: version,
+        space_id: space.to_string(),
+        device_id: "device-laptop".to_string(),
+        proposal,
+    };
+    let message = enroll(PROTOCOL_VERSION, SPACE, text.clone());
+    assert_eq!(frame_round_trip(&message), Ok(message.clone()));
+    assert_eq!(message.sync_peer(), Some((SPACE, "device-laptop")));
+    assert_eq!(message.sync_device(), Some("device-laptop"));
+    assert!(!message.is_record_exchange());
+    let mut trailing =
+        base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &text)
+            .expect("proposal bytes");
+    trailing.push(0);
+    let trailing =
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, trailing);
+    let oversized = "A".repeat(MAX_CONTROL_BYTES);
+    for invalid in [
+        enroll(PROTOCOL_VERSION, SPACE, String::new()),
+        enroll(PROTOCOL_VERSION, SPACE, forged),
+        enroll(PROTOCOL_VERSION, SPACE, trailing),
+        enroll(PROTOCOL_VERSION, SPACE, oversized),
+        enroll(PROTOCOL_VERSION, SPACE, "not base64!".to_string()),
+        enroll(PROTOCOL_VERSION - 1, SPACE, text.clone()),
+        enroll(PROTOCOL_VERSION, "not-a-space", text.clone()),
+    ] {
+        assert!(invalid.validate().is_err(), "{invalid:?}");
     }
 
     let answer = |revision, rejection| ControlMessage::SyncProposed {

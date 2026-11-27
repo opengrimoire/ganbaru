@@ -261,8 +261,10 @@ fn activity_naming_a_personal_event_written_after_the_share_starts_enters_no_spa
         );
         for changes in [&shared_changes, &personal_changes] {
             assert!(
-                !changes.iter().any(|change| change.contains("late-scheduled")
-                    || change.contains("late-unlinked")),
+                !changes
+                    .iter()
+                    .any(|change| change.contains("late-scheduled")
+                        || change.contains("late-unlinked")),
                 "event activity is sealed into no space"
             );
         }

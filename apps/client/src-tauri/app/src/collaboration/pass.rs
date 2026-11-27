@@ -8,7 +8,9 @@
 //! Everything the relay returns is hostile. A message reaches routing only through
 //! [`MailboxInbox::admit`], and every route checks the body against the stores again: contact
 //! requests under the LAN rules, invitations against the sender's standing, acceptances against
-//! the ledger, and checkpoint grants against the open joins in the sync service.
+//! the ledger, and checkpoint grants against the open joins in the sync service. Child
+//! enrollment requests pass the sync service's child enrollment gate on the anchor, and child
+//! checkpoint grants are checked against the children the device asked for.
 
 use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
@@ -16,9 +18,12 @@ use crate::contacts::identity::LocalIdentity;
 use crate::contacts::mailbox::{MailboxRequestOutcome, contact_address, receive_mailbox_request};
 use crate::contacts::store::{self, ContactState, TrustGrant};
 use chrono::{DateTime, Utc};
+#[cfg(desktop)]
+use ganbaru_collaboration::child_checkpoint_grant_message;
 use ganbaru_collaboration::{
     CollaborationRecords, JoinStatus, Receipt, SenderStanding, ShareableScopes, SignedAcceptance,
-    acceptance_message, checkpoint_grant_message, read_acceptance,
+    acceptance_message, checkpoint_grant_message, child_enroll_request_message, read_acceptance,
+    read_child_enroll_request,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::DeviceCertificate;
@@ -28,6 +33,8 @@ use ganbaru_sync_replica::relay::mailbox::{
     InboxRefusal, MailboxConnection, MailboxInbox, deposit_message, person_inbox_key,
     person_owner_key, seal_for_contact,
 };
+#[cfg(desktop)]
+use ganbaru_sync_replica::service::anchors_parent_member;
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -84,8 +91,9 @@ pub(crate) async fn run(
     memory: &mut InboxMemory,
 ) -> Result<bool, String> {
     let mut changed = false;
+    let mut child_requests = ChildRequests::default();
     if let Some(mailbox) = mailbox_store::load(context.pool).await? {
-        match poll(context, &mailbox, memory).await {
+        match poll(context, &mailbox, memory, &mut child_requests).await {
             Ok(polled) => changed |= polled,
             Err(error) => {
                 // Admitted ids that were never acknowledged must open again on the next poll.
@@ -94,10 +102,53 @@ pub(crate) async fn run(
             }
         }
     }
+    send_child_enroll_requests(context).await;
     changed |= resend_acceptances(context).await?;
     changed |= super::codes::redeliver_invitations(context).await?;
     changed |= super::transfer::carry_out_transfers(context).await?;
+    // Served last and after the mailbox connection closed, since each step waits for a pass of
+    // the sync service.
+    serve_child_requests(context, child_requests).await;
     Ok(changed)
+}
+
+/// The most child enrollment requests one pass serves, one per sender.
+const MAX_CHILD_REQUESTS_PER_PASS: usize = 8;
+
+/// The child enrollment requests a poll opened, kept for the end of the pass so that serving
+/// them never holds the mailbox connection.
+#[derive(Default)]
+pub(super) struct ChildRequests {
+    /// Each sender's newest request, in the order the senders first appeared.
+    requests: Vec<(PersonPublicKey, ganbaru_collaboration::ChildEnrollRequest)>,
+}
+
+impl ChildRequests {
+    /// Keeps `request` from `sender`, replacing an older one the sender sent in this pass. A
+    /// sender beyond [`MAX_CHILD_REQUESTS_PER_PASS`] is dropped; an honest requester asks again
+    /// on a later pass of its sync service.
+    fn keep(
+        &mut self,
+        sender: PersonPublicKey,
+        request: ganbaru_collaboration::ChildEnrollRequest,
+    ) {
+        let created_at_ms = request.proposal.proposal.created_at_ms;
+        if let Some((_, kept)) = self.requests.iter_mut().find(|(kept, _)| *kept == sender) {
+            if created_at_ms > kept.proposal.proposal.created_at_ms {
+                *kept = request;
+            }
+        } else if self.requests.len() < MAX_CHILD_REQUESTS_PER_PASS {
+            self.requests.push((sender, request));
+        } else {
+            eprintln!("collaboration: child enrollment request dropped: too many in one pass");
+        }
+    }
+
+    /// How many requests are kept.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.requests.len()
+    }
 }
 
 /// The relay target a card mailbox names.
@@ -111,11 +162,13 @@ pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]
 /// Polls `mailbox` page by page, routes each admitted message, and acknowledges each page
 /// through the last entry it handled, refused entries included, so a hostile entry is never
 /// served again. An entry refused because the inbox is saturated ends the poll unacknowledged,
-/// with every entry after it.
+/// with every entry after it. Child enrollment requests are kept in `child_requests` for the
+/// end of the pass instead of being served while the connection waits.
 async fn poll(
     context: &PassContext<'_>,
     mailbox: &PersonMailbox,
     memory: &mut InboxMemory,
+    child_requests: &mut ChildRequests,
 ) -> Result<bool, String> {
     let owner = person_owner_key(context.key, &mailbox.id)
         .map_err(|error| format!("derive the mailbox owner key: {error}"))?;
@@ -144,7 +197,7 @@ async fn poll(
             if let Ok(sealed) = &polled.sealed {
                 let inbox = memory.for_mailbox(mailbox, now_ms);
                 match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
-                    Ok(message) => changed |= route(context, &message).await?,
+                    Ok(message) => changed |= handle(context, &message, child_requests).await?,
                     Err(InboxRefusal::Saturated) => {
                         // The entry and those after it stay on the relay until tracked ids
                         // lapse, so a full inbox delays mail but never drops it. Each sender
@@ -182,6 +235,23 @@ async fn active_contacts(pool: &SqlitePool) -> Result<HashSet<PersonPublicKey>, 
         .filter(|contact| ContactState::parse(&contact.state) == Some(ContactState::Active))
         .filter_map(|contact| PersonPublicKey::from_text(&contact.public_key).ok())
         .collect())
+}
+
+/// Handles one admitted message: a child enrollment request that opens is kept in
+/// `child_requests`, and every other message is routed at once.
+pub(super) async fn handle(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+    child_requests: &mut ChildRequests,
+) -> Result<bool, String> {
+    if message.kind != MailboxMessageKind::ChildEnrollRequest {
+        return route(context, message).await;
+    }
+    match read_child_enroll_request(message, context.now.timestamp_millis()) {
+        Ok(request) => child_requests.keep(message.sender, request),
+        Err(error) => eprintln!("collaboration: child enrollment request refused: {error}"),
+    }
+    Ok(false)
 }
 
 /// Routes one admitted message by its kind. A message that does not verify for its route is
@@ -222,9 +292,87 @@ pub(super) async fn route(
             );
             Ok(false)
         }
+        // A poll keeps these for the end of the pass through [`handle`].
+        MailboxMessageKind::ChildEnrollRequest => Ok(false),
+        MailboxMessageKind::ChildCheckpointGrant => {
+            context
+                .runtime
+                .deliver_child_checkpoint_grant(message.clone())?;
+            context.runtime.sync_now();
+            Ok(false)
+        }
         MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
     }
 }
+
+/// Seals each child enrollment request the sync service queued into the mailbox of the person
+/// who anchors its parent space. A request that cannot be sent is logged and asked again by a
+/// later pass of the service.
+async fn send_child_enroll_requests(context: &PassContext<'_>) {
+    let now_ms = context.now.timestamp_millis();
+    for outgoing in context.runtime.take_child_enroll_requests() {
+        let sent = match child_enroll_request_message(&outgoing.request, now_ms) {
+            Ok(message) => {
+                deposit_for_contact(context.pool, context.key, &outgoing.anchor, &message).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = sent {
+            eprintln!("collaboration: send a child enrollment request: {error}");
+        }
+    }
+}
+
+/// Answers the child enrollment requests a poll kept. A request whose sender's device is not a
+/// live member device of the parent it names, in a parent this device anchors, is dropped
+/// before it reaches the sync service. The rest are served as one batch, so one pass of the
+/// sync service answers each step for all of them, and only a request that passes the gate a
+/// request over the LAN meets gets a grant back. A refusal answers nothing, as a refused LAN
+/// request reveals nothing more than its rejection.
+#[cfg(desktop)]
+pub(super) async fn serve_child_requests(context: &PassContext<'_>, kept: ChildRequests) {
+    let mut senders = Vec::with_capacity(kept.requests.len());
+    let mut requests = Vec::with_capacity(kept.requests.len());
+    for (sender, request) in kept.requests {
+        match anchors_parent_member(context.pool, context.device_id, &request).await {
+            Ok(true) => {
+                senders.push(sender);
+                requests.push(request);
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("collaboration: check a child enrollment request: {error}"),
+        }
+    }
+    if requests.is_empty() {
+        return;
+    }
+    let served = context
+        .runtime
+        .serve_child_enrollments(requests, CHECKPOINT_UPLOAD_WAIT)
+        .await;
+    for (sender, served) in senders.iter().zip(served) {
+        let grant = match served {
+            Ok(Some(grant)) => grant,
+            Ok(None) => continue,
+            Err(error) => {
+                eprintln!("collaboration: serve a child enrollment: {error}");
+                continue;
+            }
+        };
+        let now_ms = Utc::now().timestamp_millis();
+        let sent = match child_checkpoint_grant_message(&grant, context.key.public_key(), now_ms) {
+            Ok(answer) => deposit_for_contact(context.pool, context.key, sender, &answer).await,
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = sent {
+            eprintln!("collaboration: send a child checkpoint grant: {error}");
+        }
+    }
+}
+
+/// A phone anchors no shared space, so it serves no child enrollment.
+#[cfg(mobile)]
+pub(super) async fn serve_child_requests(_context: &PassContext<'_>, _kept: ChildRequests) {}
 
 /// The sender's standing in the contacts store at `now`. A row whose trust does not decode
 /// counts as no contact, which holds the invitation instead of presenting it.

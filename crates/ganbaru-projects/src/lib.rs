@@ -54,6 +54,7 @@ pub use order::OrderPlacement;
 use routine::BUILT_IN_ROUTINE_PROJECTS;
 #[cfg(test)]
 use routine::ROUTINE_GROUP_ID;
+pub use space::forget_event_activity;
 #[cfg(test)]
 use task_views::{load_task_detail, load_task_view};
 #[cfg(test)]

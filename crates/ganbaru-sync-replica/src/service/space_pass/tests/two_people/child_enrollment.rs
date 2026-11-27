@@ -12,7 +12,7 @@ use ganbaru_handoff::protocol::encode_sync_proposal;
 use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::signing::DEVICE_PROPOSAL_DOMAIN;
 use ganbaru_sync_contracts::{
-    DeviceKeyPair, Digest32, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
+    DeviceKeyPair, Digest32, PersonAdmit, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
 };
 
 const FOLDER: &str = "folder-child";
@@ -460,5 +460,204 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
             "an unaltered proposal under the manual signature"
         );
         assert!(child_enrolls(alice, target.0, BOB).await);
+    });
+}
+
+/// `entry` for `space` under the charter `charter`, signed with Alice's device key.
+fn alice_signs(
+    alice: &Person,
+    (space, charter): (SpaceId, Digest32),
+    entry: Entry,
+) -> SignedProposal {
+    let device = alice.device_key();
+    sign_device_proposal(
+        &Proposal {
+            space,
+            charter,
+            author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+            created_at_ms: now_ms(),
+            entry,
+        },
+        &device,
+    )
+    .expect("sign the proposal")
+}
+
+/// Alice removes Bob from the parent `parent` under the charter `charter`.
+async fn remove_bob(alice: &Person, bob: &Person, parent: (SpaceId, Digest32)) {
+    let entry = Entry::PersonRemove(PersonRemove {
+        person_key: bob.key().public_key(),
+    });
+    alice.sequence(alice_signs(alice, parent, entry)).await;
+}
+
+/// Alice grants Bob `capabilities` directly in `space`.
+async fn admit_bob(
+    alice: &Person,
+    bob: &Person,
+    space: (SpaceId, Digest32),
+    capabilities: Capabilities,
+) {
+    let entry = Entry::PersonAdmit(PersonAdmit {
+        person_key: bob.key().public_key(),
+        capabilities,
+        expires_at_ms: None,
+    });
+    alice.sequence(alice_signs(alice, space, entry)).await;
+}
+
+/// Whether Alice's selected log of `child` removed `device_id`.
+async fn child_removed(alice: &Person, child: SpaceId, device_id: &str) -> bool {
+    alice
+        .view(child)
+        .await
+        .devices
+        .iter()
+        .any(|device| device.device_id == device_id && device.removed_revision.is_some())
+}
+
+/// Once Alice removes Bob from the parent, his device leaves the log of the inheriting child it
+/// enrolled in, the child's key rotates past the removal, and a page added later never reaches
+/// him.
+#[test]
+fn a_parent_removal_takes_the_device_out_of_the_child_and_rotates_its_key() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, issued) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let parent = (
+            inviter.space(),
+            issued.invitation.invitation.charter_digest(),
+        );
+        let (child, _) = found_child(&inviter, SpaceMembership::Inherit).await;
+        add_page(alice, "page-shared").await;
+        settle_until(alice, &bob, "the child's page reaching Bob", || async {
+            child_enrolls(alice, child, BOB).await
+                && !joining(&bob, child).await
+                && bob.device.count("notes_pages", "page-shared").await == 1
+        })
+        .await;
+        let epoch = alice.view(child).await.key_epoch;
+
+        remove_bob(alice, &bob, parent).await;
+        settle_until(alice, &bob, "the child rotating past Bob", || async {
+            let view = alice.view(child).await;
+            child_removed(alice, child, BOB).await
+                && view.pending_removal.is_none()
+                && view.key_epoch > epoch
+        })
+        .await;
+        assert!(!alice.access(child, &bob.key().public_key()).await.member);
+
+        add_page(alice, "page-late").await;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+        }
+        assert_eq!(
+            bob.device.count("notes_pages", "page-late").await,
+            0,
+            "a page after the removal never reaches Bob"
+        );
+    });
+}
+
+/// A child with its own member list that lists Bob enrolls his device and delivers its pages,
+/// and once Alice removes Bob from the parent his grant in the child ends too, so admitting him
+/// to the parent again gives him nothing of the child.
+#[test]
+fn a_listed_member_enrolls_in_a_restricted_child_until_the_parent_removes_them() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, issued) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let parent = (
+            inviter.space(),
+            issued.invitation.invitation.charter_digest(),
+        );
+        let target = found_child(&inviter, SpaceMembership::Explicit).await;
+        let child = target.0;
+        let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
+        admit_bob(alice, &bob, target, editing).await;
+        add_page(alice, "page-listed").await;
+        settle_until(
+            alice,
+            &bob,
+            "the restricted child's page reaching Bob",
+            || async {
+                child_enrolls(alice, child, BOB).await
+                    && !joining(&bob, child).await
+                    && bob.device.count("notes_pages", "page-listed").await == 1
+            },
+        )
+        .await;
+        let bob_key = bob.key().public_key();
+        assert!(alice.access(child, &bob_key).await.member);
+
+        remove_bob(alice, &bob, parent).await;
+        settle_until(alice, &bob, "the child ending Bob's grant", || async {
+            !alice.access(child, &bob_key).await.member
+                && child_removed(alice, child, BOB).await
+                && alice.view(child).await.pending_removal.is_none()
+        })
+        .await;
+
+        admit_bob(alice, &bob, parent, editing).await;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+        }
+        assert!(alice.access(parent.0, &bob_key).await.member);
+        assert!(
+            !alice.access(child, &bob_key).await.member,
+            "a new parent grant does not restore the private child"
+        );
+    });
+}
+
+/// A child of a child enrolls Bob's device through the child it sits in, and delivers its rows.
+#[test]
+fn a_member_enrolls_in_a_child_nested_two_levels_down() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let (child, _) = found_child(&inviter, SpaceMembership::Inherit).await;
+        add_page(alice, "page-root").await;
+        settle_until(alice, &bob, "Bob holding the child", || async {
+            child_enrolls(alice, child, BOB).await && !joining(&bob, child).await
+        })
+        .await;
+
+        let answer = alice
+            .device
+            .runtime
+            .request_child_space(
+                ScopeRoot {
+                    kind: ScopeKind::NotesPage,
+                    key: ganbaru_sync_contracts::RowKey::new("page-root").expect("row key"),
+                },
+                child,
+                SpaceMembership::Inherit,
+                ChildSpaces::released(),
+            )
+            .expect("request a grandchild space");
+        alice.device.pass().await;
+        let grandchild = answer
+            .await
+            .expect("founding answered")
+            .expect("found the grandchild space")
+            .charter
+            .space;
+        settle_until(alice, &bob, "Bob holding the grandchild", || async {
+            child_enrolls(alice, grandchild, BOB).await
+                && holds(&bob, grandchild).await
+                && !joining(&bob, grandchild).await
+        })
+        .await;
+        assert_eq!(bob.device.count("notes_pages", "page-root").await, 1);
     });
 }

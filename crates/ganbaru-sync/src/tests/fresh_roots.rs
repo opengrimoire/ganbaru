@@ -15,7 +15,7 @@ use super::block_on;
 use super::containment::receive;
 use super::people::guest;
 use super::projects::{PROJECT, project_sql, task_sql};
-use super::replica::{Replica, committed, owner_id, quoted};
+use super::replica::{Replica, VAULT_ID, committed, owner_id, quoted, test_charter};
 use super::seal_firewall::{Shared, row_space, sealed_create};
 use crate::enforce::{CREATOR_KEY, Judge, Seen, Siblings};
 use crate::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
@@ -131,7 +131,12 @@ async fn bind_state(replica: &mut Replica, channel: &str) -> Option<String> {
 /// Founds the space of `channel` on the anchor and sequences its bind, returning the space and
 /// the bind's revision.
 async fn bind(anchor: &mut Replica, channel: &str, salt: u8) -> (Shared, u64) {
-    let root = channel_root(channel);
+    bind_root(anchor, channel_root(channel), salt).await
+}
+
+/// Founds the space of `root` on the anchor and sequences its bind, returning the space and the
+/// bind's revision.
+async fn bind_root(anchor: &mut Replica, root: ScopeRoot, salt: u8) -> (Shared, u64) {
     let shared = Shared::found_root(anchor, root.clone(), salt).await;
     let revision = anchor
         .sequence(child_entry(&shared, &root))
@@ -457,5 +462,180 @@ fn a_create_of_a_fresh_root_by_another_person_is_denied_in_its_space() {
                 .unwrap();
             assert_eq!(denial, expected);
         }
+
+        // A member that joined the space from a checkpoint records the root without the
+        // parent's log or its bind, and judges alike.
+        let mut joiner = Replica::new(2, 307).await;
+        let joined = Shared::found_root(&mut joiner, channel_root(&channel), 0x3a).await;
+        let space = joined.ctx.space;
+        crate::bind::record_joined_root(
+            &joiner.engine,
+            &mut joiner.conn,
+            space,
+            &channel_root(&channel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(joiner.count("SELECT COUNT(*) FROM sync_binds").await, 0);
+        for (key, expected) in [(forger, Some(CREATOR_KEY)), (creator, None)] {
+            let denial = Judge::member(space, key, full)
+                .denies(
+                    &joiner.engine,
+                    &mut joiner.conn,
+                    &change,
+                    Siblings::of(std::slice::from_ref(&change)),
+                    Seen::Local,
+                    true,
+                )
+                .await
+                .unwrap();
+            assert_eq!(denial, expected, "on the joiner");
+        }
+    });
+}
+
+/// A direct conversation held from its creation binds as a fresh root of its own kind and lands
+/// in its space, never in the parent.
+#[test]
+fn a_fresh_direct_conversation_binds_and_lands_in_its_space() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(308, 1).await;
+        let mut member = members.pop().unwrap();
+        let key = committed("conversation-direct", &owner_id());
+        let root = ScopeRoot {
+            kind: ScopeKind::ChatConversation,
+            key: RowKey::new(&key).unwrap(),
+        };
+        anchor
+            .engine
+            .hold_root(&mut anchor.conn, &root, anchor.now_ms)
+            .await
+            .unwrap();
+        let created = quoted(CREATED);
+        anchor
+            .exec(&format!(
+                "INSERT INTO chat_conversations
+                    (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+                 VALUES ({}, '{PROJECT}', 'direct_message', {created}, {created}, {created});",
+                quoted(&key)
+            ))
+            .await;
+        let report = anchor.seal().await.unwrap();
+        assert_eq!(
+            (report.pending_scope_rows, report.changes),
+            (1, 0),
+            "{report:?}"
+        );
+        member.pull(&mut anchor).await;
+
+        let (shared, _) = bind_root(&mut anchor, root.clone(), 0x3b).await;
+        assert!(
+            !anchor
+                .engine
+                .root_held(&mut anchor.conn, &root)
+                .await
+                .unwrap()
+        );
+        member.pull(&mut anchor).await;
+        let space = enter(&mut anchor, &mut member, shared, 0x3c).await;
+        let report = anchor.seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{report:?}");
+        assert_eq!(report.changes, 1, "{report:?}");
+        member.pull(&mut anchor).await;
+        for replica in [&mut anchor, &mut member] {
+            assert_eq!(
+                row_space(replica, CONVERSATIONS_TABLE, &key).await,
+                Some(space)
+            );
+        }
+        member.check_invariants().await;
+    });
+}
+
+/// A snapshot copy carries the hold with the rows it holds back, so an edit on the copy never
+/// seals them into the parent, and the copy settles the bind as fresh.
+#[test]
+fn a_snapshot_copy_keeps_a_held_root_out_of_the_parent() {
+    block_on(async {
+        let (mut anchor, _) = vault(309, 0).await;
+        let channel = channel_key("copied", &owner_id());
+        create_held(&mut anchor, &channel).await;
+        let mut copy = anchor.clone_installation(1).await;
+        crate::local::prepare_snapshot_copy(&mut copy.conn, copy.engine.manifest())
+            .await
+            .unwrap();
+        copy.rotate();
+        assert!(held(&mut copy, &channel).await);
+        copy.exec(&format!(
+            "UPDATE chat_channels SET name = 'renamed' WHERE id = {}",
+            quoted(&channel)
+        ))
+        .await;
+        let report = copy.seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{report:?}");
+        assert_eq!(report.changes, 0, "{report:?}");
+        assert!(report.pending_scope_rows >= 1, "{report:?}");
+        for (table, key) in held_rows(&channel) {
+            assert_eq!(row_space(&mut copy, table, &key).await, None);
+        }
+
+        bind(&mut anchor, &channel, 0x3d).await;
+        copy.pull(&mut anchor).await;
+        assert_eq!(
+            bind_state(&mut copy, &channel).await.as_deref(),
+            Some("applied:1")
+        );
+        assert!(!held(&mut copy, &channel).await);
+        assert_eq!(row_space(&mut copy, CHANNELS_TABLE, &channel).await, None);
+    });
+}
+
+/// Reset sync state keeps the hold, so republishing every row leaves the held root out of the
+/// new personal space.
+#[test]
+fn reset_sync_state_keeps_a_held_root_out_of_the_republished_space() {
+    block_on(async {
+        let (mut anchor, _) = vault(310, 0).await;
+        let channel = channel_key("reset", &owner_id());
+        create_held(&mut anchor, &channel).await;
+        crate::local::reset_sync_state(&mut anchor.conn)
+            .await
+            .unwrap();
+        let ctx = anchor.ctx.clone();
+        anchor
+            .engine
+            .init_space(&mut anchor.conn, VAULT_ID, anchor.now_ms)
+            .await
+            .unwrap();
+        anchor
+            .engine
+            .seed_captures(&mut anchor.conn, anchor.now_ms)
+            .await
+            .unwrap();
+        let charter = test_charter(&anchor.person, ctx.space);
+        anchor
+            .engine
+            .install_charter(&mut anchor.conn, &ctx, &charter)
+            .await
+            .unwrap();
+        anchor.rotate();
+        let report = anchor.seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{report:?}");
+        assert_eq!(report.pending_scope_rows, 2, "{report:?}");
+        assert!(held(&mut anchor, &channel).await);
+        for (table, key) in held_rows(&channel) {
+            assert_eq!(row_space(&mut anchor, table, &key).await, None);
+        }
+        assert_eq!(
+            row_space(
+                &mut anchor,
+                crate::manifest::vault::projects::TASKS_TABLE,
+                TASK
+            )
+            .await,
+            Some(ctx.space),
+            "the other rows republish"
+        );
     });
 }

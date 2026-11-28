@@ -723,6 +723,15 @@ fn reset_sync_state_clears_engine_tables_and_the_next_open_republishes_every_row
         local::store_recovery_kit_keys(&mut replica.conn, &kit, replica.now_ms)
             .await
             .unwrap();
+        let held = ganbaru_sync_contracts::ScopeRoot {
+            kind: ganbaru_sync_contracts::ScopeKind::ChatChannel,
+            key: ganbaru_sync_contracts::RowKey::new("channel-held").unwrap(),
+        };
+        replica
+            .engine
+            .hold_root(&mut replica.conn, &held, replica.now_ms)
+            .await
+            .unwrap();
 
         local::reset_sync_state(&mut replica.conn).await.unwrap();
 

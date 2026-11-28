@@ -1,8 +1,8 @@
 -- A fresh root is a channel or conversation created to be shared with chosen people: it binds
 -- into its child space before any of its rows sealed into the parent space. Its device holds the
 -- root in sync_held_roots from its creation, so no seal of another space carries it, until a bind
--- applies it or the person releases it to the parent. The table is device-local and snapshot
--- copies empty it, as they drop the captures it holds back.
+-- applies it or the person releases it to the parent. It never replicates; snapshot copies carry
+-- it with the rows it holds back, and Reset sync state keeps it, so no copy or reset seals them.
 CREATE TABLE sync_held_roots (
   scope_kind TEXT NOT NULL
     CHECK (scope_kind IN

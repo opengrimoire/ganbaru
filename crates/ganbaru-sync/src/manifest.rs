@@ -68,6 +68,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_version_asset_rules",
     "sync_key_collisions",
     "sync_superseded_binds",
+    "sync_held_roots",
     "sync_denied_edits",
     "sync_tombstones",
     "sync_seeded_tables",
@@ -99,7 +100,6 @@ pub const SYNC_TABLES: &[&str] = &[
 pub const SYNC_LOCAL_TABLES: &[&str] = &[
     "sync_anchor_marks",
     "sync_baseline_verdicts",
-    "sync_held_roots",
     "sync_restated_groups",
     "sync_released_marks",
     "sync_space_joins",

@@ -1931,23 +1931,28 @@ impl ServiceState {
         let mut linked_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
-            let actions = session
-                .run_proposal_actions(
-                    &manager,
-                    &vault_id,
-                    is_hub,
-                    &mut self.writer,
-                    runtime.take_authority_requests(),
-                )
-                .await;
+            // The large steps of a pass are boxed so `pass_inner` does not hold their futures
+            // inline, see `crate::authority`.
+            let actions = Box::pin(session.run_proposal_actions(
+                &manager,
+                &vault_id,
+                is_hub,
+                &mut self.writer,
+                runtime.take_authority_requests(),
+            ))
+            .await;
             if !actions.restored.is_empty() {
                 host.emit_applied(actions.restored.into_iter().collect());
             }
             // The kit code of each recovery is wiped once its shared spaces followed.
             for recovery in &actions.kit_recoveries {
-                self.spaces
-                    .follow_kit_recovery(&session, &manager, &self.records, recovery)
-                    .await;
+                Box::pin(self.spaces.follow_kit_recovery(
+                    &session,
+                    &manager,
+                    &self.records,
+                    recovery,
+                ))
+                .await;
             }
             actions.take_anchor
         };
@@ -2118,15 +2123,14 @@ impl ServiceState {
                     )
                     .await;
                 #[cfg(desktop)]
-                self.spaces
-                    .found_requested(
-                        &session,
-                        &manager,
-                        &mut self.writer,
-                        &self.records,
-                        runtime.take_founding_requests(|request| request.child_of.is_none()),
-                    )
-                    .await;
+                Box::pin(self.spaces.found_requested(
+                    &session,
+                    &manager,
+                    &mut self.writer,
+                    &self.records,
+                    runtime.take_founding_requests(|request| request.child_of.is_none()),
+                ))
+                .await;
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -2288,24 +2292,22 @@ impl ServiceState {
             }
         }
         if !view.paused {
-            self.drive_joins(&session, &manager, runtime).await;
+            Box::pin(self.drive_joins(&session, &manager, runtime)).await;
         }
-        let more = self
-            .spaces
-            .run(
-                &session,
-                &manager,
-                &links,
-                space_pass::RunOptions {
-                    may_sequence: spaces_may_sequence,
-                    relay: !view.paused,
-                    records: &self.records,
-                    unreachable_anchors: &unreachable_anchors,
-                },
-                runtime,
-                view,
-            )
-            .await?;
+        let more = Box::pin(self.spaces.run(
+            &session,
+            &manager,
+            &links,
+            space_pass::RunOptions {
+                may_sequence: spaces_may_sequence,
+                relay: !view.paused,
+                records: &self.records,
+                unreachable_anchors: &unreachable_anchors,
+            },
+            runtime,
+            view,
+        ))
+        .await?;
         let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
             Next::Continue
         } else {

@@ -513,18 +513,18 @@ async fn import_bundle(
     let Some(ops) = read_bundle(files, ctx)? else {
         return Ok(None);
     };
-    let report = engine
-        .import_carried(
-            conn,
-            ctx,
-            &files.vault_id,
-            own_device_id,
-            own_writers,
-            &ops,
-            now_ms,
-        )
-        .await
-        .map_err(|error| format!("import carried sync operations: {error}"))?;
+    // Boxed: the engine future is about 11 KB in debug builds, see `crate::authority`.
+    let report = Box::pin(engine.import_carried(
+        conn,
+        ctx,
+        &files.vault_id,
+        own_device_id,
+        own_writers,
+        &ops,
+        now_ms,
+    ))
+    .await
+    .map_err(|error| format!("import carried sync operations: {error}"))?;
     if report.refused_foreign > 0 {
         eprintln!(
             "sync carry-forward: the replacement refused {} operations of other devices",

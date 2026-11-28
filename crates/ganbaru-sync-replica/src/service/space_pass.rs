@@ -798,7 +798,9 @@ impl Spaces {
                 runtime,
             };
             state.status.in_step = pass.in_step();
-            match pass.run(state).await {
+            // The space, child enrollment, and founding steps are boxed so `Spaces::run` does not
+            // hold their futures inline, see `crate::authority`.
+            match Box::pin(pass.run(state)).await {
                 Ok(outcome) => {
                     more |= outcome.more;
                     applied |= outcome.applied;
@@ -815,7 +817,7 @@ impl Spaces {
         }
         // A child the parent's log binds is enrolled in after the parent's pass applied what its
         // anchor holds, and a child imported here joins the contexts of the next pass.
-        match child_enrollment::run(
+        match Box::pin(child_enrollment::run(
             personal,
             manager,
             links,
@@ -824,7 +826,7 @@ impl Spaces {
             &held,
             &ended,
             &mut self.child_backoff,
-        )
+        ))
         .await
         {
             Ok(imported) => more |= imported,
@@ -834,8 +836,14 @@ impl Spaces {
         {
             let children = runtime.take_founding_requests(|request| request.child_of.is_some());
             if !children.is_empty() {
-                self.found_children(personal, manager, options.records, &sequencing, children)
-                    .await;
+                Box::pin(self.found_children(
+                    personal,
+                    manager,
+                    options.records,
+                    &sequencing,
+                    children,
+                ))
+                .await;
             }
         }
         refuse_unknown_proposals(personal, runtime, &known);
@@ -1460,17 +1468,16 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let mut keys = crate::authority::RotatedDiscoveryKeys::generate()?;
         let outcome = {
             let mut conn = acquire(&session.pool).await?;
-            session
-                .engine
-                .stop_sharing(
-                    &mut conn,
-                    &session.ctx,
-                    &mut active.local(),
-                    now_ms()?,
-                    &mut || keys.next_key(),
-                )
-                .await
-                .map_err(|error| format!("stop sharing the space: {error}"))?
+            // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
+            Box::pin(session.engine.stop_sharing(
+                &mut conn,
+                &session.ctx,
+                &mut active.local(),
+                now_ms()?,
+                &mut || keys.next_key(),
+            ))
+            .await
+            .map_err(|error| format!("stop sharing the space: {error}"))?
         };
         // The record must name what the step sealed, also when a rejection stopped it.
         session.record_commit(active).await?;

@@ -87,8 +87,14 @@ pub(crate) async fn require_channel_capability(
             false,
         ));
     };
-    require_conversation_capability(pool, device_id, &conversation_id, project_id.as_deref(), capability)
-        .await
+    require_conversation_capability(
+        pool,
+        device_id,
+        &conversation_id,
+        project_id.as_deref(),
+        capability,
+    )
+    .await
 }
 
 /// Refuses unless this device's person holds `capability` where the channel of note `note_id`
@@ -130,8 +136,14 @@ pub(crate) async fn require_item_capability(
     .await
     .map_err(guard_error)?;
     if let Some((conversation_id, project_id)) = row {
-        require_conversation_capability(pool, device_id, &conversation_id, project_id.as_deref(), capability)
-            .await?;
+        require_conversation_capability(
+            pool,
+            device_id,
+            &conversation_id,
+            project_id.as_deref(),
+            capability,
+        )
+        .await?;
     }
     Ok(())
 }

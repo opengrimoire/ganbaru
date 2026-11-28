@@ -441,6 +441,38 @@ pub(super) fn validate_space_heads(spaces: &[SyncSpaceHead]) -> Result<(), Strin
     Ok(())
 }
 
+/// Adopted child spaces one answer names, as many as a hub holds spaces.
+pub const MAX_SYNC_ADOPTED_CHILDREN: usize = MAX_SYNC_SPACES;
+
+/// One space adopted into a parent: its id and the lowercase hex SHA-256 of its signed charter.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncAdoptedChild {
+    pub space_id: String,
+    pub charter_digest: String,
+}
+
+/// At most [`MAX_SYNC_ADOPTED_CHILDREN`] children, each a valid space id and charter digest,
+/// with space ids ascending strictly, so a list names no space twice.
+pub(super) fn validate_adopted_children(children: &[SyncAdoptedChild]) -> Result<(), String> {
+    if children.len() > MAX_SYNC_ADOPTED_CHILDREN {
+        return Err("sync adopted child list is too long".to_string());
+    }
+    for child in children {
+        validate_space(&child.space_id)?;
+        if child.charter_digest.len() != HASH_TEXT_LENGTH || !is_lower_hex(&child.charter_digest) {
+            return Err("sync charter digest is invalid".to_string());
+        }
+    }
+    if children
+        .windows(2)
+        .any(|pair| pair[0].space_id >= pair[1].space_id)
+    {
+        return Err("sync adopted child list is not in ascending order".to_string());
+    }
+    Ok(())
+}
+
 /// An authorization log head: a revision from 1 that fits a SQLite integer and the lowercase hex
 /// text of an entry hash.
 pub(super) fn validate_log_head(revision: u64, entry_hash: &str) -> Result<(), String> {

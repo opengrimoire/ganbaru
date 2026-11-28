@@ -20,9 +20,12 @@ pub use sync::{
     validate_member_endpoints,
 };
 pub use sync::{MAX_MEMBER_ENDPOINTS, MAX_SYNC_RECORDS, MemberEndpoint, SYNC_RECORD_CLASSES};
-pub use sync::{MAX_SYNC_CHECKPOINT_BYTES, MAX_SYNC_SPACES, SPACE_DIGEST_BYTES, SyncSpaceHead};
+pub use sync::{
+    MAX_SYNC_ADOPTED_CHILDREN, MAX_SYNC_CHECKPOINT_BYTES, MAX_SYNC_SPACES, SPACE_DIGEST_BYTES,
+    SyncAdoptedChild, SyncSpaceHead,
+};
 
-pub const PROTOCOL_VERSION: u16 = 22;
+pub const PROTOCOL_VERSION: u16 = 23;
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 /// Frame bound before the peer presents a linked certificate. Enrollment (with its 8 KiB
 /// certificate) and contact requests fit well inside it.
@@ -535,6 +538,20 @@ pub enum ControlMessage {
         device_id: String,
         proposal: String,
     },
+    /// Authenticated: a member of the parent space `space_id` asks its anchor for the shared
+    /// spaces adopted into it, the ones whose selected log sequenced a space parent entry
+    /// naming the parent, so the requesting device can enroll in them as in a bound child.
+    /// [`Self::SyncAdoptedChildList`] answers it.
+    SyncAdoptedChildren {
+        protocol_version: u16,
+        space_id: String,
+        device_id: String,
+    },
+    /// The open spaces the anchor holds and anchors that were adopted into the asked parent,
+    /// ascending by space id, each with the digest of its charter.
+    SyncAdoptedChildList {
+        children: Vec<SyncAdoptedChild>,
+    },
     /// The revision that holds the proposal, or the wire value of the rejection.
     SyncProposed {
         revision: Option<u64>,
@@ -778,6 +795,11 @@ impl ControlMessage {
                 ..
             }
             | Self::SyncChildEnroll {
+                space_id,
+                device_id,
+                ..
+            }
+            | Self::SyncAdoptedChildren {
                 space_id,
                 device_id,
                 ..
@@ -1221,6 +1243,12 @@ impl ControlMessage {
                 validate_sync_peer(*protocol_version, space_id, device_id)?;
                 decode_sync_proposal(proposal)?;
             }
+            Self::SyncAdoptedChildren {
+                protocol_version,
+                space_id,
+                device_id,
+            } => validate_sync_peer(*protocol_version, space_id, device_id)?,
+            Self::SyncAdoptedChildList { children } => sync::validate_adopted_children(children)?,
             Self::SyncProposed {
                 revision,
                 rejection,

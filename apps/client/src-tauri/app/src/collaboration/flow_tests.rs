@@ -10,8 +10,8 @@ use super::CollaborationError;
 use super::mailbox::{self, PersonMailbox};
 use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, access_view, deliver_invitation,
-    issue_invitation, people_sources, set_restricted, share, share_keeping_separate, share_summary,
-    stop_sharing_space, transfer_ownership,
+    issue_invitation, people_sources, plan_remove, require_capability, set_restricted, share,
+    share_keeping_separate, share_summary, stop_sharing_space, transfer_ownership,
 };
 use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
@@ -22,8 +22,8 @@ use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind};
-use ganbaru_sync_replica::service::SyncRuntime;
 use ganbaru_sync_replica::service::test_support::run_pass;
+use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use sqlx::SqlitePool;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,13 +126,26 @@ async fn with_passes<T>(
                 if done.load(Ordering::SeqCst) {
                     return;
                 }
-                Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+                spawned_pass(host, runtime).await.expect("sync pass");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             panic!("the command was not answered within {MAX_PASSES} passes");
         },
     );
     outcome
+}
+
+/// Runs one sync pass as a task of its own, as the desktop sync service runs it beside the
+/// commands that wait on it, so the stack a test measures is the pass's own and not the pass
+/// stacked under the test body.
+async fn spawned_pass(
+    host: &HeadlessHost,
+    runtime: &SyncRuntime,
+) -> Result<ganbaru_sync_replica::service::status::SyncStatusView, String> {
+    let (host, runtime) = (host.clone(), runtime.clone());
+    tokio::spawn(async move { run_pass(&host, &runtime).await })
+        .await
+        .map_err(|error| format!("the sync pass task failed: {error}"))?
 }
 
 /// The scope access `person` sees, as the access command serializes it.
@@ -182,9 +195,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .mark_server_sync()
         .expect("mark server sync");
     let runtime = SyncRuntime::default();
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let pool = host.connect_for_sync().await.expect("vault pool");
     let target = ScopeTarget {
         kind: ScopeKind::Project,
@@ -320,7 +331,7 @@ async fn access_after_passes(
         if ready(&view) {
             return view;
         }
-        Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+        spawned_pass(host, runtime).await.expect("sync pass");
         view = access(pool, target, person).await;
     }
     panic!("the scope access did not settle within {MAX_PASSES} passes: {view}");
@@ -393,9 +404,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     .execute(&pool)
     .await
     .expect("insert a relation edge");
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
@@ -494,7 +503,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .await,
         Err(CollaborationError::ChildSpacesClosed(_))
     ));
-    Box::pin(run_pass(&host, &runtime))
+    spawned_pass(&host, &runtime)
         .await
         .expect("pass after the refusals");
     assert_eq!(shared_spaces().await, spaces_before, "no child space row");
@@ -874,7 +883,7 @@ async fn grant_after_passes(
         if ready(grant) {
             return grant;
         }
-        Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+        spawned_pass(host, runtime).await.expect("sync pass");
         grant = grant_of(pool, target, person).await;
     }
     panic!("the grant did not settle within {MAX_PASSES} passes: {grant:?}");
@@ -882,12 +891,13 @@ async fn grant_after_passes(
 
 /// A project holding a folder shared with a guest and a folder kept to its own people is
 /// shared: the project's new member reaches the first folder through the project and never the
-/// second, the guest keeps the folder alone, and stopping the project share takes the project's
-/// people back out while the folder stays shared with its guest. The share forgets the task
-/// activity naming personal events and adopts history that names no actor, and a build that does
-/// not share projects changes neither.
+/// second, the guest keeps the folder alone, and the joined folder lists inside the project.
+/// Stopping the project share waits until the joined folder stops, a member the project removes
+/// leaves the folder while its guest stays, and once the folder stops the project stops too. The
+/// share forgets the task activity naming personal events and adopts history that names no
+/// actor, and a build that does not share projects changes neither.
 #[tokio::test]
-async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that() {
+async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people_out() {
     let (person_pkcs8, alice) = PersonKeyPair::generate().expect("person key");
     let own = alice.public_key();
     let bob = PersonKeyPair::generate().expect("guest key").1.public_key();
@@ -951,9 +961,7 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
             .await
             .expect("insert the mailbox")
     );
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
@@ -1128,17 +1136,54 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
         Err(CollaborationError::HasChildSpaces(_))
     ));
 
-    let space = stop_sharing_space(&pool, &project, &own, chrono::Utc::now().timestamp_millis())
+    let now = || chrono::Utc::now().timestamp_millis();
+    assert!(
+        matches!(
+            stop_sharing_space(&pool, &project, &own, now()).await,
+            Err(CollaborationError::HasChildSpaces(_))
+        ),
+        "a joined share keeps the project shared, as a folder founded inside it does"
+    );
+    let folder_view = access(&pool, &guest_folder, &alice).await;
+    assert_eq!(folder_view["sharing"], "shared", "{folder_view}");
+    assert_eq!(folder_view["isChild"], true, "{folder_view}");
+    assert_eq!(folder_view["restricted"], false, "{folder_view}");
+    let private_view = access(&pool, &private_folder, &alice).await;
+    assert_eq!(private_view["isChild"], false, "{private_view}");
+
+    let caller = require_capability(&pool, &project, &own, Capabilities::NONE, now())
         .await
-        .expect("stop sharing the project");
+        .expect("read the caller");
+    let removal = plan_remove(&caller, &carol).expect("plan the removal");
     runtime
-        .request_stop_sharing(space)
-        .expect("ask the pass to stop sharing");
+        .request_space_proposal(caller.space, SpaceProposal::Sign(removal))
+        .expect("ask the pass to remove the member");
     grant_after_passes(&host, &runtime, &pool, &guest_folder, &carol, |grant| {
         grant.is_none()
     })
     .await;
-    assert_eq!(grant_of(&pool, &guest_folder, &bob).await, guest);
-    let folder_view = access(&pool, &guest_folder, &alice).await;
-    assert_eq!(folder_view["sharing"], "shared", "{folder_view}");
+    assert_eq!(
+        grant_of(&pool, &guest_folder, &bob).await,
+        guest,
+        "the guest the folder admitted itself keeps their access"
+    );
+
+    let folder_space = stop_sharing_space(&pool, &guest_folder, &own, now())
+        .await
+        .expect("stop sharing the joined folder");
+    runtime
+        .request_stop_sharing(folder_space)
+        .expect("ask the pass to stop sharing the folder");
+    let mut stopping = stop_sharing_space(&pool, &project, &own, now()).await;
+    for _ in 0..MAX_PASSES {
+        if !matches!(stopping, Err(CollaborationError::HasChildSpaces(_))) {
+            break;
+        }
+        spawned_pass(&host, &runtime).await.expect("sync pass");
+        stopping = stop_sharing_space(&pool, &project, &own, now()).await;
+    }
+    let space = stopping.expect("stop sharing the project once its joined share stopped");
+    runtime
+        .request_stop_sharing(space)
+        .expect("ask the pass to stop sharing");
 }

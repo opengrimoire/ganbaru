@@ -685,7 +685,7 @@ fn member_endpoints_keep_their_wire_shape() {
     };
     let wire = serde_json::to_value(&hello).expect("serialize sync hello");
     assert_eq!(wire["listening"], serde_json::json!(["192.168.1.20:43821"]));
-    assert_eq!(wire["protocol_version"], serde_json::json!(22));
+    assert_eq!(wire["protocol_version"], serde_json::json!(23));
     assert_eq!(wire["space_id"], serde_json::json!(SPACE));
     assert_eq!(frame_round_trip(&hello), Ok(hello));
 }
@@ -1063,6 +1063,70 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
     for invalid in [
         forwarded(vec![text.clone(); MAX_SYNC_FORWARDED_PROPOSALS + 1]),
         forwarded(vec![String::new()]),
+    ] {
+        assert!(invalid.validate().is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn adopted_child_lists_round_trip_bounded_ascending_and_well_formed() {
+    let ask = |version: u16, space: &str| ControlMessage::SyncAdoptedChildren {
+        protocol_version: version,
+        space_id: space.to_string(),
+        device_id: "device-laptop".to_string(),
+    };
+    let request = ask(PROTOCOL_VERSION, SPACE);
+    assert_eq!(frame_round_trip(&request), Ok(request.clone()));
+    assert_eq!(request.sync_peer(), Some((SPACE, "device-laptop")));
+    assert!(!request.is_record_exchange());
+    for invalid in [
+        ask(PROTOCOL_VERSION - 1, SPACE),
+        ask(PROTOCOL_VERSION, "not-a-space"),
+        ask(PROTOCOL_VERSION, &SPACE.to_uppercase()),
+    ] {
+        assert!(invalid.validate().is_err(), "{invalid:?}");
+    }
+
+    let space = |index: usize| format!("{index:032x}");
+    let child = |space_id: String, charter_digest: String| SyncAdoptedChild {
+        space_id,
+        charter_digest,
+    };
+    let digest = "ab".repeat(32);
+    let list = |children: Vec<SyncAdoptedChild>| ControlMessage::SyncAdoptedChildList { children };
+    let empty = list(Vec::new());
+    assert_eq!(frame_round_trip(&empty), Ok(empty.clone()));
+    let full = list(
+        (0..MAX_SYNC_ADOPTED_CHILDREN)
+            .map(|index| child(space(index), digest.clone()))
+            .collect(),
+    );
+    assert_eq!(full.validate(), Ok(()));
+    let wire = serde_json::to_value(list(vec![child(space(1), digest.clone())]))
+        .expect("serialize the list");
+    assert_eq!(
+        wire["children"][0]["charterDigest"],
+        serde_json::json!(digest),
+        "{wire}"
+    );
+    for invalid in [
+        list(
+            (0..=MAX_SYNC_ADOPTED_CHILDREN)
+                .map(|index| child(space(index), digest.clone()))
+                .collect(),
+        ),
+        list(vec![
+            child(space(2), digest.clone()),
+            child(space(1), digest.clone()),
+        ]),
+        list(vec![
+            child(space(1), digest.clone()),
+            child(space(1), digest.clone()),
+        ]),
+        list(vec![child("not-a-space".to_string(), digest.clone())]),
+        list(vec![child(space(1), "ab".repeat(31))]),
+        list(vec![child(space(1), "AB".repeat(32))]),
+        list(vec![child(space(1), "zz".repeat(32))]),
     ] {
         assert!(invalid.validate().is_err(), "{invalid:?}");
     }

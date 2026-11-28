@@ -17,7 +17,7 @@ use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::{
-    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, VersionVector, WriterId,
+    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -933,6 +933,38 @@ pub async fn child_enroll<T: SyncTransport>(
         },
     )?;
     proposed_from_wire(revision, rejection)
+}
+
+/// Asks the anchor of the parent space `parent_ids` names which spaces were adopted into it,
+/// each with the charter digest a child enrollment names. The list was validated as it
+/// decoded: bounded, ascending, and well formed.
+pub async fn adopted_children<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+) -> Result<Vec<(SpaceId, Digest32)>, String> {
+    let request = ControlMessage::SyncAdoptedChildren {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+    };
+    let children = answer(
+        transport.request(request).await?,
+        "SyncAdoptedChildList",
+        |response| match response {
+            ControlMessage::SyncAdoptedChildList { children } => Some(children),
+            _ => None,
+        },
+    )?;
+    children
+        .into_iter()
+        .map(|child| {
+            let space = SpaceId::from_hex(&child.space_id)
+                .ok_or_else(|| "the adopted space id does not parse".to_string())?;
+            let digest = ganbaru_sync_contracts::ids::parse_hex::<32>(&child.charter_digest)
+                .ok_or_else(|| "the adopted charter digest does not parse".to_string())?;
+            Ok((space, digest))
+        })
+        .collect()
 }
 
 /// Sends every waiting proposal of the outbox to the hub and records each answer. A revision

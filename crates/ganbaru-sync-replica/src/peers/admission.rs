@@ -308,7 +308,9 @@ impl MemberAdmission {
         };
         let enrolled = self.enrolled_in(devices, fingerprint, request.is_record_exchange())?;
         match request {
-            ControlMessage::SyncPropose { .. } | ControlMessage::SyncChildEnroll { .. }
+            ControlMessage::SyncPropose { .. }
+            | ControlMessage::SyncChildEnroll { .. }
+            | ControlMessage::SyncAdoptedChildren { .. }
                 if !self.anchors(&space) =>
             {
                 return Err(MemberRefusal::Proposal);

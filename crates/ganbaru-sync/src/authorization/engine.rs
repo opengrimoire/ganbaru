@@ -512,7 +512,9 @@ impl Engine {
     /// log of the parent space removed; empty for a personal space or while the parent is not
     /// held here. The anchor removes each with an admin removal entry, the only way an owner's
     /// device leaves, so a device removed from the parent, the owner's or a member's that
-    /// enrolled through it, leaves the child too.
+    /// enrolled through it, leaves the child too. A space adopted into another through a space
+    /// parent entry follows both parents, the one its charter names and the one the entry
+    /// names, since a member's device enrolls in it through the latter.
     pub async fn removed_in_parent(
         &self,
         conn: &mut SqliteConnection,
@@ -525,12 +527,22 @@ impl Engine {
         let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
             return Ok(Vec::new());
         };
-        let (Some(child), Some(parent)) =
-            (select(conn, ctx.space).await?, select(conn, parent).await?)
-        else {
+        let Some(child) = select(conn, ctx.space).await? else {
             return Ok(Vec::new());
         };
-        Ok(child.state.removed_in(&parent.state))
+        let mut parents = vec![parent];
+        if let Some(link) = child.state.parent_link()
+            && link.parent != parent
+        {
+            parents.push(link.parent);
+        }
+        let mut removed = std::collections::BTreeSet::new();
+        for parent in parents {
+            if let Some(parent) = select(conn, parent).await? {
+                removed.extend(child.state.removed_in(&parent.state));
+            }
+        }
+        Ok(removed.into_iter().collect())
     }
 
     /// Mirrors the members of the parent space into this inheriting child space, on its anchor:
@@ -1404,13 +1416,6 @@ async fn bind_cutoffs(
         .collect()
 }
 
-/// On the anchor, whether a person device entry of the owner of `space`, whose selected state
-/// is `state`, follows from the parent space: a shared space admits the owner's device only
-/// while the parent's selected log holds it live with the certified key and TLS fingerprint,
-/// see [`AuthState::vouches_for`], and holds it back while the parent is not held here. The check
-/// runs only where the anchor sequences, since replicas validate the log without the parent's
-/// state; a person device of anyone but the owner, or in a personal space, is left to the
-/// entry's own checks.
 /// Why the anchor of `space` refuses to sequence the space parent entry `link`, if it does: what
 /// only the anchor's stored logs show. The space must be a top-level shared space, one its
 /// recorded parent is the personal space of, and the parent a shared space this anchor holds,
@@ -1486,7 +1491,9 @@ async fn effective_parent(
 /// A device of anyone else that the parent names, as a child enrollment by a parent member
 /// does, must be held there just as strictly, so a device the parent removed or names with
 /// other keys never enters a child; a device the parent never named answers only to the
-/// space's own person checks.
+/// space's own person checks. A space adopted into a project checks the project the same way
+/// while its space parent entry stays effective, since the project's members enroll in it
+/// through the project.
 async fn parent_vouches(
     conn: &mut SqliteConnection,
     space: SpaceId,
@@ -1500,6 +1507,14 @@ async fn parent_vouches(
         return Ok(Ok(()));
     };
     let owner = certificate.person_key == *state.owner();
+    if let Some(link) = state.parent_link()
+        && link.parent != parent
+        && parent_refusal(conn, space, state, link).await?.is_none()
+        && let Some(adopted) = select(conn, link.parent).await?
+        && adopted.state.names_device(&certificate.device_id)
+    {
+        return Ok(adopted.state.vouches_for(certificate));
+    }
     let Some(parent) = select(conn, parent).await? else {
         return Ok(if owner {
             Err(ProposalRejection::CatchingUp)

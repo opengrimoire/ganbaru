@@ -1,4 +1,4 @@
-//! Enrollment of a parent member's device into the child spaces the parent binds.
+//! Enrollment of a parent member's device into the child spaces the parent binds or adopted.
 //!
 //! A device live in a shared parent space reads, from the parent's selected log, each child
 //! space that log binds whose charter this device has not installed. For each, it signs with
@@ -10,6 +10,13 @@
 //! the device, imports it against the charter digest the parent's bind names, and confirms
 //! the join once its record exchange with the child's anchor reaches a head that extends the
 //! imported one.
+//!
+//! A space shared earlier and later adopted into the parent is linked only by the space parent
+//! entry of its own log, which a device outside it cannot read. A device that reaches the
+//! parent's anchor on the LAN therefore asks it, at most once every [`LIST_INTERVAL`], which
+//! spaces it anchors that were adopted into the parent, and enrolls in each the same way,
+//! importing against the charter digest the anchor lists. A device that reaches the anchor only
+//! through the relay does not learn of adopted spaces.
 //!
 //! A device that does not reach the parent's anchor on the LAN asks through the relay
 //! instead, see [`crate::service::child_relay`]: it queues the same proposal for the mailbox of
@@ -26,7 +33,7 @@
 //! succeed, up to a bound. A child whose join on this device ended is never asked for again.
 
 use super::{SpaceLink, shared_session};
-use crate::client::{PeerIds, SyncTransport, child_enroll};
+use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
 use crate::hub::SPACE_CLOSED;
 use crate::keys::SpaceKeys;
 use crate::now_ms;
@@ -44,11 +51,12 @@ use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSe
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
     AuthorizationView, JoinConfirmation, Joiner, SpaceContext, SpaceKeyHolder, local,
+    local::BoundChild,
 };
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceCertificate, DeviceKind, Digest32, Entry, PersonDevice, Proposal,
-    ProposalRejection, SignedProposal, SpaceId, sign_device_certificate, sign_device_proposal,
-    tls_fingerprint,
+    ProposalRejection, SignedProposal, SpaceId, SpaceMembership, sign_device_certificate,
+    sign_device_proposal, tls_fingerprint,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -63,6 +71,13 @@ const WAITING_BACKOFF: Duration = if cfg!(test) {
 /// The first wait after the anchor refused, the parent let this device go, or this device holds
 /// no person key, which only a change elsewhere can turn around.
 const REFUSED_BACKOFF: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(10 * 60)
+};
+/// How often a parent's anchor is asked which spaces were adopted into the parent. Tests settle
+/// in passes run back to back, so they ask on every pass.
+const LIST_INTERVAL: Duration = if cfg!(test) {
     Duration::ZERO
 } else {
     Duration::from_secs(10 * 60)
@@ -112,9 +127,25 @@ impl Held {
 #[derive(Default)]
 pub(in crate::service) struct ChildBackoff {
     until: BTreeMap<SpaceId, (Instant, u32)>,
+    /// When each parent's anchor was last asked for the spaces adopted into the parent.
+    listed: BTreeMap<SpaceId, Instant>,
 }
 
 impl ChildBackoff {
+    /// Whether the anchor of `parent` may be asked for its adopted spaces now, at most once
+    /// every [`LIST_INTERVAL`]; asking records the time.
+    fn lists(&mut self, parent: SpaceId, now: Instant) -> bool {
+        if self
+            .listed
+            .get(&parent)
+            .is_some_and(|asked| now.saturating_duration_since(*asked) < LIST_INTERVAL)
+        {
+            return false;
+        }
+        self.listed.insert(parent, now);
+        true
+    }
+
     fn waits(&self, child: SpaceId, now: Instant) -> bool {
         self.until
             .get(&child)
@@ -202,6 +233,7 @@ async fn enroll_children<H: SyncHost>(
 ) -> Result<bool, String> {
     let held: BTreeMap<SpaceId, &SpaceContext> =
         contexts.iter().map(|ctx| (ctx.space, ctx)).collect();
+    let linked = linked_devices(personal).await?;
     let mut wanted = Vec::new();
     for ctx in contexts {
         if ctx.space == personal.ctx.space {
@@ -220,11 +252,47 @@ async fn enroll_children<H: SyncHost>(
         else {
             continue;
         };
-        let children = local::bound_children(&mut conn, ctx.space)
+        let mut children = local::bound_children(&mut conn, ctx.space)
             .await
             .map_err(|error| format!("read the children of a shared space: {error}"))?;
+        let adopted = local::adopted_children(&mut conn, ctx.space)
+            .await
+            .map_err(|error| format!("read the spaces adopted into a shared space: {error}"))?;
+        drop(conn);
+        children.extend(adopted.into_iter().map(|adopted| BoundChild {
+            space: adopted.space,
+            membership: adopted.membership,
+            charter_digest: adopted.charter_digest,
+            chartered: true,
+        }));
+        let link = link_to(links, &view.anchor_device_id);
+        if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
+            && backoff.lists(ctx.space, Instant::now())
+        {
+            match adopted_children(&link.transport, &ids_in(link, ctx.space)).await {
+                Ok(listed) => {
+                    children.extend(
+                        listed
+                            .into_iter()
+                            .filter(|(space, _)| !held.contains_key(space))
+                            .map(|(space, charter_digest)| BoundChild {
+                                space,
+                                membership: SpaceMembership::Inherit,
+                                charter_digest,
+                                chartered: false,
+                            }),
+                    );
+                }
+                Err(error) => eprintln!(
+                    "sync: list the spaces adopted into {}: {error}",
+                    ctx.space.to_hex()
+                ),
+            }
+        }
+        let mut seen = BTreeSet::new();
         for child in children {
-            if !ended.contains(&child.space) {
+            if child.space != ctx.space && !ended.contains(&child.space) && seen.insert(child.space)
+            {
                 wanted.push((ctx.clone(), view.clone(), child));
             }
         }
@@ -232,22 +300,6 @@ async fn enroll_children<H: SyncHost>(
     if wanted.is_empty() {
         return Ok(false);
     }
-    let linked = {
-        let mut conn = acquire(&personal.pool).await?;
-        personal
-            .engine
-            .authorization(&mut conn, &personal.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-            .map(|view| {
-                view.devices
-                    .into_iter()
-                    .filter(|device| device.removed_revision.is_none())
-                    .map(|device| device.device_id)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let own = {
         let keys = personal.keys.clone();
         let vault_id = personal.files.vault_id.clone();
@@ -327,6 +379,26 @@ async fn enroll_children<H: SyncHost>(
         }
     }
     Ok(progressed)
+}
+
+/// The live devices the personal log of this device enrolls, this one included.
+async fn linked_devices<H: SyncHost>(
+    personal: &Session<'_, H>,
+) -> Result<BTreeSet<String>, String> {
+    let mut conn = acquire(&personal.pool).await?;
+    Ok(personal
+        .engine
+        .authorization(&mut conn, &personal.ctx)
+        .await
+        .map_err(|error| format!("read sync authorization: {error}"))?
+        .map(|view| {
+            view.devices
+                .into_iter()
+                .filter(|device| device.removed_revision.is_none())
+                .map(|device| device.device_id)
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// The link to `device_id`, when this pass reaches it.

@@ -277,6 +277,64 @@ pub async fn bound_children(
         .collect()
 }
 
+/// A shared space adopted into a parent: its selected log sequenced a space parent entry that
+/// names the parent and is not closed, as this replica holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptedChild {
+    /// The adopted space.
+    pub space: SpaceId,
+    /// Who belongs to it through the parent, as the space parent entry declared.
+    pub membership: SpaceMembership,
+    /// The digest of the charter this replica installed for it.
+    pub charter_digest: Digest32,
+    /// The device its selected log names as anchor.
+    pub anchor_device_id: String,
+}
+
+/// The shared spaces `conn` holds a charter and a selected log for whose sequenced space parent
+/// entry names `parent` and which are not closed, ascending by space id. Unlike a bound child, an
+/// adopted space keeps the parent its charter names, so only its own log links it to `parent`.
+pub async fn adopted_children(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+) -> SyncResult<Vec<AdoptedChild>> {
+    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces
+         WHERE kind = 'shared' AND charter IS NOT NULL AND space_id <> ?
+         ORDER BY space_id",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut adopted = Vec::new();
+    for space in spaces {
+        let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("space id length"))?;
+        let Some(selection) = crate::authorization::select(conn, space).await? else {
+            continue;
+        };
+        let Some(link) = selection
+            .state
+            .parent_link()
+            .filter(|link| link.parent == parent)
+        else {
+            continue;
+        };
+        if selection.state.closed().is_some() {
+            continue;
+        }
+        let Some(charter) = installed_charter(conn, space).await? else {
+            continue;
+        };
+        adopted.push(AdoptedChild {
+            space,
+            membership: link.membership,
+            charter_digest: charter.hash(),
+            anchor_device_id: selection.state.anchor_device_id().to_string(),
+        });
+    }
+    Ok(adopted)
+}
+
 /// The charter `conn` stores for `space`, or `None` when the space or its charter is absent.
 pub async fn installed_charter(
     conn: &mut SqliteConnection,

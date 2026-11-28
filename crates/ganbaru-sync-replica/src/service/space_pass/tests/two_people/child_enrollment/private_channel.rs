@@ -1,16 +1,25 @@
-//! A private channel of a shared project: Alice creates a channel held back from the project's
-//! space under a key that commits to her, founds a child space for it with its own member list,
-//! and a project member she does not list receives nothing of it, not the channel, its
-//! conversation, membership, or message, until she admits him to the child.
+//! Private channels and direct conversations of a shared project: Alice creates a channel, or a
+//! direct conversation with no channel, held back from the project's space under keys that
+//! commit to her, founds a child space for it with its own member list, and a project member she
+//! does not list receives nothing of it, not the channel, its conversation, membership, or
+//! message, until she admits him to the child.
 
 use super::*;
 use ganbaru_sync_contracts::{OrderKey, RowKey, creator_key, derived_key};
 
-/// The unique part of the private channel's key.
+/// The unique part of the private rows' keys.
 const UNIQUE: &str = "private";
 
-/// The keys of the private channel's rows, minted by Alice.
+/// What the held root is: a private channel with its conversation, or a direct conversation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Channel,
+    Direct,
+}
+
+/// The keys of the private rows, minted by Alice.
 struct PrivateRows {
+    held: Held,
     channel: String,
     conversation: String,
     item: String,
@@ -18,7 +27,7 @@ struct PrivateRows {
 }
 
 impl PrivateRows {
-    fn of(alice: &Person) -> Self {
+    fn of(alice: &Person, held: Held) -> Self {
         let person = alice.key().public_key().contact_id();
         let minted = |prefix: &str| {
             creator_key(prefix, &person, UNIQUE)
@@ -26,6 +35,7 @@ impl PrivateRows {
                 .into_string()
         };
         Self {
+            held,
             channel: minted("channel"),
             conversation: minted("conversation"),
             item: minted("conversation-item"),
@@ -34,51 +44,77 @@ impl PrivateRows {
     }
 
     fn root(&self) -> ScopeRoot {
+        let (kind, key) = match self.held {
+            Held::Channel => (ScopeKind::ChatChannel, self.channel.as_str()),
+            Held::Direct => (ScopeKind::ChatConversation, self.conversation.as_str()),
+        };
         ScopeRoot {
-            kind: ScopeKind::ChatChannel,
-            key: RowKey::new(self.channel.as_str()).expect("row key"),
+            kind,
+            key: RowKey::new(key).expect("row key"),
         }
+    }
+
+    /// The keys of the rows that must land in the held root's space and nowhere else.
+    fn keys(&self) -> Vec<&str> {
+        let mut keys = vec![self.conversation.as_str(), self.item.as_str()];
+        if self.held == Held::Channel {
+            keys.push(self.channel.as_str());
+        }
+        keys
     }
 }
 
-/// Alice inserts the private channel with its conversation, her membership, and a message, and
-/// holds the channel back in the same transaction.
-async fn create_held_channel(alice: &Person, rows: &PrivateRows) {
+/// The channel row, which a direct conversation has none of.
+const CHANNEL_ROW: &str = "INSERT INTO chat_channels
+         (id, project_id, conversation_id, name, created_at, updated_at)
+     SELECT ?4, 'shared', ?2, 'secret-plans', ?3, ?3
+     WHERE ?1 IS NOT NULL AND ?5 IS NOT NULL AND ?6 IS NOT NULL AND ?7 IS NOT NULL
+       AND ?8 IS NOT NULL";
+
+/// Alice inserts the private rows (the channel when there is one, the conversation, her
+/// membership, and a message) and holds the root back in the same transaction.
+async fn create_held(alice: &Person, rows: &PrivateRows) {
     let membership = derived_key(
         "conversation-membership",
         &[&rows.conversation, &rows.person],
     )
     .expect("membership key");
     let order_key = OrderKey::rank(1).expect("order key").into_string();
+    let kind = match rows.held {
+        Held::Channel => "channel",
+        Held::Direct => "direct_message",
+    };
     let mut transaction = alice.device.pool.begin().await.expect("begin");
     let statements = [
         "INSERT INTO chat_participants
              (id, participant_kind, display_name, avatar_data, created_at, updated_at)
          SELECT ?1, 'local_user', 'Alice', '{\"kind\":\"initials\"}', ?3, ?3
          WHERE ?2 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?6 IS NOT NULL
-           AND ?7 IS NOT NULL
+           AND ?7 IS NOT NULL AND ?8 IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM chat_participants WHERE id = ?1)",
         "INSERT INTO chat_conversations
              (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-         SELECT ?2, 'shared', 'channel', ?3, ?3, ?3
+         SELECT ?2, 'shared', ?8, ?3, ?3, ?3
          WHERE ?1 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?6 IS NOT NULL
            AND ?7 IS NOT NULL",
-        "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at)
-         SELECT ?4, 'shared', ?2, 'secret-plans', ?3, ?3
-         WHERE ?1 IS NOT NULL AND ?5 IS NOT NULL AND ?6 IS NOT NULL AND ?7 IS NOT NULL",
+        CHANNEL_ROW,
         "INSERT INTO chat_conversation_memberships
              (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
          SELECT ?2, ?1, ?5, 'owner', ?3, ?3
-         WHERE ?4 IS NOT NULL AND ?6 IS NOT NULL AND ?7 IS NOT NULL",
+         WHERE ?4 IS NOT NULL AND ?6 IS NOT NULL AND ?7 IS NOT NULL AND ?8 IS NOT NULL",
         "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
          SELECT ?6, ?2, 'message', ?7, ?3
-         WHERE ?1 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL",
+         WHERE ?1 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?8 IS NOT NULL",
         "INSERT INTO chat_communication_messages
              (item_id, author_participant_id, created_at, author_label_snapshot)
          SELECT ?6, ?1, ?3, 'Alice'
-         WHERE ?2 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?7 IS NOT NULL",
+         WHERE ?2 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?7 IS NOT NULL
+           AND ?8 IS NOT NULL",
     ];
     for (index, statement) in statements.into_iter().enumerate() {
+        if statement == CHANNEL_ROW && rows.held == Held::Direct {
+            continue;
+        }
         sqlx::query(statement)
             .bind(&rows.person)
             .bind(&rows.conversation)
@@ -87,9 +123,10 @@ async fn create_held_channel(alice: &Person, rows: &PrivateRows) {
             .bind(membership.as_str())
             .bind(&rows.item)
             .bind(&order_key)
+            .bind(kind)
             .execute(&mut *transaction)
             .await
-            .unwrap_or_else(|error| panic!("insert private channel row {index}: {error}"));
+            .unwrap_or_else(|error| panic!("insert private row {index}: {error}"));
     }
     Engine::vault()
         .hold_root(
@@ -98,12 +135,12 @@ async fn create_held_channel(alice: &Person, rows: &PrivateRows) {
             u64::try_from(now_ms()).expect("clock"),
         )
         .await
-        .expect("hold the channel");
+        .expect("hold the root");
     transaction.commit().await.expect("commit");
 }
 
-/// Alice founds the child of her shared project rooted at the held channel, with its own
-/// member list, through the founding path the app takes.
+/// Alice founds the child of her shared project rooted at the held root, with its own member
+/// list, through the founding path the app takes.
 async fn found_private(inviter: &Inviter, rows: &PrivateRows) -> (SpaceId, Digest32) {
     let alice = &inviter.alice;
     let answer = alice
@@ -115,16 +152,16 @@ async fn found_private(inviter: &Inviter, rows: &PrivateRows) -> (SpaceId, Diges
             SpaceMembership::Explicit,
             ChildSpaces::released(),
         )
-        .expect("request a private channel space");
+        .expect("request a private space");
     alice.device.pass().await;
     let charter = answer
         .await
         .expect("founding answered")
-        .expect("found the private channel space");
+        .expect("found the private space");
     (charter.charter.space, charter.hash())
 }
 
-/// Whether Alice's merge state records any of `keys` as a row of `space`.
+/// Whether the merge state of `device` records any of `keys` as a row of `space`.
 async fn rows_in(device: &Device, space: SpaceId, keys: &[&str]) -> bool {
     for key in keys {
         let found: i64 =
@@ -141,84 +178,138 @@ async fn rows_in(device: &Device, space: SpaceId, keys: &[&str]) -> bool {
     false
 }
 
-/// A held channel founded as a restricted child lands in its own space, never in the project's,
+/// Whether every key of `keys` is a row of `space` on `device`.
+async fn all_in(device: &Device, space: SpaceId, keys: &[&str]) -> bool {
+    for key in keys {
+        if !rows_in(device, space, &[key]).await {
+            return false;
+        }
+    }
+    true
+}
+
+/// A held root founded as a restricted child lands in its own space, never in the project's,
 /// and a project member the child does not list receives none of its rows. Once Alice admits
-/// him, his device enrolls through the project and the channel's rows reach him.
+/// him, his device enrolls through the project and the rows reach him.
+async fn reaches_only_listed_members(held: Held) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
+    let alice = &inviter.alice;
+    let rows = PrivateRows::of(alice, held);
+    create_held(alice, &rows).await;
+    // Passes before the founding keep the held rows out of the project's space.
+    for _ in 0..2 {
+        alice.device.pass().await;
+        bob.device.pass().await;
+    }
+    let keys = rows.keys();
+    assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
+
+    let target = found_private(&inviter, &rows).await;
+    let child = target.0;
+    for _ in 0..SETTLE_ROUNDS {
+        bob.device.pass().await;
+        alice.device.pass().await;
+    }
+    {
+        let mut conn = acquire(&alice.device.pool).await.expect("connection");
+        let engine = Engine::vault();
+        assert_eq!(
+            engine
+                .root_home(&mut conn, &rows.root())
+                .await
+                .expect("root home"),
+            Some(child)
+        );
+        assert!(
+            !engine
+                .root_held(&mut conn, &rows.root())
+                .await
+                .expect("root held"),
+            "the bind releases the hold"
+        );
+    }
+    assert!(all_in(&alice.device, child, &keys).await);
+    assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
+    assert!(!holds(&bob, child).await);
+    assert!(!stores(&bob, child), "Bob keeps no files of the child");
+    assert!(!rows_in(&bob.device, inviter.space(), &keys).await);
+    assert_eq!(bob.device.count("chat_channels", &rows.channel).await, 0);
+    assert_eq!(
+        bob.device
+            .count("chat_conversations", &rows.conversation)
+            .await,
+        0
+    );
+    assert_eq!(
+        bob.device
+            .count("chat_conversation_items", &rows.item)
+            .await,
+        0
+    );
+
+    admit_bob(alice, &bob, target, Capabilities::COMMENT).await;
+    let channels = i64::from(held == Held::Channel);
+    settle_until(alice, &bob, "the private rows reaching Bob", || async {
+        child_enrolls(alice, child, BOB).await
+            && !joining(&bob, child).await
+            && bob.device.count("chat_channels", &rows.channel).await == channels
+            && bob
+                .device
+                .count("chat_conversations", &rows.conversation)
+                .await
+                == 1
+            && bob
+                .device
+                .count("chat_conversation_items", &rows.item)
+                .await
+                == 1
+    })
+    .await;
+}
+
 #[test]
-#[ignore = "rows a bind releases from a hold wait for an unrelated capture before they seal, a known gap in docs/algorithms/sync/spaces.md"]
 fn a_private_channel_reaches_only_the_members_it_lists() {
+    block_on(|| reaches_only_listed_members(Held::Channel));
+}
+
+#[test]
+fn a_direct_conversation_reaches_only_the_members_it_lists() {
+    block_on(|| reaches_only_listed_members(Held::Direct));
+}
+
+/// A held channel that Alice releases to her project, with no other local change after the
+/// release, seals into the project's space and reaches Bob: a seal that stalled on the held
+/// captures runs again once the hold is gone.
+#[test]
+fn a_released_hold_seals_with_no_later_local_write() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
         let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
         let alice = &inviter.alice;
-        let rows = PrivateRows::of(alice);
-        create_held_channel(alice, &rows).await;
-        // Passes before the founding keep the held rows out of the project's space.
+        let rows = PrivateRows::of(alice, Held::Channel);
+        create_held(alice, &rows).await;
         for _ in 0..2 {
             alice.device.pass().await;
             bob.device.pass().await;
         }
-        let keys = [
-            rows.channel.as_str(),
-            rows.conversation.as_str(),
-            rows.item.as_str(),
-        ];
+        let keys = [rows.channel.as_str()];
         assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
 
-        let target = found_private(&inviter, &rows).await;
-        let child = target.0;
-        for _ in 0..SETTLE_ROUNDS {
-            bob.device.pass().await;
-            alice.device.pass().await;
-        }
-        {
-            let mut conn = acquire(&alice.device.pool).await.expect("connection");
-            let engine = Engine::vault();
-            assert_eq!(
-                engine
-                    .root_home(&mut conn, &rows.root())
-                    .await
-                    .expect("root home"),
-                Some(child)
-            );
-            assert!(
-                !engine
-                    .root_held(&mut conn, &rows.root())
-                    .await
-                    .expect("root held"),
-                "the bind releases the hold"
-            );
-        }
-        assert!(rows_in(&alice.device, child, &keys).await);
-        assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
-        assert!(!holds(&bob, child).await);
-        assert!(!stores(&bob, child), "Bob keeps no files of the child");
-        assert!(!rows_in(&bob.device, inviter.space(), &keys).await);
-        assert_eq!(bob.device.count("chat_channels", &rows.channel).await, 0);
-        assert_eq!(
-            bob.device
-                .count("chat_conversations", &rows.conversation)
-                .await,
-            0
+        let mut conn = acquire(&alice.device.pool).await.expect("connection");
+        assert!(
+            Engine::vault()
+                .release_root(&mut conn, &rows.root())
+                .await
+                .expect("release the channel"),
+            "the channel was held"
         );
-        assert_eq!(
-            bob.device
-                .count("chat_conversation_items", &rows.item)
-                .await,
-            0
-        );
-
-        admit_bob(alice, &bob, target, Capabilities::COMMENT).await;
-        settle_until(alice, &bob, "the private channel reaching Bob", || async {
-            child_enrolls(alice, child, BOB).await
-                && !joining(&bob, child).await
+        drop(conn);
+        settle_until(alice, &bob, "the released channel reaching Bob", || async {
+            rows_in(&alice.device, inviter.space(), &keys).await
                 && bob.device.count("chat_channels", &rows.channel).await == 1
-                && bob
-                    .device
-                    .count("chat_conversation_items", &rows.item)
-                    .await
-                    == 1
         })
         .await;
     });

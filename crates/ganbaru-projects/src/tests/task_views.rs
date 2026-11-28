@@ -33,7 +33,7 @@ fn normalize_optional_date_filter_rejects_malformed_dates() {
     );
 }
 
-fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
+pub(super) fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
     ProjectTaskViewRequest {
         project_id: "project-a".to_string(),
         view: ProjectViewId::List,

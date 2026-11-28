@@ -1,10 +1,12 @@
-use ganbaru_projects::relationship_commands;
 use ganbaru_projects::shared_writes::SharedWrite;
 use ganbaru_projects::{
     ProjectLinkableEvent, ProjectLinkableEventSearch, ProjectTaskDependencyCreate,
     ProjectTaskEventLinkCreate, ProjectTaskTagLinkCreate, ProjectsMutationRows,
 };
-use ganbaru_sync::manifest::vault::projects::{DEPENDENCIES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE};
+use ganbaru_projects::{assignees, relationship_commands};
+use ganbaru_sync::manifest::vault::projects::{
+    ASSIGNEES_TABLE, DEPENDENCIES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+};
 use tauri::{AppHandle, Runtime};
 
 use super::guard;
@@ -57,6 +59,42 @@ pub async fn projects_unlink_task_tag<R: Runtime>(
     )
     .await?;
     relationship_commands::unlink_task_tag(&pool, task_id, tag_id).await
+}
+
+/// Assigns a person to a task. The person must hold access to the task's project, see
+/// [`guard::require_assignable`].
+#[tauri::command]
+pub async fn projects_assign_task_person<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    task_id: String,
+    person_id: String,
+) -> Result<ProjectsMutationRows, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    guard::require(
+        &pool,
+        &[SharedWrite::under(ASSIGNEES_TABLE, TASKS_TABLE, &task_id)],
+    )
+    .await?;
+    guard::require_assignable(&pool, &task_id, &person_id).await?;
+    assignees::assign_task_person(&pool, task_id, person_id).await
+}
+
+/// Takes a person off a task, whether or not they still hold access to its project.
+#[tauri::command]
+pub async fn projects_unassign_task_person<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    task_id: String,
+    person_id: String,
+) -> Result<ProjectsMutationRows, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    guard::require(
+        &pool,
+        &[SharedWrite::under(ASSIGNEES_TABLE, TASKS_TABLE, &task_id)],
+    )
+    .await?;
+    assignees::unassign_task_person(&pool, task_id, person_id).await
 }
 
 /// Links a task to a Calendar event. The link and the event's project live in Calendar tables,

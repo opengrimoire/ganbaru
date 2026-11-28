@@ -1759,6 +1759,122 @@ fn space_parent_on_a_space_with_a_guest_keeps_the_guest() {
     });
 }
 
+/// Stopping the share of a parent that adopted an earlier share through a space parent entry
+/// ends the grants the adopted space inherited at its next mirror pass, even though the parent
+/// never bound it: the judge refuses the parent's people a write there from then on, while the
+/// guest the adopted space admitted itself keeps writing.
+#[test]
+fn stopping_the_parent_share_ends_what_an_adopted_space_inherited() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 614).await;
+        let owner = anchor_device_key(&person());
+        let mut parent = Shared::found(&mut anchor, PROJECT, 69).await;
+        parent.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let mut child = Shared::found(&mut anchor, "project-adopted", 70).await;
+        child.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let space = child.ctx.space;
+        let edit = AccessLevel::CanEdit.capabilities();
+
+        // The earlier share admits its own guest, then the project share adopts it.
+        let visitor = guest(0x77);
+        let visitor_key = visitor.public_key();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&visitor_key, edit, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&visitor, 0),
+            person_device(&visitor, "visitor-laptop", 0, 132),
+        )
+        .await
+        .unwrap();
+        let member = guest(0x78);
+        let member_key = member.public_key();
+        propose_in_child(
+            &mut anchor,
+            &mut parent,
+            &owner,
+            admit(&member_key, edit, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            space_parent(parent.ctx.space, SpaceMembership::Inherit),
+        )
+        .await
+        .unwrap();
+        let inherited = mirror(&mut anchor, &mut child).await.unwrap();
+        assert_eq!(inherited.len(), 1);
+        let enrolled = propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&member, 0),
+            person_device(&member, "member-laptop", 0, 133),
+        )
+        .await
+        .unwrap();
+        for device in ["member-laptop", "visitor-laptop"] {
+            assert!(
+                crate::enforce::Judge::load(&mut anchor.conn, space, device, enrolled)
+                    .await
+                    .unwrap()
+                    .grants(crate::manifest::scopes::Capability::EditTasks),
+                "{device} writes while the project is shared"
+            );
+        }
+
+        let Ok(crate::StopSharing::Closed(_)) = stop_sharing(&mut anchor, &mut parent).await else {
+            panic!("a parent without key epochs closes in one step");
+        };
+        assert_eq!(
+            person_row(&mut anchor, space, &member_key).await,
+            (None, Some(i64::from(edit.bits())), None),
+            "the adopted space keeps the grant until its own pass"
+        );
+
+        let ended = mirror(&mut anchor, &mut child).await.unwrap();
+        assert_eq!(ended.len(), 1, "one removal of the inherited grant");
+        let after = *ended.last().unwrap();
+        assert!(
+            person_row(&mut anchor, space, &member_key)
+                .await
+                .2
+                .is_some()
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(edit.bits())), None, None)
+        );
+        assert!(
+            !crate::enforce::Judge::load(&mut anchor.conn, space, "member-laptop", after)
+                .await
+                .unwrap()
+                .grants(crate::manifest::scopes::Capability::Member),
+            "the project's people no longer write in the adopted space"
+        );
+        assert!(
+            crate::enforce::Judge::load(&mut anchor.conn, space, "visitor-laptop", after)
+                .await
+                .unwrap()
+                .grants(crate::manifest::scopes::Capability::EditTasks),
+            "the adopted space's own guest keeps writing"
+        );
+
+        // Nothing comes back on later passes, and the adopted space stays shared.
+        assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
+        assert!(!suspended(&mut anchor, space).await);
+    });
+}
+
 #[test]
 fn a_person_may_always_leave_and_the_owner_never_leaves_by_removal() {
     block_on(async {

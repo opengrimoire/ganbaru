@@ -212,7 +212,7 @@ Snapshot copies and backup restore never lose operations:
 
 SQLite remains the durable local store. Replicas exchange validated domain operations and immutable assets, never raw database pages, arbitrary SQL, or unclassified configuration. Foreground saves never wait for the network.
 
-Between one person's devices, Notes text replicates per block as one value with surfaced conflicts, independent of block placement and kind. Character-level collaborative text (Rust Yrs with a compatible Yjs editor adapter, binary CRDT state canonical in SQLite and rich-text payloads as projections) is planned with multi-person sharing.
+Between one person's devices, Notes text replicates per block as one value with surfaced conflicts, independent of block placement and kind. Character-level collaborative text with Yrs is deferred, so block text stays a surfaced register in shared spaces too: bounding hostile updates without gating content leaves blocks that fill and never free, because Yrs keeps deleted items.
 
 Local network linking works without an account or server. An optional user-hosted Rust relay stores encrypted records for cross-network and asynchronous delivery. Hocuspocus was rejected as the relay because its normal persistence stores server-side Yjs documents, which breaks the encrypted record boundary. The relay can also hold contact mailboxes of sealed messages; [Network and privacy](security/network-and-privacy.md#relay-mailboxes) owns their threat model.
 
@@ -273,7 +273,7 @@ Valid concurrent operations converge regardless of delivery order; rejecting whi
 
 ### Notes editing
 
-Notes writes replace complete block payloads, and a block's text replicates as one surfaced value, so concurrent edits to the same block's text are a conflict rather than a character merge. Received changes commit with their SQL projections in the apply transaction; an open page then reloads around held local edits, rebasing an edit when at most one side changed the block's text and otherwise offering the choices described in [Editor](../features/notes/editor.md#persistence). Local undo never replays remote changes. Writer IDs are unique across installations, restored copies, and windows. Character-level merging with [Yrs](https://docs.rs/yrs/latest/yrs/), with relative selections, comment anchors, and shared UTF-16 positions, is planned with multi-person sharing.
+Notes writes replace complete block payloads, and a block's text replicates as one surfaced value, so concurrent edits to the same block's text are a conflict rather than a character merge. Received changes commit with their SQL projections in the apply transaction; an open page then reloads around held local edits, rebasing an edit when at most one side changed the block's text and otherwise offering the choices described in [Editor](../features/notes/editor.md#persistence). Local undo never replays remote changes. Writer IDs are unique across installations, restored copies, and windows. Character-level merging, with relative selections, comment anchors, and shared UTF-16 positions, is deferred.
 
 ### Keys and enrollment
 

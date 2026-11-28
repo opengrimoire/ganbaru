@@ -53,7 +53,7 @@ See [Integration boundaries](integrations.md).
 - **SQLx with SQLite** provides the canonical structured store and embedded timestamped migrations.
 - **Turborepo over pnpm workspaces** coordinates frontend tasks. Cargo owns the Rust workspace.
 
-Dependencies are added for an implemented boundary, not speculative future use. `yrs` is in `ganbaru-sync` behind a bounded update decoder for collaborative text, which is in development. Planned BYOK, external MCP, diary, sleep, and gamification work does not belong in current dependency manifests until implementation starts.
+Dependencies are added for an implemented boundary, not speculative future use. Collaborative text merging is deferred and Notes block text replicates as a surfaced register, so no text CRDT is a dependency. Planned BYOK, external MCP, diary, sleep, and gamification work does not belong in current dependency manifests until implementation starts.
 
 ## Detailed documents
 

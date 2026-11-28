@@ -1,5 +1,6 @@
 //! Tests of invitations, acceptances, codes, and their ledgers.
 
+mod channels;
 mod checkpoint_grant;
 mod child_enroll;
 mod codes;

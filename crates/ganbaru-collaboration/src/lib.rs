@@ -1,7 +1,8 @@
 //! Invitations between people: the invitation, its acceptance, the invitation code, approval of
 //! a redeemed code, the trust scope checks on receipt, the join state machine, the limits, the
-//! list of scope kinds that may be shared, the checks on contact requests and responses that
-//! arrive by mailbox, and the stored form of the records.
+//! list of scope kinds that may be shared, the people a private channel or direct conversation
+//! admits, the checks on contact requests and responses that arrive by mailbox, and the stored
+//! form of the records.
 //!
 //! Everything here is hostile input from another person or from a relay. Every format decodes
 //! under a fixed bound, refuses trailing bytes, and checks its signature against the key that
@@ -19,6 +20,7 @@
 
 mod acceptance;
 mod address;
+mod channels;
 mod checkpoint_grant;
 mod child_enroll;
 mod code;
@@ -48,6 +50,10 @@ pub use acceptance::{
     MAX_ACCEPTANCE_BYTES, SignedAcceptance, accept_invitation,
 };
 pub use address::ContactAddress;
+pub use channels::{
+    MAX_PRIVATE_CHANNEL_MEMBERS, PrivateAdmission, PrivateConversationKind, PrivateMembersError,
+    plan_private_members,
+};
 pub use checkpoint_grant::{
     CHECKPOINT_GRANT_BYTES, CHECKPOINT_GRANT_FIELD_BYTES, CheckpointGrant,
     checkpoint_grant_message, read_checkpoint_grant,

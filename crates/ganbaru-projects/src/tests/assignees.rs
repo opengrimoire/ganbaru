@@ -314,3 +314,48 @@ fn a_person_field_refuses_a_malformed_person_id() {
         assert_eq!(result, Err("person_id must be a person id".to_string()));
     });
 }
+
+#[test]
+fn task_reads_carry_assignees_and_count_assigned_tasks() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = person_of(2);
+        assign_task_person(&pool, "task-a".to_string(), person.clone())
+            .await
+            .unwrap();
+
+        let detail = crate::task_views::load_task_detail(&pool, "task-a")
+            .await
+            .unwrap();
+        assert_eq!(detail.task_assignees.len(), 1);
+        assert_eq!(detail.task_assignees[0].person_id, person);
+        let other = crate::task_views::load_task_detail(&pool, "task-b")
+            .await
+            .unwrap();
+        assert!(other.task_assignees.is_empty());
+
+        let relationships = crate::workspace::load_optional_data(
+            &pool,
+            Some("project-a"),
+            ProjectOptionalDataKind::Relationships,
+        )
+        .await
+        .unwrap();
+        assert_eq!(relationships.task_assignees.len(), 1);
+        assert_eq!(relationships.task_assignees[0].task_id, "task-a");
+
+        let page =
+            crate::task_views::load_task_view(&pool, super::task_views::list_task_view_request(50))
+                .await
+                .unwrap();
+        assert_eq!(page.task_assignees.len(), 1);
+        let assignee = page
+            .column_calculations
+            .iter()
+            .find(|entry| entry.column == "assignee")
+            .unwrap();
+        assert_eq!(assignee.filled, 1);
+        assert!(assignee.total > 1);
+    });
+}

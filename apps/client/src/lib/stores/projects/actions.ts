@@ -30,6 +30,7 @@ import {
   deleteProjectTaskDependency,
   deleteProjectView,
   linkProjectTaskEvent,
+  assignProjectTaskPerson,
   linkProjectTaskTag,
   renameProjectView,
   reorderProjectViews,
@@ -41,6 +42,7 @@ import {
   setProjectSectionLifecycle,
   unlinkProjectTaskEvent,
   unlinkProjectTaskTag,
+  unassignProjectTaskPerson,
   updateProject as updateProjectBackend,
   updateProjectNotesSettings,
   updateProjectChecklistItem,
@@ -725,6 +727,16 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await commitMutation(`task-tag:${taskId}:${tagId}`, () => unlinkProjectTaskTag(taskId, tagId));
   }
 
+  /** Assigns `personId` to the task; the native side refuses a person without project access. */
+  async function assignTaskPerson(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-assignee:${taskId}:${personId}`, () => assignProjectTaskPerson(taskId, personId));
+  }
+
+  /** Takes `personId` off the task. */
+  async function unassignTaskPerson(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-assignee:${taskId}:${personId}`, () => unassignProjectTaskPerson(taskId, personId));
+  }
+
   async function addAndLinkTaskTag(task: ProjectTask, name: string): Promise<void> {
     const tag = await addTag(task.projectId, name);
     if (!tag) return;
@@ -1188,6 +1200,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     removeTag,
     linkTaskTag,
     unlinkTaskTag,
+    assignTaskPerson,
+    unassignTaskPerson,
     addAndLinkTaskTag,
     addCustomEmoji,
     removeCustomEmoji,

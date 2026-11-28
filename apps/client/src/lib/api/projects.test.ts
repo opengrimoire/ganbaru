@@ -13,7 +13,7 @@ const request: ProjectTaskBulkRequest = {
 function result() {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
-    tags: [], task_tag_links: [], custom_fields: [], custom_field_options: [], custom_field_values: [],
+    tags: [], task_tag_links: [], task_assignees: [], custom_fields: [], custom_field_options: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [], task_change_events: [],
     tasks: [{

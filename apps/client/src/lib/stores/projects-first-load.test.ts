@@ -43,7 +43,7 @@ const backend = vi.hoisted(() => {
       const task = emptySnapshot().tasks[0];
       return Promise.resolve({
         task,
-        relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], customFields: [],
+        relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [],
         customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [],
         dependencies: [], eventLinks: [], taskChangeEvents: [],
       } satisfies ProjectTaskDetailData);
@@ -110,7 +110,7 @@ function emptySnapshot(): ProjectsSnapshot {
     }],
     checklistItems: [],
     tags: [],
-    taskTagLinks: [],
+    taskTagLinks: [], taskAssignees: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],
@@ -133,7 +133,7 @@ function optionalData(
     projectId,
     checklistItems: [],
     tags: [],
-    taskTagLinks: [],
+    taskTagLinks: [], taskAssignees: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],
@@ -189,7 +189,7 @@ describe("Projects initial loading", () => {
     const task = {...emptySnapshot().tasks[0], detailLoaded: true};
     const page: ProjectTaskViewPage = {
       projectId: "project-1", view: "list", tasks: [task], totalCount: 1, matchedCount: 1, archivedCount: 0,
-      columnCounts: [], matchedEventIds: [], taskTagLinks: [], customFieldValues: [], customFieldOptionValues: [],
+      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
       dependencies: [], eventLinks: [], tags: [], customFields: [], customFieldOptions: [],
     };
     vi.mocked(loadProjectTaskView).mockResolvedValue(page);
@@ -238,7 +238,7 @@ describe("Projects split panes", () => {
 
     const page: ProjectTaskViewPage = {
       projectId: "project-2", view: "list", tasks: [], totalCount: 0, matchedCount: 0, archivedCount: 0,
-      columnCounts: [], matchedEventIds: [], taskTagLinks: [], customFieldValues: [], customFieldOptionValues: [],
+      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
       dependencies: [], eventLinks: [], tags: [], customFields: [], customFieldOptions: [],
     };
     const primaryPage = primary.taskViewPage;

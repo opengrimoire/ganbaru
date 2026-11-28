@@ -19,7 +19,7 @@ use ganbaru_collaboration::{MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_projects::shared_writes::{PersonalValue, PersonalValues, SharedWrite, SharedWrites};
 use ganbaru_sync::Engine;
-use ganbaru_sync::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE};
+use ganbaru_sync::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE, TASKS_TABLE};
 use ganbaru_sync::scope::{Home, Resolver};
 use ganbaru_sync_contracts::{Capabilities, SpaceId, TableId};
 use sqlx::SqlitePool;
@@ -40,6 +40,9 @@ pub(crate) const PERSONAL_VALUE: &str = "Projects refused (personal_value): remi
 #[cfg_attr(mobile, allow(dead_code))]
 pub(crate) const EXTERNAL_FOLDER: &str =
     "Projects refused (external_folder): a shared project cannot hold a folder of this device";
+/// Refusal for an assignee who holds no access to the project.
+pub(crate) const NOT_ASSIGNABLE: &str =
+    "Projects refused (not_assignable): only a person with access to this project can be assigned";
 
 /// Refuses unless this person may make every change of `request`, and the request sets no
 /// value a shared project holds only empty. A request that resends the value the row already
@@ -156,6 +159,47 @@ pub(crate) async fn require_external_folder_allowed(
         return Err(EXTERNAL_FOLDER.to_string());
     }
     Ok(())
+}
+
+/// Refuses unless person `person_id` may be assigned task `task_id`.
+///
+/// A task of a personal project takes only this person. A task of a shared space takes a person
+/// whose entry there is active; a space this device is still binding takes only this person, as
+/// its members are not known yet. Removing an assignee needs no such check, so a person who left
+/// the project can still be taken off its tasks.
+pub(crate) async fn require_assignable(
+    pool: &SqlitePool,
+    task_id: &str,
+    person_id: &str,
+) -> Result<(), String> {
+    let person_id = person_id.trim();
+    let own = own_person(pool).await?.map(|own| own.contact_id());
+    let engine = Engine::vault();
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Projects assignee check: {error}"))?;
+    let home = Resolver::new()
+        .resolve_materialized(&engine, &mut conn, TASKS_TABLE, task_id.trim())
+        .await
+        .map_err(|error| format!("resolve Projects space: {error}"))?;
+    drop(conn);
+    let assignable = match home {
+        Home::Personal | Home::Pending(_) => own.as_deref() == Some(person_id),
+        Home::Space(space) => members_of_space(pool, &space, now_ms())
+            .await
+            .map_err(|error| format!("read Projects space access: {error}"))?
+            .iter()
+            .any(|member| {
+                member.status == MemberStatus::Active && member.person.contact_id() == person_id
+            }),
+        Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
+    };
+    if assignable {
+        Ok(())
+    } else {
+        Err(NOT_ASSIGNABLE.to_string())
+    }
 }
 
 /// Refuses unless this person may change working folder row `folder_id`.

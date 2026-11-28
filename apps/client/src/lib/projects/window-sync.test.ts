@@ -17,7 +17,7 @@ function mutation(changed: Partial<ProjectsSnapshot>): ProjectMutation {
   return {
     changed: {
       groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-      checklistItems: [], tags: [], taskTagLinks: [], customFields: [], customFieldOptions: [],
+      checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
       customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
       taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
       ...changed,

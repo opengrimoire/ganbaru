@@ -19,7 +19,7 @@ const updatedAt = "2026-07-11T01:00:00.000Z";
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -95,6 +95,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "tag-a", projectId: "project-a", name: "Alpha", orderKey: "1000", createdAt, updatedAt },
     ],
     taskTagLinks: [{ taskId: "task-parent", tagId: "tag-b", createdAt }],
+    taskAssignees: [],
     customFields: [
       { id: "field-b", projectId: "project-a", name: "Text", fieldType: "text", orderKey: "2000", icon: null, createdAt, updatedAt },
       { id: "field-a", projectId: "project-a", name: "Choice", fieldType: "select", orderKey: "1000", icon: null, createdAt, updatedAt },
@@ -147,7 +148,7 @@ function denseFixture(count = 2_000): ProjectsSnapshot {
     tasks: Array.from({ length: count }, (_, index) =>
       task(`dense-${index}`, "project-a", index % 2 === 0 ? "section-a" : "section-b", index % 3 === 0 ? "status-done" : "status-todo", index + 1)
     ),
-    checklistItems: [], taskTagLinks: [], customFieldValues: [], customFieldOptionValues: [],
+    checklistItems: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
     dependencies: [], eventLinks: [], taskChangeEvents: [],
   };
 }

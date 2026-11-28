@@ -57,7 +57,7 @@ function workspace(resolvedProjectId: string): ProjectsWorkspaceSnapshot {
   const snapshot: ProjectsSnapshot = {
     groups: [],
     projects: [project("project-1"), project("project-2"), project("project-3")],
-    sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [],
+    sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [],
     customFields: [], customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [], dependencies: [],
     eventLinks: [], taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };

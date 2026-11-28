@@ -410,6 +410,8 @@ impl ShareBlock {
 #[serde(rename_all = "camelCase")]
 pub struct ScopeMemberView {
     person_key: String,
+    /// The person id assignees and task activity name the person by.
+    person_id: String,
     name: Option<String>,
     hue: u16,
     name_source: &'static str,
@@ -471,6 +473,7 @@ fn member_view(
     };
     ScopeMemberView {
         person_key: member.person.to_text(),
+        person_id: member.person.contact_id(),
         name: person.name,
         hue: person.hue,
         name_source: name_source(person.source),
@@ -1436,6 +1439,98 @@ async fn shared_project_earlier_shares(
         views.push(EarlierShareView::of(share, effect));
     }
     Ok(views)
+}
+
+/// A request to bring one earlier share into the shared project that holds it.
+#[cfg(desktop)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdoptEarlierShareRequest {
+    project: ScopeRequest,
+    share: ScopeRequest,
+}
+
+/// Asks again for one earlier share inside a shared project to follow it, after the share of
+/// the project kept it separate or its join was refused or never answered. Only the project's
+/// owner asks, and a share that has joined or cannot join is answered with its effect as the
+/// space logs say, without asking anything.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_adopt_earlier_share<R: Runtime>(
+    app: AppHandle<R>,
+    request: AdoptEarlierShareRequest,
+) -> Result<EarlierShareView, CollaborationError> {
+    let project = ScopeTarget::parse(&request.project)?;
+    let share = ScopeTarget::parse(&request.share)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let adopted = adopt_earlier_share(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        &project,
+        &share,
+        &own,
+    )
+    .await;
+    emit_changed(&app);
+    adopted
+}
+
+/// [`collaboration_adopt_earlier_share`] once the request parses: the earlier share `share`
+/// of project `project` is asked to join through [`adopt_earlier_shares`] with every other
+/// earlier share kept out of the request.
+#[cfg(desktop)]
+pub(super) async fn adopt_earlier_share(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    project: &ScopeTarget,
+    share: &ScopeTarget,
+    caller: &PersonPublicKey,
+) -> Result<EarlierShareView, CollaborationError> {
+    if project.kind != ScopeKind::Project {
+        return Err(CollaborationError::InvalidRequest(
+            "only a project brings earlier shares in".to_string(),
+        ));
+    }
+    let standing = require_capability(pool, project, caller, Capabilities::NONE, now_ms()).await?;
+    if !standing.is_owner() {
+        return Err(CollaborationError::NotPermitted(
+            "only the project's owner brings an earlier share in".to_string(),
+        ));
+    }
+    let current =
+        shared_project_earlier_shares(pool, standing.space, &project.root_key, caller).await?;
+    let matches = |view: &EarlierShareView| {
+        view.kind == share.kind.as_str() && view.root_key == share.root_key
+    };
+    let Some(found) = current.iter().find(|view| matches(view)) else {
+        return Err(CollaborationError::InvalidRequest(
+            "the share is not an earlier share of the project".to_string(),
+        ));
+    };
+    if found.effect != EarlierShareEffect::NotJoined {
+        return Ok(found.clone());
+    }
+    let others: Vec<(ScopeKind, String)> = current
+        .iter()
+        .filter(|view| !matches(view))
+        .filter_map(|view| {
+            ScopeKind::from_name(view.kind).map(|kind| (kind, view.root_key.clone()))
+        })
+        .collect();
+    let adopted = adopt_earlier_shares(
+        pool,
+        runtime,
+        standing.space,
+        &project.root_key,
+        caller,
+        &others,
+    )
+    .await?;
+    adopted
+        .into_iter()
+        .find(matches)
+        .ok_or_else(|| CollaborationError::Failed("the earlier share left the project".to_string()))
 }
 
 /// Why the private scope `target` cannot be shared from this build and device, checked in the

@@ -119,6 +119,7 @@ async fn load_projects_core_snapshot(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_assignees: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -157,6 +158,7 @@ pub async fn load_optional_data(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_assignees: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -191,6 +193,18 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project task tag links: {e}"))?;
+            result.task_assignees = sqlx::query_as::<_, ProjectTaskAssigneeRow>(
+                "SELECT project_task_assignees.task_id, project_task_assignees.person_id,
+                        project_task_assignees.created_at
+                 FROM project_task_assignees
+                 JOIN project_tasks ON project_tasks.id = project_task_assignees.task_id
+                 WHERE project_tasks.project_id = ?
+                 ORDER BY project_task_assignees.created_at ASC, project_task_assignees.person_id ASC",
+            )
+            .bind(project_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("load project task assignees: {e}"))?;
             result.dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
                 "SELECT project_task_dependencies.*
                  FROM project_task_dependencies

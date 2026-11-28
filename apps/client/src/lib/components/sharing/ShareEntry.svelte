@@ -10,7 +10,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Share2 from "@lucide/svelte/icons/share-2";
-  import { loadScopeAccess, normalizeCollaborationError, onCollaborationChanged, type ScopeRef } from "$lib/api/collaboration";
+  import { loadScopeAccess, normalizeCollaborationError, onCollaborationChanged, type ScopeRef, type ScopeSharingState } from "$lib/api/collaboration";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -35,6 +35,7 @@
     iconStrokeWidth = 1.75,
     avatars = !mobileLayout,
     visible = $bindable(false),
+    sharing = $bindable(null),
   }: {
     scope: ScopeRef;
     /** The name the invitee sees before joining. */
@@ -51,6 +52,8 @@
     avatars?: boolean;
     /** Whether the entry shows anything, so a surrounding section can hide its heading with it. */
     visible?: boolean;
+    /** The item's sharing state as the entry last read it; null before an answer, so a section can wait on it. */
+    sharing?: ScopeSharingState | null;
   } = $props();
 
   const AVATAR_SIZE = 20;
@@ -172,6 +175,7 @@
   const view = $derived(shareEntryView(read));
   const failureMessage = $derived(view.failure === null ? null : t(`collaboration.share.error.${view.failure}`));
   $effect(() => { visible = view.showButton || failureMessage !== null; });
+  $effect(() => { sharing = view.access?.sharing ?? null; });
 </script>
 
 {#if view.showButton}

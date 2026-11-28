@@ -29,7 +29,7 @@
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
   import { sameScope } from "./scope-codes";
-  import { requestPlace, samePlace, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
+  import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
    * The one Share dialog, for every kind of shared item, modelled on the Google Docs and Notion share panels: an "Add
@@ -179,8 +179,12 @@
     await submit(request);
   }
 
-  function shareFor(): "inherit" | "restricted" | null {
-    return isPrivate ? sharing.membership : null;
+  function shareFor(): FirstShare | null {
+    return isPrivate ? { membership: sharing.membership, keepSeparate: sharing.keepSeparate } : null;
+  }
+
+  function adoptEarlier(share: ScopeRef): void {
+    void submit({ kind: "adoptEarlier", share });
   }
 
   function invite(personKey: string): Promise<boolean> {
@@ -319,8 +323,10 @@
           project={kind === "project"}
           {choice}
           membership={sharing.membership}
+          kept={sharing.keepSeparate}
           disabled={sharing.busy}
           onChooseMembership={(membership) => sharing.chooseMembership(membership)}
+          onKeepSeparate={(share, separate) => sharing.setKeepSeparate(share, separate)}
           onRetrySummary={() => sharing.retrySummary()}
         />
       {/if}
@@ -402,8 +408,15 @@
         </section>
       {/if}
 
-      {#if access.sharing === "shared"}
-        <EarlierShareList shares={access.earlierShares} />
+      {#if !isPrivate}
+        <EarlierShareList
+          shares={sharing.earlierShares}
+          stillOut={sharing.earlierStillOut}
+          disabled={sharing.busy}
+          pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
+          failureFor={(key) => failureAt({ kind: "row", key: `earlier:${key}` })}
+          onAdopt={desktopActions && access.sharing === "shared" && view.anchoredHere ? adoptEarlier : undefined}
+        />
       {/if}
 
       {#if codeShown !== null}

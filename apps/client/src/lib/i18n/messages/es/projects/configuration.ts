@@ -15,6 +15,13 @@ export const configuration = {
     members: {
       heading: "Miembros",
       invite: "Invitar",
+      loading: "Cargando miembros",
+      readFailed: "No se pudo cargar quién tiene acceso a este proyecto",
+      groups: {
+        active: "Tiene acceso",
+        waiting: "Aún no se une",
+        ended: "Acceso terminado",
+      },
     },
     workingFolders: {
       title: "Carpetas de trabajo",

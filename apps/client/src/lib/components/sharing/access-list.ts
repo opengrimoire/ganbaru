@@ -228,3 +228,27 @@ export function buildAccessView(access: ScopeAccess): AccessView {
 export function listedPersonKeys(view: AccessView): ReadonlySet<string> {
   return new Set(view.rows.map((row) => row.personKey));
 }
+
+/** How a members page groups people: who can open the item, who was asked and has not joined yet, and whose access ended. */
+export const ACCESS_GROUP_KINDS = ["active", "waiting", "ended"] as const;
+export type AccessGroupKind = (typeof ACCESS_GROUP_KINDS)[number];
+
+const GROUP_OF_ROW: Record<AccessRowKind, AccessGroupKind> = {
+  owner: "active",
+  direct: "active",
+  inherited: "active",
+  pending: "waiting",
+  invited: "waiting",
+  expired: "ended",
+};
+
+export interface AccessGroup {
+  kind: AccessGroupKind;
+  rows: AccessRow[];
+}
+
+/** The rows in their groups, in group order and keeping the list's order inside each; empty groups are left out. */
+export function groupAccessRows(rows: readonly AccessRow[]): AccessGroup[] {
+  return ACCESS_GROUP_KINDS.map((kind) => ({ kind, rows: rows.filter((row) => GROUP_OF_ROW[row.kind] === kind) }))
+    .filter((group) => group.rows.length > 0);
+}

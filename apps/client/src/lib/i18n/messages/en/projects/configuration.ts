@@ -12,6 +12,13 @@ export const configuration = {
     members: {
       heading: "Members",
       invite: "Invite",
+      loading: "Loading members",
+      readFailed: "Couldn't load who has access to this project",
+      groups: {
+        active: "Has access",
+        waiting: "Hasn't joined yet",
+        ended: "Access ended",
+      },
     },
     workingFolders: {
       title: "Working folders",

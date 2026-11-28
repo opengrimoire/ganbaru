@@ -1219,10 +1219,10 @@ pub(super) async fn share(
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
 ///
-/// A project forgets its Calendar event activity before the pass is asked, see
-/// [`forget_event_activity`], and once founded asks each earlier share inside it to follow it,
-/// see [`adopt_earlier_shares`]. A founding the pass refuses after the activity was forgotten
-/// leaves it forgotten.
+/// A project forgets its Calendar event activity and adopts its task history that names no actor
+/// before the pass is asked, see [`forget_event_activity`] and [`adopt_unattributed_activity`],
+/// and once founded asks each earlier share inside it to follow it, see [`adopt_earlier_shares`].
+/// A founding the pass refuses afterwards leaves the activity forgotten and the history adopted.
 #[cfg(desktop)]
 pub(super) async fn share_keeping_separate(
     pool: &SqlitePool,
@@ -1240,6 +1240,7 @@ pub(super) async fn share_keeping_separate(
             let project = (target.kind == ScopeKind::Project).then_some(target.root_key.as_str());
             if let Some(project) = project {
                 forget_event_activity(pool, project).await?;
+                adopt_unattributed_activity(pool, project, caller).await?;
             }
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
@@ -1290,6 +1291,26 @@ async fn forget_event_activity(
         .await
         .map(|_| ())
         .map_err(|error| CollaborationError::Failed(format!("forget event activity: {error}")))
+}
+
+/// Records the caller as the actor of the task history of project `project_id` that names no
+/// actor, written before this vault had a person identity, so the space baseline can restate it.
+#[cfg(desktop)]
+async fn adopt_unattributed_activity(
+    pool: &SqlitePool,
+    project_id: &str,
+    caller: &PersonPublicKey,
+) -> Result<(), CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    ganbaru_projects::adopt_unattributed_activity(&mut conn, project_id, &caller.contact_id())
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            CollaborationError::Failed(format!("adopt unattributed activity: {error}"))
+        })
 }
 
 /// Asks the pass of each earlier share inside project `project_id` that the caller owns and this

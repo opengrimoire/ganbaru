@@ -34,9 +34,9 @@ use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::calendar::TASK_EVENT_LINKS;
 use ganbaru_sync::manifest::vault::projects::{
-    ASSIGNEES_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, PRIORITIES_TABLE, PROJECTS_TABLE,
-    SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE,
-    VIEW_PREFERENCES_TABLE,
+    ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE,
+    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+    VALUES_TABLE, VIEW_PREFERENCES_TABLE,
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
@@ -49,6 +49,7 @@ use crate::mutations::{
     can_parent_subtasks, dependency_would_cycle, task_section_order, task_status_order,
 };
 use crate::order::{OrderGroup, OrderPlacement};
+use crate::person::local_person_id;
 use crate::task_completion::TaskCompletion;
 
 /// SQL expression of the current time in the stored timestamp form.
@@ -356,6 +357,14 @@ async fn restore_row(
     if table == FOLDERS_TABLE && row.text("kind") == Some("managed") {
         return Ok(None);
     }
+    // A history row restored here is recorded by this vault's person under that person's key,
+    // so another person's row is left out: no shared space would accept it from this writer.
+    if table == CHANGE_EVENTS_TABLE
+        && let Some(actor) = row.text("actor_person_id")
+        && local_person_id(conn).await?.as_deref() != Some(actor)
+    {
+        return Ok(None);
+    }
     let tree_parent = row
         .spec
         .tree
@@ -486,9 +495,11 @@ async fn fallback_reference(
         .map_err(|error| format!("find a {column} for a restored task: {error}"))
 }
 
-/// Sets the key of a restored row: its derived key, or a new id.
+/// Sets the key of a restored row: its derived key, a history key that commits to its actor, or
+/// a new id.
 fn new_key(row: &mut RestoredRow) -> Result<String, String> {
     let derived = match row.spec.id {
+        CHANGE_EVENTS_TABLE => Some(keys::change_event_key(row.text("actor_person_id"))?),
         PRIORITIES_TABLE => Some(keys::priority_key(
             &row.required_text("project_id")?,
             &row.required_text("id")?,

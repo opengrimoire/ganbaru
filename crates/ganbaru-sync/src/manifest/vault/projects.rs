@@ -1531,7 +1531,7 @@ pub const VALUES: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `project_task_change_events`, append only.
+/// `project_task_change_events`, append only. A key commits to the person who records the event.
 pub const CHANGE_EVENTS: TableSpec = TableSpec {
     id: CHANGE_EVENTS_TABLE,
     name: "project_task_change_events",
@@ -1551,6 +1551,7 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
         &[cascade("task_id", TASKS_TABLE)],
     )],
     publish_when: Some(CHANGE_EVENT_PUBLISHED),
+    creator_bound: true,
     ..BASE
 };
 

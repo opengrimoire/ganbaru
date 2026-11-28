@@ -17,7 +17,8 @@ compile_error!(
 );
 
 /// The scope kinds a release build may share.
-pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[ScopeKind::NotesPage, ScopeKind::Project];
+pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] =
+    &[ScopeKind::NotesPage, ScopeKind::Project];
 
 /// The scope kinds this build offers and accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]

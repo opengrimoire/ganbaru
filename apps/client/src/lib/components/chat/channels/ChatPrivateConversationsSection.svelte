@@ -1,0 +1,316 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Lock from "@lucide/svelte/icons/lock";
+  import MessageSquarePlus from "@lucide/svelte/icons/message-square-plus";
+  import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import Trash from "@lucide/svelte/icons/trash";
+  import UserRound from "@lucide/svelte/icons/user-round";
+  import {
+    discardPrivateConversation,
+    finishPrivateConversation,
+    listPrivateConversations,
+    NOT_ADDED_REASONS,
+    normalizeCollaborationError,
+    onCollaborationChanged,
+    openDirectConversation,
+    type CollaborationErrorCode,
+    type NotAdded,
+    type PrivateConversations,
+  } from "$lib/api/collaboration";
+  import {
+    notAddedCounts,
+    privateCandidates,
+    privateConversationRows,
+    type PrivateConversationRow,
+  } from "$lib/chat/private-conversations";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+
+  let {
+    projectId,
+    selectedChannelId,
+    onOpenChannel,
+  }: {
+    projectId: string;
+    selectedChannelId: string | null;
+    /** Opens a private channel's timeline. */
+    onOpenChannel: (channelId: string) => void;
+  } = $props();
+
+  const localization = getLocalization();
+  const { t } = localization;
+  const projectPeople = getProjectPeople();
+
+  /** The read of one project's private conversations, keyed by project and token so a late answer never lands on another. */
+  type ListRead =
+    | { phase: "loading"; projectId: string; token: number; previous: PrivateConversations | null }
+    | { phase: "loaded"; projectId: string; view: PrivateConversations }
+    | { phase: "failed"; projectId: string; code: CollaborationErrorCode };
+
+  /** One setup step this person started, keyed by what it acts on so a failure shows next to it with its retry. */
+  type StepTarget =
+    | { kind: "finish"; conversationId: string }
+    | { kind: "discard"; conversationId: string }
+    | { kind: "direct"; personKey: string };
+  type Step =
+    | { phase: "idle" }
+    | { phase: "running"; target: StepTarget }
+    | { phase: "failed"; target: StepTarget; code: CollaborationErrorCode };
+
+  let read = $state.raw<ListRead | null>(null);
+  let step = $state.raw<Step>({ phase: "idle" });
+  /** The people the last setup step left out, per conversation, so the row names why. */
+  let leftOut = $state.raw<Record<string, NotAdded[]>>({});
+  let collapsed = $state(false);
+  let directOpen = $state(false);
+  let discardCandidate = $state.raw<PrivateConversationRow | null>(null);
+  let nextToken = 0;
+
+  const view = $derived(read?.phase === "loaded" ? read.view : read?.phase === "loading" ? read.previous : null);
+  const rows = $derived(view ? privateConversationRows(view, t("collaboration.privateChat.unknownPerson"), localization.locale) : []);
+  const canStart = $derived(view !== null && view.projectShared && view.block === null);
+  /** Hidden where this device never holds private conversations, and in a project that has none to show and cannot start one. */
+  const hidden = $derived(
+    (read?.phase === "failed" && read.code === "desktop_only") || (view !== null && rows.length === 0 && !canStart),
+  );
+  const peopleRead = $derived(projectPeople.read(projectId));
+  const candidates = $derived(
+    peopleRead.phase === "loaded"
+      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale)
+      : [],
+  );
+
+  function load(target: string): void {
+    const token = ++nextToken;
+    const previous = read !== null && read.projectId === target && read.phase === "loaded" ? read.view
+      : read !== null && read.projectId === target && read.phase === "loading" ? read.previous
+      : null;
+    read = { phase: "loading", projectId: target, token, previous };
+    listPrivateConversations(target).then(
+      (loaded) => {
+        if (read?.phase === "loading" && read.token === token) read = { phase: "loaded", projectId: target, view: loaded };
+      },
+      (error: unknown) => {
+        if (read?.phase === "loading" && read.token === token) {
+          read = { phase: "failed", projectId: target, code: normalizeCollaborationError(error).code };
+        }
+      },
+    );
+  }
+
+  $effect(() => {
+    const target = projectId;
+    step = { phase: "idle" };
+    leftOut = {};
+    directOpen = false;
+    untrack(() => load(target));
+  });
+
+  $effect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    onCollaborationChanged(() => load(projectId)).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+      (error: unknown) => console.error("Listen for private conversation changes failed", error),
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
+  $effect(() => {
+    if (directOpen) projectPeople.ensure(projectId);
+  });
+
+  function sameTarget(left: StepTarget, right: StepTarget): boolean {
+    if (left.kind === "direct" || right.kind === "direct") {
+      return left.kind === right.kind && left.kind === "direct" && right.kind === "direct" && left.personKey === right.personKey;
+    }
+    return left.kind === right.kind && left.conversationId === right.conversationId;
+  }
+
+  function runningOn(target: StepTarget): boolean {
+    return step.phase === "running" && sameTarget(step.target, target);
+  }
+
+  function failureOn(conversationId: string): CollaborationErrorCode | null {
+    if (step.phase !== "failed" || step.target.kind === "direct") return null;
+    return step.target.conversationId === conversationId ? step.code : null;
+  }
+
+  /** Runs one setup step unless another is running, so two steps never race over the same setup. */
+  async function run(target: StepTarget): Promise<boolean> {
+    if (step.phase === "running") return false;
+    const owner = projectId;
+    step = { phase: "running", target };
+    try {
+      if (target.kind === "finish") {
+        const settled = await finishPrivateConversation(owner, target.conversationId);
+        if (owner === projectId) leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
+      } else if (target.kind === "discard") {
+        await discardPrivateConversation(owner, target.conversationId);
+      } else {
+        const settled = await openDirectConversation(owner, target.personKey);
+        if (owner === projectId) {
+          leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
+          directOpen = false;
+        }
+      }
+      if (owner === projectId) step = { phase: "idle" };
+      return true;
+    } catch (error: unknown) {
+      if (owner === projectId) step = { phase: "failed", target, code: normalizeCollaborationError(error).code };
+      return false;
+    }
+  }
+
+  function retryStep(): Promise<boolean> {
+    return step.phase === "failed" ? run(step.target) : Promise.resolve(true);
+  }
+
+  function errorText(code: CollaborationErrorCode): string {
+    return t(`collaboration.share.error.${code}`);
+  }
+
+  function confirmDiscard(): void {
+    const candidate = discardCandidate;
+    discardCandidate = null;
+    if (candidate) void run({ kind: "discard", conversationId: candidate.conversation.conversationId });
+  }
+
+  /** The reasons the last step gave for the people it left out, one line per reason that applies. */
+  function reasonLines(conversationId: string): string[] {
+    const counts = notAddedCounts(leftOut[conversationId] ?? []);
+    return NOT_ADDED_REASONS.filter((reason) => counts[reason] > 0).map(
+      (reason) => `${t("collaboration.privateChat.notAdded", counts[reason])}: ${t(`collaboration.privateChat.notAddedReason.${reason}`)}`,
+    );
+  }
+
+  function stateLabel(row: PrivateConversationRow): string | null {
+    if (row.conversation.state === "active") return null;
+    return t(`collaboration.privateChat.state.${row.conversation.state}`);
+  }
+</script>
+
+{#if !hidden && read !== null}
+  <section class="private-section" aria-label={t("collaboration.privateChat.section")}>
+    <div class="private-heading">
+      <button type="button" class="private-toggle" aria-expanded={!collapsed} onclick={() => { collapsed = !collapsed; }}>
+        <span class="min-w-0 truncate">{t("collaboration.privateChat.section")}</span>
+        {#if collapsed}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
+      </button>
+      {#if canStart}
+        <button type="button" class="explorer-icon" aria-label={t("collaboration.privateChat.openDirect")} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={directOpen} onclick={() => { directOpen = !directOpen; }}><MessageSquarePlus size={14} /></button>
+      {/if}
+    </div>
+
+    {#if !collapsed}
+      {#if directOpen}
+        <div class="private-picker" role="group" aria-label={t("collaboration.privateChat.openDirect")}>
+          {#if peopleRead.phase === "failed"}
+            <Notice class="text-panel-detail" message={t("collaboration.privateChat.membersFailed")} onRetry={() => projectPeople.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
+          {:else if peopleRead.phase !== "loaded"}
+            <div class="private-row private-muted" role="status"><LoaderCircle size={12} class="animate-spin" /><span class="min-w-0 truncate">{t("collaboration.privateChat.loadingMembers")}</span></div>
+          {:else if candidates.length === 0}
+            <p class="private-row private-muted">{t("collaboration.privateChat.noCandidates")}</p>
+          {:else}
+            {#each candidates as person (person.personKey)}
+              {@const target = { kind: "direct" as const, personKey: person.personKey }}
+              <button type="button" class="menu-item" disabled={step.phase === "running"} onclick={() => void run(target)}>
+                {#if runningOn(target)}<LoaderCircle size={14} class="animate-spin" />{:else}<UserRound size={14} />{/if}
+                <span class="min-w-0 truncate">{person.name}</span>
+              </button>
+            {/each}
+          {/if}
+          {#if step.phase === "failed" && step.target.kind === "direct"}
+            <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(step.code)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
+          {/if}
+        </div>
+      {/if}
+
+      {#if read.phase === "failed"}
+        <Notice class="text-panel-detail" title={t("collaboration.privateChat.loadFailed")} message={errorText(read.code)} onRetry={() => load(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
+      {:else if read.phase === "loading" && read.previous === null}
+        <div class="private-row private-muted" role="status"><LoaderCircle size={12} class="animate-spin" /><span class="min-w-0 truncate">{t("collaboration.privateChat.loading")}</span></div>
+      {:else}
+        {#each rows as row (row.conversation.conversationId)}
+          {@const conversation = row.conversation}
+          {@const finishTarget = { kind: "finish" as const, conversationId: conversation.conversationId }}
+          {@const label = stateLabel(row)}
+          {@const failure = failureOn(conversation.conversationId)}
+          {@const reasons = reasonLines(conversation.conversationId)}
+          <div class="private-entry">
+            <div class="private-row-group explorer-row" class:explorer-selected={conversation.channelId !== null && conversation.channelId === selectedChannelId} role="group" aria-label={row.title} data-private-conversation-id={conversation.conversationId}>
+              {#if conversation.channelId !== null}
+                {@const channelId = conversation.channelId}
+                <button type="button" class="private-row explorer-row-label" aria-current={channelId === selectedChannelId ? "page" : undefined} onclick={() => onOpenChannel(channelId)}>
+                  <Lock size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
+                  <span class="min-w-0 flex-1 truncate">{row.title}</span>
+                  {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
+                </button>
+              {:else}
+                <div class="private-row explorer-row-label" title={t("collaboration.privateChat.directPending")}>
+                  <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
+                  <span class="min-w-0 flex-1 truncate">{row.title}</span>
+                  {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
+                </div>
+              {/if}
+              <span class="explorer-row-trailing private-actions">
+                {#if row.canFinish}
+                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.resume")}: ${row.title}`} data-app-tooltip={t("collaboration.privateChat.resume")} disabled={step.phase === "running"} onclick={() => void run(finishTarget)}>
+                    {#if runningOn(finishTarget)}<LoaderCircle size={14} class="animate-spin" />{:else}<RotateCw size={14} />{/if}
+                  </button>
+                {/if}
+                {#if row.canDiscard}
+                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={() => { discardCandidate = row; }}><Trash size={14} /></button>
+                {/if}
+              </span>
+            </div>
+            {#if row.waiting.length > 0}
+              <p class="private-detail" title={row.waiting.map((person) => person.name).join(", ")}>{t("collaboration.privateChat.notAdded", row.waiting.length)}</p>
+            {/if}
+            {#each reasons as reason (reason)}<p class="private-detail">{reason}</p>{/each}
+            {#if failure !== null}
+              <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(failure)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    {/if}
+  </section>
+{/if}
+
+{#if discardCandidate}
+  <ConfirmDialog
+    title={t("collaboration.privateChat.discardTitle", discardCandidate.title)}
+    message={t("collaboration.privateChat.discardMessage")}
+    confirmLabel={t("collaboration.privateChat.discard")}
+    cancelLabel={t("common.cancel")}
+    onConfirm={confirmDiscard}
+    onCancel={() => { discardCandidate = null; }}
+  />
+{/if}
+
+<style>
+  .private-section { margin-top: 0.5rem; }
+  .private-heading { display: flex; min-height: var(--explorer-row-height); align-items: center; gap: 0.2rem; padding-inline-start: 0.5rem; color: var(--muted-foreground); }
+  .private-toggle { display: flex; min-width: 0; min-height: var(--explorer-action-size); flex: 1; align-items: center; gap: 0.2rem; margin-inline-start: -0.5rem; border-radius: 0.375rem; padding-inline: 0.5rem; }
+  .private-toggle:is(:hover, :focus-visible) { background: var(--explorer-icon-hover, var(--accent)); color: var(--foreground); }
+  .private-picker { display: grid; gap: 0.125rem; margin-block: 0.125rem 0.375rem; }
+  .private-row-group { position: relative; display: flex; min-width: 0; align-items: center; }
+  .private-row { display: flex; width: 100%; min-width: 0; min-height: var(--explorer-row-height); flex: 1; align-items: center; gap: 0.375rem; border-radius: 0.35rem; padding: var(--explorer-row-padding) 0.5rem; color: var(--foreground); text-align: left; }
+  .private-muted { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
+  .private-state { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
+  .private-actions { opacity: 1; }
+  .private-detail { overflow-wrap: anywhere; padding-inline: 2rem 0.5rem; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: 1.4; }
+  @media (pointer: coarse) { .private-heading > button, .private-actions > button { min-width: var(--touch-target-min); min-height: var(--touch-target-min); } }
+</style>

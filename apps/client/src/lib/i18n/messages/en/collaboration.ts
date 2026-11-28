@@ -1,4 +1,5 @@
 import type { SharedScopeKind } from "$lib/api/collaboration";
+import { pluralCategory } from "$lib/i18n/formatters";
 
 export const collaboration = {
   share: {
@@ -359,23 +360,41 @@ export const collaboration = {
   },
   /** Private channels and direct conversations of a shared project. */
   privateChat: {
+    section: "Private",
     kind: {
       channel: "Private channel",
       direct: "Direct conversation",
     },
     state: {
-      held: "Only on this device until it finishes setting up",
+      held: "Not set up yet",
       pending: "Setting up",
       active: "Private",
     },
-    create: "New private channel",
+    heldHint: "Only on this device until its setup finishes",
+    privateOption: "Private channel",
+    privateHint: "Only the project members you pick can read it",
     members: "People",
     membersHint: (max: number) => `Pick up to ${max} project members who can read this channel`,
-    openDirect: "Message privately",
+    noCandidates: "No other project members can join yet",
+    loadingMembers: "Loading project members",
+    membersFailed: "Couldn't load the project members",
+    openDirect: "Message a project member",
     notShared: "Share the project first to talk privately in it",
-    notAdded: (count: number) =>
-      count === 1 ? "1 person wasn't added yet; create the channel again to retry" : `${count} people weren't added yet; create the channel again to retry`,
-    notAdmitted: "They weren't added yet; open the conversation again to retry",
+    notAdded: (count: number) => (pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`),
+    notAddedReason: {
+      founding: "Waits until the project confirms the setup",
+      refused: "The project didn't let this person join",
+      not_member: "No longer a project member",
+    },
     resume: "Finish setting up",
+    discard: "Discard",
+    discardTitle: (name: string) => `Discard ${name}?`,
+    discardMessage: "It never left this device, so nobody else loses anything",
+    loading: "Loading private conversations",
+    loadFailed: "Couldn't load private conversations",
+    actionFailed: "Couldn't finish that step",
+    retry: "Try again",
+    unknownPerson: "Someone",
+    directPending: "Direct conversations open in their own tab, which comes later",
   },
 } as const;

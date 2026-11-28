@@ -396,6 +396,30 @@ fn run_pass_with(
     }
 }
 
+/// The stack of the thread one background pass runs on, the 2 MiB a desktop Tokio worker gets.
+/// A spawned pass measured in debug needs about 1.25 MiB, more than the roughly 1 MiB a JNI
+/// WorkManager thread may have on Android, where an overflow aborts the process.
+const PASS_THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
+
+/// Runs `pass` on a dedicated thread with [`PASS_THREAD_STACK_BYTES`] of stack and waits for
+/// it, so the pass never depends on the caller's stack. A thread that cannot start, or a pass
+/// that panics, is reported as an error; the panic payload is forgotten rather than dropped, so
+/// a panicking destructor never unwinds into the caller.
+#[cfg(any(target_os = "android", test))]
+fn on_pass_thread<T: Send>(pass: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("ganbaru-background-sync".to_string())
+            .stack_size(PASS_THREAD_STACK_BYTES)
+            .spawn_scoped(scope, pass)
+            .map_err(|error| format!("start the background pass thread: {error}"))?;
+        thread.join().unwrap_or_else(|payload| {
+            std::mem::forget(payload);
+            Err("the background pass panicked".to_string())
+        })
+    })
+}
+
 /// [`run_pass_with`] against the process input store.
 #[cfg(target_os = "android")]
 fn run_pass_json(
@@ -475,9 +499,10 @@ pub extern "system" fn native_sync_run_pass<'local>(
             config_dir,
             records,
             |config_dir| {
-                tauri::async_runtime::block_on(super::service::headless_pass(
-                    config_dir.to_path_buf(),
-                ))
+                let config_dir = config_dir.to_path_buf();
+                on_pass_thread(move || {
+                    tauri::async_runtime::block_on(super::service::headless_pass(config_dir))
+                })
             },
             pinned_discovery_names,
         );
@@ -1063,6 +1088,25 @@ mod tests {
         );
         assert_eq!(names.len(), 3);
         assert_eq!(names[1], advertised.instance_name);
+    }
+
+    #[test]
+    fn a_pass_thread_returns_the_result_and_reports_a_panic_as_an_error() {
+        assert_eq!(on_pass_thread(|| Ok::<_, String>(7)), Ok(7));
+        assert_eq!(
+            on_pass_thread(|| Err::<u8, _>("refused".to_string())),
+            Err("refused".to_string())
+        );
+        let panicked = on_pass_thread(|| -> Result<u8, String> { panic!("pass failed") });
+        assert_eq!(panicked, Err("the background pass panicked".to_string()));
+        let large = on_pass_thread(|| {
+            // A frame larger than the 1 MiB some JNI threads have fits the pass thread.
+            // The frame is touched through a reference so a debug build does not copy it.
+            let mut frame = [1_u8; 1280 * 1024];
+            let frame = std::hint::black_box(&mut frame);
+            Ok::<_, String>(frame.iter().map(|byte| usize::from(*byte)).sum::<usize>())
+        });
+        assert_eq!(large, Ok(1280 * 1024));
     }
 
     #[test]

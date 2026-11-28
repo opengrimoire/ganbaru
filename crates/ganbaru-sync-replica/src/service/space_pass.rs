@@ -473,7 +473,9 @@ pub(super) struct Spaces {
 /// What decides where held or bound captures may seal: the roots this device holds back and
 /// the binds that settled. A change means captures a stalled space could not seal may now seal
 /// in some space, without the count of captures changing. The hold times are summed along with
-/// the count, so a release and a later hold between two seals still move the mark.
+/// the count, so a release and a later hold between two seals still move the mark. The sum is
+/// a heuristic: two different hold sets can collide on it, which only delays sealing the
+/// stalled captures until the next local write moves the capture count.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct BindMark {
     held_roots: i64,

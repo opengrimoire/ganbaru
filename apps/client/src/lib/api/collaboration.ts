@@ -10,8 +10,7 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/utils/readers";
-import type { ChatChannelRead, UtcTimestamp } from "$lib/chat/contracts";
-import { parseChatChannel } from "$lib/chat/validation";
+import type { UtcTimestamp } from "$lib/chat/contracts";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 import { isPersonId } from "$lib/contacts/person-id";
@@ -297,7 +296,7 @@ function invokeCollaboration<T>(command: string, parse: (value: unknown) => T, a
  * Runs a command that changes collaboration state and, once Rust accepted it, tells this window's subscribers, so a
  * platform without the Rust change event still refreshes right after a local change.
  */
-function invokeCollaborationChange<T>(
+export function invokeCollaborationChange<T>(
   command: string,
   parse: (value: unknown) => T,
   args?: Record<string, unknown>,
@@ -1102,10 +1101,23 @@ export const PRIVATE_CONVERSATION_STATES = ["held", "pending", "active"] as cons
 /** `held` while the rows wait on this device for their space, `pending` while the founding waits for its bind, `active` once founded. */
 export type PrivateConversationState = (typeof PRIVATE_CONVERSATION_STATES)[number];
 
+export const NOT_ADDED_REASONS = ["founding", "refused", "not_member"] as const;
+/** Why a person is not admitted yet: the space still waits for its bind, the anchor refused the admission, or the person left the project. */
+export type NotAddedReason = (typeof NOT_ADDED_REASONS)[number];
+
 /** Most private conversations one project list returns, matching the Rust bound. */
 export const MAX_LISTED_PRIVATE_CONVERSATIONS = 256;
 /** Most people a private channel lists besides its creator, matching the Rust bound. */
 export const MAX_PRIVATE_CHANNEL_MEMBERS = 64;
+
+/** One person of a private conversation besides the reader. */
+export interface PrivatePerson {
+  personKey: string;
+  /** The contact or member directory name, null when neither names the person. */
+  name: string | null;
+  /** Whether the person is admitted; false while their admission waits for the setup to finish. */
+  admitted: boolean;
+}
 
 /** One private channel or direct conversation of a shared project. */
 export interface PrivateConversation {
@@ -1116,8 +1128,10 @@ export interface PrivateConversation {
   /** The channel name, null for a direct conversation. */
   name: string | null;
   state: PrivateConversationState;
-  /** Person key text of each person admitted besides the reader. */
-  people: string[];
+  /** Whether the reader created it, so only they finish or discard its setup. */
+  createdBySelf: boolean;
+  /** The people it admits or waits to admit besides the reader. */
+  people: PrivatePerson[];
 }
 
 /** The private conversations of a project and whether this device can start one. */
@@ -1129,18 +1143,27 @@ export interface PrivateConversations {
   conversations: PrivateConversation[];
 }
 
-/** A created private channel and the people whose admission did not go through. */
-export interface PrivateChannelCreated {
-  channel: ChatChannelRead;
-  /** Person key text of each person not admitted; creating the channel again with the same name admits them. */
-  notAdded: string[];
+/** A person a setup step did not admit, with the reason. */
+export interface NotAdded {
+  personKey: string;
+  reason: NotAddedReason;
 }
 
-/** An opened direct conversation and whether the other person is admitted to it yet. */
-export interface DirectConversationOpened {
+/** Where a private conversation's setup stands after a step. */
+export interface PrivateSettled {
   conversationId: string;
-  /** Whether the other person is admitted; opening again retries a failed admission. */
-  admitted: boolean;
+  state: PrivateConversationState;
+  /** Each person not admitted yet; finishing the setup retries the ones the anchor refused. */
+  notAdded: NotAdded[];
+}
+
+function readPrivatePerson(value: unknown, label: string): PrivatePerson {
+  const record = readRecord(value, label);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    admitted: readBoolean(record.admitted, `${label}.admitted`),
+  };
 }
 
 function readPrivateConversation(value: unknown, label: string): PrivateConversation {
@@ -1151,10 +1174,14 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
     channelId: readNullable(record.channelId, `${label}.channelId`, readIdentifier),
     name: readNullable(record.name, `${label}.name`, readString),
     state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),
-    people: readArray(record.people, `${label}.people`, readString),
+    createdBySelf: readBoolean(record.createdBySelf, `${label}.createdBySelf`),
+    people: readArray(record.people, `${label}.people`, readPrivatePerson),
   };
   if ((conversation.kind === "channel") !== (conversation.channelId !== null)) {
     throw new Error(`${label}.channelId must be set exactly for a channel`);
+  }
+  if (conversation.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
+    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
   }
   return conversation;
 }
@@ -1173,22 +1200,30 @@ export function parsePrivateConversations(value: unknown): PrivateConversations 
   };
 }
 
-/** Reads a created private channel. */
-export function parsePrivateChannelCreated(value: unknown): PrivateChannelCreated {
-  const record = readRecord(value, "private channel");
+function readNotAdded(value: unknown, label: string): NotAdded {
+  const record = readRecord(value, label);
   return {
-    channel: parseChatChannel(record.channel, "private channel.channel"),
-    notAdded: readArray(record.notAdded, "private channel.notAdded", readString),
+    personKey: readString(record.personKey, `${label}.personKey`),
+    reason: readEnum(record.reason, NOT_ADDED_REASONS, `${label}.reason`),
   };
 }
 
-/** Reads an opened direct conversation. */
-export function parseDirectConversationOpened(value: unknown): DirectConversationOpened {
-  const record = readRecord(value, "direct conversation");
+/** Reads where a private conversation's setup stands from the fields of `record`, naming them under `label`. */
+export function readPrivateSettled(record: Record<string, unknown>, label: string): PrivateSettled {
+  const notAdded = readArray(record.notAdded, `${label}.notAdded`, readNotAdded);
+  if (notAdded.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
+    throw new Error(`${label}.notAdded lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
+  }
   return {
-    conversationId: readIdentifier(record.conversationId, "direct conversation.conversationId"),
-    admitted: readBoolean(record.admitted, "direct conversation.admitted"),
+    conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
+    state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),
+    notAdded,
   };
+}
+
+/** Reads where a private conversation's setup stands after a step. */
+export function parsePrivateSettled(value: unknown): PrivateSettled {
+  return readPrivateSettled(readRecord(value, "private setup"), "private setup");
 }
 
 /** The private channels and direct conversations of a project this person reads, with whether this device can start one. */
@@ -1196,25 +1231,24 @@ export function listPrivateConversations(projectId: string): Promise<PrivateConv
   return invokeCollaboration("collaboration_private_conversations", parsePrivateConversations, { request: { projectId } });
 }
 
-/**
- * Creates a private channel in a shared project and admits the project members it lists. Only the project's owner,
- * on the desktop that anchors it, creates one; creating again with the same name resumes a channel whose founding or
- * admissions did not finish.
- */
-export function createPrivateChannel(
-  projectId: string,
-  name: string,
-  topic: string,
-  memberKeys: readonly string[],
-): Promise<PrivateChannelCreated> {
-  return invokeCollaborationChange("collaboration_create_private_channel", parsePrivateChannelCreated, {
-    request: { projectId, name, topic, memberKeys: [...memberKeys] },
+
+/** Opens the direct conversation with one project member, creating it when neither person has, and retries an admission that did not go through. */
+export function openDirectConversation(projectId: string, personKey: string): Promise<PrivateSettled> {
+  return invokeCollaborationChange("collaboration_open_direct_conversation", parsePrivateSettled, {
+    request: { projectId, personKey },
   });
 }
 
-/** Opens the direct conversation with one project member, creating it when neither person has yet. */
-export function openDirectConversation(projectId: string, personKey: string): Promise<DirectConversationOpened> {
-  return invokeCollaborationChange("collaboration_open_direct_conversation", parseDirectConversationOpened, {
-    request: { projectId, personKey },
+/** Finishes setting up a private conversation this person created: founds its space when it is held and admits each person still waiting. */
+export function finishPrivateConversation(projectId: string, conversationId: string): Promise<PrivateSettled> {
+  return invokeCollaborationChange("collaboration_finish_private_conversation", parsePrivateSettled, {
+    request: { projectId, conversationId },
+  });
+}
+
+/** Deletes a private conversation this person created whose founding did not finish, so nothing of it ever leaves this device. */
+export function discardPrivateConversation(projectId: string, conversationId: string): Promise<void> {
+  return invokeCollaborationChange("collaboration_discard_private_conversation", () => undefined, {
+    request: { projectId, conversationId },
   });
 }

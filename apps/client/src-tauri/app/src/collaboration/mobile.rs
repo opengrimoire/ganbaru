@@ -65,6 +65,10 @@ desktop_only!(
     collaboration_create_private_channel,
     /// Opening a direct conversation, which may found a child space and sign an admission.
     collaboration_open_direct_conversation,
+    /// Finishing a private conversation's setup, which may found a child space and sign admissions.
+    collaboration_finish_private_conversation,
+    /// Discarding a private conversation whose founding did not finish.
+    collaboration_discard_private_conversation,
     /// Offering ownership to another member.
     collaboration_transfer_ownership,
     /// Listing ownership offers.

@@ -519,7 +519,8 @@ pub(super) async fn remove_dropped<H: SyncHost>(
 
 /// Places the person entries the collaboration commands requested for the space whose selected
 /// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
-/// log's charter, and an entry the outbox already holds is not queued twice. A signed proposal
+/// log's charter, and an entry the outbox already holds is not queued twice, unless the anchor
+/// rejected it, so a retry after a rejection is proposed again. A signed proposal
 /// for another charter is dropped, since the anchor would refuse it. Returns the outcome of each
 /// request in order: placed or already queued, or why it was dropped.
 #[cfg(desktop)]
@@ -541,11 +542,10 @@ pub(super) async fn place_requested<H: SyncHost>(
         let mut outbox = Outbox::load(&path)?;
         let mut outcomes = Vec::with_capacity(requested.len());
         for request in requested {
-            if outbox
-                .entries()
-                .iter()
-                .any(|queued| queued.proposal.proposal.entry == *request.entry())
-            {
+            if outbox.entries().iter().any(|queued| {
+                !matches!(queued.state, crate::outbox::OutboxState::Rejected { .. })
+                    && queued.proposal.proposal.entry == *request.entry()
+            }) {
                 outcomes.push(Ok(()));
                 continue;
             }

@@ -6,15 +6,22 @@
 //! (`Engine::hold_root`), so nothing reaches the project's space before the child is founded;
 //! the bind that founds the child releases the hold. Founding stays with the owner of the
 //! project's space on the device that anchors it, the same checks a share inside a shared
-//! space takes, and the root ids commit to their creator, which the bind requires.
+//! space takes, and the root ids commit to their creator, which the bind requires. A direct
+//! conversation's id is random, so the parent log's clear record of the child root names no
+//! one but its creator.
 //!
-//! A founding that fails leaves the rows held: they stay on this device and reach nobody. The
-//! create or open command run again for the same channel name or person picks the held rows up
-//! and founds them, and admits whoever is not admitted yet.
+//! The people the creator means to admit are kept on the creating device alone, in the
+//! device-local `collaboration_private_admissions` table, until each admission lands. A
+//! founding or admission that fails leaves its rows held or its people waiting, reaching
+//! nobody new; finishing the setup by conversation id founds the held rows and retries every
+//! waiting admission, and discarding a held conversation deletes its rows and releases the hold
+//! before anything of it sealed.
 //!
-//! Android lists private conversations; creating and opening found spaces and sign admissions,
-//! so they run on a desktop.
+//! Android lists private conversations; creating, opening, finishing, and discarding found
+//! spaces and sign admissions, so they run on a desktop.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
+
+use std::collections::BTreeSet;
 
 use super::CollaborationError;
 use super::scoped::{ShareBlock, SharedParent, parent_block, parse_person_key, shared_parent};
@@ -31,11 +38,14 @@ use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
 use ganbaru_sync_contracts::{RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use tauri::{AppHandle, Runtime};
 
 /// Most private conversations of one project a list returns.
 const MAX_LISTED_CONVERSATIONS: i64 = 256;
+
+/// Most waiting admissions one conversation keeps, the most people a private channel lists.
+const MAX_WAITING_ADMISSIONS: i64 = ganbaru_collaboration::MAX_PRIVATE_CHANNEL_MEMBERS as i64;
 
 /// The private conversations of a project and whether this device can start one.
 #[derive(Debug, Serialize)]
@@ -61,8 +71,22 @@ pub struct PrivateConversationView {
     /// The channel name, `None` for a direct conversation.
     name: Option<String>,
     state: PrivateStateView,
-    /// The people the conversation admits besides the reader, as person key text.
-    people: Vec<String>,
+    /// Whether the reader created it, so only they finish or discard its setup.
+    created_by_self: bool,
+    /// The people it admits or waits to admit besides the reader.
+    people: Vec<PrivatePersonView>,
+}
+
+/// One person of a private conversation besides the reader.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivatePersonView {
+    person_key: String,
+    /// The contact or member directory name, `None` when neither names the person.
+    name: Option<String>,
+    /// Whether the person is admitted; `false` while their admission waits for the setup to
+    /// finish.
+    admitted: bool,
 }
 
 /// What a private conversation is, as the interface names it.
@@ -83,6 +107,26 @@ pub enum PrivateStateView {
     Pending,
     /// The space is founded.
     Active,
+}
+
+/// Why a person is not admitted yet.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotAddedReason {
+    /// The space waits for its bind; finishing the setup once it binds admits the person.
+    Founding,
+    /// The anchor did not take the admission; finishing the setup retries it.
+    Refused,
+    /// The person is no longer an active member of the project, so nobody admits them.
+    NotMember,
+}
+
+/// A person not admitted by a setup step, with the reason.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotAddedView {
+    person_key: String,
+    reason: NotAddedReason,
 }
 
 /// A request naming a project.
@@ -112,23 +156,32 @@ pub struct DirectConversationRequest {
     person_key: String,
 }
 
-/// A created private channel and the people whose admission did not go through.
+/// A request naming one private conversation of a project.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrivateConversationRequest {
+    project_id: String,
+    conversation_id: String,
+}
+
+/// Where a private conversation's setup stands after a step: its state and the people the
+/// step did not admit.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivateSettled {
+    conversation_id: String,
+    state: PrivateStateView,
+    /// Each person not admitted yet; finishing the setup retries them.
+    not_added: Vec<NotAddedView>,
+}
+
+/// A created private channel and where its setup stands.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivateChannelCreated {
     channel: ChatChannelRead,
-    /// Person key text of each person not admitted; creating the channel again with the same
-    /// name admits them.
-    not_added: Vec<String>,
-}
-
-/// An opened direct conversation and whether the other person is admitted to it yet.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DirectConversationOpened {
-    conversation_id: String,
-    /// Whether the other person is admitted; opening again retries a failed admission.
-    admitted: bool,
+    #[serde(flatten)]
+    settled: PrivateSettled,
 }
 
 /// The private conversations of a project, with whether this device can start one.
@@ -152,6 +205,7 @@ pub async fn collaboration_private_conversations<R: Runtime>(
 
 /// Lists the private conversations of `project_id` that `own` reads: held rows of their own,
 /// and the restricted child spaces of the project rooted at a channel or direct conversation.
+/// Only private roots are read, so the bound applies to them alone.
 pub(super) async fn private_conversations(
     pool: &SqlitePool,
     project_id: &str,
@@ -166,13 +220,24 @@ pub(super) async fn private_conversations(
         Some(parent) => start_block(pool, parent, own, scopes, child_spaces, now_ms).await?,
     };
     let rows = sqlx::query(
-        "SELECT conversation.id AS conversation_id, channel.id AS channel_id, channel.name
-         FROM chat_conversations conversation
-         LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
-         WHERE conversation.project_id = ?
-           AND conversation.conversation_kind IN ('channel', 'direct_message')
-           AND conversation.archived_at IS NULL
-         ORDER BY conversation.created_at, conversation.id
+        "WITH roots AS (
+           SELECT conversation.id AS conversation_id, channel.id AS channel_id, channel.name,
+                  conversation.created_at,
+                  CASE WHEN channel.id IS NULL THEN 'chat_conversation' ELSE 'chat_channel' END
+                    AS root_kind,
+                  COALESCE(channel.id, conversation.id) AS root_key
+           FROM chat_conversations conversation
+           LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
+           WHERE conversation.project_id = ?
+             AND conversation.conversation_kind IN ('channel', 'direct_message')
+             AND conversation.archived_at IS NULL
+         )
+         SELECT conversation_id, channel_id, name FROM roots
+         WHERE EXISTS (SELECT 1 FROM sync_held_roots held
+                       WHERE held.scope_kind = roots.root_kind AND held.root_key = roots.root_key)
+            OR EXISTS (SELECT 1 FROM sync_scopes scope
+                       WHERE scope.scope_kind = roots.root_kind AND scope.root_key = roots.root_key)
+         ORDER BY created_at, conversation_id
          LIMIT ?",
     )
     .bind(project_id)
@@ -180,13 +245,21 @@ pub(super) async fn private_conversations(
     .fetch_all(pool)
     .await
     .map_err(|error| failed("read the project's conversations", error))?;
+    let people = match &parent {
+        Some(parent) => super::scoped::people_sources(pool, None, Some(parent.space), now_ms)
+            .await
+            .map_err(CollaborationError::Failed)?,
+        None => ganbaru_collaboration::PeopleSources::default(),
+    };
+    let local_id = own.contact_id();
     let mut conversations = Vec::new();
     for row in rows {
         let conversation_id: String = row.get("conversation_id");
         let channel_id: Option<String> = row.get("channel_id");
         let name: Option<String> = row.get("name");
         let root = conversation_root(&conversation_id, channel_id.as_deref())?;
-        let Some((state, people)) = private_standing(pool, &root, own, now_ms).await? else {
+        let Some(standing) = private_standing(pool, &root, &conversation_id, own, now_ms).await?
+        else {
             continue;
         };
         conversations.push(PrivateConversationView {
@@ -195,11 +268,22 @@ pub(super) async fn private_conversations(
             } else {
                 PrivateKindView::Direct
             },
+            created_by_self: ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &local_id),
             conversation_id,
             channel_id,
             name,
-            state,
-            people,
+            state: standing.state,
+            people: standing
+                .people
+                .iter()
+                .map(|(person, admitted)| PrivatePersonView {
+                    person_key: person.to_text(),
+                    name: parent
+                        .as_ref()
+                        .and_then(|parent| people.resolve_in(Some(parent.space), person).name),
+                    admitted: *admitted,
+                })
+                .collect(),
         });
     }
     Ok(PrivateConversationsView {
@@ -244,7 +328,7 @@ pub async fn collaboration_create_private_channel<R: Runtime>(
 pub async fn collaboration_open_direct_conversation<R: Runtime>(
     app: AppHandle<R>,
     request: DirectConversationRequest,
-) -> Result<DirectConversationOpened, CollaborationError> {
+) -> Result<PrivateSettled, CollaborationError> {
     use tauri::Manager;
     let other = parse_person_key(&request.person_key)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
@@ -264,6 +348,48 @@ pub async fn collaboration_open_direct_conversation<R: Runtime>(
     .await;
     super::emit_changed(&app);
     opened
+}
+
+/// Finishes setting up a private conversation this person created: founds it when it is still
+/// held and retries every admission that waits.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_finish_private_conversation<R: Runtime>(
+    app: AppHandle<R>,
+    request: PrivateConversationRequest,
+) -> Result<PrivateSettled, CollaborationError> {
+    use tauri::Manager;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let signer = DeviceSigner::of(&app).await?;
+    let finished = finish_private_conversation(
+        &pool,
+        app.state::<ganbaru_sync_replica::service::SyncRuntime>()
+            .inner(),
+        &signer,
+        &request,
+        &own,
+        &ShareableScopes::released(),
+        ChildSpaces::released(),
+    )
+    .await;
+    super::emit_changed(&app);
+    finished
+}
+
+/// Discards a private conversation this person created whose founding never went through:
+/// its rows are deleted and the hold released before anything of it sealed.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_discard_private_conversation<R: Runtime>(
+    app: AppHandle<R>,
+    request: PrivateConversationRequest,
+) -> Result<(), CollaborationError> {
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let discarded = discard_private_conversation(&pool, &request, &own).await;
+    super::emit_changed(&app);
+    discarded
 }
 
 /// The device key that signs the admissions into a child space this device anchors.
@@ -311,9 +437,9 @@ impl DeviceSigner {
 }
 
 /// The create of a private channel: every check runs before a row is written, then the rows
-/// are inserted and held in one transaction, the child is founded, and each person admitted.
-/// A held or founded private channel of `own` with the same name in the project is picked up
-/// instead of refused as a taken name.
+/// and the people to admit are inserted and held in one transaction, the child is founded, and
+/// each person admitted. The name must be free in the project, held channels included; a held
+/// channel is finished or discarded by its id instead.
 #[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn create_private_channel(
@@ -346,47 +472,41 @@ pub(super) async fn create_private_channel(
         now_ms,
     )
     .await?;
-    let local_id = own.contact_id();
     let name = normalized_channel_name(&request.name).map_err(chat_refusal)?;
-    let channel_id = match own_channel_named(pool, &request.project_id, &name, own).await? {
-        Some(channel_id) => channel_id,
-        None => {
-            let (name, topic) =
-                new_channel_details(pool, &request.project_id, &name, &request.topic)
-                    .await
-                    .map_err(chat_refusal)?;
-            let requested =
-                ChatChannelId::new(ganbaru_chat::ids::new_id("channel").map_err(chat_refusal)?)
-                    .map_err(CollaborationError::InvalidRequest)?;
-            let rows = NewConversationRows::channel(&local_id, &request.project_id, &requested)
-                .map_err(chat_refusal)?;
-            insert_held(pool, &rows, Some((&name, &topic)), now_ms).await?;
-            rows.channel_id().map_err(chat_refusal)?
-        }
-    };
+    let (name, topic) = new_channel_details(pool, &request.project_id, &name, &request.topic)
+        .await
+        .map_err(chat_refusal)?;
+    let requested = ChatChannelId::new(ganbaru_chat::ids::new_id("channel").map_err(chat_refusal)?)
+        .map_err(CollaborationError::InvalidRequest)?;
+    let rows = NewConversationRows::channel(&own.contact_id(), &request.project_id, &requested)
+        .map_err(chat_refusal)?;
+    let waiting: Vec<PersonPublicKey> = admissions
+        .iter()
+        .map(|admission| admission.person)
+        .collect();
+    insert_held(pool, &rows, Some((&name, &topic)), &waiting, now_ms).await?;
+    let channel_id = rows.channel_id().map_err(chat_refusal)?;
     let root = scope_root(ScopeKind::ChatChannel, channel_id.as_str())?;
-    let not_added = found_and_admit(
+    let settled = settle(
         pool,
         runtime,
         signer,
+        &rows.conversation_id,
         root,
         &parent,
-        &admissions,
+        own,
         child_spaces,
     )
     .await?;
     let channel = read_channel(pool, &channel_id)
         .await
         .map_err(chat_refusal)?;
-    Ok(PrivateChannelCreated {
-        channel,
-        not_added: not_added.iter().map(PersonPublicKey::to_text).collect(),
-    })
+    Ok(PrivateChannelCreated { channel, settled })
 }
 
-/// The open of a direct conversation: the conversation either person created is returned
-/// when it exists and is founded, and otherwise `own` creates or resumes their own, founded
-/// as a child space that admits `other`.
+/// The open of a direct conversation: an existing one of either person whose people are
+/// exactly the other person is returned, its setup finished first when `own` created it, and
+/// otherwise `own` creates one under a random id and admits `other`.
 #[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn open_direct_conversation(
@@ -398,27 +518,39 @@ pub(super) async fn open_direct_conversation(
     other: &PersonPublicKey,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
-) -> Result<DirectConversationOpened, CollaborationError> {
+) -> Result<PrivateSettled, CollaborationError> {
     let now_ms = super::scoped::now_ms();
     crate::chat::channels::validate_project_id(project_id).map_err(chat_refusal)?;
-    let own_id = own.contact_id();
-    let other_id = other.contact_id();
-    let mine = NewConversationRows::direct(&own_id, project_id, &other_id).map_err(chat_refusal)?;
-    let theirs =
-        NewConversationRows::direct(&other_id, project_id, &own_id).map_err(chat_refusal)?;
-    for rows in [&theirs, &mine] {
-        if !conversation_exists(pool, &rows.conversation_id).await? {
-            continue;
-        }
-        let root = scope_root(ScopeKind::ChatConversation, &rows.conversation_id)?;
-        if let Some((PrivateStateView::Active | PrivateStateView::Pending, people)) =
-            private_standing(pool, &root, own, now_ms).await?
-        {
-            return Ok(DirectConversationOpened {
-                conversation_id: rows.conversation_id.clone(),
-                admitted: people.contains(&other.to_text()),
+    if let Some(found) = find_direct(pool, project_id, own, other, now_ms).await? {
+        if !found.created_by_own || found.standing.complete() {
+            return Ok(PrivateSettled {
+                conversation_id: found.conversation_id,
+                state: found.standing.state,
+                not_added: Vec::new(),
             });
         }
+        let parent = startable_parent(
+            pool,
+            project_id,
+            own,
+            ScopeKind::ChatConversation,
+            scopes,
+            child_spaces,
+            now_ms,
+        )
+        .await?;
+        let root = scope_root(ScopeKind::ChatConversation, &found.conversation_id)?;
+        return settle(
+            pool,
+            runtime,
+            signer,
+            &found.conversation_id,
+            root,
+            &parent,
+            own,
+            child_spaces,
+        )
+        .await;
     }
     let parent = startable_parent(
         pool,
@@ -430,7 +562,7 @@ pub(super) async fn open_direct_conversation(
         now_ms,
     )
     .await?;
-    let admissions = plan(
+    plan(
         PrivateConversationKind::Direct,
         own,
         std::slice::from_ref(other),
@@ -439,27 +571,141 @@ pub(super) async fn open_direct_conversation(
         now_ms,
     )
     .await?;
-    if !conversation_exists(pool, &mine.conversation_id).await? {
-        crate::chat::channels::require_active_project(pool, project_id)
-            .await
-            .map_err(chat_refusal)?;
-        insert_held(pool, &mine, None, now_ms).await?;
-    }
-    let root = scope_root(ScopeKind::ChatConversation, &mine.conversation_id)?;
-    let not_added = found_and_admit(
+    crate::chat::channels::require_active_project(pool, project_id)
+        .await
+        .map_err(chat_refusal)?;
+    let rows = NewConversationRows::direct(&own.contact_id(), project_id).map_err(chat_refusal)?;
+    insert_held(pool, &rows, None, std::slice::from_ref(other), now_ms).await?;
+    let root = scope_root(ScopeKind::ChatConversation, &rows.conversation_id)?;
+    settle(
         pool,
         runtime,
         signer,
+        &rows.conversation_id,
         root,
         &parent,
-        &admissions,
+        own,
         child_spaces,
     )
+    .await
+}
+
+/// The finish of a private conversation's setup, keyed by its id: refused unless `own`
+/// created it and it is private, a no-op once it is founded with nobody waiting.
+#[cfg(desktop)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn finish_private_conversation(
+    pool: &SqlitePool,
+    runtime: &ganbaru_sync_replica::service::SyncRuntime,
+    signer: &DeviceSigner,
+    request: &PrivateConversationRequest,
+    own: &PersonPublicKey,
+    scopes: &ShareableScopes,
+    child_spaces: ChildSpaces,
+) -> Result<PrivateSettled, CollaborationError> {
+    let now_ms = super::scoped::now_ms();
+    let root = own_private_root(pool, request, own).await?;
+    let standing = private_standing(pool, &root, &request.conversation_id, own, now_ms)
+        .await?
+        .ok_or_else(not_private)?;
+    if standing.complete() {
+        return Ok(PrivateSettled {
+            conversation_id: request.conversation_id.clone(),
+            state: standing.state,
+            not_added: Vec::new(),
+        });
+    }
+    let parent = startable_parent(
+        pool,
+        &request.project_id,
+        own,
+        root.kind,
+        scopes,
+        child_spaces,
+        now_ms,
+    )
     .await?;
-    Ok(DirectConversationOpened {
-        conversation_id: mine.conversation_id,
-        admitted: not_added.is_empty(),
-    })
+    settle(
+        pool,
+        runtime,
+        signer,
+        &request.conversation_id,
+        root,
+        &parent,
+        own,
+        child_spaces,
+    )
+    .await
+}
+
+/// The discard of a held private conversation `own` created: in one transaction its rows go,
+/// with the people waiting to be admitted, and the hold is released. A conversation whose
+/// founding was placed is refused, since its root may be bound already.
+pub(super) async fn discard_private_conversation(
+    pool: &SqlitePool,
+    request: &PrivateConversationRequest,
+    own: &PersonPublicKey,
+) -> Result<(), CollaborationError> {
+    let root = own_private_root(pool, request, own).await?;
+    let founded = space_of_scope(pool, root.kind, root.key.as_str())
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| failed("begin the discard", error))?;
+    if founded.is_some() || !root_held(&mut transaction, &root).await? {
+        return Err(CollaborationError::Refused(
+            "only a private conversation whose setup never started its space can be discarded"
+                .to_string(),
+        ));
+    }
+    sqlx::query("DELETE FROM chat_conversations WHERE id = ?")
+        .bind(&request.conversation_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| failed("delete the held rows", error))?;
+    Engine::vault()
+        .release_root(&mut transaction, &root)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("release the held rows: {error}")))?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| failed("commit the discard", error))
+}
+
+/// The root of the private conversation `request` names, refused unless it belongs to the
+/// project and its root id commits to `own`.
+async fn own_private_root(
+    pool: &SqlitePool,
+    request: &PrivateConversationRequest,
+    own: &PersonPublicKey,
+) -> Result<ScopeRoot, CollaborationError> {
+    crate::chat::channels::validate_project_id(&request.project_id).map_err(chat_refusal)?;
+    let row = sqlx::query(
+        "SELECT channel.id AS channel_id
+         FROM chat_conversations conversation
+         LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
+         WHERE conversation.id = ? AND conversation.project_id = ?
+           AND conversation.conversation_kind IN ('channel', 'direct_message')",
+    )
+    .bind(&request.conversation_id)
+    .bind(&request.project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| failed("read the conversation", error))?
+    .ok_or_else(|| {
+        CollaborationError::Refused("the project has no such conversation".to_string())
+    })?;
+    let channel_id: Option<String> = row.get("channel_id");
+    let root = conversation_root(&request.conversation_id, channel_id.as_deref())?;
+    if !ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &own.contact_id()) {
+        return Err(CollaborationError::NotPermitted(
+            "only the person who created a private conversation sets it up".to_string(),
+        ));
+    }
+    Ok(root)
 }
 
 /// The project's shared space when `own` can start a private conversation of `kind` in it
@@ -528,11 +774,13 @@ async fn plan(
         .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))
 }
 
-/// Inserts `rows` and holds their root back from every seal, in one transaction.
+/// Inserts `rows` with the people `waiting` to be admitted and holds their root back from every
+/// seal, in one transaction.
 async fn insert_held(
     pool: &SqlitePool,
     rows: &NewConversationRows,
     details: Option<(&str, &str)>,
+    waiting: &[PersonPublicKey],
     now_ms: i64,
 ) -> Result<(), CollaborationError> {
     let root = match &rows.channel_id {
@@ -554,6 +802,18 @@ async fn insert_held(
     insert_conversation_rows(&mut transaction, rows, details)
         .await
         .map_err(chat_refusal)?;
+    for person in waiting {
+        sqlx::query(
+            "INSERT INTO collaboration_private_admissions (conversation_id, person_key, created_at_ms)
+             VALUES (?, ?, ?)",
+        )
+        .bind(&rows.conversation_id)
+        .bind(person.to_text())
+        .bind(now_ms)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| failed("keep the people to admit", error))?;
+    }
     Engine::vault()
         .hold_root(&mut transaction, &root, u64::try_from(now_ms).unwrap_or(0))
         .await
@@ -564,34 +824,55 @@ async fn insert_held(
         .map_err(|error| failed("commit the private rows", error))
 }
 
-/// Founds `root` as a restricted child of `parent` when it is still held, then admits each of
-/// `admissions` not admitted yet. Returns the people whose admission the anchor did not take.
+/// Founds `root` as a restricted child of `parent` when it is still held, then admits each
+/// person waiting for `conversation_id`. A person stops waiting once the child lists them as
+/// active, or once they are no longer a project member; a refused admission keeps waiting for
+/// the next finish. While the founding waits for
+/// its bind, everyone waiting is reported as founding.
 #[cfg(desktop)]
-async fn found_and_admit(
+#[allow(clippy::too_many_arguments)]
+async fn settle(
     pool: &SqlitePool,
     runtime: &ganbaru_sync_replica::service::SyncRuntime,
     signer: &DeviceSigner,
+    conversation_id: &str,
     root: ScopeRoot,
     parent: &SharedParent,
-    admissions: &[PrivateAdmission],
+    own: &PersonPublicKey,
     child_spaces: ChildSpaces,
-) -> Result<Vec<PersonPublicKey>, CollaborationError> {
+) -> Result<PrivateSettled, CollaborationError> {
+    let waiting = waiting_people(pool, conversation_id).await?;
     let found = space_of_scope(pool, root.kind, root.key.as_str())
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let settled = |state, not_added| PrivateSettled {
+        conversation_id: conversation_id.to_string(),
+        state,
+        not_added,
+    };
     let (space, charter) = match found {
-        Some(found) if found.state == ScopeState::Pending => {
-            return Err(CollaborationError::Refused(
-                "the private conversation is still being founded".to_string(),
-            ));
-        }
-        Some(found) => {
-            let vault_id = signer.vault_id.as_str();
+        Some(found) if found.state == ScopeState::Active => {
             let (_, charter) =
-                super::scoped::space_authorization(pool, vault_id, found.space).await?;
+                super::scoped::space_authorization(pool, signer.vault_id.as_str(), found.space)
+                    .await?;
             (found.space, charter.hash())
         }
+        Some(_) => {
+            let not_added = waiting
+                .iter()
+                .map(|person| not_added(person, NotAddedReason::Founding))
+                .collect();
+            return Ok(settled(PrivateStateView::Pending, not_added));
+        }
         None => {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|error| failed("acquire a connection", error))?;
+            if !root_held(&mut conn, &root).await? {
+                return Err(not_private());
+            }
+            drop(conn);
             let charter = super::scoped::found_child(
                 pool,
                 runtime,
@@ -605,112 +886,254 @@ async fn found_and_admit(
         }
     };
     let now_ms = super::scoped::now_ms();
+    let project = members_of_space(pool, &parent.space, now_ms)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
     let members = members_of_space(pool, &space, now_ms)
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let mut not_added = Vec::new();
-    for admission in admissions {
-        if is_active(&members, &admission.person) {
+    let mut refused = Vec::new();
+    for person in &waiting {
+        if is_active(&members, person) {
+            stop_waiting(pool, conversation_id, person).await?;
             continue;
         }
-        let proposal = signer.admit(space, charter, admission, now_ms)?;
-        let placed = super::scoped::place_proposal(
-            runtime,
-            space,
-            ganbaru_sync_replica::service::SpaceProposal::Signed(proposal),
-            "admit a person to the private conversation",
-            super::scoped::PASS_ANSWER_TIMEOUT,
-        )
-        .await;
-        if let Err(error) = placed {
-            eprintln!("collaboration: private conversation admission: {error:?}");
-            not_added.push(admission.person);
+        let planned = plan_private_members(
+            PrivateConversationKind::Channel,
+            own,
+            std::slice::from_ref(person),
+            &project,
+        );
+        let Ok(admissions) = planned else {
+            stop_waiting(pool, conversation_id, person).await?;
+            refused.push(not_added(person, NotAddedReason::NotMember));
+            continue;
+        };
+        for admission in &admissions {
+            let proposal = signer.admit(space, charter, admission, now_ms)?;
+            let placed = super::scoped::place_proposal(
+                runtime,
+                space,
+                ganbaru_sync_replica::service::SpaceProposal::Signed(proposal),
+                "admit a person to the private conversation",
+                super::scoped::PASS_ANSWER_TIMEOUT,
+            )
+            .await;
+            match placed {
+                Ok(_) => {
+                    let members = members_of_space(pool, &space, super::scoped::now_ms())
+                        .await
+                        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+                    if is_active(&members, person) {
+                        stop_waiting(pool, conversation_id, person).await?;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("collaboration: private conversation admission: {error:?}");
+                    refused.push(not_added(person, NotAddedReason::Refused));
+                }
+            }
+        }
+        if admissions.is_empty() {
+            stop_waiting(pool, conversation_id, person).await?;
         }
     }
-    Ok(not_added)
+    Ok(settled(PrivateStateView::Active, refused))
 }
 
-/// How the private conversation rooted at `root` stands for `own`: held rows of their own,
-/// or a restricted child space with the people it admits besides `own`. `None` for anything
-/// else, such as a channel every project member reads.
+/// How a private conversation stands for the reader.
+struct Standing {
+    state: PrivateStateView,
+    /// Each person besides the reader, with whether they are admitted: the child's active
+    /// members, then the people still waiting to be admitted.
+    people: Vec<(PersonPublicKey, bool)>,
+}
+
+impl Standing {
+    /// Whether nothing of the setup is left: founded, with nobody waiting.
+    fn complete(&self) -> bool {
+        self.state == PrivateStateView::Active && self.people.iter().all(|(_, admitted)| *admitted)
+    }
+}
+
+/// How the private conversation `conversation_id` rooted at `root` stands for `own`: held rows
+/// of their own, or a restricted child space, with its people and the people still waiting to
+/// be admitted. A waiting person the child already lists as a member stops waiting. `None` for
+/// anything else, such as a channel every project member reads.
 async fn private_standing(
     pool: &SqlitePool,
     root: &ScopeRoot,
+    conversation_id: &str,
     own: &PersonPublicKey,
     now_ms: i64,
-) -> Result<Option<(PrivateStateView, Vec<String>)>, CollaborationError> {
+) -> Result<Option<Standing>, CollaborationError> {
     let found = space_of_scope(pool, root.kind, root.key.as_str())
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let Some(found) = found else {
-        let mut conn = pool
-            .acquire()
-            .await
-            .map_err(|error| failed("acquire a connection", error))?;
-        let held = Engine::vault()
-            .root_held(&mut conn, root)
-            .await
-            .map_err(|error| CollaborationError::Failed(format!("read the held roots: {error}")))?;
-        return Ok(held.then(|| (PrivateStateView::Held, Vec::new())));
+    let mut people: Vec<(PersonPublicKey, bool)> = Vec::new();
+    let state = match found {
+        None => {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|error| failed("acquire a connection", error))?;
+            if !root_held(&mut conn, root).await? {
+                return Ok(None);
+            }
+            PrivateStateView::Held
+        }
+        Some(found) => {
+            let standing = super::scoped::space_standing(pool, &found.space).await?;
+            if standing.child_membership != Some(SpaceMembership::Explicit) {
+                return Ok(None);
+            }
+            let members = members_of_space(pool, &found.space, now_ms)
+                .await
+                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+            people.extend(
+                members
+                    .iter()
+                    .filter(|member| member.status == MemberStatus::Active && member.person != *own)
+                    .map(|member| (member.person, true)),
+            );
+            match found.state {
+                ScopeState::Pending => PrivateStateView::Pending,
+                ScopeState::Active => PrivateStateView::Active,
+            }
+        }
     };
-    let standing = super::scoped::space_standing(pool, &found.space).await?;
-    if standing.child_membership != Some(SpaceMembership::Explicit) {
-        return Ok(None);
+    let admitted: BTreeSet<PersonPublicKey> = people.iter().map(|(person, _)| *person).collect();
+    for person in waiting_people(pool, conversation_id).await? {
+        if admitted.contains(&person) {
+            // The admission landed after the finish that placed it returned, so the person
+            // stops waiting here; a later removal must not read as an unfinished setup.
+            stop_waiting(pool, conversation_id, &person).await?;
+        } else if person != *own {
+            people.push((person, false));
+        }
     }
-    let state = match found.state {
-        ScopeState::Pending => PrivateStateView::Pending,
-        ScopeState::Active => PrivateStateView::Active,
-    };
-    let members = members_of_space(pool, &found.space, now_ms)
-        .await
-        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let people = members
-        .iter()
-        .filter(|member| member.status == MemberStatus::Active && member.person != *own)
-        .map(|member| member.person.to_text())
-        .collect();
-    Ok(Some((state, people)))
+    Ok(Some(Standing { state, people }))
 }
 
-/// The channel named `name` in the project whose id commits to `own` and that is private,
-/// held or a restricted child, so a create with that name resumes it.
-async fn own_channel_named(
+/// A direct conversation found for a pair of people.
+struct FoundDirect {
+    conversation_id: String,
+    created_by_own: bool,
+    standing: Standing,
+}
+
+/// The direct conversation of `project_id` between `own` and `other`: a private one created by
+/// either of them whose people besides `own` are exactly `other`, the founded one first. Only
+/// private roots are read, within the list bound.
+async fn find_direct(
     pool: &SqlitePool,
     project_id: &str,
-    name: &str,
     own: &PersonPublicKey,
-) -> Result<Option<ChatChannelId>, CollaborationError> {
-    let id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM chat_channels WHERE project_id = ? AND name = ? COLLATE NOCASE",
+    other: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<Option<FoundDirect>, CollaborationError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT conversation.id FROM chat_conversations conversation
+         WHERE conversation.project_id = ?
+           AND conversation.conversation_kind = 'direct_message'
+           AND conversation.archived_at IS NULL
+           AND (EXISTS (SELECT 1 FROM sync_held_roots held
+                        WHERE held.scope_kind = 'chat_conversation'
+                          AND held.root_key = conversation.id)
+                OR EXISTS (SELECT 1 FROM sync_scopes scope
+                           WHERE scope.scope_kind = 'chat_conversation'
+                             AND scope.root_key = conversation.id))
+         ORDER BY conversation.created_at, conversation.id
+         LIMIT ?",
     )
     .bind(project_id)
-    .bind(name)
-    .fetch_optional(pool)
+    .bind(MAX_LISTED_CONVERSATIONS)
+    .fetch_all(pool)
     .await
-    .map_err(|error| failed("read the channel names", error))?;
-    let local_id = own.contact_id();
-    let Some(id) = id.filter(|id| ganbaru_sync_contracts::key_commits_to(id, &local_id)) else {
-        return Ok(None);
-    };
-    let root = scope_root(ScopeKind::ChatChannel, &id)?;
-    if private_standing(pool, &root, own, super::scoped::now_ms())
-        .await?
-        .is_none()
-    {
-        return Ok(None);
+    .map_err(|error| failed("read the direct conversations", error))?;
+    let own_id = own.contact_id();
+    let other_id = other.contact_id();
+    let mut best: Option<FoundDirect> = None;
+    for id in ids {
+        let created_by_own = ganbaru_sync_contracts::key_commits_to(&id, &own_id);
+        if !created_by_own && !ganbaru_sync_contracts::key_commits_to(&id, &other_id) {
+            continue;
+        }
+        let root = scope_root(ScopeKind::ChatConversation, &id)?;
+        let Some(standing) = private_standing(pool, &root, &id, own, now_ms).await? else {
+            continue;
+        };
+        if !matches!(standing.people.as_slice(), [(person, _)] if person == other) {
+            continue;
+        }
+        let founded = standing.state == PrivateStateView::Active;
+        let found = FoundDirect {
+            conversation_id: id,
+            created_by_own,
+            standing,
+        };
+        if founded {
+            return Ok(Some(found));
+        }
+        best.get_or_insert(found);
     }
-    ChatChannelId::new(id)
-        .map(Some)
-        .map_err(CollaborationError::InvalidRequest)
+    Ok(best)
 }
 
-/// Whether a conversation row `id` exists.
-async fn conversation_exists(pool: &SqlitePool, id: &str) -> Result<bool, CollaborationError> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_conversations WHERE id = ?)")
-        .bind(id)
-        .fetch_one(pool)
+/// The people waiting to be admitted to `conversation_id`, oldest first.
+async fn waiting_people(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<Vec<PersonPublicKey>, CollaborationError> {
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT person_key FROM collaboration_private_admissions
+         WHERE conversation_id = ? ORDER BY created_at_ms, person_key LIMIT ?",
+    )
+    .bind(conversation_id)
+    .bind(MAX_WAITING_ADMISSIONS)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| failed("read the people to admit", error))?;
+    keys.iter().map(|key| parse_person_key(key)).collect()
+}
+
+/// Stops waiting to admit `person` to `conversation_id`.
+async fn stop_waiting(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    person: &PersonPublicKey,
+) -> Result<(), CollaborationError> {
+    sqlx::query(
+        "DELETE FROM collaboration_private_admissions WHERE conversation_id = ? AND person_key = ?",
+    )
+    .bind(conversation_id)
+    .bind(person.to_text())
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(|error| failed("forget a person to admit", error))
+}
+
+/// Whether this device holds `root` back.
+async fn root_held(
+    conn: &mut SqliteConnection,
+    root: &ScopeRoot,
+) -> Result<bool, CollaborationError> {
+    Engine::vault()
+        .root_held(conn, root)
         .await
-        .map_err(|error| failed("read the conversation", error))
+        .map_err(|error| CollaborationError::Failed(format!("read the held roots: {error}")))
+}
+
+fn not_added(person: &PersonPublicKey, reason: NotAddedReason) -> NotAddedView {
+    NotAddedView {
+        person_key: person.to_text(),
+        reason,
+    }
+}
+
+fn not_private() -> CollaborationError {
+    CollaborationError::Refused("the conversation is not private".to_string())
 }
 
 /// Whether `members` lists `person` as active.

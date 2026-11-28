@@ -563,6 +563,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_open_direct_conversation,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_finish_private_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_discard_private_conversation,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_transfer_ownership,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_transfer_offers,

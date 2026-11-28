@@ -17,6 +17,10 @@ use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair};
 use ganbaru_sync_replica::service::SyncRuntime;
 
+/// Passes after which the anchor has refused, and the outbox dropped, an admission signed by
+/// a device no log enrolls.
+const REFUSAL_PASSES: usize = 3;
+
 /// The scopes the tests open: the project and both private conversation roots.
 fn open_scopes() -> ShareableScopes {
     ShareableScopes::for_tests(&[
@@ -99,6 +103,15 @@ impl Anchor {
             })
             .await;
         anchor
+    }
+
+    /// Runs `count` sync passes.
+    async fn passes(&self, count: usize) {
+        for _ in 0..count {
+            spawned_pass(&self.host, &self.runtime)
+                .await
+                .expect("sync pass");
+        }
     }
 
     /// Runs passes until `ready` holds, at most [`MAX_PASSES`].
@@ -199,9 +212,10 @@ impl Anchor {
         serde_json::to_value(view).expect("serialize the list")
     }
 
-    /// Creates a private channel named `name` that lists `picks`.
-    async fn create(
+    /// Creates a private channel named `name` that lists `picks`, signing with `signer`.
+    async fn create_as(
         &self,
+        signer: &DeviceSigner,
         project_id: &str,
         name: &str,
         picks: &[PersonPublicKey],
@@ -210,7 +224,7 @@ impl Anchor {
         let request = PrivateChannelRequest {
             project_id: project_id.to_string(),
             name: name.to_string(),
-            topic: String::new(),
+            topic: "Plans".to_string(),
             member_keys: picks.iter().map(PersonPublicKey::to_text).collect(),
         };
         with_passes(
@@ -219,7 +233,7 @@ impl Anchor {
             create_private_channel(
                 &self.pool,
                 &self.runtime,
-                &self.signer,
+                signer,
                 &request,
                 picks,
                 &self.alice.public_key(),
@@ -230,18 +244,31 @@ impl Anchor {
         .await
     }
 
-    /// Opens the direct conversation with `other`.
-    async fn open_direct(
+    /// Creates a private channel named `name` that lists `picks`.
+    async fn create(
         &self,
+        project_id: &str,
+        name: &str,
+        picks: &[PersonPublicKey],
+        scopes: &ShareableScopes,
+    ) -> Result<PrivateChannelCreated, CollaborationError> {
+        self.create_as(&self.signer, project_id, name, picks, scopes)
+            .await
+    }
+
+    /// Opens the direct conversation with `other`, signing with `signer`.
+    async fn open_direct_as(
+        &self,
+        signer: &DeviceSigner,
         other: &PersonPublicKey,
-    ) -> Result<DirectConversationOpened, CollaborationError> {
+    ) -> Result<PrivateSettled, CollaborationError> {
         with_passes(
             &self.host,
             &self.runtime,
             open_direct_conversation(
                 &self.pool,
                 &self.runtime,
-                &self.signer,
+                signer,
                 "shared",
                 &self.alice.public_key(),
                 other,
@@ -250,6 +277,72 @@ impl Anchor {
             ),
         )
         .await
+    }
+
+    /// Opens the direct conversation with `other`.
+    async fn open_direct(
+        &self,
+        other: &PersonPublicKey,
+    ) -> Result<PrivateSettled, CollaborationError> {
+        self.open_direct_as(&self.signer, other).await
+    }
+
+    /// Finishes setting up `conversation_id`.
+    async fn finish(&self, conversation_id: &str) -> Result<PrivateSettled, CollaborationError> {
+        with_passes(
+            &self.host,
+            &self.runtime,
+            finish_private_conversation(
+                &self.pool,
+                &self.runtime,
+                &self.signer,
+                &named(conversation_id),
+                &self.alice.public_key(),
+                &open_scopes(),
+                ChildSpaces::released(),
+            ),
+        )
+        .await
+    }
+
+    /// A signer whose device key no log enrolls, so the anchor refuses every admission it
+    /// signs.
+    fn stranger_signer(&self) -> DeviceSigner {
+        DeviceSigner {
+            device: ganbaru_sync_contracts::DeviceKeyPair::generate()
+                .expect("device key")
+                .1,
+            vault_id: self.signer.vault_id.clone(),
+        }
+    }
+
+    /// The listed conversation `conversation_id`.
+    async fn listed_one(&self, conversation_id: &str) -> serde_json::Value {
+        let listed = self.listed().await;
+        listed["conversations"]
+            .as_array()
+            .expect("conversations")
+            .iter()
+            .find(|view| view["conversationId"] == conversation_id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{conversation_id} is listed: {listed}"))
+    }
+
+    /// Whether the listed conversation `conversation_id` admits exactly `person`.
+    async fn admits_only(&self, conversation_id: &str, person: &PersonPublicKey) -> bool {
+        let view = self.listed_one(conversation_id).await;
+        view["people"].as_array().is_some_and(|people| {
+            matches!(people.as_slice(), [one]
+                if one["personKey"] == person.to_text() && one["admitted"] == true)
+        })
+    }
+}
+
+/// A request naming `conversation_id` of the project `shared`.
+fn named(conversation_id: &str) -> PrivateConversationRequest {
+    PrivateConversationRequest {
+        project_id: "shared".to_string(),
+        conversation_id: conversation_id.to_string(),
     }
 }
 
@@ -270,6 +363,23 @@ async fn conversation_count(pool: &SqlitePool) -> i64 {
         .expect("count the conversations")
 }
 
+/// How many people wait to be admitted to `conversation_id`.
+async fn waiting_count(pool: &SqlitePool, conversation_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM collaboration_private_admissions WHERE conversation_id = ?",
+    )
+    .bind(conversation_id)
+    .fetch_one(pool)
+    .await
+    .expect("count the waiting admissions")
+}
+
+/// Whether the root of `root` is held on this device.
+async fn is_held(pool: &SqlitePool, root: &ScopeRoot) -> bool {
+    let mut conn = pool.acquire().await.expect("connection");
+    root_held(&mut conn, root).await.expect("read the hold")
+}
+
 #[tokio::test]
 async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists() {
     let anchor = Anchor::sharing("private-channel-flow").await;
@@ -280,8 +390,14 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
         .create("shared", "Design", &[bob], &open_scopes())
         .await
         .expect("create the private channel");
-    assert!(created.not_added.is_empty(), "{:?}", created.not_added);
+    assert!(
+        created.settled.not_added.is_empty(),
+        "{:?}",
+        created.settled.not_added
+    );
+    assert_eq!(created.channel.topic, "Plans");
     let channel_id = created.channel.id.as_str().to_string();
+    let conversation_id = created.settled.conversation_id.clone();
     assert!(
         ganbaru_sync_contracts::key_commits_to(
             &channel_id,
@@ -296,58 +412,210 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
     assert_ne!(child.space, project_space(&anchor.pool).await);
 
     anchor
-        .settle(|| async {
-            anchor.listed().await["conversations"][0]["people"]
-                .as_array()
-                .is_some_and(|people| people.len() == 1)
-        })
+        .settle(|| anchor.admits_only(&conversation_id, &bob))
         .await;
     let listed = anchor.listed().await;
     assert_eq!(listed["projectShared"], true, "{listed}");
     assert_eq!(listed["block"], serde_json::Value::Null, "{listed}");
-    let channel = &listed["conversations"][0];
-    assert_eq!(channel["kind"], "channel", "{listed}");
-    assert_eq!(channel["name"], "design", "{listed}");
-    assert_eq!(channel["state"], "active", "{listed}");
-    assert_eq!(channel["people"][0], bob.to_text(), "{listed}");
+    let channel = anchor.listed_one(&conversation_id).await;
+    assert_eq!(channel["kind"], "channel", "{channel}");
+    assert_eq!(channel["name"], "design", "{channel}");
+    assert_eq!(channel["state"], "active", "{channel}");
+    assert_eq!(channel["createdBySelf"], true, "{channel}");
+    assert_eq!(waiting_count(&anchor.pool, &conversation_id).await, 0);
 
-    // Creating it again with the same name picks the founded channel up.
+    // The name stays taken: a second create with it writes nothing, and a founded channel
+    // with nobody waiting finishes as a no-op.
+    let before = conversation_count(&anchor.pool).await;
     let again = anchor
         .create("shared", "DESIGN", &[bob], &open_scopes())
+        .await;
+    assert!(
+        matches!(again, Err(CollaborationError::InvalidRequest(_))),
+        "{again:?}"
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+    let finished = anchor
+        .finish(&conversation_id)
         .await
-        .expect("resume the private channel");
-    assert_eq!(again.channel.id.as_str(), channel_id);
-    assert!(again.not_added.is_empty());
+        .expect("finish a founded channel");
+    assert_eq!(finished.state, PrivateStateView::Active);
+    assert!(finished.not_added.is_empty());
+    let discarded = discard_private_conversation(
+        &anchor.pool,
+        &named(&conversation_id),
+        &anchor.alice.public_key(),
+    )
+    .await;
+    assert!(
+        matches!(discarded, Err(CollaborationError::Refused(_))),
+        "{discarded:?}"
+    );
 
-    // The direct conversation with Bob is founded once and opened again after.
+    // The direct conversation with Bob has a random id and is found again by its people.
     let direct = anchor
         .open_direct(&bob)
         .await
         .expect("open the direct conversation");
+    assert!(
+        ganbaru_sync_contracts::key_commits_to(
+            &direct.conversation_id,
+            &anchor.alice.public_key().contact_id()
+        ),
+        "{}",
+        direct.conversation_id
+    );
+    assert!(
+        !direct.conversation_id.contains(&bob.contact_id()),
+        "{}",
+        direct.conversation_id
+    );
+    let reopened = anchor.open_direct(&bob).await.expect("reopen it");
+    assert_eq!(reopened.conversation_id, direct.conversation_id);
+    anchor
+        .settle(|| anchor.admits_only(&direct.conversation_id, &bob))
+        .await;
+    let direct_view = anchor.listed_one(&direct.conversation_id).await;
+    assert_eq!(direct_view["kind"], "direct", "{direct_view}");
+    assert_eq!(
+        direct_view["channelId"],
+        serde_json::Value::Null,
+        "{direct_view}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_admission_waits_until_the_setup_is_finished() {
+    let anchor = Anchor::sharing("private-retry-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let stranger = anchor.stranger_signer();
+
+    // A direct conversation whose admission the anchor refuses keeps Bob waiting, and opening
+    // it again retries the admission instead of returning early. The outbox takes the
+    // stranger's admission, and the anchor drops it on a later pass.
+    let direct = anchor
+        .open_direct_as(&stranger, &bob)
+        .await
+        .expect("open the direct conversation");
+    assert_eq!(direct.state, PrivateStateView::Active);
+    anchor.passes(REFUSAL_PASSES).await;
+    let view = anchor.listed_one(&direct.conversation_id).await;
+    assert_eq!(view["people"][0]["personKey"], bob.to_text(), "{view}");
+    assert_eq!(view["people"][0]["admitted"], false, "{view}");
+    assert_eq!(
+        waiting_count(&anchor.pool, &direct.conversation_id).await,
+        1
+    );
     let reopened = anchor.open_direct(&bob).await.expect("reopen it");
     assert_eq!(reopened.conversation_id, direct.conversation_id);
     anchor
         .settle(|| async {
-            anchor
-                .open_direct(&bob)
-                .await
-                .is_ok_and(|opened| opened.admitted)
+            anchor.open_direct(&bob).await.expect("reopen it");
+            anchor.admits_only(&direct.conversation_id, &bob).await
         })
         .await;
-    let listed = anchor.listed().await;
-    let conversations = listed["conversations"].as_array().expect("conversations");
-    let direct_view = conversations
-        .iter()
-        .find(|view| view["kind"] == "direct")
-        .unwrap_or_else(|| panic!("the direct conversation is listed: {listed}"));
     assert_eq!(
-        direct_view["conversationId"], direct.conversation_id,
-        "{listed}"
+        waiting_count(&anchor.pool, &direct.conversation_id).await,
+        0
     );
+
+    // A private channel's refused admission is finished by its id.
+    let created = anchor
+        .create_as(&stranger, "shared", "Ops", &[bob], &open_scopes())
+        .await
+        .expect("create the private channel");
+    let conversation_id = created.settled.conversation_id.clone();
+    anchor.passes(REFUSAL_PASSES).await;
+    assert!(!anchor.admits_only(&conversation_id, &bob).await);
+    assert_eq!(waiting_count(&anchor.pool, &conversation_id).await, 1);
+    anchor
+        .settle(|| async {
+            anchor
+                .finish(&conversation_id)
+                .await
+                .expect("finish the setup");
+            anchor.admits_only(&conversation_id, &bob).await
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_held_conversation_is_finished_or_discarded_by_its_id() {
+    let anchor = Anchor::sharing("private-held-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let own = anchor.alice.public_key();
+
+    // Rows held as a founding that failed leaves them: listed as held with Bob waiting.
+    let held_rows = || {
+        let requested = ChatChannelId::new(ganbaru_chat::ids::new_id("channel").expect("id"))
+            .expect("channel id");
+        NewConversationRows::channel(&own.contact_id(), "shared", &requested).expect("rows")
+    };
+    let kept = held_rows();
+    insert_held(
+        &anchor.pool,
+        &kept,
+        Some(("kept", "Kept topic")),
+        &[bob],
+        super::super::scoped::now_ms(),
+    )
+    .await
+    .expect("hold the rows");
+    let view = anchor.listed_one(&kept.conversation_id).await;
+    assert_eq!(view["state"], "held", "{view}");
+    assert_eq!(view["createdBySelf"], true, "{view}");
+    assert_eq!(view["people"][0]["admitted"], false, "{view}");
+
+    anchor
+        .settle(|| async {
+            anchor
+                .finish(&kept.conversation_id)
+                .await
+                .expect("finish the setup");
+            anchor.admits_only(&kept.conversation_id, &bob).await
+        })
+        .await;
+    let kept_channel = kept.channel_id().expect("channel id");
+    let channel = read_channel(&anchor.pool, &kept_channel)
+        .await
+        .expect("read the channel");
+    assert_eq!(channel.topic, "Kept topic");
+
+    // Discarding held rows deletes them and their waiting people and releases the hold.
+    let dropped = held_rows();
+    insert_held(
+        &anchor.pool,
+        &dropped,
+        Some(("dropped", "")),
+        &[bob],
+        super::super::scoped::now_ms(),
+    )
+    .await
+    .expect("hold the rows");
+    let root = scope_root(
+        ScopeKind::ChatChannel,
+        dropped.channel_id.as_deref().expect("channel id"),
+    )
+    .expect("root");
+    let before = conversation_count(&anchor.pool).await;
+    discard_private_conversation(&anchor.pool, &named(&dropped.conversation_id), &own)
+        .await
+        .expect("discard the held rows");
+    assert_eq!(conversation_count(&anchor.pool).await, before - 1);
     assert_eq!(
-        direct_view["channelId"],
-        serde_json::Value::Null,
-        "{listed}"
+        waiting_count(&anchor.pool, &dropped.conversation_id).await,
+        0
+    );
+    assert!(!is_held(&anchor.pool, &root).await);
+
+    // Someone else's conversation is neither finished nor discarded.
+    let foreign = named(&kept.conversation_id);
+    let not_creator = discard_private_conversation(&anchor.pool, &foreign, &bob).await;
+    assert!(
+        matches!(not_creator, Err(CollaborationError::NotPermitted(_))),
+        "{not_creator:?}"
     );
 }
 

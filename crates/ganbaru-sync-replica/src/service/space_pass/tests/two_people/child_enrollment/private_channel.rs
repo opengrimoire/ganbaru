@@ -188,6 +188,41 @@ async fn all_in(device: &Device, space: SpaceId, keys: &[&str]) -> bool {
     true
 }
 
+/// What a project member outside the child learns from the project's log: one bind of the
+/// child, its scope kind, and a root key that commits to its creator alone, so the bind never
+/// names him or anyone else the child lists, and no person of the child reaches his device.
+async fn assert_parent_log_hides_the_people(
+    member: &Person,
+    parent: SpaceId,
+    child: SpaceId,
+    rows: &PrivateRows,
+) {
+    let binds: Vec<(String, String)> = sqlx::query_as(
+        "SELECT scope_kind, root_key FROM sync_binds WHERE space_id = ? AND child_space_id = ?",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .bind(child.as_bytes().as_slice())
+    .fetch_all(&member.device.pool)
+    .await
+    .expect("read the parent's binds");
+    let [(kind, root_key)] = binds.as_slice() else {
+        panic!("the member's parent log holds one bind of the child: {binds:?}");
+    };
+    assert_eq!(kind, rows.root().kind.as_str());
+    assert!(ganbaru_sync_contracts::key_commits_to(
+        root_key,
+        &rows.person
+    ));
+    let member_id = member.key().public_key().contact_id();
+    assert!(!root_key.contains(&member_id), "{root_key}");
+    let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_people WHERE space_id = ?")
+        .bind(child.as_bytes().as_slice())
+        .fetch_one(&member.device.pool)
+        .await
+        .expect("read the child's people");
+    assert_eq!(people, 0, "the child's people never reach the member");
+}
+
 /// A held root founded as a restricted child lands in its own space, never in the project's,
 /// and a project member the child does not list receives none of its rows. Once Alice admits
 /// him, his device enrolls through the project and the rows reach him.
@@ -234,6 +269,7 @@ async fn reaches_only_listed_members(held: Held) {
     assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
     assert!(!holds(&bob, child).await);
     assert!(!stores(&bob, child), "Bob keeps no files of the child");
+    assert_parent_log_hides_the_people(&bob, inviter.space(), child, &rows).await;
     assert!(!rows_in(&bob.device, inviter.space(), &keys).await);
     assert_eq!(bob.device.count("chat_channels", &rows.channel).await, 0);
     assert_eq!(

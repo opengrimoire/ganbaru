@@ -1050,6 +1050,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::private_chat::collaboration_create_private_channel,
             crate::collaboration::private_chat::collaboration_open_direct_conversation,
+            crate::collaboration::private_chat::collaboration_finish_private_conversation,
+            crate::collaboration::private_chat::collaboration_discard_private_conversation,
             crate::collaboration::shared::collaboration_shared_scopes,
             crate::collaboration::scoped::collaboration_issue_invitation,
             crate::collaboration::scoped::collaboration_stop_sharing,

@@ -259,6 +259,8 @@ commands.allow = [
   "collaboration_create_mailbox",
   "collaboration_create_private_channel",
   "collaboration_decline",
+  "collaboration_discard_private_conversation",
+  "collaboration_finish_private_conversation",
   "collaboration_forget_waiting_code",
   "collaboration_hide_invitations",
   "collaboration_invitations",

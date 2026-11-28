@@ -736,15 +736,24 @@ describe("shared scopes", () => {
 });
 
 describe("private conversations", () => {
+  const bob = "b".repeat(43);
   const privateChannel = {
     kind: "channel",
     conversationId: "conversation:one",
     channelId: "channel:one",
     name: "design",
     state: "active",
-    people: ["b".repeat(43)],
+    createdBySelf: true,
+    people: [{ personKey: bob, name: "Bob", admitted: true }],
   };
-  const direct = { ...privateChannel, kind: "direct", channelId: null, name: null, state: "held", people: [] };
+  const direct = {
+    ...privateChannel,
+    kind: "direct",
+    channelId: null,
+    name: null,
+    state: "held",
+    people: [{ personKey: bob, name: null, admitted: false }],
+  };
   const timestamp = "2026-07-20T12:00:00Z";
   const channelRead = {
     id: "channel:one",
@@ -773,7 +782,11 @@ describe("private conversations", () => {
     const listed = await listPrivateConversations("project-1");
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_private_conversations", { request: { projectId: "project-1" } });
     expect(notifyMock).not.toHaveBeenCalled();
-    expect(listed.conversations.map((item) => [item.kind, item.state])).toEqual([["channel", "active"], ["direct", "held"]]);
+    expect(listed.conversations.map((item) => [item.kind, item.state])).toEqual([
+      ["channel", "active"],
+      ["direct", "held"],
+    ]);
+    expect(listed.conversations[1]?.people).toEqual([{ personKey: bob, name: null, admitted: false }]);
   });
 
   it("reads why this device cannot start one", async () => {
@@ -789,44 +802,96 @@ describe("private conversations", () => {
     ["an unknown state", { ...privateChannel, state: "founded" }],
     ["an unknown kind", { ...privateChannel, kind: "group" }],
     ["an empty conversation id", { ...privateChannel, conversationId: "" }],
+    ["a missing creator flag", { ...privateChannel, createdBySelf: undefined }],
+    ["a person given as bare key text", { ...privateChannel, people: [bob] }],
+    ["a person without an admission flag", { ...privateChannel, people: [{ personKey: bob, name: null }] }],
   ])("refuses %s", async (_label, value) => {
     const { parsePrivateConversations } = await import("./collaboration");
     expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations: [value] })).toThrow();
   });
 
-  it("refuses a list longer than the Rust bound", async () => {
-    const { MAX_LISTED_PRIVATE_CONVERSATIONS, parsePrivateConversations } = await import("./collaboration");
+  it("refuses lists longer than the Rust bounds", async () => {
+    const { MAX_LISTED_PRIVATE_CONVERSATIONS, MAX_PRIVATE_CHANNEL_MEMBERS, parsePrivateConversations } =
+      await import("./collaboration");
     const conversations = Array.from({ length: MAX_LISTED_PRIVATE_CONVERSATIONS + 1 }, () => privateChannel);
     expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations })).toThrow();
+    const people = Array.from({ length: MAX_PRIVATE_CHANNEL_MEMBERS + 1 }, () => privateChannel.people[0]);
+    expect(() =>
+      parsePrivateConversations({ projectShared: true, block: null, conversations: [{ ...privateChannel, people }] }),
+    ).toThrow();
   });
 
-  it("creates a private channel as a change and returns the people not added", async () => {
-    invokeMock.mockResolvedValue({ channel: channelRead, notAdded: ["c".repeat(43)] });
-    const { createPrivateChannel } = await import("./collaboration");
-    const created = await createPrivateChannel("project-1", "design", "", ["b".repeat(43)]);
+  it("creates a private channel as a change and returns the people not added with their reasons", async () => {
+    invokeMock.mockResolvedValue({
+      channel: channelRead,
+      conversationId: "conversation:one",
+      state: "active",
+      notAdded: [{ personKey: bob, reason: "refused" }],
+    });
+    const { createPrivateChannel } = await import("./private-channels");
+    const created = await createPrivateChannel("project-1", "design", "", [bob]);
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_create_private_channel", {
-      request: { projectId: "project-1", name: "design", topic: "", memberKeys: ["b".repeat(43)] },
+      request: { projectId: "project-1", name: "design", topic: "", memberKeys: [bob] },
     });
     expect(notifyMock).toHaveBeenCalledTimes(1);
     expect(created.channel.id).toBe("channel:one");
-    expect(created.notAdded).toHaveLength(1);
+    expect(created.notAdded).toEqual([{ personKey: bob, reason: "refused" }]);
   });
 
-  it("opens a direct conversation and reads whether the other person is admitted", async () => {
-    invokeMock.mockResolvedValue({ conversationId: "conversation:direct", admitted: false });
-    const { openDirectConversation } = await import("./collaboration");
-    const opened = await openDirectConversation("project-1", "b".repeat(43));
-    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_open_direct_conversation", {
-      request: { projectId: "project-1", personKey: "b".repeat(43) },
+  it("refuses a created channel whose setup names another conversation", async () => {
+    const { parsePrivateChannelCreated } = await import("./private-channels");
+    expect(() =>
+      parsePrivateChannelCreated({ channel: channelRead, conversationId: "conversation:two", state: "active", notAdded: [] }),
+    ).toThrow();
+    expect(() =>
+      parsePrivateChannelCreated({
+        channel: channelRead,
+        conversationId: "conversation:one",
+        state: "active",
+        notAdded: [{ personKey: bob, reason: "later" }],
+      }),
+    ).toThrow();
+  });
+
+  it("opens a direct conversation and reads where its setup stands", async () => {
+    invokeMock.mockResolvedValue({
+      conversationId: "conversation:direct",
+      state: "pending",
+      notAdded: [{ personKey: bob, reason: "founding" }],
     });
-    expect(opened).toEqual({ conversationId: "conversation:direct", admitted: false });
-    invokeMock.mockResolvedValue({ conversationId: "conversation:direct" });
-    await expect(openDirectConversation("project-1", "b".repeat(43))).rejects.toMatchObject({ code: "failed" });
+    const { openDirectConversation } = await import("./collaboration");
+    const opened = await openDirectConversation("project-1", bob);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_open_direct_conversation", {
+      request: { projectId: "project-1", personKey: bob },
+    });
+    expect(opened).toEqual({
+      conversationId: "conversation:direct",
+      state: "pending",
+      notAdded: [{ personKey: bob, reason: "founding" }],
+    });
+    invokeMock.mockResolvedValue({ conversationId: "conversation:direct", admitted: false });
+    await expect(openDirectConversation("project-1", bob)).rejects.toMatchObject({ code: "failed" });
+  });
+
+  it("finishes and discards a setup by its conversation id", async () => {
+    invokeMock.mockResolvedValue({ conversationId: "conversation:one", state: "active", notAdded: [] });
+    const { discardPrivateConversation, finishPrivateConversation } = await import("./collaboration");
+    const finished = await finishPrivateConversation("project-1", "conversation:one");
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_finish_private_conversation", {
+      request: { projectId: "project-1", conversationId: "conversation:one" },
+    });
+    expect(finished.notAdded).toEqual([]);
+    invokeMock.mockResolvedValue(null);
+    await discardPrivateConversation("project-1", "conversation:one");
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_discard_private_conversation", {
+      request: { projectId: "project-1", conversationId: "conversation:one" },
+    });
+    expect(notifyMock).toHaveBeenCalledTimes(2);
   });
 
   it("passes a desktop-only refusal through with its code", async () => {
     invokeMock.mockRejectedValue({ code: "desktop_only", message: "runs on a desktop" });
-    const { createPrivateChannel } = await import("./collaboration");
+    const { createPrivateChannel } = await import("./private-channels");
     await expect(createPrivateChannel("project-1", "design", "", [])).rejects.toMatchObject({ code: "desktop_only" });
   });
 });

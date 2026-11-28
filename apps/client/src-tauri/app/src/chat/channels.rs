@@ -255,20 +255,15 @@ impl NewConversationRows {
         })
     }
 
-    /// The rows of the creator's direct conversation in `project_id` with the person whose
-    /// participant id is `other_id`. The id is derived, so every device of the creator names
-    /// the same conversation with that person.
+    /// The rows of a new direct conversation the creator starts in `project_id`. The id is
+    /// random, so the parent log's clear record of the child root never names the other person.
     #[cfg(desktop)]
-    pub(crate) fn direct(local_id: &str, project_id: &str, other_id: &str) -> ChatResult<Self> {
+    pub(crate) fn direct(local_id: &str, project_id: &str) -> ChatResult<Self> {
         Ok(Self {
             local_id: local_id.to_string(),
             project_id: project_id.to_string(),
             channel_id: None,
-            conversation_id: ganbaru_chat::ids::derived_creator_id(
-                CONVERSATION_ID_PREFIX,
-                local_id,
-                &["direct", project_id, other_id],
-            )?,
+            conversation_id: new_creator_id(CONVERSATION_ID_PREFIX, local_id)?,
         })
     }
 

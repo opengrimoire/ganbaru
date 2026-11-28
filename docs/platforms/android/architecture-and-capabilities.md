@@ -6,6 +6,8 @@ Android uses the Tauri mobile library entry and a mobile-specific Rust compositi
 
 The product uses one visible Activity and one WebView. Feature navigation happens inside the shared Svelte shell. Native services and providers do background or transfer work but never create competing application shells. Cross-window synchronization is a build-time no-op because there is only one WebView.
 
+A WorkManager background sync pass reads its arguments on the calling JNI thread, then runs on a dedicated native thread with the same 2 MiB stack a desktop Tokio worker has and joins it before returning, because a pass needs more stack than a WorkManager thread is guaranteed and an overflow there would abort the process. Physical acceptance on a device is pending.
+
 ## Build-time exclusion
 
 The Android artifact does not compile or initialize:

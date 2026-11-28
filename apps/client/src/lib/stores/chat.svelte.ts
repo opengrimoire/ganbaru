@@ -971,6 +971,11 @@ export class ChatStore {
     );
   }
 
+  /** Lists and selects a channel a collaboration command created, such as a private channel. */
+  async adoptCreatedChannel(channel: ChatChannelRead): Promise<void> {
+    await this.channelNavigationController.adopt(channel);
+  }
+
   async createChannel(request: import("$lib/chat/contracts").CreateChatChannelRequest): Promise<ChatChannelRead> {
     return this.channelNavigationController.create(request);
   }

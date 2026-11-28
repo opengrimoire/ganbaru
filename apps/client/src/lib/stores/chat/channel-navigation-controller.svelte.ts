@@ -180,6 +180,12 @@ export class ChatChannelNavigationController {
     this.archivedChannelsLoading = false;
   }
 
+  /** Lists and selects a channel another command created, such as a private channel founded through collaboration. */
+  async adopt(channel: ChatChannelRead): Promise<void> {
+    this.commit(channel);
+    await this.options.selectChannel(channel.id);
+  }
+
   async create(request: CreateChatChannelRequest): Promise<ChatChannelRead> {
     const channel = await chatApi.createChatChannel(request);
     this.commit(channel);

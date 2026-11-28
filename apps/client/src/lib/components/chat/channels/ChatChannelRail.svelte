@@ -53,6 +53,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
+  import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
   import ChatReviewQueueSection from "./ChatReviewQueueSection.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
@@ -937,6 +938,10 @@
             {/if}
           {/if}
         </section>
+
+        {#if projects.selectedProjectId && !query.trim()}
+          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} onOpenChannel={(channelId) => void selectChannel(channelId)} />
+        {/if}
 
         {#each orderedSections as section (section.id)}
           <section

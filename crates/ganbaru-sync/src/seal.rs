@@ -928,7 +928,7 @@ impl Sealer {
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
-        route(engine, conn, ctx, &mut planned, &mut report).await?;
+        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
         baseline::gate(
             engine,
             conn,
@@ -939,6 +939,7 @@ impl Sealer {
             &mut report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -969,7 +970,7 @@ impl Sealer {
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
-        route(engine, conn, ctx, &mut planned, &mut report).await?;
+        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
         let mut restating = BTreeSet::new();
         if baseline::emits(conn, ctx.space, device).await? {
             let mut changes = baseline::restatements(engine, conn, ctx.space).await?;
@@ -1003,6 +1004,7 @@ impl Sealer {
             &mut report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -1033,7 +1035,7 @@ impl Sealer {
     ) -> SyncResult<()> {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
-        route(engine, conn, ctx, &mut planned, report).await?;
+        route(engine, conn, ctx, batch, &mut planned, report).await?;
         baseline::gate(
             engine,
             conn,
@@ -1044,6 +1046,7 @@ impl Sealer {
             report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }
@@ -1072,20 +1075,54 @@ impl Sealer {
     }
 }
 
-/// Keeps the planned changes whose rows live in `ctx.space`, see [`firewall`].
+/// Keeps the planned changes whose rows live in `ctx.space`, see [`firewall`]. A row whose
+/// deletion waits for another seal joins [`Batch::held_local`], so materializing this call
+/// leaves it deleted for that seal: a cascade that crosses a space boundary deletes rows of
+/// both spaces, and the space sealed second must still find its deletions.
 async fn route(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
+    batch: &mut Batch,
     planned: &mut PlannedCaptures,
     report: &mut SealReport,
 ) -> SyncResult<()> {
     let changes = std::mem::take(&mut planned.changes);
     planned.changes = Firewall::load(engine, conn, ctx)
         .await?
-        .route(engine, conn, changes, &mut planned.consumed, report)
+        .route(
+            engine,
+            conn,
+            changes,
+            &mut planned.consumed,
+            &mut batch.held_local,
+            report,
+        )
         .await?;
     Ok(())
+}
+
+/// Keeps each derived-key row deleted by cascade, which plans no change of its own, with its
+/// cause: when the cause's deletion waits in [`Batch::held_local`], the row's capture stays
+/// and it joins the same set, so materializing does not write it back under a cause that
+/// stays deleted. Runs after the firewall and the baseline gate, which both hold deletions.
+fn hold_covered(planned: &mut PlannedCaptures, batch: &mut Batch) {
+    let mut covered = std::mem::take(&mut planned.covered);
+    loop {
+        let (waiting, rest): (Vec<_>, Vec<_>) = covered
+            .into_iter()
+            .partition(|(_, cause)| batch.held_local.contains(cause));
+        covered = rest;
+        if waiting.is_empty() {
+            return;
+        }
+        for (row, _) in waiting {
+            planned.consumed.retain(|(table, key)| {
+                (*table, key.as_str()) != (i64::from(row.0.0), row.1.as_str())
+            });
+            batch.held_local.insert(row);
+        }
+    }
 }
 
 /// The sealer slot of an engine call: the local writer it may seal with, opened on first use.

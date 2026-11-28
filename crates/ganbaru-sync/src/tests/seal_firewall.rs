@@ -6,25 +6,32 @@
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Content, DeviceRole, Digest32, Entry, Envelope, Proposal, Remove, RowKey,
-    ScopeKind, ScopeRoot, SignedCharter, SpaceId, SpaceKind, TableId, VersionVector, sign_charter,
-    sign_proposal,
+    ScopeKind, ScopeRoot, SignedCharter, SpaceId, SpaceKind, TableId, VersionVector, derived_key,
+    sign_charter, sign_proposal,
 };
 use sqlx::Connection;
 
 use super::block_on;
 use super::calendar::{calendar_sql, event_sql};
+use super::notes::CREATED;
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
     device_key, enroll_entry, install_bound_charter, quoted, rank, test_charter,
 };
+use super::write_rules::{CONVERSATION, conversation_sql};
 use crate::manifest::vault::calendar::EVENTS_TABLE;
+use crate::manifest::vault::chat::{
+    CHANNELS_TABLE, CONVERSATIONS_TABLE, MEMBERSHIP_KEY_PREFIX, MEMBERSHIPS_TABLE,
+};
 use crate::manifest::vault::{projects, quick_notes};
 use crate::merge::{self, Batch};
 use crate::seal::{SealReport, SealSlot};
 use crate::{SpaceContext, SyncError, SyncResult, sql};
 
 const PROJECT_B: &str = "project-b";
+/// The channel [`conversation_sql`] creates.
+const CHANNEL: &str = "channel-shared";
 
 /// A shared space of the replica's vault rooted at a project, with the replica's device
 /// enrolled and a writer of its own.
@@ -595,6 +602,181 @@ fn seal_does_not_hold_a_change_that_names_a_kept_row_with_sync_state() {
             Some(replica.ctx.space)
         );
     });
+}
+
+/// Deleting the project of a channel shared through its own space cascades to the channel, its
+/// conversation, and the conversation's derived-key memberships. Whichever of the two spaces
+/// seals first, the channel space seals the same tombstones, none naming a project-space row,
+/// so its members drop them too.
+#[test]
+fn seal_carries_a_cascade_across_spaces_in_either_seal_order() {
+    let mut sealed_by_order = Vec::new();
+    for project_first in [true, false] {
+        sealed_by_order.push(block_on(async {
+            let mut replica = Replica::new(0, 409).await;
+            let member = replica.person.public_key().contact_id();
+            let membership_key =
+                derived_key(MEMBERSHIP_KEY_PREFIX, &[CONVERSATION, &member]).unwrap();
+            let mut project = Shared::found(&mut replica, PROJECT, 140).await;
+            project.root(&mut replica, PROJECT, "active").await;
+            let root = ScopeRoot {
+                kind: ScopeKind::ChatChannel,
+                key: RowKey::new(CHANNEL).unwrap(),
+            };
+            let mut channel = Shared::found_root(&mut replica, root, 150).await;
+            replica
+                .exec(&format!(
+                    "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+                     VALUES ('chat_channel', {channel}, X'{space}', 'active', 1);
+                     {}{}
+                     INSERT INTO chat_participants
+                        (id, participant_kind, display_name, created_at, updated_at)
+                     VALUES ({member}, 'human', 'Someone', {created}, {created});
+                     INSERT INTO chat_conversation_memberships
+                        (conversation_id, participant_id, sync_key, created_at, updated_at)
+                     VALUES ({conversation}, {member}, {key}, {created}, {created});",
+                    project_sql(),
+                    conversation_sql(),
+                    channel = quoted(CHANNEL),
+                    space = hex(channel.ctx.space),
+                    member = quoted(&member),
+                    conversation = quoted(CONVERSATION),
+                    key = quoted(membership_key.as_str()),
+                    created = quoted(CREATED),
+                ))
+                .await;
+            replica.seal().await.unwrap();
+            project.seal(&mut replica).await;
+            channel.seal(&mut replica).await;
+            for (table, key) in [
+                (CHANNELS_TABLE, CHANNEL),
+                (CONVERSATIONS_TABLE, CONVERSATION),
+                (MEMBERSHIPS_TABLE, membership_key.as_str()),
+            ] {
+                assert_eq!(
+                    row_space(&mut replica, table, key).await,
+                    Some(channel.ctx.space),
+                    "{key}"
+                );
+            }
+            let before = space_changes(&mut replica, &channel.ctx).await.len();
+
+            replica
+                .exec(&format!(
+                    "DELETE FROM projects WHERE id = {}",
+                    quoted(PROJECT)
+                ))
+                .await;
+            let order = if project_first {
+                [&mut project, &mut channel]
+            } else {
+                [&mut channel, &mut project]
+            };
+            for shared in order {
+                let report = shared.seal(&mut replica).await;
+                assert!(report.invalid_rows.is_empty(), "{report:?}");
+            }
+
+            assert_eq!(replica.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+            for (table, name, column, key) in [
+                (CHANNELS_TABLE, "chat_channels", "id", CHANNEL),
+                (CONVERSATIONS_TABLE, "chat_conversations", "id", CONVERSATION),
+                (
+                    MEMBERSHIPS_TABLE,
+                    "chat_conversation_memberships",
+                    "sync_key",
+                    membership_key.as_str(),
+                ),
+            ] {
+                assert_eq!(
+                    replica
+                        .count(&format!(
+                            "SELECT COUNT(*) FROM {name} WHERE {column} = {}",
+                            quoted(key)
+                        ))
+                        .await,
+                    0,
+                    "project first {project_first}: {key} stays deleted"
+                );
+                // The membership stays live in sync state, hidden by its conversation.
+                let expected = match table == MEMBERSHIPS_TABLE {
+                    true => merge::RowState::Live,
+                    false => merge::RowState::Tombstoned,
+                };
+                assert_eq!(
+                    merge::row_state(&mut replica.conn, table, key)
+                        .await
+                        .unwrap(),
+                    Some(expected),
+                    "project first {project_first}: {key}"
+                );
+            }
+            let sealed: Vec<_> = space_changes(&mut replica, &channel.ctx)
+                .await
+                .into_iter()
+                .skip(before)
+                .map(|change| (change.table, change.row, change.action, change.cause))
+                .collect();
+            for (table, row, action, cause) in &sealed {
+                assert_ne!(*table, projects::PROJECTS_TABLE, "{row:?}");
+                if let Some(cause) = cause {
+                    assert_eq!(
+                        row_space(&mut replica, cause.table, cause.row.as_str()).await,
+                        Some(channel.ctx.space),
+                        "project first {project_first}: {row:?} {action:?} names a cause of its own space"
+                    );
+                }
+            }
+            for (table, key) in [
+                (CHANNELS_TABLE, CHANNEL),
+                (CONVERSATIONS_TABLE, CONVERSATION),
+            ] {
+                assert!(
+                    sealed.iter().any(|(sealed_table, row, action, _)| *sealed_table == table
+                        && row.as_str() == key
+                        && *action == ChangeAction::Tombstone),
+                    "project first {project_first}: the channel space seals {key}'s tombstone"
+                );
+            }
+            sealed
+        }));
+    }
+    assert_eq!(
+        sealed_by_order[0], sealed_by_order[1],
+        "both seal orders publish the same channel-space changes"
+    );
+}
+
+/// Every change the operations of the space of `ctx` carry, in log order.
+pub(super) async fn space_changes(replica: &mut Replica, ctx: &SpaceContext) -> Vec<Change> {
+    let mut known = VersionVector::new();
+    let mut changes = Vec::new();
+    loop {
+        let page = replica
+            .engine
+            .ops_after(&mut replica.conn, ctx, &known, 64 * 1024)
+            .await
+            .unwrap();
+        for bytes in &page.ops {
+            let envelope = Envelope::decode(bytes).unwrap();
+            known.advance(envelope.writer, envelope.seq);
+            if let Content::Changes(sealed) = envelope.operation().unwrap().content {
+                changes.extend(sealed);
+            }
+        }
+        if !page.more {
+            return changes;
+        }
+    }
+}
+
+/// Uppercase hexadecimal of a space id, for SQL blob literals.
+fn hex(space: SpaceId) -> String {
+    space
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect()
 }
 
 #[test]

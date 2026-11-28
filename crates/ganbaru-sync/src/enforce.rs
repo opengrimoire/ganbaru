@@ -1252,7 +1252,7 @@ fn decides(table: &TableSpec, change: &Change, decision: &Decision) -> bool {
 /// Whether `change` deletes its row: a tombstone, or a write that records a removal in the
 /// existence group of a table whose row key is derived from its content, since such a row is
 /// never tombstoned.
-fn deletes(table: &TableSpec, change: &Change) -> bool {
+pub(crate) fn deletes(table: &TableSpec, change: &Change) -> bool {
     change.action == ChangeAction::Tombstone
         || table.exists_group().is_some_and(|exists| {
             change

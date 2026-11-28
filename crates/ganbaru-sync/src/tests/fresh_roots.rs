@@ -10,9 +10,9 @@
 
 use ganbaru_sync_contracts::op::GENESIS_PREVIOUS_HASH;
 use ganbaru_sync_contracts::{
-    AccessLevel, Capabilities, Change, ChildSpace, Content, Entry, Envelope, Field, GroupValue,
-    Header, HlcClock, Operation, ProposalRejection, RowKey, ScopeKind, ScopeRoot, SpaceId,
-    SpaceMembership, Value, VersionVector,
+    AccessLevel, Capabilities, Change, ChangeAction, ChildSpace, Content, Entry, Envelope, Field,
+    GroupValue, Header, HlcClock, Operation, ProposalRejection, RowKey, ScopeKind, ScopeRoot,
+    SpaceId, SpaceMembership, TableId, Value, VersionVector,
 };
 
 use super::block_on;
@@ -23,9 +23,10 @@ use super::replica::{
     Identity, Replica, VAULT_ID, anchor_device_key, committed, device_key, owner_id, person,
     quoted, test_charter,
 };
-use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create};
+use super::seal_firewall::{Shared, project_b_sql, row_space, sealed_create, space_changes};
 use crate::enforce::{CREATOR_KEY, Judge, Seen, Siblings};
 use crate::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
+use crate::manifest::vault::projects::PROJECTS_TABLE;
 use crate::{SpaceContext, SyncError};
 
 const CREATED: &str = "2027-01-01T00:00:00.000Z";
@@ -1107,4 +1108,190 @@ fn reset_sync_state_keeps_a_held_root_out_of_the_republished_space() {
             "the other rows republish"
         );
     });
+}
+
+/// Deleting the project of a channel bound to its own space ends the channel in that space in
+/// either seal order, with an operation of the other space delivered between the two seals.
+#[test]
+fn a_project_deletion_ends_its_bound_channel_across_a_delivery_between_seals() {
+    for project_first in [true, false] {
+        block_on(async {
+            let (mut anchor, mut members) = vault(312, 1).await;
+            let mut member = members.pop().unwrap();
+            let channel = channel_key("ended", &owner_id());
+            create_held(&mut anchor, &channel).await;
+            let (shared, _) = bind(&mut anchor, &channel, 0x41).await;
+            let personal = anchor.ctx.clone();
+            assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+            member.pull(&mut anchor).await;
+            let space = enter(&mut anchor, &mut member, shared, 0x42).await;
+            let channel_ctx = anchor.ctx.clone();
+            assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+            member.pull(&mut anchor).await;
+            assert_eq!(channels(&mut member).await, 1);
+
+            // The other device edits the space sealed second, delivered between the seals.
+            let (first, second) = match project_first {
+                true => (personal.space, space),
+                false => (space, personal.space),
+            };
+            member.enter(second);
+            let edit = match project_first {
+                true => format!(
+                    "UPDATE chat_channels SET name = 'renamed' WHERE id = {}",
+                    quoted(&channel)
+                ),
+                false => format!("UPDATE project_tasks SET title = 'Late' WHERE id = '{TASK}'"),
+            };
+            member.exec(&edit).await;
+            assert!(member.seal().await.unwrap().invalid_rows.is_empty());
+
+            anchor
+                .exec(&format!("DELETE FROM projects WHERE id = '{PROJECT}'"))
+                .await;
+            anchor.enter(first);
+            let report = anchor.seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{report:?}");
+            anchor.enter(second);
+            anchor.pull(&mut member).await;
+            let report = anchor.seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{report:?}");
+            assert_eq!(anchor.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+            assert_eq!(channels(&mut anchor).await, 0);
+
+            let personal_changes = space_changes(&mut anchor, &personal).await;
+            assert!(
+                personal_changes
+                    .iter()
+                    .any(|change| tombstones(change, PROJECTS_TABLE, PROJECT)),
+                "project first {project_first}: the project space seals the project tombstone"
+            );
+            assert!(
+                personal_changes
+                    .iter()
+                    .all(|change| change.table != CHANNELS_TABLE
+                        && change.table != CONVERSATIONS_TABLE),
+                "project first {project_first}: the project space carries no channel row"
+            );
+            let channel_changes = space_changes(&mut anchor, &channel_ctx).await;
+            for (table, key) in held_rows(&channel) {
+                assert!(
+                    channel_changes
+                        .iter()
+                        .any(|change| tombstones(change, table, &key)),
+                    "project first {project_first}: the channel space seals {key}'s tombstone"
+                );
+            }
+            assert!(
+                channel_changes.iter().all(|change| change
+                    .cause
+                    .as_ref()
+                    .is_none_or(|cause| cause.table != PROJECTS_TABLE)),
+                "project first {project_first}: no cause names the project"
+            );
+
+            pull_in(&mut member, &mut anchor, space).await;
+            pull_in(&mut member, &mut anchor, personal.space).await;
+            assert_eq!(
+                channels(&mut member).await,
+                0,
+                "project first {project_first}"
+            );
+            member.check_invariants().await;
+            anchor.check_invariants().await;
+        });
+    }
+}
+
+/// A device that holds both spaces and meets a project deletion before the bound channel's
+/// tombstone leaves the channel to the deleter: the cascade does not hide it across the space
+/// boundary, and an edit of the channel that reaches it afterwards seals no repair tombstone
+/// into the channel space, whose context would cover that edit and drop its recovery entry.
+#[test]
+fn a_device_holding_both_spaces_seals_no_repair_for_a_cascade_from_another_space() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(313, 1).await;
+        let mut member = members.pop().unwrap();
+        let channel = channel_key("hidden", &owner_id());
+        create_held(&mut anchor, &channel).await;
+        let (shared, _) = bind(&mut anchor, &channel, 0x43).await;
+        let personal = anchor.ctx.space;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        member.pull(&mut anchor).await;
+        let space = enter(&mut anchor, &mut member, shared, 0x44).await;
+        let channel_ctx = anchor.ctx.clone();
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        member.pull(&mut anchor).await;
+        assert_eq!(channels(&mut member).await, 1);
+
+        // An edit of the channel waits on the anchor's log of the channel space while the
+        // project deletion seals first and owes the channel's tombstone.
+        anchor
+            .exec(&format!(
+                "UPDATE chat_channels SET name = 'renamed' WHERE id = {}",
+                quoted(&channel)
+            ))
+            .await;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        anchor.enter(personal);
+        anchor
+            .exec(&format!("DELETE FROM projects WHERE id = '{PROJECT}'"))
+            .await;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+
+        member.enter(personal);
+        member.pull(&mut anchor).await;
+        assert_eq!(
+            member
+                .count(&format!(
+                    "SELECT COUNT(*) FROM projects WHERE id = '{PROJECT}'"
+                ))
+                .await,
+            0
+        );
+        assert_eq!(
+            channels(&mut member).await,
+            1,
+            "a cascade never hides a row of another space"
+        );
+        let before = space_changes(&mut member, &channel_ctx).await.len();
+        pull_in(&mut member, &mut anchor, space).await;
+        assert_eq!(
+            member
+                .count("SELECT COUNT(*) FROM chat_channels WHERE name = 'renamed'")
+                .await,
+            1,
+            "the edit applies to the shown channel"
+        );
+        assert!(member.seal().await.unwrap().invalid_rows.is_empty());
+        let sealed = space_changes(&mut member, &channel_ctx).await;
+        assert!(sealed.len() > before, "the edit arrived");
+        assert!(
+            sealed[before..]
+                .iter()
+                .all(|change| change.action != ChangeAction::Tombstone),
+            "the other device seals no repair tombstone: {:?}",
+            &sealed[before..]
+        );
+
+        // The deleter's owed tombstone ends the channel.
+        anchor.enter(space);
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        member.pull(&mut anchor).await;
+        assert_eq!(channels(&mut member).await, 0);
+        member.check_invariants().await;
+        anchor.check_invariants().await;
+    });
+}
+
+/// Delivers to `to` what `from` has in `space`.
+async fn pull_in(to: &mut Replica, from: &mut Replica, space: SpaceId) {
+    to.enter(space);
+    from.enter(space);
+    to.pull(from).await;
+}
+
+/// Whether `change` tombstones row `key` of `table`.
+fn tombstones(change: &Change, table: TableId, key: &str) -> bool {
+    change.table == table && change.row.as_str() == key && change.action == ChangeAction::Tombstone
 }

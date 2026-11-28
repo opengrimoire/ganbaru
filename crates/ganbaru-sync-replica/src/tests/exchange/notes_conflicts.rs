@@ -271,3 +271,61 @@ fn a_block_text_conflict_kept_as_displayed_closes_everywhere() {
         pair.finish().await;
     });
 }
+
+#[test]
+fn a_block_text_conflict_kept_both_ways_adds_the_hidden_version_after_the_block_everywhere() {
+    block_on(async {
+        let mut pair = pair_with_block_conflict("notes-conflict-block-both").await;
+        let conflict = single_conflict(&pair).await;
+        assert_eq!(conflict["keepBoth"], true, "{conflict}");
+        let version_text = |displayed: bool| {
+            conflict["versions"]
+                .as_array()
+                .expect("versions")
+                .iter()
+                .find(|version| version["displayed"] == displayed)
+                .expect("version")["text"]
+                .as_str()
+                .expect("text")
+                .to_string()
+        };
+        let (shown, hidden) = (version_text(true), version_text(false));
+
+        let outcome = resolve_from_pool(
+            &pair.hub.pool,
+            request(PAGE, json!({ "kind": "both" })),
+            NOW_MS + 1,
+        )
+        .await
+        .expect("keep both")
+        .expect("block text outcome");
+        assert_eq!(outcome.block_id, BLOCK);
+        assert_eq!(outcome.inserted.len(), 1, "{outcome:?}");
+        pair.hub.seal().await;
+        pair.converge().await;
+
+        for (replica, device) in [(&pair.hub, HUB_DEVICE), (&pair.phone, PHONE_DEVICE)] {
+            assert_eq!(conflicts(replica, device).await["conflicts"], json!([]));
+        }
+        // The stored text, not the hook-derived plain text, since this harness applies without
+        // domain hooks.
+        let blocks = pair
+            .texts(format!(
+                "SELECT id || ' ' || type || ' ' || text FROM notes_blocks
+                 WHERE parent_page_id = '{PAGE}' AND in_trash = 0 ORDER BY order_key, id"
+            ))
+            .await;
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        for (block, (id, content)) in blocks.iter().zip([
+            (BLOCK, shown.as_str()),
+            (outcome.inserted[0].as_str(), hidden.as_str()),
+        ]) {
+            assert!(block.starts_with(&format!("{id} paragraph ")), "{blocks:?}");
+            assert!(
+                block.contains(&format!("\"plain_text\":\"{content}\"")),
+                "{blocks:?}"
+            );
+        }
+        pair.finish().await;
+    });
+}

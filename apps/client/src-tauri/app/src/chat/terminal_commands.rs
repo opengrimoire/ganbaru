@@ -380,7 +380,8 @@ struct ChannelTerminalScope {
 
 /// The stored channel fields that decide terminal access.
 struct StoredChannelScope {
-    project_id: String,
+    /// The channel's project, `None` on a device that holds the channel without it.
+    project_id: Option<String>,
     archived: bool,
 }
 
@@ -436,7 +437,7 @@ async fn read_channel_scope(
         .map(|row| -> ChatResult<StoredChannelScope> {
             Ok(StoredChannelScope {
                 project_id: row
-                    .try_get::<String, _>("project_id")
+                    .try_get::<Option<String>, _>("project_id")
                     .map_err(persistence_error)?,
                 archived: row
                     .try_get::<Option<String>, _>("archived_at")
@@ -460,7 +461,7 @@ fn validate_terminal_channel_scope(
             true,
         ));
     };
-    if channel.project_id != folder_project_id {
+    if channel.project_id.as_deref() != Some(folder_project_id) {
         return Err(ChatError::new(
             ChatErrorCode::Permission,
             "The working folder belongs to another project than the channel",
@@ -516,9 +517,9 @@ mod tests {
         ChatChannelId::new(id).expect("channel ID should be valid")
     }
 
-    fn stored(project_id: &str, archived: bool) -> StoredChannelScope {
+    fn stored(project_id: Option<&str>, archived: bool) -> StoredChannelScope {
         StoredChannelScope {
-            project_id: project_id.to_string(),
+            project_id: project_id.map(str::to_string),
             archived,
         }
     }
@@ -537,8 +538,9 @@ mod tests {
             .await
             .expect("foreign keys should turn off");
         for (id, project_id, archived_at) in [
-            ("channel:open", "project:a", None),
-            ("channel:archived", "project:a", Some(TIMESTAMP)),
+            ("channel:open", Some("project:a"), None),
+            ("channel:archived", Some("project:a"), Some(TIMESTAMP)),
+            ("channel:guest", None, None),
         ] {
             sqlx::query(
                 "INSERT INTO chat_conversations
@@ -649,18 +651,24 @@ mod tests {
         assert_eq!(unknown.code, ChatErrorCode::NotFound);
 
         assert!(
-            validate_terminal_channel_scope(Some(&stored("project:a", false)), "project:a").is_ok()
+            validate_terminal_channel_scope(Some(&stored(Some("project:a"), false)), "project:a")
+                .is_ok()
         );
         let foreign =
-            validate_terminal_channel_scope(Some(&stored("project:a", false)), "project:b")
+            validate_terminal_channel_scope(Some(&stored(Some("project:a"), false)), "project:b")
                 .expect_err("a folder of another project must not open a terminal for the channel");
         assert_eq!(foreign.code, ChatErrorCode::Permission);
+        let without_project =
+            validate_terminal_channel_scope(Some(&stored(None, false)), "project:a")
+                .expect_err("a channel held without its project opens no terminal in a folder");
+        assert_eq!(without_project.code, ChatErrorCode::Permission);
     }
 
     #[test]
     fn archived_channels_keep_running_terminals_and_archived_scopes_start_none() {
         assert!(
-            validate_terminal_channel_scope(Some(&stored("project:a", true)), "project:a").is_ok(),
+            validate_terminal_channel_scope(Some(&stored(Some("project:a"), true)), "project:a")
+                .is_ok(),
             "surviving terminals of an archived channel stay reachable"
         );
         assert!(validate_terminal_start(false, false).is_ok());
@@ -678,13 +686,18 @@ mod tests {
             .await
             .expect("channel should read")
             .expect("channel should exist");
-        assert_eq!(open.project_id, "project:a");
+        assert_eq!(open.project_id.as_deref(), Some("project:a"));
         assert!(!open.archived);
         let archived = read_channel_scope(&pool, &channel("channel:archived"))
             .await
             .expect("channel should read")
             .expect("channel should exist");
         assert!(archived.archived);
+        let guest = read_channel_scope(&pool, &channel("channel:guest"))
+            .await
+            .expect("a channel held without its project should read")
+            .expect("channel should exist");
+        assert_eq!(guest.project_id, None);
         assert!(
             read_channel_scope(&pool, &channel("channel:missing"))
                 .await

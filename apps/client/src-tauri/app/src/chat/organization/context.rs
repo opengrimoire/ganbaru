@@ -71,7 +71,7 @@ pub(super) async fn freeze_context_package(
     };
     let thread_row = sqlx::query(
         "SELECT thread.conversation_id, thread.root_item_id, root_item.order_key AS root_order_key,
-                channel.id AS channel_id, channel.project_id
+                channel.id AS channel_id
          FROM chat_reply_threads thread
          JOIN chat_conversation_items root_item ON root_item.id = thread.root_item_id
          JOIN chat_channels channel ON channel.conversation_id = thread.conversation_id
@@ -87,9 +87,6 @@ pub(super) async fn freeze_context_package(
             .map_err(persistence_error)?,
     )
     .map_err(identifier_error)?;
-    let project_id: String = thread_row
-        .try_get("project_id")
-        .map_err(persistence_error)?;
     let channel_id: String = thread_row
         .try_get("channel_id")
         .map_err(persistence_error)?;
@@ -506,7 +503,6 @@ pub(super) async fn freeze_context_package(
         .await
         .map_err(persistence_error)?;
     }
-    let _ = (project_id, context_id);
     Ok(FreezeOutcome::Frozen)
 }
 

@@ -1302,6 +1302,7 @@ pub async fn chat_search_messages(
 
 /// Searches organizational messages. A result whose author has no local participant shows the
 /// author label snapshot in the personal space and the verified author's name in a shared one.
+/// Search runs over project channels, so a channel held without its project is left out.
 async fn search_messages(
     pool: &sqlx::SqlitePool,
     fts_query: String,
@@ -1330,6 +1331,7 @@ async fn search_messages(
            ON participant.id = message.author_participant_id
          JOIN chat_channels channel ON channel.conversation_id = search.conversation_id
          WHERE chat_communication_search_fts MATCH ?
+           AND channel.project_id IS NOT NULL
            AND (? IS NULL OR channel.project_id = ?)
            AND NOT {}
          ORDER BY rank, item.created_at DESC

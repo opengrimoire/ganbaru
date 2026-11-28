@@ -140,7 +140,7 @@ async fn conversation(
     device_id: &str,
     capability: Capability,
 ) -> ChatResult<ConversationHome> {
-    require_conversation_capability(pool, device_id, CONVERSATION, PROJECT, capability).await
+    require_conversation_capability(pool, device_id, CONVERSATION, Some(PROJECT), capability).await
 }
 
 fn mention(participant_id: &str, kind: &str) -> ChatMessageReference {

@@ -6,6 +6,7 @@
 //! shared space's sealed operations.
 
 use super::*;
+use ganbaru_sync::manifest::vault::notes::{PAGES_TABLE, page_group};
 use ganbaru_sync_contracts::{RowKey, ScopeRoot};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -1415,5 +1416,345 @@ fn notes_folder_share_carries_pages_but_not_folders_to_a_viewer_and_leaks_nothin
                 .await,
             0
         );
+    });
+}
+
+/// Another project of Alice's, outside every share.
+const OTHER_PROJECT: &str = "notes-other-project";
+
+/// Bob's writer in `space` seals a write of `group` of [`ROOT_PAGE`] holding `field` after
+/// `chain`, the operation it forged last, or else after his newest operation there, and Alice's
+/// replica stores it and runs a few passes. Returns the state the operation ends in on her
+/// replica.
+async fn forge_page_write(
+    alice: &Person,
+    bob: &Person,
+    space: SpaceId,
+    chain: &mut Option<Vec<u8>>,
+    group: ganbaru_sync_contracts::GroupId,
+    field: ganbaru_sync_contracts::Field,
+) -> String {
+    let change = ganbaru_sync_contracts::Change {
+        table: PAGES_TABLE,
+        row: RowKey::new(ROOT_PAGE).expect("row key"),
+        action: ganbaru_sync_contracts::ChangeAction::Write,
+        groups: vec![ganbaru_sync_contracts::GroupValue::new(
+            PAGES_TABLE,
+            group,
+            ganbaru_sync_contracts::Value::new(vec![field]).expect("the value fits"),
+        )],
+        replaced_by: None,
+        cause: None,
+    };
+    forge_page_change(alice, bob, space, chain, change).await
+}
+
+/// Bob's writer in `space` seals `change` after `chain`, the operation it forged last, or else
+/// after his newest operation there. Alice's replica stores the operation and runs a few
+/// passes. Returns the state the operation ends in on Alice's replica.
+async fn forge_page_change(
+    alice: &Person,
+    bob: &Person,
+    space: SpaceId,
+    chain: &mut Option<Vec<u8>>,
+    change: ganbaru_sync_contracts::Change,
+) -> String {
+    let ctx = SpaceContext {
+        space,
+        person_key: alice.key().public_key(),
+    };
+    let engine = Engine::vault();
+    let writer = {
+        let mut state = bob.device.state.lock().await;
+        state
+            .spaces
+            .states
+            .get_mut(&space)
+            .and_then(|space| space.writer.as_mut())
+            .expect("Bob's shared writer")
+            .id()
+    };
+    let previous = match chain.take() {
+        Some(previous) => previous,
+        None => last_operation(&bob.device, space, writer).await.1,
+    };
+    let revision = {
+        let mut conn = acquire(&bob.device.pool).await.expect("connection");
+        engine
+            .authorization(&mut conn, &ctx)
+            .await
+            .expect("authorization")
+            .expect("the space has a log")
+            .revision
+    };
+    let operation = {
+        let mut state = bob.device.state.lock().await;
+        let writer = state
+            .spaces
+            .states
+            .get_mut(&space)
+            .and_then(|space| space.writer.as_mut())
+            .expect("Bob's shared writer");
+        ganbaru_sync::test_support::seal_after(
+            &previous,
+            writer.local().key,
+            ganbaru_sync_contracts::Content::Changes(vec![change]),
+            revision,
+            crate::now_ms().expect("clock"),
+        )
+    };
+    store_forged(&alice.device, &ctx, &operation).await;
+    for _ in 0..3 {
+        alice.device.pass().await;
+    }
+    let state = sqlx::query_scalar("SELECT state FROM sync_ops WHERE envelope = ?")
+        .bind(operation.as_slice())
+        .fetch_one(&alice.device.pool)
+        .await
+        .expect("read the forged operation");
+    *chain = Some(operation);
+    state
+}
+
+/// The project `device` files [`ROOT_PAGE`] in.
+async fn page_project(device: &Device) -> Option<String> {
+    sqlx::query_scalar("SELECT project_id FROM notes_pages WHERE id = ?")
+        .bind(ROOT_PAGE)
+        .fetch_one(&device.pool)
+        .await
+        .expect("read the page's project")
+}
+
+/// The title `device` holds for [`ROOT_PAGE`].
+async fn page_title(device: &Device) -> String {
+    sqlx::query_scalar("SELECT title FROM notes_pages WHERE id = ?")
+        .bind(ROOT_PAGE)
+        .fetch_one(&device.pool)
+        .await
+        .expect("read the page's title")
+}
+
+/// How many writes to [`ROOT_PAGE`] in `space` Alice's replica denied.
+async fn page_denials(alice: &Person, space: SpaceId) -> i64 {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sync_denied_edits
+         WHERE space_id = ? AND table_id = ? AND row_key = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(i64::from(PAGES_TABLE.0))
+    .bind(ROOT_PAGE)
+    .fetch_one(&alice.device.pool)
+    .await
+    .expect("read denied edits");
+    count
+}
+
+/// A modified client of a person with full access to a shared page files the page in another
+/// project of Alice's, outside the share, or takes it out of its project: neither lands, as
+/// only the owner moves a row between projects through a space that holds no project.
+#[test]
+fn notes_page_share_member_cannot_move_the_page_to_another_project() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let alice = alice_with(&network, &relay, |device| async move {
+            device.add_project(NOTES_PROJECT, 0).await;
+            device.add_project(OTHER_PROJECT, 1).await;
+            add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+            sqlx::query("UPDATE notes_pages SET project_id = ? WHERE id = ?")
+                .bind(NOTES_PROJECT)
+                .bind(ROOT_PAGE)
+                .execute(&device.pool)
+                .await
+                .expect("file the page in the project");
+        })
+        .await;
+        let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join_notes(&inviter, &mut bob, &relay, Capabilities::ALL).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        settle(alice, &bob).await;
+        assert_eq!(bob.device.count("notes_pages", ROOT_PAGE).await, 1);
+        assert_eq!(page_project(&bob.device).await, None);
+
+        // The same forged path carries a write Bob's grant allows.
+        let mut chain = None;
+        let state = forge_page_write(
+            alice,
+            &bob,
+            space,
+            &mut chain,
+            page_group::TITLE,
+            ganbaru_sync_contracts::Field::Text("Retitled".to_owned()),
+        )
+        .await;
+        assert_eq!(state, "applied");
+        assert_eq!(page_denials(alice, space).await, 0);
+        assert_eq!(page_title(&alice.device).await, "Retitled");
+
+        // Each forged operation continues the one before, so once Alice holds one, the later
+        // one waits behind it and never applies either.
+        let mut blocked = false;
+        for project in [
+            ganbaru_sync_contracts::Field::Text(OTHER_PROJECT.to_owned()),
+            ganbaru_sync_contracts::Field::Null,
+        ] {
+            let state = forge_page_write(
+                alice,
+                &bob,
+                space,
+                &mut chain,
+                page_group::PROJECT,
+                project.clone(),
+            )
+            .await;
+            assert!(
+                refused(&state, blocked),
+                "Alice's replica does not hold the move to {project:?}: {state}"
+            );
+            blocked |= state == "held";
+            assert_eq!(
+                page_project(&alice.device).await.as_deref(),
+                Some(NOTES_PROJECT),
+                "the page stays in its project after the move to {project:?}, {state}"
+            );
+        }
+    });
+}
+
+/// Alice's Create of [`ROOT_PAGE`], from whichever space sealed it, with `group` written as
+/// `fields`.
+async fn recreated_root(
+    alice: &Person,
+    group: ganbaru_sync_contracts::GroupId,
+    fields: Vec<ganbaru_sync_contracts::Field>,
+) -> ganbaru_sync_contracts::Change {
+    let envelopes: Vec<Vec<u8>> = sqlx::query_scalar("SELECT envelope FROM sync_ops ORDER BY seq")
+        .fetch_all(&alice.device.pool)
+        .await
+        .expect("read operations");
+    let mut change = envelopes
+        .iter()
+        .filter_map(|bytes| {
+            ganbaru_sync_contracts::Envelope::decode(bytes)
+                .ok()?
+                .operation()
+                .ok()
+        })
+        .filter_map(|operation| match operation.content {
+            ganbaru_sync_contracts::Content::Changes(changes) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .find(|change| {
+            change.table == PAGES_TABLE
+                && change.row.as_str() == ROOT_PAGE
+                && change.action == ganbaru_sync_contracts::ChangeAction::Create
+        })
+        .expect("Alice sealed the page's Create");
+    let value = ganbaru_sync_contracts::GroupValue::new(
+        PAGES_TABLE,
+        group,
+        ganbaru_sync_contracts::Value::new(fields).expect("the value fits"),
+    );
+    change.groups.retain(|written| written.group != group);
+    change.groups.push(value);
+    change.groups.sort_by_key(|written| written.group);
+    change
+}
+
+/// The `archived` and `in_trash` flags `device` holds for [`ROOT_PAGE`].
+async fn page_put_away(device: &Device) -> (i64, i64) {
+    sqlx::query_as("SELECT archived, in_trash FROM notes_pages WHERE id = ?")
+        .bind(ROOT_PAGE)
+        .fetch_one(&device.pool)
+        .await
+        .expect("read the page's lifecycle")
+}
+
+/// Alice's page filed in her project and shared with Bob holding `capabilities`, settled.
+async fn shared_with(
+    network: &Network,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> (Inviter, Person) {
+    let alice = alice_with(network, relay, |device| async move {
+        device.add_project(NOTES_PROJECT, 0).await;
+        add_shared_page(&device, json!({ "type": "workspace", "workspace": true })).await;
+        sqlx::query("UPDATE notes_pages SET project_id = ? WHERE id = ?")
+            .bind(NOTES_PROJECT)
+            .bind(ROOT_PAGE)
+            .execute(&device.pool)
+            .await
+            .expect("file the page in the project");
+    })
+    .await;
+    let inviter = share(alice, ScopeKind::NotesPage, ROOT_PAGE).await;
+    let mut bob = Person::new(network, relay, BOB, BOB_SEED, BOB_VAULT).await;
+    join_notes(&inviter, &mut bob, relay, capabilities).await;
+    settle(&inviter.alice, &bob).await;
+    (inviter, bob)
+}
+
+/// The editor capabilities of a shared page.
+fn editor() -> Capabilities {
+    ganbaru_sync_contracts::AccessLevel::CanEdit.capabilities()
+}
+
+/// A modified client of Bob holding `capabilities` recreates the shared root page under no
+/// project, with a later clock than Alice's, as the first operation of its chain. Returns the
+/// state the operation ends in on Alice's replica and the project her page keeps.
+async fn recreate_without_project(capabilities: Capabilities) -> (String, Option<String>) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let (inviter, bob) = shared_with(&network, &relay, capabilities).await;
+    let alice = &inviter.alice;
+    let change = recreated_root(
+        alice,
+        page_group::PROJECT,
+        vec![ganbaru_sync_contracts::Field::Null],
+    )
+    .await;
+    let state = forge_page_change(alice, &bob, inviter.space(), &mut None, change).await;
+    (state, page_project(&alice.device).await)
+}
+
+#[test]
+fn notes_page_editor_cannot_take_the_page_out_of_its_project_by_recreating_it() {
+    block_on(|| async {
+        let (state, project) = recreate_without_project(editor()).await;
+        assert_eq!(state, "held");
+        assert_eq!(project.as_deref(), Some(NOTES_PROJECT), "{state}");
+    });
+}
+
+#[test]
+fn notes_page_full_access_member_cannot_take_the_page_out_of_its_project_by_recreating_it() {
+    block_on(|| async {
+        let (state, project) = recreate_without_project(Capabilities::ALL).await;
+        assert_eq!(state, "held");
+        assert_eq!(project.as_deref(), Some(NOTES_PROJECT), "{state}");
+    });
+}
+
+/// A modified client of an editor recreates the shared root page archived, with a later clock
+/// than Alice's, as the first operation of its chain: Alice's page stays open.
+#[test]
+fn notes_page_editor_cannot_archive_the_page_by_recreating_it() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob) = shared_with(&network, &relay, editor()).await;
+        let alice = &inviter.alice;
+        let change = recreated_root(
+            alice,
+            page_group::ARCHIVED,
+            vec![ganbaru_sync_contracts::Field::Integer(1)],
+        )
+        .await;
+        let state = forge_page_change(alice, &bob, inviter.space(), &mut None, change).await;
+        assert_eq!(state, "held");
+        assert_eq!(page_put_away(&alice.device).await, (0, 0), "{state}");
     });
 }

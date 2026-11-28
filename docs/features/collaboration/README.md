@@ -88,7 +88,7 @@ In a shared project, the controls follow the viewer's level once it is known: Ca
 
 Restoring page history as an editor keeps other people's comment threads and comments, because only Full access may remove rows that other people's replies hang from.
 
-A guest is not a level: it is a person whose access covers only the pages or channels they were added to, because each shared item is its own space. Every device enforces the level, so a modified client cannot exceed it; [Access control](../../data/access-control.md#people-in-spaces) owns the rule.
+A guest is not a level: it is a person whose access covers only the pages or channels they were added to, because each shared item is its own space. A channel guest holds the channel and its timeline and nothing else of the project, not even the project row; only the project's owner, on the anchoring device, can share a channel further (Partial: the sync layer holds guest channels, while Chat sharing and the guest's view of a channel are not released yet). Every device enforces the level, so a modified client cannot exceed it; [Access control](../../data/access-control.md#people-in-spaces) owns the rule.
 
 Every member row shows the role name and a one-line summary of what differs from the default, for example the history boundary or a custom restriction. Choosing Custom shows the matrix with the preset's values filled in, so a custom role is always an edit of a preset rather than a blank form.
 

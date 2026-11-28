@@ -246,7 +246,7 @@ pub mod policy_revision_group {
 pub mod conversation_group {
     use super::{GroupId, group_id};
 
-    /// `project_id`, `conversation_kind`, and `created_at`.
+    /// `conversation_kind` and `created_at`.
     pub const CREATED: GroupId = group_id(0);
     /// `last_activity_at`.
     pub const ACTIVITY: GroupId = group_id(1);
@@ -254,6 +254,8 @@ pub mod conversation_group {
     pub const LIFECYCLE: GroupId = group_id(2);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(3);
+    /// `project_id`, null on a device that holds the conversation without its project.
+    pub const PROJECT: GroupId = group_id(4);
 }
 
 /// Conversation membership field groups.
@@ -320,7 +322,7 @@ pub mod remembered_approval_group {
 pub mod channel_group {
     use super::{GroupId, group_id};
 
-    /// `project_id`, `conversation_id`, `is_default`, and `created_at`.
+    /// `conversation_id`, `is_default`, and `created_at`.
     pub const CREATED: GroupId = group_id(0);
     /// `name` and `topic`.
     pub const DETAILS: GroupId = group_id(1);
@@ -332,6 +334,8 @@ pub mod channel_group {
     pub const AGENT_ACCESS: GroupId = group_id(4);
     /// `agent_instructions`.
     pub const AGENT_INSTRUCTIONS: GroupId = group_id(5);
+    /// `project_id`, null on a device that holds the channel without its project.
+    pub const PROJECT: GroupId = group_id(6);
 }
 
 /// Channel note field groups.
@@ -961,8 +965,26 @@ pub const POLICY_REVISIONS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `chat_conversations`, archive-only and deleted only with their project. An archive wins over
-/// a concurrent unarchive.
+/// The `project` group of a conversation or channel. The project is optional so a device that
+/// holds a channel without its project, as a guest of a channel share does, materializes the row
+/// with no project instead of dropping it. A held project still deletes its conversations with
+/// it. The group is fixed at creation, so no writer, the owner included, files a row under
+/// another project or takes it from its project after the create.
+const fn project_reference(id: GroupId) -> GroupSpec {
+    referencing(
+        group(id, "project", MergeKind::Immutable, PROJECT_COLUMNS),
+        PROJECT_REFERENCES,
+    )
+}
+
+/// The columns of a `project` group.
+const PROJECT_COLUMNS: &[ColumnSpec] = &[optional_row_key("project_id")];
+
+/// The reference of a `project` group, deleting the row with its project.
+const PROJECT_REFERENCES: &[ReferenceColumn] = &[cascade("project_id", PROJECTS_TABLE)];
+
+/// `chat_conversations`, archive-only and deleted with their project. An archive wins over a
+/// concurrent unarchive.
 pub const CONVERSATIONS: TableSpec = TableSpec {
     id: CONVERSATIONS_TABLE,
     name: "chat_conversations",
@@ -970,11 +992,10 @@ pub const CONVERSATIONS: TableSpec = TableSpec {
         immutable(
             conversation_group::CREATED,
             &[
-                row_key("project_id"),
                 text("conversation_kind", MAX_ENUM_CHARS),
                 timestamp("created_at"),
             ],
-            &[cascade("project_id", PROJECTS_TABLE)],
+            &[],
         ),
         group(
             conversation_group::ACTIVITY,
@@ -988,10 +1009,14 @@ pub const CONVERSATIONS: TableSpec = TableSpec {
             &[optional_timestamp("archived_at")],
         )),
         updated(conversation_group::UPDATED),
+        project_reference(conversation_group::PROJECT),
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[gated("chat_conversation_create_audience_state")],
+    triggers: &[
+        gated("chat_conversation_create_audience_state"),
+        gated("chat_conversations_project_fixed_update"),
+    ],
     ..BASE
 };
 
@@ -1223,15 +1248,11 @@ pub const CHANNELS: TableSpec = TableSpec {
         immutable(
             channel_group::CREATED,
             &[
-                row_key("project_id"),
                 row_key("conversation_id"),
                 flag("is_default"),
                 timestamp("created_at"),
             ],
-            &[
-                cascade("project_id", PROJECTS_TABLE),
-                cascade("conversation_id", CONVERSATIONS_TABLE),
-            ],
+            &[cascade("conversation_id", CONVERSATIONS_TABLE)],
         ),
         surfaced(bumps(register(
             channel_group::DETAILS,
@@ -1257,6 +1278,7 @@ pub const CHANNELS: TableSpec = TableSpec {
             "agent_instructions",
             &[text("agent_instructions", MAX_INSTRUCTIONS_CHARS)],
         ))),
+        project_reference(channel_group::PROJECT),
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
@@ -1264,6 +1286,7 @@ pub const CHANNELS: TableSpec = TableSpec {
         applier_visible("chat_channels_conversation_kind_insert"),
         gated("chat_channels_default_name_insert"),
         gated("chat_channels_default_protected_update"),
+        gated("chat_channels_project_fixed_update"),
         gated("chat_channels_single_conversation_insert"),
         gated("chat_channels_single_default_insert"),
     ],

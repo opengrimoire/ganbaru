@@ -8,6 +8,8 @@
 //! The inviter side of the mailbox join (polling, answering the acceptance, sequencing) is
 //! driven from here, since no service step runs it yet.
 
+#[cfg(desktop)]
+mod chat;
 mod notes;
 mod projects;
 
@@ -51,6 +53,12 @@ const DAY_MS: i64 = 86_400_000;
 
 fn now_ms() -> i64 {
     i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
+}
+
+/// Whether a forged operation ending in `state` stays off the replica: held, or waiting behind
+/// an earlier forged operation of the same chain that is held when `blocked`.
+fn refused(state: &str, blocked: bool) -> bool {
+    state == "held" || (blocked && state == "waiting")
 }
 
 /// One dial a device made over the network: who dialed, the endpoints and certificate it

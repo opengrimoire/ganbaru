@@ -816,7 +816,7 @@ fn chat_conversation_access_validation_mirrors_the_table_checks() {
         check(
             CONVERSATIONS_TABLE,
             conversation_group::CREATED,
-            vec![t("project-1"), t("channel"), t(AT)]
+            vec![t("channel"), t(AT)]
         )
         .is_ok()
     );
@@ -824,7 +824,7 @@ fn chat_conversation_access_validation_mirrors_the_table_checks() {
         check(
             CONVERSATIONS_TABLE,
             conversation_group::CREATED,
-            vec![t("project-1"), t("thread"), t(AT)]
+            vec![t("thread"), t(AT)]
         )
         .is_err()
     );

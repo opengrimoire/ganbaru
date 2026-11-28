@@ -454,7 +454,9 @@ fn a_create_of_a_fresh_root_by_another_person_is_denied_in_its_space() {
         let ctx = shared.ctx.clone();
         enter(&mut anchor, &mut member, shared, 0x38).await;
         assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
-        let change = sealed_create(&mut anchor, &ctx, CHANNELS_TABLE, &channel).await;
+        // Judged under no project: a member filing the channel under a project the space does
+        // not carry is refused for that alone, whoever its key commits to.
+        let change = unfiled(&sealed_create(&mut anchor, &ctx, CHANNELS_TABLE, &channel).await);
         let full = AccessLevel::FullAccess.capabilities();
         let judged = |key| Judge::member(ctx.space, key, full);
         let forger = guest(0x39).public_key();

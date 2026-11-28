@@ -2263,7 +2263,7 @@ fn manifests_are_well_formed() {
             255, 63, 65501, 31, 7, 31, 127, 127, 31, 8191, 31, 15, 7, 31, 15, 15, 1, 15, 15, 31, 7,
             63, 31, 15, 63, 134217727, 65535, 3, 15, 63, 15, 7, 1, 63, 3, 7, 31, 31, 31, 7, 15, 15,
             1023, 127, 255, 255, 31, 7, 31, 127, 7, 7, 63, 31, 15, 15, 31, 7, 7, 3, 15, 7, 1, 7,
-            15, 15, 31, 63, 7, 7, 63, 31, 3, 31, 15, 3, 1, 1, 1, 1, 1, 1, 15, 15, 15, 63, 63, 127,
+            15, 31, 31, 63, 7, 7, 127, 31, 3, 31, 15, 3, 1, 1, 1, 1, 1, 1, 15, 15, 15, 63, 63, 127,
             1, 15, 15, 7, 3, 7, 7, 7
         ]
     );
@@ -3018,7 +3018,7 @@ fn scope_rules_are_declared_by_the_vault_and_test_manifests() {
     for line in [
         "  scope root project\n",
         "  scope under parent_block_id,parent_page_id nesting 64\n",
-        "  write edit_notes root manage_space root open title,appearance,updated\n",
+        "  write edit_notes root manage_space root open title,appearance,updated anchored project_id->97\n",
         "  write comment decision edit_notes groups status,updated by accepted_by,rejected_by author created_by\n",
         "  write comment author created_by\n",
         "  write edit_tasks author actor_person_id append only\n",

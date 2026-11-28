@@ -1070,11 +1070,11 @@ fn a_cascade_crossing_its_writers_cutoff_is_excluded_whole_whenever_the_cutoff_a
     });
 }
 
-const CONVERSATION: &str = "conversation-shared";
+pub(super) const CONVERSATION: &str = "conversation-shared";
 const AGENT: &str = "agent-helper";
 
 /// SQL creating [`CONVERSATION`] with its channel on [`PROJECT`].
-fn conversation_sql() -> String {
+pub(super) fn conversation_sql() -> String {
     format!(
         "INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)

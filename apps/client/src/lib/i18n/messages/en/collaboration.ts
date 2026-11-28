@@ -55,6 +55,7 @@ export const collaboration = {
         anchored_elsewhere: "Stays as it is, since another computer shared it",
         has_child_spaces: "Stays as it is, since items inside it are shared on their own",
         not_joined: "Not part of the project, so only its own people can open it",
+        stillNotJoined: "Asked again and still not part of the project, so only its own people can open it",
       },
     },
     invite: {

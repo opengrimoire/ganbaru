@@ -61,6 +61,7 @@ export const collaboration = {
         anchored_elsewhere: "Se queda como está porque se compartió desde otra computadora",
         has_child_spaces: "Se queda como está porque contiene elementos compartidos por separado",
         not_joined: "No forma parte del proyecto, así que solo sus personas pueden abrirlo",
+        stillNotJoined: "Se volvió a pedir y sigue fuera del proyecto, así que solo sus personas pueden abrirlo",
       },
     },
     invite: {

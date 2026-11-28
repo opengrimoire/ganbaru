@@ -18,13 +18,15 @@
    * The items inside a project that were shared on their own, each with what sharing the project does or did to it. The
    * first share shows the prediction, with a switch on each item it would ask to join so the viewer can keep it with
    * its own people. A shared project shows what its space logs now say, so a join still waiting for the anchor or one
-   * that did not happen stays visible, and one that did not happen can be asked again.
+   * that did not happen stays visible, and one that did not happen can be asked again. A request the anchor has not
+   * confirmed yet shows as waiting with nothing to press, and one asked again that still did not join says so.
    */
   let {
     shares,
     kept = [],
     disabled = false,
     pendingKey = null,
+    stillOut = [],
     failureFor = () => null,
     onKeepSeparate,
     onAdopt,
@@ -35,6 +37,8 @@
     disabled?: boolean;
     /** The `kind:rootKey` key of the earlier share whose request runs now. */
     pendingKey?: string | null;
+    /** The `kind:rootKey` keys of the earlier shares asked again that still did not join. */
+    stillOut?: readonly string[];
     failureFor?: (key: string) => RowFailure | null;
     /** Set on a first share: keeps an item out of it, or lets it be asked to join. */
     onKeepSeparate?: (share: ScopeRef, separate: boolean) => void;
@@ -45,6 +49,7 @@
   const { t } = getLocalization();
 
   const keptKeys = $derived(new Set(kept.map(earlierShareKey)));
+  const stillOutKeys = $derived(new Set(stillOut));
 
   function scopeOf(share: EarlierShare): ScopeRef {
     return { kind: share.kind, rootKey: share.rootKey };
@@ -53,6 +58,9 @@
   function lineFor(share: EarlierShare): string {
     if (onKeepSeparate && share.effect === "joins" && keptKeys.has(earlierShareKey(share))) {
       return t("collaboration.share.summary.earlier.kept_separate");
+    }
+    if (share.effect === "not_joined" && stillOutKeys.has(earlierShareKey(share))) {
+      return t("collaboration.share.summary.earlier.stillNotJoined");
     }
     return t(`collaboration.share.summary.earlier.${earlierShareLine(share)}`);
   }

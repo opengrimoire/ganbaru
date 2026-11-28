@@ -411,6 +411,7 @@
       {#if !isPrivate}
         <EarlierShareList
           shares={sharing.earlierShares}
+          stillOut={sharing.earlierStillOut}
           disabled={sharing.busy}
           pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
           failureFor={(key) => failureAt({ kind: "row", key: `earlier:${key}` })}

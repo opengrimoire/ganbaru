@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, readOnlyRow } from "./access-list";
+import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -257,5 +257,36 @@ describe("groupAccessRows", () => {
     ]);
     expect(groupAccessRows(buildAccessView(access({ members: [member({ personKey: "solo" })] })).rows).map((group) => group.kind)).toEqual(["active"]);
     expect(groupAccessRows([])).toEqual([]);
+  });
+});
+
+describe("projectGuests", () => {
+  const project = access({
+    members: [member({ personKey: "ana" }), member({ personKey: "left", status: "expired" }), member({ personKey: "gone", status: "removed" })],
+  });
+
+  it("lists people who reach items inside the project without being its members, once each with every item", () => {
+    const guests = projectGuests(project, [
+      { title: "Plan", access: access({ members: [member({ personKey: "ana" }), member({ personKey: "bea", source: "owner" }), member({ personKey: "gone" })] }) },
+      { title: "Notes", access: access({ members: [member({ personKey: "bea" }), member({ personKey: "cy", name: null })] }) },
+    ]);
+    expect(guests.map((guest) => [guest.personKey, guest.name, guest.items])).toEqual([
+      ["bea", "bea", ["Plan", "Notes"]],
+      ["gone", "gone", ["Plan"]],
+      ["cy", null, ["Notes"]],
+    ]);
+  });
+
+  it("leaves out project members in any state but removed, and people whose access to the item is not active", () => {
+    const guests = projectGuests(project, [
+      {
+        title: "Plan",
+        access: access({
+          members: [member({ personKey: "left" }), member({ personKey: "joining", status: "pending" }), member({ personKey: "over", status: "expired" })],
+        }),
+      },
+    ]);
+    expect(guests).toEqual([]);
+    expect(projectGuests(project, [])).toEqual([]);
   });
 });

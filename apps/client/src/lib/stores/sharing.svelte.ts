@@ -46,6 +46,11 @@ import {
   type ShareResult,
   type ShareState,
   type ShareTarget,
+  earlierShareKey,
+  mergeEarlierAnswers,
+  withEarlierAnswers,
+  type EarlierAnswers,
+  type ShownEarlierShare,
 } from "$lib/components/sharing/sharing-flow";
 import { writeTextToClipboard } from "$lib/utils/clipboard";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -79,6 +84,22 @@ let staleWhileBusy = false;
 /** Orders quiet refreshes against each other: only the latest one started may land. */
 let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
+/**
+ * The latest answer the share and ask-again commands gave for each earlier share, by project scope key, kept while the
+ * app runs so a join still waiting for its anchor reads as waiting each time the dialog opens.
+ */
+let earlierAnswers = $state.raw<Record<string, EarlierAnswers>>({});
+
+function recordEarlierAnswers(scope: ScopeRef, earlier: readonly EarlierShare[]): void {
+  const key = earlierShareKey(scope);
+  earlierAnswers = { ...earlierAnswers, [key]: mergeEarlierAnswers(earlierAnswers[key] ?? {}, earlier) };
+}
+
+function shownEarlier(): ShownEarlierShare[] {
+  if (state.phase === "closed") return [];
+  return withEarlierAnswers(shownEarlierShares(state), earlierAnswers[earlierShareKey(state.target.scope)] ?? {});
+}
+
 /** The bound on a finishing share, keyed by the phase token it was armed for. */
 let finishTimer: { token: number; handle: ReturnType<typeof setTimeout> } | null = null;
 
@@ -107,7 +128,10 @@ function syncFinishTimer(): void {
   };
 }
 
-onActiveVaultIdentityChange(() => close());
+onActiveVaultIdentityChange(() => {
+  close();
+  earlierAnswers = {};
+});
 
 function newToken(): number {
   nextToken += 1;
@@ -157,7 +181,9 @@ async function shareFirst(target: ShareTarget, share: FirstShare): Promise<reado
     await setScopeRestricted(target.scope, true);
     return [];
   }
-  return shareScope(target.scope, share.keepSeparate);
+  const earlier = await shareScope(target.scope, share.keepSeparate);
+  recordEarlierAnswers(target.scope, earlier);
+  return earlier;
 }
 
 /** What a command hands back: a code to copy, or nothing. */
@@ -195,7 +221,7 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
       await withdrawInvitation(scope, request.invitationId);
       return null;
     case "adoptEarlier":
-      await adoptEarlierShare(scope, request.share);
+      recordEarlierAnswers(scope, [await adoptEarlierShare(scope, request.share)]);
       return null;
     case "transferOwnership":
       await transferOwnership(scope, request.personKey);
@@ -352,12 +378,19 @@ function setKeepSeparate(share: ScopeRef, separate: boolean): void {
   dispatch({ type: "keepSeparate", share, separate });
 }
 
+/** Whether the dialog still offers to ask `share` again: no answer says its request is waiting. */
+function askableAgain(share: ScopeRef): boolean {
+  const key = earlierShareKey(share);
+  return !shownEarlier().some((shown) => earlierShareKey(shown.share) === key && shown.share.effect === "requested");
+}
+
 /**
  * Starts a change; ignored unless the list is loaded, no other change is running, and the scope allows it.
  *
  * @returns How the change ended: `left` when the viewer removed themselves, so the dialog closes.
  */
 function submit(request: ShareRequest): Promise<SubmitResult> {
+  if (request.kind === "adoptEarlier" && !askableAgain(request.share)) return Promise.resolve("ignored");
   const before = state;
   const token = newToken();
   dispatch({ type: "submit", token, request });
@@ -393,7 +426,12 @@ export function getSharing() {
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get membership(): ChildMembership { return shareMembership(state); },
     get keepSeparate(): readonly ScopeRef[] { return shareKeepSeparate(state); },
-    get earlierShares(): readonly EarlierShare[] { return shownEarlierShares(state); },
+    /** The earlier shares the dialog lists, with the commands' answers laid over what the list cannot see. */
+    get earlierShares(): EarlierShare[] { return shownEarlier().map((shown) => shown.share); },
+    /** The `earlierShareKey` of each earlier share asked again that still did not join. */
+    get earlierStillOut(): string[] {
+      return shownEarlier().filter((shown) => shown.stillOut).map((shown) => earlierShareKey(shown.share));
+    },
     get pending(): ShareRequest | null { return pendingRequest(state); },
     get failure(): Extract<ShareResult, { kind: "failed" }> | null { return changeFailure(state); },
     get canRetry(): boolean { return canRetry(state); },

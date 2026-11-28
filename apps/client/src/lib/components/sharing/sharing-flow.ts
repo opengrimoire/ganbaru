@@ -320,6 +320,38 @@ export function shownEarlierShares(state: ShareState): readonly EarlierShare[] {
   return state.access.earlierShares.length > 0 ? state.access.earlierShares : state.shareOutcome;
 }
 
+/** The latest answer a share or ask-again command gave for each earlier share of one project, by `earlierShareKey`. */
+export type EarlierAnswers = Readonly<Record<string, EarlierShare>>;
+
+/** One earlier share as the dialog lists it, and whether the viewer asked it again and it still did not join. */
+export interface ShownEarlierShare {
+  share: EarlierShare;
+  stillOut: boolean;
+}
+
+/**
+ * Lays the commands' answers over the listed earlier shares. The list reads only the space logs, so it cannot tell a
+ * join still waiting for its anchor from one that did not happen; while it says an item is not part of the project and
+ * the latest answer for it was a placed request, the item shows that answer, so it reads as waiting and offers no
+ * second request. An answer saying the item did not join marks it as still out.
+ */
+export function withEarlierAnswers(shares: readonly EarlierShare[], answers: EarlierAnswers): ShownEarlierShare[] {
+  return shares.map((share) => {
+    const answer = answers[earlierShareKey(share)];
+    if (share.effect !== "not_joined" || answer === undefined) return { share, stillOut: false };
+    if (answer.effect === "requested") return { share: { ...share, effect: "requested" }, stillOut: false };
+    return { share, stillOut: answer.effect === "not_joined" };
+  });
+}
+
+/** `answers` with each of `earlier` replacing the answer it had. */
+export function mergeEarlierAnswers(answers: EarlierAnswers, earlier: readonly EarlierShare[]): EarlierAnswers {
+  if (earlier.length === 0) return answers;
+  const next: Record<string, EarlierShare> = { ...answers };
+  for (const share of earlier) next[earlierShareKey(share)] = share;
+  return next;
+}
+
 /** The earlier shares the viewer keeps out of the first share. */
 export function shareKeepSeparate(state: ShareState): readonly ScopeRef[] {
   return state.phase === "ready" || state.phase === "submitting" ? state.keepSeparate : [];

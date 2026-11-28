@@ -15,8 +15,10 @@ import {
   shareKeepSeparate,
   shareMembership,
   shareSummaryOf,
+  mergeEarlierAnswers,
   shownEarlierShares,
   transition,
+  withEarlierAnswers,
   type ShareEvent,
   type ShareRequest,
   type ShareState,
@@ -352,5 +354,22 @@ describe("earlier shares inside a project", () => {
     expect(transition(ready, { type: "submit", token: 2, request: { kind: "adoptEarlier", share: notesRef } }).phase).toBe("submitting");
     expect(transition(ready, { type: "submit", token: 2, request: { kind: "adoptEarlier", share: channelRef } })).toBe(ready);
     expect(requestPlace({ kind: "adoptEarlier", share: notesRef })).toEqual({ kind: "row", key: "earlier:notes_page:n1" });
+  });
+
+  it("shows a placed request as waiting while the list still says the share is not part of the project", () => {
+    const listed: EarlierShare[] = [{ ...notes, effect: "not_joined" }, { ...channel, effect: "not_joined" }];
+    const answers = mergeEarlierAnswers({}, [{ ...notes, effect: "requested" }, { ...channel, effect: "not_joined" }]);
+    expect(withEarlierAnswers(listed, answers)).toEqual([
+      { share: { ...notes, effect: "requested" }, stillOut: false },
+      { share: { ...channel, effect: "not_joined" }, stillOut: true },
+    ]);
+  });
+
+  it("lets the list win once it reports a join, and keeps the latest answer for each share", () => {
+    const answers = mergeEarlierAnswers(mergeEarlierAnswers({}, [{ ...notes, effect: "requested" }]), [{ ...notes, effect: "not_joined" }]);
+    expect(withEarlierAnswers([{ ...notes, effect: "joined" }], answers)).toEqual([{ share: { ...notes, effect: "joined" }, stillOut: false }]);
+    expect(withEarlierAnswers([{ ...notes, effect: "not_joined" }], answers)).toEqual([{ share: { ...notes, effect: "not_joined" }, stillOut: true }]);
+    expect(withEarlierAnswers([{ ...channel, effect: "not_joined" }], answers)).toEqual([{ share: { ...channel, effect: "not_joined" }, stillOut: false }]);
+    expect(mergeEarlierAnswers(answers, [])).toBe(answers);
   });
 });

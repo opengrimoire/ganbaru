@@ -48,7 +48,7 @@ Loopback servers use random bearer tokens, bounded requests, narrow registries, 
 
 Private-LAN device linking is implemented between one person's desktop and Android devices. It uses pinned, paired transport, gives a newly linked device one validated complete vault copy, and then carries concurrent sync operations between the devices.
 
-Typed domain operations replicate most domains concurrently between linked devices. An optional user-hosted Rust relay for encrypted records is implemented in source. Multi-person collaboration with Yrs/Yjs collaborative text is planned; `yrs` is pinned in `ganbaru-sync` behind a bounded update decoder, and no domain merges text through it yet. The future transport must preserve local canonical storage and enforce resource visibility for derived data as well as direct reads.
+Typed domain operations replicate most domains concurrently between linked devices. An optional user-hosted Rust relay for encrypted records is implemented in source. Character-level text merging is deferred; Notes block text replicates as a surfaced register, between people as between devices. The future transport must preserve local canonical storage and enforce resource visibility for derived data as well as direct reads.
 
 See [Sync and collaboration](../data/sync.md).
 

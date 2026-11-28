@@ -30,7 +30,7 @@ Review:
 
 An official package is preferred when it has clear governance and equivalent capability. Popularity alone is not evidence of safety. Remove unused packages and features; do not keep broad optional dependencies for hypothetical future work.
 
-A crate that parses peer-supplied bytes also needs its decoder reviewed for unbounded recursion, allocation, arithmetic overflow, and panics; when it is not safe on hostile input, peer bytes reach it only through a first-party bounding wrapper. Reviews of individual crates, such as `yrs` for collaborative text, are recorded in [Dependency audit posture](dependency-audits.md#collaborative-text-crdt).
+A crate that parses peer-supplied bytes also needs its decoder reviewed for unbounded recursion, allocation, arithmetic overflow, and panics; when it is not safe on hostile input, peer bytes reach it only through a first-party bounding wrapper. Reviews of individual crates are recorded in [Dependency audit posture](dependency-audits.md).
 
 ## CI and release boundaries
 

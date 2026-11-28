@@ -32,7 +32,7 @@
   let visible = $state(false);
 
   $effect(() => {
-    people.ensure(projectId);
+    if (visible) people.ensure(projectId);
   });
 
   /** What the list shows for the project's access read: the last answer stays while a reload runs. */

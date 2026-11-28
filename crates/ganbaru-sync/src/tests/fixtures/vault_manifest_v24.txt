@@ -614,7 +614,7 @@ table 290 notes_pages replicated key id rule any
   check folder_id,child_block_id,parent_data_source_id within 3
   check in_trash,trashed_time,trash_owner within 7
   scope root notes_page parents child_block_id,parent_data_source_id,parent_row_page_id,folder_id,project_id
-  write edit_notes root manage_space root open title,appearance,updated
+  write edit_notes root manage_space root open title,appearance,updated anchored project_id->97
 table 292 notes_blocks replicated key id rule any
   group 0 register created_time:timestamp source_provider:optional_text(..=262144) source_object_id:optional_text(..=262144) source_last_edited_time:optional_text(..=262144)
   group 1 register parent_page_id:optional_row_key->290:cascade parent_block_id:optional_row_key->292:cascade
@@ -799,9 +799,9 @@ table 360 chat_conversations replicated key id rule any
   group 1 max last_activity_at:timestamp
   group 2 coupled archived_at:optional_timestamp
   group 3 max updated_at:timestamp
-  group 4 register project_id:optional_row_key->97:set_null
+  group 4 register project_id:optional_row_key->97:cascade
   scope root chat_conversation parents by 364.conversation_id,project_id
-  write manage_channels activity comment last_activity_at,updated_at
+  write manage_channels anchored project_id->97 activity comment last_activity_at,updated_at
 table 361 chat_conversation_memberships replicated key sync_key rule any
   derived key exists 4 inputs conversation_id,participant_id prefix conversation-membership
   group 0 immutable conversation_id:row_key->360:cascade participant_id:row_key->352:cascade
@@ -840,9 +840,9 @@ table 364 chat_channels replicated key id rule any
   group 3 max updated_at:timestamp
   group 4 coupled agent_access:optional_text(..=32)
   group 5 register surfaced recoverable agent_instructions:text(..=16384)
-  group 6 register project_id:optional_row_key->97:set_null
+  group 6 register project_id:optional_row_key->97:cascade
   scope root chat_channel parents project_id
-  write manage_channels withheld agent_instructions
+  write manage_channels anchored project_id->97 withheld agent_instructions
 table 370 chat_reply_threads replicated key id rule any
   derived key exists 4 inputs root_item_id prefix reply-thread
   group 0 immutable root_item_id:row_key

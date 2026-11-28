@@ -188,7 +188,10 @@ fn chat_deleting_a_project_removes_its_push_approvals() {
     block_on(async {
         let mut replicas = approved_replicas().await;
         replicas[1]
-            .exec(&delete_project_sql(PROJECT))
+            .exec(&format!(
+                "DELETE FROM projects WHERE id = {}",
+                quoted(PROJECT)
+            ))
             .await;
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;

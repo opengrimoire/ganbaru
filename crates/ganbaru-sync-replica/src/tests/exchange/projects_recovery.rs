@@ -318,9 +318,8 @@ fn a_project_deleted_through_the_command_restores_to_its_group() {
     });
 }
 
-/// A project's Chat channel is deleted with it, as the project delete path deletes the
-/// project's conversations in the same transaction. The deleted channel does not stop the
-/// restore, and the restored project starts without it.
+/// A project's Chat channel is deleted with it, so the offer carries Chat descendants. They do
+/// not stop the restore, and the restored project starts without them.
 #[test]
 fn a_restored_project_leaves_its_deleted_chat_channel_behind() {
     block_on(async {
@@ -337,11 +336,8 @@ fn a_restored_project_leaves_its_deleted_chat_channel_behind() {
         )
         .await;
         pair.converge().await;
-        pair.hub_edit(
-            "DELETE FROM chat_conversations WHERE project_id = 'project-1';
-             DELETE FROM projects WHERE id = 'project-1'",
-        )
-        .await;
+        pair.hub_edit("DELETE FROM projects WHERE id = 'project-1'")
+            .await;
         pair.phone_edit(RENAME_TASK_ON_PHONE).await;
         pair.converge().await;
         assert_eq!(pair.offers().await, ["project-1"]);

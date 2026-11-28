@@ -143,8 +143,14 @@ fn a_channel_guest_holds_the_channel_without_its_project() {
         let (inviter, bob, parent) = join_channel(&network, &relay, Capabilities::COMMENT).await;
         let alice = &inviter.alice;
 
-        assert_eq!(bob.device.count("chat_conversations", CONVERSATION).await, 1);
-        assert_eq!(project_of(&bob.device, "chat_channels", CHANNEL).await, None);
+        assert_eq!(
+            bob.device.count("chat_conversations", CONVERSATION).await,
+            1
+        );
+        assert_eq!(
+            project_of(&bob.device, "chat_channels", CHANNEL).await,
+            None
+        );
         assert_eq!(
             project_of(&bob.device, "chat_conversations", CONVERSATION).await,
             None
@@ -162,7 +168,9 @@ fn a_channel_guest_holds_the_channel_without_its_project() {
         // Alice's rows keep their project once Bob's device holds the channel without it.
         settle(alice, &bob).await;
         assert_eq!(
-            project_of(&alice.device, "chat_channels", CHANNEL).await.as_deref(),
+            project_of(&alice.device, "chat_channels", CHANNEL)
+                .await
+                .as_deref(),
             Some("shared")
         );
         assert_eq!(
@@ -209,11 +217,10 @@ fn group_write(table: TableId, row: &str, group: GroupId, fields: Vec<Field>) ->
 
 /// The Create of `id` in `table` that `device` sealed in any space.
 async fn sealed_create(device: &Device, table: TableId, id: &str) -> Change {
-    let envelopes: Vec<Vec<u8>> =
-        sqlx::query_scalar("SELECT envelope FROM sync_ops ORDER BY seq")
-            .fetch_all(&device.pool)
-            .await
-            .expect("read operations");
+    let envelopes: Vec<Vec<u8>> = sqlx::query_scalar("SELECT envelope FROM sync_ops ORDER BY seq")
+        .fetch_all(&device.pool)
+        .await
+        .expect("read operations");
     envelopes
         .iter()
         .filter_map(|bytes| {
@@ -228,7 +235,9 @@ async fn sealed_create(device: &Device, table: TableId, id: &str) -> Change {
         })
         .flatten()
         .find(|change| {
-            change.table == table && change.row.as_str() == id && change.action == ChangeAction::Create
+            change.table == table
+                && change.row.as_str() == id
+                && change.action == ChangeAction::Create
         })
         .expect("the sealed Create")
 }
@@ -341,101 +350,151 @@ async fn alice_keeps_the_project(alice: &Person) {
     );
 }
 
-/// A modified client of a guest who manages the channel moves the channel and its conversation
-/// to Alice's other project, clears their project, and creates a project row in the channel
-/// space: none of it lands on Alice's replica, while his honest rename does.
+/// A guest who manages the channel cannot move it.
 #[test]
 fn a_channel_guest_cannot_move_the_channel_or_write_project_rows() {
-    block_on(|| async {
-        let relay = start_relay().await;
-        let network = Network::default();
-        let managing = capabilities(&[Capabilities::MANAGE_CHANNELS, Capabilities::COMMENT]);
-        let (inviter, bob, parent) = join_channel(&network, &relay, managing).await;
-        let alice = &inviter.alice;
-        let space = inviter.space();
+    let managing = capabilities(&[Capabilities::MANAGE_CHANNELS, Capabilities::COMMENT]);
+    block_on(|| guest_cannot_move_the_channel(managing));
+}
 
-        // Bob's honest rename reaches Alice and leaves her channel in its project.
-        sqlx::query("UPDATE chat_channels SET name = 'renamed', updated_at = ?2 WHERE id = ?1")
+/// A guest with full access to the channel cannot move it either: only the owner moves a
+/// channel between projects.
+#[test]
+fn a_full_access_channel_guest_cannot_move_the_channel_or_write_project_rows() {
+    block_on(|| guest_cannot_move_the_channel(Capabilities::ALL));
+}
+
+/// A modified client of a guest holding `granted` moves the channel and its conversation to
+/// Alice's other project, clears their project, and creates a project row in the channel
+/// space: none of it lands on Alice's replica, while his honest rename does.
+async fn guest_cannot_move_the_channel(granted: Capabilities) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let (inviter, bob, parent) = join_channel(&network, &relay, granted).await;
+    let alice = &inviter.alice;
+    let space = inviter.space();
+
+    // Bob's honest rename reaches Alice and leaves her channel in its project.
+    sqlx::query("UPDATE chat_channels SET name = 'renamed', updated_at = ?2 WHERE id = ?1")
+        .bind(CHANNEL)
+        .bind("2026-01-02T00:00:00.000Z")
+        .execute(&bob.device.pool)
+        .await
+        .expect("rename the channel");
+    settle_until(alice, &bob, "Bob's rename reaching Alice", || async {
+        channel_name(&alice.device).await == "renamed"
+    })
+    .await;
+    alice_keeps_the_project(alice).await;
+
+    // A local write cannot move the channel to another project.
+    assert!(
+        sqlx::query("UPDATE chat_channels SET project_id = ?2 WHERE id = ?1")
             .bind(CHANNEL)
-            .bind("2026-01-02T00:00:00.000Z")
-            .execute(&bob.device.pool)
+            .bind(OTHER_PROJECT)
+            .execute(&alice.device.pool)
             .await
-            .expect("rename the channel");
-        settle_until(alice, &bob, "Bob's rename reaching Alice", || async {
-            channel_name(&alice.device).await == "renamed"
-        })
-        .await;
-        alice_keeps_the_project(alice).await;
+            .is_err(),
+        "a channel stays in its project"
+    );
 
-        // A local write cannot move the channel to another project.
-        assert!(
-            sqlx::query("UPDATE chat_channels SET project_id = ?2 WHERE id = ?1")
-                .bind(CHANNEL)
-                .bind(OTHER_PROJECT)
-                .execute(&alice.device.pool)
-                .await
-                .is_err(),
-            "a channel stays in its project"
-        );
-
-        let mut chain = None;
-        for project in [Field::Text(OTHER_PROJECT.to_owned()), Field::Null] {
-            let state = forge(
-                alice,
-                &bob,
-                space,
-                &mut chain,
-                vec![
-                    group_write(
-                        CONVERSATIONS_TABLE,
-                        CONVERSATION,
-                        conversation_group::PROJECT,
-                        vec![project.clone()],
-                    ),
-                    group_write(
-                        CHANNELS_TABLE,
-                        CHANNEL,
-                        channel_group::PROJECT,
-                        vec![project.clone()],
-                    ),
-                ],
-            )
-            .await;
-            assert!(
-                state == "held" || denied(alice, space, CHANNELS_TABLE, CHANNEL).await,
-                "Alice's replica neither holds nor denies the move to {project:?}: {state}"
-            );
-            alice_keeps_the_project(alice).await;
-        }
-
+    let mut chain = None;
+    for project in [Field::Text(OTHER_PROJECT.to_owned()), Field::Null] {
         let state = forge(
             alice,
             &bob,
             space,
             &mut chain,
-            vec![group_write(
-                PROJECTS_TABLE,
-                "shared",
-                project_group::NAME,
-                vec![Field::Text("Forged".to_owned())],
-            )],
+            vec![
+                group_write(
+                    CONVERSATIONS_TABLE,
+                    CONVERSATION,
+                    conversation_group::PROJECT,
+                    vec![project.clone()],
+                ),
+                group_write(
+                    CHANNELS_TABLE,
+                    CHANNEL,
+                    channel_group::PROJECT,
+                    vec![project.clone()],
+                ),
+            ],
         )
         .await;
         assert!(
-            state == "held" || denied(alice, space, PROJECTS_TABLE, "shared").await,
-            "Alice's replica neither holds nor denies the project rename: {state}"
+            state == "held" || denied(alice, space, CHANNELS_TABLE, CHANNEL).await,
+            "Alice's replica neither holds nor denies the move to {project:?}: {state}"
         );
-        assert_eq!(project_name(&alice.device, "shared").await, "shared");
-
-        let mut project = sealed_create(&alice.device, PROJECTS_TABLE, "shared").await;
-        project.row = RowKey::new(FORGED_PROJECT).expect("row key");
-        let state = forge(alice, &bob, space, &mut chain, vec![project]).await;
-        assert!(
-            state == "held" || denied(alice, space, PROJECTS_TABLE, FORGED_PROJECT).await,
-            "Alice's replica neither holds nor denies the project create: {state}"
-        );
-        assert_eq!(alice.device.count("projects", FORGED_PROJECT).await, 0);
-        assert!(!holds(&bob, parent).await);
         alice_keeps_the_project(alice).await;
+    }
+
+    let state = forge(
+        alice,
+        &bob,
+        space,
+        &mut chain,
+        vec![group_write(
+            PROJECTS_TABLE,
+            "shared",
+            project_group::NAME,
+            vec![Field::Text("Forged".to_owned())],
+        )],
+    )
+    .await;
+    assert!(
+        state == "held" || denied(alice, space, PROJECTS_TABLE, "shared").await,
+        "Alice's replica neither holds nor denies the project rename: {state}"
+    );
+    assert_eq!(project_name(&alice.device, "shared").await, "shared");
+
+    let mut project = sealed_create(&alice.device, PROJECTS_TABLE, "shared").await;
+    project.row = RowKey::new(FORGED_PROJECT).expect("row key");
+    let state = forge(alice, &bob, space, &mut chain, vec![project]).await;
+    assert!(
+        state == "held" || denied(alice, space, PROJECTS_TABLE, FORGED_PROJECT).await,
+        "Alice's replica neither holds nor denies the project create: {state}"
+    );
+    assert_eq!(alice.device.count("projects", FORGED_PROJECT).await, 0);
+    assert!(!holds(&bob, parent).await);
+    alice_keeps_the_project(alice).await;
+}
+
+/// How many operations in `space` stay held on `device`.
+async fn held_operations(device: &Device, space: SpaceId) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(&device.pool)
+        .await
+        .expect("read held operations")
+}
+
+/// Alice deletes the project that holds the shared channel: the channel and its conversation
+/// go with it on her replica, and the deletion reaches the guest through the channel space, so
+/// Bob's vault drops them too and neither replica holds an operation of the space.
+#[test]
+fn deleting_the_project_of_a_shared_channel_ends_it_for_the_guest() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, _) = join_channel(&network, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+
+        ganbaru_projects::project_commands::delete_project(&alice.device.pool, "shared".to_owned())
+            .await
+            .expect("delete the project");
+        assert_eq!(alice.device.count("chat_channels", CHANNEL).await, 0);
+        assert_eq!(
+            alice.device.count("chat_conversations", CONVERSATION).await,
+            0
+        );
+        settle_until(alice, &bob, "the deletion reaching Bob", || async {
+            bob.device.count("chat_channels", CHANNEL).await == 0
+        })
+        .await;
+        settle(alice, &bob).await;
+        assert_eq!(bob.device.count("chat_conversations", CONVERSATION).await, 0);
+        assert_eq!(held_operations(&alice.device, space).await, 0);
+        assert_eq!(held_operations(&bob.device, space).await, 0);
     });
 }

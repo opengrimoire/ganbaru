@@ -3018,7 +3018,7 @@ fn scope_rules_are_declared_by_the_vault_and_test_manifests() {
     for line in [
         "  scope root project\n",
         "  scope under parent_block_id,parent_page_id nesting 64\n",
-        "  write edit_notes root manage_space root open title,appearance,updated\n",
+        "  write edit_notes root manage_space root open title,appearance,updated anchored project_id->97\n",
         "  write comment decision edit_notes groups status,updated by accepted_by,rejected_by author created_by\n",
         "  write comment author created_by\n",
         "  write edit_tasks author actor_person_id append only\n",

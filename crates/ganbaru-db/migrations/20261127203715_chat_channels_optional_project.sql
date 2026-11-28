@@ -1,9 +1,9 @@
 -- no-transaction
 -- A Chat channel and its conversation may be held without their project: a guest of a channel
--- share receives the channel's rows but never the project, so `project_id` is nullable and a
--- deleted project sets it null instead of cascading. The project delete path deletes a
--- project's conversations itself. The project replicates as its own group instead of being fixed
--- at creation, so local triggers keep a row from moving to another project, and the channel
+-- share receives the channel's rows but never the project, so `project_id` is nullable, while a
+-- deleted project still deletes its conversations. The project replicates as its own group
+-- instead of being fixed at creation, so local triggers keep a row from moving to another
+-- project, and the channel
 -- conversation check compares projects with IS so a project-less channel applies.
 --
 -- The rebuilt replicated tables drop their sync bookkeeping and seeded marks, so the next vault
@@ -22,7 +22,7 @@ DROP TABLE chat_conversations;
 
 CREATE TABLE chat_conversations (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
-  project_id TEXT REFERENCES projects(id) ON UPDATE CASCADE ON DELETE SET NULL,
+  project_id TEXT REFERENCES projects(id) ON UPDATE CASCADE ON DELETE CASCADE,
   conversation_kind TEXT NOT NULL CHECK (
       conversation_kind IN ('channel', 'direct_message', 'task_discussion')
   ),
@@ -36,7 +36,7 @@ CREATE TABLE chat_conversations (
 
 CREATE TABLE chat_channels (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
-  project_id TEXT REFERENCES projects(id) ON UPDATE CASCADE ON DELETE SET NULL,
+  project_id TEXT REFERENCES projects(id) ON UPDATE CASCADE ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES chat_conversations(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),

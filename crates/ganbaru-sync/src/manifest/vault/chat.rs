@@ -967,8 +967,8 @@ pub const POLICY_REVISIONS: TableSpec = TableSpec {
 
 /// The `project` group of a conversation or channel. The project is optional so a device that
 /// holds a channel without its project, as a guest of a channel share does, materializes the row
-/// with no project instead of dropping it. Deleting a project deletes its conversations through
-/// the project delete path, and a local trigger keeps a row from moving to another project.
+/// with no project instead of dropping it. A held project still deletes its conversations with
+/// it, and a local trigger keeps a row from moving to another project.
 const fn project_reference(id: GroupId) -> GroupSpec {
     referencing(register(id, "project", PROJECT_COLUMNS), PROJECT_REFERENCES)
 }
@@ -976,8 +976,8 @@ const fn project_reference(id: GroupId) -> GroupSpec {
 /// The columns of a `project` group.
 const PROJECT_COLUMNS: &[ColumnSpec] = &[optional_row_key("project_id")];
 
-/// The reference of a `project` group, cleared when the project is gone.
-const PROJECT_REFERENCES: &[ReferenceColumn] = &[set_null("project_id", PROJECTS_TABLE)];
+/// The reference of a `project` group, deleting the row with its project.
+const PROJECT_REFERENCES: &[ReferenceColumn] = &[cascade("project_id", PROJECTS_TABLE)];
 
 /// `chat_conversations`, archive-only and deleted with their project. An archive wins over a
 /// concurrent unarchive.

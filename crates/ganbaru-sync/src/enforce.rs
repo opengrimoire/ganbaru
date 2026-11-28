@@ -69,6 +69,9 @@ const PARTICIPANT: Denial = "participant column names an agent the writer does n
 const DEVICE_LOCAL: Denial = "device-local row in a shared space";
 /// A column naming a row that does not live in the row's space.
 pub(crate) const OUTSIDE_SPACE: Denial = "names a row outside the space";
+/// A row filed under, or taken from, a row of a table the space roots none of, by someone other
+/// than the owner.
+pub(crate) const ANCHORED: Denial = "files the row under a row the space does not carry";
 /// A column a shared space holds only empty, written with a value.
 pub(crate) const WITHHELD: Denial = "personal value in a shared space";
 
@@ -490,6 +493,11 @@ impl Judge {
         };
         if !self.grants(required) {
             return Ok(Err(CAPABILITY));
+        }
+        // Judged from the operation and the scope roots the log binds alone, so it holds
+        // whether or not the change is bound here and whatever rows the replica holds.
+        if !owner && moves_anchor(engine, conn, self.space, table, change, rule.anchored).await? {
+            return Ok(Err(ANCHORED));
         }
         // Any other later write of the decided state takes the decision's capability too.
         if let Some(other) = rule.decision
@@ -1042,6 +1050,54 @@ async fn roots_space(
     .fetch_optional(&mut *conn)
     .await?;
     Ok(rooted.is_some())
+}
+
+/// Whether `change` writes one of the `anchored` columns, see [`WriteRule::anchored`], through
+/// `space` while the space does not carry that column's table. A create filing the row under
+/// no row writes nothing the owner holds.
+async fn moves_anchor(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: &TableSpec,
+    change: &Change,
+    anchored: &[(&str, TableId)],
+) -> SyncResult<bool> {
+    for (column, target) in anchored {
+        let Some(value) = written(table, change, column) else {
+            continue;
+        };
+        if change.action == ChangeAction::Create && *value == Field::Null {
+            continue;
+        }
+        if !carries_table(engine, conn, space, *target).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `space` carries the rows of `table`: the personal space carries every row, and a
+/// shared space only the rows under a root of that table the log binds to it.
+async fn carries_table(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: TableId,
+) -> SyncResult<bool> {
+    let Some(ScopeRule::Root { kind, .. }) = engine.manifest().scope(table).map(|scope| scope.rule)
+    else {
+        return Ok(false);
+    };
+    let carried: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM sync_spaces WHERE space_id = ?1 AND kind = 'shared')
+             OR EXISTS (SELECT 1 FROM sync_scopes WHERE scope_kind = ?2 AND space_id = ?1)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(kind.as_str())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(carried)
 }
 
 /// Whether `change` is a write of an existing row that touches only the groups named in

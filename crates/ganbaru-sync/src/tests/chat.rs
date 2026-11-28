@@ -1463,10 +1463,7 @@ fn chat_project_agent_settings_leave_with_their_project() {
             .exec(&instructions_sql(Scope::Project, "Offline edit", &at(1, 0)))
             .await;
         replicas[1]
-            .exec(&format!(
-                "DELETE FROM projects WHERE id = {}",
-                quoted(PROJECT)
-            ))
+            .exec(&delete_project_sql(PROJECT))
             .await;
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
@@ -1662,7 +1659,7 @@ impl MaterializeHook for RemovedConversations {
     }
 }
 
-/// A project deleted on one replica cascades into its conversations on the other, and the
+/// A project deleted on one replica takes its conversations with it on the other, and the
 /// receiver's Chat hook is handed those conversation keys, so it can report them removed.
 #[test]
 fn chat_hook_sees_conversations_an_applied_project_delete_cascades_away() {
@@ -1685,10 +1682,7 @@ fn chat_hook_sees_conversations_an_applied_project_delete_cascades_away() {
         )
         .unwrap();
         replicas[0]
-            .exec(&format!(
-                "DELETE FROM projects WHERE id = {}",
-                quoted(PROJECT)
-            ))
+            .exec(&delete_project_sql(PROJECT))
             .await;
         converge(&mut replicas).await;
 
@@ -2120,10 +2114,7 @@ fn chat_an_offline_post_in_a_deleted_project_is_readable_in_its_recovery_offer()
             .await;
         converge(&mut replicas).await;
         replicas[0]
-            .exec(&format!(
-                "DELETE FROM projects WHERE id = {}",
-                quoted(PROJECT)
-            ))
+            .exec(&delete_project_sql(PROJECT))
             .await;
         replicas[1]
             .exec(&message_sql(
@@ -2174,16 +2165,23 @@ async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
     (previews, entry.unseen_omitted)
 }
 
+/// SQL that deletes `project` the way the project delete command does: its Chat conversations
+/// first, then the project, in one transaction.
+pub(super) fn delete_project_sql(project: &str) -> String {
+    let project = quoted(project);
+    format!(
+        "BEGIN;
+         DELETE FROM chat_conversations WHERE project_id = {project};
+         DELETE FROM projects WHERE id = {project};
+         COMMIT;"
+    )
+}
+
 /// Deletes [`PROJECT`] on the first replica while the second runs `offline`, then converges.
 /// The first replica receives the offline writes after its deletion and the second the deletion
 /// after its writes, so checking both covers both arrival orders.
 async fn delete_project_against(replicas: &mut [Replica], offline: &str) {
-    replicas[0]
-        .exec(&format!(
-            "DELETE FROM projects WHERE id = {}",
-            quoted(PROJECT)
-        ))
-        .await;
+    replicas[0].exec(&delete_project_sql(PROJECT)).await;
     replicas[1].exec(offline).await;
     converge(replicas).await;
     assert_converged(replicas).await;

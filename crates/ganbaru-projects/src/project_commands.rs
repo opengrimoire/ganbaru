@@ -349,9 +349,11 @@ pub async fn update_notes_settings(
     project_mutation(pool, project_id).await
 }
 
-/// Deletes a project. Cascading foreign keys remove its tasks, structure, working folders, and
-/// Chat rows, while its Notes pages and Calendar events stay without a project. Files those
-/// rows name, including the managed working folder, are left to the caller.
+/// Deletes a project. Its Chat conversations, and the channels and timelines under them, are
+/// deleted first, since a conversation keeps its row without a project on a device that holds
+/// it without the project. Cascading foreign keys remove its tasks, structure, working folders,
+/// and other Chat rows, while its Notes pages and Calendar events stay without a project. Files
+/// those rows name, including the managed working folder, are left to the caller.
 ///
 /// # Errors
 ///
@@ -369,6 +371,11 @@ pub async fn delete_project(
         .begin()
         .await
         .map_err(|e| format!("begin project delete: {e}"))?;
+    sqlx::query("DELETE FROM chat_conversations WHERE project_id = ?")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("delete project Chat conversations: {e}"))?;
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(project_id)
         .execute(&mut *tx)

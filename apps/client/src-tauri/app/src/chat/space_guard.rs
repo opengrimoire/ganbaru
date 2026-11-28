@@ -30,13 +30,14 @@ pub(crate) enum ConversationHome {
 
 /// Refuses unless this device's person holds `capability` where conversation `conversation_id`
 /// of project `project_id` lives, and returns that home. A conversation this device has not
-/// sealed yet takes its project's home. A space still being bound, or a home that cannot be
-/// resolved, refuses, so the guard fails closed.
+/// sealed yet takes its project's home, and one with no project has no home to take and refuses.
+/// A space still being bound, or a home that cannot be resolved, refuses, so the guard fails
+/// closed.
 pub(crate) async fn require_conversation_capability(
     pool: &SqlitePool,
     device_id: &str,
     conversation_id: &str,
-    project_id: &str,
+    project_id: Option<&str>,
     capability: Capability,
 ) -> ChatResult<ConversationHome> {
     let engine = Engine::vault();
@@ -47,16 +48,19 @@ pub(crate) async fn require_conversation_capability(
         .await
         .map_err(guard_error)?;
     let home = match home {
-        Home::Unresolved(Unresolved::Missing) => {
-            resolve_unsealed(
-                &engine,
-                &mut conn,
-                &mut resolver,
-                PROJECTS_TABLE,
-                project_id,
-            )
-            .await?
-        }
+        Home::Unresolved(Unresolved::Missing) => match project_id {
+            Some(project_id) => {
+                resolve_unsealed(
+                    &engine,
+                    &mut conn,
+                    &mut resolver,
+                    PROJECTS_TABLE,
+                    project_id,
+                )
+                .await?
+            }
+            None => Home::Unresolved(Unresolved::Missing),
+        },
         home => home,
     };
     require_in_home(&engine, &mut conn, home, device_id, capability).await
@@ -70,7 +74,7 @@ pub(crate) async fn require_channel_capability(
     channel_id: &str,
     capability: Capability,
 ) -> ChatResult<ConversationHome> {
-    let row: Option<(String, String)> =
+    let row: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT conversation_id, project_id FROM chat_channels WHERE id = ?")
             .bind(channel_id)
             .fetch_optional(pool)
@@ -83,7 +87,7 @@ pub(crate) async fn require_channel_capability(
             false,
         ));
     };
-    require_conversation_capability(pool, device_id, &conversation_id, &project_id, capability)
+    require_conversation_capability(pool, device_id, &conversation_id, project_id.as_deref(), capability)
         .await
 }
 
@@ -115,7 +119,7 @@ pub(crate) async fn require_item_capability(
     item_id: &str,
     capability: Capability,
 ) -> ChatResult<()> {
-    let row: Option<(String, String)> = sqlx::query_as(
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT conversation.id, conversation.project_id
          FROM chat_conversation_items item
          JOIN chat_conversations conversation ON conversation.id = item.conversation_id
@@ -126,7 +130,7 @@ pub(crate) async fn require_item_capability(
     .await
     .map_err(guard_error)?;
     if let Some((conversation_id, project_id)) = row {
-        require_conversation_capability(pool, device_id, &conversation_id, &project_id, capability)
+        require_conversation_capability(pool, device_id, &conversation_id, project_id.as_deref(), capability)
             .await?;
     }
     Ok(())

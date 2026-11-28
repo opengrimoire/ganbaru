@@ -8,6 +8,8 @@
 //! The inviter side of the mailbox join (polling, answering the acceptance, sequencing) is
 //! driven from here, since no service step runs it yet.
 
+#[cfg(desktop)]
+mod chat;
 mod notes;
 
 use super::*;

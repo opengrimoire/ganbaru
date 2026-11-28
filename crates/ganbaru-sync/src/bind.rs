@@ -30,18 +30,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Content, Digest32, Entry, Envelope, GroupMask, OperationKind,
     ProposalRejection, RowKey, ScopeKind, ScopeRoot, Seq, SpaceId, SpaceKind, SpaceMembership,
-    TableId, VersionVector, WriterId,
+    TableId, VersionVector, WriterId, key_commits_to, key_creator_tag,
 };
 use sqlx::SqliteConnection;
 
 use crate::authorization::{AuthState, load_charter};
-use crate::error::{SyncResult, corrupt};
+use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{Engine, SpaceContext, apply, exclusion, materialize, reseal, seal, sql};
+use crate::{Engine, SpaceContext, apply, enforce, exclusion, materialize, reseal, seal, sql};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -69,8 +69,9 @@ pub(crate) async fn space_depth(conn: &mut SqliteConnection, space: SpaceId) -> 
 }
 
 /// Why the anchor of `space` refuses to sequence a bind `entry`, if it does: its space is at
-/// [`MAX_SPACE_DEPTH`], its root does not live in `space`, or the child space charter the
-/// anchor stores does not hash to the entry's digest or names another parent or root.
+/// [`MAX_SPACE_DEPTH`], its root neither lives in `space` nor is a fresh root the anchor holds
+/// no sync state of (see [`commits_to_owner`]), or the child space charter the anchor stores
+/// does not hash to the entry's digest or names another parent or root.
 pub(crate) async fn refusal(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -83,7 +84,11 @@ pub(crate) async fn refusal(
     let Some((child, root)) = entry.binding() else {
         return Ok(Some(ProposalRejection::Malformed));
     };
-    if !lives_in(engine, conn, root, space).await? {
+    if !lives_in(engine, conn, root, space).await?
+        && !(matches!(entry, Entry::ChildSpace(_))
+            && unsealed(engine, conn, root).await?
+            && commits_to_owner(engine, conn, space, root, u64::MAX).await?)
+    {
         return Ok(Some(ProposalRejection::WrongSpace));
     }
     if let Entry::ChildSpace(entry) = entry
@@ -133,6 +138,157 @@ async fn lives_in(
         return Ok(false);
     };
     Ok(merge::row_home(conn, table, root.key.as_str()).await? == Some(space))
+}
+
+/// Whether the merge state records no row of `root` in any space, as for a fresh root its
+/// device holds back. Only the anchor reads this: a replica that holds no row of the root
+/// cannot tell a fresh root from one sealed into a space it does not hold.
+async fn unsealed(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    root: &ScopeRoot,
+) -> SyncResult<bool> {
+    let Some(table) = root_table(engine, root.kind) else {
+        return Ok(false);
+    };
+    Ok(merge::row_home(conn, table, root.key.as_str())
+        .await?
+        .is_none())
+}
+
+/// Whether the key of `root` commits to the person who owned `space` at `revision` by the
+/// selected chain, see [`ganbaru_sync_contracts::key_commits_to`]. Only the owner's devices
+/// hold the log's admin keys, so that person signed a bind of the log at that revision, and a
+/// child space bind of a root that did not live in `space` at its cutoffs binds a fresh root
+/// exactly when this holds. The owner can bind only a root of their own: a member's channel
+/// whose creation has not reached the anchor yet commits to the member and stays theirs. The
+/// answer reads only the selected chain and the entry, so every replica reads the same.
+async fn commits_to_owner(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    root: &ScopeRoot,
+    revision: u64,
+) -> SyncResult<bool> {
+    if root_table(engine, root.kind).is_none() {
+        return Ok(false);
+    }
+    let Some(owner) = enforce::owner_at(conn, space, revision).await? else {
+        return Ok(false);
+    };
+    Ok(key_commits_to(root.key.as_str(), &owner.contact_id()))
+}
+
+/// Whether `change` creates a row of a table that roots scopes under a key of the creator-bound
+/// form that does not commit to `person_id`. A fresh root is created only by the person its key
+/// commits to, in its own space, so nobody else creates it in any space: a Create of it in a
+/// sibling space would otherwise claim the key before its bind reaches a replica, and replicas
+/// would place it by arrival order. A root that lived in a parent arrives through the founder's
+/// restatement, which a key minted by another person never takes. The check reads only the
+/// change, so every replica judges it alike whatever logs it holds.
+pub(crate) fn creates_root_of_another(engine: &Engine, change: &Change, person_id: &str) -> bool {
+    change.action == ChangeAction::Create
+        && key_creator_tag(change.row.as_str()).is_some()
+        && !key_commits_to(change.row.as_str(), person_id)
+        && matches!(
+            engine
+                .manifest()
+                .scope(change.table)
+                .map(|scope| scope.rule),
+            Some(ScopeRule::Root { .. })
+        )
+}
+
+impl Engine {
+    /// Holds `root` back from every seal until a bind applies it or [`Self::release_root`]
+    /// lets it go: a channel or conversation this device creates to share with chosen people,
+    /// whose rows must never seal into the space it is created in. Call it in the transaction
+    /// that inserts the root's rows, before any seal can read their captures. Each row under
+    /// the root waits with it. The hold never replicates, but a snapshot copy carries it and
+    /// Reset sync state keeps it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError::InvalidRequest`] when no table roots scopes of the root's kind or
+    /// the root already sealed into a space.
+    pub async fn hold_root(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+        now_ms: u64,
+    ) -> SyncResult<()> {
+        let Some(table) = root_table(self, root.kind) else {
+            return Err(SyncError::InvalidRequest("no table roots this scope kind"));
+        };
+        if merge::row_home(conn, table, root.key.as_str())
+            .await?
+            .is_some()
+        {
+            return Err(SyncError::InvalidRequest("the root already sealed"));
+        }
+        sqlx::query(
+            "INSERT INTO sync_held_roots (scope_kind, root_key, held_at_ms) VALUES (?, ?, ?)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(root.kind.as_str())
+        .bind(root.key.as_str())
+        .bind(i64::try_from(now_ms).unwrap_or(i64::MAX))
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Releases a held `root`, so its rows seal into the space they resolve to, as when its
+    /// person shares it with everyone there after its bind was refused. Returns whether it was
+    /// held.
+    pub async fn release_root(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+    ) -> SyncResult<bool> {
+        let released =
+            sqlx::query("DELETE FROM sync_held_roots WHERE scope_kind = ? AND root_key = ?")
+                .bind(root.kind.as_str())
+                .bind(root.key.as_str())
+                .execute(&mut *conn)
+                .await?
+                .rows_affected();
+        Ok(released > 0)
+    }
+
+    /// Whether this device holds `root` back, see [`Self::hold_root`].
+    pub async fn root_held(
+        &self,
+        conn: &mut SqliteConnection,
+        root: &ScopeRoot,
+    ) -> SyncResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sync_held_roots WHERE scope_kind = ? AND root_key = ?)",
+        )
+        .bind(root.kind.as_str())
+        .bind(root.key.as_str())
+        .fetch_one(&mut *conn)
+        .await?)
+    }
+}
+
+/// The rows of root tables this device holds back, see [`Engine::hold_root`].
+pub(crate) async fn held_rows(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+) -> SyncResult<BTreeSet<(TableId, String)>> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT scope_kind, root_key FROM sync_held_roots")
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut held = BTreeSet::new();
+    for (kind, key) in rows {
+        let kind = ScopeKind::from_name(&kind).ok_or_else(|| corrupt("stored held root kind"))?;
+        if let Some(table) = root_table(engine, kind) {
+            held.insert((table, key));
+        }
+    }
+    Ok(held)
 }
 
 /// Whether the charter stored for `child`, if any, hashes to `digest` and founds a shared space
@@ -447,6 +603,9 @@ pub(crate) struct Bound {
     pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
     /// Where it stands.
     pub(crate) outcome: Outcome,
+    /// Whether it applied as the bind of a fresh root, which did not live in the log's space at
+    /// its cutoffs.
+    pub(crate) fresh: bool,
     /// Whether it holds the root's pending scope.
     pub(crate) holds_scope: bool,
 }
@@ -469,9 +628,18 @@ impl Bound {
 /// The binds the log of `space` records, by revision.
 pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<Vec<Bound>> {
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(i64, Vec<u8>, String, String, Option<Vec<u8>>, String, bool)> = sqlx::query_as(
+    let rows: Vec<(
+        i64,
+        Vec<u8>,
+        String,
+        String,
+        Option<Vec<u8>>,
+        String,
+        bool,
+        bool,
+    )> = sqlx::query_as(
         "SELECT b.revision, b.child_space_id, b.scope_kind, b.root_key, b.charter_digest,
-                b.outcome, EXISTS (
+                b.outcome, b.fresh = 1, EXISTS (
                     SELECT 1 FROM sync_scopes c
                     WHERE c.scope_kind = b.scope_kind AND c.root_key = b.root_key
                         AND c.space_id = b.child_space_id AND c.state = 'pending'
@@ -482,7 +650,7 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
     .fetch_all(&mut *conn)
     .await?;
     let mut binds = Vec::with_capacity(rows.len());
-    for (revision, child, kind, key, digest, outcome, holds_scope) in rows {
+    for (revision, child, kind, key, digest, outcome, fresh, holds_scope) in rows {
         let cutoffs: Vec<(Vec<u8>, i64)> = sqlx::query_as(
             "SELECT writer_id, seq FROM sync_bind_cutoffs WHERE space_id = ? AND revision = ?",
         )
@@ -509,6 +677,7 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
             charter_digest,
             cutoffs,
             outcome: Outcome::parse(&outcome)?,
+            fresh,
             holds_scope,
         });
     }
@@ -629,8 +798,14 @@ pub(crate) async fn classify<'a>(
                 // A writer that saw the bind and creates a key the bound space holds makes a
                 // key collision, as does its later change of that key once it saw the
                 // collision. Containment records and skips them, so a creation can never stop
-                // a writer of the operation's space.
-                let collides = recorded.is_some_and(|home| home != op.space)
+                // a writer of the operation's space. A fresh root never lived in the log's
+                // space, and a replica outside the bound space holds no row of it, so a writer
+                // that saw its bind and changes it is held on every replica alike.
+                let fresh_root = bound.fresh
+                    && bound.root.key.as_str() == key.1
+                    && root_table(engine, bound.root.kind) == Some(key.0);
+                let collides = !fresh_root
+                    && recorded.is_some_and(|home| home != op.space)
                     && (change.action == ChangeAction::Create
                         || collided.contains(&key)
                         || apply::saw_collision(
@@ -752,7 +927,11 @@ async fn settle_one(
     now_ms: u64,
 ) -> SyncResult<()> {
     let rolled_back = roll_back(engine, conn, ctx, batch, bound).await?;
-    let valid = lives_in(engine, conn, &bound.root, ctx.space).await?
+    let lives = lives_in(engine, conn, &bound.root, ctx.space).await?;
+    let fresh = !lives
+        && bound.charter_digest.is_some()
+        && commits_to_owner(engine, conn, ctx.space, &bound.root, bound.revision).await?;
+    let valid = (lives || fresh)
         && match &bound.charter_digest {
             Some(digest) => {
                 charter_matches(conn, bound.child, digest, ctx.space, &bound.root).await?
@@ -764,14 +943,22 @@ async fn settle_one(
     } else {
         Outcome::Void
     };
-    sqlx::query("UPDATE sync_binds SET outcome = ? WHERE space_id = ? AND revision = ?")
+    sqlx::query("UPDATE sync_binds SET outcome = ?, fresh = ? WHERE space_id = ? AND revision = ?")
         .bind(outcome.as_str())
+        .bind(valid && fresh)
         .bind(ctx.space.as_bytes().as_slice())
         .bind(seq_i64(bound.revision)?)
         .execute(&mut *conn)
         .await?;
     if valid {
         rehome(engine, conn, ctx, batch, bound).await?;
+        // The scope is active now, so the rows the device held back resolve into the bound
+        // space and seal there.
+        sqlx::query("DELETE FROM sync_held_roots WHERE scope_kind = ? AND root_key = ?")
+            .bind(bound.root.kind.as_str())
+            .bind(bound.root.key.as_str())
+            .execute(&mut *conn)
+            .await?;
     }
     refresh_scopes(conn).await?;
     replay(engine, conn, ctx, batch, &rolled_back, now_ms).await

@@ -15,6 +15,8 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, Digest32, PersonAdmit, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
 };
 
+#[cfg(desktop)]
+mod private_channel;
 mod relay;
 
 const FOLDER: &str = "folder-child";

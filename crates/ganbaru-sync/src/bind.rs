@@ -221,7 +221,8 @@ impl Engine {
     /// lets it go: a channel or conversation this device creates to share with chosen people,
     /// whose rows must never seal into the space it is created in. Call it in the transaction
     /// that inserts the root's rows, before any seal can read their captures. Each row under
-    /// the root waits with it, and the hold lives only on this device, as its captures do.
+    /// the root waits with it. The hold never replicates, but a snapshot copy carries it and
+    /// Reset sync state keeps it.
     ///
     /// # Errors
     ///

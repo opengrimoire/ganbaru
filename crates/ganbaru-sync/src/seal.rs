@@ -1096,6 +1096,24 @@ async fn route(
             report,
         )
         .await?;
+    // A derived-key row deleted with a row whose deletion waits waits with it, so it stays
+    // deleted until that row's seal hides it.
+    let mut covered = std::mem::take(&mut planned.covered);
+    loop {
+        let (waiting, rest): (Vec<_>, Vec<_>) = covered
+            .into_iter()
+            .partition(|(_, cause)| batch.held_local.contains(cause));
+        covered = rest;
+        if waiting.is_empty() {
+            break;
+        }
+        for (row, _) in waiting {
+            planned.consumed.retain(|(table, key)| {
+                (*table, key.as_str()) != (i64::from(row.0.0), row.1.as_str())
+            });
+            batch.held_local.insert(row);
+        }
+    }
     Ok(())
 }
 

@@ -43,6 +43,9 @@ pub(super) struct Capture {
 pub(super) struct PlannedCaptures {
     pub(super) changes: Vec<Change>,
     pub(super) consumed: Vec<(i64, String)>,
+    /// Derived-key rows deleted by cascade, which plan no change of their own, each with the
+    /// deleted row of the same space that hides them.
+    pub(super) covered: Vec<(RowRef, RowRef)>,
     /// Whether a held capture is among the captures.
     pub(super) held: bool,
 }
@@ -536,11 +539,12 @@ pub(super) async fn plan_captures(
         }
     }
     let causes = local_causes(engine, conn, &deletions).await?;
+    let mut covered = Vec::new();
     for (row, (position, mut change)) in deletions {
         match (causes.get(&row), change.action) {
             // A derived-key row deleted by cascade stays live in sync state, hidden by its
             // cause, so restoring the cause shows it again.
-            (Some(_), ChangeAction::Write) => {}
+            (Some(cause), ChangeAction::Write) => covered.push((row, cause.clone())),
             (Some(cause), ChangeAction::Tombstone) if change.replaced_by.is_none() => {
                 change.cause = Some(Cause {
                     table: cause.0,
@@ -573,6 +577,7 @@ pub(super) async fn plan_captures(
     Ok(PlannedCaptures {
         changes,
         consumed,
+        covered,
         held,
     })
 }

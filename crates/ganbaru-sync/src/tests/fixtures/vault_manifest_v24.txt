@@ -349,6 +349,7 @@ table 110 project_custom_field_values replicated key sync_key rule any
   scope under task_id
   write edit_tasks in space field_id->108
 table 111 project_task_change_events replicated key id rule any
+  creator bound key
   publish when NOT (event_type IN ('scheduled', 'event_unlinked') AND field_name IS 'event_id')
   group 0 immutable task_id:row_key->104:cascade event_type:text(..=32) field_name:optional_text(..=32) old_value:optional_text(..=65536) new_value:optional_text(..=65536) reason:optional_text(..=65536) actor_person_id:optional_text(..=128) occurred_at:timestamp
   scope under task_id

@@ -3,7 +3,7 @@
 //! the personal space, and nothing the shared space carries names them.
 
 use ganbaru_projects::scheduling::{ScheduleTask, ScheduledTaskWrite};
-use ganbaru_sync_contracts::{Content, Envelope, VersionVector};
+use ganbaru_sync_contracts::{Content, Envelope, VersionVector, creator_key};
 use sqlx::Connection;
 
 use super::block_on;
@@ -204,6 +204,16 @@ fn personal_calendar_and_focus_rows_around_a_shared_task_never_reach_its_space()
     });
 }
 
+/// The quoted key of a history row `replica`'s person records, with the unique part `unique`.
+fn history_key(replica: &Replica, unique: &str) -> String {
+    let person = replica.person.public_key().contact_id();
+    quoted(
+        creator_key("task-change", &person, unique)
+            .unwrap()
+            .as_str(),
+    )
+}
+
 #[test]
 fn the_egress_scan_reports_task_activity_that_names_a_personal_day() {
     block_on(async {
@@ -214,10 +224,11 @@ fn the_egress_scan_reports_task_activity_that_names_a_personal_day() {
             format!(
                 "INSERT INTO project_task_change_events
                      (id, task_id, event_type, field_name, new_value, actor_person_id)
-                 VALUES ('leak-date', {task}, 'updated', 'start_date', {date}, {actor});",
+                 VALUES ({leak}, {task}, 'updated', 'start_date', {date}, {actor});",
                 task = quoted(TASK),
                 date = quoted(SCHEDULED_DATE),
                 actor = quoted(&replica.person.public_key().contact_id()),
+                leak = history_key(replica, "leak-date"),
             )
         };
         let (mut replica, shared) = sealed_planning(leak).await;
@@ -239,14 +250,17 @@ fn activity_naming_a_personal_event_written_after_the_share_starts_enters_no_spa
             format!(
                 "INSERT INTO project_task_change_events
                      (id, task_id, event_type, field_name, new_value, old_value, actor_person_id)
-                 VALUES ('late-scheduled', {task}, 'scheduled', 'event_id', {event}, NULL,
+                 VALUES ({scheduled}, {task}, 'scheduled', 'event_id', {event}, NULL,
                          {actor}),
-                        ('late-unlinked', {task}, 'event_unlinked', 'event_id', NULL, {event},
+                        ({unlinked}, {task}, 'event_unlinked', 'event_id', NULL, {event},
                          {actor}),
-                        ('late-renamed', {task}, 'updated', 'title', 'Renamed', NULL, {actor});",
+                        ({renamed}, {task}, 'updated', 'title', 'Renamed', NULL, {actor});",
                 task = quoted(TASK),
                 event = quoted(EVENT),
                 actor = quoted(&replica.person.public_key().contact_id()),
+                scheduled = history_key(replica, "late-scheduled"),
+                unlinked = history_key(replica, "late-unlinked"),
+                renamed = history_key(replica, "late-renamed"),
             )
         };
         let (mut replica, shared) = sealed_planning(activity).await;
@@ -271,7 +285,7 @@ fn activity_naming_a_personal_event_written_after_the_share_starts_enters_no_spa
         assert_eq!(leaked_markers(&shared_changes), Vec::<&str>::new());
         let kept: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM project_task_change_events
-             WHERE id IN ('late-scheduled', 'late-unlinked')",
+             WHERE event_type IN ('scheduled', 'event_unlinked')",
         )
         .fetch_one(&mut replica.conn)
         .await

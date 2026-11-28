@@ -10,7 +10,7 @@
 //! activity, which every member of the space reads. For the same reason the personal links never
 //! protect a shared task from a dependency cascade.
 
-use sqlx::SqliteConnection;
+use sqlx::{Connection, SqliteConnection};
 
 /// Whether project `project_id` roots a shared space, binding or bound. A missing project reads
 /// as not shared, so the caller's own lookup reports it.
@@ -83,4 +83,88 @@ pub async fn forget_event_activity(
     .await
     .map(|done| done.rows_affected())
     .map_err(|e| format!("forget project event activity: {e}"))
+}
+
+/// Records the person with contact id `person_id` as the actor of every task change event in
+/// project `project_id` that names no actor, under a fresh key that commits to that person, and
+/// returns the number of rows adopted. Sharing a project calls it before the share is asked.
+///
+/// A history row names no actor when it was written before the vault had a person identity. A
+/// project outside every shared space holds only its own person's writes, so the sharer is the
+/// author of such a row. Without this the space baseline could not restate the row, since a
+/// shared space accepts a history row only from the person its actor and its key name, and the
+/// whole share would be refused. History rows are immutable, so each row is deleted and
+/// inserted again under the new key, keeping its values, its time, and its rowid.
+///
+/// # Errors
+///
+/// Returns a message when `person_id` is not a person id or a read or write fails; no row is
+/// adopted then.
+pub async fn adopt_unattributed_activity(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+    person_id: &str,
+) -> Result<u64, String> {
+    let person_id = crate::person::validate_person_id(person_id, "person_id")?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("begin adopting project activity: {e}"))?;
+    let rows: Vec<UnattributedEvent> = sqlx::query_as(
+        "SELECT rowid, id, task_id, event_type, field_name, old_value, new_value, reason,
+                occurred_at
+         FROM project_task_change_events
+         WHERE actor_person_id IS NULL
+           AND task_id IN (SELECT id FROM project_tasks WHERE project_id = ?)
+         ORDER BY rowid",
+    )
+    .bind(project_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| format!("load unattributed project activity: {e}"))?;
+    for row in &rows {
+        let key = crate::keys::change_event_key(Some(person_id))?;
+        sqlx::query("DELETE FROM project_task_change_events WHERE rowid = ?")
+            .bind(row.rowid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("delete unattributed project activity: {e}"))?;
+        sqlx::query(
+            "INSERT INTO project_task_change_events
+                 (rowid, id, task_id, event_type, field_name, old_value, new_value, reason,
+                  actor_person_id, occurred_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(row.rowid)
+        .bind(&key)
+        .bind(&row.task_id)
+        .bind(&row.event_type)
+        .bind(&row.field_name)
+        .bind(&row.old_value)
+        .bind(&row.new_value)
+        .bind(&row.reason)
+        .bind(person_id)
+        .bind(&row.occurred_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("insert adopted project activity {}: {e}", row.id))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit adopted project activity: {e}"))?;
+    Ok(rows.len() as u64)
+}
+
+/// A task change event with no actor, as [`adopt_unattributed_activity`] reads it.
+#[derive(sqlx::FromRow)]
+struct UnattributedEvent {
+    rowid: i64,
+    id: String,
+    task_id: String,
+    event_type: String,
+    field_name: Option<String>,
+    old_value: Option<String>,
+    new_value: Option<String>,
+    reason: Option<String>,
+    occurred_at: String,
 }

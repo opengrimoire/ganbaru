@@ -1,9 +1,11 @@
-//! Derived row keys for Projects rows identified by other rows.
+//! Derived row keys for Projects rows identified by other rows, and creator keys of task history.
 //!
 //! Every device derives the same key from the same identity, so concurrent writes of one link, value, or preference
-//! address one row.
+//! address one row. A task change event key instead commits to the person who records the change, see
+//! [`change_event_key`].
 
-use ganbaru_sync_contracts::derived_key;
+use ganbaru_sync_contracts::{creator_key, derived_key};
+use ring::rand::{SecureRandom, SystemRandom};
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -19,6 +21,10 @@ pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 pub const VIEW_PREFERENCE_KEY_PREFIX: &str = "view-preference";
 /// Prefix of task event link keys, over the task and Calendar event.
 pub const TASK_EVENT_KEY_PREFIX: &str = "task-event";
+/// Prefix of task change event keys, which commit to the person who records the change.
+pub const CHANGE_EVENT_KEY_PREFIX: &str = "task-change";
+/// Random bytes in the unique part of a task change event key.
+const CHANGE_EVENT_UNIQUE_BYTES: usize = 16;
 
 fn key(prefix: &str, parts: &[&str]) -> Result<String, String> {
     derived_key(prefix, parts)
@@ -59,6 +65,30 @@ pub fn view_preference_key(view_id: &str, preference_key: &str) -> Result<String
 /// Key of a link between a task and a Calendar event.
 pub fn task_event_key(task_id: &str, event_id: &str) -> Result<String, String> {
     key(TASK_EVENT_KEY_PREFIX, &[task_id, event_id])
+}
+
+/// A fresh key of a task change event recorded by the person with contact id `actor`.
+///
+/// The key commits to that person, so a shared space accepts its Create only from a writer of
+/// the person. Without an actor (a vault with no person identity yet) the key is plain random
+/// hex, which no shared space accepts; sharing the project adopts such rows first, see
+/// [`crate::adopt_unattributed_activity`].
+///
+/// # Errors
+///
+/// Returns a message when the random generator fails or the key cannot be built.
+pub fn change_event_key(actor: Option<&str>) -> Result<String, String> {
+    let mut bytes = [0_u8; CHANGE_EVENT_UNIQUE_BYTES];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "secure random generator is unavailable".to_string())?;
+    let unique: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    match actor {
+        Some(actor) => creator_key(CHANGE_EVENT_KEY_PREFIX, actor, &unique)
+            .map(|key| key.into_string())
+            .map_err(|error| format!("mint {CHANGE_EVENT_KEY_PREFIX} key: {error}")),
+        None => Ok(unique),
+    }
 }
 
 #[cfg(test)]

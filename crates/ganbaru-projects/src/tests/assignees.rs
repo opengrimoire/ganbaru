@@ -4,6 +4,7 @@ use crate::custom_fields::update_custom_field_value_with_history;
 use crate::keys::task_assignee_key;
 use crate::person::local_person_id;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use sqlx::SqliteConnection;
 
 fn public_key(seed: u8) -> PersonPublicKey {
     PersonKeyPair::from_seed(&[seed; 32]).unwrap().public_key()
@@ -127,6 +128,96 @@ fn events_have_no_actor_until_the_vault_has_a_person_identity() {
             .unwrap();
 
         assert_eq!(actors(&pool, "task-a").await, vec![None]);
+    });
+}
+
+/// Keys and values of every assignee history row, by rowid.
+async fn assignee_events(
+    connection: &mut SqliteConnection,
+) -> Vec<(i64, String, Option<String>, String)> {
+    sqlx::query_as(
+        "SELECT rowid, id, actor_person_id, coalesce(new_value, '') || ':' || occurred_at
+         FROM project_task_change_events WHERE field_name = 'assignees' ORDER BY rowid",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn history_keys_commit_to_the_actor_and_stay_plain_without_an_identity() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        assign_task_person(&pool, "task-a".to_string(), person_of(2))
+            .await
+            .unwrap();
+        insert_identity(&pool, 1).await;
+        assign_task_person(&pool, "task-a".to_string(), person_of(3))
+            .await
+            .unwrap();
+
+        let mut connection = pool.acquire().await.unwrap();
+        let events = assignee_events(&mut connection).await;
+        assert_eq!(events.len(), 2);
+        let (plain, bound) = (&events[0].1, &events[1].1);
+        assert_eq!(ganbaru_sync_contracts::key_creator_tag(plain), None);
+        assert!(ganbaru_sync_contracts::key_commits_to(bound, &person_of(1)));
+        assert!(!ganbaru_sync_contracts::key_commits_to(
+            bound,
+            &person_of(2)
+        ));
+        assert!(bound.starts_with(&format!("{}:", crate::keys::CHANGE_EVENT_KEY_PREFIX)));
+        let again = crate::keys::change_event_key(Some(&person_of(1))).unwrap();
+        assert_ne!(&again, bound);
+    });
+}
+
+#[test]
+fn sharing_adopts_history_with_no_actor_under_the_sharers_key() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        for person in [2, 3] {
+            assign_task_person(&pool, "task-a".to_string(), person_of(person))
+                .await
+                .unwrap();
+        }
+        insert_identity(&pool, 4).await;
+        assign_task_person(&pool, "task-a".to_string(), person_of(5))
+            .await
+            .unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        let before = assignee_events(&mut connection).await;
+        let sharer = person_of(1);
+
+        let refused =
+            crate::adopt_unattributed_activity(&mut connection, "project-a", "not-a-person").await;
+        assert!(refused.is_err());
+        assert_eq!(assignee_events(&mut connection).await, before);
+
+        let adopted = crate::adopt_unattributed_activity(&mut connection, "project-a", &sharer)
+            .await
+            .unwrap();
+        assert_eq!(adopted, 2);
+        let after = assignee_events(&mut connection).await;
+        assert_eq!(after.len(), before.len());
+        for (old, new) in before.iter().zip(&after) {
+            // Each row keeps its rowid, values, and time.
+            assert_eq!((old.0, &old.3), (new.0, &new.3));
+        }
+        for adopted in &after[..2] {
+            assert_eq!(adopted.2.as_deref(), Some(sharer.as_str()));
+            assert!(ganbaru_sync_contracts::key_commits_to(&adopted.1, &sharer));
+        }
+        // A row that names its actor keeps its key and actor.
+        assert_eq!(after[2], before[2]);
+
+        let again = crate::adopt_unattributed_activity(&mut connection, "project-a", &sharer)
+            .await
+            .unwrap();
+        assert_eq!(again, 0);
+        assert_eq!(assignee_events(&mut connection).await, after);
     });
 }
 

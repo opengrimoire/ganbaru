@@ -1,6 +1,7 @@
 import { notesErrorDetail } from "$lib/notes/failure";
 import { appendNotesBlockChildren, trashNotesBlock, updateNotesBlock } from "$lib/api/notes";
 import { isNotesEditConflict } from "$lib/api/notes/mutation";
+import { recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
 import { applyBlockUpdate, blockUpdateFromBlock } from "$lib/notes/blocks/factory";
 import { rebaseNotesBlockEdit } from "$lib/notes/editor/block-rebase";
 import { NotesHeldEditError } from "./held-edit-notice.svelte";
@@ -295,7 +296,10 @@ export function createNotesBlockPersistence(
     if (blockIds.length > 0) throw new NotesHeldEditError(blockIds, [...pageIds]);
   }
 
-  /** Saves the user's choice for a held block edit after the queued writes, on the block's current canonical content. */
+  /**
+   * Saves the user's choice for a held block edit after the queued writes, on the block's current canonical content. The
+   * text the choice replaces or discards is recorded in the page's history first.
+   */
   function resolveBlockConflict(blockId: string, choice: NotesBlockConflictChoice): Promise<void> {
     if (!readBlockConflict(blockId)) return Promise.resolve();
     return runChoice(async () => {
@@ -306,6 +310,11 @@ export function createNotesBlockPersistence(
       const canonical = context.readCanonicalBlock
         ? await context.readCanonicalBlock(blockId, held.pageId)
         : held.theirs;
+      // The text a choice sets aside goes to the page's history first, so the choice stays reversible from there.
+      if (held.pageId && choice === "theirs") await recordNotesSetAsideEdit(held.pageId, blockId, mine);
+      if (held.pageId && choice === "mine" && canonical) {
+        await recordNotesSetAsideEdit(held.pageId, blockId, blockUpdateFromBlock(canonical));
+      }
       if (choice === "theirs") {
         dispatch(blockId, { type: "settled" });
         if (canonical) {

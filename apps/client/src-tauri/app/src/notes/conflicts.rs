@@ -1,8 +1,11 @@
 //! Notes sync conflict commands: reading a page's conflicts and resolving one.
 
 use ganbaru_notes::conflicts::{
-    NotesConflictError, NotesConflictRead, NotesConflictResolution, NotesConflictTarget,
+    NotesBlockTextChange, NotesBlockTextOutcome, NotesConflictError, NotesConflictRead,
+    NotesConflictResolution, NotesConflictTarget,
 };
+use ganbaru_notes::models::NoteBlockUpdate;
+use ganbaru_notes::writes::NoteTrashRoot;
 use tauri::{AppHandle, Runtime};
 
 use super::connect_notes;
@@ -63,16 +66,53 @@ pub async fn notes_settle_mismatched_value<R: Runtime>(
         .await
 }
 
-/// Resolves a field in conflict by keeping the displayed version or using another one.
+/// Resolves a field in conflict by keeping the displayed version, using another one, or keeping
+/// every version of a block's text; a block text resolution returns what it did for undo.
 #[tauri::command]
 pub async fn notes_resolve_conflict<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
     resolution: NotesConflictResolution,
-) -> Result<(), NotesConflictError> {
+) -> Result<Option<NotesBlockTextOutcome>, NotesConflictError> {
     let now_ms = crate::sync::now_ms()?;
     let pool = connect_notes(app, db_url).await?;
     let (item, write) = resolution_write(&resolution);
     guard::require(&pool, &[item], write).await?;
     ganbaru_notes::conflicts::resolve_from_pool(&pool, resolution, now_ms).await
+}
+
+/// Changes a block's text after a block text resolution, to undo it or choose again; it changes
+/// the block's content and trashes blocks the resolution added, which needs placement rights on
+/// every row that trash reaches, as trashing those blocks directly does.
+#[tauri::command]
+pub async fn notes_change_block_text<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    change: NotesBlockTextChange,
+) -> Result<NotesBlockTextOutcome, NotesConflictError> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&change.block_id)], NoteWrite::Content).await?;
+    let roots: Vec<NoteTrashRoot> = change
+        .trash
+        .iter()
+        .map(|added| NoteTrashRoot::Block(added.block_id.clone()))
+        .collect();
+    super::require_trash(&pool, &roots, true).await?;
+    ganbaru_notes::conflicts::change_block_text_from_pool(&pool, change).await
+}
+
+/// Records unsaved local text a held edit sets aside in the page's history, so it stays
+/// restorable; returns the snapshot id, or none when nothing was recorded.
+#[tauri::command]
+pub async fn notes_record_set_aside_edit<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+    block_id: String,
+    update: NoteBlockUpdate,
+) -> Result<Option<String>, NotesConflictError> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
+    ganbaru_notes::conflicts::record_set_aside_edit_from_pool(&pool, &page_id, &block_id, update)
+        .await
 }

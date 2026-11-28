@@ -407,8 +407,12 @@ pub async fn reset_sync_state(conn: &mut SqliteConnection) -> SyncResult<()> {
 }
 
 /// Engine tables [`reset_sync_state`] keeps: the singleton whose flag domain triggers read,
-/// and the public keys of the recovery kit the user saved, which founds the next space too.
-pub const RESET_KEEPS: &[&str] = &["sync_apply_state", RECOVERY_KIT_TABLE];
+/// the public keys of the recovery kit the user saved, which founds the next space too, and the
+/// roots the device holds back, so republishing every row does not seal them into the new space.
+pub const RESET_KEEPS: &[&str] = &["sync_apply_state", RECOVERY_KIT_TABLE, HELD_ROOTS_TABLE];
+
+/// The engine table of roots the device holds back from every seal until a bind applies them.
+const HELD_ROOTS_TABLE: &str = "sync_held_roots";
 
 /// The singleton engine table holding the public keys of the vault's recovery kit.
 const RECOVERY_KIT_TABLE: &str = "sync_recovery_kit";

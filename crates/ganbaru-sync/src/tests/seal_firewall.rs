@@ -40,14 +40,20 @@ pub(super) struct Shared {
 impl Shared {
     /// Founds the space of project `root`, records it, and enrolls the replica's device.
     pub(super) async fn found(replica: &mut Replica, root: &str, salt: u8) -> Self {
+        let root = ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(root).unwrap(),
+        };
+        Self::found_root(replica, root, salt).await
+    }
+
+    /// Founds the space of `root`, records it, and enrolls the replica's device.
+    pub(super) async fn found_root(replica: &mut Replica, root: ScopeRoot, salt: u8) -> Self {
         let person: &PersonKeyPair = &replica.person;
         let mut charter = test_charter(person, replica.ctx.space).charter;
         charter.kind = SpaceKind::Shared {
             parent: replica.ctx.space,
-            root: ScopeRoot {
-                kind: ScopeKind::Project,
-                key: RowKey::new(root).unwrap(),
-            },
+            root,
         };
         charter.space = charter.shared_space_id().unwrap();
         let charter = sign_charter(&charter, person).unwrap();

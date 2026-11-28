@@ -5,14 +5,16 @@
 //! working folder choice stays personal.
 
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, SpaceId, TableId};
+use ganbaru_sync_contracts::{AccessLevel, Change, ChangeAction, SpaceId, TableId, creator_key};
 
 use super::block_on;
 use super::people::guest;
 use super::projects::{CREATED, PROJECT, key, project_sql, task_sql};
 use super::replica::{Replica, quoted, rank};
 use super::write_rules::{SALT, last_change};
-use crate::enforce::{AUTHOR, CAPABILITY, Denial, Judge, OUTSIDE_SPACE, Seen, Siblings, WITHHELD};
+use crate::enforce::{
+    AUTHOR, CAPABILITY, CREATOR_KEY, Denial, Judge, OUTSIDE_SPACE, Seen, Siblings, WITHHELD,
+};
 use crate::manifest::vault::projects::{
     CHANGE_EVENTS_TABLE, DEPENDENCIES, DEPENDENCIES_TABLE, FIELDS_TABLE, PRIMARY_FOLDERS_TABLE,
     PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS, TAG_LINKS_TABLE, TASKS_TABLE,
@@ -211,28 +213,24 @@ fn a_task_history_row_names_its_writer() {
     block_on(async {
         let mut anchor = fixture().await;
         let member = guest(0x92).public_key();
+        let member_id = member.contact_id();
         let other = guest(0x93).public_key().contact_id();
-        let own = sealed(
-            &mut anchor,
-            &history_sql("event-own", Some(&member.contact_id())),
-            CHANGE_EVENTS_TABLE,
-            "event-own",
-        )
-        .await;
-        let forged = sealed(
-            &mut anchor,
-            &history_sql("event-other", Some(&other)),
-            CHANGE_EVENTS_TABLE,
-            "event-other",
-        )
-        .await;
-        let anonymous = sealed(
-            &mut anchor,
-            &history_sql("event-anonymous", None),
-            CHANGE_EVENTS_TABLE,
-            "event-anonymous",
-        )
-        .await;
+        let mut history = async |unique: &str, key_person: &str, actor: Option<&str>| {
+            let key = creator_key("task-change", key_person, unique)
+                .unwrap()
+                .into_string();
+            sealed(
+                &mut anchor,
+                &history_sql(&key, actor),
+                CHANGE_EVENTS_TABLE,
+                &key,
+            )
+            .await
+        };
+        let own = history("own", &member_id, Some(&member_id)).await;
+        let forged = history("other", &member_id, Some(&other)).await;
+        let anonymous = history("anonymous", &member_id, None).await;
+        let foreign_key = history("foreign", &other, Some(&member_id)).await;
         share_project(&mut anchor).await;
 
         assert_eq!(
@@ -246,6 +244,11 @@ fn a_task_history_row_names_its_writer() {
                 "{change:?}"
             );
         }
+        assert_eq!(
+            judged(&mut anchor, member, AccessLevel::CanEdit, &foreign_key).await,
+            Some(CREATOR_KEY),
+            "a row under another person's key is refused even when it names its writer"
+        );
         assert_eq!(
             judged(&mut anchor, member, AccessLevel::CanComment, &own).await,
             Some(CAPABILITY)

@@ -1,21 +1,22 @@
 //! Chat channel and conversation projects. The project is fixed at creation for every writer, so
-//! no update files either under a project or takes it out of one. Judged in a shared space that
-//! holds no project, only the owner creates either under a project and anyone with the
-//! capability creates them under none, while a project space judges the same creates by
-//! capability alone.
+//! no update files either under a project or takes it out of one. In a space hung from a channel
+//! only the owner creates either, a member filing one under a project is refused for the project
+//! the space does not carry and one filing it under none for the root it leaves to the owner,
+//! while a project space judges the same creates by capability alone.
 
 use ganbaru_sync_contracts::{
-    Capabilities, Change, ChangeAction, Field, GroupId, GroupValue, RowKey, TableId, Value,
+    Capabilities, Change, ChangeAction, Field, GroupId, GroupValue, RowKey, ScopeKind, TableId,
+    Value,
 };
 
 use super::block_on;
-use super::notes_scope_rules::{judged_with, root};
+use super::notes_scope_rules::{judged_under, root};
 use super::people::guest;
 use super::projects::{PROJECT, project_sql};
 use super::replica::{Replica, quoted};
 use super::write_rules::{CONVERSATION, SALT, conversation_sql, last_change};
 use crate::Engine;
-use crate::enforce::ANCHORED;
+use crate::enforce::{ANCHORED, ROOT_CREATE, SpaceRoots};
 use crate::manifest::vault::chat::{
     CHANNELS_TABLE, CONVERSATIONS_TABLE, channel_group, conversation_group,
 };
@@ -97,7 +98,7 @@ fn no_writer_rewrites_the_project_of_a_channel_or_conversation() {
 }
 
 #[test]
-fn only_the_owner_files_a_channel_or_conversation_under_a_project_through_a_space_without_one() {
+fn a_channel_space_leaves_channel_and_conversation_creates_to_its_owner() {
     block_on(async {
         let mut anchor = fixture().await;
         anchor
@@ -123,26 +124,49 @@ fn only_the_owner_files_a_channel_or_conversation_under_a_project_through_a_spac
         let loose: [&Change; 2] = [&loose_conversation, &loose_channel];
 
         root(&mut anchor, "chat_channel", CHANNEL).await;
+        let channel_roots = SpaceRoots::hung_from(ScopeKind::ChatChannel, CHANNEL);
         for change in filed {
             assert_eq!(
-                judged_with(&mut anchor, member, Capabilities::ALL, change).await,
+                judged_under(
+                    &mut anchor,
+                    member,
+                    Capabilities::ALL,
+                    channel_roots.clone(),
+                    change
+                )
+                .await,
                 Some(ANCHORED),
                 "{change:?}"
             );
         }
         for change in loose {
             assert_eq!(
-                judged_with(&mut anchor, member, Capabilities::ALL, change).await,
-                None,
+                judged_under(
+                    &mut anchor,
+                    member,
+                    Capabilities::ALL,
+                    channel_roots.clone(),
+                    change
+                )
+                .await,
+                Some(ROOT_CREATE),
                 "{change:?}"
             );
         }
 
         anchor.exec("DELETE FROM sync_scopes;").await;
         root(&mut anchor, "project", PROJECT).await;
+        let project_roots = SpaceRoots::hung_from(ScopeKind::Project, PROJECT);
         for change in filed.into_iter().chain(loose) {
             assert_eq!(
-                judged_with(&mut anchor, member, Capabilities::ALL, change).await,
+                judged_under(
+                    &mut anchor,
+                    member,
+                    Capabilities::ALL,
+                    project_roots.clone(),
+                    change
+                )
+                .await,
                 None,
                 "{change:?}"
             );

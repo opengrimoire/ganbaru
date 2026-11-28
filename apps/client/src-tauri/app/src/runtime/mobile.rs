@@ -299,6 +299,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_delete_tag,
             projects::relationship_commands::projects_link_task_tag,
             projects::relationship_commands::projects_unlink_task_tag,
+            projects::relationship_commands::projects_assign_task_person,
+            projects::relationship_commands::projects_unassign_task_person,
             projects::custom_fields::projects_create_custom_field,
             projects::custom_fields::projects_update_custom_field,
             projects::custom_fields::projects_delete_custom_field,
@@ -548,6 +550,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::mobile::collaboration_withdraw_invitation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_share,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_adopt_earlier_share,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_issue_invitation,
             #[cfg(mobile)]

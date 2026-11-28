@@ -410,6 +410,8 @@ impl ShareBlock {
 #[serde(rename_all = "camelCase")]
 pub struct ScopeMemberView {
     person_key: String,
+    /// The person id assignees and task activity name the person by.
+    person_id: String,
     name: Option<String>,
     hue: u16,
     name_source: &'static str,
@@ -471,6 +473,7 @@ fn member_view(
     };
     ScopeMemberView {
         person_key: member.person.to_text(),
+        person_id: member.person.contact_id(),
         name: person.name,
         hue: person.hue,
         name_source: name_source(person.source),
@@ -1216,10 +1219,10 @@ pub(super) async fn share(
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
 ///
-/// A project forgets its Calendar event activity before the pass is asked, see
-/// [`forget_event_activity`], and once founded asks each earlier share inside it to follow it,
-/// see [`adopt_earlier_shares`]. A founding the pass refuses after the activity was forgotten
-/// leaves it forgotten.
+/// A project forgets its Calendar event activity and adopts its task history that names no actor
+/// before the pass is asked, see [`forget_event_activity`] and [`adopt_unattributed_activity`],
+/// and once founded asks each earlier share inside it to follow it, see [`adopt_earlier_shares`].
+/// A founding the pass refuses afterwards leaves the activity forgotten and the history adopted.
 #[cfg(desktop)]
 pub(super) async fn share_keeping_separate(
     pool: &SqlitePool,
@@ -1237,6 +1240,7 @@ pub(super) async fn share_keeping_separate(
             let project = (target.kind == ScopeKind::Project).then_some(target.root_key.as_str());
             if let Some(project) = project {
                 forget_event_activity(pool, project).await?;
+                adopt_unattributed_activity(pool, project, caller).await?;
             }
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
@@ -1287,6 +1291,26 @@ async fn forget_event_activity(
         .await
         .map(|_| ())
         .map_err(|error| CollaborationError::Failed(format!("forget event activity: {error}")))
+}
+
+/// Records the caller as the actor of the task history of project `project_id` that names no
+/// actor, written before this vault had a person identity, so the space baseline can restate it.
+#[cfg(desktop)]
+async fn adopt_unattributed_activity(
+    pool: &SqlitePool,
+    project_id: &str,
+    caller: &PersonPublicKey,
+) -> Result<(), CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    ganbaru_projects::adopt_unattributed_activity(&mut conn, project_id, &caller.contact_id())
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            CollaborationError::Failed(format!("adopt unattributed activity: {error}"))
+        })
 }
 
 /// Asks the pass of each earlier share inside project `project_id` that the caller owns and this
@@ -1436,6 +1460,98 @@ async fn shared_project_earlier_shares(
         views.push(EarlierShareView::of(share, effect));
     }
     Ok(views)
+}
+
+/// A request to bring one earlier share into the shared project that holds it.
+#[cfg(desktop)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdoptEarlierShareRequest {
+    project: ScopeRequest,
+    share: ScopeRequest,
+}
+
+/// Asks again for one earlier share inside a shared project to follow it, after the share of
+/// the project kept it separate or its join was refused or never answered. Only the project's
+/// owner asks, and a share that has joined or cannot join is answered with its effect as the
+/// space logs say, without asking anything.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_adopt_earlier_share<R: Runtime>(
+    app: AppHandle<R>,
+    request: AdoptEarlierShareRequest,
+) -> Result<EarlierShareView, CollaborationError> {
+    let project = ScopeTarget::parse(&request.project)?;
+    let share = ScopeTarget::parse(&request.share)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let adopted = adopt_earlier_share(
+        &pool,
+        app.state::<SyncRuntime>().inner(),
+        &project,
+        &share,
+        &own,
+    )
+    .await;
+    emit_changed(&app);
+    adopted
+}
+
+/// [`collaboration_adopt_earlier_share`] once the request parses: the earlier share `share`
+/// of project `project` is asked to join through [`adopt_earlier_shares`] with every other
+/// earlier share kept out of the request.
+#[cfg(desktop)]
+pub(super) async fn adopt_earlier_share(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    project: &ScopeTarget,
+    share: &ScopeTarget,
+    caller: &PersonPublicKey,
+) -> Result<EarlierShareView, CollaborationError> {
+    if project.kind != ScopeKind::Project {
+        return Err(CollaborationError::InvalidRequest(
+            "only a project brings earlier shares in".to_string(),
+        ));
+    }
+    let standing = require_capability(pool, project, caller, Capabilities::NONE, now_ms()).await?;
+    if !standing.is_owner() {
+        return Err(CollaborationError::NotPermitted(
+            "only the project's owner brings an earlier share in".to_string(),
+        ));
+    }
+    let current =
+        shared_project_earlier_shares(pool, standing.space, &project.root_key, caller).await?;
+    let matches = |view: &EarlierShareView| {
+        view.kind == share.kind.as_str() && view.root_key == share.root_key
+    };
+    let Some(found) = current.iter().find(|view| matches(view)) else {
+        return Err(CollaborationError::InvalidRequest(
+            "the share is not an earlier share of the project".to_string(),
+        ));
+    };
+    if found.effect != EarlierShareEffect::NotJoined {
+        return Ok(found.clone());
+    }
+    let others: Vec<(ScopeKind, String)> = current
+        .iter()
+        .filter(|view| !matches(view))
+        .filter_map(|view| {
+            ScopeKind::from_name(view.kind).map(|kind| (kind, view.root_key.clone()))
+        })
+        .collect();
+    let adopted = adopt_earlier_shares(
+        pool,
+        runtime,
+        standing.space,
+        &project.root_key,
+        caller,
+        &others,
+    )
+    .await?;
+    adopted
+        .into_iter()
+        .find(matches)
+        .ok_or_else(|| CollaborationError::Failed("the earlier share left the project".to_string()))
 }
 
 /// Why the private scope `target` cannot be shared from this build and device, checked in the

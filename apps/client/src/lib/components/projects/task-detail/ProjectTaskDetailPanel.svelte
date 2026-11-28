@@ -1343,13 +1343,16 @@
                     onUnlinkEvent={unlinkExistingEvent}
                   />
 
-                  <ProjectTaskDetailHistorySection events={selectedTaskHistory} />
+                  <ProjectTaskDetailHistorySection projectId={sectionTask.projectId} events={selectedTaskHistory} />
                   {/if}
 
                 </div>
                 <aside class="task-detail-properties" aria-label={t("projects.detail.properties")}>
                   <h2 class="text-[0.866667rem] font-semibold">{t("projects.detail.properties")}</h2>
                   <ProjectTaskDetailPropertiesSection
+                    projectId={selectedProjectId}
+                    taskId={selectedTask?.id ?? null}
+                    archived={Boolean(selectedTask?.archivedAt)}
                     {statuses}
                     {sections}
                     {priorities}

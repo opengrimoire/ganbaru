@@ -143,6 +143,7 @@ describe("collaboration client", () => {
 
 const member = {
   personKey: "b".repeat(43),
+  personId: `person:${"d".repeat(32)}`,
   name: "Ana",
   hue: 210,
   nameSource: "member",

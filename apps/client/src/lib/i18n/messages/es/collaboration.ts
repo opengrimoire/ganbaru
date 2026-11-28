@@ -47,6 +47,9 @@ export const collaboration = {
           : `${text} enlaces apuntan fuera de lo compartido, así que otros los ven como "Sin acceso"`,
       notShared: "Los archivos de su carpeta de trabajo, los canales privados, los eventos del Calendario y el historial del temporizador siguen siendo privados",
       earlierHeading: "Compartidos por separado",
+      joinLabel: (title: string) => `Pedir que ${title} se una al proyecto`,
+      adopt: "Volver a pedir",
+      adopting: "Pidiendo que se una al proyecto",
       earlier: {
         joins: "Se pedirá que se una al proyecto y sus personas conservan el acceso",
         joinsAlone: "Se pedirá que se una al proyecto",
@@ -58,6 +61,7 @@ export const collaboration = {
         anchored_elsewhere: "Se queda como está porque se compartió desde otra computadora",
         has_child_spaces: "Se queda como está porque contiene elementos compartidos por separado",
         not_joined: "No forma parte del proyecto, así que solo sus personas pueden abrirlo",
+        stillNotJoined: "Se volvió a pedir y sigue fuera del proyecto, así que solo sus personas pueden abrirlo",
       },
     },
     invite: {

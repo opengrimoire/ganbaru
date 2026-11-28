@@ -1730,7 +1730,6 @@ fn notes_page_editor_cannot_take_the_page_out_of_its_project_by_recreating_it() 
 }
 
 #[test]
-#[ignore = "a full-access recreate under no project applies on released Notes; reported for scheduling"]
 fn notes_page_full_access_member_cannot_take_the_page_out_of_its_project_by_recreating_it() {
     block_on(|| async {
         let (state, project) = recreate_without_project(Capabilities::ALL).await;

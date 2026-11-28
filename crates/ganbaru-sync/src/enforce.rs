@@ -14,8 +14,8 @@
 //! meets are all denied (invariant 13).
 //!
 //! A decision reads only the operation, the later operations of the chain it continues, the
-//! people the selected chain derives up to the operation's revision, the scope roots the log
-//! binds, the writers the log records, and what the operation saw: versions of groups fixed at
+//! people the selected chain derives up to the operation's revision, the space's charter, the
+//! scope roots the log binds, the writers the log records, and what the operation saw: versions of groups fixed at
 //! creation and tombstones that its own context covers, which every replica that applies the
 //! operation holds and never prunes (invariant 15). The seal runs the same judge over planned
 //! changes with the local merge state, which the sealed context covers, so an honest writer
@@ -26,8 +26,8 @@ use ganbaru_sync_contracts::chat_agents::{
     is_person_participant_key, participant_person, published_agent_owner,
 };
 use ganbaru_sync_contracts::{
-    Capabilities, Change, ChangeAction, Field, Seq, SpaceId, TableId, VersionVector, WriterId,
-    key_commits_to,
+    Capabilities, Change, ChangeAction, Field, ScopeKind, Seq, SpaceId, SpaceKind, TableId,
+    VersionVector, WriterId, key_commits_to,
 };
 use sqlx::SqliteConnection;
 
@@ -53,6 +53,10 @@ const OWNER_ONLY: Denial = "only the owner writes this table";
 const APPEND_ONLY: Denial = "append-only row changed";
 /// A create of a creator-bound row whose key does not commit to the writer's person.
 pub(crate) const CREATOR_KEY: Denial = "row key commits to another person";
+/// A create of the root row of a space, or of a channel or conversation in a space hung from
+/// one, by someone other than the space's owner, under a key that does not commit to the
+/// writer's person.
+pub(crate) const ROOT_CREATE: Denial = "only the owner creates a space's root";
 /// An author column naming someone else, or a change of a row someone else created.
 pub(crate) const AUTHOR: Denial = "row of another person";
 /// A deletion of a row that other people's rows cascade from, without the capability its rule
@@ -109,27 +113,121 @@ fn creates_under_another_key(table: &TableSpec, change: &Change, person_id: &str
         && !key_commits_to(change.row.as_str(), person_id)
 }
 
-/// Whether a writer of `device_id` sealing `change` into `space` would be held with
-/// [`CREATOR_KEY`] by every peer: the change creates a creator-bound row under a key that does
-/// not commit to the device's person, outside the owner's personal space. A device the chain
-/// names with no person is refused too, since peers deny all of its changes.
-pub(crate) async fn refuses_creator_key(
+/// The Chat scope kinds whose spaces only their owner creates channels and conversations in.
+const CHAT_ROOTS: [ScopeKind; 2] = [ScopeKind::ChatChannel, ScopeKind::ChatConversation];
+
+/// The rows that root spaces, as the log of one space names them: the row its charter hangs it
+/// from, and every root its log bound into another space up to a revision. The charter is
+/// signed and never changes, and the binds are entries of the log, so every replica that
+/// reached the revision reads the same roots whatever order the operations arrived in.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SpaceRoots {
+    /// Whether the charter hangs the space from a Chat channel or conversation.
+    chat: bool,
+    /// The scope kind and key of each root.
+    rows: Vec<(ScopeKind, String)>,
+}
+
+impl SpaceRoots {
+    /// The roots `space` names up to `revision`, or up to its head when `None`.
+    pub(crate) async fn load(
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        revision: Option<u64>,
+    ) -> SyncResult<Self> {
+        let mut roots = Self::default();
+        if let Some(charter) = authorization::load_charter(conn, space).await?
+            && let SpaceKind::Shared { root, .. } = &charter.charter.kind
+        {
+            roots.chat = CHAT_ROOTS.contains(&root.kind);
+            roots.rows.push((root.kind, root.key.as_str().to_string()));
+        }
+        let through = revision.map_or(i64::MAX, |revision| {
+            i64::try_from(revision).unwrap_or(i64::MAX)
+        });
+        let bound: Vec<(String, String)> = sqlx::query_as(
+            "SELECT scope_kind, root_key FROM sync_binds WHERE space_id = ? AND revision <= ?",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(through)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (kind, key) in bound {
+            let kind =
+                ScopeKind::from_name(&kind).ok_or_else(|| corrupt("stored bind scope kind"))?;
+            roots.rows.push((kind, key));
+        }
+        Ok(roots)
+    }
+
+    /// The roots of a space whose charter hangs it from the row `key` of `kind`, with no binds.
+    #[cfg(test)]
+    pub(crate) fn hung_from(kind: ScopeKind, key: &str) -> Self {
+        Self {
+            chat: CHAT_ROOTS.contains(&kind),
+            rows: vec![(kind, key.to_string())],
+        }
+    }
+
+    /// Whether `person` creates one of the roots, or a channel or conversation in a space hung
+    /// from one, without owning the space and under a key that does not commit to the person.
+    /// A Create is never judged against the authorship of the row it replaces, so without this
+    /// rule a member could re-Create a root under its plain key and win the merge with a later
+    /// clock, moving it out of its project or putting it away.
+    fn created_by_another(&self, engine: &Engine, change: &Change, person: &Person) -> bool {
+        let table = |kind: ScopeKind| crate::bind::root_table(engine, kind) == Some(change.table);
+        change.action == ChangeAction::Create
+            && !person.owner
+            && !key_commits_to(change.row.as_str(), &person.id)
+            && ((self.chat && CHAT_ROOTS.into_iter().any(table))
+                || self
+                    .rows
+                    .iter()
+                    .any(|(kind, key)| key == change.row.as_str() && table(*kind)))
+    }
+}
+
+/// Why every peer would hold a writer of `device_id` sealing `change` into `space`, or `None`
+/// when no peer refuses it on its key. [`CREATOR_KEY`]: the change creates a creator-bound row,
+/// outside the owner's personal space, or a scope root in the creator-bound form, outside the
+/// personal space, under a key that does not commit to the device's person. [`ROOT_CREATE`]:
+/// it creates a root the space's log names, or a channel or conversation in a space hung from
+/// one, see [`SpaceRoots`]. A device the chain names with no person is refused too, since peers
+/// deny all of its changes.
+pub(crate) async fn refused_create(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     space: SpaceId,
     table: &TableSpec,
     change: &Change,
     device_id: &str,
-) -> SyncResult<bool> {
-    if !table.creator_bound || change.action != ChangeAction::Create {
-        return Ok(false);
+) -> SyncResult<Option<Denial>> {
+    let roots = matches!(
+        engine.manifest().scope(table.id).map(|scope| scope.rule),
+        Some(ScopeRule::Root { .. })
+    );
+    if !(table.creator_bound || roots) || change.action != ChangeAction::Create {
+        return Ok(None);
     }
     let Some(person) = device_person(conn, space, device_id).await? else {
-        return Ok(true);
+        return Ok(Some(NO_PERSON));
     };
-    if person.owner && crate::scope::personal_space(conn).await? == Some(space) {
-        return Ok(false);
+    let personal = crate::scope::personal_space(conn).await? == Some(space);
+    if person.owner && personal {
+        return Ok(None);
     }
-    Ok(creates_under_another_key(table, change, &person.id))
+    if creates_under_another_key(table, change, &person.id)
+        || (!personal && crate::bind::creates_root_of_another(engine, change, &person.id))
+    {
+        return Ok(Some(CREATOR_KEY));
+    }
+    if SpaceRoots::load(conn, space, None)
+        .await?
+        .created_by_another(engine, change, &person)
+    {
+        return Ok(Some(ROOT_CREATE));
+    }
+    Ok(None)
 }
 
 /// The person the selected chain of `space` maps `device_id` to, or `None` when the chain does
@@ -313,6 +411,8 @@ pub(crate) struct Judge {
     /// Whether the judged changes restate rows a share moves into `space`, so every create
     /// among the siblings is a row of the space whatever home its walk reads before the bind.
     restates: bool,
+    /// The roots the log of `space` names up to the judged revision.
+    roots: SpaceRoots,
 }
 
 impl Judge {
@@ -339,6 +439,7 @@ impl Judge {
             None => false,
         };
         let personal = crate::scope::personal_space(conn).await? == Some(space);
+        let roots = SpaceRoots::load(conn, space, Some(revision)).await?;
         Ok(Self {
             space,
             personal,
@@ -346,6 +447,7 @@ impl Judge {
             held,
             member,
             restates: false,
+            roots,
         })
     }
 
@@ -365,6 +467,7 @@ impl Judge {
             held: authorization::OWNER_CAPABILITIES,
             member: true,
             restates: true,
+            roots: SpaceRoots::default(),
         }
     }
 
@@ -392,7 +495,15 @@ impl Judge {
             held,
             member: true,
             restates: false,
+            roots: SpaceRoots::default(),
         }
+    }
+
+    /// The judge with the space's roots replaced by `roots`.
+    #[cfg(test)]
+    pub(crate) fn with_roots(mut self, roots: SpaceRoots) -> Self {
+        self.roots = roots;
+        self
     }
 
     /// The capabilities the judge's writer holds.
@@ -536,8 +647,15 @@ impl Judge {
         }
         // The key names its creator, so a create under a key another person minted is refused
         // whether or not the writer saw that person's row: the check reads only the operation.
-        if creates_under_another_key(table, change, &person.id) {
+        if creates_under_another_key(table, change, &person.id)
+            || (!self.personal && crate::bind::creates_root_of_another(engine, change, &person.id))
+        {
             return Ok(Some(CREATOR_KEY));
+        }
+        // A Create replaces a row whatever its authorship, so the rows that root spaces are left
+        // to the owner, judged from the charter and the binds the log holds at the revision.
+        if self.roots.created_by_another(engine, change, person) {
+            return Ok(Some(ROOT_CREATE));
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's
         // deletion capability, not only the one that writes it.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ScopeAccess, ShareSummary } from "$lib/api/collaboration";
+import type { EarlierShare, ScopeAccess, ScopeRef, ShareSummary } from "$lib/api/collaboration";
 import {
   offersShareEntry,
   CLOSED_SHARE_STATE,
@@ -7,13 +7,18 @@ import {
   changeFailure,
   foundingChoice,
   isShareBusy,
+  mayAdopt,
   pendingRequest,
   requestPlace,
   samePlace,
   shareAccess,
+  shareKeepSeparate,
   shareMembership,
   shareSummaryOf,
+  mergeEarlierAnswers,
+  shownEarlierShares,
   transition,
+  withEarlierAnswers,
   type ShareEvent,
   type ShareRequest,
   type ShareState,
@@ -57,7 +62,13 @@ function privateReady(shown: ShareTarget = target, loaded: ScopeAccess = private
   return transition(opened(shown, loaded), { type: "summarized", token: 1, summary });
 }
 
-const invite = (share: "inherit" | "restricted" | null): ShareRequest => ({ kind: "invite", personKey: "k", level: "can_edit", accessEndsAt: null, share });
+const invite = (membership: "inherit" | "restricted" | null, keepSeparate: ScopeRef[] = []): ShareRequest => ({
+  kind: "invite",
+  personKey: "k",
+  level: "can_edit",
+  accessEndsAt: null,
+  share: membership === null ? null : { membership, keepSeparate },
+});
 const remove: ShareRequest = { kind: "remove", personKey: "k" };
 
 describe("share dialog transitions", () => {
@@ -139,7 +150,7 @@ describe("share dialog transitions", () => {
       const blocked = privateReady(target, shared({ sharing: "private", shareBlock }));
       expect(blocked).toMatchObject({ phase: "ready", summary: { status: "none" } });
       expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);
-      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: "inherit" } })).toBe(blocked);
+      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] } } })).toBe(blocked);
     }
     expect(transition(privateReady(), { type: "submit", token: 2, request: invite("inherit") }).phase).toBe("submitting");
   });
@@ -281,5 +292,84 @@ describe("a finishing share past its bound", () => {
     expect(transition(pending(), { type: "submit", token: 2, request: { kind: "finishSharing" } }).phase).toBe("submitting");
     const ready = opened(target, shared());
     expect(transition(ready, { type: "submit", token: 2, request: { kind: "finishSharing" } })).toBe(ready);
+  });
+});
+
+describe("earlier shares inside a project", () => {
+  const notes: EarlierShare = { kind: "notes_page", rootKey: "n1", title: "Plan", others: 2, effect: "joins" };
+  const channel: EarlierShare = { kind: "chat_channel", rootKey: "c1", title: "Team", others: 1, effect: "not_owner" };
+  const notesRef: ScopeRef = { kind: "notes_page", rootKey: "n1" };
+  const channelRef: ScopeRef = { kind: "chat_channel", rootKey: "c1" };
+  const withEarlier = () => transition(opened(target, privateAccess), { type: "summarized", token: 1, summary: { ...summary, earlierShares: [notes, channel] } });
+
+  it("keeps out only an earlier share the summary says would join, and lets it back in", () => {
+    const kept = transition(withEarlier(), { type: "keepSeparate", share: notesRef, separate: true });
+    expect(shareKeepSeparate(kept)).toEqual([notesRef]);
+    expect(transition(kept, { type: "keepSeparate", share: notesRef, separate: true })).toMatchObject({ keepSeparate: [notesRef] });
+    expect(shareKeepSeparate(transition(kept, { type: "keepSeparate", share: notesRef, separate: false }))).toEqual([]);
+    const refused = withEarlier();
+    expect(transition(refused, { type: "keepSeparate", share: channelRef, separate: true })).toBe(refused);
+    const sharedReady = opened(target, shared());
+    expect(transition(sharedReady, { type: "keepSeparate", share: notesRef, separate: true })).toBe(sharedReady);
+  });
+
+  it("refuses a first share that keeps out something the summary does not offer", () => {
+    expect(transition(withEarlier(), { type: "submit", token: 2, request: invite("inherit", [notesRef]) }).phase).toBe("submitting");
+    const state = withEarlier();
+    expect(transition(state, { type: "submit", token: 2, request: invite("inherit", [channelRef]) })).toBe(state);
+  });
+
+  it("carries the choice through a failed first share so the retry shares the same way", () => {
+    const kept = transition(withEarlier(), { type: "keepSeparate", share: notesRef, separate: true });
+    const submitting = transition(kept, { type: "submit", token: 2, request: invite("inherit", [notesRef]) });
+    const failed = transition(submitting, { type: "failed", token: 2, error: { code: "failed" } });
+    expect(shareKeepSeparate(failed)).toEqual([notesRef]);
+    expect(transition(failed, { type: "retry", token: 3 })).toMatchObject({ phase: "submitting", request: invite("inherit", [notesRef]) });
+  });
+
+  it("shows what the first share did until the list reports the earlier shares itself", () => {
+    const answered: EarlierShare[] = [{ ...notes, effect: "kept_separate" }, { ...channel }];
+    const submitting = transition(withEarlier(), { type: "submit", token: 2, request: invite("inherit", [notesRef]) });
+    const pending = transition(submitting, { type: "submitted", token: 2, access: shared({ sharing: "pending" }), earlier: answered });
+    expect(shownEarlierShares(pending)).toEqual(answered);
+    expect(shareKeepSeparate(pending)).toEqual([]);
+    const listed: EarlierShare[] = [{ ...notes, effect: "requested" }];
+    expect(shownEarlierShares(transition(pending, { type: "refreshed", token: 2, access: shared({ earlierShares: listed }) }))).toEqual(listed);
+    expect(shownEarlierShares(withEarlier())).toEqual([]);
+  });
+
+  it("keeps the first share's answer when the invite after it fails", () => {
+    const answered: EarlierShare[] = [{ ...notes, effect: "requested" }];
+    const submitting = transition(withEarlier(), { type: "submit", token: 2, request: invite("inherit") });
+    const failed = transition(submitting, { type: "failed", token: 2, error: { code: "failed" }, retry: invite(null), access: shared({ sharing: "pending" }), earlier: answered });
+    expect(shownEarlierShares(failed)).toEqual(answered);
+    expect(shownEarlierShares(transition(failed, { type: "retry", token: 3 }))).toEqual(answered);
+  });
+
+  it("asks again only for an earlier share the list says did not join", () => {
+    const left = shared({ earlierShares: [{ ...notes, effect: "not_joined" }, { ...channel, effect: "requested" }] });
+    const ready = opened(target, left);
+    expect(mayAdopt(left, notesRef)).toBe(true);
+    expect(mayAdopt(left, channelRef)).toBe(false);
+    expect(transition(ready, { type: "submit", token: 2, request: { kind: "adoptEarlier", share: notesRef } }).phase).toBe("submitting");
+    expect(transition(ready, { type: "submit", token: 2, request: { kind: "adoptEarlier", share: channelRef } })).toBe(ready);
+    expect(requestPlace({ kind: "adoptEarlier", share: notesRef })).toEqual({ kind: "row", key: "earlier:notes_page:n1" });
+  });
+
+  it("shows a placed request as waiting while the list still says the share is not part of the project", () => {
+    const listed: EarlierShare[] = [{ ...notes, effect: "not_joined" }, { ...channel, effect: "not_joined" }];
+    const answers = mergeEarlierAnswers({}, [{ ...notes, effect: "requested" }, { ...channel, effect: "not_joined" }]);
+    expect(withEarlierAnswers(listed, answers)).toEqual([
+      { share: { ...notes, effect: "requested" }, stillOut: false },
+      { share: { ...channel, effect: "not_joined" }, stillOut: true },
+    ]);
+  });
+
+  it("lets the list win once it reports a join, and keeps the latest answer for each share", () => {
+    const answers = mergeEarlierAnswers(mergeEarlierAnswers({}, [{ ...notes, effect: "requested" }]), [{ ...notes, effect: "not_joined" }]);
+    expect(withEarlierAnswers([{ ...notes, effect: "joined" }], answers)).toEqual([{ share: { ...notes, effect: "joined" }, stillOut: false }]);
+    expect(withEarlierAnswers([{ ...notes, effect: "not_joined" }], answers)).toEqual([{ share: { ...notes, effect: "not_joined" }, stillOut: true }]);
+    expect(withEarlierAnswers([{ ...channel, effect: "not_joined" }], answers)).toEqual([{ share: { ...channel, effect: "not_joined" }, stillOut: false }]);
+    expect(mergeEarlierAnswers(answers, [])).toBe(answers);
   });
 });

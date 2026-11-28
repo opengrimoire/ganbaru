@@ -228,3 +228,66 @@ export function buildAccessView(access: ScopeAccess): AccessView {
 export function listedPersonKeys(view: AccessView): ReadonlySet<string> {
   return new Set(view.rows.map((row) => row.personKey));
 }
+
+/** How a members page groups people: who can open the item, who was asked and has not joined yet, and whose access ended. */
+export const ACCESS_GROUP_KINDS = ["active", "waiting", "ended"] as const;
+export type AccessGroupKind = (typeof ACCESS_GROUP_KINDS)[number];
+
+const GROUP_OF_ROW: Record<AccessRowKind, AccessGroupKind> = {
+  owner: "active",
+  direct: "active",
+  inherited: "active",
+  pending: "waiting",
+  invited: "waiting",
+  expired: "ended",
+};
+
+export interface AccessGroup {
+  kind: AccessGroupKind;
+  rows: AccessRow[];
+}
+
+/** The rows in their groups, in group order and keeping the list's order inside each; empty groups are left out. */
+export function groupAccessRows(rows: readonly AccessRow[]): AccessGroup[] {
+  return ACCESS_GROUP_KINDS.map((kind) => ({ kind, rows: rows.filter((row) => GROUP_OF_ROW[row.kind] === kind) }))
+    .filter((group) => group.rows.length > 0);
+}
+
+/** A person who reaches items inside a project without being one of its members. */
+export interface GuestRow {
+  personKey: string;
+  /** Null when no source names the person, so the page supplies the localized text. */
+  name: string | null;
+  hue: number;
+  isSelf: boolean;
+  /** Titles of the items the person reaches, in the order the project lists them. */
+  items: string[];
+}
+
+/** An item inside a project that was shared on its own, with its access as read. */
+export interface GuestSource {
+  title: string;
+  access: ScopeAccess;
+}
+
+/**
+ * The guests of a project: everyone with active access to an item inside it, shared on its own, who holds no access
+ * to the project itself. A person the project lists in any state other than removed is a member, not a guest. Each
+ * guest appears once, in the order first met, with every item they reach.
+ */
+export function projectGuests(project: ScopeAccess, sources: readonly GuestSource[]): GuestRow[] {
+  const members = new Set(project.members.filter((member) => member.status !== "removed").map((member) => member.personKey));
+  const guests = new Map<string, GuestRow>();
+  for (const source of sources) {
+    for (const member of source.access.members) {
+      if (member.status !== "active" || members.has(member.personKey)) continue;
+      const guest = guests.get(member.personKey);
+      if (guest === undefined) {
+        guests.set(member.personKey, { personKey: member.personKey, name: member.name, hue: member.hue, isSelf: member.isSelf, items: [source.title] });
+      } else if (!guest.items.includes(source.title)) {
+        guest.items.push(source.title);
+      }
+    }
+  }
+  return [...guests.values()];
+}

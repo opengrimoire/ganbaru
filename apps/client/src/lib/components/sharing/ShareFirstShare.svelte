@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ShareSummary } from "$lib/api/collaboration";
+  import type { ScopeRef, ShareSummary } from "$lib/api/collaboration";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
@@ -14,23 +14,29 @@
    * What a private item shows above the invite field: one line saying what sharing it includes, and, for an item inside
    * a shared parent, who can open it once shared. Like Google Docs' general access row, the choice sits in one quiet
    * picker, and its fixed nature is said once in the picker's description. A project also says what stays private and
-   * lists the items inside it that were shared on their own, with what sharing the project does to each.
+   * lists the items inside it that were shared on their own, with what sharing the project does to each and a switch to
+   * keep one with its own people.
    */
   let {
     summary,
     project,
     choice,
     membership,
+    kept,
     disabled,
     onChooseMembership,
+    onKeepSeparate,
     onRetrySummary,
   }: {
     summary: SummaryRead;
     project: boolean;
     choice: FoundingChoice;
     membership: ChildMembership;
+    /** The earlier shares the viewer keeps out of a project share. */
+    kept: readonly ScopeRef[];
     disabled: boolean;
     onChooseMembership: (membership: ChildMembership) => void;
+    onKeepSeparate: (share: ScopeRef, separate: boolean) => void;
     onRetrySummary: () => void;
   } = $props();
 
@@ -79,7 +85,7 @@
     {#if project}
       <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.notShared")}</p>
     {/if}
-    <EarlierShareList shares={summary.summary.earlierShares} />
+    <EarlierShareList shares={summary.summary.earlierShares} {kept} {disabled} onKeepSeparate={project ? onKeepSeparate : undefined} />
   {/if}
 
   {#if choice.kind === "choose"}

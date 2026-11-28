@@ -20,7 +20,7 @@ use super::replica::{Replica, committed, owner_id, person, quoted};
 use super::write_rules::{SALT, last_change, member};
 use crate::enforce::{
     ANCHORED, AUTHOR, CAPABILITY, CREATOR_KEY, DECISION, Denial, EDITOR, Judge, Seen, Siblings,
-    capability_bits,
+    SpaceRoots, capability_bits,
 };
 use crate::manifest::scopes::Capability;
 use crate::manifest::vault::notes::{
@@ -133,13 +133,28 @@ async fn judged(
     judged_with(replica, key, level.capabilities(), change).await
 }
 
+/// Why `change` written by `key` holding `held` is denied in the shared space, which names no
+/// roots.
 pub(super) async fn judged_with(
     replica: &mut Replica,
     key: PersonPublicKey,
     held: Capabilities,
     change: &Change,
 ) -> Option<Denial> {
+    judged_under(replica, key, held, SpaceRoots::default(), change).await
+}
+
+/// Why `change` written by `key` holding `held` is denied in the shared space, whose log names
+/// `roots`.
+pub(super) async fn judged_under(
+    replica: &mut Replica,
+    key: PersonPublicKey,
+    held: Capabilities,
+    roots: SpaceRoots,
+    change: &Change,
+) -> Option<Denial> {
     Judge::member(SPACE, key, held)
+        .with_roots(roots)
         .denies(
             &replica.engine,
             &mut replica.conn,

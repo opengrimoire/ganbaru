@@ -120,7 +120,7 @@ export const views = {
     clearHour: "Quitar hora",
     scheduled: "Programada",
     dependencies: "Enlaces",
-    assignee: "Responsable",
+    assignee: "Responsables",
     reviewer: "Revisor",
     customField: "Campo personalizado",
     saveFailed: "No se pudieron guardar las columnas visibles.",

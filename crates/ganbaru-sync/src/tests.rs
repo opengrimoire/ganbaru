@@ -20,6 +20,7 @@ mod exclusion;
 mod fixture;
 mod focus;
 mod fork;
+mod fresh_roots;
 mod group_members;
 mod groups;
 mod handover;

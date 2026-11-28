@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView, clampEndsAt, grantableLevelsFor, readOnlyRow } from "./access-list";
+import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
+    personId: `person:${partial.personKey}`,
     name: partial.personKey,
     hue: 10,
     nameSource: "contact",
@@ -233,5 +234,59 @@ describe("readOnlyRow", () => {
     const shown = readOnlyRow(row);
     expect(shown.actions).toEqual({ setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" });
     expect(shown.level).toBe(row.level);
+  });
+});
+
+describe("groupAccessRows", () => {
+  it("groups people with access, people still joining or invited, and ended access, leaving out empty groups", () => {
+    const view = buildAccessView(
+      access({
+        members: [
+          member({ personKey: "expired", status: "expired" }),
+          member({ personKey: "inherited", source: "inherited" }),
+          member({ personKey: "pending", status: "pending", level: null }),
+          member({ personKey: "owner", source: "owner", level: "owner" }),
+        ],
+        invitations: [invitation({ id: "a".repeat(32), inviteeKey: "invited" })],
+      }),
+    );
+    expect(groupAccessRows(view.rows).map((group) => [group.kind, group.rows.map((row) => row.personKey)])).toEqual([
+      ["active", ["owner", "inherited"]],
+      ["waiting", ["pending", "invited"]],
+      ["ended", ["expired"]],
+    ]);
+    expect(groupAccessRows(buildAccessView(access({ members: [member({ personKey: "solo" })] })).rows).map((group) => group.kind)).toEqual(["active"]);
+    expect(groupAccessRows([])).toEqual([]);
+  });
+});
+
+describe("projectGuests", () => {
+  const project = access({
+    members: [member({ personKey: "ana" }), member({ personKey: "left", status: "expired" }), member({ personKey: "gone", status: "removed" })],
+  });
+
+  it("lists people who reach items inside the project without being its members, once each with every item", () => {
+    const guests = projectGuests(project, [
+      { title: "Plan", access: access({ members: [member({ personKey: "ana" }), member({ personKey: "bea", source: "owner" }), member({ personKey: "gone" })] }) },
+      { title: "Notes", access: access({ members: [member({ personKey: "bea" }), member({ personKey: "cy", name: null })] }) },
+    ]);
+    expect(guests.map((guest) => [guest.personKey, guest.name, guest.items])).toEqual([
+      ["bea", "bea", ["Plan", "Notes"]],
+      ["gone", "gone", ["Plan"]],
+      ["cy", null, ["Notes"]],
+    ]);
+  });
+
+  it("leaves out project members in any state but removed, and people whose access to the item is not active", () => {
+    const guests = projectGuests(project, [
+      {
+        title: "Plan",
+        access: access({
+          members: [member({ personKey: "left" }), member({ personKey: "joining", status: "pending" }), member({ personKey: "over", status: "expired" })],
+        }),
+      },
+    ]);
+    expect(guests).toEqual([]);
+    expect(projectGuests(project, [])).toEqual([]);
   });
 });

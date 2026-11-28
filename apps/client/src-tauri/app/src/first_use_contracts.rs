@@ -15,7 +15,7 @@ const SQLITE_OK: c_int = 0;
 const SQLITE_TRACE_STMT: c_uint = 0x01;
 const EMPTY_PROJECTS_SQL_READS: usize = 6;
 const EMPTY_PROJECTS_SQL_WRITES: usize = 0;
-const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 23_790;
+const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 23_810;
 const EMPTY_NOTES_SQL_READS: usize = 7;
 const EMPTY_NOTES_SQL_WRITES: usize = 0;
 const EMPTY_NOTES_RESPONSE_BYTES: usize = 349;
@@ -344,6 +344,7 @@ fn assert_no_optional_project_queries(statements: &[String]) {
         "project_checklist_items",
         "project_tags",
         "project_task_tag_links",
+        "project_task_assignees",
         "project_custom_fields",
         "project_custom_field_options",
         "project_custom_field_values",

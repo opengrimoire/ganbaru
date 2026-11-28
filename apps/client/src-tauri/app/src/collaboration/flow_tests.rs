@@ -840,12 +840,23 @@ async fn grant_of(pool: &SqlitePool, target: &ScopeTarget, person: &PersonPublic
     .expect("read the grant")
 }
 
-/// The ids of the task history rows of the vault, in order.
+/// The task history rows of the vault as event type and field name, in order.
 async fn task_activity(pool: &SqlitePool) -> Vec<String> {
-    sqlx::query_scalar("SELECT id FROM project_task_change_events ORDER BY id")
+    sqlx::query_scalar(
+        "SELECT event_type || ':' || coalesce(field_name, '') FROM project_task_change_events
+         ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the task history")
+}
+
+/// The key and actor of every task history row of the vault, by key.
+async fn task_activity_actors(pool: &SqlitePool) -> Vec<(String, Option<String>)> {
+    sqlx::query_as("SELECT id, actor_person_id FROM project_task_change_events ORDER BY id")
         .fetch_all(pool)
         .await
-        .expect("read the task history")
+        .expect("read the task history actors")
 }
 
 /// Runs passes until `ready` holds for the grant of `person` in `target`, at most
@@ -873,7 +884,8 @@ async fn grant_after_passes(
 /// shared: the project's new member reaches the first folder through the project and never the
 /// second, the guest keeps the folder alone, and stopping the project share takes the project's
 /// people back out while the folder stays shared with its guest. The share forgets the task
-/// activity naming personal events, and a build that does not share projects forgets nothing.
+/// activity naming personal events and adopts history that names no actor, and a build that does
+/// not share projects changes neither.
 #[tokio::test]
 async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that() {
     let (person_pkcs8, alice) = PersonKeyPair::generate().expect("person key");
@@ -920,7 +932,7 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
             ('activity-unlinked', 'task-planned', 'event_unlinked', 'event_id',
              'personal-event', NULL, ?1, ?2),
             ('activity-date', 'task-planned', 'updated', 'start_date', NULL, '2027-01-02', ?1,
-             ?2)",
+             NULL)",
     )
     .bind(TIMESTAMP)
     .bind(own.contact_id())
@@ -959,8 +971,19 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
     assert!(matches!(refused, Err(CollaborationError::NotShareable(_))));
     assert_eq!(
         task_activity(&pool).await,
-        ["activity-date", "activity-scheduled", "activity-unlinked"],
+        [
+            "event_unlinked:event_id",
+            "scheduled:event_id",
+            "updated:start_date"
+        ],
         "a build that does not share projects keeps the event activity"
+    );
+    assert!(
+        task_activity_actors(&pool)
+            .await
+            .iter()
+            .any(|(key, actor)| key == "activity-date" && actor.is_none()),
+        "a refused share adopts nothing"
     );
     let folder = |key: &str| ScopeTarget {
         kind: ScopeKind::NotesFolder,
@@ -1035,8 +1058,17 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
     assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
     assert_eq!(
         task_activity(&pool).await,
-        ["activity-date"],
+        ["updated:start_date"],
         "the share forgets the personal event activity and keeps the task's dates"
+    );
+    let adopted = task_activity_actors(&pool).await;
+    assert_eq!(adopted.len(), 1);
+    let (key, actor) = &adopted[0];
+    assert_eq!(actor.as_deref(), Some(own.contact_id().as_str()));
+    assert!(
+        ganbaru_sync_contracts::key_commits_to(key, &own.contact_id()),
+        "the share records the sharer as the actor of history with none, under the sharer's key: \
+         {key}"
     );
     let shared_view = access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
         view["sharing"] == "shared"

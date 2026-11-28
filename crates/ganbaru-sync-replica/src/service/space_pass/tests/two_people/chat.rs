@@ -511,7 +511,6 @@ async fn recreated_without_project(
 /// A modified client of a guest with full access recreates the channel and its conversation
 /// under no project, with a later clock than Alice's: her replica keeps both in their project.
 #[test]
-#[ignore = "the recreate applies until the engine step adds the authorship rule for channel and conversation Creates"]
 fn a_full_access_channel_guest_cannot_take_the_channel_out_of_its_project_by_recreating_it() {
     block_on(|| async {
         let relay = start_relay().await;

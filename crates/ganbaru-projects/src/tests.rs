@@ -157,6 +157,7 @@ mod structure;
 mod sync_keys;
 mod task_bulk;
 mod task_completion;
+mod task_copy;
 mod task_lifecycle;
 mod task_reminders;
 mod task_summaries;

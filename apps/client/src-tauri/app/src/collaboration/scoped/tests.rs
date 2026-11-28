@@ -299,14 +299,14 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, true).await;
     let runtime = SyncRuntime::default();
-    let released = ShareableScopes::released();
+    let pages_only = ShareableScopes::for_tests(&[ScopeKind::NotesPage]);
     assert_eq!(
         share(
             &pool,
             &runtime,
             &project("p9"),
             &person(1),
-            &released,
+            &pages_only,
             ChildSpaces::closed()
         )
         .await
@@ -319,7 +319,7 @@ async fn share_refuses_kinds_the_build_does_not_open_before_anything_else() {
             &runtime,
             &project("p1"),
             &person(1),
-            &released,
+            &pages_only,
             ChildSpaces::closed()
         )
         .await
@@ -786,7 +786,7 @@ async fn restricting_keeps_a_child_in_its_founded_mode_and_refuses_what_is_not_a
             &project("p9"),
             true,
             &person(1),
-            &ShareableScopes::released(),
+            &ShareableScopes::for_tests(&[ScopeKind::NotesPage]),
             ChildSpaces::closed()
         )
         .await

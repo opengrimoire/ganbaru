@@ -1,5 +1,6 @@
 <script lang="ts">
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import { Temporal } from "@js-temporal/polyfill";
   import CalendarDays from "@lucide/svelte/icons/calendar-days";
   import Check from "@lucide/svelte/icons/check";
@@ -141,6 +142,9 @@
   const theme = getTheme();
   const preferences = getPreferences();
   const context = getProjectListTableContext();
+  const editAccess = getProjectEditAccessContext();
+  /** Archived tasks, and every task of a project the viewer cannot edit, show their values without editing them. */
+  const locked = $derived(Boolean(task.archivedAt) || !editAccess.of(task.projectId).tasks);
   const FLOATING_PANEL_GAP = 6;
   /** Cell panels sit directly on the cell edge, which is the visible boundary of a table cell. */
   const CELL_PANEL_GAP = 0;
@@ -505,7 +509,7 @@
     <button
       type="button"
       data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-      disabled={Boolean(task.archivedAt)}
+      disabled={locked}
       aria-label={status?.name ?? t("projects.list.status")}
       data-app-tooltip-disabled="true"
       aria-haspopup="menu"
@@ -554,7 +558,7 @@
     <button
       type="button"
       data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-      disabled={Boolean(task.archivedAt)}
+      disabled={locked}
       aria-label={selectedPriorityLabel}
       data-app-tooltip-disabled="true"
       aria-haspopup="menu"
@@ -600,7 +604,7 @@
       </span>
     {/if}
   {:else if column === "assignee"}
-    <ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="cell" disabled={Boolean(task.archivedAt)} />
+    <ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="cell" disabled={locked} />
   {:else if column === "reviewer"}
     <!-- Task reviewers are planned; the cell stays empty until a task can name one. -->
   {:else if column === "start" || column === "due"}
@@ -614,7 +618,7 @@
         bind:this={dateTriggerEl}
         type="button"
         data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-        disabled={Boolean(task.archivedAt)}
+        disabled={locked}
         aria-label={dateButtonText(dateValue, timeValue, emptyDateLabel)}
         data-app-tooltip-disabled="true"
         aria-haspopup="dialog"
@@ -789,7 +793,7 @@
               class="min-h-9 min-w-0 flex-1 resize-y rounded border border-transparent bg-transparent px-1 py-1 outline-none"
               aria-label={customField.name}
               placeholder={t("projects.customFields.emptyValue")}
-              disabled={Boolean(task.archivedAt)}
+              disabled={locked}
               onblur={(event) => { void saveCustomFieldText(customField, event.currentTarget.value, event.currentTarget); }}
               onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
             ></textarea>
@@ -800,7 +804,7 @@
             class="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-foreground outline-none transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
             placeholder={t("projects.customFields.emptyValue")}
             title={customDisplayValue}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onblur={(event) => { void saveCustomFieldText(customField, event.currentTarget.value, event.currentTarget); }}
             onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
           />
@@ -820,7 +824,7 @@
           class="relative z-10 h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-foreground outline-none transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
           placeholder={t("projects.customFields.emptyValue")}
           title={customDisplayValue}
-          disabled={Boolean(task.archivedAt) || numericSaving}
+          disabled={locked || numericSaving}
           aria-busy={numericSaving}
           onblur={(event) => { void saveFormattedNumber(customField, event.currentTarget); }}
           onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
@@ -832,7 +836,7 @@
           <Checkbox
             {checked}
             label={customField.name}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onChange={(next) => { void saveCustomFieldCheckbox(customField, next); }}
           />
         </label>
@@ -847,7 +851,7 @@
             )}
             aria-haspopup="dialog"
             aria-expanded={customFieldPanelOpen}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onclick={() => { customFieldPanelOpen = !customFieldPanelOpen; }}
           >
             <CalendarDays size={13} strokeWidth={1.75} class="shrink-0" />
@@ -858,7 +862,7 @@
               type="button"
               class="relative z-10 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
               aria-label={t("projects.detail.clearDate", customField.name)}
-              disabled={Boolean(task.archivedAt)}
+              disabled={locked}
               onclick={() => { void saveCustomFieldDate(customField, null); }}
             >
               <X size={13} strokeWidth={1.75} />
@@ -905,7 +909,7 @@
             )}
             aria-haspopup="menu"
             aria-expanded={customFieldPanelOpen}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             title={customDisplayValue}
             onclick={() => { customFieldPanelOpen = !customFieldPanelOpen; }}
           >

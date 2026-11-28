@@ -970,7 +970,7 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
         &runtime,
         &project,
         &own,
-        &ShareableScopes::released(),
+        &ShareableScopes::for_tests(&[ScopeKind::NotesPage]),
         ChildSpaces::released(),
         &[],
     )

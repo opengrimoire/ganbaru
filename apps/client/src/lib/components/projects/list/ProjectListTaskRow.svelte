@@ -1,5 +1,6 @@
 <script lang="ts">
   import CollectionRow from "$lib/components/collections/CollectionRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
   import CollectionExpandToggle from "$lib/components/collections/CollectionExpandToggle.svelte";
   import CollectionSelectionCheckbox from "$lib/components/collections/CollectionSelectionCheckbox.svelte";
@@ -166,6 +167,8 @@
   /** The Open button shows only its label on the mobile shell, where it has no room for the side panel icon. */
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const context = getProjectListTableContext();
+  const editAccess = getProjectEditAccessContext();
+  const editable = $derived(editAccess.of(task.projectId).tasks);
 
   /** Save the edited title; an empty title is not allowed, so the field falls back to the saved one. */
   function commitTitle(event: FocusEvent & { currentTarget: HTMLInputElement }): void {
@@ -204,7 +207,7 @@
   <CollectionRow template={gridTemplate} minWidth={gridMinWidth} gutter={context?.gutter} divider={false} selected={selectedTaskId === task.id}
     role="group"
     aria-label={task.title}
-    {draggable}
+    draggable={draggable && editable}
     onpointerdown={(event) => onPointerDown?.(event)}
     onpointerup={(event) => onPointerUp?.(event)}
     onpointercancel={(event) => onPointerCancel?.(event)}
@@ -234,7 +237,7 @@
         value={task.title}
         aria-label={t("projects.detail.titleLabel")}
         placeholder={t("projects.detail.titlePlaceholder")}
-        disabled={Boolean(task.archivedAt)}
+        disabled={Boolean(task.archivedAt) || !editable}
         onblur={commitTitle}
         onkeydown={handleTitleKeydown}
       />

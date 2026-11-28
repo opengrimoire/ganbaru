@@ -1,11 +1,13 @@
 //! The scope kinds that may be shared.
 //!
 //! A kind joins the list only when its domain is ready to replicate inside a shared space. A
-//! release build shares Notes pages: a forged Create of a comment, thread, or suggestion under
-//! another person's key is held, since the row's key commits to its creator. Notes folders stay
-//! closed, because a folder row references its project and no space carries projects, and
-//! projects and Chat channels and conversations wait for their own milestones. Both the command layer
-//! that creates an invitation and the acceptance of a received one check the same list.
+//! release build shares Notes pages and projects: a forged Create of a comment, thread,
+//! suggestion, or task history row under another person's key is held, since the row's key
+//! commits to its creator, and a project share keeps external working folders, reminders, and
+//! the Focus playlist, environment, and blocker choices personal. Notes folders stay closed,
+//! because a folder row references its project, which a folder share does not carry, and Chat
+//! channels and conversations wait for their own milestone. Both the command layer that creates
+//! an invitation and the acceptance of a received one check the same list.
 
 use ganbaru_sync_contracts::ScopeKind;
 
@@ -15,7 +17,8 @@ compile_error!(
 );
 
 /// The scope kinds a release build may share.
-pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[ScopeKind::NotesPage];
+pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] =
+    &[ScopeKind::NotesPage, ScopeKind::Project];
 
 /// The scope kinds this build offers and accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +135,15 @@ mod tests {
             GapEffect::Availability,
         ),
         (
+            "an earlier share adopted into a project is linked only by its space parent entry, \
+             which child enrollment, the child space count, and the access view do not read: a \
+             project member's device never enrolls in it through the project, stopping the \
+             project's share is not refused for it (its inherited grants end on its next mirror \
+             pass, like any removal from the parent), and the access view does not show it \
+             inside the project",
+            GapEffect::Availability,
+        ),
+        (
             "a person with both a direct and an inherited grant whom the parent removes has the \
              direct grant ended once the mirror has removed the inherited one, a bounded number \
              of mirror passes later",
@@ -158,14 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn a_release_shares_notes_pages_alone() {
+    fn a_release_shares_notes_pages_and_projects_alone() {
         let released = ShareableScopes::released();
         for kind in ScopeKind::ALL {
             assert_eq!(
                 released.allows(kind),
-                kind == ScopeKind::NotesPage,
-                "{kind:?}: a folder references its project, which no space carries, and the other \
-                 kinds wait for their milestones"
+                matches!(kind, ScopeKind::NotesPage | ScopeKind::Project),
+                "{kind:?}: a folder references its project, which a folder share does not carry, \
+                 and the Chat kinds wait for their milestone"
             );
         }
     }

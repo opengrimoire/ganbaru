@@ -53,7 +53,7 @@ describe("share dialog text", () => {
     const { summary } = collaboration.share;
     for (const effect of EARLIER_SHARE_EFFECTS) expectPhrase(summary.earlier[effect]);
     for (const text of [summary.earlier.joinsAlone, summary.earlier.joinedAlone]) expectPhrase(text);
-    for (const text of [summary.notShared, summary.earlierHeading]) expectPhrase(text);
+    for (const text of [summary.notShared, summary.cleared, summary.earlierHeading]) expectPhrase(text);
   });
 
   it.each(catalogs)("puts the names and counts into the summary and status lines in %s", (_language, collaboration) => {

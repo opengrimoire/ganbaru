@@ -5,6 +5,7 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn, type MaybePromise } from "$lib/utils";
   import type { ProjectSection } from "$lib/projects/types";
@@ -69,6 +70,9 @@
   const { t } = getLocalization();
 
   const disabled = $derived(Boolean(section.hiddenAt || section.archivedAt));
+  const editAccess = getProjectEditAccessContext();
+  /** Sections and their names belong to the project, which only its managers change. */
+  const editable = $derived(editAccess.of(section.projectId).structure);
   const collapseLabel = $derived(
     section.collapsed
       ? t("projects.actions.expandSection", section.name)
@@ -80,12 +84,12 @@
 <div
   class={cn(
     "project-list-divider project-list-sticky-row group/section-header grid min-h-(--collection-table-row-height) items-center px-1",
-    canDrag && "cursor-grab active:cursor-grabbing",
+    canDrag && editable && "cursor-grab active:cursor-grabbing",
   )}
   style={`grid-template-columns: ${gridTemplate}; min-width: ${gridMinWidth};`}
   role="group"
   aria-label={section.name}
-  draggable={canDrag}
+  draggable={canDrag && editable}
   onpointerdown={onPointerDown}
   onpointerup={onPointerUp}
   onpointercancel={onPointerCancel}
@@ -132,7 +136,7 @@
         data-list-section-drag-source="true"
         class="min-h-7 min-w-0 flex-1 bg-transparent text-[0.866667rem] font-semibold disabled:text-muted-foreground"
         aria-label={t("projects.list.sectionName")}
-        {disabled}
+        disabled={disabled || !editable}
         oninput={(event) => onDraftChange(event.currentTarget.value)}
         onkeydown={(event) => {
           if (event.key === "Enter") {
@@ -141,7 +145,7 @@
           }
         }}
       />
-      {#if draftSaveable}
+      {#if draftSaveable && editable}
         <button
           type="button"
           class="flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-card px-2 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -150,6 +154,7 @@
           {t("common.save")}
         </button>
       {/if}
+      {#if editable}
       <div class="relative" data-section-options-root="true">
       <button
         type="button"
@@ -204,6 +209,7 @@
         </div>
       {/if}
       </div>
+      {/if}
     </div>
   </div>
 </div>

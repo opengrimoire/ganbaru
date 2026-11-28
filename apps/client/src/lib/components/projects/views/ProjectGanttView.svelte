@@ -18,6 +18,7 @@
   import { ProjectDependencyCascadeController, type ProjectDependencyCascadeFailure } from "$lib/projects/scheduling/dependency-cascade-controller.svelte";
   import type { ProjectSection, ProjectStatus, ProjectTask } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import { cn } from "$lib/utils";
 
   let {
@@ -38,6 +39,8 @@
 
   const projects = useProjects();
   const { t } = getLocalization();
+  const editAccessContext = getProjectEditAccessContext();
+  const tasksEditable = $derived(editAccessContext.of(projects.selectedProjectId).tasks);
 
   const cascade = new ProjectDependencyCascadeController(() => projects.selectedProjectId, (preview) => projects.applyDependencyCascade(preview));
   $effect(() => {
@@ -118,7 +121,7 @@
     row: ProjectGanttRow,
     interaction: ProjectGanttDateInteraction,
   ): void {
-    if (row.task.archivedAt || ganttDatePendingTaskId) return;
+    if (row.task.archivedAt || !tasksEditable || ganttDatePendingTaskId) return;
     const track = ganttTrackForPointer(event);
     if (!track || ganttTimeline.totalDays <= 0) return;
     event.preventDefault();
@@ -289,7 +292,7 @@
               <button
                 type="button"
                 class="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[0.733333rem] font-medium hover:bg-accent disabled:opacity-60"
-                disabled={cascade.loading || cascade.applying || !projects.selectedProjectId}
+                disabled={cascade.loading || cascade.applying || !projects.selectedProjectId || !tasksEditable}
                 aria-busy={cascade.loading || undefined}
                 onclick={() => { void cascade.review(); }}
               >
@@ -471,7 +474,7 @@
                                   style={percentStyle(row.markerPercent)}
                                   aria-label={t("projects.actions.openTaskDetails", row.task.title)}
                                   title={`${row.task.title} / ${row.startDate}`}
-                                  disabled={Boolean(row.task.archivedAt) || ganttDatePendingTaskId === row.task.id}
+                                  disabled={Boolean(row.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === row.task.id}
                                   onpointerdown={(event) => startGanttDateDrag(event, row, "move")}
                                   onpointermove={updateGanttDateDrag}
                                   onpointerup={(event) => { void commitGanttDateDrag(event, row); }}
@@ -483,7 +486,7 @@
                                   type="button"
                                   class="absolute top-1/2 z-20 h-6 w-3 -translate-x-1/2 -translate-y-1/2 rounded border border-background/80 bg-foreground/20 hover:bg-foreground/35 disabled:cursor-not-allowed disabled:opacity-40"
                                   style={ganttResizeHandleStyle(row, "start")}
-                                  disabled={Boolean(row.task.archivedAt) || ganttDatePendingTaskId === row.task.id}
+                                  disabled={Boolean(row.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === row.task.id}
                                   aria-label={t("projects.actions.resizeGanttTaskStart", row.task.title)}
                                   title={t("projects.actions.resizeGanttTaskStart", row.task.title)}
                                   onpointerdown={(event) => startGanttDateDrag(event, row, "resize-start")}
@@ -501,7 +504,7 @@
                                   style={ganttBarStyle(row)}
                                   aria-label={t("projects.actions.openTaskDetails", row.task.title)}
                                   title={`${row.task.title} / ${ganttDateRangeLabel(row.startDate, row.endDate)}`}
-                                  disabled={Boolean(row.task.archivedAt) || ganttDatePendingTaskId === row.task.id}
+                                  disabled={Boolean(row.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === row.task.id}
                                   onpointerdown={(event) => startGanttDateDrag(event, row, "move")}
                                   onpointermove={updateGanttDateDrag}
                                   onpointerup={(event) => { void commitGanttDateDrag(event, row); }}
@@ -514,7 +517,7 @@
                                   type="button"
                                   class="absolute top-1/2 z-20 h-6 w-3 -translate-x-1/2 -translate-y-1/2 rounded border border-background/80 bg-foreground/20 hover:bg-foreground/35 disabled:cursor-not-allowed disabled:opacity-40"
                                   style={ganttResizeHandleStyle(row, "end")}
-                                  disabled={Boolean(row.task.archivedAt) || ganttDatePendingTaskId === row.task.id}
+                                  disabled={Boolean(row.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === row.task.id}
                                   aria-label={t("projects.actions.resizeGanttTaskEnd", row.task.title)}
                                   title={t("projects.actions.resizeGanttTaskEnd", row.task.title)}
                                   onpointerdown={(event) => startGanttDateDrag(event, row, "resize-end")}
@@ -581,7 +584,7 @@
                                     style={percentStyle(subtaskRow.markerPercent)}
                                     aria-label={t("projects.actions.openTaskDetails", subtaskRow.task.title)}
                                     title={`${subtaskRow.task.title} / ${subtaskRow.startDate}`}
-                                    disabled={Boolean(subtaskRow.task.archivedAt) || ganttDatePendingTaskId === subtaskRow.task.id}
+                                    disabled={Boolean(subtaskRow.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === subtaskRow.task.id}
                                     onpointerdown={(event) => startGanttDateDrag(event, subtaskRow, "move")}
                                     onpointermove={updateGanttDateDrag}
                                     onpointerup={(event) => { void commitGanttDateDrag(event, subtaskRow); }}
@@ -593,7 +596,7 @@
                                     type="button"
                                     class="absolute top-1/2 z-20 h-6 w-3 -translate-x-1/2 -translate-y-1/2 rounded border border-background/80 bg-foreground/20 hover:bg-foreground/35 disabled:cursor-not-allowed disabled:opacity-40"
                                     style={ganttResizeHandleStyle(subtaskRow, "start")}
-                                    disabled={Boolean(subtaskRow.task.archivedAt) || ganttDatePendingTaskId === subtaskRow.task.id}
+                                    disabled={Boolean(subtaskRow.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === subtaskRow.task.id}
                                     aria-label={t("projects.actions.resizeGanttTaskStart", subtaskRow.task.title)}
                                     title={t("projects.actions.resizeGanttTaskStart", subtaskRow.task.title)}
                                     onpointerdown={(event) => startGanttDateDrag(event, subtaskRow, "resize-start")}
@@ -611,7 +614,7 @@
                                     style={ganttBarStyle(subtaskRow)}
                                     aria-label={t("projects.actions.openTaskDetails", subtaskRow.task.title)}
                                     title={`${subtaskRow.task.title} / ${ganttDateRangeLabel(subtaskRow.startDate, subtaskRow.endDate)}`}
-                                    disabled={Boolean(subtaskRow.task.archivedAt) || ganttDatePendingTaskId === subtaskRow.task.id}
+                                    disabled={Boolean(subtaskRow.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === subtaskRow.task.id}
                                     onpointerdown={(event) => startGanttDateDrag(event, subtaskRow, "move")}
                                     onpointermove={updateGanttDateDrag}
                                     onpointerup={(event) => { void commitGanttDateDrag(event, subtaskRow); }}
@@ -624,7 +627,7 @@
                                     type="button"
                                     class="absolute top-1/2 z-20 h-6 w-3 -translate-x-1/2 -translate-y-1/2 rounded border border-background/80 bg-foreground/20 hover:bg-foreground/35 disabled:cursor-not-allowed disabled:opacity-40"
                                     style={ganttResizeHandleStyle(subtaskRow, "end")}
-                                    disabled={Boolean(subtaskRow.task.archivedAt) || ganttDatePendingTaskId === subtaskRow.task.id}
+                                    disabled={Boolean(subtaskRow.task.archivedAt) || !tasksEditable || ganttDatePendingTaskId === subtaskRow.task.id}
                                     aria-label={t("projects.actions.resizeGanttTaskEnd", subtaskRow.task.title)}
                                     title={t("projects.actions.resizeGanttTaskEnd", subtaskRow.task.title)}
                                     onpointerdown={(event) => startGanttDateDrag(event, subtaskRow, "resize-end")}

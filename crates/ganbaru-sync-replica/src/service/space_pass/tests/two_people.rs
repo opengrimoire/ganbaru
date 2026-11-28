@@ -11,6 +11,7 @@
 #[cfg(desktop)]
 mod chat;
 mod notes;
+mod projects;
 
 use super::*;
 use crate::authority;
@@ -766,7 +767,7 @@ async fn enroll(
     alice.save(&records).await;
     assert_eq!(
         alice.access(space, &bob_key).await.devices,
-        vec![BOB.to_string()]
+        vec![bob.device.host.device_id().expect("device id")]
     );
     // Once the log enrolls the device and no grant is due, a repeat sends nothing.
     assert_eq!(

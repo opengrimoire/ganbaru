@@ -6,6 +6,7 @@ use super::*;
 use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_projects::ProjectTaskUpdate;
+use ganbaru_projects::task_copy::{ProjectTaskCopy, ProjectTaskCopyRequest};
 use ganbaru_sync::manifest::vault::projects::{
     CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, FIELDS_TABLE, PRIMARY_FOLDERS_TABLE, SECTIONS_TABLE,
     TASKS_TABLE, VIEWS_TABLE,
@@ -380,4 +381,43 @@ async fn personal_and_binding_tasks_take_only_this_person() {
             "{task}"
         );
     }
+}
+
+/// Copies a personal task assigned to a member and to someone the shared project does not
+/// count into the shared project, as person `who`.
+async fn copy_into_shared(who: u8) -> Result<ProjectTaskCopy, String> {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    insert_identity(&pool, who).await;
+    for assignee in [4, 9] {
+        sqlx::query(
+            "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
+             VALUES (?1, ?2, 'assignee-' || ?2)",
+        )
+        .bind(format!("{PRIVATE}-task"))
+        .bind(person(assignee).contact_id())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let request = ProjectTaskCopyRequest {
+        task_id: format!("{PRIVATE}-task"),
+        project_id: SHARED.to_string(),
+        section_id: None,
+        status_id: None,
+    };
+    crate::projects::task_copy::copy_task(&pool, &request).await
+}
+
+#[tokio::test]
+async fn a_copy_needs_edit_tasks_under_the_destination_and_keeps_its_members_only() {
+    for viewer_or_commenter in [1, 2] {
+        assert_eq!(
+            copy_into_shared(viewer_or_commenter).await,
+            Err(NOT_PERMITTED.into()),
+            "person {viewer_or_commenter}"
+        );
+    }
+    let copy = copy_into_shared(3).await.expect("an editor copies");
+    assert_eq!(copy.dropped_assignees, vec![person(9).contact_id()]);
 }

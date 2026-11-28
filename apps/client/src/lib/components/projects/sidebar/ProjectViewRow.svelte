@@ -37,6 +37,7 @@
     lifted = false,
     onPointerDown,
     onOpenInNewTab = undefined,
+    editable = true,
   }: {
     view: ProjectView;
     active: boolean;
@@ -62,6 +63,8 @@
     onPointerDown: (event: PointerEvent, row: HTMLElement) => void;
     /** Opens the view in a new workspace tab; leaving it out hides the gesture and the menu entry. */
     onOpenInNewTab?: (intent: OpenInNewTabIntent) => void;
+    /** Whether the viewer may rename, move, or remove the view, which belongs to the project its managers change. */
+    editable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -111,6 +114,7 @@
   }
 
   function beginRename(): void {
+    if (!editable) return;
     closeMenu();
     nameDraft = projectViewLabel(t, view);
     editing = true;
@@ -241,6 +245,7 @@
           <span>{t("titleBar.tab.openInNewTab")}</span>
         </button>
       {/if}
+      {#if editable}
       <button type="button" role="menuitem" class="menu-item" onclick={beginRename}>
         <Pencil />
         <span>{t("projects.sidebar.renameView")}</span>
@@ -269,15 +274,18 @@
         <ArrowDown />
         <span>{t("projects.sidebar.moveViewDown")}</span>
       </button>
+      {/if}
       <button type="button" role="menuitem" class="menu-item" onclick={() => runMenuAction(() => onToggleStar(!starred))}>
         <Star class={starred ? "fill-current text-primary" : undefined} />
         <span>{starred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span>
       </button>
-      <div class="menu-separator" aria-hidden="true"></div>
-      <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => runMenuAction(onRemove)}>
-        <Trash2 />
-        <span>{t("projects.sidebar.removeView")}</span>
-      </button>
+      {#if editable}
+        <div class="menu-separator" aria-hidden="true"></div>
+        <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => runMenuAction(onRemove)}>
+          <Trash2 />
+          <span>{t("projects.sidebar.removeView")}</span>
+        </button>
+      {/if}
     </div>
   </div>
 {/if}

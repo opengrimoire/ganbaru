@@ -173,32 +173,54 @@ pub(crate) async fn require_assignable(
     person_id: &str,
 ) -> Result<(), String> {
     let person_id = person_id.trim();
-    let own = own_person(pool).await?.map(|own| own.contact_id());
+    let assignable = assignable_people(pool, TASKS_TABLE, task_id.trim()).await?;
+    if assignable.iter().any(|assignable| assignable == person_id) {
+        Ok(())
+    } else {
+        Err(NOT_ASSIGNABLE.to_string())
+    }
+}
+
+/// The contact ids of the people a task under project `project_id` may be assigned, by the
+/// rules of [`require_assignable`].
+pub(crate) async fn assignable_in_project(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Vec<String>, String> {
+    assignable_people(pool, PROJECTS_TABLE, project_id.trim()).await
+}
+
+/// The contact ids of the people a task living with row `key` of `table` may be assigned: this
+/// person for a personal row or a space still binding, the active members for a shared one.
+async fn assignable_people(
+    pool: &SqlitePool,
+    table: TableId,
+    key: &str,
+) -> Result<Vec<String>, String> {
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
         .await
         .map_err(|error| format!("open Projects assignee check: {error}"))?;
     let home = Resolver::new()
-        .resolve_materialized(&engine, &mut conn, TASKS_TABLE, task_id.trim())
+        .resolve_materialized(&engine, &mut conn, table, key)
         .await
         .map_err(|error| format!("resolve Projects space: {error}"))?;
     drop(conn);
-    let assignable = match home {
-        Home::Personal | Home::Pending(_) => own.as_deref() == Some(person_id),
-        Home::Space(space) => members_of_space(pool, &space, now_ms())
+    match home {
+        Home::Personal | Home::Pending(_) => Ok(own_person(pool)
+            .await?
+            .map(|own| own.contact_id())
+            .into_iter()
+            .collect()),
+        Home::Space(space) => Ok(members_of_space(pool, &space, now_ms())
             .await
             .map_err(|error| format!("read Projects space access: {error}"))?
             .iter()
-            .any(|member| {
-                member.status == MemberStatus::Active && member.person.contact_id() == person_id
-            }),
-        Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
-    };
-    if assignable {
-        Ok(())
-    } else {
-        Err(NOT_ASSIGNABLE.to_string())
+            .filter(|member| member.status == MemberStatus::Active)
+            .map(|member| member.person.contact_id())
+            .collect()),
+        Home::Unresolved(_) => Err(UNRESOLVED.to_string()),
     }
 }
 

@@ -54,6 +54,12 @@ fn now_ms() -> i64 {
     i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
 }
 
+/// Whether a forged operation ending in `state` stays off the replica: held, or waiting behind
+/// an earlier forged operation of the same chain that is held when `blocked`.
+fn refused(state: &str, blocked: bool) -> bool {
+    state == "held" || (blocked && state == "waiting")
+}
+
 /// One dial a device made over the network: who dialed, the endpoints and certificate it
 /// asked for, what it sent, and the answer it got, when one came.
 #[derive(Clone, Debug)]

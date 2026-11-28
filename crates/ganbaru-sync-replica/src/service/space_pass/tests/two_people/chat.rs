@@ -350,24 +350,57 @@ async fn alice_keeps_the_project(alice: &Person) {
     );
 }
 
-/// A guest who manages the channel cannot move it.
+/// One write a modified client of the guest forges in the channel space.
+#[derive(Clone, Debug)]
+enum Forgery {
+    /// Files the channel and its conversation under the project `Field`, or under none.
+    Move(Field),
+    /// Renames Alice's project.
+    RenameProject,
+    /// Creates a project row.
+    CreateProject,
+}
+
+/// A guest who manages the channel cannot write project rows or move the channel. Alice holds
+/// the first forged operation, so the project writes go first here and the moves first in the
+/// full-access test, and each kind is judged once.
 #[test]
 fn a_channel_guest_cannot_move_the_channel_or_write_project_rows() {
     let managing = capabilities(&[Capabilities::MANAGE_CHANNELS, Capabilities::COMMENT]);
-    block_on(|| guest_cannot_move_the_channel(managing));
+    block_on(move || {
+        guest_cannot_move_the_channel(
+            managing,
+            vec![
+                Forgery::RenameProject,
+                Forgery::CreateProject,
+                Forgery::Move(Field::Text(OTHER_PROJECT.to_owned())),
+                Forgery::Move(Field::Null),
+            ],
+        )
+    });
 }
 
 /// A guest with full access to the channel cannot move it either: only the owner moves a
 /// channel between projects.
 #[test]
 fn a_full_access_channel_guest_cannot_move_the_channel_or_write_project_rows() {
-    block_on(|| guest_cannot_move_the_channel(Capabilities::ALL));
+    block_on(|| {
+        guest_cannot_move_the_channel(
+            Capabilities::ALL,
+            vec![
+                Forgery::Move(Field::Text(OTHER_PROJECT.to_owned())),
+                Forgery::Move(Field::Null),
+                Forgery::RenameProject,
+                Forgery::CreateProject,
+            ],
+        )
+    });
 }
 
-/// A modified client of a guest holding `granted` moves the channel and its conversation to
-/// Alice's other project, clears their project, and creates a project row in the channel
-/// space: none of it lands on Alice's replica, while his honest rename does.
-async fn guest_cannot_move_the_channel(granted: Capabilities) {
+/// A modified client of a guest holding `granted` forges `forgeries` in order, each operation
+/// continuing the one before: none of it lands on Alice's replica, while his honest rename
+/// does.
+async fn guest_cannot_move_the_channel(granted: Capabilities, forgeries: Vec<Forgery>) {
     let relay = start_relay().await;
     let network = Network::default();
     let (inviter, bob, parent) = join_channel(&network, &relay, granted).await;
@@ -398,65 +431,59 @@ async fn guest_cannot_move_the_channel(granted: Capabilities) {
         "a channel stays in its project"
     );
 
+    // Once Alice holds a forged operation, the later ones wait behind it and never apply.
     let mut chain = None;
-    for project in [Field::Text(OTHER_PROJECT.to_owned()), Field::Null] {
-        let state = forge(
-            alice,
-            &bob,
-            space,
-            &mut chain,
-            vec![
-                group_write(
-                    CONVERSATIONS_TABLE,
-                    CONVERSATION,
-                    conversation_group::PROJECT,
-                    vec![project.clone()],
-                ),
-                group_write(
-                    CHANNELS_TABLE,
-                    CHANNEL,
-                    channel_group::PROJECT,
-                    vec![project.clone()],
-                ),
-            ],
-        )
-        .await;
+    let mut blocked = false;
+    for forgery in forgeries {
+        let (changes, table, row) = match &forgery {
+            Forgery::Move(project) => (
+                vec![
+                    group_write(
+                        CONVERSATIONS_TABLE,
+                        CONVERSATION,
+                        conversation_group::PROJECT,
+                        vec![project.clone()],
+                    ),
+                    group_write(
+                        CHANNELS_TABLE,
+                        CHANNEL,
+                        channel_group::PROJECT,
+                        vec![project.clone()],
+                    ),
+                ],
+                CHANNELS_TABLE,
+                CHANNEL,
+            ),
+            Forgery::RenameProject => (
+                vec![group_write(
+                    PROJECTS_TABLE,
+                    "shared",
+                    project_group::NAME,
+                    vec![Field::Text("Forged".to_owned())],
+                )],
+                PROJECTS_TABLE,
+                "shared",
+            ),
+            Forgery::CreateProject => {
+                let mut project = sealed_create(&alice.device, PROJECTS_TABLE, "shared").await;
+                project.row = RowKey::new(FORGED_PROJECT).expect("row key");
+                (vec![project], PROJECTS_TABLE, FORGED_PROJECT)
+            }
+        };
+        let state = forge(alice, &bob, space, &mut chain, changes).await;
         assert!(
-            state == "held" || denied(alice, space, CHANNELS_TABLE, CHANNEL).await,
-            "Alice's replica neither holds nor denies the move to {project:?}: {state}"
+            refused(&state, blocked) || denied(alice, space, table, row).await,
+            "Alice's replica neither holds nor denies {forgery:?}: {state}"
         );
+        if !blocked {
+            assert_eq!(state, "held", "the first forged operation is held");
+        }
+        blocked |= state == "held";
         alice_keeps_the_project(alice).await;
+        assert_eq!(project_name(&alice.device, "shared").await, "shared");
+        assert_eq!(alice.device.count("projects", FORGED_PROJECT).await, 0);
     }
-
-    let state = forge(
-        alice,
-        &bob,
-        space,
-        &mut chain,
-        vec![group_write(
-            PROJECTS_TABLE,
-            "shared",
-            project_group::NAME,
-            vec![Field::Text("Forged".to_owned())],
-        )],
-    )
-    .await;
-    assert!(
-        state == "held" || denied(alice, space, PROJECTS_TABLE, "shared").await,
-        "Alice's replica neither holds nor denies the project rename: {state}"
-    );
-    assert_eq!(project_name(&alice.device, "shared").await, "shared");
-
-    let mut project = sealed_create(&alice.device, PROJECTS_TABLE, "shared").await;
-    project.row = RowKey::new(FORGED_PROJECT).expect("row key");
-    let state = forge(alice, &bob, space, &mut chain, vec![project]).await;
-    assert!(
-        state == "held" || denied(alice, space, PROJECTS_TABLE, FORGED_PROJECT).await,
-        "Alice's replica neither holds nor denies the project create: {state}"
-    );
-    assert_eq!(alice.device.count("projects", FORGED_PROJECT).await, 0);
     assert!(!holds(&bob, parent).await);
-    alice_keeps_the_project(alice).await;
 }
 
 /// How many operations in `space` stay held on `device`.
@@ -493,7 +520,10 @@ fn deleting_the_project_of_a_shared_channel_ends_it_for_the_guest() {
         })
         .await;
         settle(alice, &bob).await;
-        assert_eq!(bob.device.count("chat_conversations", CONVERSATION).await, 0);
+        assert_eq!(
+            bob.device.count("chat_conversations", CONVERSATION).await,
+            0
+        );
         assert_eq!(held_operations(&alice.device, space).await, 0);
         assert_eq!(held_operations(&bob.device, space).await, 0);
     });

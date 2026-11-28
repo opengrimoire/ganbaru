@@ -1580,7 +1580,9 @@ fn notes_page_share_member_cannot_move_the_page_to_another_project() {
         assert_eq!(page_denials(alice, space).await, 0);
         assert_eq!(page_title(&alice.device).await, "Retitled");
 
-        let mut denials = 0;
+        // Each forged operation continues the one before, so once Alice holds one, the later
+        // one waits behind it and never applies either.
+        let mut blocked = false;
         for project in [
             ganbaru_sync_contracts::Field::Text(OTHER_PROJECT.to_owned()),
             ganbaru_sync_contracts::Field::Null,
@@ -1594,12 +1596,11 @@ fn notes_page_share_member_cannot_move_the_page_to_another_project() {
                 project.clone(),
             )
             .await;
-            let denied = page_denials(alice, space).await;
             assert!(
-                state == "held" || denied > denials,
-                "Alice's replica neither holds nor denies the move to {project:?}: {state}"
+                refused(&state, blocked),
+                "Alice's replica does not hold the move to {project:?}: {state}"
             );
-            denials = denied;
+            blocked |= state == "held";
             assert_eq!(
                 page_project(&alice.device).await.as_deref(),
                 Some(NOTES_PROJECT),

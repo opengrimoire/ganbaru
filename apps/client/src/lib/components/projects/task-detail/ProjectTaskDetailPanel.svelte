@@ -72,6 +72,7 @@
   import ProjectTaskDetailDescriptionSection from "./ProjectTaskDetailDescriptionSection.svelte";
   import ProjectTaskDetailDependenciesSection from "./ProjectTaskDetailDependenciesSection.svelte";
   import ProjectTaskDetailFooter from "./ProjectTaskDetailFooter.svelte";
+  import ProjectTaskMoveDialog from "./ProjectTaskMoveDialog.svelte";
   import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectTaskDetailHeader from "./ProjectTaskDetailHeader.svelte";
   import ProjectTaskDetailHistorySection from "./ProjectTaskDetailHistorySection.svelte";
@@ -143,6 +144,8 @@
   let detailError = $state<string | null>(null);
   let detailScrollContainer: HTMLDivElement | undefined = $state();
   let discardCloseConfirmOpen = $state(false);
+  /** The task the move dialog moves into another project, or null while the dialog is closed. */
+  let movingTask = $state<ProjectTask | null>(null);
   let datePickerTarget: DetailDateTarget | null = $state(null);
   let customFieldDatePickerTarget = $state<string | null>(null);
   let pendingTaskOpenId = $state<string | null>(null);
@@ -1516,11 +1519,15 @@
             dirty={detailCanSubmit}
             onArchive={archiveTaskFromDetail}
             onRestore={restoreTaskFromDetail}
+            onMove={selectedTask && !selectedTask.parentTaskId ? (task) => { movingTask = task; } : undefined}
           />
         {/if}
       </form>
     </div>
     </div>
+    {#if movingTask}
+      <ProjectTaskMoveDialog task={movingTask} onClose={() => { movingTask = null; }} />
+    {/if}
     {#if discardCloseConfirmOpen}
       <ConfirmDialog
         title={draftMode ? t("projects.detail.discardDraftTitle") : t("calendar.view.discardUnsavedTitle")}

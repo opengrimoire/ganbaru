@@ -5,8 +5,9 @@
 //! the roots in `sync_scopes` directly. Both read the values the seal is about to publish, so
 //! new rows and their new parents resolve. A change seals when both walks agree on the space
 //! being sealed and the row's recorded home, if any, is that space too. A change under a
-//! pending scope waits for its bind, a change of another space waits for that space's seal,
-//! and a change whose walks disagree, do not resolve, or move its row across spaces is refused
+//! pending scope waits for its bind, a change under a root the device holds back waits for the
+//! root's bind or release, see [`crate::Engine::hold_root`], a change of another space waits
+//! for that space's seal, and a change whose walks disagree, do not resolve, or move its row across spaces is refused
 //! and reported. Every refused or waiting change keeps its capture, except a change of a space
 //! whose selected chain removed the local device: no seal can carry it, so its capture is
 //! consumed and counted.
@@ -27,7 +28,7 @@ use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
 use crate::merge;
 use crate::scope::{self, Home, Overlay, Resolver, Unresolved, column_position};
 use crate::visibility::RowRef;
-use crate::{Engine, SpaceContext, SyncError};
+use crate::{Engine, SpaceContext, SyncError, bind};
 
 /// Where one resolved home places a change, from the point of view of a seal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,8 @@ enum Place {
     Space(SpaceId),
     /// A recorded scope root that is not bound yet.
     Pending(SpaceId),
+    /// A root the device holds back until its bind applies or it is released.
+    Held,
     /// No home: the walk is malformed, or the personal space is not recorded.
     Unresolved,
 }
@@ -52,16 +55,24 @@ pub(crate) struct Firewall {
     open: bool,
     /// Spaces whose selected chain removed the local device: their captures can never seal.
     removed: BTreeSet<SpaceId>,
+    /// Rows of root tables the device holds back, see [`crate::Engine::hold_root`].
+    held: BTreeSet<RowRef>,
 }
 
 impl Firewall {
     /// The firewall of a seal into `ctx.space`.
-    pub(crate) async fn load(conn: &mut SqliteConnection, ctx: &SpaceContext) -> SyncResult<Self> {
+    pub(crate) async fn load(
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Self> {
+        let held = bind::held_rows(engine, conn).await?;
         Ok(Self {
             space: ctx.space,
             personal: scope::personal_space(conn).await?,
-            open: scope::all_personal(conn).await?,
+            open: held.is_empty() && scope::all_personal(conn).await?,
             removed: removed_spaces(conn).await?,
+            held,
         })
     }
 
@@ -114,10 +125,12 @@ impl Firewall {
                     .resolve_planned(engine, conn, &overlay, change.table, key)
                     .await?,
             );
-            let walked = self.place(walk(engine, conn, Some(&overlay), change.table, key).await?);
+            let walked = self
+                .walk(engine, conn, Some(&overlay), change.table, key)
+                .await?;
             let recorded = merge::row_home(conn, change.table, key).await?;
             let refusal = match (resolved, walked) {
-                (Place::Pending(_), _) | (_, Place::Pending(_)) => {
+                (Place::Pending(_) | Place::Held, _) | (_, Place::Pending(_) | Place::Held) => {
                     report.pending_scope_rows += 1;
                     left.push(change);
                     continue;
@@ -206,7 +219,9 @@ impl Firewall {
         let overlay = Overlay::from_changes(changes);
         for change in changes {
             let key = change.row.as_str();
-            let walked = self.place(walk(engine, conn, Some(&overlay), change.table, key).await?);
+            let walked = self
+                .walk(engine, conn, Some(&overlay), change.table, key)
+                .await?;
             let recorded = merge::row_home(conn, change.table, key).await?;
             let home = Place::Space(self.space);
             // A row with sync state stops the walk at its recorded home, so the parent its
@@ -246,7 +261,10 @@ impl Firewall {
         let home = match planned_step(engine, overlay, table, key, true)? {
             Step::Home(home) => home,
             Step::Parent((parent, parent_key)) => {
-                walk(engine, conn, Some(overlay), parent, &parent_key).await?
+                return Ok(Some(
+                    self.walk(engine, conn, Some(overlay), parent, &parent_key)
+                        .await?,
+                ));
             }
             Step::Unplanned => return Ok(None),
         };
@@ -292,39 +310,46 @@ fn keep_captures(consumed: &mut Vec<(i64, String)>, changes: &[Change]) {
     consumed.retain(|(table, key)| !kept.contains(&(*table, key.as_str())));
 }
 
-/// The home of a row by the separate walk: a recorded scope root first, then the row's
-/// recorded home, and for a row the seal creates, the parent its planned values name. It reads
-/// no retained version, so it does not share the resolver's reading of merge state.
-async fn walk(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    overlay: Option<&Overlay>,
-    table: TableId,
-    key: &str,
-) -> SyncResult<Home> {
-    let mut passed = BTreeSet::new();
-    let mut at: RowRef = (table, key.to_string());
-    for _ in 0..MAX_SCOPE_DEPTH {
-        if !passed.insert(at.clone()) {
-            return Ok(Home::Unresolved(Unresolved::Cycle));
+impl Firewall {
+    /// Where a row lives by the separate walk: a recorded scope root first, then a root the
+    /// device holds back, then the row's recorded home, and for a row the seal creates, the
+    /// parent its planned values name. It reads no retained version, so it does not share the
+    /// resolver's reading of merge state.
+    async fn walk(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        overlay: Option<&Overlay>,
+        table: TableId,
+        key: &str,
+    ) -> SyncResult<Place> {
+        let mut passed = BTreeSet::new();
+        let mut at: RowRef = (table, key.to_string());
+        for _ in 0..MAX_SCOPE_DEPTH {
+            if !passed.insert(at.clone()) {
+                return Ok(Place::Unresolved);
+            }
+            let (table, key) = (at.0, at.1.as_str());
+            if let Some(home) = scope_root(engine, conn, table, key).await? {
+                return Ok(self.place(home));
+            }
+            if self.held.contains(&at) {
+                return Ok(Place::Held);
+            }
+            if let Some(space) = merge::row_home(conn, table, key).await? {
+                return Ok(Place::Space(space));
+            }
+            let Some(overlay) = overlay.filter(|overlay| overlay.contains(table, key)) else {
+                return Ok(Place::Unresolved);
+            };
+            match planned_step(engine, overlay, table, key, false)? {
+                Step::Home(home) => return Ok(self.place(home)),
+                Step::Parent(parent) => at = parent,
+                Step::Unplanned => return Ok(self.place(Home::Personal)),
+            }
         }
-        let (table, key) = (at.0, at.1.as_str());
-        if let Some(home) = scope_root(engine, conn, table, key).await? {
-            return Ok(home);
-        }
-        if let Some(space) = merge::row_home(conn, table, key).await? {
-            return Ok(Home::Space(space));
-        }
-        let Some(overlay) = overlay.filter(|overlay| overlay.contains(table, key)) else {
-            return Ok(Home::Unresolved(Unresolved::Missing));
-        };
-        match planned_step(engine, overlay, table, key, false)? {
-            Step::Home(home) => return Ok(home),
-            Step::Parent(parent) => at = parent,
-            Step::Unplanned => return Ok(Home::Personal),
-        }
+        Ok(Place::Unresolved)
     }
-    Ok(Home::Unresolved(Unresolved::TooDeep))
 }
 
 /// The home a recorded scope root gives a row of a root table, `None` for any other row.

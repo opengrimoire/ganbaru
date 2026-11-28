@@ -528,7 +528,13 @@ impl Judge {
         }
         // The key names its creator, so a create under a key another person minted is refused
         // whether or not the writer saw that person's row: the check reads only the operation.
-        if creates_under_another_key(table, change, &person.id) {
+        if creates_under_another_key(table, change, &person.id)
+            || (!self.personal
+                && crate::bind::creates_root_of_another(
+                    engine, conn, self.space, change, &person.id,
+                )
+                .await?)
+        {
             return Ok(Some(CREATOR_KEY));
         }
         // Other people's rows cascade from the row, so deleting it outright takes the rule's

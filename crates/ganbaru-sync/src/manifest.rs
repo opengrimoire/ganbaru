@@ -99,6 +99,7 @@ pub const SYNC_TABLES: &[&str] = &[
 pub const SYNC_LOCAL_TABLES: &[&str] = &[
     "sync_anchor_marks",
     "sync_baseline_verdicts",
+    "sync_held_roots",
     "sync_restated_groups",
     "sync_released_marks",
     "sync_space_joins",

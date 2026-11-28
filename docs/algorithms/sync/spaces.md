@@ -18,6 +18,7 @@ A row's home is resolved from the scope rules of the manifest, as described unde
 A captured change seals into a space only when its row lives there. The seal resolves the home of every planned change twice, once with the resolver over merge state and once by a separate walk over the recorded homes and scope roots, both reading the values the seal is about to publish. A change seals when both agree on the space being sealed and the recorded home, if any, is that space.
 
 - A change under a pending scope keeps its capture until the bind settles, so it never seals into the parent space.
+- A change under a root its device holds back keeps its capture until a bind of the root applies or the person releases it, see [Fresh roots](#fresh-roots).
 - A change of another space keeps its capture for that space's seal.
 - A change whose walks disagree, do not resolve, or would move its row across spaces is refused and reported.
 
@@ -41,14 +42,22 @@ When a chain reselection drops a bind that had already applied, the rows it move
 
 ## Binds
 
-The anchor of a space sequences a bind with cutoffs: the applied sequence of every writer of the space at that moment. It refuses a bind whose root does not live in the space, whose child space charter does not match, whose space or root another bind already names, or whose space is four levels below the personal space. The founding device writes the child's signed charter to its writer folder before it proposes the bind, so a founding interrupted after the bind sequenced resumes from that charter, and one interrupted before it is dropped and founds again.
+The anchor of a space sequences a bind with cutoffs: the applied sequence of every writer of the space at that moment. It refuses a bind whose root neither lives in the space nor is a fresh root, whose child space charter does not match, whose space or root another bind already names, or whose space is four levels below the personal space. The founding device writes the child's signed charter to its writer folder before it proposes the bind, so a founding interrupted after the bind sequenced resumes from that charter, and one interrupted before it is dropped and founds again.
 
 Every replica settles a bind the same way, once it has applied the log's operations through the cutoffs:
 
 1. Row changes it applied past the cutoffs are rolled back, so the bind is judged on the state at the cutoffs.
-2. A bind whose root did not live in the space then, or whose charter does not match, is void and moves nothing.
+2. A bind whose root did not live in the space then and is not a fresh root, or whose charter does not match, is void and moves nothing.
 3. Otherwise the scope becomes active and every row that resolves through the root is re-homed into the bound space. The versions those rows carry become base versions there: every version written in the bound space supersedes them.
 4. The rolled back operations apply again against the settled homes.
+
+### Fresh roots
+
+A private channel or direct conversation shared with chosen people binds into its child space before any of its rows seal into the parent. Its device holds the root from its creation (`Engine::hold_root`, device-local and emptied by snapshot copies): every row that walks to it keeps its capture, so no seal of another space carries it. A child space bind whose root did not live in the space at its cutoffs is fresh when its root key, of the creator-bound form, commits to the person who owned the space at the bind's revision; the anchor also requires that it holds no row of the root in any space. That reads only the signed log, so every replica settles it alike, whether or not it ever saw the root. A fresh bind activates the scope and releases the hold, and the root's rows then seal into the bound space. A refused bind leaves the rows held until the person retries or releases them, after which they seal into the parent.
+
+- A later Create of the root in the parent by a writer that saw the bind is held as invalid, and one by a writer that did not is skipped past its cutoff, on members of the bound space and on replicas outside it alike.
+- In a shared space, a Create of the space's own root under a creator-bound key that does not commit to its writer's person is denied, so nobody creates a fresh root in its space but its creator. The rule reads only the change and the space's scope, so a member that joined without the parent's log judges it the same way.
+- Founding stays on the owner's anchor device; a fresh root created on another device has no path to the anchor yet. A void fresh bind cannot be retried with the same root, since its space is taken.
 
 ### Baseline
 

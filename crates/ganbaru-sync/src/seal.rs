@@ -785,7 +785,7 @@ impl Sealer {
             )
             .await?;
         // Containment holds for what is sealed, after the write rules dropped what they deny.
-        Firewall::load(conn, ctx)
+        Firewall::load(engine, conn, ctx)
             .await?
             .verify(engine, conn, &changes)
             .await?;
@@ -1081,7 +1081,7 @@ async fn route(
     report: &mut SealReport,
 ) -> SyncResult<()> {
     let changes = std::mem::take(&mut planned.changes);
-    planned.changes = Firewall::load(conn, ctx)
+    planned.changes = Firewall::load(engine, conn, ctx)
         .await?
         .route(engine, conn, changes, &mut planned.consumed, report)
         .await?;

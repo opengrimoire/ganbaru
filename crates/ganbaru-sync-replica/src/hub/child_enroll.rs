@@ -210,7 +210,7 @@ fn holds_requester(
 /// Whether a parent of the shared space `ctx`, when the hub holds it among `contexts`, removed
 /// `device_id` or is removing it, so a child checkpoint never reaches a device its parent let go
 /// before the anchor carried the removal into the child. A space adopted into a project answers
-/// to both the parent its charter names and the project its space parent entry names.
+/// to the parent its charter names and to the project, see [`Engine::parents_of_device`].
 pub(crate) async fn parent_lets_go(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -219,18 +219,10 @@ pub(crate) async fn parent_lets_go(
     device_id: &str,
 ) -> Result<bool, String> {
     let read = |error: ganbaru_sync::SyncError| format!("read sync authorization: {error}");
-    let Some(charter) = engine.charter(conn, ctx).await.map_err(read)? else {
-        return Ok(false);
-    };
-    let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
-        return Ok(false);
-    };
-    let mut parents = vec![parent];
-    if let Some(link) = engine.space_parent(conn, ctx).await.map_err(read)?
-        && link.parent != parent
-    {
-        parents.push(link.parent);
-    }
+    let parents = engine
+        .parents_of_device(conn, ctx, device_id)
+        .await
+        .map_err(read)?;
     for parent in parents {
         let Some(parent) = contexts.iter().find(|held| held.space == parent) else {
             continue;

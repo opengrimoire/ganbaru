@@ -15,7 +15,7 @@ use ganbaru_sync_contracts::{
     WriterPublicKey,
 };
 use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::hooks::Notices;
@@ -298,15 +298,26 @@ pub async fn adopted_children(
     conn: &mut SqliteConnection,
     parent: SpaceId,
 ) -> SyncResult<Vec<AdoptedChild>> {
+    Ok(adopted_by_parent(conn)
+        .await?
+        .remove(&parent)
+        .unwrap_or_default())
+}
+
+/// The spaces of [`adopted_children`] for every parent at once, keyed by the parent, each list
+/// ascending by space id. A pass over many shared spaces reads this once instead of resolving
+/// every log for each parent.
+pub async fn adopted_by_parent(
+    conn: &mut SqliteConnection,
+) -> SyncResult<BTreeMap<SpaceId, Vec<AdoptedChild>>> {
     let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT space_id FROM sync_spaces
-         WHERE kind = 'shared' AND charter IS NOT NULL AND space_id <> ?
+         WHERE kind = 'shared' AND charter IS NOT NULL
          ORDER BY space_id",
     )
-    .bind(parent.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
-    let mut adopted = Vec::new();
+    let mut adopted: BTreeMap<SpaceId, Vec<AdoptedChild>> = BTreeMap::new();
     for space in spaces {
         let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("space id length"))?;
         let Some(selection) = crate::authorization::select(conn, space).await? else {
@@ -315,7 +326,8 @@ pub async fn adopted_children(
         let Some(link) = selection
             .state
             .parent_link()
-            .filter(|link| link.parent == parent)
+            .filter(|link| link.parent != space)
+            .cloned()
         else {
             continue;
         };
@@ -325,7 +337,7 @@ pub async fn adopted_children(
         let Some(charter) = installed_charter(conn, space).await? else {
             continue;
         };
-        adopted.push(AdoptedChild {
+        adopted.entry(link.parent).or_default().push(AdoptedChild {
             space,
             membership: link.membership,
             charter_digest: charter.hash(),

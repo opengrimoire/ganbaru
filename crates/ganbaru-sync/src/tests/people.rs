@@ -1875,6 +1875,155 @@ fn stopping_the_parent_share_ends_what_an_adopted_space_inherited() {
     });
 }
 
+/// A guest the earlier share admitted itself who also joined the project that adopted it keeps
+/// the share when the project removes them: the anchor removes none of their devices there, a
+/// checkpoint still answers to the share alone, and they keep writing at their own level. A
+/// member who reached the share only through the project leaves with the project's removal.
+#[test]
+fn a_project_removal_leaves_a_direct_guest_of_an_adopted_space_in_place() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 615).await;
+        let owner = anchor_device_key(&person());
+        let mut parent = Shared::found(&mut anchor, PROJECT, 71).await;
+        parent.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let mut child = Shared::found(&mut anchor, "project-adopted", 72).await;
+        child.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
+        let space = child.ctx.space;
+        let edit = AccessLevel::CanEdit.capabilities();
+
+        let visitor = guest(0x79);
+        let visitor_key = visitor.public_key();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&visitor_key, edit, None),
+        )
+        .await
+        .unwrap();
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&visitor, 0),
+            person_device(&visitor, "visitor-laptop", 0, 134),
+        )
+        .await
+        .unwrap();
+        let member = guest(0x7a);
+        let member_key = member.public_key();
+        for (holder, device, tls) in [
+            (&visitor, "visitor-laptop", 134),
+            (&member, "member-laptop", 135),
+        ] {
+            propose_in_child(
+                &mut anchor,
+                &mut parent,
+                &owner,
+                admit(&holder.public_key(), edit, None),
+            )
+            .await
+            .unwrap();
+            propose_in_child(
+                &mut anchor,
+                &mut parent,
+                &device_key(holder, 0),
+                person_device(holder, device, 0, tls),
+            )
+            .await
+            .unwrap();
+        }
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            space_parent(parent.ctx.space, SpaceMembership::Inherit),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 2);
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &device_key(&member, 0),
+            person_device(&member, "member-laptop", 0, 135),
+        )
+        .await
+        .unwrap();
+
+        for holder in [&visitor_key, &member_key] {
+            propose_in_child(&mut anchor, &mut parent, &owner, remove_person(holder))
+                .await
+                .unwrap();
+        }
+        let child_ctx = child.ctx.clone();
+        assert_eq!(
+            anchor
+                .engine
+                .removed_in_parent(&mut anchor.conn, &child_ctx)
+                .await
+                .unwrap(),
+            vec!["member-laptop".to_string()],
+            "only the device that came in through the project follows its removal"
+        );
+        let charter_parent = anchor.ctx.space;
+        assert_eq!(
+            anchor
+                .engine
+                .parents_of_device(&mut anchor.conn, &child_ctx, "visitor-laptop")
+                .await
+                .unwrap(),
+            vec![charter_parent],
+            "the project no longer governs the direct guest's device"
+        );
+        assert_eq!(
+            anchor
+                .engine
+                .parents_of_device(&mut anchor.conn, &child_ctx, "member-laptop")
+                .await
+                .unwrap(),
+            vec![charter_parent, parent.ctx.space]
+        );
+
+        let ended = mirror(&mut anchor, &mut child).await.unwrap();
+        assert!(!ended.is_empty(), "the inherited grants end");
+        let after = *ended.last().unwrap();
+        assert_eq!(
+            person_row(&mut anchor, space, &visitor_key).await,
+            (Some(i64::from(edit.bits())), None, None),
+            "the direct grant stays"
+        );
+        let access = person_access_in(&mut anchor, &child_ctx, &visitor_key).await;
+        assert!(access.member);
+        assert_eq!(access.devices, vec!["visitor-laptop".to_string()]);
+        assert!(
+            crate::enforce::Judge::load(&mut anchor.conn, space, "visitor-laptop", after)
+                .await
+                .unwrap()
+                .grants(crate::manifest::scopes::Capability::EditTasks),
+            "the direct guest keeps writing at their level"
+        );
+        assert!(
+            !person_access_in(&mut anchor, &child_ctx, &member_key)
+                .await
+                .member,
+            "the project's own member leaves"
+        );
+    });
+}
+
+async fn person_access_in(
+    replica: &mut Replica,
+    ctx: &SpaceContext,
+    person: &PersonPublicKey,
+) -> PersonAccessView {
+    replica
+        .engine
+        .person_access(&mut replica.conn, ctx, person)
+        .await
+        .unwrap()
+        .expect("the space has a charter")
+}
+
 #[test]
 fn a_person_may_always_leave_and_the_owner_never_leaves_by_removal() {
     block_on(async {

@@ -42,7 +42,7 @@ use crate::records::{RecordExchange, RecordSession, peer_class};
 use crate::relay::{RelayCheckpoint, RelayTarget, fetch_relay_checkpoint};
 use crate::service::child_relay::OutgoingChildEnroll;
 use crate::service::host::SyncHost;
-use crate::service::join::{anchor_of, reported_head};
+use crate::service::join::{anchor_of, purge_held_space, purge_refusal_message, reported_head};
 use crate::service::{RELAY_LOOPBACK, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
 use ganbaru_contacts::PersonPublicKey;
@@ -55,8 +55,8 @@ use ganbaru_sync::{
 };
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceCertificate, DeviceKind, Digest32, Entry, PersonDevice, Proposal,
-    ProposalRejection, SignedProposal, SpaceId, SpaceMembership, sign_device_certificate,
-    sign_device_proposal, tls_fingerprint,
+    ProposalRejection, SignedProposal, SpaceId, SpaceKind, SpaceMembership,
+    sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -82,6 +82,9 @@ const LIST_INTERVAL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(10 * 60)
 };
+/// The failure an imported child gives when neither its charter nor its own log links it to the
+/// parent it was enrolled through, so it was removed again.
+const NOT_LINKED: &str = "child_not_linked";
 /// The longest wait a child grows to; each further attempt that does not succeed doubles the
 /// wait up to it.
 const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
@@ -105,9 +108,13 @@ impl Held {
     }
 
     /// How a failed step waits: a failure naming the error code that says the parent let this
-    /// device go or the space closed waits as a refusal, any other failure as a wait.
+    /// device go, the space closed, or the imported space is not linked to the parent waits as a
+    /// refusal, any other failure as a wait.
     fn of_failure(error: &str) -> Self {
-        if error.contains(MemberRefusal::Removed.code()) || error.contains(SPACE_CLOSED) {
+        if error.contains(MemberRefusal::Removed.code())
+            || error.contains(SPACE_CLOSED)
+            || error.contains(NOT_LINKED)
+        {
             Self::Refused
         } else {
             Self::Waiting
@@ -124,26 +131,52 @@ impl Held {
 
 /// When each child space may be asked for again and how many attempts in a row did not
 /// succeed, device-local and in memory only.
-#[derive(Default)]
 pub(in crate::service) struct ChildBackoff {
     until: BTreeMap<SpaceId, (Instant, u32)>,
     /// When each parent's anchor was last asked for the spaces adopted into the parent.
-    listed: BTreeMap<SpaceId, Instant>,
+    asked: BTreeMap<SpaceId, Instant>,
+    /// The spaces each parent's anchor last listed as adopted, with their charter digests,
+    /// kept until the next answer replaces them.
+    listed: BTreeMap<SpaceId, Vec<(SpaceId, Digest32)>>,
+    /// How often a parent's anchor is asked, [`LIST_INTERVAL`] outside unit tests of the
+    /// schedule.
+    list_interval: Duration,
+}
+
+impl Default for ChildBackoff {
+    fn default() -> Self {
+        Self {
+            until: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            list_interval: LIST_INTERVAL,
+        }
+    }
 }
 
 impl ChildBackoff {
     /// Whether the anchor of `parent` may be asked for its adopted spaces now, at most once
-    /// every [`LIST_INTERVAL`]; asking records the time.
+    /// every list interval; asking records the time.
     fn lists(&mut self, parent: SpaceId, now: Instant) -> bool {
         if self
-            .listed
+            .asked
             .get(&parent)
-            .is_some_and(|asked| now.saturating_duration_since(*asked) < LIST_INTERVAL)
+            .is_some_and(|asked| now.saturating_duration_since(*asked) < self.list_interval)
         {
             return false;
         }
-        self.listed.insert(parent, now);
+        self.asked.insert(parent, now);
         true
+    }
+
+    /// Keeps `children`, the anchor's latest answer for `parent`, in place of the one before.
+    fn remember_list(&mut self, parent: SpaceId, children: Vec<(SpaceId, Digest32)>) {
+        self.listed.insert(parent, children);
+    }
+
+    /// The spaces the anchor of `parent` last listed as adopted, empty before any answer.
+    fn listed_children(&self, parent: SpaceId) -> &[(SpaceId, Digest32)] {
+        self.listed.get(&parent).map_or(&[], Vec::as_slice)
     }
 
     fn waits(&self, child: SpaceId, now: Instant) -> bool {
@@ -234,6 +267,12 @@ async fn enroll_children<H: SyncHost>(
     let held: BTreeMap<SpaceId, &SpaceContext> =
         contexts.iter().map(|ctx| (ctx.space, ctx)).collect();
     let linked = linked_devices(personal).await?;
+    let mut adopted_by_parent = {
+        let mut conn = acquire(&personal.pool).await?;
+        local::adopted_by_parent(&mut conn)
+            .await
+            .map_err(|error| format!("read the spaces adopted into shared spaces: {error}"))?
+    };
     let mut wanted = Vec::new();
     for ctx in contexts {
         if ctx.space == personal.ctx.space {
@@ -255,10 +294,8 @@ async fn enroll_children<H: SyncHost>(
         let mut children = local::bound_children(&mut conn, ctx.space)
             .await
             .map_err(|error| format!("read the children of a shared space: {error}"))?;
-        let adopted = local::adopted_children(&mut conn, ctx.space)
-            .await
-            .map_err(|error| format!("read the spaces adopted into a shared space: {error}"))?;
         drop(conn);
+        let adopted = adopted_by_parent.remove(&ctx.space).unwrap_or_default();
         children.extend(adopted.into_iter().map(|adopted| BoundChild {
             space: adopted.space,
             membership: adopted.membership,
@@ -270,25 +307,27 @@ async fn enroll_children<H: SyncHost>(
             && backoff.lists(ctx.space, Instant::now())
         {
             match adopted_children(&link.transport, &ids_in(link, ctx.space)).await {
-                Ok(listed) => {
-                    children.extend(
-                        listed
-                            .into_iter()
-                            .filter(|(space, _)| !held.contains_key(space))
-                            .map(|(space, charter_digest)| BoundChild {
-                                space,
-                                membership: SpaceMembership::Inherit,
-                                charter_digest,
-                                chartered: false,
-                            }),
-                    );
-                }
+                Ok(listed) => backoff.remember_list(ctx.space, listed),
                 Err(error) => eprintln!(
                     "sync: list the spaces adopted into {}: {error}",
                     ctx.space.to_hex()
                 ),
             }
         }
+        // The last list stays between asks, so a child the anchor was not ready to admit
+        // retries on its own wait rather than on the list's.
+        children.extend(
+            backoff
+                .listed_children(ctx.space)
+                .iter()
+                .filter(|(space, _)| !held.contains_key(space))
+                .map(|(space, charter_digest)| BoundChild {
+                    space: *space,
+                    membership: SpaceMembership::Inherit,
+                    charter_digest: *charter_digest,
+                    chartered: false,
+                }),
+        );
         let mut seen = BTreeSet::new();
         for child in children {
             if child.space != ctx.space && !ended.contains(&child.space) && seen.insert(child.space)
@@ -524,7 +563,7 @@ async fn enroll<H: SyncHost>(
     let bytes = crate::checkpoint::fetch_checkpoint(transport, &ids_in(link, child))
         .await
         .map_err(|refusal| format!("fetch the child checkpoint: {refusal:?}"))?;
-    let imported = import(&with, &bytes, &charter).await?;
+    let imported = import(&with, parent, &bytes, &charter).await?;
     #[cfg(test)]
     cut::at(&cut::AFTER_IMPORT, child)?;
     confirm(with.personal, with.links, with.records, own, &imported).await?;
@@ -566,7 +605,7 @@ async fn enroll_over_relay<H: SyncHost>(
             .map_err(|error| format!("fetch the child checkpoint through the relay: {error}"))?;
         #[cfg(test)]
         cut::at(&cut::AFTER_RELAY_FETCH, child)?;
-        import(with, &bytes, &charter).await?;
+        import(with, parent, &bytes, &charter).await?;
         return Ok(Ok(true));
     }
     let Some(proposal) = sign_enrollment(with, kind, child, charter).await? else {
@@ -637,9 +676,14 @@ async fn sign_enrollment<H: SyncHost>(
 }
 
 /// Imports the child checkpoint `bytes` against the charter digest `charter` the parent's
-/// bind names, as the device the child's log enrolled, and returns the child's context.
+/// bind or the anchor's adopted list names, as the device the child's log enrolled, and returns
+/// the child's context. The imported child must be linked to `parent`, by a charter founded
+/// under it or by its own log's space parent entry. A digest from the adopted list is the
+/// anchor's word alone, so a child linked to neither is purged again and fails with
+/// [`NOT_LINKED`].
 async fn import<H: SyncHost>(
     with: &Enrolling<'_, '_, H>,
+    parent: &SpaceContext,
     bytes: &[u8],
     charter: &Digest32,
 ) -> Result<SpaceContext, String> {
@@ -647,7 +691,7 @@ async fn import<H: SyncHost>(
     let own = with.own;
     let now = now_ms()?;
     let mut conn = acquire(&personal.pool).await?;
-    personal
+    let ctx = personal
         .engine
         .import_checkpoint(
             &mut conn,
@@ -662,7 +706,45 @@ async fn import<H: SyncHost>(
         )
         .await
         .map(|imported| imported.ctx)
-        .map_err(|error| format!("import the child checkpoint: {error}"))
+        .map_err(|error| format!("import the child checkpoint: {error}"))?;
+    let read = |error: ganbaru_sync::SyncError| format!("read the imported child: {error}");
+    let founded_under = personal
+        .engine
+        .charter(&mut conn, &ctx)
+        .await
+        .map_err(read)?
+        .is_some_and(|charter| {
+            matches!(charter.charter.kind, SpaceKind::Shared { parent: founded, .. } if founded == parent.space)
+        });
+    let adopted_into = personal
+        .engine
+        .space_parent(&mut conn, &ctx)
+        .await
+        .map_err(read)?
+        .is_some_and(|link| link.parent == parent.space);
+    drop(conn);
+    if founded_under || adopted_into {
+        return Ok(ctx);
+    }
+    purge_held_space(
+        &personal.pool,
+        &personal.engine,
+        &personal.files,
+        &own.device_id,
+        ctx.space,
+    )
+    .await?
+    .map_err(|refusal| {
+        format!(
+            "purge an unlinked child: {}",
+            purge_refusal_message(refusal)
+        )
+    })?;
+    Err(format!(
+        "{NOT_LINKED}: space {} is not linked to {}",
+        ctx.space.to_hex(),
+        parent.space.to_hex()
+    ))
 }
 
 /// Confirms the join of the imported child `ctx` while it is joining: exchanges records with
@@ -739,9 +821,34 @@ async fn confirm<H: SyncHost>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Held, MAX_BACKOFF, grown};
-    use ganbaru_sync_contracts::ProposalRejection;
-    use std::time::Duration;
+    use super::{ChildBackoff, Held, MAX_BACKOFF, grown};
+    use ganbaru_sync_contracts::{ProposalRejection, SpaceId};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_listed_child_retries_on_its_own_wait_between_list_asks() {
+        let mut backoff = ChildBackoff {
+            list_interval: Duration::from_secs(600),
+            ..ChildBackoff::default()
+        };
+        let parent = SpaceId::from_bytes([1; 16]);
+        let child = SpaceId::from_bytes([2; 16]);
+        let digest = [3; 32];
+        let start = Instant::now();
+        assert!(backoff.lists(parent, start));
+        assert!(backoff.listed_children(parent).is_empty());
+        backoff.remember_list(parent, vec![(child, digest)]);
+        backoff.hold(child, start, Held::Waiting);
+        let first_wait = Held::Waiting.first_wait();
+        let retry = start + first_wait + Duration::from_secs(1);
+        assert!(!backoff.lists(parent, retry));
+        assert_eq!(backoff.listed_children(parent), &[(child, digest)]);
+        assert!(!backoff.waits(child, retry));
+        let next = start + Duration::from_secs(601);
+        assert!(backoff.lists(parent, next));
+        backoff.remember_list(parent, Vec::new());
+        assert!(backoff.listed_children(parent).is_empty());
+    }
 
     #[test]
     fn a_wait_doubles_with_each_attempt_up_to_the_bound() {
@@ -762,6 +869,10 @@ mod tests {
         assert_eq!(Held::of_failure("space_closed"), Held::Refused);
         assert_eq!(
             Held::of_failure("fetch the child checkpoint: Refused(\"member_removed\")"),
+            Held::Refused
+        );
+        assert_eq!(
+            Held::of_failure("child_not_linked: space 01 is not linked to 02"),
             Held::Refused
         );
         assert_eq!(Held::of_failure("connection reset"), Held::Waiting);

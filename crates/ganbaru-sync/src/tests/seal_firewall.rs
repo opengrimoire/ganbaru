@@ -18,13 +18,17 @@ use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
     device_key, enroll_entry, install_bound_charter, quoted, rank, test_charter,
 };
+use super::write_rules::{CONVERSATION, conversation_sql};
 use crate::manifest::vault::calendar::EVENTS_TABLE;
+use crate::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
 use crate::manifest::vault::{projects, quick_notes};
 use crate::merge::{self, Batch};
 use crate::seal::{SealReport, SealSlot};
 use crate::{SpaceContext, SyncError, SyncResult, sql};
 
 const PROJECT_B: &str = "project-b";
+/// The channel [`conversation_sql`] creates.
+const CHANNEL: &str = "channel-shared";
 
 /// A shared space of the replica's vault rooted at a project, with the replica's device
 /// enrolled and a writer of its own.
@@ -595,6 +599,136 @@ fn seal_does_not_hold_a_change_that_names_a_kept_row_with_sync_state() {
             Some(replica.ctx.space)
         );
     });
+}
+
+/// Deleting the project of a channel shared through its own space cascades to the channel and
+/// its conversation. Whichever of the two spaces seals first, the channel space seals their
+/// tombstones, so its members drop them too.
+#[test]
+fn seal_carries_a_cascade_across_spaces_in_either_seal_order() {
+    for project_first in [true, false] {
+        block_on(async {
+            let mut replica = Replica::new(0, 409).await;
+            let mut project = Shared::found(&mut replica, PROJECT, 140).await;
+            project.root(&mut replica, PROJECT, "active").await;
+            let root = ScopeRoot {
+                kind: ScopeKind::ChatChannel,
+                key: RowKey::new(CHANNEL).unwrap(),
+            };
+            let mut channel = Shared::found_root(&mut replica, root, 150).await;
+            replica
+                .exec(&format!(
+                    "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+                     VALUES ('chat_channel', {channel}, X'{space}', 'active', 1);
+                     {}{}",
+                    project_sql(),
+                    conversation_sql(),
+                    channel = quoted(CHANNEL),
+                    space = hex(channel.ctx.space),
+                ))
+                .await;
+            replica.seal().await.unwrap();
+            project.seal(&mut replica).await;
+            channel.seal(&mut replica).await;
+            for (table, key) in [
+                (CHANNELS_TABLE, CHANNEL),
+                (CONVERSATIONS_TABLE, CONVERSATION),
+            ] {
+                assert_eq!(
+                    row_space(&mut replica, table, key).await,
+                    Some(channel.ctx.space),
+                    "{key}"
+                );
+            }
+            let before = change_ops(&mut replica, channel.ctx.space).await;
+
+            replica
+                .exec(&format!(
+                    "DELETE FROM projects WHERE id = {}",
+                    quoted(PROJECT)
+                ))
+                .await;
+            let order = if project_first {
+                [&mut project, &mut channel]
+            } else {
+                [&mut channel, &mut project]
+            };
+            for shared in order {
+                let report = shared.seal(&mut replica).await;
+                assert!(report.invalid_rows.is_empty(), "{report:?}");
+            }
+
+            assert_eq!(replica.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+            assert!(change_ops(&mut replica, channel.ctx.space).await > before);
+            for (table, name, key) in [
+                (CHANNELS_TABLE, "chat_channels", CHANNEL),
+                (CONVERSATIONS_TABLE, "chat_conversations", CONVERSATION),
+            ] {
+                assert_eq!(
+                    replica
+                        .count(&format!(
+                            "SELECT COUNT(*) FROM {name} WHERE id = {}",
+                            quoted(key)
+                        ))
+                        .await,
+                    0,
+                    "project first {project_first}: {key} stays deleted"
+                );
+                assert_eq!(
+                    merge::row_state(&mut replica.conn, table, key)
+                        .await
+                        .unwrap(),
+                    Some(merge::RowState::Tombstoned),
+                    "project first {project_first}: {key} is tombstoned"
+                );
+                let sealed = space_changes(&mut replica, &channel.ctx)
+                    .await
+                    .into_iter()
+                    .rfind(|change| change.table == table && change.row.as_str() == key)
+                    .expect("the channel space seals the row");
+                assert_eq!(sealed.action, ChangeAction::Tombstone, "{key}");
+                if let Some(cause) = sealed.cause {
+                    assert_eq!(
+                        row_space(&mut replica, cause.table, cause.row.as_str()).await,
+                        Some(channel.ctx.space),
+                        "project first {project_first}: {key} names a cause of its own space"
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// Every change the operations of the space of `ctx` carry, in log order.
+async fn space_changes(replica: &mut Replica, ctx: &SpaceContext) -> Vec<Change> {
+    let mut known = VersionVector::new();
+    let mut changes = Vec::new();
+    loop {
+        let page = replica
+            .engine
+            .ops_after(&mut replica.conn, ctx, &known, 64 * 1024)
+            .await
+            .unwrap();
+        for bytes in &page.ops {
+            let envelope = Envelope::decode(bytes).unwrap();
+            known.advance(envelope.writer, envelope.seq);
+            if let Content::Changes(sealed) = envelope.operation().unwrap().content {
+                changes.extend(sealed);
+            }
+        }
+        if !page.more {
+            return changes;
+        }
+    }
+}
+
+/// Uppercase hexadecimal of a space id, for SQL blob literals.
+fn hex(space: SpaceId) -> String {
+    space
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect()
 }
 
 #[test]

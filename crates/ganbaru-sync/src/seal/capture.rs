@@ -191,10 +191,12 @@ pub(crate) fn existence_write(
 }
 
 /// The cause of each local deletion that a cascade from another deletion of the same seal
-/// explains. Deleted rows are linked by their cascading references to other deleted rows; the
-/// lowest row of each strongly connected component that links to no other component is a
-/// root, so a reference cycle deleted together has one. Every other deleted row names the
-/// lowest root it reaches.
+/// explains. Deleted rows are linked by their cascading references to other deleted rows of
+/// the same space; the lowest row of each strongly connected component that links to no other
+/// component is a root, so a reference cycle deleted together has one. Every other deleted row
+/// names the lowest root it reaches. A cascade across a space boundary leaves no cause: a cause
+/// in another space would name a row its members may not know, and each space then seals its
+/// deletions alike whichever space seals first.
 async fn local_causes(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -207,8 +209,12 @@ async fn local_causes(
         .enumerate()
         .map(|(index, row)| (*row, index))
         .collect();
-    let mut adjacency = Vec::with_capacity(rows.len());
+    let mut homes = Vec::with_capacity(rows.len());
     for row in &rows {
+        homes.push(merge::row_home(conn, row.0, &row.1).await?);
+    }
+    let mut adjacency = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
         let table = engine
             .manifest()
             .table(row.0)
@@ -218,6 +224,7 @@ async fn local_causes(
             .await?
             .into_iter()
             .filter_map(|target| position.get(&target.row).copied())
+            .filter(|&target| homes[target] == homes[index])
             .collect();
         adjacency.push(targets.into_iter().collect::<Vec<_>>());
     }

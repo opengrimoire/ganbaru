@@ -6,6 +6,7 @@ mod calendar;
 mod capture;
 mod chains;
 mod chat;
+mod chat_scope_rules;
 mod checkpoint;
 mod compaction;
 mod conformance;

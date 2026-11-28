@@ -93,14 +93,14 @@ async fn fixture() -> Replica {
 }
 
 /// Runs `sql` on `replica`, seals it, and returns the change sealed for row `key` of `table`.
-async fn sealed(replica: &mut Replica, sql: &str, table: TableId, key: &str) -> Change {
+pub(super) async fn sealed(replica: &mut Replica, sql: &str, table: TableId, key: &str) -> Change {
     replica.exec(sql).await;
     replica.seal().await.unwrap();
     last_change(replica, table, key).await
 }
 
 /// Records the shared space on `replica` with its root, `kind` row `key`, bound.
-async fn root(replica: &mut Replica, kind: &str, key: &str) {
+pub(super) async fn root(replica: &mut Replica, kind: &str, key: &str) {
     sqlx::query(
         "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
          VALUES (?, ?, 'shared', ?, 1) ON CONFLICT (space_id) DO NOTHING",
@@ -133,7 +133,7 @@ async fn judged(
     judged_with(replica, key, level.capabilities(), change).await
 }
 
-async fn judged_with(
+pub(super) async fn judged_with(
     replica: &mut Replica,
     key: PersonPublicKey,
     held: Capabilities,
@@ -312,6 +312,36 @@ fn only_the_owner_files_a_page_under_a_project_through_a_space_without_one() {
                 "{change:?}"
             );
         }
+    });
+}
+
+/// An editor of a shared folder creates a page in it, filed under the folder's project as the
+/// folder rules require.
+#[test]
+#[ignore = "folder shares are unreleased: the project filing rule denies this honest create until a folder space carries its folder's project, a prerequisite for releasing folders"]
+fn an_editor_of_a_shared_folder_creates_a_page_in_it() {
+    block_on(async {
+        let mut anchor = fixture().await;
+        let page = sealed(
+            &mut anchor,
+            &format!(
+                "INSERT INTO notes_pages
+                     (id, parent_type, folder_id, project_id, title, created_time,
+                      last_edited_time)
+                 VALUES ('page-in-folder', 'workspace', {folder}, {project}, 'Inside', {created},
+                         {created});",
+                folder = quoted(FOLDER),
+                project = quoted(PROJECT),
+                created = quoted(CREATED),
+            ),
+            PAGES_TABLE,
+            "page-in-folder",
+        )
+        .await;
+        root(&mut anchor, "notes_folder", FOLDER).await;
+        let editor = guest(0x87).public_key();
+        let denial = judged(&mut anchor, editor, AccessLevel::CanEdit, &page).await;
+        assert_eq!(denial, None);
     });
 }
 

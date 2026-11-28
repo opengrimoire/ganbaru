@@ -486,6 +486,64 @@ async fn guest_cannot_move_the_channel(granted: Capabilities, forgeries: Vec<For
     assert!(!holds(&bob, parent).await);
 }
 
+/// The Create of `id` in `table` that `device` sealed, filed under no project through the
+/// `project` group.
+async fn recreated_without_project(
+    device: &Device,
+    table: TableId,
+    id: &str,
+    project: GroupId,
+) -> Change {
+    let mut change = sealed_create(device, table, id).await;
+    let group = change
+        .groups
+        .iter_mut()
+        .find(|value| value.group == project)
+        .expect("the Create writes the project");
+    *group = GroupValue::new(
+        table,
+        project,
+        Value::new(vec![Field::Null]).expect("the value fits"),
+    );
+    change
+}
+
+/// A modified client of a guest with full access recreates the channel and its conversation
+/// under no project, with a later clock than Alice's: her replica keeps both in their project.
+#[test]
+#[ignore = "the recreate applies until the engine step adds the authorship rule for channel and conversation Creates"]
+fn a_full_access_channel_guest_cannot_take_the_channel_out_of_its_project_by_recreating_it() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, _) = join_channel(&network, &relay, Capabilities::ALL).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let changes = vec![
+            recreated_without_project(
+                &alice.device,
+                CONVERSATIONS_TABLE,
+                CONVERSATION,
+                conversation_group::PROJECT,
+            )
+            .await,
+            recreated_without_project(
+                &alice.device,
+                CHANNELS_TABLE,
+                CHANNEL,
+                channel_group::PROJECT,
+            )
+            .await,
+        ];
+        let state = forge(alice, &bob, space, &mut None, changes).await;
+        assert!(
+            state == "held" || denied(alice, space, CHANNELS_TABLE, CHANNEL).await,
+            "{state}"
+        );
+        alice_keeps_the_project(alice).await;
+    });
+}
+
 /// How many operations in `space` stay held on `device`.
 async fn held_operations(device: &Device, space: SpaceId) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")

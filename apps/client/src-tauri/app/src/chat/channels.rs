@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
-use ganbaru_chat::ids::{creator_bound_id, derived_creator_id, new_creator_id};
+use ganbaru_chat::ids::{creator_bound_id, new_creator_id};
 use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
 /// The local participant id of test vaults.
 #[cfg(test)]
@@ -258,12 +258,13 @@ impl NewConversationRows {
     /// The rows of the creator's direct conversation in `project_id` with the person whose
     /// participant id is `other_id`. The id is derived, so every device of the creator names
     /// the same conversation with that person.
+    #[cfg(desktop)]
     pub(crate) fn direct(local_id: &str, project_id: &str, other_id: &str) -> ChatResult<Self> {
         Ok(Self {
             local_id: local_id.to_string(),
             project_id: project_id.to_string(),
             channel_id: None,
-            conversation_id: derived_creator_id(
+            conversation_id: ganbaru_chat::ids::derived_creator_id(
                 CONVERSATION_ID_PREFIX,
                 local_id,
                 &["direct", project_id, other_id],

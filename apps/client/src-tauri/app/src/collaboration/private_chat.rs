@@ -555,7 +555,7 @@ async fn insert_held(
         .await
         .map_err(chat_refusal)?;
     Engine::vault()
-        .hold_root(&mut *transaction, &root, u64::try_from(now_ms).unwrap_or(0))
+        .hold_root(&mut transaction, &root, u64::try_from(now_ms).unwrap_or(0))
         .await
         .map_err(|error| CollaborationError::Failed(format!("hold the private rows: {error}")))?;
     transaction

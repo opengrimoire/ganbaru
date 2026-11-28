@@ -7,7 +7,9 @@ import type { NotesBlock, NotesBlockUpdate } from "$lib/notes/types";
 import {
   NOTES_CONFLICT_ERROR_MESSAGE_KEYS,
   notesBlockEditConflictView,
+  notesBlockTextViewIsEmpty,
   notesBlockUpdateText,
+  notesConflictErrorCanRetry,
   notesFieldConflictTitleKey,
   notesPropertyNameById,
   notesThreadStatusIsResolved,
@@ -16,7 +18,8 @@ import {
 } from "./presentation";
 
 function text(content: string) {
-  return { type: "text", plain_text: content, text: { content, link: null }, annotations: {}, href: null };
+  const annotations = { bold: false, italic: false, strikethrough: false, underline: false, code: false, color: "default" };
+  return { type: "text", plain_text: content, text: { content, link: null }, annotations, href: null };
 }
 
 function paragraph(content: string): NotesBlockUpdate {
@@ -72,13 +75,21 @@ describe("notes block edit conflict view", () => {
       mine: paragraph("Mine"),
       theirs: canonical("Theirs"),
     });
-    expect(view).toEqual({
+    expect(view).toMatchObject({
       blockId: "block",
       removed: false,
-      mine: "Mine",
-      theirs: "Theirs",
+      mine: { text: "Mine" },
+      theirs: { text: "Theirs" },
       choices: ["mine", "theirs", "both"],
     });
+    expect(view.mine.view?.richText?.map((run) => run.plain_text)).toEqual(["Mine"]);
+    expect(view.theirs?.view?.richText?.map((run) => run.plain_text)).toEqual(["Theirs"]);
+  });
+
+  it("shows a side without valid rich text as its plain text", () => {
+    const broken = { type: "paragraph", paragraph: { rich_text: [{ plain_text: "Odd" }] } } as unknown as NotesBlockUpdate;
+    const view = notesBlockEditConflictView({ blockId: "block", pageId: "page", kind: "text", mine: broken, theirs: canonical("Theirs") });
+    expect(view.mine).toEqual({ text: "Odd", view: null });
   });
 
   it("offers restoring or discarding for a block removed elsewhere, without keep both", () => {
@@ -99,10 +110,31 @@ const device = { deviceId: "device-a", deviceLabel: "Phone", ownDevice: false };
 const person = { name: "Ana", hue: 120, own: false };
 
 function fieldConflict(target: NotesConflictTarget, id: string, displayedFirst = true): NotesFieldConflict {
-  const shown = { version: `${id}-shown`, device, person, editedAtMs: 1, displayed: true, text: "Shown" };
-  const other = { version: `${id}-other`, device, person, editedAtMs: 2, displayed: false, text: "Other" };
-  return { target, id, versions: displayedFirst ? [shown, other] : [other, shown] };
+  const shown = { version: `${id}-shown`, device, person, editedAtMs: 1, displayed: true, text: "Shown", blockText: null };
+  const other = { version: `${id}-other`, device, person, editedAtMs: 2, displayed: false, text: "Other", blockText: null };
+  return { target, id, versions: displayedFirst ? [shown, other] : [other, shown], keepBoth: false };
 }
+
+describe("notes block text views", () => {
+  const empty = { richText: null, cells: null, caption: null };
+
+  it("reads a view without visible text as empty", () => {
+    expect(notesBlockTextViewIsEmpty(empty)).toBe(true);
+    expect(notesBlockTextViewIsEmpty({ ...empty, richText: [text("  ")] as never, cells: [[], [text("")]] as never })).toBe(true);
+  });
+
+  it("reads text in any part, and an equation, as visible", () => {
+    expect(notesBlockTextViewIsEmpty({ ...empty, cells: [[], [text("b")]] as never })).toBe(false);
+    expect(notesBlockTextViewIsEmpty({ ...empty, caption: [text("Caption")] as never })).toBe(false);
+    const equation = { type: "equation", plain_text: "", equation: { expression: "x" }, annotations: {}, href: null };
+    expect(notesBlockTextViewIsEmpty({ ...empty, richText: [equation] as never })).toBe(false);
+  });
+
+  it("offers a retry only for an unexpected failure", () => {
+    expect(notesConflictErrorCanRetry("failed")).toBe(true);
+    for (const code of ["resolved", "unfit", "changed"] as const) expect(notesConflictErrorCanRetry(code)).toBe(false);
+  });
+});
 
 describe("surfaced Notes conflicts", () => {
   it("names every target except a property value, whose card names the property", () => {
@@ -157,7 +189,7 @@ describe("surfaced Notes conflicts", () => {
 describe("notes conflict error messages", () => {
   const tEn: Translate = ((key, ...args) => translateFromPartialCatalog(en, key, ...args)) as Translate;
   const tEs: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, ...args)) as Translate;
-  const codes = ["resolved", "unfit", "failed"] as const;
+  const codes = ["resolved", "unfit", "changed", "failed"] as const;
 
   it("maps every resolution failure code to its own message", () => {
     expect(Object.keys(NOTES_CONFLICT_ERROR_MESSAGE_KEYS).sort()).toEqual([...codes].sort());

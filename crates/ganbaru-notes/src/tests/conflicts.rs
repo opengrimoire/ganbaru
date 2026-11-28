@@ -1,8 +1,8 @@
 use super::helpers::*;
 use crate::conflicts::{
-    NotesConflictChoice, NotesConflictError, NotesConflictResolution, NotesConflictTarget,
-    block_text_plain_text, conflicts_from_pool, property_value_text, resolve_from_pool,
-    write_version_tx,
+    NotesBlockTextChange, NotesConflictChoice, NotesConflictError, NotesConflictResolution,
+    NotesConflictTarget, block_text_plain_text, change_block_text_from_pool, conflicts_from_pool,
+    property_value_text, resolve_from_pool, write_version_tx,
 };
 use crate::people::NotesPersonLabel;
 use ganbaru_sync::DeviceNames;
@@ -474,5 +474,209 @@ fn a_discarded_mismatched_value_is_removed_and_a_matching_value_is_kept() {
 
         let refused = data_sources::settle_mismatched_value(&pool, PAGE_A, "score", true).await;
         assert!(refused.is_err());
+    });
+}
+
+/// Live blocks of the page in page order, with their type and stored text.
+async fn live_blocks(pool: &SqlitePool) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT id, type, text FROM notes_blocks
+         WHERE page_id = ? AND in_trash = 0 ORDER BY order_key, id",
+    )
+    .bind(PAGE_A)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+fn bold(text: &str) -> serde_json::Value {
+    let mut part = rich_text(text);
+    part["annotations"]["bold"] = json!(true);
+    part
+}
+
+async fn stored_text_value(pool: &SqlitePool) -> serde_json::Value {
+    serde_json::from_str(&stored_block(pool).await.1).unwrap()
+}
+
+fn change(
+    expected: serde_json::Value,
+    text: serde_json::Value,
+    insert: Vec<serde_json::Value>,
+    trash: Vec<String>,
+) -> NotesBlockTextChange {
+    NotesBlockTextChange {
+        page_id: PAGE_A.to_string(),
+        block_id: BLOCK_A.to_string(),
+        expected,
+        text,
+        insert,
+        trash,
+    }
+}
+
+#[test]
+fn keeping_both_versions_adds_the_other_as_a_formatted_block_right_after() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        writes::append_block_children(
+            &pool,
+            NoteAppendBlockChildren {
+                parent: page_parent(PAGE_A),
+                after: Some(BLOCK_A.to_string()),
+                children: vec![block(BLOCK_B, "paragraph", paragraph_payload("Below"))],
+            },
+        )
+        .await
+        .unwrap();
+        let current = stored_text_value(&pool).await;
+        let theirs = json!({ "rich_text": [bold("Their paragraph")] });
+
+        let outcome = change_block_text_from_pool(
+            &pool,
+            change(current.clone(), current.clone(), vec![theirs], Vec::new()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.before, current);
+        assert_eq!(outcome.after, current);
+        assert_eq!(outcome.inserted.len(), 1);
+        let blocks = live_blocks(&pool).await;
+        let ids: Vec<&str> = blocks.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ids, [BLOCK_A, outcome.inserted[0].as_str(), BLOCK_B]);
+        let (_, block_type, text) = &blocks[1];
+        assert_eq!(block_type, "paragraph");
+        let text: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(text["rich_text"][0]["annotations"]["bold"], json!(true));
+        assert_eq!(text["rich_text"][0]["plain_text"], json!("Their paragraph"));
+    });
+}
+
+#[test]
+fn undoing_a_choice_restores_the_text_and_trashes_the_added_blocks() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let original = stored_text_value(&pool).await;
+        let mine = json!({ "rich_text": [rich_text("Mine")] });
+        let theirs = json!({ "rich_text": [rich_text("Theirs")] });
+        let chosen = change_block_text_from_pool(
+            &pool,
+            change(original.clone(), mine.clone(), vec![theirs], Vec::new()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(chosen.after["rich_text"][0]["plain_text"], json!("Mine"));
+        assert_eq!(live_blocks(&pool).await.len(), 2);
+
+        let undone = change_block_text_from_pool(
+            &pool,
+            change(
+                chosen.after.clone(),
+                chosen.before.clone(),
+                Vec::new(),
+                chosen.inserted.clone(),
+            ),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(undone.after, original);
+        assert!(undone.inserted.is_empty());
+        let blocks = live_blocks(&pool).await;
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].0, BLOCK_A);
+
+        // An added block that is already gone is skipped, so choosing again still applies.
+        let again =
+            change_block_text_from_pool(&pool, change(original, mine, Vec::new(), chosen.inserted))
+                .await
+                .unwrap();
+        assert_eq!(again.after["rich_text"][0]["plain_text"], json!("Mine"));
+    });
+}
+
+#[test]
+fn a_change_is_refused_when_the_block_changed_or_is_gone() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let stale = json!({ "rich_text": [rich_text("Not what is stored")] });
+        let text = json!({ "rich_text": [rich_text("New")] });
+
+        let refused =
+            change_block_text_from_pool(&pool, change(stale, text.clone(), Vec::new(), Vec::new()))
+                .await;
+        assert!(
+            matches!(refused, Err(NotesConflictError::Changed(_))),
+            "{refused:?}"
+        );
+        assert_ne!(stored_text_value(&pool).await, text);
+
+        let current = stored_text_value(&pool).await;
+        sqlx::query("UPDATE notes_blocks SET in_trash = 1 WHERE id = ?")
+            .bind(BLOCK_A)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let gone =
+            change_block_text_from_pool(&pool, change(current, text, Vec::new(), Vec::new())).await;
+        assert!(
+            matches!(gone, Err(NotesConflictError::Resolved(_))),
+            "{gone:?}"
+        );
+    });
+}
+
+#[test]
+fn a_change_does_not_trash_the_conflicting_block_itself() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let current = stored_text_value(&pool).await;
+
+        let refused = change_block_text_from_pool(
+            &pool,
+            change(
+                current.clone(),
+                current,
+                Vec::new(),
+                vec![BLOCK_A.to_string()],
+            ),
+        )
+        .await;
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(live_blocks(&pool).await.len(), 1);
+    });
+}
+
+#[test]
+fn keeping_both_is_refused_for_a_block_without_rich_text() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        sqlx::query(
+            "UPDATE notes_blocks SET type = 'divider', attrs = '{}', text = '{}' WHERE id = ?",
+        )
+        .bind(BLOCK_A)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let version = json!({ "rich_text": [rich_text("Theirs")] });
+
+        let refused = change_block_text_from_pool(
+            &pool,
+            change(json!({}), json!({}), vec![version], Vec::new()),
+        )
+        .await;
+
+        assert!(
+            matches!(refused, Err(NotesConflictError::Unfit(_))),
+            "{refused:?}"
+        );
+        assert_eq!(live_blocks(&pool).await.len(), 1);
     });
 }

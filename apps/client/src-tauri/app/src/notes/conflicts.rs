@@ -1,7 +1,8 @@
 //! Notes sync conflict commands: reading a page's conflicts and resolving one.
 
 use ganbaru_notes::conflicts::{
-    NotesConflictError, NotesConflictRead, NotesConflictResolution, NotesConflictTarget,
+    NotesBlockTextChange, NotesBlockTextOutcome, NotesConflictError, NotesConflictRead,
+    NotesConflictResolution, NotesConflictTarget,
 };
 use tauri::{AppHandle, Runtime};
 
@@ -63,16 +64,34 @@ pub async fn notes_settle_mismatched_value<R: Runtime>(
         .await
 }
 
-/// Resolves a field in conflict by keeping the displayed version or using another one.
+/// Resolves a field in conflict by keeping the displayed version, using another one, or keeping
+/// every version of a block's text; a block text resolution returns what it did for undo.
 #[tauri::command]
 pub async fn notes_resolve_conflict<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
     resolution: NotesConflictResolution,
-) -> Result<(), NotesConflictError> {
+) -> Result<Option<NotesBlockTextOutcome>, NotesConflictError> {
     let now_ms = crate::sync::now_ms()?;
     let pool = connect_notes(app, db_url).await?;
     let (item, write) = resolution_write(&resolution);
     guard::require(&pool, &[item], write).await?;
     ganbaru_notes::conflicts::resolve_from_pool(&pool, resolution, now_ms).await
+}
+
+/// Changes a block's text after a block text resolution, to undo it or choose again; it changes
+/// the block's content and trashes blocks the resolution added.
+#[tauri::command]
+pub async fn notes_change_block_text<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    change: NotesBlockTextChange,
+) -> Result<NotesBlockTextOutcome, NotesConflictError> {
+    let pool = connect_notes(app, db_url).await?;
+    let items: Vec<Item> = std::iter::once(change.block_id.as_str())
+        .chain(change.trash.iter().map(String::as_str))
+        .map(Item::block)
+        .collect();
+    guard::require(&pool, &items, NoteWrite::Content).await?;
+    ganbaru_notes::conflicts::change_block_text_from_pool(&pool, change).await
 }

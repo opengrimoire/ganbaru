@@ -9,6 +9,7 @@
     hint,
     message = "",
     messageKind = "error",
+    onRetry,
     class: className,
     children,
   }: {
@@ -17,6 +18,8 @@
     /** Outcome shown under the choices, such as a failed or already resolved conflict. */
     message?: string;
     messageKind?: "resolved" | "error";
+    /** Repeats the action that failed; offered with an error message only. */
+    onRetry?: () => unknown;
     class?: string;
     /** The versions or choices, each in its own row. */
     children: Snippet;
@@ -35,6 +38,7 @@
       {message}
       icon={messageKind === "resolved" ? Info : undefined}
       role={messageKind === "resolved" ? "status" : "alert"}
+      onRetry={messageKind === "error" ? onRetry : undefined}
       copy={false}
     />
   {/if}

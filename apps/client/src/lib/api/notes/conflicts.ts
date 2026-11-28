@@ -6,6 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import { mapNotesPersonLabel, type NotesPersonLabel } from "$lib/notes/people";
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
+import type { NotesRichText } from "$lib/notes/types";
+import { parseNotesRichTextArray } from "$lib/notes/validation/rich-text";
 import {
   readArray,
   readBoolean,
@@ -13,6 +15,8 @@ import {
   readNonNegativeSafeInteger,
   readRecord,
   readString,
+  readStringArray,
+  type UnknownRecord,
 } from "$lib/utils/readers";
 
 /**
@@ -40,6 +44,24 @@ export interface NotesConflictVersion {
   displayed: boolean;
   /** Plain text of the version; for a discussion status, `open` or `resolved`. */
   text: string;
+  /** For block text, the version's stored text group; null for other fields. */
+  blockText: NotesBlockText | null;
+}
+
+/** The parts of a block's text group the view renders as formatted text. */
+export interface NotesBlockTextView {
+  richText: NotesRichText[] | null;
+  /** Table row cells, each a run of rich text. */
+  cells: NotesRichText[][] | null;
+  caption: NotesRichText[] | null;
+}
+
+/** A block's stored text group as the native side holds it, with the parts the view renders. */
+export interface NotesBlockText {
+  /** The stored group exactly as read, sent back unchanged to keep or restore it. */
+  stored: UnknownRecord;
+  /** The rendered parts, or null when a part is not valid rich text, so the view shows the plain text instead. */
+  view: NotesBlockTextView | null;
 }
 
 /** The versions of one field in conflict. */
@@ -47,6 +69,28 @@ export interface NotesFieldConflict {
   target: NotesConflictTarget;
   id: string;
   versions: NotesConflictVersion[];
+  /** Whether every version can be kept, the others as new blocks after the block. */
+  keepBoth: boolean;
+}
+
+/** What a block text resolution or change did: the block's stored text group before and after, and the blocks it added. */
+export interface NotesBlockTextOutcome {
+  blockId: string;
+  before: UnknownRecord;
+  after: UnknownRecord;
+  inserted: string[];
+}
+
+/** A direct change of a block's text, to undo a resolution or choose again; refused with `changed` when the block no longer holds `expected`. */
+export interface NotesBlockTextChange {
+  pageId: string;
+  blockId: string;
+  expected: UnknownRecord;
+  text: UnknownRecord;
+  /** Text groups added as new blocks after the block, in order. */
+  insert: UnknownRecord[];
+  /** Blocks an earlier outcome added, moved to the trash. */
+  trash: string[];
 }
 
 /** The conflicts of a page; empty when it has none. */
@@ -55,8 +99,8 @@ export interface NotesPageConflicts {
   conflicts: NotesFieldConflict[];
 }
 
-/** Keep the version every device shows, or use another one. */
-export type NotesConflictChoice = { kind: "displayed" } | { kind: "version"; version: string };
+/** Keep the version every device shows, use another one, or, for block text, keep every version. */
+export type NotesConflictChoice = { kind: "displayed" } | { kind: "version"; version: string } | { kind: "both" };
 
 export interface NotesConflictResolution {
   pageId: string;
@@ -66,14 +110,40 @@ export interface NotesConflictResolution {
 }
 
 /**
- * A conflict read or resolution failure. `resolved` means the conflict or version is gone; `unfit` means the chosen
- * block version no longer fits the block's type, so only the shown version can be kept.
+ * A conflict read or resolution failure. `resolved` means the conflict, version, or block is gone; `unfit` means the
+ * chosen block version no longer fits the block's type, so only the shown version can be kept; `changed` means the
+ * block was edited after the choice being undone.
  */
 export class NotesConflictError extends Error {
-  constructor(readonly code: "resolved" | "unfit" | "failed", message: string) {
+  constructor(readonly code: NotesConflictErrorCode, message: string) {
     super(message);
     this.name = "NotesConflictError";
   }
+}
+
+function readOptionalRichText(value: unknown, label: string): NotesRichText[] | null {
+  return value === undefined ? null : parseNotesRichTextArray(value, label);
+}
+
+function readBlockTextView(stored: UnknownRecord, label: string): NotesBlockTextView | null {
+  try {
+    return {
+      richText: readOptionalRichText(stored.rich_text, `${label}.rich_text`),
+      cells:
+        stored.cells === undefined
+          ? null
+          : readArray(stored.cells, `${label}.cells`, (cell, cellLabel) => parseNotesRichTextArray(cell, cellLabel)),
+      caption: readOptionalRichText(stored.caption, `${label}.caption`),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Validates a block's stored text group; a part that is not valid rich text leaves only the plain text to show. */
+export function mapNotesBlockText(value: unknown, label: string): NotesBlockText {
+  const stored = readRecord(value, label);
+  return { stored, view: readBlockTextView(stored, label) };
 }
 
 function mapVersion(value: unknown, label: string): NotesConflictVersion {
@@ -85,6 +155,7 @@ function mapVersion(value: unknown, label: string): NotesConflictVersion {
     editedAtMs: readNonNegativeSafeInteger(row.editedAtMs, `${label}.editedAtMs`),
     displayed: readBoolean(row.displayed, `${label}.displayed`),
     text: readString(row.text, `${label}.text`),
+    blockText: row.blockText === undefined ? null : mapNotesBlockText(row.blockText, `${label}.blockText`),
   };
 }
 
@@ -94,6 +165,18 @@ function mapFieldConflict(value: unknown, label: string): NotesFieldConflict {
     target: readEnum(row.target, NOTES_CONFLICT_TARGETS, `${label}.target`),
     id: readString(row.id, `${label}.id`),
     versions: readArray(row.versions, `${label}.versions`, mapVersion),
+    keepBoth: readBoolean(row.keepBoth, `${label}.keepBoth`),
+  };
+}
+
+/** Validates what a block text resolution or change did. */
+export function mapNotesBlockTextOutcome(value: unknown): NotesBlockTextOutcome {
+  const row = readRecord(value, "notes block text outcome");
+  return {
+    blockId: readString(row.blockId, "notes block text outcome.blockId"),
+    before: readRecord(row.before, "notes block text outcome.before"),
+    after: readRecord(row.after, "notes block text outcome.after"),
+    inserted: readStringArray(row.inserted, "notes block text outcome.inserted"),
   };
 }
 
@@ -106,7 +189,8 @@ export function mapNotesPageConflicts(value: unknown): NotesPageConflicts {
   };
 }
 
-const CONFLICT_ERROR_CODES = ["resolved", "unfit", "failed"] as const;
+const CONFLICT_ERROR_CODES = ["resolved", "unfit", "changed", "failed"] as const;
+export type NotesConflictErrorCode = (typeof CONFLICT_ERROR_CODES)[number];
 
 /** Turns a native `{ code, message }` rejection into a {@link NotesConflictError}, and passes other errors through. */
 export function toNotesConflictError(error: unknown): unknown {
@@ -158,12 +242,26 @@ export async function settleNotesMismatchedValue(pageId: string, propertyId: str
   await invoke<null>("notes_settle_mismatched_value", { dbUrl, pageId, propertyId, convert });
 }
 
-/** Resolves a conflict on every linked device. */
-export async function resolveNotesConflict(resolution: NotesConflictResolution): Promise<void> {
+/** Resolves a conflict on every linked device; a block text resolution returns what it did, for undo. */
+export async function resolveNotesConflict(resolution: NotesConflictResolution): Promise<NotesBlockTextOutcome | null> {
   const dbUrl = await ensureDbUrl();
+  let value: unknown;
   try {
-    await invoke<null>("notes_resolve_conflict", { dbUrl, resolution });
+    value = await invoke<unknown>("notes_resolve_conflict", { dbUrl, resolution });
   } catch (error: unknown) {
     throw toNotesConflictError(error);
   }
+  return value === null || value === undefined ? null : mapNotesBlockTextOutcome(value);
+}
+
+/** Changes a block's text after a block text resolution, to undo it or choose again. */
+export async function changeNotesBlockText(change: NotesBlockTextChange): Promise<NotesBlockTextOutcome> {
+  const dbUrl = await ensureDbUrl();
+  let value: unknown;
+  try {
+    value = await invoke<unknown>("notes_change_block_text", { dbUrl, change });
+  } catch (error: unknown) {
+    throw toNotesConflictError(error);
+  }
+  return mapNotesBlockTextOutcome(value);
 }

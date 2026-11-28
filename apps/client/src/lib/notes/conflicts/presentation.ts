@@ -1,7 +1,13 @@
-import type { NotesConflictError, NotesConflictTarget, NotesFieldConflict } from "$lib/api/notes/conflicts";
+import {
+  mapNotesBlockText,
+  type NotesBlockTextView,
+  type NotesConflictErrorCode,
+  type NotesConflictTarget,
+  type NotesFieldConflict,
+} from "$lib/api/notes/conflicts";
 import type { TranslationKey } from "$lib/i18n/translator.svelte";
 import { NOTES_BLOCK_TEXT_KEYS } from "$lib/notes/editor/block-rebase";
-import type { NotesBlock, NotesBlockUpdate } from "$lib/notes/types";
+import type { NotesBlock, NotesBlockUpdate, NotesRichText } from "$lib/notes/types";
 import type { NotesBlockConflictChoice, NotesBlockEditConflict } from "$lib/stores/notes/persistence";
 
 /** Characters of a version shown before it is cut, so a long block does not fill the card. */
@@ -41,15 +47,41 @@ export function notesBlockUpdateText(update: Pick<NotesBlockUpdate, "type"> | No
   return parts.join("\n");
 }
 
+/**
+ * The formatted parts of a block's text group from its payload, or null when the block has no payload or a part is
+ * not valid rich text, so the card shows the plain text instead.
+ */
+export function notesBlockUpdateTextView(update: Pick<NotesBlockUpdate, "type"> | NotesBlock): NotesBlockTextView | null {
+  const payload: unknown = (update as Record<string, unknown>)[update.type];
+  return isRecord(payload) ? mapNotesBlockText(payload, "notes block text").view : null;
+}
+
+/** Whether a block text view holds no visible text in its rich text, cells, or caption. */
+export function notesBlockTextViewIsEmpty(view: NotesBlockTextView): boolean {
+  const runsEmpty = (runs: readonly NotesRichText[] | null): boolean =>
+    !runs || runs.every((run) => run.type !== "equation" && !run.plain_text.trim());
+  return runsEmpty(view.richText) && (view.cells ?? []).every(runsEmpty) && runsEmpty(view.caption);
+}
+
+/** One side of a block edit conflict card: its plain text and, when valid, its formatted text. */
+export interface NotesBlockEditConflictSide {
+  text: string;
+  view: NotesBlockTextView | null;
+}
+
 /** What a block edit conflict card shows: the two texts and the choices it offers, in order. */
 export interface NotesBlockEditConflictView {
   blockId: string;
   /** Whether the block was removed elsewhere rather than edited. */
   removed: boolean;
-  mine: string;
-  /** The other device's text, or null when the block was removed. */
-  theirs: string | null;
+  mine: NotesBlockEditConflictSide;
+  /** The latest saved text, or null when the block was removed. */
+  theirs: NotesBlockEditConflictSide | null;
   choices: NotesBlockConflictChoice[];
+}
+
+function editConflictSide(update: Pick<NotesBlockUpdate, "type"> | NotesBlock): NotesBlockEditConflictSide {
+  return { text: notesBlockUpdateText(update), view: notesBlockUpdateTextView(update) };
 }
 
 /**
@@ -57,7 +89,7 @@ export interface NotesBlockEditConflictView {
  * blocks; a removed block offers restoring it with my text or discarding my text.
  */
 export function notesBlockEditConflictView(conflict: NotesBlockEditConflict): NotesBlockEditConflictView {
-  const mine = notesBlockUpdateText(conflict.mine);
+  const mine = editConflictSide(conflict.mine);
   if (conflict.kind === "removed" || !conflict.theirs) {
     return { blockId: conflict.blockId, removed: true, mine, theirs: null, choices: ["mine", "theirs"] };
   }
@@ -65,7 +97,7 @@ export function notesBlockEditConflictView(conflict: NotesBlockEditConflict): No
     blockId: conflict.blockId,
     removed: false,
     mine,
-    theirs: notesBlockUpdateText(conflict.theirs),
+    theirs: editConflictSide(conflict.theirs),
     choices: ["mine", "theirs", "both"],
   };
 }
@@ -77,15 +109,20 @@ export type NotesFieldConflictTitleKey =
   | "notes.conflict.threadTitle"
   | "notes.conflict.commentTitle";
 
-/** Stable failure code of a Notes conflict resolution. */
-export type NotesConflictErrorCode = NotesConflictError["code"];
+export type { NotesConflictErrorCode };
 
 /** Localized message for each conflict resolution failure code, so no backend text reaches the card. */
 export const NOTES_CONFLICT_ERROR_MESSAGE_KEYS = {
   resolved: "notes.conflict.resolved",
   unfit: "notes.conflict.unfit",
+  changed: "notes.conflict.changed",
   failed: "notes.conflict.failed",
 } as const satisfies Record<NotesConflictErrorCode, TranslationKey>;
+
+/** Whether repeating an action that failed with this code can succeed: only an unexpected failure is worth a retry. */
+export function notesConflictErrorCanRetry(code: NotesConflictErrorCode): boolean {
+  return code === "failed";
+}
 
 /** Title key of a surfaced conflict card, or null for a property value, whose title names the property. */
 export function notesFieldConflictTitleKey(target: NotesConflictTarget): NotesFieldConflictTitleKey | null {

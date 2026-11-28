@@ -9,8 +9,8 @@ export const syncMessages = {
         : `${count} títulos de página se editaron en dos dispositivos. Abre las páginas para elegir qué conservar.`,
     blockConflicts: (count: number) =>
       count === 1
-        ? "1 bloque se editó en dos dispositivos. Abre su página para elegir qué conservar."
-        : `${count} bloques se editaron en dos dispositivos. Abre sus páginas para elegir qué conservar.`,
+        ? "1 bloque se editó en dos lugares a la vez. Abre su página para elegir qué conservar."
+        : `${count} bloques se editaron en dos lugares a la vez. Abre sus páginas para elegir qué conservar.`,
     propertyConflicts: (count: number) =>
       count === 1
         ? "1 propiedad de base de datos cambió en dos dispositivos. Se conserva la versión que se muestra ahora."
@@ -62,17 +62,24 @@ export const syncMessages = {
   },
   conflict: {
     titleTitle: "El título de esta página se editó en dos dispositivos",
-    blockTitle: "Este bloque se editó en dos dispositivos",
+    blockTitle: "Este bloque se editó en dos lugares a la vez",
     valueTitle: (property: string) => `${property} se editó en dos dispositivos`,
     threadTitle: "Esta conversación se resolvió y se reabrió en dos dispositivos",
     commentTitle: "Este comentario se editó en dos dispositivos",
     hint: "Elige la versión que quieres conservar.",
-    keepBothHint: "Conservar ambas deja el texto del otro dispositivo en este bloque y añade el tuyo como un bloque nuevo después.",
+    blockHint: "Elige la versión que quieres conservar, o conserva ambas como bloques separados.",
+    keepBothHint: "Conservar ambas deja el último texto guardado en este bloque y añade el tuyo como un bloque nuevo después.",
     empty: "Vacío",
     shown: "Se muestra ahora",
-    keepThis: "Conservar esta",
-    useOther: "Usar esta",
+    keepVersion: "Conservar esta versión",
     keepBoth: "Conservar ambas",
+    keepAll: "Conservar todas las versiones",
+    keptVersion: "Versión conservada",
+    keptBoth: "Ambas versiones se conservaron como bloques separados",
+    keptAll: "Todas las versiones se conservaron como bloques separados",
+    undo: "Deshacer",
+    hide: "Ocultar",
+    changed: "Este bloque se editó después de la elección, así que no se puede deshacer",
     versionBy: (person: string, device: string, time: string) => `${person}, ${device}, ${time}`,
     you: "Tú",
     unknownPerson: "Persona desconocida",
@@ -84,7 +91,7 @@ export const syncMessages = {
     threadOpen: "Abierta",
     threadResolved: "Resuelta",
     unnamedProperty: "Una propiedad",
-    editTitle: "Tu edición de este bloque choca con un cambio de otro dispositivo",
+    editTitle: "Tu edición de este bloque choca con un cambio guardado más reciente",
     editHint: "Tu texto se queda en el editor hasta que elijas. Elige antes de salir de la página o cerrar la ventana.",
     chooseFirst: "Elige qué conservar antes de salir de esta página o cerrar la ventana.",
     heldNotice: "Una edición de Notas espera tu elección",
@@ -94,7 +101,7 @@ export const syncMessages = {
     removedCopyFailed: "No se pudo copiar tu texto sin guardar",
     editRemovedTitle: "Este bloque se eliminó en otro dispositivo mientras lo editabas",
     mine: "Tu texto",
-    theirs: "Texto de otro dispositivo",
+    theirs: "Último texto guardado",
     useMine: "Usar el mío",
     useTheirs: "Usar el otro",
     restoreMine: "Restaurar con mi texto",

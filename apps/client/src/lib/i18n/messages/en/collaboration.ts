@@ -41,6 +41,9 @@ export const collaboration = {
           : `${text} links point outside this share, so others see them as "No access"`,
       notShared: "Files in its working folder, private channels, Calendar events, and timer history stay private",
       earlierHeading: "Shared on their own",
+      joinLabel: (title: string) => `Ask ${title} to join the project`,
+      adopt: "Ask again",
+      adopting: "Asking to join the project",
       earlier: {
         joins: "Will be asked to join the project, and its people keep their access",
         joinsAlone: "Will be asked to join the project",

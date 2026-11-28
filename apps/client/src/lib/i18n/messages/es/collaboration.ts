@@ -47,6 +47,9 @@ export const collaboration = {
           : `${text} enlaces apuntan fuera de lo compartido, así que otros los ven como "Sin acceso"`,
       notShared: "Los archivos de su carpeta de trabajo, los canales privados, los eventos del Calendario y el historial del temporizador siguen siendo privados",
       earlierHeading: "Compartidos por separado",
+      joinLabel: (title: string) => `Pedir que ${title} se una al proyecto`,
+      adopt: "Volver a pedir",
+      adopting: "Pidiendo que se una al proyecto",
       earlier: {
         joins: "Se pedirá que se una al proyecto y sus personas conservan el acceso",
         joinsAlone: "Se pedirá que se una al proyecto",

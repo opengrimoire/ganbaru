@@ -1,5 +1,6 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  adoptEarlierShare,
   createInvitationCode,
   issueInvitation,
   loadScopeAccess,
@@ -13,7 +14,9 @@ import {
   stopSharingScope,
   transferOwnership,
   withdrawInvitation,
+  type EarlierShare,
   type ScopeAccess,
+  type ScopeRef,
   type ShareSummary,
 } from "$lib/api/collaboration";
 import { syncNow } from "$lib/api/sync";
@@ -28,10 +31,13 @@ import {
   isShareBusy,
   pendingRequest,
   shareAccess,
+  shareKeepSeparate,
   shareMembership,
   shareSummaryOf,
+  shownEarlierShares,
   transition,
   type ChildMembership,
+  type FirstShare,
   type FoundingChoice,
   type ShareEvent,
   type ShareFailure,
@@ -142,10 +148,16 @@ async function loadSummary(target: ShareTarget, token: number): Promise<void> {
   dispatch({ type: "summarized", token, summary });
 }
 
-/** Shares a private scope: a restricted child is founded through the restricted command, everything else through share. */
-async function shareFirst(target: ShareTarget, membership: ChildMembership): Promise<void> {
-  if (membership === "restricted") await setScopeRestricted(target.scope, true);
-  else await shareScope(target.scope);
+/**
+ * Shares a private scope: a restricted child is founded through the restricted command, everything else through share,
+ * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others.
+ */
+async function shareFirst(target: ShareTarget, share: FirstShare): Promise<readonly EarlierShare[]> {
+  if (share.membership === "restricted") {
+    await setScopeRestricted(target.scope, true);
+    return [];
+  }
+  return shareScope(target.scope, share.keepSeparate);
 }
 
 /** What a command hands back: a code to copy, or nothing. */
@@ -182,6 +194,9 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
     case "withdraw":
       await withdrawInvitation(scope, request.invitationId);
       return null;
+    case "adoptEarlier":
+      await adoptEarlierShare(scope, request.share);
+      return null;
     case "transferOwnership":
       await transferOwnership(scope, request.personKey);
       return null;
@@ -201,7 +216,7 @@ function withoutShare(request: ShareRequest): ShareRequest {
   return request.kind === "invite" || request.kind === "issueCode" ? { ...request, share: null } : request;
 }
 
-function firstShareOf(request: ShareRequest): ChildMembership | null {
+function firstShareOf(request: ShareRequest): FirstShare | null {
   return request.kind === "invite" || request.kind === "issueCode" ? request.share : null;
 }
 
@@ -238,10 +253,11 @@ async function load(target: ShareTarget, token: number): Promise<void> {
 async function run(target: ShareTarget, token: number, request: ShareRequest, before: ScopeAccess): Promise<SubmitResult> {
   const share = firstShareOf(request);
   let shared = false;
+  let earlier: readonly EarlierShare[] | undefined;
   let outcome: CommandOutcome;
   try {
     if (share !== null) {
-      await shareFirst(target, share);
+      earlier = await shareFirst(target, share);
       shared = true;
     }
     outcome = await runCommand(target, shared ? withoutShare(request) : request);
@@ -252,7 +268,7 @@ async function run(target: ShareTarget, token: number, request: ShareRequest, be
       return "done";
     }
     const after = await loadScopeAccess(target.scope).catch(() => undefined);
-    dispatch({ type: "failed", token, error: failure, retry: withoutShare(request), access: after });
+    dispatch({ type: "failed", token, error: failure, retry: withoutShare(request), access: after, earlier });
     return "done";
   }
   if (isSelfRemoval(before, request)) {
@@ -269,9 +285,9 @@ async function run(target: ShareTarget, token: number, request: ShareRequest, be
   }
   const shown = outcome === null ? null : await deliverCode(outcome.text, outcome.expiresAt);
   try {
-    dispatch({ type: "submitted", token, access: await loadScopeAccess(target.scope), outcome: shown });
+    dispatch({ type: "submitted", token, access: await loadScopeAccess(target.scope), outcome: shown, earlier });
   } catch (error) {
-    dispatch({ type: "failed", token, error: toFailure(error), retry: { kind: "reload" } });
+    dispatch({ type: "failed", token, error: toFailure(error), retry: { kind: "reload" }, earlier });
   }
   return "done";
 }
@@ -331,6 +347,11 @@ function chooseMembership(membership: ChildMembership): void {
   dispatch({ type: "chooseMembership", membership });
 }
 
+/** Keeps an earlier share out of the first project share, or lets it be asked to join. */
+function setKeepSeparate(share: ScopeRef, separate: boolean): void {
+  dispatch({ type: "keepSeparate", share, separate });
+}
+
 /**
  * Starts a change; ignored unless the list is loaded, no other change is running, and the scope allows it.
  *
@@ -371,6 +392,8 @@ export function getSharing() {
     get busy(): boolean { return isShareBusy(state); },
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get membership(): ChildMembership { return shareMembership(state); },
+    get keepSeparate(): readonly ScopeRef[] { return shareKeepSeparate(state); },
+    get earlierShares(): readonly EarlierShare[] { return shownEarlierShares(state); },
     get pending(): ShareRequest | null { return pendingRequest(state); },
     get failure(): Extract<ShareResult, { kind: "failed" }> | null { return changeFailure(state); },
     get canRetry(): boolean { return canRetry(state); },
@@ -382,6 +405,7 @@ export function getSharing() {
     close,
     submit,
     chooseMembership,
+    setKeepSeparate,
     retry,
     retrySummary,
     dismissResult,

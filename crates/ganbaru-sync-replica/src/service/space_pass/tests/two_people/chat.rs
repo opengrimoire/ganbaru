@@ -544,6 +544,60 @@ fn a_full_access_channel_guest_cannot_take_the_channel_out_of_its_project_by_rec
     });
 }
 
+/// Bob joins Alice's shared project itself with `capabilities` and holds its channel.
+async fn join_project(
+    network: &Network,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> (Inviter, Person) {
+    let inviter = alice_with_channel(network, relay).await;
+    let mut bob = Person::new(network, relay, BOB, BOB_SEED, BOB_VAULT).await;
+    let issued = enroll(&inviter, &mut bob, relay, capabilities).await;
+    let id = issued.invitation.invitation.id;
+    settle_until(&inviter.alice, &bob, "the project join", || async {
+        matches!(join_status(&bob, &id).await, JoinStatus::Joined { .. })
+    })
+    .await;
+    settle_until(&inviter.alice, &bob, "the channel reaching Bob", || async {
+        bob.device.count("chat_conversations", CONVERSATION).await == 1
+    })
+    .await;
+    (inviter, bob)
+}
+
+/// A modified client of a member who manages the channels of Alice's shared project rewrites
+/// the conversation's project inside the project space, to no project and to another of
+/// Alice's projects: the project is fixed at creation for every writer, so her replica holds
+/// the first forgery, the second waits behind it, and the conversation stays in its project.
+#[test]
+fn a_project_member_cannot_rewrite_the_project_of_a_conversation() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let managing = capabilities(&[Capabilities::MANAGE_CHANNELS, Capabilities::COMMENT]);
+        let (inviter, bob) = join_project(&network, &relay, managing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let mut chain = None;
+        let mut blocked = false;
+        for project in [Field::Null, Field::Text(OTHER_PROJECT.to_owned())] {
+            let changes = vec![group_write(
+                CONVERSATIONS_TABLE,
+                CONVERSATION,
+                conversation_group::PROJECT,
+                vec![project.clone()],
+            )];
+            let state = forge(alice, &bob, space, &mut chain, changes).await;
+            assert!(refused(&state, blocked), "{project:?}: {state}");
+            if !blocked {
+                assert_eq!(state, "held", "the first forged operation is held");
+            }
+            blocked |= state == "held";
+            alice_keeps_the_project(alice).await;
+        }
+    });
+}
+
 /// How many operations in `space` stay held on `device`.
 async fn held_operations(device: &Device, space: SpaceId) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")

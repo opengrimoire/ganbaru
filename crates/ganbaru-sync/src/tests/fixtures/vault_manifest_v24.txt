@@ -799,7 +799,7 @@ table 360 chat_conversations replicated key id rule any
   group 1 max last_activity_at:timestamp
   group 2 coupled archived_at:optional_timestamp
   group 3 max updated_at:timestamp
-  group 4 register project_id:optional_row_key->97:cascade
+  group 4 immutable project_id:optional_row_key->97:cascade
   scope root chat_conversation parents by 364.conversation_id,project_id
   write manage_channels anchored project_id->97 activity comment last_activity_at,updated_at
 table 361 chat_conversation_memberships replicated key sync_key rule any
@@ -840,7 +840,7 @@ table 364 chat_channels replicated key id rule any
   group 3 max updated_at:timestamp
   group 4 coupled agent_access:optional_text(..=32)
   group 5 register surfaced recoverable agent_instructions:text(..=16384)
-  group 6 register project_id:optional_row_key->97:cascade
+  group 6 immutable project_id:optional_row_key->97:cascade
   scope root chat_channel parents project_id
   write manage_channels anchored project_id->97 withheld agent_instructions
 table 370 chat_reply_threads replicated key id rule any

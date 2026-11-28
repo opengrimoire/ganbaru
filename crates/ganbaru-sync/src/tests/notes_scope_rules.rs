@@ -93,7 +93,7 @@ async fn fixture() -> Replica {
 }
 
 /// Runs `sql` on `replica`, seals it, and returns the change sealed for row `key` of `table`.
-pub(super) async fn sealed(replica: &mut Replica, sql: &str, table: TableId, key: &str) -> Change {
+async fn sealed(replica: &mut Replica, sql: &str, table: TableId, key: &str) -> Change {
     replica.exec(sql).await;
     replica.seal().await.unwrap();
     last_change(replica, table, key).await

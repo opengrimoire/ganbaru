@@ -968,9 +968,13 @@ pub const POLICY_REVISIONS: TableSpec = TableSpec {
 /// The `project` group of a conversation or channel. The project is optional so a device that
 /// holds a channel without its project, as a guest of a channel share does, materializes the row
 /// with no project instead of dropping it. A held project still deletes its conversations with
-/// it, and a local trigger keeps a row from moving to another project.
+/// it. The group is fixed at creation, so no writer, the owner included, files a row under
+/// another project or takes it from its project after the create.
 const fn project_reference(id: GroupId) -> GroupSpec {
-    referencing(register(id, "project", PROJECT_COLUMNS), PROJECT_REFERENCES)
+    referencing(
+        group(id, "project", MergeKind::Immutable, PROJECT_COLUMNS),
+        PROJECT_REFERENCES,
+    )
 }
 
 /// The columns of a `project` group.

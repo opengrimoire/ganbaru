@@ -1656,6 +1656,7 @@ async fn assert_item_keeps_created_at(
 #[test]
 fn create_covering_an_immutable_version_keeps_it() {
     const FIRST_PROJECT: &str = "project-routine-learning";
+    const OTHER_PROJECT: &str = "project-routine-reading";
     const CONVERSATION: &str = "conversation:design";
     const CREATED_AT: &str = "2027-01-01T00:00:00.000Z";
     const FORGED_CREATED_AT: &str = "2026-12-01T00:00:00.000Z";
@@ -1691,6 +1692,11 @@ fn create_covering_an_immutable_version_keeps_it() {
         );
         let create = with_group(
             create,
+            conversation_group::PROJECT,
+            vec![text_field(OTHER_PROJECT)],
+        );
+        let create = with_group(
+            create,
             conversation_group::ACTIVITY,
             vec![text_field(LATER_ACTIVITY)],
         );
@@ -1708,6 +1714,16 @@ fn create_covering_an_immutable_version_keeps_it() {
                     .as_deref(),
                 Some(CREATED_AT),
                 "replica {index} keeps the first value"
+            );
+            assert_eq!(
+                replica
+                    .scalar_text(&format!(
+                        "SELECT project_id FROM chat_conversations WHERE id = '{CONVERSATION}'"
+                    ))
+                    .await
+                    .as_deref(),
+                Some(FIRST_PROJECT),
+                "replica {index} keeps the first project"
             );
             assert_eq!(
                 replica

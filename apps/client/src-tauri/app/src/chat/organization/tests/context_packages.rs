@@ -2,12 +2,33 @@
 
 use super::*;
 
+/// Files the review channel and its conversation under no project, as a guest of a channel
+/// share holds them. The project is fixed for local writes, so the rows are rewritten as applying
+/// replicated rows materializes them.
+pub(super) async fn hold_review_channel_without_project(pool: &SqlitePool) {
+    sqlx::raw_sql(
+        "UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;
+         UPDATE chat_channels SET project_id = NULL WHERE id = 'channel:review';
+         UPDATE chat_conversations SET project_id = NULL WHERE id = 'conversation:review';
+         UPDATE sync_apply_state SET applying = 0 WHERE singleton = 1;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// Freezes the seeded review assignment for a reply that mentions the agent, with an optional
 /// replacement text for the older thread reply, and returns the source kinds and the excluded
-/// thread reply count.
-async fn freeze_review_reply_context(older_reply_text: Option<&str>) -> (Vec<String>, i64) {
+/// thread reply count. With `without_project`, the channel is held without its project.
+async fn freeze_review_reply_context(
+    older_reply_text: Option<&str>,
+    without_project: bool,
+) -> (Vec<String>, i64) {
     let pool = migrated_pool().await;
     seed_review_assignment_with_stranded_replies(&pool).await;
+    if without_project {
+        hold_review_channel_without_project(&pool).await;
+    }
     if let Some(text) = older_reply_text {
         sqlx::query(
             "INSERT INTO chat_communication_message_revisions
@@ -88,17 +109,25 @@ async fn freeze_review_reply_context(older_reply_text: Option<&str>) -> (Vec<Str
 #[test]
 fn context_packages_include_the_thread_and_later_channel_messages() {
     tauri::async_runtime::block_on(async {
-        let (kinds, excluded) = freeze_review_reply_context(None).await;
-        assert_eq!(
-            kinds,
-            [
-                "thread_root:item:review-root",
-                "thread_reply:item:review-reply-1",
-                "channel_message:item:review-later",
-                "trigger:item:review-reply-2",
-            ]
-            .map(String::from)
-        );
+        let (kinds, excluded) = freeze_review_reply_context(None, false).await;
+        assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
+        assert_eq!(excluded, 0);
+    });
+}
+
+/// The sources a reply to the review thread freezes when every record fits.
+const REVIEW_REPLY_SOURCES: [&str; 4] = [
+    "thread_root:item:review-root",
+    "thread_reply:item:review-reply-1",
+    "channel_message:item:review-later",
+    "trigger:item:review-reply-2",
+];
+
+#[test]
+fn a_reply_in_a_channel_held_without_its_project_freezes_its_context() {
+    tauri::async_runtime::block_on(async {
+        let (kinds, excluded) = freeze_review_reply_context(None, true).await;
+        assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
         assert_eq!(excluded, 0);
     });
 }
@@ -107,7 +136,7 @@ fn context_packages_include_the_thread_and_later_channel_messages() {
 fn context_package_sources_list_only_the_records_that_fit() {
     tauri::async_runtime::block_on(async {
         let oversized_reply = "x".repeat(super::common::MAX_MESSAGE_BYTES - 64);
-        let (kinds, excluded) = freeze_review_reply_context(Some(&oversized_reply)).await;
+        let (kinds, excluded) = freeze_review_reply_context(Some(&oversized_reply), false).await;
         assert_eq!(
             kinds,
             [

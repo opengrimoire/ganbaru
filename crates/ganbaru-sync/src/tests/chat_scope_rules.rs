@@ -1,17 +1,24 @@
-//! Chat channel and conversation roots judged in a shared space that holds no project: only the
-//! owner files either under a project or takes it out of one, and anyone with the capability
-//! creates them under none, while a project space judges the same writes by capability alone.
+//! Chat channel and conversation projects. The project is fixed at creation for every writer, so
+//! no update files either under a project or takes it out of one. Judged in a shared space that
+//! holds no project, only the owner creates either under a project and anyone with the
+//! capability creates them under none, while a project space judges the same creates by
+//! capability alone.
 
-use ganbaru_sync_contracts::{Capabilities, Change};
+use ganbaru_sync_contracts::{
+    Capabilities, Change, ChangeAction, Field, GroupId, GroupValue, RowKey, TableId, Value,
+};
 
 use super::block_on;
-use super::notes_scope_rules::{judged_with, root, sealed};
+use super::notes_scope_rules::{judged_with, root};
 use super::people::guest;
 use super::projects::{PROJECT, project_sql};
 use super::replica::{Replica, quoted};
-use super::write_rules::{CONVERSATION, SALT, conversation_sql};
+use super::write_rules::{CONVERSATION, SALT, conversation_sql, last_change};
+use crate::Engine;
 use crate::enforce::ANCHORED;
-use crate::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
+use crate::manifest::vault::chat::{
+    CHANNELS_TABLE, CONVERSATIONS_TABLE, channel_group, conversation_group,
+};
 
 /// The channel of [`CONVERSATION`].
 const CHANNEL: &str = "channel-shared";
@@ -42,30 +49,57 @@ async fn fixture() -> Replica {
     anchor
 }
 
+/// A Write of the `project` group of row `row` of `table` filing it under `project`.
+fn project_write(table: TableId, row: &str, group: GroupId, project: Field) -> Change {
+    Change {
+        table,
+        row: RowKey::new(row).unwrap(),
+        action: ChangeAction::Write,
+        groups: vec![GroupValue::new(
+            table,
+            group,
+            Value::new(vec![project]).unwrap(),
+        )],
+        replaced_by: None,
+        cause: None,
+    }
+}
+
+#[test]
+fn no_writer_rewrites_the_project_of_a_channel_or_conversation() {
+    block_on(async {
+        let mut anchor = fixture().await;
+        let engine = Engine::vault();
+        for project in [Field::Null, Field::Text(PROJECT.to_string())] {
+            for (table, row, group) in [
+                (
+                    CONVERSATIONS_TABLE,
+                    CONVERSATION,
+                    conversation_group::PROJECT,
+                ),
+                (CHANNELS_TABLE, CHANNEL, channel_group::PROJECT),
+            ] {
+                let write = project_write(table, row, group, project.clone());
+                assert_eq!(
+                    crate::validate::change(&engine, &write),
+                    Err("immutable group write"),
+                    "{write:?}"
+                );
+            }
+        }
+        for table in ["chat_conversations", "chat_channels"] {
+            let unfiled = anchor
+                .try_exec(&format!("UPDATE {table} SET project_id = NULL;"))
+                .await;
+            assert!(!unfiled, "a local write keeps the {table} project");
+        }
+    });
+}
+
 #[test]
 fn only_the_owner_files_a_channel_or_conversation_under_a_project_through_a_space_without_one() {
     block_on(async {
         let mut anchor = fixture().await;
-        let unfile_channel = sealed(
-            &mut anchor,
-            &format!(
-                "UPDATE chat_channels SET project_id = NULL WHERE id = {};",
-                quoted(CHANNEL)
-            ),
-            CHANNELS_TABLE,
-            CHANNEL,
-        )
-        .await;
-        let unfile_conversation = sealed(
-            &mut anchor,
-            &format!(
-                "UPDATE chat_conversations SET project_id = NULL WHERE id = {};",
-                quoted(CONVERSATION)
-            ),
-            CONVERSATIONS_TABLE,
-            CONVERSATION,
-        )
-        .await;
         anchor
             .exec(&channel_sql(
                 "conversation-filed",
@@ -75,30 +109,21 @@ fn only_the_owner_files_a_channel_or_conversation_under_a_project_through_a_spac
             .await;
         anchor.seal().await.unwrap();
         let filed_conversation =
-            super::write_rules::last_change(&mut anchor, CONVERSATIONS_TABLE, "conversation-filed")
-                .await;
-        let filed_channel =
-            super::write_rules::last_change(&mut anchor, CHANNELS_TABLE, "channel-filed").await;
+            last_change(&mut anchor, CONVERSATIONS_TABLE, "conversation-filed").await;
+        let filed_channel = last_change(&mut anchor, CHANNELS_TABLE, "channel-filed").await;
         anchor
             .exec(&channel_sql("conversation-loose", "channel-loose", "NULL"))
             .await;
         anchor.seal().await.unwrap();
         let loose_conversation =
-            super::write_rules::last_change(&mut anchor, CONVERSATIONS_TABLE, "conversation-loose")
-                .await;
-        let loose_channel =
-            super::write_rules::last_change(&mut anchor, CHANNELS_TABLE, "channel-loose").await;
+            last_change(&mut anchor, CONVERSATIONS_TABLE, "conversation-loose").await;
+        let loose_channel = last_change(&mut anchor, CHANNELS_TABLE, "channel-loose").await;
         let member = guest(0x88).public_key();
-        let anchored: [&Change; 4] = [
-            &unfile_channel,
-            &unfile_conversation,
-            &filed_conversation,
-            &filed_channel,
-        ];
+        let filed: [&Change; 2] = [&filed_conversation, &filed_channel];
         let loose: [&Change; 2] = [&loose_conversation, &loose_channel];
 
         root(&mut anchor, "chat_channel", CHANNEL).await;
-        for change in anchored {
+        for change in filed {
             assert_eq!(
                 judged_with(&mut anchor, member, Capabilities::ALL, change).await,
                 Some(ANCHORED),
@@ -115,7 +140,7 @@ fn only_the_owner_files_a_channel_or_conversation_under_a_project_through_a_spac
 
         anchor.exec("DELETE FROM sync_scopes;").await;
         root(&mut anchor, "project", PROJECT).await;
-        for change in anchored.into_iter().chain(loose) {
+        for change in filed.into_iter().chain(loose) {
             assert_eq!(
                 judged_with(&mut anchor, member, Capabilities::ALL, change).await,
                 None,

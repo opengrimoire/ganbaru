@@ -242,3 +242,25 @@ fn a_posted_push_confirmation_marks_its_request_pushed() {
         assert_ne!(state("item:other").await, ChatPushRequestState::Pushed);
     });
 }
+
+#[test]
+fn a_guest_posts_in_a_channel_held_without_its_project() {
+    tauri::async_runtime::block_on(async {
+        let pool = migrated_pool().await;
+        seed_review_assignment_with_stranded_replies(&pool).await;
+        super::context_packages::hold_review_channel_without_project(&pool).await;
+        let mut request = message("Looks good from here");
+        request.client_command_id = ChatCommandId::new("command:guest-post").unwrap();
+        request.channel_id = ChatChannelId::new("channel:review").unwrap();
+        let posted = super::routing::post_request(&pool, &request)
+            .await
+            .expect("a channel held without its project takes messages");
+        let conversation: Option<String> =
+            sqlx::query_scalar("SELECT conversation_id FROM chat_conversation_items WHERE id = ?")
+                .bind(posted.item_id.as_str())
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+        assert_eq!(conversation.as_deref(), Some("conversation:review"));
+    });
+}

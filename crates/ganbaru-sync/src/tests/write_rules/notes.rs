@@ -18,7 +18,7 @@ use super::{
 use crate::SyncError;
 use crate::enforce::CREATOR_KEY;
 use crate::manifest::vault::notes::{
-    ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE,
+    ANCHORS_TABLE, COMMENTS_TABLE, REACTIONS_TABLE, SUGGESTIONS_TABLE, THREADS_TABLE,
 };
 use crate::store::{HoldReason, StoreOutcome};
 use crate::test_support;
@@ -49,6 +49,8 @@ const BODIES: &str = "SELECT id || ':' || plain_text || ':' || created_by FROM n
                       ORDER BY id";
 const PROPOSALS: &str = "SELECT id || ':' || proposed_text || ':' || created_by
                          FROM notes_suggestions ORDER BY id";
+const THREADS: &str = "SELECT id || ':' || parent_type || ':' || coalesce(parent_block_id, '')
+                       FROM notes_comment_threads ORDER BY id";
 const REACTIONS: &str = "SELECT created_by || ':' || coalesce(display_name, '')
                          FROM notes_comment_reactions ORDER BY created_by";
 const ANCHORS: &str = "SELECT thread_id || ':' || end_offset FROM notes_comment_thread_anchors
@@ -429,60 +431,131 @@ fn a_create_that_does_not_see_another_persons_comment_leaves_it_as_written() {
     });
 }
 
-/// A forged Create of another person's comment that neither sees the original nor shares its
-/// clock, backdated before it, is held whether it arrives before or after the original, so
-/// replicas that receive the two in either order converge on the comment as written.
+/// A creator-bound row another person creates, which a forger sends a Create of again.
+#[derive(Debug, Clone, Copy)]
+enum Forged {
+    Comment,
+    Thread,
+    Suggestion,
+}
+
+impl Forged {
+    const ALL: [Self; 3] = [Self::Comment, Self::Thread, Self::Suggestion];
+
+    fn table(self) -> TableId {
+        match self {
+            Self::Comment => COMMENTS_TABLE,
+            Self::Thread => THREADS_TABLE,
+            Self::Suggestion => SUGGESTIONS_TABLE,
+        }
+    }
+
+    /// The key of the row `person` creates.
+    fn key(self, person: &str) -> String {
+        match self {
+            Self::Comment => comment(person),
+            Self::Thread => own_thread(person),
+            Self::Suggestion => suggestion(person),
+        }
+    }
+
+    /// SQL creating the row `key` as `person` writes it.
+    fn sql(self, key: &str, person: &str) -> String {
+        match self {
+            Self::Comment => comment_sql(key, person, "mine"),
+            Self::Thread => thread_sql(key),
+            Self::Suggestion => suggestion_sql(key, person),
+        }
+    }
+
+    /// The columns the forger rewrites: its own name where the row names its creator, and
+    /// content of its own, which for a thread is another parent.
+    fn rewrite(self, forger: &str) -> Vec<(&'static str, Field)> {
+        match self {
+            Self::Comment => vec![("created_by", text(forger)), ("plain_text", text("forged"))],
+            Self::Thread => vec![
+                ("parent_type", text("page_id")),
+                ("parent_page_id", text("page-shared")),
+                ("parent_block_id", Field::Null),
+            ],
+            Self::Suggestion => vec![
+                ("created_by", text(forger)),
+                ("proposed_text", text("forged")),
+            ],
+        }
+    }
+
+    /// Every row of the table, as text.
+    fn rows(self) -> &'static str {
+        match self {
+            Self::Comment => BODIES,
+            Self::Thread => THREADS,
+            Self::Suggestion => PROPOSALS,
+        }
+    }
+
+    /// The row `key`, as `person` wrote it, in the text of [`Self::rows`].
+    fn written(self, key: &str, person: &str) -> String {
+        match self {
+            Self::Comment => format!("{key}:mine:{person}"),
+            Self::Thread => format!("{key}:block_id:block-a"),
+            Self::Suggestion => format!("{key}:later:{person}"),
+        }
+    }
+}
+
+/// A forged Create of another person's comment, thread, or suggestion that neither sees the
+/// original nor shares its clock, backdated before it, is held whether it arrives before or
+/// after the original, so replicas that receive the two in either order converge on the row as
+/// written.
 #[test]
 fn a_backdated_unseen_create_is_held_before_or_after_the_original_arrives() {
     block_on(async {
-        let mut anchor = Replica::anchor(0, SALT).await;
-        commented_page(&mut anchor).await;
-        let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8e, 2).await;
-        let commenting = AccessLevel::CanComment.capabilities();
-        let (alice, mut writer) = member(&mut anchor, 0x8f, 1, commenting).await;
-        let alice_id = alice.public_key().contact_id();
-        // This replica knows both members but not the comment yet.
-        let mut early = Replica::new(3, SALT).await;
-        early.pull(&mut anchor).await;
-        let comment = comment(&alice_id);
-        writer.exec(&comment_sql(&comment, &alice_id, "mine")).await;
-        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        for forged in Forged::ALL {
+            let mut anchor = Replica::anchor(0, SALT).await;
+            commented_page(&mut anchor).await;
+            let (bob_id, mut forger) = seeing_commenter(&mut anchor, 0x8e, 2).await;
+            let commenting = AccessLevel::CanComment.capabilities();
+            let (alice, mut writer) = member(&mut anchor, 0x8f, 1, commenting).await;
+            let alice_id = alice.public_key().contact_id();
+            // This replica knows both members but not the row yet.
+            let mut early = Replica::new(3, SALT).await;
+            early.pull(&mut anchor).await;
+            let key = forged.key(&alice_id);
+            writer.exec(&forged.sql(&key, &alice_id)).await;
+            assert_eq!(seal(&mut writer).await.denied_changes, 0, "{forged:?}");
 
-        let original =
-            sealed_change(&mut writer, COMMENTS_TABLE, &comment, ChangeAction::Create).await;
-        let forged = rewritten(
-            &anchor,
-            original,
-            &[
-                ("created_by", text(&bob_id)),
-                ("plain_text", text("forged")),
-            ],
-        );
-        let previous = forger.own_ops().await.pop().unwrap();
-        let revision = view(&mut forger).await.revision;
-        let operation = seal_at(
-            &previous,
-            &forger.identity.key,
-            Content::Changes(vec![forged]),
-            revision,
-            Hlc::new(1, 0),
-        );
-
-        // Original first on the anchor, forgery first on the early replica.
-        anchor.pull(&mut writer).await;
-        assert_eq!(deliver(&mut anchor, &operation).await, 1);
-        assert_eq!(deliver(&mut early, &operation).await, 1);
-        early.pull(&mut writer).await;
-        let mine = format!("{comment}:mine:{alice_id}");
-        for replica in [&mut anchor, &mut early] {
-            let bodies = texts(replica, BODIES).await;
-            assert!(bodies.contains(&mine), "{bodies:?}");
-            assert!(
-                !bodies.iter().any(|body| body.contains("forged")),
-                "{bodies:?}"
+            let original =
+                sealed_change(&mut writer, forged.table(), &key, ChangeAction::Create).await;
+            let change = rewritten(&anchor, original, &forged.rewrite(&bob_id));
+            let previous = forger.own_ops().await.pop().unwrap();
+            let revision = view(&mut forger).await.revision;
+            let operation = seal_at(
+                &previous,
+                &forger.identity.key,
+                Content::Changes(vec![change]),
+                revision,
+                Hlc::new(1, 0),
             );
+
+            // Original first on the anchor, forgery first on the early replica.
+            anchor.pull(&mut writer).await;
+            assert_eq!(deliver(&mut anchor, &operation).await, 1, "{forged:?}");
+            assert_eq!(deliver(&mut early, &operation).await, 1, "{forged:?}");
+            early.pull(&mut writer).await;
+            let written = forged.written(&key, &alice_id);
+            for replica in [&mut anchor, &mut early] {
+                let rows = texts(replica, forged.rows()).await;
+                assert!(rows.contains(&written), "{forged:?}: {rows:?}");
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| row.contains("forged") || row.contains("page_id")),
+                    "{forged:?}: {rows:?}"
+                );
+            }
+            assert_eq!(anchor.domain_dump().await, early.domain_dump().await);
         }
-        assert_eq!(anchor.domain_dump().await, early.domain_dump().await);
     });
 }
 

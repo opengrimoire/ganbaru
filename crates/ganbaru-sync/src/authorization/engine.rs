@@ -286,6 +286,20 @@ impl Engine {
             .map(|selection| selection.view()))
     }
 
+    /// The space parent link the selected chain sequenced, which makes a top-level shared space
+    /// a child of another; `None` without one or without a charter. Only a sequenced entry sets
+    /// it, so a proposal still in an outbox, or one the anchor refused, leaves it unset.
+    pub async fn space_parent(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<SpaceParent>> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space)
+            .await?
+            .and_then(|selection| selection.state.parent_link().cloned()))
+    }
+
     /// What `person` holds in the space and which of their devices are enrolled, as the
     /// selected chain leaves it, or `None` without a charter.
     pub async fn person_access(

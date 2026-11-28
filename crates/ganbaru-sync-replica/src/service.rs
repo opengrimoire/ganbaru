@@ -638,8 +638,8 @@ impl RuntimeState {
     /// Asks the pass of the shared space `space` to place `proposal` in the space's outbox,
     /// where the anchor's own pass or the next exchange with it sequences it, and wakes the
     /// service. Only the device-signed person entries a member change needs are accepted:
-    /// `PersonAccess`, `PersonRemove`, and an already signed `PersonAdmit` an issued
-    /// invitation carries. The anchor judges the signer's capabilities when it sequences the
+    /// `PersonAccess`, `PersonRemove`, `SpaceParent` for the adoption of an earlier share, and
+    /// an already signed `PersonAdmit` an issued invitation carries. The anchor judges the signer's capabilities when it sequences the
     /// entry; a request the pass cannot place, because this device is not live in the space's
     /// selected log, waits for a later pass. The receiver answers once the proposal is in the
     /// outbox, which survives a restart, or with why the pass dropped it.
@@ -941,12 +941,17 @@ impl SpaceProposal {
         }
     }
 
-    /// Refuses an entry other than a person access change or removal or a signed admit, and a
-    /// signed proposal for another space.
+    /// Refuses an entry other than a person access change or removal, a space parent the pass
+    /// signs, or a signed admit, and a signed proposal for another space. A space parent is how
+    /// a whole-project share adopts an earlier share inside the project; the anchor judges its
+    /// capability, owner, parent, and cycle rules when it sequences the entry.
     fn check(&self, space: SpaceId) -> Result<(), String> {
         use ganbaru_sync_contracts::Entry;
         let allowed = match self {
-            Self::Sign(entry) => matches!(entry, Entry::PersonAccess(_) | Entry::PersonRemove(_)),
+            Self::Sign(entry) => matches!(
+                entry,
+                Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::SpaceParent(_)
+            ),
             Self::Signed(signed) => matches!(
                 signed.proposal.entry,
                 Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::PersonAdmit(_)
@@ -954,7 +959,7 @@ impl SpaceProposal {
         };
         if !allowed {
             return Err(
-                "only a person access change, removal, or signed admit may be requested"
+                "only a person access change, removal, space parent, or signed admit may be requested"
                     .to_string(),
             );
         }
@@ -3156,5 +3161,19 @@ mod tests {
             "new local edits may be sealable"
         );
         assert!(mark.due(&vector(2), 0, 5), "a grown log applies again");
+    }
+
+    /// The pass signs a space parent for the adoption of an earlier share, and still refuses
+    /// the entries a member change never needs, such as a closure, which stop sharing places.
+    #[test]
+    fn a_space_proposal_signs_a_space_parent_and_refuses_a_closure() {
+        use ganbaru_sync_contracts::{Entry, SpaceMembership, SpaceParent};
+        let space = SpaceId::from_bytes([0x31; 16]);
+        let parent = SpaceProposal::Sign(Entry::SpaceParent(SpaceParent {
+            parent: SpaceId::from_bytes([0x32; 16]),
+            membership: SpaceMembership::Inherit,
+        }));
+        assert_eq!(parent.check(space), Ok(()));
+        assert!(SpaceProposal::Sign(Entry::SpaceClose).check(space).is_err());
     }
 }

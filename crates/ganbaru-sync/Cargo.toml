@@ -23,6 +23,7 @@ ganbaru-working-folders = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
+yrs = { workspace = true }
 
 [dev-dependencies]
 ganbaru-calendar = { workspace = true }

@@ -18,6 +18,11 @@ pub enum SpaceReadError {
     Database(sqlx::Error),
     /// A stored row does not hold the shape the schema promises.
     Malformed,
+    /// More rows match than the read lists, so a partial list would mislead.
+    TooMany {
+        /// Most rows the read lists.
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for SpaceReadError {
@@ -25,6 +30,9 @@ impl std::fmt::Display for SpaceReadError {
         match self {
             Self::Database(error) => write!(formatter, "space read failed: {error}"),
             Self::Malformed => formatter.write_str("space read found a malformed row"),
+            Self::TooMany { limit } => {
+                write!(formatter, "space read found more than {limit} rows")
+            }
         }
     }
 }

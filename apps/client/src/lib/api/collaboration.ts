@@ -492,6 +492,8 @@ export interface ScopeAccess {
   childSpacesOpen: boolean;
   /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
   shareBlock: ShareBlock | null;
+  /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
+  earlierShares: EarlierShare[];
 }
 
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
@@ -507,6 +509,43 @@ export interface ShareSummary {
   assetBytes: number;
   /** Whether the count stopped before reading everything, so each count is a lower bound. */
   capped: boolean;
+  /** For a project, the items inside it that were shared on their own earlier, and what sharing the project does to each. */
+  earlierShares: EarlierShare[];
+}
+
+/** What sharing a whole project does, or did, to an item inside it that was shared on its own earlier: `joins` is the summary's prediction, `requested` a join the anchor has not accepted yet, and `joined` one it accepted. */
+export const EARLIER_SHARE_EFFECTS = ["joins", "requested", "joined", "kept_separate", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
+export type EarlierShareEffect = (typeof EARLIER_SHARE_EFFECTS)[number];
+
+/** An item inside a project that was shared on its own before the project. */
+export interface EarlierShare {
+  kind: SharedScopeKind;
+  rootKey: string;
+  title: string;
+  /** How many people other than the owner hold access to it. */
+  others: number;
+  effect: EarlierShareEffect;
+}
+
+/** Most earlier shares a project lists, as the backend bounds them. */
+export const MAX_EARLIER_SHARES = 200;
+
+function readEarlierShare(value: unknown, label: string): EarlierShare {
+  const record = readRecord(value, label);
+  return {
+    kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    title: readString(record.title, `${label}.title`),
+    others: readNonNegativeSafeInteger(record.others, `${label}.others`),
+    effect: readEnum(record.effect, EARLIER_SHARE_EFFECTS, `${label}.effect`),
+  };
+}
+
+/** Reads the earlier shares of a project, refusing more than a project lists. */
+export function parseEarlierShares(value: unknown, label = "earlier shares"): EarlierShare[] {
+  const shares = readArray(value, label, readEarlierShare);
+  if (shares.length > MAX_EARLIER_SHARES) throw new Error(`${label} lists more than ${MAX_EARLIER_SHARES} shares`);
+  return shares;
 }
 
 const MAX_HUE = 359;
@@ -564,6 +603,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
+    earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");
@@ -583,6 +623,7 @@ export function parseShareSummary(value: unknown): ShareSummary {
     files: readNonNegativeSafeInteger(record.files, "share summary.files"),
     assetBytes: readNonNegativeSafeInteger(record.assetBytes, "share summary.assetBytes"),
     capped: readBoolean(record.capped, "share summary.capped"),
+    earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "share summary.earlierShares"),
   };
 }
 
@@ -678,9 +719,15 @@ export function listSharedScopes(): Promise<SharedScope[]> {
   return invokeCollaboration("collaboration_shared_scopes", parseSharedScopes);
 }
 
-/** Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. */
-export function shareScope(scope: ScopeRef): Promise<void> {
-  return invokeCollaborationChange("collaboration_share", () => undefined, { scope: scopeArg(scope) });
+/**
+ * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. Sharing a project
+ * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each.
+ */
+export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<EarlierShare[]> {
+  return invokeCollaborationChange("collaboration_share", (value) => parseEarlierShares(value), {
+    scope: scopeArg(scope),
+    keepSeparate: keepSeparate.map(scopeArg),
+  });
 }
 
 /** What the invitation offers the invitee. */

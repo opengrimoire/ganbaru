@@ -24,6 +24,7 @@
   import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
   import ShareAccessRow from "./ShareAccessRow.svelte";
+  import EarlierShareList from "./EarlierShareList.svelte";
   import ShareFirstShare from "./ShareFirstShare.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
@@ -240,7 +241,7 @@
 
   function stopSharing(): void {
     void confirmThen(
-      { title: t("collaboration.share.confirm.stop"), message: t("collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
+      { title: t("collaboration.share.confirm.stop"), message: t(kind === "project" ? "collaboration.share.confirm.stopMessageProject" : "collaboration.share.confirm.stopMessage"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
       { kind: "stopSharing" },
     );
   }
@@ -315,6 +316,7 @@
       {#if desktopActions && isPrivate && shareBlock === null && summaryRead !== null && choice !== null}
         <ShareFirstShare
           summary={summaryRead}
+          project={kind === "project"}
           {choice}
           membership={sharing.membership}
           disabled={sharing.busy}
@@ -398,6 +400,10 @@
             {:else}{t("collaboration.share.generalAccess.inherit")}{/if}
           </p>
         </section>
+      {/if}
+
+      {#if access.sharing === "shared"}
+        <EarlierShareList shares={access.earlierShares} />
       {/if}
 
       {#if codeShown !== null}

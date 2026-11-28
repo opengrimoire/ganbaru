@@ -205,19 +205,17 @@ fn personal_calendar_and_focus_rows_around_a_shared_task_never_reach_its_space()
 }
 
 #[test]
-fn the_egress_scan_reports_task_activity_that_names_a_personal_event() {
+fn the_egress_scan_reports_task_activity_that_names_a_personal_day() {
     block_on(async {
-        // Task activity is shared; a row naming the event and its day is the leak the scheduling
+        // Task activity is shared; a row naming the scheduled day is the leak the scheduling
         // writer must never produce on a shared project.
-        // Shared history names its author, so the planted rows name the replica's person.
+        // Shared history names its author, so the planted row names the replica's person.
         let leak = |replica: &Replica| {
             format!(
                 "INSERT INTO project_task_change_events
                      (id, task_id, event_type, field_name, new_value, actor_person_id)
-                 VALUES ('leak-scheduled', {task}, 'scheduled', 'event_id', {event}, {actor}),
-                        ('leak-date', {task}, 'updated', 'start_date', {date}, {actor});",
+                 VALUES ('leak-date', {task}, 'updated', 'start_date', {date}, {actor});",
                 task = quoted(TASK),
-                event = quoted(EVENT),
                 date = quoted(SCHEDULED_DATE),
                 actor = quoted(&replica.person.public_key().contact_id()),
             )
@@ -226,8 +224,58 @@ fn the_egress_scan_reports_task_activity_that_names_a_personal_event() {
         let shared_changes = sealed_changes(&mut replica, &shared.ctx).await;
         assert_eq!(
             leaked_markers(&shared_changes),
-            [EVENT, SCHEDULED_DATE],
+            [SCHEDULED_DATE],
             "the scan sees a planted leak"
         );
+    });
+}
+
+#[test]
+fn activity_naming_a_personal_event_written_after_the_share_starts_enters_no_space() {
+    block_on(async {
+        // A device that has not yet learned the project is shared records the event a task was
+        // scheduled on or unlinked from, as it does for a personal project.
+        let activity = |replica: &Replica| {
+            format!(
+                "INSERT INTO project_task_change_events
+                     (id, task_id, event_type, field_name, new_value, old_value, actor_person_id)
+                 VALUES ('late-scheduled', {task}, 'scheduled', 'event_id', {event}, NULL,
+                         {actor}),
+                        ('late-unlinked', {task}, 'event_unlinked', 'event_id', NULL, {event},
+                         {actor}),
+                        ('late-renamed', {task}, 'updated', 'title', 'Renamed', NULL, {actor});",
+                task = quoted(TASK),
+                event = quoted(EVENT),
+                actor = quoted(&replica.person.public_key().contact_id()),
+            )
+        };
+        let (mut replica, shared) = sealed_planning(activity).await;
+        let shared_changes = sealed_changes(&mut replica, &shared.ctx).await;
+        let personal_ctx = replica.ctx.clone();
+        let personal_changes = sealed_changes(&mut replica, &personal_ctx).await;
+        assert!(
+            shared_changes
+                .iter()
+                .any(|change| change.contains("late-renamed")),
+            "other activity reaches the shared space"
+        );
+        for changes in [&shared_changes, &personal_changes] {
+            assert!(
+                !changes
+                    .iter()
+                    .any(|change| change.contains("late-scheduled")
+                        || change.contains("late-unlinked")),
+                "event activity is sealed into no space"
+            );
+        }
+        assert_eq!(leaked_markers(&shared_changes), Vec::<&str>::new());
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM project_task_change_events
+             WHERE id IN ('late-scheduled', 'late-unlinked')",
+        )
+        .fetch_one(&mut replica.conn)
+        .await
+        .unwrap();
+        assert_eq!(kept, 2, "the writing device keeps its own activity");
     });
 }

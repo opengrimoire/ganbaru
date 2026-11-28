@@ -6,16 +6,19 @@
   import { formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { isRetryableCollaborationError } from "$lib/api/collaboration";
+  import EarlierShareList from "./EarlierShareList.svelte";
   import { formatAssetBytes, summaryItems } from "./share-summary";
   import type { ChildMembership, FoundingChoice, SummaryRead } from "./sharing-flow";
 
   /**
    * What a private item shows above the invite field: one line saying what sharing it includes, and, for an item inside
    * a shared parent, who can open it once shared. Like Google Docs' general access row, the choice sits in one quiet
-   * picker, and its fixed nature is said once in the picker's description.
+   * picker, and its fixed nature is said once in the picker's description. A project also says what stays private and
+   * lists the items inside it that were shared on their own, with what sharing the project does to each.
    */
   let {
     summary,
+    project,
     choice,
     membership,
     disabled,
@@ -23,6 +26,7 @@
     onRetrySummary,
   }: {
     summary: SummaryRead;
+    project: boolean;
     choice: FoundingChoice;
     membership: ChildMembership;
     disabled: boolean;
@@ -72,6 +76,10 @@
         {t("collaboration.share.summary.outsideLinks", summary.summary.outsideLinks, formatNumber(localization.locale, summary.summary.outsideLinks))}
       </p>
     {/if}
+    {#if project}
+      <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.notShared")}</p>
+    {/if}
+    <EarlierShareList shares={summary.summary.earlierShares} />
   {/if}
 
   {#if choice.kind === "choose"}

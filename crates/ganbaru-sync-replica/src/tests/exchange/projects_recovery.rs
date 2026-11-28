@@ -653,3 +653,149 @@ fn a_restored_dependency_that_would_close_a_cycle_is_left_out() {
         pair.finish().await;
     });
 }
+
+/// The contact id of the person of `replica`.
+async fn person_of(replica: &Replica) -> String {
+    let mut conn = replica.pool.acquire().await.expect("acquire connection");
+    ganbaru_projects::person::local_person_id(&mut conn)
+        .await
+        .expect("read the person")
+        .expect("the replica holds a person identity")
+}
+
+/// SQL adding a history row of `task-1` under key `id`, renamed to `value` by `actor`.
+fn history_sql(id: &str, value: &str, actor: Option<&str>) -> String {
+    format!(
+        "INSERT INTO project_task_change_events
+             (id, task_id, event_type, field_name, old_value, new_value, actor_person_id)
+         VALUES ('{id}', 'task-1', 'updated', 'title', 'Write', '{value}', {actor});",
+        actor = actor.map_or_else(|| "NULL".to_string(), |actor| format!("'{actor}'")),
+    )
+}
+
+/// Adopts the history of `project-1` on `replica` as its person and seals any change.
+async fn adopt(replica: &mut Replica) -> u64 {
+    let person = person_of(replica).await;
+    let mut conn = replica.pool.acquire().await.expect("acquire connection");
+    let adopted = ganbaru_projects::adopt_unattributed_activity(&mut conn, "project-1", &person)
+        .await
+        .expect("adopt history");
+    drop(conn);
+    if adopted > 0 {
+        replica.seal().await;
+    }
+    adopted
+}
+
+/// Every history row as new value, actor, and key, by new value.
+const HISTORY: &str = "SELECT new_value || '|' || coalesce(actor_person_id, '') || '|' || id
+     FROM project_task_change_events ORDER BY new_value";
+
+/// The history of `replica` as new value, actor, and whether its key commits to `person`.
+async fn history(replica: &Replica, person: &str) -> Vec<(String, String, bool)> {
+    music_texts(replica, HISTORY.to_string())
+        .await
+        .into_iter()
+        .map(|row| {
+            let mut parts = row.splitn(3, '|');
+            let value = parts.next().unwrap_or_default().to_string();
+            let actor = parts.next().unwrap_or_default().to_string();
+            let key = parts.next().unwrap_or_default();
+            (
+                value,
+                actor,
+                ganbaru_sync_contracts::key_commits_to(key, person),
+            )
+        })
+        .collect()
+}
+
+/// A restored task brings back its person's history under keys that commit to the person, so a
+/// shared space accepts them from this writer, leaves another person's history out, and keeps
+/// history with no actor for the share to adopt, after which every row commits to the sharer.
+#[test]
+fn restored_history_commits_to_its_person_and_leaves_other_people_out() {
+    block_on(async {
+        let mut pair = Pair::new("projects-recovery-history").await;
+        let person = person_of(&pair.hub).await;
+        let other = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("person key")
+            .1
+            .public_key()
+            .contact_id();
+        let own_key = ganbaru_projects::keys::change_event_key(Some(&person)).expect("key");
+        pair.hub_edit(&format!(
+            "{}{}{}",
+            history_sql(&own_key, "own", Some(&person)),
+            history_sql("plain-other", "other", Some(&other)),
+            history_sql("plain-none", "none", None),
+        ))
+        .await;
+        pair.converge().await;
+        pair.hub_edit("DELETE FROM project_tasks WHERE id = 'task-1'")
+            .await;
+        pair.phone_edit(RENAME_TASK_ON_PHONE).await;
+        pair.converge().await;
+        assert_eq!(pair.offers().await, ["task-1"]);
+
+        pair.restore(&TASKS, "task-1").await;
+        assert_eq!(
+            history(&pair.hub, &person).await,
+            [
+                ("none".to_string(), String::new(), false),
+                ("own".to_string(), person.clone(), true),
+            ]
+        );
+        assert!(
+            !music_texts(&pair.hub, HISTORY.to_string())
+                .await
+                .iter()
+                .any(|row| row.ends_with(&own_key)),
+            "the restored row takes a fresh key"
+        );
+
+        assert_eq!(adopt(&mut pair.hub).await, 1);
+        pair.converge().await;
+        assert_eq!(
+            history(&pair.hub, &person).await,
+            [
+                ("none".to_string(), person.clone(), true),
+                ("own".to_string(), person.clone(), true),
+            ]
+        );
+        assert_eq!(pair.texts(HISTORY.to_string()).await.len(), 2);
+        pair.finish().await;
+    });
+}
+
+/// Two devices of the person that adopt the same history before they exchange mint the same
+/// keys, so they converge on one row per event, and a row naming the person under a key that
+/// does not commit to them is adopted too.
+#[test]
+fn adoption_on_two_devices_of_the_person_converges_on_one_row_each() {
+    block_on(async {
+        let mut pair = Pair::new("projects-adoption-two-devices").await;
+        let person = person_of(&pair.hub).await;
+        assert_eq!(person_of(&pair.phone).await, person);
+        pair.hub_edit(&format!(
+            "{}{}",
+            history_sql("plain-none", "none", None),
+            history_sql("plain-named", "named", Some(&person)),
+        ))
+        .await;
+        pair.converge().await;
+
+        assert_eq!(adopt(&mut pair.hub).await, 2);
+        assert_eq!(adopt(&mut pair.phone).await, 2);
+        pair.converge().await;
+        pair.converge().await;
+        let expected = [
+            ("named".to_string(), person.clone(), true),
+            ("none".to_string(), person.clone(), true),
+        ];
+        assert_eq!(history(&pair.hub, &person).await, expected);
+        assert_eq!(history(&pair.phone, &person).await, expected);
+        assert_eq!(adopt(&mut pair.hub).await, 0);
+        pair.finish().await;
+    });
+}

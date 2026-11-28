@@ -91,6 +91,27 @@ pub fn change_event_key(actor: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// The key a task change event under key `old_id` takes when the person with contact id
+/// `actor` adopts it.
+///
+/// The unique part is the hex SHA-256 of `old_id`, so every device of the person that adopts the
+/// same row mints the same key and their adoptions converge on one row.
+///
+/// # Errors
+///
+/// Returns a message when the key cannot be built.
+pub fn adopted_change_event_key(actor: &str, old_id: &str) -> Result<String, String> {
+    let digest = ring::digest::digest(&ring::digest::SHA256, old_id.as_bytes());
+    let unique: String = digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    creator_key(CHANGE_EVENT_KEY_PREFIX, actor, &unique)
+        .map(|key| key.into_string())
+        .map_err(|error| format!("mint adopted {CHANGE_EVENT_KEY_PREFIX} key: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use ganbaru_sync::manifest::vault::{calendar, projects};

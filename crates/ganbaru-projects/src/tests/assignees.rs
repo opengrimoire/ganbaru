@@ -206,11 +206,16 @@ fn sharing_adopts_history_with_no_actor_under_the_sharers_key() {
             // Each row keeps its rowid, values, and time.
             assert_eq!((old.0, &old.3), (new.0, &new.3));
         }
-        for adopted in &after[..2] {
+        for (old, adopted) in before.iter().zip(&after).take(2) {
             assert_eq!(adopted.2.as_deref(), Some(sharer.as_str()));
             assert!(ganbaru_sync_contracts::key_commits_to(&adopted.1, &sharer));
+            // Every device of the sharer derives the same key from the old one.
+            assert_eq!(
+                adopted.1,
+                crate::keys::adopted_change_event_key(&sharer, &old.1).unwrap()
+            );
         }
-        // A row that names its actor keeps its key and actor.
+        // A row that names another person keeps its key and actor.
         assert_eq!(after[2], before[2]);
 
         let again = crate::adopt_unattributed_activity(&mut connection, "project-a", &sharer)

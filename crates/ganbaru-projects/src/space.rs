@@ -86,15 +86,18 @@ pub async fn forget_event_activity(
 }
 
 /// Records the person with contact id `person_id` as the actor of every task change event in
-/// project `project_id` that names no actor, under a fresh key that commits to that person, and
-/// returns the number of rows adopted. Sharing a project calls it before the share is asked.
+/// project `project_id` that names no actor, or names that person under a key that does not
+/// commit to them, under a key that does, and returns the number of rows adopted. Sharing a
+/// project calls it before the share is asked.
 ///
 /// A history row names no actor when it was written before the vault had a person identity. A
 /// project outside every shared space holds only its own person's writes, so the sharer is the
 /// author of such a row. Without this the space baseline could not restate the row, since a
 /// shared space accepts a history row only from the person its actor and its key name, and the
 /// whole share would be refused. History rows are immutable, so each row is deleted and
-/// inserted again under the new key, keeping its values, its time, and its rowid.
+/// inserted again, keeping its values, its time, and its rowid. The new key derives from the
+/// old one, see [`crate::keys::adopted_change_event_key`], so devices of the person that adopt
+/// the same row before they exchange converge on one row.
 ///
 /// # Errors
 ///
@@ -112,18 +115,26 @@ pub async fn adopt_unattributed_activity(
         .map_err(|e| format!("begin adopting project activity: {e}"))?;
     let rows: Vec<UnattributedEvent> = sqlx::query_as(
         "SELECT rowid, id, task_id, event_type, field_name, old_value, new_value, reason,
-                occurred_at
+                actor_person_id, occurred_at
          FROM project_task_change_events
-         WHERE actor_person_id IS NULL
+         WHERE (actor_person_id IS NULL OR actor_person_id = ?)
            AND task_id IN (SELECT id FROM project_tasks WHERE project_id = ?)
          ORDER BY rowid",
     )
+    .bind(person_id)
     .bind(project_id)
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| format!("load unattributed project activity: {e}"))?;
+    let rows: Vec<UnattributedEvent> = rows
+        .into_iter()
+        .filter(|row| {
+            row.actor_person_id.is_none()
+                || !ganbaru_sync_contracts::key_commits_to(&row.id, person_id)
+        })
+        .collect();
     for row in &rows {
-        let key = crate::keys::change_event_key(Some(person_id))?;
+        let key = crate::keys::adopted_change_event_key(person_id, &row.id)?;
         sqlx::query("DELETE FROM project_task_change_events WHERE rowid = ?")
             .bind(row.rowid)
             .execute(&mut *tx)
@@ -155,7 +166,7 @@ pub async fn adopt_unattributed_activity(
     Ok(rows.len() as u64)
 }
 
-/// A task change event with no actor, as [`adopt_unattributed_activity`] reads it.
+/// A task change event [`adopt_unattributed_activity`] may adopt.
 #[derive(sqlx::FromRow)]
 struct UnattributedEvent {
     rowid: i64,
@@ -166,5 +177,6 @@ struct UnattributedEvent {
     old_value: Option<String>,
     new_value: Option<String>,
     reason: Option<String>,
+    actor_person_id: Option<String>,
     occurred_at: String,
 }

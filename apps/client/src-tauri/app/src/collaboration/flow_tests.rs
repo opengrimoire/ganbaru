@@ -135,9 +135,9 @@ pub(super) async fn with_passes<T>(
     outcome
 }
 
-/// Runs one sync pass as a task of its own, as the app's sync service runs it beside the
-/// commands that wait on it. Polled under a test body and a command, a pass goes deeper than
-/// the app ever nests one and overflows a test thread's stack in debug builds.
+/// Runs one sync pass as a task of its own, as the desktop sync service runs it beside the
+/// commands that wait on it, so the stack a test measures is the pass's own and not the pass
+/// stacked under the test body.
 pub(super) async fn spawned_pass(
     host: &HeadlessHost,
     runtime: &SyncRuntime,

@@ -1,6 +1,6 @@
 # Projects
 
-Status: Partial. Local planning, task views, scheduling, settings, dependencies, and history are implemented; assignments, guided planning, and reports are planned.
+Status: Partial. Local planning, task views, scheduling, settings, dependencies, history, and task assignees are implemented; reviewers, guided planning, and reports are planned.
 
 Projects turns intentions into durable tasks, schedules, decisions, and reviewable work. It provides a calm local planning surface without requiring AI and supplies the organizational context used by Calendar, Notes, Chat, and Music.
 
@@ -32,7 +32,8 @@ Groups organize projects, and a project may also stand outside every group. Sett
 | Focus and break playlist defaults | Implemented |
 | Task dependencies, milestones, dependency date proposals, and history | Implemented |
 | Explicit task date locks and cascade protection overrides | Planned |
-| Task assignees, reviewers, and task-linked Chat work | Planned; assignees and reviewers are chosen from project members with the shared participant picker, and only the local person exists today |
+| Task assignees | Implemented; a shared project's tasks are assigned to its active members, and a personal project's tasks to the viewer only |
+| Task reviewers and task-linked Chat work | Planned |
 | Project and group members with roles | Planned; see [Contacts and invitations](../collaboration/README.md) |
 | Guided planning and generated reports | Planned |
 | Work-environment and anti-distraction defaults | Planned |

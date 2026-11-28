@@ -16,6 +16,7 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskAssignee,
   ProjectTaskTagLink,
   ProjectViewPreference,
 } from "$lib/projects/types";
@@ -65,6 +66,8 @@ export interface ProjectLoadedDataIndex {
   readonly taskTagLinksByTask: ReadonlyMap<string, readonly ProjectTaskTagLink[]>;
   readonly taskTagLinkByKey: ReadonlyMap<string, ProjectTaskTagLink>;
   readonly tagsByTask: ReadonlyMap<string, readonly ProjectTag[]>;
+  /** Assignees by task, in the order they were assigned. */
+  readonly taskAssigneesByTask: ReadonlyMap<string, readonly ProjectTaskAssignee[]>;
   unlinkedTagsForTask(task: ProjectTask): readonly ProjectTag[];
   readonly customFieldById: ReadonlyMap<string, ProjectCustomField>;
   readonly customFieldsByProject: ReadonlyMap<string, readonly ProjectCustomField[]>;
@@ -255,6 +258,12 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     taskTagLinkByKey.set(projectPairKey(link.taskId, link.tagId), link);
     append(taskTagLinksByTask, link.taskId, link);
   }
+  const taskAssigneesByTask = new Map<string, ProjectTaskAssignee[]>();
+  for (const assignee of source.taskAssignees) append(taskAssigneesByTask, assignee.taskId, assignee);
+  for (const assignees of taskAssigneesByTask.values()) {
+    assignees.sort((left, right) =>
+      left.createdAt.localeCompare(right.createdAt) || left.personId.localeCompare(right.personId));
+  }
   const tagsByTask = new Map<string, ProjectTag[]>();
   for (const [taskId, links] of taskTagLinksByTask) {
     const tags = links.flatMap((link) => {
@@ -395,6 +404,7 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     taskTagLinkByKey,
     tagsByTask,
     unlinkedTagsForTask: readUnlinkedTagsForTask,
+    taskAssigneesByTask,
     customFieldById,
     customFieldsByProject,
     customFieldByProjectAndName,

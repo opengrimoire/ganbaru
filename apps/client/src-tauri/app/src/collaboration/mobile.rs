@@ -53,6 +53,8 @@ desktop_only!(
     collaboration_withdraw_invitation,
     /// Sharing a scope.
     collaboration_share,
+    /// Bringing an earlier share into its shared project.
+    collaboration_adopt_earlier_share,
     /// Issuing an invitation.
     collaboration_issue_invitation,
     /// Stopping sharing.

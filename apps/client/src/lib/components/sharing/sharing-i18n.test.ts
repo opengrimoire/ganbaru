@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, EARLIER_SHARE_EFFECTS, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
 import { GRANTABLE_ACCESS_LEVELS } from "$lib/components/contacts/model";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
@@ -45,8 +45,15 @@ describe("share dialog text", () => {
     expect(generalAccess.inheritNamed("Garden")).toContain("Garden");
     expect(generalAccess.closedNamed("Garden")).toContain("Garden");
     expect(generalAccess.blockedNamed("Garden")).toContain("Garden");
-    for (const text of [confirm.removeMessage, confirm.leaveMessage, confirm.withdrawMessage, confirm.stopMessage]) expectOneSentence(text);
+    for (const text of [confirm.removeMessage, confirm.leaveMessage, confirm.withdrawMessage, confirm.stopMessage, confirm.stopMessageProject]) expectOneSentence(text);
     expect(confirm.transferMessage("Ana")).toContain("Ana");
+  });
+
+  it.each(catalogs)("words every effect of a project share on an earlier share as one phrase in %s", (_language, collaboration) => {
+    const { summary } = collaboration.share;
+    for (const effect of EARLIER_SHARE_EFFECTS) expectPhrase(summary.earlier[effect]);
+    for (const text of [summary.earlier.joinsAlone, summary.earlier.joinedAlone]) expectPhrase(text);
+    for (const text of [summary.notShared, summary.earlierHeading]) expectPhrase(text);
   });
 
   it.each(catalogs)("puts the names and counts into the summary and status lines in %s", (_language, collaboration) => {

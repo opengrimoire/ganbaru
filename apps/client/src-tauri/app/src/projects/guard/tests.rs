@@ -309,3 +309,75 @@ async fn external_folders_are_refused_in_a_shared_project() {
         );
     }
 }
+
+async fn insert_identity(pool: &SqlitePool, who: u8) {
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, ?)",
+    )
+    .bind(person(who).to_text())
+    .bind(CREATED)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_shared_task_takes_only_active_members_as_assignees() {
+    let pool = migrated_memory_pool().await;
+    let id = shared_project(&pool, "active").await;
+    insert_identity(&pool, 3).await;
+    sqlx::query(
+        "UPDATE sync_people SET removed_revision = 2 WHERE space_id = ? AND person_key = ?",
+    )
+    .bind(id.as_bytes().as_slice())
+    .bind(person(2).as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let task = format!("{SHARED}-task");
+    for member in [1, 3, 4] {
+        assert_eq!(
+            require_assignable(&pool, &task, &person(member).contact_id()).await,
+            Ok(()),
+            "member {member}"
+        );
+    }
+    for outsider in [2, 9] {
+        assert_eq!(
+            require_assignable(&pool, &task, &person(outsider).contact_id()).await,
+            Err(NOT_ASSIGNABLE.into()),
+            "person {outsider}"
+        );
+    }
+    assert_eq!(
+        require_assignable(&pool, "task-missing", &person(3).contact_id()).await,
+        Err(UNRESOLVED.into())
+    );
+}
+
+#[tokio::test]
+async fn personal_and_binding_tasks_take_only_this_person() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "pending").await;
+    for task in [format!("{PRIVATE}-task"), format!("{SHARED}-task")] {
+        assert_eq!(
+            require_assignable(&pool, &task, &person(3).contact_id()).await,
+            Err(NOT_ASSIGNABLE.into()),
+            "{task} without an identity"
+        );
+    }
+    insert_identity(&pool, 3).await;
+    for task in [format!("{PRIVATE}-task"), format!("{SHARED}-task")] {
+        assert_eq!(
+            require_assignable(&pool, &task, &person(3).contact_id()).await,
+            Ok(()),
+            "{task}"
+        );
+        assert_eq!(
+            require_assignable(&pool, &task, &person(4).contact_id()).await,
+            Err(NOT_ASSIGNABLE.into()),
+            "{task}"
+        );
+    }
+}

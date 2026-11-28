@@ -14,6 +14,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     childSpacesOpen: false,
     isChild: false,
     shareBlock: null,
+    earlierShares: [],
     ...overrides,
   };
 }
@@ -21,6 +22,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
 function member(personKey: string, overrides: Partial<ScopeMember> = {}): ScopeMember {
   return {
     personKey,
+    personId: `person:${personKey}`,
     name: personKey,
     hue: 10,
     nameSource: "contact",

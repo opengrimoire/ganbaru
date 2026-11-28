@@ -1,0 +1,206 @@
+import { describe, expect, it } from "vitest";
+import type { ScopeAccess, ScopeMember } from "$lib/api/collaboration";
+import type { AccessRead } from "$lib/components/sharing/access-read";
+import {
+  assigneeCandidates,
+  assigneeChangeFor,
+  assigneeEntries,
+  assigneePeople,
+  assigneeStack,
+  assigneeToggle,
+  assigneeTrigger,
+  assigneeFailureReason,
+  formerAssignees,
+  IDLE_ASSIGNEE_CHANGE,
+  personLabel,
+  settleAssigneeChange,
+  type AssigneeChange,
+  type OwnPerson,
+  type OwnPersonRead,
+} from "./assignees";
+import type { ProjectTaskAssignee } from "./types";
+
+const scope = { kind: "project", rootKey: "p1" } as const;
+const own: OwnPerson = { personId: "person:own", personKey: "key-own" };
+
+function member(personId: string, overrides: Partial<ScopeMember> = {}): ScopeMember {
+  return {
+    personKey: `key-${personId}`,
+    personId,
+    name: personId,
+    hue: 40,
+    nameSource: "contact",
+    status: "active",
+    source: "direct",
+    parentTitle: null,
+    level: "can_edit",
+    capabilities: [],
+    accessEndsAt: null,
+    isSelf: false,
+    ...overrides,
+  };
+}
+
+function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
+  return {
+    sharing: "shared",
+    ownCapabilities: ["edit_tasks"],
+    isOwner: true,
+    members: [],
+    invitations: [],
+    restricted: false,
+    anchoredHere: true,
+    childSpacesOpen: false,
+    isChild: false,
+    shareBlock: null,
+    earlierShares: [],
+    ...overrides,
+  };
+}
+
+function assignee(personId: string): ProjectTaskAssignee {
+  return { taskId: "t1", personId, createdAt: "2026-11-27T10:00:00.000Z" };
+}
+
+const team = access({
+  members: [
+    member("person:ana"),
+    member("person:own", { isSelf: true, name: "Me" }),
+    member("person:gone", { status: "removed" }),
+  ],
+});
+
+describe("assignee candidates", () => {
+  it("lists the active members of a shared project with the viewer first", () => {
+    const candidates = assigneeCandidates(team, own);
+    expect(candidates.people.map((person) => person.personId)).toEqual(["person:own", "person:ana"]);
+    expect(candidates.known.map((person) => person.personId)).toEqual(["person:ana", "person:own", "person:gone"]);
+    expect(candidates.block).toBeNull();
+  });
+
+  it("blocks changes in a shared project without the task editing capability", () => {
+    expect(assigneeCandidates(access({ ...team, ownCapabilities: ["comment"] }), own).block).toBe("no_edit_access");
+  });
+
+  it("offers only the viewer in a project that is not shared, and nobody before an identity exists", () => {
+    const privateAccess = access({ sharing: "private", members: [] });
+    expect(assigneeCandidates(privateAccess, own)).toMatchObject({ people: [{ personId: "person:own", isSelf: true, name: null }], block: null });
+    expect(assigneeCandidates(privateAccess, null)).toEqual({ people: [], known: [], block: "no_identity" });
+  });
+});
+
+describe("assignee entries", () => {
+  const candidates = assigneeCandidates(team, own);
+
+  it("matches assignees to people and marks who can no longer be assigned", () => {
+    const entries = assigneeEntries([assignee("person:ana"), assignee("person:gone"), assignee("person:stranger")], candidates);
+    expect(entries.map((entry) => [entry.personId, entry.person?.name ?? null, entry.assignable])).toEqual([
+      ["person:ana", "person:ana", true],
+      ["person:gone", "person:gone", false],
+      ["person:stranger", null, false],
+    ]);
+    expect(formerAssignees(entries).map((entry) => entry.personId)).toEqual(["person:gone", "person:stranger"]);
+  });
+
+  it("toggles to unassign only someone already assigned", () => {
+    expect(assigneeToggle([assignee("person:ana")], "person:ana")).toBe("unassign");
+    expect(assigneeToggle([assignee("person:ana")], "person:own")).toBe("assign");
+  });
+});
+
+describe("assignee people from an access read", () => {
+  const loaded: AccessRead = { phase: "loaded", scope, access: team };
+  const ownRead: OwnPersonRead = { phase: "ready", person: own };
+  const privateRead: AccessRead = { phase: "loaded", scope, access: access({ sharing: "private" }) };
+
+  it("waits for the read, and for the identity in a project that is not shared", () => {
+    expect(assigneePeople({ phase: "idle" }, ownRead)).toEqual({ phase: "loading" });
+    expect(assigneePeople(privateRead, { phase: "loading" })).toEqual({ phase: "loading" });
+    expect(assigneePeople(privateRead, { phase: "ready", person: null })).toMatchObject({ phase: "ready", candidates: { block: "no_identity" } });
+    expect(assigneePeople(loaded, { phase: "loading" })).toMatchObject({ phase: "ready" });
+  });
+
+  it("fails instead of reading as no identity when the identity read failed in a project that is not shared", () => {
+    expect(assigneePeople(privateRead, { phase: "failed" })).toEqual({ phase: "failed", failure: { source: "identity" } });
+    expect(assigneePeople(loaded, { phase: "failed" })).toMatchObject({ phase: "ready", candidates: { block: null } });
+  });
+
+  it("keeps the last answer or failure on screen while a reload runs", () => {
+    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "access", access: team } }, ownRead)).toMatchObject({ phase: "ready" });
+    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "failure", code: "failed" } }, ownRead)).toEqual({
+      phase: "failed",
+      failure: { source: "access", code: "failed" },
+    });
+    expect(assigneePeople({ phase: "failed", scope, code: "relay_unavailable" }, ownRead)).toEqual({
+      phase: "failed",
+      failure: { source: "access", code: "relay_unavailable" },
+    });
+  });
+});
+
+describe("assignee trigger", () => {
+  const assignees = [assignee("person:ana"), assignee("person:gone")];
+
+  it("counts the assignees without naming them while the read waits or after it failed", () => {
+    expect(assigneeTrigger({ phase: "loading" }, assignees)).toEqual({ phase: "loading", count: 2 });
+    expect(assigneeTrigger({ phase: "failed", failure: { source: "identity" } }, assignees)).toEqual({ phase: "failed", count: 2 });
+    expect(assigneeTrigger({ phase: "loading" }, [])).toEqual({ phase: "loading", count: 0 });
+  });
+
+  it("names the assignees once the people are read", () => {
+    const trigger = assigneeTrigger({ phase: "ready", candidates: assigneeCandidates(team, own) }, assignees);
+    expect(trigger.phase === "ready" && trigger.entries.map((entry) => [entry.personId, entry.person?.name ?? null, entry.assignable])).toEqual([
+      ["person:ana", "person:ana", true],
+      ["person:gone", "person:gone", false],
+    ]);
+  });
+});
+
+describe("assignee stack", () => {
+  it("draws every avatar up to the limit and counts the rest past it", () => {
+    expect(assigneeStack([1, 2, 3])).toEqual({ shown: [1, 2, 3], more: 0 });
+    expect(assigneeStack([1, 2, 3, 4, 5])).toEqual({ shown: [1, 2], more: 3 });
+    expect(assigneeStack([])).toEqual({ shown: [], more: 0 });
+  });
+});
+
+describe("person labels", () => {
+  const known = assigneeCandidates(team, own).known;
+  const sources = { ownPersonId: "person:own", known, contacts: [{ id: "person:old", displayName: "Old friend" }] };
+
+  it("names the viewer, then a member, then a contact", () => {
+    expect(personLabel("person:own", sources)).toEqual({ name: null, isSelf: true });
+    expect(personLabel("person:ana", sources)).toEqual({ name: "person:ana", isSelf: false });
+    expect(personLabel("person:old", sources)).toEqual({ name: "Old friend", isSelf: false });
+    expect(personLabel("person:nobody", sources)).toBeNull();
+  });
+
+  it("keeps an unnamed member known so the interface can say who it is not", () => {
+    const unnamed = assigneeCandidates(access({ members: [member("person:quiet", { name: null })] }), own).known;
+    expect(personLabel("person:quiet", { ownPersonId: null, known: unnamed, contacts: [] })).toEqual({ name: null, isSelf: false });
+  });
+});
+
+describe("assignee change", () => {
+  const saving: AssigneeChange = { phase: "saving", taskId: "t1", personId: "person:ana", action: "assign", token: 2 };
+
+  it("lands only the answer of the latest change and keeps a failure for its retry", () => {
+    expect(settleAssigneeChange(saving, 2, null)).toBe(IDLE_ASSIGNEE_CHANGE);
+    expect(settleAssigneeChange(saving, 2, "failed")).toEqual({ phase: "failed", taskId: "t1", personId: "person:ana", action: "assign", reason: "failed" });
+    expect(settleAssigneeChange(saving, 1, "failed")).toBe(saving);
+    expect(settleAssigneeChange(IDLE_ASSIGNEE_CHANGE, 2, "failed")).toBe(IDLE_ASSIGNEE_CHANGE);
+  });
+
+  it("tells a refused person without access from other failures", () => {
+    expect(assigneeFailureReason(new Error("Projects refused (not_assignable): only a person with access"))).toBe("not_assignable");
+    expect(assigneeFailureReason(new Error("Projects refused (not_permitted): no edit access"))).toBe("failed");
+    expect(assigneeFailureReason(new Error("database is locked"))).toBe("failed");
+    expect(settleAssigneeChange(saving, 2, "not_assignable")).toMatchObject({ phase: "failed", reason: "not_assignable" });
+  });
+
+  it("reads as idle on a task other than the one it changes", () => {
+    expect(assigneeChangeFor(saving, "t1")).toBe(saving);
+    expect(assigneeChangeFor(saving, "t2")).toBe(IDLE_ASSIGNEE_CHANGE);
+    expect(assigneeChangeFor(saving, null)).toBe(IDLE_ASSIGNEE_CHANGE);
+  });
+});

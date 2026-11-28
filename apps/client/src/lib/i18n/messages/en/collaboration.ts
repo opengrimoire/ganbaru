@@ -39,6 +39,24 @@ export const collaboration = {
         count === 1
           ? `${text} link points outside this share, so others see it as "No access"`
           : `${text} links point outside this share, so others see them as "No access"`,
+      notShared: "Files in its working folder, private channels, Calendar events, and timer history stay private",
+      earlierHeading: "Shared on their own",
+      joinLabel: (title: string) => `Ask ${title} to join the project`,
+      adopt: "Ask again",
+      adopting: "Asking to join the project",
+      earlier: {
+        joins: "Will be asked to join the project, and its people keep their access",
+        joinsAlone: "Will be asked to join the project",
+        requested: "Asked to join the project and waiting for confirmation",
+        joined: "Part of the project, and its people keep their access",
+        joinedAlone: "Part of the project",
+        kept_separate: "Stays with its own people",
+        not_owner: "Stays as it is, since someone else owns it",
+        anchored_elsewhere: "Stays as it is, since another computer shared it",
+        has_child_spaces: "Stays as it is, since items inside it are shared on their own",
+        not_joined: "Not part of the project, so only its own people can open it",
+        stillNotJoined: "Asked again and still not part of the project, so only its own people can open it",
+      },
     },
     invite: {
       label: "Add people",
@@ -111,6 +129,7 @@ export const collaboration = {
       transferConfirm: "Send offer",
       stop: "Stop sharing?",
       stopMessage: "Everyone else loses access.",
+      stopMessageProject: "Everyone else loses access, and items shared on their own stay shared with their people.",
       stopConfirm: "Stop sharing",
     },
     generalAccess: {

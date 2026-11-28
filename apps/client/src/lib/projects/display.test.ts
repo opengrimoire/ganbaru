@@ -14,7 +14,11 @@ import {
   projectStatusBadgeClass,
   projectStatusBadgeStyle,
   projectTaskArchivedBadgeClass,
+  projectTaskHistoryEventLabel,
+  projectTaskHistoryMeta,
+  type PersonLabelLookup,
 } from "./display";
+import type { ProjectTaskChangeEvent } from "./types";
 
 const t = ((key, ...args) => translateFromPartialCatalog({}, key, ...args)) as Translate;
 
@@ -123,4 +127,32 @@ describe("project display helpers", () => {
     expect(projectTagColorDotStyle(2, lightTheme)).toMatch(/^background-color: #[0-9a-f]{6};$/i);
   });
 
+});
+
+describe("task history people", () => {
+  const people: PersonLabelLookup = (personId) => {
+    if (personId === "person:own") return { name: null, isSelf: true };
+    if (personId === "person:ana") return { name: "Ana", isSelf: false };
+    return null;
+  };
+
+  function change(partial: Partial<ProjectTaskChangeEvent>): ProjectTaskChangeEvent {
+    return { id: "e1", taskId: "t1", eventType: "updated", fieldName: "assignees", occurredAt: "2026-11-27T10:00:00.000Z", ...partial };
+  }
+
+  it("names who was assigned or taken off, reading the viewer as you and an unknown id as someone", () => {
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t, people)).toBe("Assigned to Ana");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:own" }), t, people)).toBe("Assigned to you");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:ana" }), t, people)).toBe("Took Ana off");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:own" }), t, people)).toBe("Took you off");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:stranger" }), t, people)).toBe("Assigned to someone");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t)).toBe("Assigned to someone");
+  });
+
+  it("adds the person who made a change after its time, and leaves an event without an actor as the time only", () => {
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:ana" }), "Today", t, people)).toBe("Today, by Ana");
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:own" }), "Today", t, people)).toBe("Today, by you");
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:stranger" }), "Today", t, people)).toBe("Today, by someone");
+    expect(projectTaskHistoryMeta(change({}), "Today", t, people)).toBe("Today");
+  });
 });

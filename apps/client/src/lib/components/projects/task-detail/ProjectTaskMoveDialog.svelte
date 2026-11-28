@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { ScopeMember } from "$lib/api/collaboration";
+  import { copyProjectTask } from "$lib/api/project-task-copy";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { formatList } from "$lib/i18n/formatters";
@@ -109,14 +110,19 @@
     const token = ++nextToken;
     apply({ type: "confirm", token });
     if (move.phase !== "copying") return;
-    let copied = false;
+    const projectIds = [sourceProjectId, destinationId];
     try {
-      const copy = await projects.copyTaskToProject(sourceProjectId, { taskId: target.taskId, projectId: destinationId });
-      copied = true;
+      const copy = await copyProjectTask({ taskId: target.taskId, projectId: destinationId });
       apply({ type: "copied", token, copy });
     } catch (error) {
-      if (!copied) apply({ type: "copyFailed", token, error: userErrorMessage(error, t("projects.move.copyFailed")) });
+      apply({ type: "copyFailed", token, error: userErrorMessage(error, t("projects.move.copyFailed")) });
       return;
+    }
+    // The copy has committed, so a failed reload must not read as a failed copy, which a retry would copy again.
+    try {
+      await projects.reloadChangedProjects(projectIds);
+    } catch (error) {
+      console.error("Reload the projects after a task copy failed", error);
     }
     await archiveOriginal(token);
   }

@@ -1,3 +1,22 @@
+<script module lang="ts">
+  import {
+    beginLazyComponentLoad,
+    createLazyComponentLoader,
+    rejectLazyComponentLoad,
+    resolveLazyComponentLoad,
+    type LazyComponentLoadState,
+  } from "$lib/lazy-component-loader";
+
+  const TASK_MOVE_DIALOG_LOAD_KEY = "task-move-dialog";
+  type TaskMoveDialogLoadKey = typeof TASK_MOVE_DIALOG_LOAD_KEY;
+  /** The move dialog constructor, loaded on the first move so its audience and copy logic stay out of route closures. */
+  type TaskMoveDialogComponent = typeof import("./ProjectTaskMoveDialog.svelte").default;
+
+  const taskMoveDialogLoader = createLazyComponentLoader<TaskMoveDialogLoadKey, TaskMoveDialogComponent>({
+    [TASK_MOVE_DIALOG_LOAD_KEY]: () => import("./ProjectTaskMoveDialog.svelte"),
+  });
+</script>
+
 <script lang="ts">
   import { Temporal } from "@js-temporal/polyfill";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
@@ -72,7 +91,6 @@
   import ProjectTaskDetailDescriptionSection from "./ProjectTaskDetailDescriptionSection.svelte";
   import ProjectTaskDetailDependenciesSection from "./ProjectTaskDetailDependenciesSection.svelte";
   import ProjectTaskDetailFooter from "./ProjectTaskDetailFooter.svelte";
-  import ProjectTaskMoveDialog from "./ProjectTaskMoveDialog.svelte";
   import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectTaskDetailHeader from "./ProjectTaskDetailHeader.svelte";
   import ProjectTaskDetailHistorySection from "./ProjectTaskDetailHistorySection.svelte";
@@ -144,8 +162,11 @@
   let detailError = $state<string | null>(null);
   let detailScrollContainer: HTMLDivElement | undefined = $state();
   let discardCloseConfirmOpen = $state(false);
-  /** The task the move dialog moves into another project, or null while the dialog is closed. */
-  let movingTask = $state<ProjectTask | null>(null);
+  /** The task the move dialog moves into another project and the dialog's import, or null while the dialog is closed. */
+  let taskMove = $state.raw<{
+    readonly task: ProjectTask;
+    readonly load: LazyComponentLoadState<TaskMoveDialogLoadKey, TaskMoveDialogComponent>;
+  } | null>(null);
   let datePickerTarget: DetailDateTarget | null = $state(null);
   let customFieldDatePickerTarget = $state<string | null>(null);
   let pendingTaskOpenId = $state<string | null>(null);
@@ -1062,6 +1083,29 @@
     }
   }
 
+  /** Opens the move dialog for `task`, importing it on the first move; a late import lands only on its own open. */
+  async function openTaskMove(task: ProjectTask, retry = false): Promise<boolean> {
+    const loading = beginLazyComponentLoad(taskMove?.load ?? null, TASK_MOVE_DIALOG_LOAD_KEY);
+    const cached = retry ? null : taskMoveDialogLoader.read(TASK_MOVE_DIALOG_LOAD_KEY);
+    if (cached) {
+      taskMove = { task, load: resolveLazyComponentLoad(loading, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, cached) };
+      return true;
+    }
+    taskMove = { task, load: loading };
+    try {
+      const component = await taskMoveDialogLoader.load(TASK_MOVE_DIALOG_LOAD_KEY);
+      if (taskMove?.task.id !== task.id) return false;
+      taskMove = { task, load: resolveLazyComponentLoad(taskMove.load, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, component) };
+      return taskMove.load.status === "ready";
+    } catch (error: unknown) {
+      console.error("Load the task move dialog failed", error);
+      if (taskMove?.task.id === task.id) {
+        taskMove = { task, load: rejectLazyComponentLoad(taskMove.load, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, error) };
+      }
+      return false;
+    }
+  }
+
   async function archiveTaskFromDetail(task: ProjectTask): Promise<void> {
     detailError = null;
     const token = beginDetailSave(task.id);
@@ -1519,14 +1563,28 @@
             dirty={detailCanSubmit}
             onArchive={archiveTaskFromDetail}
             onRestore={restoreTaskFromDetail}
-            onMove={selectedTask && !selectedTask.parentTaskId ? (task) => { movingTask = task; } : undefined}
+            onMove={selectedTask && !selectedTask.parentTaskId ? (task) => { void openTaskMove(task); } : undefined}
           />
         {/if}
       </form>
     </div>
     </div>
-    {#if movingTask}
-      <ProjectTaskMoveDialog task={movingTask} onClose={() => { movingTask = null; }} />
+    {#if taskMove?.load.status === "ready"}
+      {@const ProjectTaskMoveDialog = taskMove.load.component}
+      <ProjectTaskMoveDialog task={taskMove.task} onClose={() => { taskMove = null; }} />
+    {:else if taskMove?.load.status === "failed"}
+      {@const failedMove = taskMove}
+      <div class="pointer-events-none fixed inset-x-0 bottom-4 z-90 flex justify-center px-3">
+        <Notice
+          class="pointer-events-auto surface-floating w-[min(32rem,100%)] px-3 py-2.5"
+          message={t("common.viewLoadFailed", t("projects.move.title"))}
+          copy={false}
+          onRetry={() => openTaskMove(failedMove.task, true)}
+          onDismiss={() => { taskMove = null; }}
+        />
+      </div>
+    {:else if taskMove?.load.status === "loading"}
+      <span class="sr-only" aria-busy="true">{t("common.loading")}</span>
     {/if}
     {#if discardCloseConfirmOpen}
       <ConfirmDialog

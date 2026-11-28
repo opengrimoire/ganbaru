@@ -459,12 +459,13 @@ fn validate_policy_revision(group: GroupId, fields: &[Field]) -> Result<(), Adap
 
 fn validate_conversation(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
-        (conversation_group::CREATED, [_project, kind, created_at]) => {
+        (conversation_group::CREATED, [kind, created_at]) => {
             one_of(kind, &CONVERSATION_KINDS, "chat conversation kind")?;
             timestamp(created_at)
         }
         (conversation_group::ACTIVITY | conversation_group::UPDATED, [at]) => timestamp(at),
         (conversation_group::LIFECYCLE, [archived_at]) => optional_timestamp(archived_at),
+        (conversation_group::PROJECT, [_project]) => Ok(()),
         _ => Err(AdapterError("chat conversation value")),
     }
 }
@@ -567,7 +568,7 @@ fn git_word(field: &Field, max: usize, what: &'static str) -> Result<(), Adapter
 
 fn validate_channel(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
-        (channel_group::CREATED, [_project, _conversation, is_default, created_at]) => {
+        (channel_group::CREATED, [_conversation, is_default, created_at]) => {
             flag(is_default)?;
             timestamp(created_at)
         }
@@ -577,6 +578,7 @@ fn validate_channel(group: GroupId, fields: &[Field]) -> Result<(), AdapterError
         }
         (channel_group::LIFECYCLE, [archived_at]) => optional_timestamp(archived_at),
         (channel_group::UPDATED, [at]) => timestamp(at),
+        (channel_group::PROJECT, [_project]) => Ok(()),
         (channel_group::AGENT_ACCESS, [access]) => agent_access(access, true),
         (channel_group::AGENT_INSTRUCTIONS, [text]) => {
             instructions(text, "chat channel agent instructions")

@@ -1659,6 +1659,7 @@ fn create_covering_an_immutable_version_keeps_it() {
     const OTHER_PROJECT: &str = "project-routine-reading";
     const CONVERSATION: &str = "conversation:design";
     const CREATED_AT: &str = "2027-01-01T00:00:00.000Z";
+    const FORGED_CREATED_AT: &str = "2026-12-01T00:00:00.000Z";
     const LATER_ACTIVITY: &str = "2027-02-01T00:00:00.000Z";
     block_on(async {
         let mut replicas = replicas(3).await;
@@ -1687,11 +1688,12 @@ fn create_covering_an_immutable_version_keeps_it() {
         let create = with_group(
             create,
             conversation_group::CREATED,
-            vec![
-                text_field(OTHER_PROJECT),
-                text_field("channel"),
-                text_field(CREATED_AT),
-            ],
+            vec![text_field("channel"), text_field(FORGED_CREATED_AT)],
+        );
+        let create = with_group(
+            create,
+            conversation_group::PROJECT,
+            vec![text_field(OTHER_PROJECT)],
         );
         let create = with_group(
             create,
@@ -1706,12 +1708,22 @@ fn create_covering_an_immutable_version_keeps_it() {
             assert_eq!(
                 replica
                     .scalar_text(&format!(
+                        "SELECT created_at FROM chat_conversations WHERE id = '{CONVERSATION}'"
+                    ))
+                    .await
+                    .as_deref(),
+                Some(CREATED_AT),
+                "replica {index} keeps the first value"
+            );
+            assert_eq!(
+                replica
+                    .scalar_text(&format!(
                         "SELECT project_id FROM chat_conversations WHERE id = '{CONVERSATION}'"
                     ))
                     .await
                     .as_deref(),
                 Some(FIRST_PROJECT),
-                "replica {index} keeps the first value"
+                "replica {index} keeps the first project"
             );
             assert_eq!(
                 replica

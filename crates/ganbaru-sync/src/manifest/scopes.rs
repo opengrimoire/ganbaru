@@ -197,6 +197,11 @@ pub struct WriteRule {
     /// Columns naming a row of the paired table that must live in the space the row lives in,
     /// so a row never carries the ids of rows outside it.
     pub in_space: &'static [(&'static str, TableId)],
+    /// Columns filing the row under a row of the paired table, such as its project, that may
+    /// live outside the space. Through a space that roots no row of that table only the owner
+    /// writes them, and anyone else only creates a row filed under none, so a share never moves
+    /// the owner's row to or from a row the share does not carry.
+    pub anchored: &'static [(&'static str, TableId)],
     /// A capability that suffices instead of [`Self::capability`] for an update that writes
     /// only the listed columns, such as the activity time of a conversation people post in.
     pub activity: Option<(Capability, &'static [&'static str])>,
@@ -227,6 +232,7 @@ impl WriteRule {
             parent_creator: false,
             creator_columns: &[],
             in_space: &[],
+            anchored: &[],
             activity: None,
             device_local: false,
             withheld: &[],
@@ -279,6 +285,15 @@ impl WriteRule {
     pub const fn in_space(self, columns: &'static [(&'static str, TableId)]) -> Self {
         Self {
             in_space: columns,
+            ..self
+        }
+    }
+
+    /// The same rule, with each column of `columns` filing the row under a row of its table
+    /// that only the owner changes through a space rooting no row of that table.
+    pub const fn anchored(self, columns: &'static [(&'static str, TableId)]) -> Self {
+        Self {
+            anchored: columns,
             ..self
         }
     }
@@ -683,11 +698,10 @@ pub const NOTES: &[TableScope] = &[
             column("folder_id"),
             column("project_id"),
         ],
-        EDIT_NOTES.at_root(Capability::ManageSpace).open_at_root(&[
-            "title",
-            "appearance",
-            "updated",
-        ]),
+        EDIT_NOTES
+            .at_root(Capability::ManageSpace)
+            .open_at_root(&["title", "appearance", "updated"])
+            .anchored(&[("project_id", projects::PROJECTS_TABLE)]),
     ),
     nested(
         notes::BLOCKS_TABLE,
@@ -791,7 +805,9 @@ pub const CHAT: &[TableScope] = &[
             },
             column("project_id"),
         ],
-        MANAGE_CHANNELS.activity(Capability::Comment, &["last_activity_at", "updated_at"]),
+        MANAGE_CHANNELS
+            .activity(Capability::Comment, &["last_activity_at", "updated_at"])
+            .anchored(&[("project_id", projects::PROJECTS_TABLE)]),
     ),
     under(
         chat::MEMBERSHIPS_TABLE,
@@ -805,7 +821,9 @@ pub const CHAT: &[TableScope] = &[
         chat::CHANNELS_TABLE,
         ScopeKind::ChatChannel,
         &[column("project_id")],
-        MANAGE_CHANNELS.withheld(&["agent_instructions"]),
+        MANAGE_CHANNELS
+            .withheld(&["agent_instructions"])
+            .anchored(&[("project_id", projects::PROJECTS_TABLE)]),
     ),
     under(
         chat::REPLY_THREADS_TABLE,
@@ -1275,6 +1293,14 @@ impl Manifest {
                     .collect();
                 let _ = write!(line, " in space {}", columns.join(","));
             }
+            if !write.anchored.is_empty() {
+                let columns: Vec<String> = write
+                    .anchored
+                    .iter()
+                    .map(|(column, table)| format!("{column}->{}", table.0))
+                    .collect();
+                let _ = write!(line, " anchored {}", columns.join(","));
+            }
             if let Some((capability, columns)) = write.activity {
                 let _ = write!(
                     line,
@@ -1346,6 +1372,7 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
         .creator_columns
         .iter()
         .chain(write.in_space.iter().map(|(column, _)| column))
+        .chain(write.anchored.iter().map(|(column, _)| column))
         .chain(
             write
                 .activity

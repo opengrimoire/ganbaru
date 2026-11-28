@@ -43,6 +43,9 @@ pub(super) struct Capture {
 pub(super) struct PlannedCaptures {
     pub(super) changes: Vec<Change>,
     pub(super) consumed: Vec<(i64, String)>,
+    /// Derived-key rows deleted by cascade, which plan no change of their own, each with the
+    /// deleted row of the same space that hides them.
+    pub(super) covered: Vec<(RowRef, RowRef)>,
     /// Whether a held capture is among the captures.
     pub(super) held: bool,
 }
@@ -191,10 +194,15 @@ pub(crate) fn existence_write(
 }
 
 /// The cause of each local deletion that a cascade from another deletion of the same seal
-/// explains. Deleted rows are linked by their cascading references to other deleted rows; the
-/// lowest row of each strongly connected component that links to no other component is a
-/// root, so a reference cycle deleted together has one. Every other deleted row names the
-/// lowest root it reaches.
+/// explains. Deleted rows are linked by their cascading references to other deleted rows of
+/// the same space; the lowest row of each strongly connected component that links to no other
+/// component is a root, so a reference cycle deleted together has one. Every other deleted row
+/// names the lowest root it reaches. A cascade across a space boundary leaves no cause: a cause
+/// in another space would name a row its members may not know, and each space then seals its
+/// deletions alike whichever space seals first. Spaces are compared by the homes recorded in
+/// sync state, not resolved places: a row without sync state or under a pending bind may
+/// compare wrongly, which stays safe only because the firewall refuses or holds a change
+/// sealed outside its resolved space.
 async fn local_causes(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -207,8 +215,12 @@ async fn local_causes(
         .enumerate()
         .map(|(index, row)| (*row, index))
         .collect();
-    let mut adjacency = Vec::with_capacity(rows.len());
+    let mut homes = Vec::with_capacity(rows.len());
     for row in &rows {
+        homes.push(merge::row_home(conn, row.0, &row.1).await?);
+    }
+    let mut adjacency = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
         let table = engine
             .manifest()
             .table(row.0)
@@ -218,6 +230,7 @@ async fn local_causes(
             .await?
             .into_iter()
             .filter_map(|target| position.get(&target.row).copied())
+            .filter(|&target| homes[target] == homes[index])
             .collect();
         adjacency.push(targets.into_iter().collect::<Vec<_>>());
     }
@@ -529,11 +542,12 @@ pub(super) async fn plan_captures(
         }
     }
     let causes = local_causes(engine, conn, &deletions).await?;
+    let mut covered = Vec::new();
     for (row, (position, mut change)) in deletions {
         match (causes.get(&row), change.action) {
             // A derived-key row deleted by cascade stays live in sync state, hidden by its
             // cause, so restoring the cause shows it again.
-            (Some(_), ChangeAction::Write) => {}
+            (Some(cause), ChangeAction::Write) => covered.push((row, cause.clone())),
             (Some(cause), ChangeAction::Tombstone) if change.replaced_by.is_none() => {
                 change.cause = Some(Cause {
                     table: cause.0,
@@ -566,6 +580,7 @@ pub(super) async fn plan_captures(
     Ok(PlannedCaptures {
         changes,
         consumed,
+        covered,
         held,
     })
 }

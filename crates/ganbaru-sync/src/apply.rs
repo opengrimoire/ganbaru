@@ -1413,9 +1413,9 @@ pub(crate) async fn finish(
         }));
     }
     let mut refusals = Refusals::load(conn).await?;
-    // Captured rows already sealed once. A capture that stays is an invalid row, which the
-    // merge overwrites as it would without the capture. Captures only shrink inside the
-    // transaction, so the loop ends.
+    // Captured rows already sealed once. A capture that stays is either a deletion owed to
+    // another seal, which [`Batch::held_local`] keeps, or a row the merge overwrites as it would
+    // without the capture. Captures only shrink inside the transaction, so the loop ends.
     let mut attempted = BTreeSet::new();
     loop {
         if constrained != Constrained::Skip {
@@ -1487,8 +1487,8 @@ pub(crate) async fn finish(
         if captured.is_empty() {
             // Rows whose capture stays keep their values: the capture may still be sealed.
             let mut elisions = plan.elisions(engine, &pending);
-            // A row a bind moved keeps the local edits it captured again until they seal into
-            // the bound space, see [`Batch::held_local`].
+            // A row whose local edits are owed to a later seal keeps them, see
+            // [`Batch::held_local`].
             let mut kept = refusals.kept().clone();
             kept.extend(
                 batch

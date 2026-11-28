@@ -2,7 +2,9 @@
 
 ## Task model
 
-A task has stable identity, project, section, optional parent task, title, description, status, priority, type, estimate, start and due dates with optional times, target end date, milestone state, blocker reason, dependencies, tags, custom values, archive state, and timestamps. Task assignees and reviewers are planned.
+A task has stable identity, project, section, optional parent task, title, description, status, priority, type, estimate, start and due dates with optional times, target end date, milestone state, blocker reason, dependencies, tags, custom values, archive state, assignees, and timestamps. Task reviewers are planned.
+
+A task can have several assignees, each a person id. In a shared project anyone with the task editing capability assigns active members, and in a personal project the only assignee is the viewer, once they have a contact card. Someone who loses access stays listed as a former member until taken off, and can no longer be added. The task detail and the List view assignee column open the same picker, a menu on desktop and a bottom sheet on phones. History records each assignment with the person who made it, and the task activity and the project dashboard name that person.
 
 A task is completed exactly while its status is in the done category, which is the only terminal category. Its completion time is set when it becomes completed, kept across later edits while it stays completed, and cleared when it reopens; changing a status into or out of the done category completes or reopens every task in it. A checked checklist item likewise keeps the time it was first checked.
 

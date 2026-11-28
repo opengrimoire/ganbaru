@@ -330,6 +330,7 @@ export interface ProjectTaskViewPage {
   columnCalculations?: ProjectTaskColumnCalculations[];
   matchedEventIds: string[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFieldValues: ProjectCustomFieldValue[];
   customFieldOptionValues: ProjectCustomFieldOptionValue[];
   dependencies: ProjectTaskDependency[];
@@ -356,6 +357,7 @@ export interface ProjectTaskDetailData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -388,6 +390,13 @@ export interface ProjectTag {
 export interface ProjectTaskTagLink {
   taskId: string;
   tagId: string;
+  createdAt: string;
+}
+
+/** A person assigned to a task, named by person id. */
+export interface ProjectTaskAssignee {
+  taskId: string;
+  personId: string;
   createdAt: string;
 }
 
@@ -424,6 +433,8 @@ export interface ProjectCustomFieldValue {
   numberValue?: string;
   dateValue?: string;
   checkboxValue?: boolean;
+  /** Person id a person field holds; free text a person field held before stays in `textValue`. */
+  personId?: string;
   updatedAt: string;
 }
 
@@ -468,6 +479,8 @@ export interface ProjectTaskChangeEvent {
   oldValue?: string;
   newValue?: string;
   reason?: string;
+  /** Person id of whoever made the change, absent before the vault had a person identity. */
+  actorPersonId?: string;
   occurredAt: string;
 }
 
@@ -607,6 +620,8 @@ export interface ProjectCustomFieldValueUpdate {
   numberValue: string | null;
   dateValue: string | null;
   checkboxValue: boolean | null;
+  /** Person id for a person field, which then carries no `textValue`. */
+  personId?: string | null;
   optionIds: string[];
 }
 
@@ -620,6 +635,7 @@ export interface ProjectsSnapshot {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -640,6 +656,7 @@ export type ProjectMutationRemoval =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
+  | { kind: "task_assignee"; taskId: string; personId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }
@@ -673,6 +690,7 @@ export interface ProjectsOptionalData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];

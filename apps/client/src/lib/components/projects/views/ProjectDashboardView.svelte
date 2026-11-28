@@ -18,6 +18,7 @@
   import ProjectListScrollbars from "$lib/components/projects/list/ProjectListScrollbars.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
 
   let {
     projectId,
@@ -46,6 +47,11 @@
   const projects = useProjects();
   const theme = getTheme();
   const { t } = getLocalization();
+  const projectPeople = getProjectPeople();
+
+  $effect(() => {
+    if (projectId) projectPeople.ensure(projectId);
+  });
 
   let dashboardScrollContainer = $state<HTMLElement | undefined>();
 
@@ -291,7 +297,7 @@
         >
           <span class="min-w-0">
             <span class="block truncate text-[0.8rem]">{historyTaskTitle(event)}</span>
-            <span class="block truncate text-[0.733333rem] text-muted-foreground">{projectTaskHistoryEventLabel(event, t)}</span>
+            <span class="block truncate text-[0.733333rem] text-muted-foreground">{projectTaskHistoryEventLabel(event, t, projectId ? projectPeople.labels(projectId) : undefined)}</span>
             {#if event.reason}
               <span class="block truncate text-[0.733333rem] text-muted-foreground">
                 {t("projects.history.reason", event.reason)}

@@ -55,6 +55,7 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
+  import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
   import { getProjectListTableContext } from "./table-context";
   import { projectListDateLabel, projectListNumberLabel, projectListTimeLabel } from "$lib/projects/list/presentation";
 
@@ -599,7 +600,9 @@
         {estimateLabel(task.estimateMinutes)}
       </span>
     {/if}
-  {:else if column === "assignee" || column === "reviewer"}
+  {:else if column === "assignee"}
+    <ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="cell" disabled={Boolean(task.archivedAt)} />
+  {:else if column === "reviewer"}
     {@const personName = preferences.profileDisplayName || t("projects.people.you")}
     <span title={personName}>
       <ProfileAvatar displayName={personName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} color={preferences.profileColor} size={24} />

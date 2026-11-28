@@ -61,6 +61,10 @@ export function mergeProjectOptionalData(
         ),
         ...incoming.taskTagLinks,
       ],
+      taskAssignees: [
+        ...source.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
+        ...incoming.taskAssignees,
+      ],
       dependencies: [
         ...source.dependencies.filter((dependency) =>
           !taskIds.has(dependency.blockingTaskId) && !taskIds.has(dependency.blockedTaskId)

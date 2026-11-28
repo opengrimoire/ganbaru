@@ -13,8 +13,12 @@
   import type { Theme } from "$lib/themes";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
+  import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
 
   let {
+    projectId,
+    taskId,
+    archived = false,
     statuses,
     sections,
     priorities,
@@ -28,6 +32,11 @@
     onPriorityChange,
     onTaskTypeChange,
   }: {
+    /** The task's project; null while no project is chosen. */
+    projectId: string | null;
+    /** Null for a task draft. */
+    taskId: string | null;
+    archived?: boolean;
     statuses: ProjectStatus[];
     sections: ProjectSection[];
     priorities: ProjectPriorityConfig[];
@@ -101,15 +110,12 @@
         if (option) onTaskTypeChange(option);
       }} />
   </div>
-  <div class="task-property-row">
-    <span>{t("projects.detail.assignee")}</span>
-    <Select inline appearance="quiet" contentAlign="start" class="w-full" value={UNASSIGNED_VALUE}
-      ariaLabel={t("projects.detail.assignee")}
-      options={personOptions}
-      unavailable
-      leading={personLeading}
-      onChange={() => {}} />
-  </div>
+  {#if projectId}
+    <div class="task-property-row">
+      <span>{t("projects.assignees.label")}</span>
+      <ProjectTaskAssigneePicker {projectId} {taskId} disabled={archived} />
+    </div>
+  {/if}
   <div class="task-property-row">
     <span>{t("projects.detail.reviewer")}</span>
     <Select inline appearance="quiet" contentAlign="start" class="w-full" value={UNASSIGNED_VALUE}

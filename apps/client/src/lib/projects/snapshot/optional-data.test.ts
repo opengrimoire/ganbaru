@@ -42,6 +42,7 @@ function snapshot(): ProjectsSnapshot {
       { id: "tag-a-old", projectId: "project-a", name: "Old", orderKey: "0", createdAt: timestamp, updatedAt: timestamp },
       { id: "tag-b", projectId: "project-b", name: "Keep", orderKey: "0", createdAt: timestamp, updatedAt: timestamp },
     ],
+    taskAssignees: [],
     taskTagLinks: [
       { taskId: "task-a", tagId: "tag-a-old", createdAt: timestamp },
       { taskId: "task-b", tagId: "tag-b", createdAt: timestamp },
@@ -74,6 +75,7 @@ function relationships(): ProjectsOptionalData {
       { id: "tag-a-new", projectId: "project-a", name: "New", orderKey: "0", createdAt: timestamp, updatedAt: timestamp },
     ],
     taskTagLinks: [{ taskId: "task-a", tagId: "tag-a-new", createdAt: timestamp }],
+    taskAssignees: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],

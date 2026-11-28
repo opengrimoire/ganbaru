@@ -12,6 +12,7 @@ import {
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
+import { isPersonId } from "$lib/contacts/person-id";
 
 export { COLLABORATION_CHANGED_EVENT, onCollaborationChanged } from "$lib/api/collaboration-events";
 
@@ -448,6 +449,8 @@ export interface ScopeRef {
 
 export interface ScopeMember {
   personKey: string;
+  /** The person id task assignees and activity name the person by. */
+  personId: string;
   /** Absent for a person no source names, so the UI supplies the localized text. */
   name: string | null;
   /** Hue in degrees, 0 to 359. */
@@ -560,10 +563,16 @@ function readCapabilities(value: unknown, label: string): CollaborationCapabilit
   return readArray(value, label, (item, itemLabel) => readEnum(item, COLLABORATION_CAPABILITIES, itemLabel));
 }
 
+function readPersonId(value: unknown, label: string): string {
+  if (!isPersonId(value)) throw new Error(`${label} must be a person id`);
+  return value;
+}
+
 function readScopeMember(value: unknown, label: string): ScopeMember {
   const record = readRecord(value, label);
   return {
     personKey: readString(record.personKey, `${label}.personKey`),
+    personId: readPersonId(record.personId, `${label}.personId`),
     name: readNullable(record.name, `${label}.name`, readString),
     hue: readHue(record.hue, `${label}.hue`),
     nameSource: readEnum(record.nameSource, PERSON_NAME_SOURCES, `${label}.nameSource`),
@@ -727,6 +736,17 @@ export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = 
   return invokeCollaborationChange("collaboration_share", (value) => parseEarlierShares(value), {
     scope: scopeArg(scope),
     keepSeparate: keepSeparate.map(scopeArg),
+  });
+}
+
+/**
+ * Asks again for an earlier share inside the shared project `project` to follow it, after the project share kept it
+ * separate or its join was refused. Only the project's owner on the anchoring desktop asks; the result is the share's
+ * effect afterwards.
+ */
+export function adoptEarlierShare(project: ScopeRef, share: ScopeRef): Promise<EarlierShare> {
+  return invokeCollaborationChange("collaboration_adopt_earlier_share", (value) => readEarlierShare(value, "earlier share"), {
+    request: { project: scopeArg(project), share: scopeArg(share) },
   });
 }
 

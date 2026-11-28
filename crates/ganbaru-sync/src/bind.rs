@@ -179,41 +179,24 @@ async fn commits_to_owner(
     Ok(key_commits_to(root.key.as_str(), &owner.contact_id()))
 }
 
-/// Whether `change` creates the root row of the shared `space` under a key of the creator-bound
-/// form that does not commit to `person_id`. A fresh root is created only in its space, by the
-/// person its key commits to, so nobody else creates it there; a root that lived in the parent
-/// arrives through the founder's restatement, which a key minted by another person never takes.
-/// The check reads only the change and the space's own scope, so a replica that joined the
-/// space without the parent's log judges as one that holds it.
-pub(crate) async fn creates_root_of_another(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    change: &Change,
-    person_id: &str,
-) -> SyncResult<bool> {
-    if change.action != ChangeAction::Create
-        || key_creator_tag(change.row.as_str()).is_none()
-        || key_commits_to(change.row.as_str(), person_id)
-    {
-        return Ok(false);
-    }
-    let Some(ScopeRule::Root { kind, .. }) = engine
-        .manifest()
-        .scope(change.table)
-        .map(|scope| scope.rule)
-    else {
-        return Ok(false);
-    };
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sync_scopes
-         WHERE space_id = ? AND scope_kind = ? AND root_key = ?)",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(kind.as_str())
-    .bind(change.row.as_str())
-    .fetch_one(&mut *conn)
-    .await?)
+/// Whether `change` creates a row of a table that roots scopes under a key of the creator-bound
+/// form that does not commit to `person_id`. A fresh root is created only by the person its key
+/// commits to, in its own space, so nobody else creates it in any space: a Create of it in a
+/// sibling space would otherwise claim the key before its bind reaches a replica, and replicas
+/// would place it by arrival order. A root that lived in a parent arrives through the founder's
+/// restatement, which a key minted by another person never takes. The check reads only the
+/// change, so every replica judges it alike whatever logs it holds.
+pub(crate) fn creates_root_of_another(engine: &Engine, change: &Change, person_id: &str) -> bool {
+    change.action == ChangeAction::Create
+        && key_creator_tag(change.row.as_str()).is_some()
+        && !key_commits_to(change.row.as_str(), person_id)
+        && matches!(
+            engine
+                .manifest()
+                .scope(change.table)
+                .map(|scope| scope.rule),
+            Some(ScopeRule::Root { .. })
+        )
 }
 
 impl Engine {

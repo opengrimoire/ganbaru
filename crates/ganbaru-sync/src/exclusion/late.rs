@@ -768,10 +768,11 @@ async fn restoring_change(
     }))
 }
 
-/// Refuses a restoring change the manifest or its row owner would refuse, or a create of a
-/// creator-bound row whose key does not commit to the sealing person. Sealing validates
-/// nothing, so peers would hold such an operation as invalid or denied and stall the sealing
-/// writer. The listing stays, and an admin can discard it.
+/// Refuses a restoring change the manifest or its row owner would refuse, or a create its key
+/// makes every peer refuse, such as a creator-bound row whose key does not commit to the sealing
+/// person, see [`enforce::refused_create`]. Sealing validates nothing, so peers would hold such
+/// an operation as invalid or denied and stall the sealing writer. The listing stays, and an
+/// admin can discard it.
 async fn admit_restoring_change(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -785,10 +786,10 @@ async fn admit_restoring_change(
     validate::change(engine, change)
         .and_then(|()| validate::writer_change(spec, change, sealing_device))
         .map_err(SyncError::InvalidRequest)?;
-    if enforce::refuses_creator_key(conn, space, spec, change, sealing_device).await? {
-        return Err(SyncError::InvalidRequest(enforce::CREATOR_KEY));
+    match enforce::refused_create(engine, conn, space, spec, change, sealing_device).await? {
+        Some(denial) => Err(SyncError::InvalidRequest(denial)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 impl Engine {

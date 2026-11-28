@@ -813,6 +813,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::task_commands::projects_update_task,
             projects::task_commands::projects_list_upcoming_task_reminders,
             projects::task_bulk::projects_apply_task_bulk,
+            projects::task_copy::projects_copy_task,
             projects::reorder::projects_reorder_item,
             projects::dependency_cascade::projects_preview_dependency_cascade,
             projects::dependency_cascade::projects_apply_dependency_cascade,

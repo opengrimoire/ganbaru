@@ -32,6 +32,25 @@ fn key(prefix: &str, parts: &[&str]) -> Result<String, String> {
         .map_err(|error| format!("derive {prefix} key: {error}"))
 }
 
+/// A random version 4 UUID, the form the frontend gives new Projects rows.
+pub(crate) fn new_row_id() -> Result<String, String> {
+    let mut bytes = [0_u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "secure random generator is unavailable".to_string())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
 /// Key of a project priority.
 pub fn priority_key(project_id: &str, priority_id: &str) -> Result<String, String> {
     key(PRIORITY_KEY_PREFIX, &[project_id, priority_id])

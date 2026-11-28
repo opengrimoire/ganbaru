@@ -40,7 +40,6 @@ use ganbaru_sync::manifest::vault::projects::{
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
-use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 
 use crate::keys;
@@ -221,25 +220,6 @@ impl RestoredIds {
             None => Resolved::Missing,
         })
     }
-}
-
-/// A random version 4 UUID, the form the frontend gives new Projects rows.
-fn new_id() -> Result<String, String> {
-    let mut bytes = [0_u8; 16];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "secure random generator is unavailable".to_string())?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
 }
 
 /// Restores a deleted Projects row and its deleted descendants on a connection inside the
@@ -531,7 +511,7 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
     };
     let key = match derived {
         Some(key) => key,
-        None => new_id()?,
+        None => crate::keys::new_row_id()?,
     };
     row.set_text(row.spec.key_column, &key);
     for column in row.spec.key_derived_columns {

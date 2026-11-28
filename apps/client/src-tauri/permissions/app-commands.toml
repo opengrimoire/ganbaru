@@ -561,6 +561,7 @@ commands.allow = [
   "notes_preview_project_history_restore",
   "notes_prune_project_history",
   "notes_read_working_markdown",
+  "notes_record_set_aside_edit",
   "notes_reject_suggestion",
   "notes_rename_database",
   "notes_rename_database_view",

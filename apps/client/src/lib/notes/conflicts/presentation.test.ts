@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOTES_CONFLICT_TARGETS, type NotesConflictTarget, type NotesFieldConflict } from "$lib/api/notes/conflicts";
+import { NOTES_CONFLICT_TARGETS, type NotesConflictTarget, type NotesConflictVersion, type NotesFieldConflict } from "$lib/api/notes/conflicts";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
@@ -7,9 +7,11 @@ import type { NotesBlock, NotesBlockUpdate } from "$lib/notes/types";
 import {
   NOTES_CONFLICT_ERROR_MESSAGE_KEYS,
   notesBlockEditConflictView,
+  notesBlockTextLine,
   notesBlockTextViewIsEmpty,
   notesBlockUpdateText,
   notesConflictErrorCanRetry,
+  notesKeptVersion,
   notesFieldConflictTitleKey,
   notesPropertyNameById,
   notesThreadStatusIsResolved,
@@ -206,5 +208,36 @@ describe("notes conflict error messages", () => {
       expect(english.trim()).not.toBe("");
       expect(spanish).not.toBe(english);
     }
+  });
+});
+
+describe("notes kept block text card", () => {
+  const device = { deviceId: "device-a", deviceLabel: "Phone", ownDevice: false };
+  const person = { name: "Ana", hue: 120, own: false };
+  const version = (id: string, displayed: boolean): NotesConflictVersion => ({
+    version: id,
+    device,
+    person,
+    editedAtMs: 1,
+    displayed,
+    text: id,
+    blockText: null,
+  });
+  const outcome = { blockId: "block", before: {}, after: {}, inserted: [] };
+
+  it("names the chosen version, or the displayed one when every version was kept", () => {
+    const shown = version("shown", true);
+    const other = version("other", false);
+    const conflict: NotesFieldConflict = { target: "block_text", id: "block", versions: [shown, other], keepBoth: true };
+    expect(notesKeptVersion({ phase: "kept", conflict, choice: { kind: "version", version: "other" }, outcome })).toBe(other);
+    expect(notesKeptVersion({ phase: "kept", conflict, choice: { kind: "both" }, outcome })).toBe(shown);
+    expect(notesKeptVersion({ phase: "kept", conflict, choice: { kind: "version", version: "missing" }, outcome })).toBeNull();
+  });
+
+  it("reads one line of rich text, table cells, or a caption", () => {
+    expect(notesBlockTextLine({ rich_text: [{ plain_text: "Two\nlines " }, { plain_text: " joined" }] })).toBe("Two lines joined");
+    expect(notesBlockTextLine({ cells: [[{ plain_text: "A" }], [], [{ plain_text: "C" }]] })).toBe("A | C");
+    expect(notesBlockTextLine({ caption: [{ plain_text: "Caption" }] })).toBe("Caption");
+    expect(notesBlockTextLine({ rich_text: [{ plain_text: 3 }, "bad"] })).toBe("");
   });
 });

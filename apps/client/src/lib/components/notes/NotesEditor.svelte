@@ -1240,6 +1240,7 @@
           blockOrder={notes.flatBlockOutlines.map((item) => item.outline.id)}
           heldBlockIds={notes.blockConflicts.map((conflict) => conflict.blockId)}
           onResolved={() => notes.refreshAfterSync()}
+          onShowBlock={(blockId) => notes.focusBlock(blockId)}
         />
       </div>
     {/if}

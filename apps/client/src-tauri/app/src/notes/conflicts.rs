@@ -4,6 +4,8 @@ use ganbaru_notes::conflicts::{
     NotesBlockTextChange, NotesBlockTextOutcome, NotesConflictError, NotesConflictRead,
     NotesConflictResolution, NotesConflictTarget,
 };
+use ganbaru_notes::models::NoteBlockUpdate;
+use ganbaru_notes::writes::NoteTrashRoot;
 use tauri::{AppHandle, Runtime};
 
 use super::connect_notes;
@@ -80,7 +82,8 @@ pub async fn notes_resolve_conflict<R: Runtime>(
 }
 
 /// Changes a block's text after a block text resolution, to undo it or choose again; it changes
-/// the block's content and trashes blocks the resolution added.
+/// the block's content and trashes blocks the resolution added, which needs placement rights on
+/// every row that trash reaches, as trashing those blocks directly does.
 #[tauri::command]
 pub async fn notes_change_block_text<R: Runtime>(
     app: AppHandle<R>,
@@ -88,10 +91,28 @@ pub async fn notes_change_block_text<R: Runtime>(
     change: NotesBlockTextChange,
 ) -> Result<NotesBlockTextOutcome, NotesConflictError> {
     let pool = connect_notes(app, db_url).await?;
-    let items: Vec<Item> = std::iter::once(change.block_id.as_str())
-        .chain(change.trash.iter().map(String::as_str))
-        .map(Item::block)
+    guard::require(&pool, &[Item::block(&change.block_id)], NoteWrite::Content).await?;
+    let roots: Vec<NoteTrashRoot> = change
+        .trash
+        .iter()
+        .map(|added| NoteTrashRoot::Block(added.block_id.clone()))
         .collect();
-    guard::require(&pool, &items, NoteWrite::Content).await?;
+    super::require_trash(&pool, &roots, true).await?;
     ganbaru_notes::conflicts::change_block_text_from_pool(&pool, change).await
+}
+
+/// Records unsaved local text a held edit sets aside in the page's history, so it stays
+/// restorable; returns the snapshot id, or none when nothing was recorded.
+#[tauri::command]
+pub async fn notes_record_set_aside_edit<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+    block_id: String,
+    update: NoteBlockUpdate,
+) -> Result<Option<String>, NotesConflictError> {
+    let pool = connect_notes(app, db_url).await?;
+    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
+    ganbaru_notes::conflicts::record_set_aside_edit_from_pool(&pool, &page_id, &block_id, update)
+        .await
 }

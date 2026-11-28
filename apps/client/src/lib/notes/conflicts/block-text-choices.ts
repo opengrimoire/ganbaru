@@ -18,7 +18,10 @@ export type NotesSettledBlockConflict =
   | { phase: "kept"; conflict: NotesFieldConflict; choice: NotesBlockTextChoice; outcome: NotesBlockTextOutcome }
   | { phase: "reopened"; conflict: NotesFieldConflict; current: UnknownRecord };
 
-/** The change that undoes a kept choice: restore the text it replaced and trash the blocks it added. */
+/**
+ * The change that undoes a kept choice: restore the text it replaced and trash the blocks it added, each of which
+ * must still hold the text it was added with.
+ */
 export function notesBlockTextUndoChange(pageId: string, outcome: NotesBlockTextOutcome): NotesBlockTextChange {
   return {
     pageId,
@@ -26,7 +29,7 @@ export function notesBlockTextUndoChange(pageId: string, outcome: NotesBlockText
     expected: outcome.after,
     text: outcome.before,
     insert: [],
-    trash: [...outcome.inserted],
+    trash: outcome.inserted.map((added) => ({ ...added })),
   };
 }
 

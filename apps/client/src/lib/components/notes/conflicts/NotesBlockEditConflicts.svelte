@@ -72,7 +72,7 @@
 {#each views as view (view.blockId)}
   <SyncConflictCard
     title={view.removed ? t("notes.conflict.editRemovedTitle") : t("notes.conflict.editTitle")}
-    hint={view.removed ? t("notes.conflict.editHint") : `${t("notes.conflict.editHint")} ${t("notes.conflict.keepBothHint")}`}
+    hint={view.removed || !view.choices.includes("both") ? t("notes.conflict.editHint") : t("notes.conflict.keepBothHint")}
     message={cardMessage(view.blockId)}
     onRetry={failed?.blockId === view.blockId ? retry : undefined}
   >

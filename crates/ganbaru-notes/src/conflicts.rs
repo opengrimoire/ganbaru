@@ -8,7 +8,9 @@
 //! displayed one stays in the block and the others follow it as new blocks.
 //!
 //! A block text resolution reports the block's text before and after it and the blocks it added,
-//! so the view can undo it with [`change_block_text_from_pool`] and offer the choice again.
+//! so the view can undo it with [`change_block_text_from_pool`] and offer the choice again. Every
+//! block text a choice sets aside is recorded in the page's history first, so it stays
+//! restorable after the view forgets the choice.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -32,10 +34,15 @@ use crate::models::{
     NoteAppendBlockChildren, NoteBlockUpdate, NoteBlockWrite, NoteCommentUpdate, NotePageUpdate,
     NoteParent,
 };
+use crate::page_history::{
+    SET_ASIDE_REASON, SetAsideBlock, record_page_snapshot_tx, record_set_aside_block_snapshot_tx,
+};
 use crate::page_property_storage::write_page_property_value;
 use crate::people::{NotesPeople, NotesPersonLabel};
 use crate::project_history::{ensure_page_baseline_for_mutation, mark_page_dirty_tx};
-use crate::validation::{require_uuid, validate_children_count, validate_page_update};
+use crate::validation::{
+    require_uuid, validate_block_update, validate_children_count, validate_page_update,
+};
 use crate::writes::{
     append_block_children_tx, new_note_id, rich_text, trash_block_tx, update_block_tx,
     update_page_tx,
@@ -211,7 +218,16 @@ pub struct NotesBlockTextOutcome {
     pub block_id: String,
     pub before: Value,
     pub after: Value,
-    pub inserted: Vec<String>,
+    pub inserted: Vec<NotesAddedBlock>,
+}
+
+/// A block a block text resolution or change added after the block, with the stored text group
+/// it was added with, so undoing it can refuse when someone edited it since.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesAddedBlock {
+    pub block_id: String,
+    pub text: Value,
 }
 
 /// A direct change of a block's text group, used to undo a block text resolution and to choose
@@ -229,9 +245,11 @@ pub struct NotesBlockTextChange {
     /// Text groups to add as new blocks of the block's type after it, in order.
     #[serde(default)]
     pub insert: Vec<Value>,
-    /// Blocks an earlier outcome added after this block, moved to the trash.
+    /// Blocks an earlier outcome added after this block, moved to the trash. Each must still
+    /// hold the text it was added with and have no child blocks, or the change refuses with
+    /// [`NotesConflictError::Changed`].
     #[serde(default)]
-    pub trash: Vec<String>,
+    pub trash: Vec<NotesAddedBlock>,
 }
 
 /// A conflict resolution request. The field must belong to `page_id`, which also keys property
@@ -379,12 +397,13 @@ fn keeps_both(block_type: &str, text: &str) -> bool {
         )
 }
 
-/// The stored parts of a live block of a page that block text conflicts read and write.
+/// The stored parts of a block of a page that block text conflicts read and write.
 struct LiveBlock {
     block_type: String,
     attrs: String,
     text: String,
     parent: NoteParent,
+    in_trash: bool,
 }
 
 impl LiveBlock {
@@ -394,12 +413,12 @@ impl LiveBlock {
     }
 }
 
-/// Reads a block of the page that is not in the trash; a block that is gone reads as resolved.
-async fn live_block(
+/// Reads a block of the page, in the trash or not, or none when the page has no such block.
+async fn page_block(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     block_id: &str,
-) -> Result<LiveBlock, NotesConflictError> {
+) -> Result<Option<LiveBlock>, NotesConflictError> {
     type Row = (
         String,
         String,
@@ -407,29 +426,61 @@ async fn live_block(
         String,
         Option<String>,
         Option<String>,
+        bool,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT type, attrs, text, parent_type, parent_page_id, parent_block_id
-         FROM notes_blocks WHERE id = ? AND page_id = ? AND in_trash = 0",
+        "SELECT type, attrs, text, parent_type, parent_page_id, parent_block_id, in_trash != 0
+         FROM notes_blocks WHERE id = ? AND page_id = ?",
     )
     .bind(block_id)
     .bind(page_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| format!("read notes block: {error}"))?;
-    let (block_type, attrs, text, parent_type, parent_page_id, parent_block_id) =
-        row.ok_or_else(|| NotesConflictError::Resolved("the block is gone".to_string()))?;
+    let Some((block_type, attrs, text, parent_type, parent_page_id, parent_block_id, in_trash)) =
+        row
+    else {
+        return Ok(None);
+    };
     let parent = match (parent_type.as_str(), parent_page_id, parent_block_id) {
         ("page_id", Some(page_id), _) => NoteParent::PageId { page_id },
         ("block_id", _, Some(block_id)) => NoteParent::BlockId { block_id },
         _ => return Err("notes block parent is invalid".to_string().into()),
     };
-    Ok(LiveBlock {
+    Ok(Some(LiveBlock {
         block_type,
         attrs,
         text,
         parent,
-    })
+        in_trash,
+    }))
+}
+
+/// Reads a block of the page that is not in the trash; a block that is gone reads as resolved.
+async fn live_block(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    block_id: &str,
+) -> Result<LiveBlock, NotesConflictError> {
+    page_block(tx, page_id, block_id)
+        .await?
+        .filter(|block| !block.in_trash)
+        .ok_or_else(|| NotesConflictError::Resolved("the block is gone".to_string()))
+}
+
+/// Whether a block has child blocks that are not in the trash.
+async fn has_live_children(
+    tx: &mut Transaction<'_, Sqlite>,
+    block_id: &str,
+) -> Result<bool, NotesConflictError> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM notes_blocks WHERE parent_block_id = ? AND in_trash = 0 LIMIT 1",
+    )
+    .bind(block_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| format!("read notes block children: {error}"))?;
+    Ok(found.is_some())
 }
 
 /// Reads the stored text group of a block after a write in the same transaction.
@@ -666,13 +717,14 @@ async fn write_block_text_tx(
 }
 
 /// Adds each stored text group as a new block of the block's type and attrs right after it, in
-/// order, and returns the new block ids.
+/// order, and returns the new blocks with the text they hold.
 async fn insert_after_tx(
     tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
     block_id: &str,
     block: &LiveBlock,
     versions: &[String],
-) -> Result<Vec<String>, NotesConflictError> {
+) -> Result<Vec<NotesAddedBlock>, NotesConflictError> {
     if versions.is_empty() {
         return Ok(Vec::new());
     }
@@ -693,7 +745,56 @@ async fn insert_after_tx(
         after: Some(block_id.to_string()),
         children,
     };
-    Ok(append_block_children_tx(tx, request, true).await?)
+    let ids = append_block_children_tx(tx, request, true).await?;
+    let mut added = Vec::with_capacity(ids.len());
+    for id in ids {
+        let text = stored_text(tx, page_id, &id).await?;
+        added.push(NotesAddedBlock { block_id: id, text });
+    }
+    Ok(added)
+}
+
+/// Records each version a block text choice sets aside as a page history snapshot in which the
+/// block holds that version, named by the person behind its device, so the version stays
+/// restorable from the page's history after the conflict closes on every device. A version that
+/// no longer fits the block's type, and a block not reachable on its page, record nothing.
+async fn set_aside_versions_tx<'v>(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    block_id: &str,
+    block: &LiveBlock,
+    key: &str,
+    versions: impl IntoIterator<Item = &'v ConflictVersion>,
+) -> Result<(), NotesConflictError> {
+    let versions: Vec<&ConflictVersion> = versions.into_iter().collect();
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let people = match row_space(tx, BLOCKS_TABLE, key).await? {
+        Some(space) => provenance::device_people(tx, space)
+            .await
+            .map_err(|error| format!("read notes conflict authors: {error}"))?,
+        None => HashMap::new(),
+    };
+    for version in versions {
+        let text = text_field(&version.value, 0)
+            .ok_or_else(|| "notes conflict value is invalid".to_string())?;
+        let payload = match block_payload(block, text) {
+            Ok(payload) => payload,
+            Err(NotesConflictError::Unfit(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        let author = people
+            .get(&version.device_id)
+            .map(PersonPublicKey::contact_id);
+        let set_aside = SetAsideBlock {
+            block_id,
+            block_type: &block.block_type,
+            payload: &payload,
+        };
+        record_set_aside_block_snapshot_tx(tx, page_id, set_aside, author).await?;
+    }
+    Ok(())
 }
 
 /// Writes a chosen version through the same path as a local edit of that field, inside the
@@ -750,7 +851,10 @@ pub(crate) async fn write_version_tx(
 /// Another version is written as a local edit, so derived state (plain text, mentions, asset
 /// references, history) follows the same path as typing it. The write and the sealing of the
 /// group share one transaction, so the field never holds the chosen value with its conflict
-/// still open. A block text resolution returns what it did, so the view can undo it.
+/// still open. Each block text version a resolution does not keep is first recorded in the
+/// page's history, so it stays restorable after the view forgets the resolution. A block text
+/// resolution on a live block returns what it did, so the view can undo it; keeping the
+/// displayed version of a block trashed meanwhile closes the conflict and returns nothing.
 pub async fn resolve_from_pool(
     pool: &SqlitePool,
     request: NotesConflictResolution,
@@ -777,14 +881,23 @@ pub async fn resolve_from_pool(
         .map_err(|error| format!("begin notes conflict resolution: {error}"))?;
     let key = row_key(&mut tx, target, page_id, id).await?;
     let detail = open_detail(&mut tx, target, &key).await?;
-    let before = if target == NotesConflictTarget::BlockText {
-        Some(live_block(&mut tx, page_id, id).await?)
-    } else {
-        None
+    // Keeping the displayed version needs no live block, so a conflict on a block trashed
+    // meanwhile still closes; using or adding another version needs the block live.
+    let before = match (target, &request.choice) {
+        (NotesConflictTarget::BlockText, NotesConflictChoice::Displayed) => {
+            page_block(&mut tx, page_id, id).await?
+        }
+        (NotesConflictTarget::BlockText, _) => Some(live_block(&mut tx, page_id, id).await?),
+        _ => None,
     };
     let mut inserted = Vec::new();
     match &request.choice {
-        NotesConflictChoice::Displayed => {}
+        NotesConflictChoice::Displayed => {
+            if let Some(block) = before.as_ref() {
+                let others = detail.versions.iter().filter(|version| !version.displayed);
+                set_aside_versions_tx(&mut tx, page_id, id, block, &key, others).await?;
+            }
+        }
         NotesConflictChoice::Version { version } => {
             let writer = WriterId::from_hex(version);
             let chosen = detail
@@ -792,6 +905,13 @@ pub async fn resolve_from_pool(
                 .iter()
                 .find(|candidate| Some(candidate.writer) == writer)
                 .ok_or_else(|| NotesConflictError::Resolved("the version is gone".to_string()))?;
+            if let Some(block) = before.as_ref() {
+                let others = detail
+                    .versions
+                    .iter()
+                    .filter(|version| version.writer != chosen.writer);
+                set_aside_versions_tx(&mut tx, page_id, id, block, &key, others).await?;
+            }
             write_version_tx(&mut tx, target, page_id, id, &chosen.value).await?;
         }
         NotesConflictChoice::Both => {
@@ -813,14 +933,14 @@ pub async fn resolve_from_pool(
                         .ok_or_else(|| "notes conflict value is invalid".to_string())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            inserted = insert_after_tx(&mut tx, id, block, &others).await?;
+            inserted = insert_after_tx(&mut tx, page_id, id, block, &others).await?;
         }
     }
     Engine::vault()
         .force_group(&mut tx, target.table(), &key, target.group(), now_ms)
         .await
         .map_err(|error| format!("mark notes conflict resolved: {error}"))?;
-    let outcome = match before {
+    let outcome = match before.filter(|block| !block.in_trash) {
         Some(block) => Some(NotesBlockTextOutcome {
             block_id: id.to_string(),
             before: block.text_value()?,
@@ -839,10 +959,11 @@ pub async fn resolve_from_pool(
 /// the conflict the view reopened.
 ///
 /// The change refuses with [`NotesConflictError::Changed`] when the block no longer holds
-/// `expected`, and with [`NotesConflictError::Resolved`] when the block is gone. It moves the
-/// listed blocks, which must be live siblings of the block on its page, to the trash, writes the
-/// text as a local edit when it differs, and adds the extra versions as new blocks after it, all
-/// in one transaction.
+/// `expected` or a listed block changed or gained child blocks, and with
+/// [`NotesConflictError::Resolved`] when the block is gone. It records the page as it stands in
+/// its history, moves the listed blocks, which must be live siblings of the block on its page,
+/// to the trash, writes the text as a local edit when it differs, and adds the extra versions as
+/// new blocks after it, all in one transaction.
 pub async fn change_block_text_from_pool(
     pool: &SqlitePool,
     request: NotesBlockTextChange,
@@ -873,12 +994,20 @@ pub async fn change_block_text_from_pool(
             "this block cannot hold another version as a block of its own".to_string(),
         ));
     }
-    for trashed in &request.trash {
-        let trashed = trashed.trim();
+    let mut trash = Vec::with_capacity(request.trash.len());
+    for added in &request.trash {
+        let trashed = added.block_id.trim();
         require_uuid(trashed, "trash")?;
         match live_block(&mut tx, page_id, trashed).await {
             Ok(sibling) if sibling.parent == block.parent && trashed != block_id => {
-                trash_block_tx(&mut tx, trashed, true, true).await?;
+                if sibling.text_value()? != added.text
+                    || has_live_children(&mut tx, trashed).await?
+                {
+                    return Err(NotesConflictError::Changed(
+                        "a block this choice added changed since".to_string(),
+                    ));
+                }
+                trash.push(trashed);
             }
             Ok(_) => {
                 return Err("a block to trash is not next to the block"
@@ -891,10 +1020,16 @@ pub async fn change_block_text_from_pool(
     }
     let fitted: Value = serde_json::from_str(&fitted_block_text(&block.text, &version)?)
         .map_err(|_| "notes conflict value is invalid".to_string())?;
+    if fitted != before || !trash.is_empty() {
+        record_page_snapshot_tx(&mut tx, page_id, SET_ASIDE_REASON).await?;
+    }
+    for trashed in trash {
+        trash_block_tx(&mut tx, trashed, true, true).await?;
+    }
     if fitted != before {
         write_block_text_tx(&mut tx, block_id, &block, &version).await?;
     }
-    let inserted = insert_after_tx(&mut tx, block_id, &block, &inserts).await?;
+    let inserted = insert_after_tx(&mut tx, page_id, block_id, &block, &inserts).await?;
     let after = stored_text(&mut tx, page_id, block_id).await?;
     tx.commit()
         .await
@@ -905,4 +1040,39 @@ pub async fn change_block_text_from_pool(
         after,
         inserted,
     })
+}
+
+/// Records unsaved local text a held edit sets aside, when the person uses the latest saved text
+/// or discards their text on a block removed meanwhile, as a page history snapshot in which the
+/// block holds that text, so it stays restorable after the view forgets the choice. Returns the
+/// snapshot id, or `None` when history is off, the page already holds that text, or the block is
+/// no longer on the page.
+pub async fn record_set_aside_edit_from_pool(
+    pool: &SqlitePool,
+    page_id: &str,
+    block_id: &str,
+    update: NoteBlockUpdate,
+) -> Result<Option<String>, NotesConflictError> {
+    let page_id = page_id.trim();
+    require_uuid(page_id, "page_id")?;
+    let block_id = block_id.trim();
+    require_uuid(block_id, "block_id")?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| format!("begin notes set aside edit: {error}"))?;
+    let Some(block) = page_block(&mut tx, page_id, block_id).await? else {
+        return Ok(None);
+    };
+    let (block_type, payload) = validate_block_update(&block.block_type, &update)?;
+    let set_aside = SetAsideBlock {
+        block_id,
+        block_type: &block_type,
+        payload: &payload,
+    };
+    let snapshot = record_set_aside_block_snapshot_tx(&mut tx, page_id, set_aside, None).await?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("commit notes set aside edit: {error}"))?;
+    Ok(snapshot)
 }

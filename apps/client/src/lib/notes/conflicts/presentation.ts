@@ -1,6 +1,7 @@
 import {
   mapNotesBlockText,
   type NotesBlockTextView,
+  type NotesConflictVersion,
   type NotesConflictErrorCode,
   type NotesConflictTarget,
   type NotesFieldConflict,
@@ -9,6 +10,8 @@ import type { TranslationKey } from "$lib/i18n/translator.svelte";
 import { NOTES_BLOCK_TEXT_KEYS } from "$lib/notes/editor/block-rebase";
 import type { NotesBlock, NotesBlockUpdate, NotesRichText } from "$lib/notes/types";
 import type { NotesBlockConflictChoice, NotesBlockEditConflict } from "$lib/stores/notes/persistence";
+import type { NotesSettledBlockConflict } from "./block-text-choices";
+import type { UnknownRecord } from "$lib/utils/readers";
 
 /** Characters of a version shown before it is cut, so a long block does not fill the card. */
 export const NOTES_CONFLICT_PREVIEW_CHARS = 240;
@@ -180,4 +183,30 @@ export function notesPropertyNameById(properties: Readonly<Record<string, unknow
 /** Whether a stored discussion status reads as resolved; any other status reads as open. */
 export function notesThreadStatusIsResolved(status: string): boolean {
   return status === "resolved";
+}
+
+/** The version a kept choice left in the block: the chosen one, or the displayed one when every version was kept. */
+export function notesKeptVersion(entry: Extract<NotesSettledBlockConflict, { phase: "kept" }>): NotesConflictVersion | null {
+  const { choice, conflict } = entry;
+  const kept = choice.kind === "version"
+    ? conflict.versions.find((version) => version.version === choice.version)
+    : conflict.versions.find((version) => version.displayed);
+  return kept ?? null;
+}
+
+function richTextPlainText(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((part: unknown) => {
+      if (typeof part !== "object" || part === null || !("plain_text" in part)) return "";
+      return typeof part.plain_text === "string" ? part.plain_text : "";
+    })
+    .join("");
+}
+
+/** One line of a stored block text group: its rich text, table cells joined by a separator, or its caption. */
+export function notesBlockTextLine(text: UnknownRecord): string {
+  const cells = Array.isArray(text.cells) ? text.cells.map(richTextPlainText).filter((cell) => cell !== "") : [];
+  const line = richTextPlainText(text.rich_text) || cells.join(" | ") || richTextPlainText(text.caption);
+  return line.replace(/\s+/g, " ").trim();
 }

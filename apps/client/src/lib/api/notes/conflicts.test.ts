@@ -98,9 +98,11 @@ describe("Notes block text versions", () => {
   });
 
   it("maps a block text outcome and rejects a malformed one", () => {
-    const outcome = { blockId: "b", before: { rich_text: [] }, after: { rich_text: [run("x")] }, inserted: ["c"] };
+    const added = { blockId: "c", text: { rich_text: [run("y")] } };
+    const outcome = { blockId: "b", before: { rich_text: [] }, after: { rich_text: [run("x")] }, inserted: [added] };
     expect(mapNotesBlockTextOutcome(outcome)).toEqual(outcome);
-    expect(() => mapNotesBlockTextOutcome({ ...outcome, inserted: [3] })).toThrow();
+    expect(() => mapNotesBlockTextOutcome({ ...outcome, inserted: ["c"] })).toThrow();
+    expect(() => mapNotesBlockTextOutcome({ ...outcome, inserted: [{ blockId: "c", text: null }] })).toThrow();
     expect(() => mapNotesBlockTextOutcome({ ...outcome, after: null })).toThrow();
   });
 });

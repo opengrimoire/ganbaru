@@ -1,9 +1,11 @@
 use super::helpers::*;
 use crate::conflicts::{
-    NotesBlockTextChange, NotesConflictChoice, NotesConflictError, NotesConflictResolution,
-    NotesConflictTarget, block_text_plain_text, change_block_text_from_pool, conflicts_from_pool,
-    property_value_text, resolve_from_pool, write_version_tx,
+    NotesAddedBlock, NotesBlockTextChange, NotesConflictChoice, NotesConflictError,
+    NotesConflictResolution, NotesConflictTarget, block_text_plain_text,
+    change_block_text_from_pool, conflicts_from_pool, property_value_text,
+    record_set_aside_edit_from_pool, resolve_from_pool, write_version_tx,
 };
+use crate::page_history::SET_ASIDE_REASON;
 use crate::people::NotesPersonLabel;
 use ganbaru_sync::DeviceNames;
 use ganbaru_sync_contracts::{Field, Value as SyncValue};
@@ -503,7 +505,7 @@ fn change(
     expected: serde_json::Value,
     text: serde_json::Value,
     insert: Vec<serde_json::Value>,
-    trash: Vec<String>,
+    trash: Vec<NotesAddedBlock>,
 ) -> NotesBlockTextChange {
     NotesBlockTextChange {
         page_id: PAGE_A.to_string(),
@@ -545,7 +547,14 @@ fn keeping_both_versions_adds_the_other_as_a_formatted_block_right_after() {
         assert_eq!(outcome.inserted.len(), 1);
         let blocks = live_blocks(&pool).await;
         let ids: Vec<&str> = blocks.iter().map(|(id, _, _)| id.as_str()).collect();
-        assert_eq!(ids, [BLOCK_A, outcome.inserted[0].as_str(), BLOCK_B]);
+        assert_eq!(
+            ids,
+            [BLOCK_A, outcome.inserted[0].block_id.as_str(), BLOCK_B]
+        );
+        assert_eq!(
+            outcome.inserted[0].text["rich_text"][0]["plain_text"],
+            json!("Their paragraph")
+        );
         let (_, block_type, text) = &blocks[1];
         assert_eq!(block_type, "paragraph");
         let text: serde_json::Value = serde_json::from_str(text).unwrap();
@@ -641,15 +650,178 @@ fn a_change_does_not_trash_the_conflicting_block_itself() {
             &pool,
             change(
                 current.clone(),
-                current,
+                current.clone(),
                 Vec::new(),
-                vec![BLOCK_A.to_string()],
+                vec![NotesAddedBlock {
+                    block_id: BLOCK_A.to_string(),
+                    text: current,
+                }],
             ),
         )
         .await;
 
         assert!(refused.is_err(), "{refused:?}");
         assert_eq!(live_blocks(&pool).await.len(), 1);
+    });
+}
+
+/// Snapshot ids of the page's history that keep set-aside block text, newest first.
+async fn set_aside_snapshots(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT id FROM notes_page_history_snapshots WHERE page_id = ? AND reason = ?
+         ORDER BY created_time DESC, id DESC",
+    )
+    .bind(PAGE_A)
+    .bind(SET_ASIDE_REASON)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Keeps a second version after the page's block, as Keep both does, and returns the outcome.
+async fn keep_both(pool: &SqlitePool) -> crate::conflicts::NotesBlockTextOutcome {
+    let current = stored_text_value(pool).await;
+    let theirs = json!({ "rich_text": [rich_text("Theirs")] });
+    change_block_text_from_pool(
+        pool,
+        change(current.clone(), current, vec![theirs], Vec::new()),
+    )
+    .await
+    .unwrap()
+}
+
+fn undo(outcome: &crate::conflicts::NotesBlockTextOutcome) -> NotesBlockTextChange {
+    change(
+        outcome.after.clone(),
+        outcome.before.clone(),
+        Vec::new(),
+        outcome.inserted.clone(),
+    )
+}
+
+#[test]
+fn undo_refuses_when_an_added_block_was_edited_since() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let kept = keep_both(&pool).await;
+        let added = kept.inserted[0].block_id.clone();
+        writes::update_block(
+            &pool,
+            &added,
+            block_update("paragraph", paragraph_payload("Edited later")),
+        )
+        .await
+        .unwrap();
+
+        let refused = change_block_text_from_pool(&pool, undo(&kept)).await;
+
+        assert!(
+            matches!(refused, Err(NotesConflictError::Changed(_))),
+            "{refused:?}"
+        );
+        let blocks = live_blocks(&pool).await;
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[1].2.contains("Edited later"));
+    });
+}
+
+#[test]
+fn undo_refuses_when_an_added_block_gained_child_blocks() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let kept = keep_both(&pool).await;
+        let added = kept.inserted[0].block_id.clone();
+        writes::append_block_children(
+            &pool,
+            NoteAppendBlockChildren {
+                parent: block_parent(&added),
+                after: None,
+                children: vec![block(BLOCK_B, "paragraph", paragraph_payload("Nested"))],
+            },
+        )
+        .await
+        .unwrap();
+
+        let refused = change_block_text_from_pool(&pool, undo(&kept)).await;
+
+        assert!(
+            matches!(refused, Err(NotesConflictError::Changed(_))),
+            "{refused:?}"
+        );
+        let live: Vec<String> = live_blocks(&pool)
+            .await
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        assert!(live.contains(&added) && live.contains(&BLOCK_B.to_string()));
+    });
+}
+
+#[test]
+fn an_undone_keep_both_stays_restorable_from_page_history() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let kept = keep_both(&pool).await;
+        change_block_text_from_pool(&pool, undo(&kept))
+            .await
+            .unwrap();
+        assert_eq!(live_blocks(&pool).await.len(), 1);
+
+        let snapshot = set_aside_snapshots(&pool).await.remove(0);
+        page_history::restore_page_history_snapshot(&pool, PAGE_A, &snapshot)
+            .await
+            .unwrap();
+
+        let blocks = live_blocks(&pool).await;
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[1].2.contains("Theirs"));
+    });
+}
+
+#[test]
+fn discarded_local_text_is_restorable_from_page_history() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let saved = stored_block(&pool).await.1;
+        let mine = block_update("paragraph", paragraph_payload("Unsaved typing"));
+
+        let snapshot = record_set_aside_edit_from_pool(&pool, PAGE_A, BLOCK_A, mine)
+            .await
+            .unwrap()
+            .expect("history is on by default");
+
+        assert_eq!(stored_block(&pool).await.1, saved);
+        page_history::restore_page_history_snapshot(&pool, PAGE_A, &snapshot)
+            .await
+            .unwrap();
+        let (_, _, plain_text) = stored_block(&pool).await;
+        assert_eq!(plain_text, "Unsaved typing");
+    });
+}
+
+#[test]
+fn discarded_local_text_on_a_trashed_block_is_kept_in_page_history() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        writes::trash_block(&pool, BLOCK_A, true).await.unwrap();
+        let mine = block_update("paragraph", paragraph_payload("Typed on a removed block"));
+
+        let snapshot = record_set_aside_edit_from_pool(&pool, PAGE_A, BLOCK_A, mine)
+            .await
+            .unwrap()
+            .expect("the trashed block sits directly on the live page");
+
+        page_history::restore_page_history_snapshot(&pool, PAGE_A, &snapshot)
+            .await
+            .unwrap();
+        let blocks = live_blocks(&pool).await;
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].2.contains("Typed on a removed block"));
     });
 }
 

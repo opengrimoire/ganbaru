@@ -33,15 +33,16 @@ function conflict(versions: NotesConflictVersion[]): NotesFieldConflict {
 const current = stored("current");
 
 describe("block text conflict choices", () => {
-  it("undoes a choice by restoring the replaced text and trashing the added blocks", () => {
-    const outcome = { blockId: "block", before: stored("before"), after: stored("after"), inserted: ["added"] };
+  it("undoes a choice by restoring the replaced text and trashing the added blocks with the text they were added with", () => {
+    const added = { blockId: "added", text: stored("other") };
+    const outcome = { blockId: "block", before: stored("before"), after: stored("after"), inserted: [added] };
     expect(notesBlockTextUndoChange("page", outcome)).toEqual({
       pageId: "page",
       blockId: "block",
       expected: stored("after"),
       text: stored("before"),
       insert: [],
-      trash: ["added"],
+      trash: [added],
     });
   });
 

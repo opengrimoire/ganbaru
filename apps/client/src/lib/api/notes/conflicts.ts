@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import { mapNotesPersonLabel, type NotesPersonLabel } from "$lib/notes/people";
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
-import type { NotesRichText } from "$lib/notes/types";
+import type { NotesBlockUpdate, NotesRichText } from "$lib/notes/types";
 import { parseNotesRichTextArray } from "$lib/notes/validation/rich-text";
 import {
   readArray,
@@ -15,7 +15,6 @@ import {
   readNonNegativeSafeInteger,
   readRecord,
   readString,
-  readStringArray,
   type UnknownRecord,
 } from "$lib/utils/readers";
 
@@ -73,15 +72,24 @@ export interface NotesFieldConflict {
   keepBoth: boolean;
 }
 
+/** A block a block text resolution or change added after the block, with the stored text group it was added with. */
+export interface NotesAddedBlock {
+  blockId: string;
+  text: UnknownRecord;
+}
+
 /** What a block text resolution or change did: the block's stored text group before and after, and the blocks it added. */
 export interface NotesBlockTextOutcome {
   blockId: string;
   before: UnknownRecord;
   after: UnknownRecord;
-  inserted: string[];
+  inserted: NotesAddedBlock[];
 }
 
-/** A direct change of a block's text, to undo a resolution or choose again; refused with `changed` when the block no longer holds `expected`. */
+/**
+ * A direct change of a block's text, to undo a resolution or choose again; refused with `changed` when the block no
+ * longer holds `expected`, or a block to trash no longer holds its text or gained child blocks.
+ */
 export interface NotesBlockTextChange {
   pageId: string;
   blockId: string;
@@ -90,7 +98,7 @@ export interface NotesBlockTextChange {
   /** Text groups added as new blocks after the block, in order. */
   insert: UnknownRecord[];
   /** Blocks an earlier outcome added, moved to the trash. */
-  trash: string[];
+  trash: NotesAddedBlock[];
 }
 
 /** The conflicts of a page; empty when it has none. */
@@ -176,7 +184,15 @@ export function mapNotesBlockTextOutcome(value: unknown): NotesBlockTextOutcome 
     blockId: readString(row.blockId, "notes block text outcome.blockId"),
     before: readRecord(row.before, "notes block text outcome.before"),
     after: readRecord(row.after, "notes block text outcome.after"),
-    inserted: readStringArray(row.inserted, "notes block text outcome.inserted"),
+    inserted: readArray(row.inserted, "notes block text outcome.inserted", mapAddedBlock),
+  };
+}
+
+function mapAddedBlock(value: unknown, label: string): NotesAddedBlock {
+  const row = readRecord(value, label);
+  return {
+    blockId: readString(row.blockId, `${label}.blockId`),
+    text: readRecord(row.text, `${label}.text`),
   };
 }
 
@@ -264,4 +280,14 @@ export async function changeNotesBlockText(change: NotesBlockTextChange): Promis
     throw toNotesConflictError(error);
   }
   return mapNotesBlockTextOutcome(value);
+}
+
+/**
+ * Records unsaved local text a held edit sets aside in the page's history, so it stays restorable there; resolves to
+ * the snapshot id, or null when history is off or the block is no longer on the page.
+ */
+export async function recordNotesSetAsideEdit(pageId: string, blockId: string, update: NotesBlockUpdate): Promise<string | null> {
+  const dbUrl = await ensureDbUrl();
+  const value = await invoke<unknown>("notes_record_set_aside_edit", { dbUrl, pageId, blockId, update });
+  return value === null || value === undefined ? null : readString(value, "notes set aside snapshot id");
 }

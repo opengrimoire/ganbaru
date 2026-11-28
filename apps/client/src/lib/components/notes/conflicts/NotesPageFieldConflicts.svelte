@@ -12,9 +12,12 @@
   import NotesConflictBlockText from "./NotesConflictBlockText.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { NotesBlockTextChoice, NotesSettledBlockConflict } from "$lib/notes/conflicts/block-text-choices";
+  import { writeTextToClipboard } from "$lib/utils/clipboard";
   import {
     NOTES_CONFLICT_ERROR_MESSAGE_KEYS,
+    notesBlockTextLine,
     notesConflictErrorCanRetry,
+    notesKeptVersion,
     notesFieldConflictTitleKey,
     notesPropertyNameById,
     notesThreadStatusIsResolved,
@@ -34,6 +37,7 @@
     blockOrder,
     heldBlockIds = [],
     onResolved,
+    onShowBlock,
   }: {
     pageId: string;
     /** The page's composed properties, used to name a property whose value is in conflict. */
@@ -44,6 +48,8 @@
     heldBlockIds?: readonly string[];
     /** Runs after a resolution so the open page shows the kept version. */
     onResolved: () => Promise<void> | void;
+    /** Scrolls to a block and focuses it. */
+    onShowBlock: (blockId: string) => void;
   } = $props();
 
   /** One card's action: running, or failed with the code that decides whether a retry is offered. */
@@ -62,6 +68,8 @@
   const openBlockIds = $derived(new Set(conflicts.filter((conflict) => conflict.target === "block_text").map((conflict) => conflict.id)));
   const settled = $derived(notesConflicts.settled(pageId).filter((entry) => !openBlockIds.has(entry.conflict.id) && !held.has(entry.conflict.id)));
   let action = $state<CardAction>({ phase: "idle" });
+  /** The card whose last copy failed, with the copy to retry. */
+  let copyFailure = $state<{ key: string; retry: () => Promise<void> } | null>(null);
 
   function conflictKey(conflict: NotesFieldConflict): string {
     return `${conflict.target}:${conflict.id}`;
@@ -92,11 +100,33 @@
     return entry.conflict.versions.length > 2 ? t("notes.conflict.keptAll") : t("notes.conflict.keptBoth");
   }
 
+  function hint(conflict: NotesFieldConflict): string {
+    if (!conflict.keepBoth || conflict.versions.length < 2) return t("notes.conflict.hint");
+    return conflict.versions.length > 2 ? t("notes.conflict.blockHintAll") : t("notes.conflict.blockHint");
+  }
+
   function keepAllLabel(conflict: NotesFieldConflict): string {
     return conflict.versions.length > 2 ? t("notes.conflict.keepAll") : t("notes.conflict.keepBoth");
   }
 
+  function keptAddedLabel(entry: Extract<NotesSettledBlockConflict, { phase: "kept" }>): string {
+    const count = entry.outcome.inserted.length;
+    return count > 0 ? t("notes.conflict.keptAdded", count) : "";
+  }
+
+  /** Copies a version's text where keeping every version is not offered, so a version set aside can still be reused. */
+  async function copyVersion(key: string, version: NotesConflictVersion): Promise<void> {
+    copyFailure = null;
+    try {
+      await writeTextToClipboard(version.text);
+    } catch (cause: unknown) {
+      console.warn("Notes conflict version could not be copied", cause);
+      copyFailure = { key, retry: () => copyVersion(key, version) };
+    }
+  }
+
   function message(key: string): { text: string; kind: "resolved" | "error"; retry?: () => Promise<void> } {
+    if (copyFailure?.key === key) return { text: t("notes.conflict.copyFailed"), kind: "error", retry: copyFailure.retry };
     if (action.phase !== "failed" || action.key !== key) return { text: "", kind: "error" };
     const { code, retry } = action;
     return {
@@ -110,6 +140,7 @@
   async function run(key: string, choice: string, work: () => Promise<void>): Promise<void> {
     if (action.phase === "pending") return;
     const attempt = async (): Promise<void> => {
+      copyFailure = null;
       action = { phase: "pending", key, choice };
       try {
         await work();
@@ -145,6 +176,7 @@
 
   function hide(entry: NotesSettledBlockConflict): void {
     if (action.phase !== "idle" && action.key === conflictKey(entry.conflict)) action = { phase: "idle" };
+    if (copyFailure?.key === conflictKey(entry.conflict)) copyFailure = null;
     notesConflicts.dismissBlockText(pageId, entry.conflict.id);
   }
 
@@ -158,7 +190,7 @@
   {@const outcome = message(key)}
   <SyncConflictCard
     title={title(conflict)}
-    hint={conflict.keepBoth ? t("notes.conflict.blockHint") : t("notes.conflict.hint")}
+    hint={hint(conflict)}
     message={outcome.text}
     messageKind={outcome.kind}
     onRetry={outcome.retry}
@@ -185,8 +217,16 @@
           <SyncConflictChoice
             disabled={action.phase === "pending"}
             pending={pending(key, version.version)}
+            label={t("notes.conflict.keepVersionBy", source(version))}
             onclick={() => choose(conflict, version)}
           >{t("notes.conflict.keepVersion")}</SyncConflictChoice>
+          {#if conflict.target === "block_text" && !conflict.keepBoth && version.text.trim()}
+            <SyncConflictChoice
+              disabled={action.phase === "pending"}
+              label={t("notes.conflict.copyVersionBy", source(version))}
+              onclick={() => void copyVersion(key, version)}
+            >{t("notes.conflict.copyVersion")}</SyncConflictChoice>
+          {/if}
         </div>
       </div>
     {/each}
@@ -216,7 +256,22 @@
   {:else}
     {@const key = conflictKey(entry.conflict)}
     {@const outcome = message(key)}
+    {@const kept = notesKeptVersion(entry)}
+    {@const line = notesBlockTextLine(entry.outcome.after)}
+    {@const added = keptAddedLabel(entry)}
     <SyncConflictCard title={keptLabel(entry)} message={outcome.text} messageKind={outcome.kind} onRetry={outcome.retry}>
+      <button
+        type="button"
+        class="flex min-w-0 flex-col items-start gap-0.5 rounded-md bg-black/5 px-2 py-1.5 text-left hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+        title={t("notes.conflict.showBlock")}
+        onclick={() => onShowBlock(entry.outcome.blockId)}
+      >
+        {#if kept}<span class="max-w-full min-w-0 wrap-anywhere text-muted-foreground">{source(kept)}</span>{/if}
+        <span class="max-w-full min-w-0 truncate">
+          {#if line}{line}{:else}<span class="text-muted-foreground">{t("notes.conflict.empty")}</span>{/if}
+        </span>
+        {#if added}<span class="text-muted-foreground">{added}</span>{/if}
+      </button>
       <div class="flex flex-wrap items-center gap-1">
         <SyncConflictChoice
           disabled={action.phase === "pending"}

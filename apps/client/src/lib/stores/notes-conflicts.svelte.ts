@@ -7,14 +7,15 @@ import {
   type NotesFieldConflict,
   type NotesPageConflicts,
 } from "$lib/api/notes/conflicts";
-import {
-  notesBlockTextUndoChange,
-  notesKeptBlockConflict,
-  notesReopenedBlockConflict,
-  notesReopenedChoiceChange,
-  type NotesBlockTextChoice,
-  type NotesSettledBlockConflict,
-} from "$lib/notes/conflicts/block-text-choices";
+import type { NotesBlockTextChoice, NotesSettledBlockConflict } from "$lib/notes/conflicts/block-text-choices";
+
+/**
+ * The block text choice helpers, loaded on the first choice: every route imports this store through the Notes store,
+ * while only a Notes page with a conflict card makes a choice.
+ */
+function blockTextChoices(): Promise<typeof import("$lib/notes/conflicts/block-text-choices")> {
+  return import("$lib/notes/conflicts/block-text-choices");
+}
 
 /** The native choice for a block text card choice: the displayed version is kept as it is. */
 function nativeChoice(conflict: NotesFieldConflict, choice: NotesBlockTextChoice): NotesConflictChoice {
@@ -28,7 +29,8 @@ function nativeChoice(conflict: NotesFieldConflict, choice: NotesBlockTextChoice
  * {@link revision}, so they read again after {@link invalidate}, which marks every loaded read as stale.
  *
  * Block text conflicts this window settles stay as settled entries for the rest of the session, so their choice can
- * be undone and made again after the native conflict closed.
+ * be undone and made again after the native conflict closed. The page's history keeps every version a choice set
+ * aside beyond that.
  */
 function createNotesConflictsStore() {
   let revision = $state(0);
@@ -101,6 +103,7 @@ function createNotesConflictsStore() {
     async chooseBlockText(pageId: string, conflict: NotesFieldConflict, choice: NotesBlockTextChoice): Promise<void> {
       const entry = settledEntry(pageId, conflict.id);
       try {
+        const { notesKeptBlockConflict, notesReopenedChoiceChange } = await blockTextChoices();
         if (entry?.phase === "reopened") {
           const change = notesReopenedChoiceChange(pageId, entry.conflict, entry.current, choice);
           if (!change) throw new NotesConflictError("unfit", "the version has no stored text");
@@ -123,6 +126,7 @@ function createNotesConflictsStore() {
       const entry = settledEntry(pageId, blockId);
       if (entry?.phase !== "kept") return;
       try {
+        const { notesBlockTextUndoChange, notesReopenedBlockConflict } = await blockTextChoices();
         const undone = await changeNotesBlockText(notesBlockTextUndoChange(pageId, entry.outcome));
         settle(pageId, blockId, notesReopenedBlockConflict(entry.conflict, undone));
       } catch (error: unknown) {
@@ -132,7 +136,10 @@ function createNotesConflictsStore() {
         invalidate();
       }
     },
-    /** Forgets a settled block text conflict, ending its undo; a reopened card keeps the block's current text. */
+    /**
+     * Forgets a settled block text conflict, ending its quick undo; a reopened card keeps the block's current text.
+     * Every version a choice set aside stays in the page's history.
+     */
     dismissBlockText(pageId: string, blockId: string): void {
       settle(pageId, blockId, null);
     },

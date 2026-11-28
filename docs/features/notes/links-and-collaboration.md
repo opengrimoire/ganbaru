@@ -78,7 +78,7 @@ Inviting a participant requires an explicit history-visibility choice when prior
 
 ## Sync direction
 
-Local editing remains SQLite-canonical. One person's linked devices replicate the page and block graph, databases, comments, suggestions, and assets as signed operations, as described in [Device linking and synchronization](../../data/sync.md), and a shared page replicates to its members the same way, sealed for the page's space. Two people or devices editing the same paragraph at once produce a conflict card above the page that shows both versions with their formatting, who wrote each, and when, and offers keeping either one or both as separate blocks, with Undo. Character-level merging of concurrent typing is not available (**Deferred**).
+Local editing remains SQLite-canonical. One person's linked devices replicate the page and block graph, databases, comments, suggestions, and assets as signed operations, as described in [Device linking and synchronization](../../data/sync.md), and a shared page replicates to its members the same way, sealed for the page's space. Two people or devices editing the same paragraph at once produce a conflict card above the page that shows both versions with their formatting, who wrote each, and when, and offers keeping either one or both as separate blocks. Undo on the card reverses a choice until the card is hidden or the window closes, and every version a choice sets aside stays restorable from page history after that. Character-level merging of concurrent typing is not available (**Deferred**).
 
 Exact encryption, key distribution, offline revocation, and multi-author conflict behavior belong to the [sync](../../data/sync.md) and [access-control](../../data/access-control.md) specifications.
 

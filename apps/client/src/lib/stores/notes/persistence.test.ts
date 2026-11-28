@@ -9,13 +9,15 @@ import {
 import type { NotesBlock, NotesBlockUpdate, NotesParent } from "$lib/notes/types";
 import { createNotesBlockPersistence, NotesHeldEditError, type NotesBlockEditConflict } from "./persistence";
 
-const { updateNotesBlock, appendNotesBlockChildren, trashNotesBlock } = vi.hoisted(() => ({
+const { updateNotesBlock, appendNotesBlockChildren, trashNotesBlock, recordNotesSetAsideEdit } = vi.hoisted(() => ({
   updateNotesBlock: vi.fn(),
   appendNotesBlockChildren: vi.fn(),
   trashNotesBlock: vi.fn(),
+  recordNotesSetAsideEdit: vi.fn(async () => "snapshot"),
 }));
 
 vi.mock("$lib/api/notes", () => ({ updateNotesBlock, appendNotesBlockChildren, trashNotesBlock }));
+vi.mock("$lib/api/notes/conflicts", () => ({ recordNotesSetAsideEdit }));
 
 const refused = () => new Error(`Notes edit conflict: block ${blockId} changed; reload before retrying`);
 
@@ -367,11 +369,47 @@ describe("notes block persistence after a remote change", () => {
     persistence.localApplyBlockUpdate(blockId, draft);
     await persistence.saveBlockNow(blockId, draft);
 
+    recordNotesSetAsideEdit.mockClear();
+
     await persistence.resolveBlockConflict(blockId, "theirs");
 
+    expect(recordNotesSetAsideEdit).toHaveBeenCalledWith(pageId, blockId, draft);
     expect(presentText(read())).toBe("Theirs");
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
     expect(updateNotesBlock).toHaveBeenCalledOnce();
+  });
+
+  it("records the saved text a kept draft replaces in the page's history before writing", async () => {
+    const canonical = { ...paragraph("Theirs"), content_revision: "b".repeat(64) };
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    const { persistence } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "Mine");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    await persistence.saveBlockNow(blockId, draft);
+    recordNotesSetAsideEdit.mockClear();
+
+    await persistence.resolveBlockConflict(blockId, "mine");
+
+    const [recordedPage, recordedBlock, recorded] = recordNotesSetAsideEdit.mock.calls[0] as unknown as [string, string, NotesBlockUpdate];
+    expect([recordedPage, recordedBlock]).toEqual([pageId, blockId]);
+    expect(notesText(recorded)).toBe("Theirs");
+    expect(recordNotesSetAsideEdit.mock.invocationCallOrder[0]).toBeLessThan(updateNotesBlock.mock.invocationCallOrder.at(-1) ?? 0);
+  });
+
+  it("keeps the edit held when the discarded text cannot be recorded", async () => {
+    const canonical = { ...paragraph("Theirs"), content_revision: "b".repeat(64) };
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused());
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "Mine");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    await persistence.saveBlockNow(blockId, draft);
+    recordNotesSetAsideEdit.mockRejectedValueOnce(new Error("Disk unavailable"));
+
+    await expect(persistence.resolveBlockConflict(blockId, "theirs")).rejects.toThrow("Disk unavailable");
+
+    expect(persistence.readBlockConflict(blockId)).toBeDefined();
+    expect(presentText(read())).toBe("Mine");
   });
 
   it("restores a block removed elsewhere when the user keeps the draft", async () => {

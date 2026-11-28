@@ -40,6 +40,7 @@ export const collaboration = {
           ? `${text} link points outside this share, so others see it as "No access"`
           : `${text} links point outside this share, so others see them as "No access"`,
       notShared: "Files in its working folder, private channels, Calendar events, and timer history stay private",
+      cleared: "Sharing clears its task reminders and your timer music, work environment, and blocker choices for it",
       earlierHeading: "Shared on their own",
       joinLabel: (title: string) => `Ask ${title} to join the project`,
       adopt: "Ask again",

@@ -84,6 +84,7 @@
     {/if}
     {#if project}
       <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.notShared")}</p>
+      <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.summary.cleared")}</p>
     {/if}
     <EarlierShareList shares={summary.summary.earlierShares} {kept} {disabled} onKeepSeparate={project ? onKeepSeparate : undefined} />
   {/if}

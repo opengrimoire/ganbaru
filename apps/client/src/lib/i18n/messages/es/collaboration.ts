@@ -46,6 +46,7 @@ export const collaboration = {
           ? `${text} enlace apunta fuera de lo compartido, así que otros lo ven como "Sin acceso"`
           : `${text} enlaces apuntan fuera de lo compartido, así que otros los ven como "Sin acceso"`,
       notShared: "Los archivos de su carpeta de trabajo, los canales privados, los eventos del Calendario y el historial del temporizador siguen siendo privados",
+      cleared: "Compartir borra los recordatorios de sus tareas y tu música del temporizador, entorno de trabajo y bloqueos elegidos para él",
       earlierHeading: "Compartidos por separado",
       joinLabel: (title: string) => `Pedir que ${title} se una al proyecto`,
       adopt: "Volver a pedir",

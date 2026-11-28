@@ -18,7 +18,7 @@ A conversation membership records the participant, an owner or member role, and 
 
 Canonical messages and coordination events retain channel identity, author or actor identity, sequence, reply or reference provenance, and delivery state. A provider transcript is not a replacement for this history.
 
-Broader groups, cross-project workspaces, and direct messages are future schema work unless a later migration and feature specification introduce them.
+A channel's and its conversation's ids commit to the person who created them, so a shared space can bind either row as the root of a child space: a channel id a client requests keeps its unique part and gains the creator's tag. A direct message is a `direct_message` conversation with no channel, and its id derives from its project, its creator, and the other person, so each person's opening finds the conversation the other created. Broader groups and cross-project workspaces are future schema work unless a later migration and feature specification introduce them.
 
 ## Channel and provider-session links
 

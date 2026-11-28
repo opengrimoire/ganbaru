@@ -129,6 +129,20 @@ pub fn creator_id(prefix: &str, person_id: &str, unique: &str) -> ChatResult<Str
         .map_err(|_| ChatError::validation("id", "The Chat creator id inputs are invalid"))
 }
 
+/// Returns `requested` when it already commits to `person_id`, and otherwise the id under
+/// `prefix` that commits to `person_id` with the part of `requested` after its prefix as its
+/// unique part, as when a client proposes the id of a row that roots a scope.
+///
+/// # Errors
+///
+/// Returns a validation error when `prefix` or `requested` are invalid or the id is too long.
+pub fn creator_bound_id(prefix: &str, person_id: &str, requested: &str) -> ChatResult<String> {
+    if ganbaru_sync_contracts::key_commits_to(requested, person_id) {
+        return Ok(requested.to_string());
+    }
+    creator_id(prefix, person_id, unique_part(requested))
+}
+
 /// The digits after the prefix of an id from [`new_id`] or [`derived_id`].
 fn unique_part(id: &str) -> &str {
     id.split_once(':').map_or(id, |(_, digits)| digits)

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
-use ganbaru_chat::ids::new_id;
+use ganbaru_chat::ids::{creator_bound_id, derived_creator_id, new_creator_id};
 use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
 /// The local participant id of test vaults.
 #[cfg(test)]
@@ -201,8 +201,6 @@ pub async fn chat_create_channel(
     request: CreateChatChannelCommand,
 ) -> ChatResult<ChatChannelRead> {
     validate_project_id(&request.project_id)?;
-    let name = normalized_channel_name(&request.name)?;
-    let topic = normalized_topic(&request.topic)?;
     let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
     space_guard::require_project_capability(
@@ -212,59 +210,161 @@ pub async fn chat_create_channel(
         Capability::ManageChannels,
     )
     .await?;
-    require_unique_name(&pool, &request.project_id, &name, None).await?;
-    require_active_project(&pool, &request.project_id).await?;
-    let now = now_timestamp()?;
-    let conversation_id =
-        ChatConversationId::new(new_id("conversation")?).map_err(identifier_error)?;
+    let (name, topic) =
+        new_channel_details(&pool, &request.project_id, &request.name, &request.topic).await?;
     let local_id = local_participant_id(&pool).await?;
+    let rows = NewConversationRows::channel(&local_id, &request.project_id, &request.id)?;
+    let channel_id = rows.channel_id()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    insert_conversation_rows(&mut transaction, &rows, Some((&name, &topic))).await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    read_channel(&pool, &channel_id).await
+}
+
+/// The ids of a new channel's or direct conversation's rows. A channel and its conversation take
+/// ids that commit to their creator, since either may root a space of its own and a shared space
+/// accepts the create of such a root only from its creator.
+pub(crate) struct NewConversationRows {
+    /// The creator's participant id, which is their person id.
+    pub(crate) local_id: String,
+    /// The project the rows belong to.
+    pub(crate) project_id: String,
+    /// The channel, `None` for a direct conversation.
+    pub(crate) channel_id: Option<String>,
+    /// The conversation.
+    pub(crate) conversation_id: String,
+}
+
+impl NewConversationRows {
+    /// The rows of a channel whose client proposed `requested` as its id: the stored id is
+    /// creator-bound with the unique part of `requested`, and the conversation id is random.
+    pub(crate) fn channel(
+        local_id: &str,
+        project_id: &str,
+        requested: &ChatChannelId,
+    ) -> ChatResult<Self> {
+        Ok(Self {
+            local_id: local_id.to_string(),
+            project_id: project_id.to_string(),
+            channel_id: Some(creator_bound_id(
+                CHANNEL_ID_PREFIX,
+                local_id,
+                requested.as_str(),
+            )?),
+            conversation_id: new_creator_id(CONVERSATION_ID_PREFIX, local_id)?,
+        })
+    }
+
+    /// The rows of the creator's direct conversation in `project_id` with the person whose
+    /// participant id is `other_id`. The id is derived, so every device of the creator names
+    /// the same conversation with that person.
+    pub(crate) fn direct(local_id: &str, project_id: &str, other_id: &str) -> ChatResult<Self> {
+        Ok(Self {
+            local_id: local_id.to_string(),
+            project_id: project_id.to_string(),
+            channel_id: None,
+            conversation_id: derived_creator_id(
+                CONVERSATION_ID_PREFIX,
+                local_id,
+                &["direct", project_id, other_id],
+            )?,
+        })
+    }
+
+    /// The channel id, checked.
+    pub(crate) fn channel_id(&self) -> ChatResult<ChatChannelId> {
+        let id = self.channel_id.clone().ok_or_else(|| {
+            ChatError::validation("channelId", "A direct conversation has no channel")
+        })?;
+        ChatChannelId::new(id).map_err(identifier_error)
+    }
+}
+
+/// The prefix of channel ids.
+const CHANNEL_ID_PREFIX: &str = "channel";
+
+/// The prefix of conversation ids.
+const CONVERSATION_ID_PREFIX: &str = "conversation";
+
+/// Inserts `rows` in `transaction`: the conversation, the channel with `details` (its name and
+/// topic, already normalized) when the rows name one, and the creator's owner membership.
+pub(crate) async fn insert_conversation_rows(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: &NewConversationRows,
+    details: Option<(&str, &str)>,
+) -> ChatResult<()> {
+    let now = now_timestamp()?;
+    let kind = if rows.channel_id.is_some() {
+        "channel"
+    } else {
+        "direct_message"
+    };
     sqlx::query(
         "INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-         VALUES (?, ?, 'channel', ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
-    .bind(conversation_id.as_str())
-    .bind(&request.project_id)
+    .bind(&rows.conversation_id)
+    .bind(&rows.project_id)
+    .bind(kind)
     .bind(now.as_str())
     .bind(now.as_str())
     .bind(now.as_str())
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    sqlx::query(
-        "INSERT INTO chat_channels
-            (id, project_id, conversation_id, name, topic, is_default, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-    )
-    .bind(request.id.as_str())
-    .bind(&request.project_id)
-    .bind(conversation_id.as_str())
-    .bind(name)
-    .bind(topic)
-    .bind(now.as_str())
-    .bind(now.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
+    if let Some(channel_id) = &rows.channel_id {
+        let (name, topic) = details
+            .ok_or_else(|| ChatError::validation("name", "A channel needs its name and topic"))?;
+        sqlx::query(
+            "INSERT INTO chat_channels
+                (id, project_id, conversation_id, name, topic, is_default, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(channel_id)
+        .bind(&rows.project_id)
+        .bind(&rows.conversation_id)
+        .bind(name)
+        .bind(topic)
+        .bind(now.as_str())
+        .bind(now.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
+    }
     sqlx::query(
         "INSERT INTO chat_conversation_memberships
             (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
          VALUES (?, ?, ?, 'owner', ?, ?)",
     )
-    .bind(conversation_id.as_str())
-    .bind(&local_id)
+    .bind(&rows.conversation_id)
+    .bind(&rows.local_id)
     .bind(sync_key(membership_key(
-        conversation_id.as_str(),
-        &local_id,
+        &rows.conversation_id,
+        &rows.local_id,
     ))?)
     .bind(now.as_str())
     .bind(now.as_str())
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    transaction.commit().await.map_err(persistence_error)?;
-    read_channel(&pool, &request.id).await
+    Ok(())
+}
+
+/// The normalized name and topic of a new channel of `project_id`, refused when the name is
+/// taken in the project or the project is not active.
+pub(crate) async fn new_channel_details(
+    pool: &SqlitePool,
+    project_id: &str,
+    name: &str,
+    topic: &str,
+) -> ChatResult<(String, String)> {
+    validate_project_id(project_id)?;
+    let name = normalized_channel_name(name)?;
+    let topic = normalized_topic(topic)?;
+    require_unique_name(pool, project_id, &name, None).await?;
+    require_active_project(pool, project_id).await?;
+    Ok((name, topic))
 }
 
 #[tauri::command]
@@ -730,7 +830,7 @@ async fn set_channel_archived(
     read_channel(&pool, &channel_id).await
 }
 
-async fn require_active_project(pool: &SqlitePool, project_id: &str) -> ChatResult<()> {
+pub(crate) async fn require_active_project(pool: &SqlitePool, project_id: &str) -> ChatResult<()> {
     let status: Option<String> = sqlx::query_scalar("SELECT status FROM projects WHERE id = ?")
         .bind(project_id)
         .fetch_optional(pool)
@@ -780,7 +880,7 @@ async fn require_unique_name(
     Ok(())
 }
 
-fn normalized_channel_name(value: &str) -> ChatResult<String> {
+pub(crate) fn normalized_channel_name(value: &str) -> ChatResult<String> {
     let normalized = value.trim().trim_start_matches('#').trim().to_lowercase();
     if normalized.is_empty() || normalized.chars().count() > MAX_CHANNEL_NAME_CHARS {
         return Err(ChatError::validation(

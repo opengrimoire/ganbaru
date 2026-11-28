@@ -939,6 +939,7 @@ impl Sealer {
             &mut report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -1003,6 +1004,7 @@ impl Sealer {
             &mut report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -1044,6 +1046,7 @@ impl Sealer {
             report,
         )
         .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }
@@ -1096,8 +1099,14 @@ async fn route(
             report,
         )
         .await?;
-    // A derived-key row deleted with a row whose deletion waits waits with it, so it stays
-    // deleted until that row's seal hides it.
+    Ok(())
+}
+
+/// Keeps each derived-key row deleted by cascade, which plans no change of its own, with its
+/// cause: when the cause's deletion waits in [`Batch::held_local`], the row's capture stays
+/// and it joins the same set, so materializing does not write it back under a cause that
+/// stays deleted. Runs after the firewall and the baseline gate, which both hold deletions.
+fn hold_covered(planned: &mut PlannedCaptures, batch: &mut Batch) {
     let mut covered = std::mem::take(&mut planned.covered);
     loop {
         let (waiting, rest): (Vec<_>, Vec<_>) = covered
@@ -1105,7 +1114,7 @@ async fn route(
             .partition(|(_, cause)| batch.held_local.contains(cause));
         covered = rest;
         if waiting.is_empty() {
-            break;
+            return;
         }
         for (row, _) in waiting {
             planned.consumed.retain(|(table, key)| {
@@ -1114,7 +1123,6 @@ async fn route(
             batch.held_local.insert(row);
         }
     }
-    Ok(())
 }
 
 /// The sealer slot of an engine call: the local writer it may seal with, opened on first use.

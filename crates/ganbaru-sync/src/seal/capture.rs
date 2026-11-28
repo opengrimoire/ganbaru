@@ -199,7 +199,10 @@ pub(crate) fn existence_write(
 /// component is a root, so a reference cycle deleted together has one. Every other deleted row
 /// names the lowest root it reaches. A cascade across a space boundary leaves no cause: a cause
 /// in another space would name a row its members may not know, and each space then seals its
-/// deletions alike whichever space seals first.
+/// deletions alike whichever space seals first. Spaces are compared by the homes recorded in
+/// sync state, not resolved places: a row without sync state or under a pending bind may
+/// compare wrongly, which stays safe only because the firewall refuses or holds a change
+/// sealed outside its resolved space.
 async fn local_causes(
     engine: &Engine,
     conn: &mut SqliteConnection,

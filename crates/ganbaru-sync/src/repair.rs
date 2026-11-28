@@ -803,9 +803,10 @@ async fn detach_writes(
 
 /// Repairs for the merge state: null parents for detached tree rows, tombstones for hidden
 /// duplicates, redirecting to the kept row where the table allows it, and tombstones naming
-/// their cause, when it shares their space, for dirty live rows hidden by cascade from a deleted
-/// root, with referencing tables first. Derived-key rows and rows of never-deleted tables are never tombstoned; a hidden
-/// one stays live in sync state.
+/// their cause for dirty live rows hidden by cascade from a deleted root of their own space,
+/// with referencing tables first. Derived-key rows and rows of never-deleted tables are never
+/// tombstoned; a hidden one stays live in sync state. Homes are the ones recorded in sync
+/// state.
 pub(crate) async fn repair_changes(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -847,24 +848,25 @@ pub(crate) async fn repair_changes(
             let Some(root) = roots.cause() else {
                 continue;
             };
-            // A cause never names a row of another space, whose members may not hold it.
-            let same_space = merge::row_home(conn, root.table, &root.key).await?
-                == merge::row_home(conn, table.id, key).await?;
-            let cause = same_space
-                .then(|| {
-                    stored_key(&root.key).map(|row| Cause {
-                        table: root.table,
-                        row,
-                    })
-                })
-                .transpose()?;
+            // A cascade already stops at a space boundary, but a root whose recorded home
+            // differs, such as one without sync state, is still not repaired against: a
+            // causeless tombstone would cover concurrent edits of the row and drop their
+            // recovery entry, and a cause would name a row the space's members may not hold.
+            if merge::row_home(conn, root.table, &root.key).await?
+                != merge::row_home(conn, table.id, key).await?
+            {
+                continue;
+            }
             changes.push(Change {
                 table: table.id,
                 row: stored_key(key)?,
                 action: ChangeAction::Tombstone,
                 groups: Vec::new(),
                 replaced_by: None,
-                cause,
+                cause: Some(Cause {
+                    table: root.table,
+                    row: stored_key(&root.key)?,
+                }),
             });
         }
     }

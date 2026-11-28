@@ -748,7 +748,7 @@ fn seal_carries_a_cascade_across_spaces_in_either_seal_order() {
 }
 
 /// Every change the operations of the space of `ctx` carry, in log order.
-async fn space_changes(replica: &mut Replica, ctx: &SpaceContext) -> Vec<Change> {
+pub(super) async fn space_changes(replica: &mut Replica, ctx: &SpaceContext) -> Vec<Change> {
     let mut known = VersionVector::new();
     let mut changes = Vec::new();
     loop {

@@ -59,6 +59,7 @@
   import ProjectSettingsDefaultsSection from "./ProjectSettingsDefaultsSection.svelte";
   import ProjectSettingsDeleteDialogs from "./ProjectSettingsDeleteDialogs.svelte";
   import ProjectSettingsIdentitySection from "./ProjectSettingsIdentitySection.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectSettingsMembersSection from "./ProjectSettingsMembersSection.svelte";
   import ProjectSettingsWorkingFoldersSection from "$lib/components/projects/settings/ProjectSettingsWorkingFoldersSection.svelte";
   import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
@@ -133,6 +134,8 @@
 
   const selectedProject = $derived(projects.projectById(projectId));
   const selectedProjectId = $derived(selectedProject?.id ?? null);
+  const editAccessContext = getProjectEditAccessContext();
+  const settingsAccess = $derived(editAccessContext.of(selectedProjectId));
   /** Experimental presets stay listed while the saved project uses one, so its choice remains selectable. */
   const pomodoroOptions = $derived(
     pomodoroPresetChoices(preferences.focusAdaptivePresetEnabled, selectedProject?.defaultPomodoroPresetKey),
@@ -195,6 +198,7 @@
   const statusSortable = createProjectSettingsSortableController({
     getEntries: () => statuses,
     moveEntry: structure.moveStatus,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.statusReorderFailed"),
     saveFailedMessage: () => t("projects.settings.statusSaveFailed"),
@@ -202,6 +206,7 @@
   const prioritySortable = createProjectSettingsSortableController({
     getEntries: () => priorities,
     moveEntry: structure.movePriority,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.priorityReorderFailed"),
     saveFailedMessage: () => t("projects.settings.prioritySaveFailed"),
@@ -209,6 +214,7 @@
   const tagSortable = createProjectSettingsSortableController({
     getEntries: () => projectTags,
     moveEntry: structure.moveTag,
+    canReorder: () => settingsAccess.tasks,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.tagReorderFailed"),
     saveFailedMessage: () => t("projects.settings.tagSaveFailed"),
@@ -216,6 +222,7 @@
   const customFieldSortable = createProjectSettingsSortableController({
     getEntries: () => projectCustomFields,
     moveEntry: structure.moveCustomField,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.reorderFailed"),
     saveFailedMessage: () => t("projects.customFields.saveFailed"),
@@ -224,6 +231,7 @@
     getEntries: () => projectCustomFields.flatMap(customFieldOptions),
     getEntriesForEntry: (option) => structure.optionsForField(option.fieldId),
     moveEntry: structure.moveCustomFieldOption,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.optionReorderFailed"),
     saveFailedMessage: () => t("projects.customFields.optionSaveFailed"),
@@ -843,6 +851,7 @@
             {projectGroupOptions}
             {lifecycleOptions}
             identityLocked={selectedProjectIdentityLocked}
+            projectEditable={settingsAccess.structure}
             {setLifecycleStatus}
           />
 
@@ -890,11 +899,13 @@
             musicAssignmentsDisabled={sessionState.projectSettingsSaving || musicAssignmentsProjectId !== selectedProject.id}
             {musicAssignmentsAvailable}
             {idleDetectionAvailable}
+            projectEditable={settingsAccess.structure}
             onRetryMusicAssignments={() => (selectedProject ? loadMusicAssignments(selectedProject.id) : undefined)}
           />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <fieldset class="contents" disabled={!settingsAccess.tasks}>
           <ProjectSettingsTagsSection
             theme={theme.current}
             tags={projectTags}
@@ -916,9 +927,11 @@
             {setNewTagColor}
             {submitTag}
           />
+          </fieldset>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <fieldset class="contents" disabled={!settingsAccess.structure}>
           <ProjectSettingsCustomFieldsSection
             {projectCustomFields}
             {customFieldOptions}
@@ -1009,6 +1022,7 @@
             {setNewPriorityColor}
             {submitPriority}
           />
+          </fieldset>
 </ProjectSettingsPanelShell>
 {/if}
 

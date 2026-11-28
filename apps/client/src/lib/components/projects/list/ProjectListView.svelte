@@ -69,6 +69,7 @@
   import ProjectListGroupHeader from "./ProjectListGroupHeader.svelte";
   import ProjectListScrollbars from "./ProjectListScrollbars.svelte";
   import ProjectListSectionAddRow from "./ProjectListSectionAddRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectListSectionBlock from "./ProjectListSectionBlock.svelte";
   import ProjectListTaskAddRow from "./ProjectListTaskAddRow.svelte";
   import ProjectListTaskRows from "./ProjectListTaskRows.svelte";
@@ -134,6 +135,8 @@
   const { t } = localization;
   const preferences = getPreferences();
   const tableQuery = untrack(() => taskQuery);
+  const editAccessContext = getProjectEditAccessContext();
+  const editAccess = $derived(editAccessContext.of(selectedProjectId));
 
   let sectionNameDrafts = $state<Record<string, string>>({});
   let listViewportWidth = $state(0);
@@ -159,6 +162,8 @@
     getGroupBy: () => taskGroupBy,
     getSortMode: () => taskSortMode,
     getSortDirection: () => taskSortDirection,
+    canEditTasks: () => editAccess.tasks,
+    canEditStructure: () => editAccess.structure,
     updateTask: (task, patch) => projects.updateTask(task, patch),
     updateSection: (section, patch) => projects.updateSection(section, patch),
   });
@@ -774,6 +779,7 @@
             onSubmitTask={() => quickAdd.submitSectionTask(section.id)}
         />
       {/each}
+      {#if editAccess.structure}
       <ProjectListSectionAddRow
         gridTemplate={taskListGridTemplate}
         gridMinWidth={taskListGridMinWidth}
@@ -789,6 +795,7 @@
         }}
         onSubmit={() => quickAdd.submitSection()}
       />
+      {/if}
     {:else}
       {#each listTaskGroups as group (group.id)}
         {@const groupKey = projectListGroupTaskDraftKey(taskGroupBy, group)}
@@ -872,7 +879,7 @@
             onToggleTaskExpanded={(task, hasSubtasks) => interaction.toggleTaskExpanded(task, hasSubtasks)}
             subtaskQuickAdd={quickAdd}
           />
-            {#if groupQuickAddPlan.enabled}
+            {#if groupQuickAddPlan.enabled && editAccess.tasks}
               <ProjectListTaskAddRow
                 mode="group"
                 rowId={groupKey}

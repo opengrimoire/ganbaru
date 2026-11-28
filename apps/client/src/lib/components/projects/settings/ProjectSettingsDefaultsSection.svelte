@@ -72,6 +72,7 @@
     musicAssignmentsDisabled = false,
     musicAssignmentsAvailable = true,
     idleDetectionAvailable = true,
+    projectEditable = true,
   }: {
     theme: Theme;
     pomodoroOptions: readonly PomodoroPresetKey[];
@@ -99,6 +100,8 @@
     musicAssignmentsDisabled?: boolean;
     musicAssignmentsAvailable?: boolean;
     idleDetectionAvailable?: boolean;
+    /** Whether the viewer may change the project's own defaults; music assignments stay personal. */
+    projectEditable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -463,6 +466,7 @@
 <section class="flex flex-col gap-1.5">
   <ProjectSettingsSectionHeading label={t("projects.settings.defaults")} />
   <div class="flex flex-col gap-1.5">
+    <fieldset class="contents" disabled={!projectEditable}>
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
@@ -585,6 +589,7 @@
       />
     {/if}
     {/if}
+    </fieldset>
 
     {#if musicAssignmentsAvailable}
       <div class="flex min-w-0 flex-col gap-1.5">

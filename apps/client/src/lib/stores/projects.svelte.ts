@@ -16,7 +16,7 @@ import {
 import { mergeProjectSnapshot } from "$lib/projects/snapshot/queries";
 import { projectOrderRanks } from "$lib/projects/order";
 import { buildProjectLists, type ProjectList } from "$lib/projects/lists";
-import { PROJECTS_SYNC_CHANGE_KEY, listenForProjectChanges, projectsStillLoaded, publishProjectChanges } from "$lib/projects/window-sync";
+import { PROJECTS_SYNC_CHANGE_KEY, listenForProjectChanges, projectsStillLoaded, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
 import { onProjectsSyncChanged } from "$lib/projects/sync-events";
 import { projectConflicts } from "./project-conflicts.svelte";
 import { invalidateProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
@@ -1143,6 +1143,11 @@ function createProjectsStore(pane: ProjectsPane) {
     },
     /** Create a project and leave the pane on what it shows, for creators that open the project elsewhere. */
     addProjectWithoutSelecting: actions.addProject,
+    /** Reload projects a native command changed outside this store, such as a task copy, here and in other windows. */
+    async reloadChangedProjects(projectIds: readonly string[]): Promise<void> {
+      publishProjectIdChanges(projectIds);
+      await refreshFromOtherWindow(new Set(projectIds));
+    },
   };
 }
 

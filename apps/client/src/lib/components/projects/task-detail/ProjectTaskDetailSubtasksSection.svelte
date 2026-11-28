@@ -26,6 +26,7 @@
     onPromoteSubtask,
     onMoveSubtask,
     onRemoveSubtask,
+    editable = true,
   }: {
     task: ProjectTask;
     subtasks: ProjectTask[];
@@ -43,6 +44,8 @@
      * removal instead of promotion, as in a task draft.
      */
     onRemoveSubtask?: (task: ProjectTask) => void;
+    /** Whether the viewer may change subtasks; rows stay openable either way. */
+    editable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -65,6 +68,7 @@
         <Checkbox
           checked={Boolean(subtaskStatus?.terminal)}
           label={t("projects.actions.toggleComplete")}
+          disabled={!editable}
           onChange={() => { void onToggleComplete(subtask); }}
         />
         {#if onRemoveSubtask}
@@ -99,7 +103,7 @@
           <button
             type="button"
             class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={Boolean(subtask.archivedAt)}
+            disabled={Boolean(subtask.archivedAt) || !editable}
             aria-label={t("projects.actions.promoteSubtask", subtask.title)}
             title={t("projects.actions.promoteSubtask", subtask.title)}
             onclick={() => { void onPromoteSubtask(subtask); }}
@@ -110,7 +114,7 @@
         <button
           type="button"
           class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-          disabled={!previousSubtask}
+          disabled={!previousSubtask || !editable}
           aria-label={previousSubtask ? t("projects.actions.moveSubtaskUp", subtask.title) : t("projects.actions.noPreviousSubtask")}
           title={previousSubtask ? t("projects.actions.moveSubtaskUp", subtask.title) : t("projects.actions.noPreviousSubtask")}
           onclick={() => { void onMoveSubtask(subtask, -1); }}
@@ -120,7 +124,7 @@
         <button
           type="button"
           class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-          disabled={!nextSubtask}
+          disabled={!nextSubtask || !editable}
           aria-label={nextSubtask ? t("projects.actions.moveSubtaskDown", subtask.title) : t("projects.actions.noNextSubtask")}
           title={nextSubtask ? t("projects.actions.moveSubtaskDown", subtask.title) : t("projects.actions.noNextSubtask")}
           onclick={() => { void onMoveSubtask(subtask, 1); }}
@@ -130,6 +134,7 @@
       </div>
     {/each}
   </div>
+  {#if editable}
   <div class="flex gap-1">
     <input
       value={draft}
@@ -153,4 +158,5 @@
       <Plus size={14} strokeWidth={1.75} />
     </button>
   </div>
+  {/if}
 </section>

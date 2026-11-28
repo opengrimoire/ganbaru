@@ -17,6 +17,7 @@
   import type { Theme } from "$lib/themes";
   import { collectionRowIndent } from "$lib/components/collections/row-expansion";
   import ProjectListTaskAddRow from "./ProjectListTaskAddRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectListTaskRow from "./ProjectListTaskRow.svelte";
   import type { ProjectListSubtaskQuickAdd } from "./quick-add-controller.svelte";
 
@@ -152,6 +153,8 @@
     subtaskQuickAdd: ProjectListSubtaskQuickAdd;
   } = $props();
 
+  const editAccess = getProjectEditAccessContext();
+
   const { t } = getLocalization();
 </script>
 
@@ -234,7 +237,7 @@
       {#each subtasks as subtask (subtask.id)}
         {@render taskRow(subtask, 1, 0, false)}
       {/each}
-      {#if !task.archivedAt}
+      {#if !task.archivedAt && editAccess.of(task.projectId).tasks}
         <ProjectListTaskAddRow
           mode="subtask"
           rowId={task.id}

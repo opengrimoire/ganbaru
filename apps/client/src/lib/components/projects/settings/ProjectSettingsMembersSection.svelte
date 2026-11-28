@@ -56,34 +56,35 @@
 
   /**
    * The read of the project's guests, made from the access of each item inside it that was shared on its own and has
-   * people besides its owner. It belongs to the project access it was made from and carries its token, so a late
-   * answer never lands on a newer read; a reload keeps the last guests on screen.
+   * people besides its owner. It belongs to the project and the access it was made from and carries its token, so a
+   * late answer never lands on a newer read; a reload of the same project keeps the last guests on screen.
    */
   type GuestsRead =
     | { phase: "idle" }
-    | { phase: "loading"; project: ScopeAccess; token: number; previous: GuestRow[] | null }
-    | { phase: "loaded"; project: ScopeAccess; guests: GuestRow[] }
-    | { phase: "failed"; project: ScopeAccess };
+    | { phase: "loading"; projectId: string; project: ScopeAccess; token: number; previous: GuestRow[] | null }
+    | { phase: "loaded"; projectId: string; project: ScopeAccess; guests: GuestRow[] }
+    | { phase: "failed"; projectId: string; project: ScopeAccess };
 
   let guestsRead = $state.raw<GuestsRead>({ phase: "idle" });
   let nextGuestsToken = 0;
 
-  async function loadGuests(project: ScopeAccess): Promise<boolean> {
+  async function loadGuests(target: string, project: ScopeAccess): Promise<boolean> {
     const token = ++nextGuestsToken;
-    const previous = guestsRead.phase === "loaded" ? guestsRead.guests : guestsRead.phase === "loading" ? guestsRead.previous : null;
-    guestsRead = { phase: "loading", project, token, previous };
+    const sameProject = guestsRead.phase !== "idle" && guestsRead.projectId === target;
+    const previous = !sameProject ? null : guestsRead.phase === "loaded" ? guestsRead.guests : guestsRead.phase === "loading" ? guestsRead.previous : null;
+    guestsRead = { phase: "loading", projectId: target, project, token, previous };
     const items = project.earlierShares.filter((share) => share.others > 0);
     try {
       const sources = await Promise.all(
         items.map(async (share) => ({ title: share.title, access: await loadScopeAccess({ kind: share.kind, rootKey: share.rootKey }) })),
       );
       if (guestsRead.phase !== "loading" || guestsRead.token !== token) return false;
-      guestsRead = { phase: "loaded", project, guests: projectGuests(project, sources) };
+      guestsRead = { phase: "loaded", projectId: target, project, guests: projectGuests(project, sources) };
       return true;
     } catch (error: unknown) {
       console.error("Load the project guests failed", error);
       if (guestsRead.phase !== "loading" || guestsRead.token !== token) return false;
-      guestsRead = { phase: "failed", project };
+      guestsRead = { phase: "failed", projectId: target, project };
       return false;
     }
   }
@@ -91,19 +92,22 @@
   // Each new answer for the project's access, such as one after a sharing change, reads the guests again.
   $effect(() => {
     const project = view.phase === "ready" && view.access.sharing === "shared" ? view.access : null;
+    const target = projectId;
     if (project === null) return;
     untrack(() => {
-      if (guestsRead.phase !== "idle" && guestsRead.project === project) return;
-      void loadGuests(project);
+      if (guestsRead.phase !== "idle" && guestsRead.projectId === target && guestsRead.project === project) return;
+      void loadGuests(target, project);
     });
   });
 
+  /** The guests read as this project sees it: a read made for another project reads as idle. */
+  const shownGuestsRead = $derived<GuestsRead>(guestsRead.phase !== "idle" && guestsRead.projectId === projectId ? guestsRead : { phase: "idle" });
   const guests = $derived(
-    guestsRead.phase === "loaded" ? guestsRead.guests : guestsRead.phase === "loading" ? guestsRead.previous : null,
+    shownGuestsRead.phase === "loaded" ? shownGuestsRead.guests : shownGuestsRead.phase === "loading" ? shownGuestsRead.previous : null,
   );
 
   function retryGuests(): Promise<boolean> {
-    return guestsRead.phase === "idle" ? Promise.resolve(false) : loadGuests(guestsRead.project);
+    return shownGuestsRead.phase === "idle" ? Promise.resolve(false) : loadGuests(shownGuestsRead.projectId, shownGuestsRead.project);
   }
 
   function rowName(row: AccessRow): string {
@@ -178,7 +182,7 @@
             </ul>
           </div>
         {/each}
-        {#if guestsRead.phase === "failed"}
+        {#if shownGuestsRead.phase === "failed"}
           <Notice message={t("projects.settings.members.guestsFailed")} onRetry={retryGuests} />
         {:else if guests === null}
           <Loading layout="rows" rows={1} label={t("projects.settings.members.loadingGuests")} />

@@ -378,7 +378,7 @@ pub enum ShareBlock {
 
 impl ShareBlock {
     /// The error the share command answers with for this reason.
-    fn refusal(self) -> CollaborationError {
+    pub(super) fn refusal(self) -> CollaborationError {
         match self {
             Self::NotShareable => CollaborationError::NotShareable(
                 "the scope cannot be shared in this build".to_string(),
@@ -805,7 +805,7 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     crate::vault::now_utc().timestamp_millis()
 }
 
@@ -1599,8 +1599,27 @@ async fn founding(
         Err(CollaborationError::Refused(_)) => return Ok(Err(ShareBlock::NotShareable)),
         Err(error) => return Err(error),
     };
+    if let Some(block) = parent_block(pool, &parent, caller, child_spaces, now_ms).await? {
+        return Ok(Err(block));
+    }
+    if holds_others_rows(pool, &parent.space, root, caller).await? {
+        return Ok(Err(ShareBlock::HoldsOthersRows));
+    }
+    Ok(Ok(Some(parent)))
+}
+
+/// Why `caller` cannot found a child space of `parent` from this device, see [`founding`]:
+/// the `child_spaces` switch, the caller's ownership and manage space capability there, and
+/// this device anchoring the parent. `None` when every check passes.
+pub(super) async fn parent_block(
+    pool: &SqlitePool,
+    parent: &SharedParent,
+    caller: &PersonPublicKey,
+    child_spaces: ChildSpaces,
+    now_ms: i64,
+) -> Result<Option<ShareBlock>, CollaborationError> {
     if !child_spaces.is_open() {
-        return Ok(Err(ShareBlock::ChildSpacesClosed));
+        return Ok(Some(ShareBlock::ChildSpacesClosed));
     }
     match require_capability(
         pool,
@@ -1613,17 +1632,14 @@ async fn founding(
     {
         Ok(standing) if standing.is_owner() => {}
         Ok(_) | Err(CollaborationError::NotPermitted(_) | CollaborationError::NotShared(_)) => {
-            return Ok(Err(ShareBlock::NotParentOwner));
+            return Ok(Some(ShareBlock::NotParentOwner));
         }
         Err(error) => return Err(error),
     }
     if !anchors_space(pool, &parent.space).await? {
-        return Ok(Err(ShareBlock::ParentAnchoredElsewhere));
+        return Ok(Some(ShareBlock::ParentAnchoredElsewhere));
     }
-    if holds_others_rows(pool, &parent.space, root, caller).await? {
-        return Ok(Err(ShareBlock::HoldsOthersRows));
-    }
-    Ok(Ok(Some(parent)))
+    Ok(None)
 }
 
 /// Whether a share of `root` out of the shared space `parent` by `caller` would move a row its
@@ -1680,12 +1696,15 @@ async fn unshared_root(
 /// sync engine's merge state. `None` when the root lives in the personal space or the engine
 /// has not homed it yet.
 pub(super) struct SharedParent {
-    space: SpaceId,
+    pub(super) space: SpaceId,
     scope: ScopeTarget,
 }
 
-/// Where `root` lives when that is an active shared space this vault holds.
-async fn shared_parent(
+/// Where `root` lives when that is an active shared space this vault holds. A shared space
+/// that is closed is [`Refused`].
+///
+/// [`Refused`]: CollaborationError::Refused
+pub(super) async fn shared_parent(
     pool: &SqlitePool,
     root: &ScopeRoot,
 ) -> Result<Option<SharedParent>, CollaborationError> {
@@ -1728,20 +1747,21 @@ async fn shared_parent(
     }))
 }
 
-/// Founds `root` as a child space of `parent` with `membership`, once [`founding`] passed it.
+/// Founds `root` as a child space of `parent` with `membership`, once [`founding`] or
+/// [`parent_block`] passed it, and returns the child's charter.
 #[cfg(desktop)]
-async fn found_child(
+pub(super) async fn found_child(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
     root: ScopeRoot,
     parent: &SharedParent,
     membership: SpaceMembership,
     child_spaces: ChildSpaces,
-) -> Result<(), CollaborationError> {
+) -> Result<SignedCharter, CollaborationError> {
     let founded = runtime.request_child_space(root, parent.space, membership, child_spaces)?;
     let charter = pass_answer(founded, "found the child space").await?;
     publish_context(pool, &charter).await;
-    Ok(())
+    Ok(charter)
 }
 
 /// Publishes the context of a space just founded. The space exists either way; a context the
@@ -1862,7 +1882,9 @@ pub(super) async fn set_restricted(
         Ok(None) => Err(CollaborationError::NotChildSpace(
             "the scope does not live in a shared space".to_string(),
         )),
-        Ok(Some(parent)) => found_child(pool, runtime, root, &parent, wanted, child_spaces).await,
+        Ok(Some(parent)) => found_child(pool, runtime, root, &parent, wanted, child_spaces)
+            .await
+            .map(drop),
     }
 }
 
@@ -1994,7 +2016,7 @@ fn not_answered(what: &str) -> CollaborationError {
 
 /// How long a command waits for the sync pass to found a space or place a proposal. The pass
 /// wakes on the request, so this bounds a stalled or offline service, not a normal pass.
-const PASS_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(super) const PASS_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How often a command whose proposal a pass holds past [`PASS_ANSWER_TIMEOUT`] tries the
 /// cancel again.
@@ -2201,7 +2223,7 @@ pub(super) async fn issue_invitation(
 }
 
 /// The selected authorization view and charter of the shared space `space` in this vault.
-async fn space_authorization(
+pub(super) async fn space_authorization(
     pool: &SqlitePool,
     vault_id: &str,
     space: SpaceId,

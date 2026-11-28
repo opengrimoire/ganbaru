@@ -29,14 +29,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const VAULT_ID: &str = "vault-flow";
+pub(super) const VAULT_ID: &str = "vault-flow";
 const DEVICE_ID: &str = "device-flow-desktop";
 const TIMESTAMP: &str = "2027-01-01T00:00:00.000Z";
 /// Most passes a command waits through before the test fails.
-const MAX_PASSES: usize = 20;
+pub(super) const MAX_PASSES: usize = 20;
 
 /// An unlinked coordinator vault in `config_dir` holding the person identity and one project.
-async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
+pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
     let database = crate::vault::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
@@ -89,7 +89,7 @@ async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyP
 }
 
 /// A project with one section and one status, as a share's baseline restates it.
-async fn add_project(pool: &SqlitePool, id: &str) {
+pub(super) async fn add_project(pool: &SqlitePool, id: &str) {
     sqlx::query(
         "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?1, ?2, ?2);
          INSERT INTO collab_placements (id, order_key, created_at, updated_at)
@@ -109,7 +109,7 @@ async fn add_project(pool: &SqlitePool, id: &str) {
 
 /// Runs `command` while the sync pass of `host` keeps answering the runtime's requests. Both
 /// futures are boxed so their joined state stays off the test thread's stack.
-async fn with_passes<T>(
+pub(super) async fn with_passes<T>(
     host: &HeadlessHost,
     runtime: &SyncRuntime,
     command: impl std::future::Future<Output = T>,
@@ -126,13 +126,26 @@ async fn with_passes<T>(
                 if done.load(Ordering::SeqCst) {
                     return;
                 }
-                Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+                spawned_pass(host, runtime).await.expect("sync pass");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             panic!("the command was not answered within {MAX_PASSES} passes");
         },
     );
     outcome
+}
+
+/// Runs one sync pass as a task of its own, as the app's sync service runs it beside the
+/// commands that wait on it. Polled under a test body and a command, a pass goes deeper than
+/// the app ever nests one and overflows a test thread's stack in debug builds.
+pub(super) async fn spawned_pass(
+    host: &HeadlessHost,
+    runtime: &SyncRuntime,
+) -> Result<ganbaru_sync_replica::service::status::SyncStatusView, String> {
+    let (host, runtime) = (host.clone(), runtime.clone());
+    tokio::spawn(async move { run_pass(&host, &runtime).await })
+        .await
+        .map_err(|error| format!("the sync pass task failed: {error}"))?
 }
 
 /// The scope access `person` sees, as the access command serializes it.
@@ -182,9 +195,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .mark_server_sync()
         .expect("mark server sync");
     let runtime = SyncRuntime::default();
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let pool = host.connect_for_sync().await.expect("vault pool");
     let target = ScopeTarget {
         kind: ScopeKind::Project,
@@ -320,7 +331,7 @@ async fn access_after_passes(
         if ready(&view) {
             return view;
         }
-        Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+        spawned_pass(host, runtime).await.expect("sync pass");
         view = access(pool, target, person).await;
     }
     panic!("the scope access did not settle within {MAX_PASSES} passes: {view}");
@@ -393,9 +404,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     .execute(&pool)
     .await
     .expect("insert a relation edge");
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
@@ -494,7 +503,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         .await,
         Err(CollaborationError::ChildSpacesClosed(_))
     ));
-    Box::pin(run_pass(&host, &runtime))
+    spawned_pass(&host, &runtime)
         .await
         .expect("pass after the refusals");
     assert_eq!(shared_spaces().await, spaces_before, "no child space row");
@@ -874,7 +883,7 @@ async fn grant_after_passes(
         if ready(grant) {
             return grant;
         }
-        Box::pin(run_pass(host, runtime)).await.expect("sync pass");
+        spawned_pass(host, runtime).await.expect("sync pass");
         grant = grant_of(pool, target, person).await;
     }
     panic!("the grant did not settle within {MAX_PASSES} passes: {grant:?}");
@@ -951,9 +960,7 @@ async fn a_project_share_brings_in_earlier_shares_and_stopping_it_reverses_that(
             .await
             .expect("insert the mailbox")
     );
-    Box::pin(run_pass(&host, &runtime))
-        .await
-        .expect("founding pass");
+    spawned_pass(&host, &runtime).await.expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),

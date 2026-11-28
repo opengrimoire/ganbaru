@@ -9,6 +9,8 @@
 //!   the accepting device drives or leaves the join.
 //! - Access changes, removal, withdrawal, sharing, stopping, and ownership transfer queue a
 //!   space proposal, and only the desktop sync service takes space proposals.
+//! - Creating a private channel or opening a direct conversation founds a child space and
+//!   signs admissions with the desktop device key that anchors the project's space.
 //! - Invitation notices are claimed and shown only on a desktop. The phone receives no
 //!   invitation itself, and claiming here would mark invitations announced that no
 //!   notification showed.
@@ -59,6 +61,10 @@ desktop_only!(
     collaboration_issue_invitation,
     /// Stopping sharing.
     collaboration_stop_sharing,
+    /// Creating a private channel, which founds a child space and signs admissions.
+    collaboration_create_private_channel,
+    /// Opening a direct conversation, which may found a child space and sign an admission.
+    collaboration_open_direct_conversation,
     /// Offering ownership to another member.
     collaboration_transfer_ownership,
     /// Listing ownership offers.

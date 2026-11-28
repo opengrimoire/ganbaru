@@ -7,7 +7,8 @@
 - **Channel:** a durable project conversation, beginning with `#general`.
 - **Reply thread:** focused discussion attached to one message; AI work assignments run inside reply threads.
 - **Provider run:** one bounded execution session linked into a conversation.
-- **Direct message** (planned): a durable conversation with stable participants.
+- **Private channel** (Partial): a channel of a shared project that only the people it lists read.
+- **Direct message** (Partial): a private conversation of a shared project between two of its members.
 - **Task discussion** (planned): a conversation attached to one project task.
 
 Provider thread IDs and model names are never conversation or participant identities.
@@ -15,6 +16,8 @@ Provider thread IDs and model names are never conversation or participant identi
 ## Navigation and lifecycle
 
 The sidebar shows project channels, personal sections, and search, following the [shared Notes and Chat sidebar design](../notes/pages-and-navigation.md#shared-notes-and-chat-sidebar-design). Channel membership is durable vault data. Personal sections and the last selected channel are device-local presentation state. Channels and sections can be starred, which lists them first; after that, the sidebar orders them by a custom order, name, last activity, or creation using the global Chat setting or a per-project override from the project's Chat settings. The default channel has no fixed position. Direct messages are planned as a separate tab rather than a sidebar section.
+
+Private channels and direct messages exist only in a shared project. The project's owner creates them on the computer that anchors the project, picking active project members who join at no more than their project access and at most Can comment; a direct message is with exactly one other member, and either person opening it reaches the same conversation once it exists. A private channel or direct message whose setup did not finish stays on the creating device, visible to nobody else, until creating the channel again with the same name or opening the conversation again finishes it. Current state: commands and their typed wrappers are implemented in source behind the channel and conversation kinds, which release builds do not open yet; the creation and member picker interface is not built. Another member's own Chat membership rows follow from their device once they are admitted.
 
 Above the sections, the rail shows a Needs you section with the [review queue](agents-and-coordination.md#results-and-review) when it is not empty, with the same collapsible heading as the other sections; desktops can select reviews to accept together, and Android shows it read-only. Channel rows mark a channel whose work waits for an answer, an approval, or a review with an accessible label; working and queued work show no marker. At its end, a channel row counts unread top-level messages plus new replies in threads the person started or replied in, and shows a red dot after the count while the channel holds a failure the person has not seen; opening the channel clears both. When work in another reply thread starts waiting for the person, a polite screen reader announcement names the agent and channel, follows the same Focus and quiet period deferral as notifications, and can be turned off.
 

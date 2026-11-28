@@ -359,4 +359,26 @@ export const collaboration = {
     hiddenBody: "Abre tus invitaciones para verla",
     open: "Abrir",
   },
+  privateChat: {
+    kind: {
+      channel: "Canal privado",
+      direct: "Conversación directa",
+    },
+    state: {
+      held: "Solo en este dispositivo hasta que termine de configurarse",
+      pending: "Configurando",
+      active: "Privado",
+    },
+    create: "Nuevo canal privado",
+    members: "Personas",
+    membersHint: (max: number) => `Elige hasta ${max} miembros del proyecto que puedan leer este canal`,
+    openDirect: "Enviar mensaje privado",
+    notShared: "Comparte el proyecto primero para hablar en privado en él",
+    notAdded: (count: number) =>
+      count === 1
+        ? "Aún no se agregó a 1 persona; crea el canal de nuevo para reintentarlo"
+        : `Aún no se agregó a ${count} personas; crea el canal de nuevo para reintentarlo`,
+    notAdmitted: "Aún no se agregó a esa persona; abre la conversación de nuevo para reintentarlo",
+    resume: "Terminar la configuración",
+  },
 } as const satisfies MessageShape<typeof enCollaboration>;

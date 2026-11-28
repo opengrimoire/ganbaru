@@ -21,6 +21,7 @@ pub(crate) mod mobile;
 pub(crate) mod notices;
 #[cfg(desktop)]
 mod pass;
+pub(crate) mod private_chat;
 #[cfg(desktop)]
 mod scope_context;
 pub(crate) mod scoped;

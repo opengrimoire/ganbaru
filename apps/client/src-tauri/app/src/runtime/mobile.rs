@@ -533,6 +533,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::scoped::collaboration_scope_access,
             crate::collaboration::scoped::collaboration_share_summary,
+            crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::shared::collaboration_shared_scopes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
@@ -556,6 +557,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::mobile::collaboration_issue_invitation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_stop_sharing,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_private_channel,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_open_direct_conversation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_transfer_ownership,
             #[cfg(mobile)]

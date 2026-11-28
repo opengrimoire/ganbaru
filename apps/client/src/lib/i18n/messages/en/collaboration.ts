@@ -356,4 +356,25 @@ export const collaboration = {
     hiddenBody: "Open your invitations to see it",
     open: "Open",
   },
+  /** Private channels and direct conversations of a shared project. */
+  privateChat: {
+    kind: {
+      channel: "Private channel",
+      direct: "Direct conversation",
+    },
+    state: {
+      held: "Only on this device until it finishes setting up",
+      pending: "Setting up",
+      active: "Private",
+    },
+    create: "New private channel",
+    members: "People",
+    membersHint: (max: number) => `Pick up to ${max} project members who can read this channel`,
+    openDirect: "Message privately",
+    notShared: "Share the project first to talk privately in it",
+    notAdded: (count: number) =>
+      count === 1 ? "1 person wasn't added yet; create the channel again to retry" : `${count} people weren't added yet; create the channel again to retry`,
+    notAdmitted: "They weren't added yet; open the conversation again to retry",
+    resume: "Finish setting up",
+  },
 } as const;

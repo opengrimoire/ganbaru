@@ -1,6 +1,6 @@
 import { loadScopeAccess, normalizeCollaborationError, onCollaborationChanged, type ScopeRef } from "$lib/api/collaboration";
 import { beginAccessRead, IDLE_ACCESS_READ, settleAccessRead, type AccessRead } from "$lib/components/sharing/access-read";
-import { assigneePeople, personLabel, type OwnPerson } from "$lib/projects/assignees";
+import { assigneePeople, personLabel, type OwnPersonRead } from "$lib/projects/assignees";
 import type { PersonLabelLookup } from "$lib/projects/display";
 import { getContacts } from "./contacts.svelte";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -57,15 +57,20 @@ function startListening(): void {
   });
 }
 
-/**
- * The viewer's own person from the local identity: null when none exists, and undefined until the contacts read
- * answers, or when it failed, which then reads as no identity.
- */
-function ownPerson(): OwnPerson | null | undefined {
+/** The viewer's own person from the local identity, as far as the contacts read has answered. */
+function ownPerson(): OwnPersonRead {
   const contacts = getContacts();
   const identity = contacts.identity;
-  if (identity !== null) return { personId: identity.contactId, personKey: identity.publicKey };
-  return contacts.loaded || contacts.error !== null ? null : undefined;
+  if (identity !== null) return { phase: "ready", person: { personId: identity.contactId, personKey: identity.publicKey } };
+  if (contacts.loaded) return { phase: "ready", person: null };
+  return contacts.error !== null ? { phase: "failed" } : { phase: "loading" };
+}
+
+/** Reads the contacts again when their first read failed, so a retry of a surface that waits on the identity can land. */
+async function reloadOwnPerson(): Promise<boolean> {
+  if (ownPerson().phase !== "failed") return true;
+  await getContacts().refresh();
+  return ownPerson().phase === "ready";
 }
 
 /** Project people state: the access read per project and the actions that start or retry one. */
@@ -87,16 +92,20 @@ export function getProjectPeople() {
       const own = ownPerson();
       const people = assigneePeople(reads[projectId] ?? IDLE_ACCESS_READ, own);
       const sources = {
-        ownPersonId: own?.personId ?? null,
+        ownPersonId: own.phase === "ready" ? (own.person?.personId ?? null) : null,
         known: people.phase === "ready" ? people.candidates.known : [],
         contacts: getContacts().contacts,
       };
       return (personId) => personLabel(personId, sources);
     },
-    /** Reads `projectId`'s access again, keeping the last answer or failure on screen meanwhile. */
-    reload(projectId: string): Promise<boolean> {
+    /**
+     * Reads `projectId`'s access again, keeping the last answer or failure on screen meanwhile, and the contacts too when
+     * their read failed.
+     */
+    async reload(projectId: string): Promise<boolean> {
       startListening();
-      return load(projectId);
+      const [access, own] = await Promise.all([load(projectId), reloadOwnPerson()]);
+      return access && own;
     },
   };
 }

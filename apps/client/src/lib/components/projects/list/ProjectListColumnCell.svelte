@@ -19,7 +19,6 @@
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import ClockTimePickerDialog from "$lib/components/ui/ClockTimePickerDialog.svelte";
   import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
-  import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import { formatTimeLabel } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
@@ -603,10 +602,7 @@
   {:else if column === "assignee"}
     <ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="cell" disabled={Boolean(task.archivedAt)} />
   {:else if column === "reviewer"}
-    {@const personName = preferences.profileDisplayName || t("projects.people.you")}
-    <span title={personName}>
-      <ProfileAvatar displayName={personName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} color={preferences.profileColor} size={24} />
-    </span>
+    <!-- Task reviewers are planned; the cell stays empty until a task can name one. -->
   {:else if column === "start" || column === "due"}
     {@const dateValue = column === "start" ? task.startDate : task.dueDate}
     {@const timeValue = column === "start" ? task.startTime : task.dueTime}

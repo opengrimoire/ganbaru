@@ -481,8 +481,29 @@ async fn load_summary_page(
         .map_err(|e| format!("load project task view page: {e}"))
 }
 
-/// Selects assignee rows; callers append the task filter.
-const ASSIGNEES_SQL: &str = "SELECT task_id, person_id, created_at FROM project_task_assignees";
+/// The assignees of tasks `task_ids`, grouped by task and oldest first within each, so every read lists a task's
+/// assignees in the same order.
+async fn load_assignees_for_task_ids(
+    pool: &sqlx::SqlitePool,
+    task_ids: &[String],
+) -> Result<Vec<ProjectTaskAssigneeRow>, String> {
+    if task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT task_id, person_id, created_at FROM project_task_assignees WHERE task_id IN (",
+    );
+    let mut separated = query.separated(", ");
+    for task_id in task_ids {
+        separated.push_bind(task_id);
+    }
+    separated.push_unseparated(") ORDER BY task_id, created_at, person_id");
+    query
+        .build_query_as::<ProjectTaskAssigneeRow>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("load project task assignees: {e}"))
+}
 
 async fn load_rows_for_task_ids<T>(
     pool: &sqlx::SqlitePool,
@@ -522,7 +543,7 @@ async fn attach_window_relationships(
         &task_ids,
     )
     .await?;
-    page.task_assignees = load_rows_for_task_ids(pool, ASSIGNEES_SQL, "task_id", &task_ids).await?;
+    page.task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
     page.custom_field_values = load_rows_for_task_ids(
         pool,
         "SELECT * FROM project_custom_field_values",
@@ -927,7 +948,7 @@ pub async fn load_task_detail(
         &task_ids,
     )
     .await?;
-    let task_assignees = load_rows_for_task_ids(pool, ASSIGNEES_SQL, "task_id", &task_ids).await?;
+    let task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
     let custom_fields = sqlx::query_as::<_, ProjectCustomFieldRow>(
         "SELECT * FROM project_custom_fields WHERE project_id = ? ORDER BY order_key, id",
     )

@@ -140,11 +140,11 @@ describe("task history people", () => {
     return { id: "e1", taskId: "t1", eventType: "updated", fieldName: "assignees", occurredAt: "2026-11-27T10:00:00.000Z", ...partial };
   }
 
-  it("names who was assigned or unassigned, reading the viewer as you and an unknown id as someone", () => {
+  it("names who was assigned or taken off, reading the viewer as you and an unknown id as someone", () => {
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t, people)).toBe("Assigned to Ana");
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:own" }), t, people)).toBe("Assigned to you");
-    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:ana" }), t, people)).toBe("Unassigned Ana");
-    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:own" }), t, people)).toBe("Unassigned you");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:ana" }), t, people)).toBe("Took Ana off");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:own" }), t, people)).toBe("Took you off");
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:stranger" }), t, people)).toBe("Assigned to someone");
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t)).toBe("Assigned to someone");
   });

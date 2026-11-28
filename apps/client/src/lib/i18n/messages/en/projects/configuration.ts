@@ -14,10 +14,14 @@ export const configuration = {
       invite: "Invite",
       loading: "Loading members",
       readFailed: "Couldn't load who has access to this project",
+      loadingGuests: "Loading guests",
+      guestsFailed: "Couldn't load who has access to items inside this project",
+      guestItems: (items: string) => `Only ${items}`,
       groups: {
         active: "Has access",
         waiting: "Hasn't joined yet",
         ended: "Access ended",
+        guests: "Guests",
       },
     },
     workingFolders: {

@@ -117,7 +117,7 @@ export const views = {
     clearHour: "Remove hour",
     scheduled: "Scheduled",
     dependencies: "Links",
-    assignee: "Assignee",
+    assignee: "Assignees",
     reviewer: "Reviewer",
     customField: "Custom field",
     saveFailed: "Could not save visible columns.",

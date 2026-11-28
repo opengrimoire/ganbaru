@@ -8,12 +8,15 @@ import {
   assigneePeople,
   assigneeStack,
   assigneeToggle,
+  assigneeTrigger,
+  assigneeFailureReason,
   formerAssignees,
   IDLE_ASSIGNEE_CHANGE,
   personLabel,
   settleAssigneeChange,
   type AssigneeChange,
   type OwnPerson,
+  type OwnPersonRead,
 } from "./assignees";
 import type { ProjectTaskAssignee } from "./types";
 
@@ -107,19 +110,49 @@ describe("assignee entries", () => {
 
 describe("assignee people from an access read", () => {
   const loaded: AccessRead = { phase: "loaded", scope, access: team };
+  const ownRead: OwnPersonRead = { phase: "ready", person: own };
+  const privateRead: AccessRead = { phase: "loaded", scope, access: access({ sharing: "private" }) };
 
   it("waits for the read, and for the identity in a project that is not shared", () => {
-    expect(assigneePeople({ phase: "idle" }, own)).toEqual({ phase: "loading" });
-    const privateRead: AccessRead = { phase: "loaded", scope, access: access({ sharing: "private" }) };
-    expect(assigneePeople(privateRead, undefined)).toEqual({ phase: "loading" });
-    expect(assigneePeople(privateRead, null)).toMatchObject({ phase: "ready", candidates: { block: "no_identity" } });
-    expect(assigneePeople(loaded, undefined)).toMatchObject({ phase: "ready" });
+    expect(assigneePeople({ phase: "idle" }, ownRead)).toEqual({ phase: "loading" });
+    expect(assigneePeople(privateRead, { phase: "loading" })).toEqual({ phase: "loading" });
+    expect(assigneePeople(privateRead, { phase: "ready", person: null })).toMatchObject({ phase: "ready", candidates: { block: "no_identity" } });
+    expect(assigneePeople(loaded, { phase: "loading" })).toMatchObject({ phase: "ready" });
+  });
+
+  it("fails instead of reading as no identity when the identity read failed in a project that is not shared", () => {
+    expect(assigneePeople(privateRead, { phase: "failed" })).toEqual({ phase: "failed", failure: { source: "identity" } });
+    expect(assigneePeople(loaded, { phase: "failed" })).toMatchObject({ phase: "ready", candidates: { block: null } });
   });
 
   it("keeps the last answer or failure on screen while a reload runs", () => {
-    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "access", access: team } }, own)).toMatchObject({ phase: "ready" });
-    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "failure", code: "failed" } }, own)).toEqual({ phase: "failed", code: "failed" });
-    expect(assigneePeople({ phase: "failed", scope, code: "relay_unavailable" }, own)).toEqual({ phase: "failed", code: "relay_unavailable" });
+    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "access", access: team } }, ownRead)).toMatchObject({ phase: "ready" });
+    expect(assigneePeople({ phase: "loading", scope, token: 2, previous: { kind: "failure", code: "failed" } }, ownRead)).toEqual({
+      phase: "failed",
+      failure: { source: "access", code: "failed" },
+    });
+    expect(assigneePeople({ phase: "failed", scope, code: "relay_unavailable" }, ownRead)).toEqual({
+      phase: "failed",
+      failure: { source: "access", code: "relay_unavailable" },
+    });
+  });
+});
+
+describe("assignee trigger", () => {
+  const assignees = [assignee("person:ana"), assignee("person:gone")];
+
+  it("counts the assignees without naming them while the read waits or after it failed", () => {
+    expect(assigneeTrigger({ phase: "loading" }, assignees)).toEqual({ phase: "loading", count: 2 });
+    expect(assigneeTrigger({ phase: "failed", failure: { source: "identity" } }, assignees)).toEqual({ phase: "failed", count: 2 });
+    expect(assigneeTrigger({ phase: "loading" }, [])).toEqual({ phase: "loading", count: 0 });
+  });
+
+  it("names the assignees once the people are read", () => {
+    const trigger = assigneeTrigger({ phase: "ready", candidates: assigneeCandidates(team, own) }, assignees);
+    expect(trigger.phase === "ready" && trigger.entries.map((entry) => [entry.personId, entry.person?.name ?? null, entry.assignable])).toEqual([
+      ["person:ana", "person:ana", true],
+      ["person:gone", "person:gone", false],
+    ]);
   });
 });
 
@@ -152,10 +185,17 @@ describe("assignee change", () => {
   const saving: AssigneeChange = { phase: "saving", taskId: "t1", personId: "person:ana", action: "assign", token: 2 };
 
   it("lands only the answer of the latest change and keeps a failure for its retry", () => {
-    expect(settleAssigneeChange(saving, 2, true)).toBe(IDLE_ASSIGNEE_CHANGE);
-    expect(settleAssigneeChange(saving, 2, false)).toEqual({ phase: "failed", taskId: "t1", personId: "person:ana", action: "assign" });
-    expect(settleAssigneeChange(saving, 1, false)).toBe(saving);
-    expect(settleAssigneeChange(IDLE_ASSIGNEE_CHANGE, 2, false)).toBe(IDLE_ASSIGNEE_CHANGE);
+    expect(settleAssigneeChange(saving, 2, null)).toBe(IDLE_ASSIGNEE_CHANGE);
+    expect(settleAssigneeChange(saving, 2, "failed")).toEqual({ phase: "failed", taskId: "t1", personId: "person:ana", action: "assign", reason: "failed" });
+    expect(settleAssigneeChange(saving, 1, "failed")).toBe(saving);
+    expect(settleAssigneeChange(IDLE_ASSIGNEE_CHANGE, 2, "failed")).toBe(IDLE_ASSIGNEE_CHANGE);
+  });
+
+  it("tells a refused person without access from other failures", () => {
+    expect(assigneeFailureReason(new Error("Projects refused (not_assignable): only a person with access"))).toBe("not_assignable");
+    expect(assigneeFailureReason(new Error("Projects refused (not_permitted): no edit access"))).toBe("failed");
+    expect(assigneeFailureReason(new Error("database is locked"))).toBe("failed");
+    expect(settleAssigneeChange(saving, 2, "not_assignable")).toMatchObject({ phase: "failed", reason: "not_assignable" });
   });
 
   it("reads as idle on a task other than the one it changes", () => {

@@ -1,4 +1,5 @@
 import type { CollaborationErrorCode, ScopeAccess } from "$lib/api/collaboration";
+import { projectsRefusalCode } from "./refusals";
 import type { AccessRead } from "$lib/components/sharing/access-read";
 import type { ProjectTaskAssignee } from "$lib/projects/types";
 
@@ -34,6 +35,9 @@ export interface OwnPerson {
   personId: string;
   personKey: string;
 }
+
+/** The read of the viewer's own person: `person` is null once the read says no identity exists yet. */
+export type OwnPersonRead = { phase: "loading" } | { phase: "failed" } | { phase: "ready"; person: OwnPerson | null };
 
 /**
  * The people a task of a project with access `access` can be assigned to, as the native guard checks them: in a
@@ -85,6 +89,21 @@ export function assigneeEntries(
   }));
 }
 
+/**
+ * What an assignee trigger shows for a task: the entries once the project's people are read, or, while the read waits
+ * or after it failed, only how many assignees there are, since no source can name them yet.
+ */
+export type AssigneeTrigger =
+  | { phase: "ready"; entries: AssigneeEntry[] }
+  | { phase: "loading"; count: number }
+  | { phase: "failed"; count: number };
+
+/** The trigger view of a task's assignees for the people read `people`. */
+export function assigneeTrigger(people: AssigneePeople, assignees: readonly ProjectTaskAssignee[]): AssigneeTrigger {
+  if (people.phase === "ready") return { phase: "ready", entries: assigneeEntries(assignees, people.candidates) };
+  return { phase: people.phase, count: assignees.length };
+}
+
 /** The assignees who no longer hold access, which a picker lists after the candidates so they can be taken off. */
 export function formerAssignees(entries: readonly AssigneeEntry[]): AssigneeEntry[] {
   return entries.filter((entry) => !entry.assignable);
@@ -101,22 +120,30 @@ export function assigneeToggle(
 /** What an assignee surface shows for its project's access read. */
 export type AssigneePeople =
   | { phase: "loading" }
-  | { phase: "failed"; code: CollaborationErrorCode }
+  | { phase: "failed"; failure: AssigneePeopleFailure }
   | { phase: "ready"; candidates: AssigneeCandidates };
+
+/** What a failed assignee read could not read: the project's access, or the viewer's own identity. */
+export type AssigneePeopleFailure = { source: "access"; code: CollaborationErrorCode } | { source: "identity" };
 
 /**
  * Presents a project access read for an assignee surface. A reload keeps the last answer, or the failure it retries,
- * on screen, so the list and its retry stay in place. `own` is undefined while the local identity is still being read,
- * which a project that is not shared waits for, since only the viewer can be assigned there.
+ * on screen, so the list and its retry stay in place. A project that is not shared waits for the read of the viewer's
+ * own identity, since only the viewer can be assigned there, and fails with it.
  */
-export function assigneePeople(read: AccessRead, own: OwnPerson | null | undefined): AssigneePeople {
+export function assigneePeople(read: AccessRead, own: OwnPersonRead): AssigneePeople {
   const access = read.phase === "loaded" ? read.access : read.phase === "loading" && read.previous?.kind === "access" ? read.previous.access : null;
   if (access !== null) {
-    if (access.sharing !== "shared" && own === undefined) return { phase: "loading" };
-    return { phase: "ready", candidates: assigneeCandidates(access, own ?? null) };
+    const person = own.phase === "ready" ? own.person : null;
+    if (access.sharing === "shared") return { phase: "ready", candidates: assigneeCandidates(access, person) };
+    if (own.phase === "loading") return { phase: "loading" };
+    if (own.phase === "failed") return { phase: "failed", failure: { source: "identity" } };
+    return { phase: "ready", candidates: assigneeCandidates(access, person) };
   }
-  if (read.phase === "failed") return { phase: "failed", code: read.code };
-  if (read.phase === "loading" && read.previous?.kind === "failure") return { phase: "failed", code: read.previous.code };
+  if (read.phase === "failed") return { phase: "failed", failure: { source: "access", code: read.code } };
+  if (read.phase === "loading" && read.previous?.kind === "failure") {
+    return { phase: "failed", failure: { source: "access", code: read.previous.code } };
+  }
   return { phase: "loading" };
 }
 
@@ -162,19 +189,35 @@ export type AssigneeAction = "assign" | "unassign";
 
 /**
  * The one assignee change a picker runs at a time, keyed by the task and a token so an answer that lands after a newer
- * change is dropped. A failed change keeps what it tried, for a retry.
+ * change is dropped. A failed change keeps what it tried, for a retry, and why it failed.
  */
 export type AssigneeChange =
   | { phase: "idle" }
   | { phase: "saving"; taskId: string; personId: string; action: AssigneeAction; token: number }
-  | { phase: "failed"; taskId: string; personId: string; action: AssigneeAction };
+  | { phase: "failed"; taskId: string; personId: string; action: AssigneeAction; reason: AssigneeFailureReason };
+
+/**
+ * Why an assignee change failed: `not_assignable` when the native guard refused a person without access to the
+ * project, which a retry cannot change until the person's access does, and `failed` for anything else.
+ */
+export type AssigneeFailureReason = "not_assignable" | "failed";
+
+/** The reason a rejected assignee change carries, from the Projects guard refusal code. */
+export function assigneeFailureReason(error: unknown): AssigneeFailureReason {
+  return projectsRefusalCode(error) === "not_assignable" ? "not_assignable" : "failed";
+}
 
 export const IDLE_ASSIGNEE_CHANGE: AssigneeChange = { phase: "idle" };
 
-/** Lands the answer of the change under `token`, or keeps `change` when a newer change took over. */
-export function settleAssigneeChange(change: AssigneeChange, token: number, ok: boolean): AssigneeChange {
+/**
+ * Lands the answer of the change under `token`, or keeps `change` when a newer change took over.
+ *
+ * @param failure Null when the change landed, otherwise why it failed.
+ */
+export function settleAssigneeChange(change: AssigneeChange, token: number, failure: AssigneeFailureReason | null): AssigneeChange {
   if (change.phase !== "saving" || change.token !== token) return change;
-  return ok ? IDLE_ASSIGNEE_CHANGE : { phase: "failed", taskId: change.taskId, personId: change.personId, action: change.action };
+  if (failure === null) return IDLE_ASSIGNEE_CHANGE;
+  return { phase: "failed", taskId: change.taskId, personId: change.personId, action: change.action, reason: failure };
 }
 
 /** The change as task `taskId` sees it: a change made on another task reads as idle. */

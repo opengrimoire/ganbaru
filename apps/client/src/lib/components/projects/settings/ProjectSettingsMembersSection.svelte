@@ -1,11 +1,13 @@
 <script lang="ts">
-  import type { ScopeAccess } from "$lib/api/collaboration";
+  import { untrack } from "svelte";
+  import { loadScopeAccess, type ScopeAccess, type ScopeSharingState } from "$lib/api/collaboration";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
-  import { buildAccessView, groupAccessRows, type AccessRow } from "$lib/components/sharing/access-list";
+  import { buildAccessView, groupAccessRows, projectGuests, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
   import type { AccessRead } from "$lib/components/sharing/access-read";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
@@ -13,8 +15,9 @@
 
   /**
    * The project's members: the Share entry beside the heading, and for a shared project the people grouped by whether
-   * they have access, were asked and have not joined yet, or lost access. The Share dialog owns every change; this list
-   * only shows who is there, and the section stays hidden where the project can't be shared from this device.
+   * they have access, were asked and have not joined yet, or lost access, then the guests who reach only items inside
+   * the project that were shared on their own. The Share dialog owns every change; this list only shows who is there,
+   * and the section stays hidden where the project can't be shared from this device.
    */
   let {
     projectId,
@@ -26,13 +29,16 @@
 
   const AVATAR_SIZE = 22;
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   const mobileLayout = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const people = getProjectPeople();
   let visible = $state(false);
+  let sharing = $state<ScopeSharingState | null>(null);
+  const shared = $derived(sharing === "shared");
 
   $effect(() => {
-    if (visible) people.ensure(projectId);
+    if (visible && shared) people.ensure(projectId);
   });
 
   /** What the list shows for the project's access read: the last answer stays while a reload runs. */
@@ -48,9 +54,66 @@
   const view = $derived(membersView(people.read(projectId)));
   const groups = $derived(view.phase === "ready" && view.access.sharing === "shared" ? groupAccessRows(buildAccessView(view.access).rows) : []);
 
+  /**
+   * The read of the project's guests, made from the access of each item inside it that was shared on its own and has
+   * people besides its owner. It belongs to the project access it was made from and carries its token, so a late
+   * answer never lands on a newer read; a reload keeps the last guests on screen.
+   */
+  type GuestsRead =
+    | { phase: "idle" }
+    | { phase: "loading"; project: ScopeAccess; token: number; previous: GuestRow[] | null }
+    | { phase: "loaded"; project: ScopeAccess; guests: GuestRow[] }
+    | { phase: "failed"; project: ScopeAccess };
+
+  let guestsRead = $state.raw<GuestsRead>({ phase: "idle" });
+  let nextGuestsToken = 0;
+
+  async function loadGuests(project: ScopeAccess): Promise<boolean> {
+    const token = ++nextGuestsToken;
+    const previous = guestsRead.phase === "loaded" ? guestsRead.guests : guestsRead.phase === "loading" ? guestsRead.previous : null;
+    guestsRead = { phase: "loading", project, token, previous };
+    const items = project.earlierShares.filter((share) => share.others > 0);
+    try {
+      const sources = await Promise.all(
+        items.map(async (share) => ({ title: share.title, access: await loadScopeAccess({ kind: share.kind, rootKey: share.rootKey }) })),
+      );
+      if (guestsRead.phase !== "loading" || guestsRead.token !== token) return false;
+      guestsRead = { phase: "loaded", project, guests: projectGuests(project, sources) };
+      return true;
+    } catch (error: unknown) {
+      console.error("Load the project guests failed", error);
+      if (guestsRead.phase !== "loading" || guestsRead.token !== token) return false;
+      guestsRead = { phase: "failed", project };
+      return false;
+    }
+  }
+
+  // Each new answer for the project's access, such as one after a sharing change, reads the guests again.
+  $effect(() => {
+    const project = view.phase === "ready" && view.access.sharing === "shared" ? view.access : null;
+    if (project === null) return;
+    untrack(() => {
+      if (guestsRead.phase !== "idle" && guestsRead.project === project) return;
+      void loadGuests(project);
+    });
+  });
+
+  const guests = $derived(
+    guestsRead.phase === "loaded" ? guestsRead.guests : guestsRead.phase === "loading" ? guestsRead.previous : null,
+  );
+
+  function retryGuests(): Promise<boolean> {
+    return guestsRead.phase === "idle" ? Promise.resolve(false) : loadGuests(guestsRead.project);
+  }
+
   function rowName(row: AccessRow): string {
     if (row.isSelf) return t("contacts.you");
     return row.name ?? t("collaboration.share.unknownPerson");
+  }
+
+  function guestName(guest: GuestRow): string {
+    if (guest.isSelf) return t("contacts.you");
+    return guest.name ?? t("collaboration.share.unknownPerson");
   }
 
   function rowDetail(row: AccessRow): string {
@@ -70,7 +133,15 @@
   }
 </script>
 
-<!-- The entry's avatars and button sit beside the heading; the member list and a failed read wrap onto their own lines below. -->
+{#snippet personRow(personKey: string, name: string, hue: number, isSelf: boolean, detail: string)}
+  <li class="flex min-h-(--control-height) min-w-0 items-center gap-2 px-1.5">
+    <SharePersonAvatar {personKey} {name} {hue} {isSelf} size={AVATAR_SIZE} />
+    <span class="min-w-0 flex-1 truncate text-[0.8rem]">{name}</span>
+    <span class="max-w-1/2 shrink-0 truncate text-panel-detail text-muted-foreground" title={detail}>{detail}</span>
+  </li>
+{/snippet}
+
+<!-- The entry's button sits beside the heading; the member list and a failed read wrap onto their own lines below. -->
 <section class="flex flex-wrap items-center gap-x-1 gap-y-2" hidden={!visible}>
   <div class="min-w-0 flex-1">
     <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
@@ -79,35 +150,49 @@
     scope={{ kind: "project", rootKey: projectId }}
     title={projectName}
     {mobileLayout}
+    avatars={!mobileLayout && !shared}
     bind:visible
+    bind:sharing
     labeled
     iconSize={14}
     buttonClass={(open) => `flex min-h-(--control-height) shrink-0 items-center rounded-md px-1.5 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground${open ? " bg-accent text-foreground" : ""}`}
   />
-  {#if view.phase === "loading"}
-    <div class="basis-full">
-      <Loading layout="rows" rows={2} label={t("projects.settings.members.loading")} />
-    </div>
-  {:else if view.phase === "failed"}
-    <div class="basis-full">
-      <Notice message={t("projects.settings.members.readFailed")} onRetry={() => people.reload(projectId)} />
-    </div>
-  {:else if groups.length > 0}
-    <div class="flex basis-full flex-col gap-2">
-      {#each groups as group (group.kind)}
-        <div class="flex flex-col gap-0.5">
-          <h4 class="menu-label">{t(`projects.settings.members.groups.${group.kind}`)}</h4>
-          <ul class="flex flex-col">
-            {#each group.rows as row (row.key)}
-              <li class="flex min-h-(--control-height) min-w-0 items-center gap-2 px-1.5">
-                <SharePersonAvatar personKey={row.personKey} name={rowName(row)} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />
-                <span class="min-w-0 flex-1 truncate text-[0.8rem]">{rowName(row)}</span>
-                <span class="shrink-0 truncate text-panel-detail text-muted-foreground">{rowDetail(row)}</span>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/each}
-    </div>
+  {#if shared}
+    {#if view.phase === "loading"}
+      <div class="basis-full">
+        <Loading layout="rows" rows={2} label={t("projects.settings.members.loading")} />
+      </div>
+    {:else if view.phase === "failed"}
+      <div class="basis-full">
+        <Notice message={t("projects.settings.members.readFailed")} onRetry={() => people.reload(projectId)} />
+      </div>
+    {:else}
+      <div class="flex basis-full flex-col gap-2">
+        {#each groups as group (group.kind)}
+          <div class="flex flex-col gap-0.5">
+            <h4 class="menu-label">{t(`projects.settings.members.groups.${group.kind}`)}</h4>
+            <ul class="flex flex-col">
+              {#each group.rows as row (row.key)}
+                {@render personRow(row.personKey, rowName(row), row.hue, row.isSelf, rowDetail(row))}
+              {/each}
+            </ul>
+          </div>
+        {/each}
+        {#if guestsRead.phase === "failed"}
+          <Notice message={t("projects.settings.members.guestsFailed")} onRetry={retryGuests} />
+        {:else if guests === null}
+          <Loading layout="rows" rows={1} label={t("projects.settings.members.loadingGuests")} />
+        {:else if guests.length > 0}
+          <div class="flex flex-col gap-0.5">
+            <h4 class="menu-label">{t("projects.settings.members.groups.guests")}</h4>
+            <ul class="flex flex-col">
+              {#each guests as guest (guest.personKey)}
+                {@render personRow(guest.personKey, guestName(guest), guest.hue, guest.isSelf, t("projects.settings.members.guestItems", formatList(localization.locale, guest.items)))}
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </section>

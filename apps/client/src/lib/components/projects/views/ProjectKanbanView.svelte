@@ -18,6 +18,7 @@
   import { getTheme } from "$lib/stores/theme.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
+  import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
 
   let { tasks, statuses, priorities, selectedTaskIds, taskSortMode, taskSortDirection, onOpenTask, onToggleTaskSelection, columnCounts, onNeedMore, mobileLayout = false }: {
     tasks: ProjectTask[];
@@ -101,7 +102,7 @@
           {/if}
         </CollectionMenu>
       {/snippet}
-      <div class="flex flex-wrap items-center gap-1.5 text-muted-foreground"><PriorityFlagIcon color={projectPriorityDisplayColor(task.priority, priorities)} theme={theme.current} size={13} /><span>{projectPriorityDisplayLabel(task.priority, priorities, t)}</span>{#if task.dueDate}<span class="ml-auto">{formatDateTime(localization.locale, new Date(`${task.dueDate}T00:00:00Z`), { month: "short", day: "numeric", timeZone: "UTC" })}</span>{/if}</div>
+      <div class="flex flex-wrap items-center gap-1.5 text-muted-foreground"><PriorityFlagIcon color={projectPriorityDisplayColor(task.priority, priorities)} theme={theme.current} size={13} /><span>{projectPriorityDisplayLabel(task.priority, priorities, t)}</span><span class="ml-auto flex items-center gap-1.5">{#if task.dueDate}<span>{formatDateTime(localization.locale, new Date(`${task.dueDate}T00:00:00Z`), { month: "short", day: "numeric", timeZone: "UTC" })}</span>{/if}<ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="card" disabled={Boolean(task.archivedAt)} /></span></div>
       {#if blockedByCount || blockingCount}<div class="mt-2 flex flex-wrap gap-1 text-[0.733333rem]">{#if blockedByCount}<span class="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive">{t("projects.list.blockedBy", blockedByCount)}</span>{/if}{#if blockingCount}<span class="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{t("projects.list.blocks", blockingCount)}</span>{/if}</div>{/if}
       {#if task.archivedAt}<span class="mt-1 block text-[0.733333rem] text-muted-foreground">{t("projects.taskLifecycle.archived")}</span>{/if}
     </CollectionCard>

@@ -44,6 +44,9 @@
   import ProjectViewRow from "./ProjectViewRow.svelte";
   import { PROJECT_VIEW_TYPE_ICONS, projectViewLabel, projectViewTypeLabel } from "./project-view-presentation";
   import { createProjectViewDragController } from "./view-drag-controller.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
+  import { projectEditAccess } from "$lib/projects/edit-access";
   import {
     NO_PROJECT_SECTION_CONFIRMATION,
     NO_PROJECT_SECTION_MENU,
@@ -144,6 +147,13 @@
   const allProjectViews = $derived(projectViewsFor(projects.views, project.id, PROJECT_HOSTED_VIEW_TYPES));
   const addOptions = $derived(projectViewAddOptions(allProjectViews, projects.hostableViewTypes));
   const starred = $derived(projects.isProjectStarred(project.id));
+  const projectPeople = getProjectPeople();
+  const sharedScopes = getSharedScopes();
+  const projectShared = $derived(sharedScopes.badge({ kind: "project", rootKey: project.id }) !== null);
+  /** Whether the viewer may change the project row and its views; a project whose access is not read yet stays editable. */
+  const structureEditable = $derived(projectEditAccess(projectPeople.read(project.id)).structure);
+  const managersOnlyReason = $derived(structureEditable ? undefined : t("projects.access.managersOnly"));
+  const renameAvailable = $derived(actions.canRename && structureEditable);
   let sectionElement = $state<HTMLElement | null>(null);
 
   const viewDrag = createProjectViewDragController({
@@ -155,6 +165,10 @@
   });
 
   $effect(() => viewDrag.destroy);
+
+  $effect(() => {
+    if (projectShared) projectPeople.ensure(project.id);
+  });
 
   /** Starred views stay ahead of the rest, so a view moves only past a neighbor with the same starred state. */
   function canMoveBy(index: number, step: -1 | 1): boolean {
@@ -198,7 +212,7 @@
   }
 
   function beginRename(): void {
-    if (!actions.canRename) return;
+    if (!renameAvailable) return;
     closeMenu();
     nameDraft = project.name;
     editing = true;
@@ -292,7 +306,7 @@
 
   function confirmDelete(): void {
     confirmation = NO_PROJECT_SECTION_CONFIRMATION;
-    if (!actions.canDelete) return;
+    if (!actions.canDelete || !structureEditable) return;
     void projects.removeProject(project.id).catch((error: unknown) => {
       console.error("Failed to delete a project from the Projects sidebar", error);
     });
@@ -395,8 +409,8 @@
         active={selected && activeViewId === view.id}
         tooltip={viewTooltip(view, index)}
         starred={projects.isViewStarred(view.id)}
-        canMoveUp={canMoveBy(index, -1)}
-        canMoveDown={canMoveBy(index, 1)}
+        canMoveUp={structureEditable && canMoveBy(index, -1)}
+        canMoveDown={structureEditable && canMoveBy(index, 1)}
         onSelect={() => onSelectView(view)}
         onOpenInNewTab={onOpenViewInNewTab ? (intent) => onOpenViewInNewTab(view, intent) : undefined}
         onToggleStar={(next) => projects.setViewStarred(view.id, next)}
@@ -408,7 +422,10 @@
         shift={viewDrag.shiftFor(view.id)}
         shiftAnimated={viewDrag.shiftAnimated}
         lifted={viewDrag.draggedId === view.id}
-        onPointerDown={(event, row) => viewDrag.pointerDown(event, view, row)}
+        editable={structureEditable}
+        onPointerDown={(event, row) => {
+          if (structureEditable) viewDrag.pointerDown(event, view, row);
+        }}
       />
     {:else}
       <p class="explorer-row-label px-2 py-1 text-muted-foreground">{t("projects.sidebar.noViews")}</p>
@@ -451,11 +468,11 @@
           type="button"
           role="menuitem"
           class="menu-item"
-          aria-disabled={option.available ? undefined : "true"}
-          data-app-tooltip={option.available ? undefined : t("projects.sidebar.viewAlreadyAdded")}
+          aria-disabled={option.available && structureEditable ? undefined : "true"}
+          data-app-tooltip={managersOnlyReason ?? (option.available ? undefined : t("projects.sidebar.viewAlreadyAdded"))}
           data-project-add-view={option.viewType}
           onclick={() => {
-            if (option.available) void addView(option.viewType);
+            if (option.available && structureEditable) void addView(option.viewType);
           }}
         >
           <Icon />
@@ -488,8 +505,8 @@
         type="button"
         role="menuitem"
         class="menu-item"
-        aria-disabled={actions.canRename ? undefined : "true"}
-        data-app-tooltip={lockedReason}
+        aria-disabled={renameAvailable ? undefined : "true"}
+        data-app-tooltip={lockedReason ?? managersOnlyReason}
         onclick={beginRename}
       >
         <Pencil />
@@ -587,7 +604,11 @@
         type="button"
         role="menuitem"
         class="menu-item"
-        onclick={() => runAction("change a project's visibility", () => onSetStatus(actions.visibility.status))}
+        aria-disabled={structureEditable ? undefined : "true"}
+        data-app-tooltip={managersOnlyReason}
+        onclick={() => {
+          if (structureEditable) runAction("change a project's visibility", () => onSetStatus(actions.visibility.status));
+        }}
       >
         {#if actions.visibility.label === "show"}<Eye />{:else}<EyeOff />{/if}
         <span>{actions.visibility.label === "show" ? t("projects.sidebar.show") : t("projects.sidebar.hide")}</span>
@@ -596,12 +617,16 @@
         type="button"
         role="menuitem"
         class="menu-item"
-        onclick={() => runAction("archive or restore a project", () => onSetStatus(actions.archive.status))}
+        aria-disabled={structureEditable ? undefined : "true"}
+        data-app-tooltip={managersOnlyReason}
+        onclick={() => {
+          if (structureEditable) runAction("archive or restore a project", () => onSetStatus(actions.archive.status));
+        }}
       >
         {#if actions.archive.label === "restore"}<ArchiveRestore />{:else}<Archive />{/if}
         <span>{actions.archive.label === "restore" ? t("projects.sidebar.restore") : t("projects.sidebar.archive")}</span>
       </button>
-      {#if actions.canDelete}
+      {#if actions.canDelete && structureEditable}
         <button
           type="button"
           role="menuitem"

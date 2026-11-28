@@ -19,6 +19,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectBulkActionBar from "./ProjectBulkActionBar.svelte";
+  import { getProjectEditAccessContext } from "./edit-access-context";
 
   let {
     selectedProject,
@@ -43,6 +44,7 @@
   } = $props();
 
   const projects = useProjects();
+  const editAccess = getProjectEditAccessContext();
   const calendar = getCalendar();
   const preferences = getPreferences();
   const scheduling = getProjectSchedulingController();
@@ -234,6 +236,7 @@
     selectableTaskCount={selectableTasks.length}
     {selectedActiveTaskCount}
     {selectedArchivedTaskCount}
+    editable={editAccess.of(selectedProject.id).tasks}
     bulkSchedulableCount={selectedSchedulableTasks.length}
     bulkTaskActionPending={bulkTaskActionPending || scheduleRecovery}
     {bulkScheduleDate}

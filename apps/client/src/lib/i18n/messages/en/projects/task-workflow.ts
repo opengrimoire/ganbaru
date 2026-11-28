@@ -213,6 +213,17 @@ export const taskWorkflow = {
     formerPerson: "Former member",
     more: (count: string) => `+${count}`,
   },
+  access: {
+    viewOnly: "You can view this project but not change it.",
+    tasksOnly: "Only people who manage this project can change its sections, statuses, priorities, and fields.",
+    remindersShared: "Reminders aren't available in shared projects.",
+    managersOnly: "Only people who manage this project can change this.",
+    refusals: {
+      notPermitted: "You don't have permission to make this change in this project.",
+      personalValue: "A shared project can't keep reminders, so this change wasn't saved.",
+      externalFolder: "A shared project can't hold a folder from this device.",
+    },
+  },
   taskReminder: {
     startTitle: (task: string) => `Starts: ${task}`,
     dueTitle: (task: string) => `Due: ${task}`,

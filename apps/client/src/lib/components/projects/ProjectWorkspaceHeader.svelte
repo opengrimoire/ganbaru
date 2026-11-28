@@ -70,7 +70,8 @@
     onShowInactiveProjectsChange: (value: boolean) => void;
     onProjectSelected: () => void;
     onToggleToolbarPanel: (panel: ProjectToolbarPanel) => void;
-    onCreateTask: () => void;
+    /** Null when the viewer cannot add tasks to the project, which hides the add button. */
+    onCreateTask: (() => void) | null;
     /** Opens the mobile Projects sidebar, where views are chosen and managed. */
     onOpenSidebar?: () => void;
     /** Opens a view of the selected project from the phone toolbar view switcher. */
@@ -434,6 +435,7 @@
         <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
         <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
       </button>
+      {#if onCreateTask}
       <button
         type="button"
         class={toolbarIconButtonClass(false)}
@@ -444,6 +446,7 @@
       >
         <WorkspaceBreadcrumbTerminalIcon kind="plus" />
       </button>
+      {/if}
     </div>
     {/if}
     {#if projectNavigatorOpen}

@@ -39,6 +39,9 @@
   import { ProjectRouteLoadController } from "./route-load-controller.svelte";
   import { ProjectRouteUiController } from "./route-ui-controller.svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { projectEditAccess } from "$lib/projects/edit-access";
+  import { setProjectEditAccessContext } from "./edit-access-context";
 
   let {
     mobileLayout = false,
@@ -91,6 +94,19 @@
       routeUi.selectedTaskId
       && projects.taskById(routeUi.selectedTaskId)?.detailLoaded,
     );
+  });
+
+  const projectPeople = getProjectPeople();
+  setProjectEditAccessContext({
+    of: (projectId) => projectEditAccess(projectId === null ? { phase: "idle" } : projectPeople.read(projectId)),
+    ensure: (projectId) => projectPeople.ensure(projectId),
+  });
+  const selectedEditAccess = $derived(
+    projectEditAccess(selectedProjectId === null ? { phase: "idle" } : projectPeople.read(selectedProjectId)),
+  );
+
+  $effect(() => {
+    if (selectedProjectId) projectPeople.ensure(selectedProjectId);
   });
 
   $effect(() => {
@@ -426,10 +442,15 @@
           }}
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
-          onCreateTask={() => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); }}
+          onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}
           onOpenSidebar={mobileLayout ? () => { mobileSidebarRequested = true; } : undefined}
           onSelectView={mobileLayout ? selectView : undefined}
         />
+        {#if selectedEditAccess.notice}
+          <p class="px-3 pb-1 text-xs text-muted-foreground" data-project-edit-notice={selectedEditAccess.notice}>
+            {selectedEditAccess.notice === "view_only" ? t("projects.access.viewOnly") : t("projects.access.tasksOnly")}
+          </p>
+        {/if}
         {#if routeUi.toolbarPanel}
           {#if toolbarDataReady && toolbarLoadState?.status === "ready" && toolbarLoadState.component.kind === "toolbar"}
             {@const ProjectToolbarPanels = toolbarLoadState.component.component}

@@ -72,6 +72,7 @@
   import ProjectTaskDetailDescriptionSection from "./ProjectTaskDetailDescriptionSection.svelte";
   import ProjectTaskDetailDependenciesSection from "./ProjectTaskDetailDependenciesSection.svelte";
   import ProjectTaskDetailFooter from "./ProjectTaskDetailFooter.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectTaskDetailHeader from "./ProjectTaskDetailHeader.svelte";
   import ProjectTaskDetailHistorySection from "./ProjectTaskDetailHistorySection.svelte";
   import ProjectTaskDetailParentSection from "./ProjectTaskDetailParentSection.svelte";
@@ -188,6 +189,8 @@
   /** Persisted task, or the stand-in for an unsaved draft, shown by the detail sections. */
   const sectionTask = $derived(selectedTask ?? draftTask);
   const selectedProjectId = $derived(selectedTask?.projectId ?? (draftMode ? draftProjectId : null));
+  const editAccessContext = getProjectEditAccessContext();
+  const detailAccess = $derived(editAccessContext.of(selectedProjectId));
   const allProjectSections = $derived(projects.sectionsForProjectIncludingInactive(selectedProjectId));
   const sections = $derived.by(() =>
     showInactiveSections ? allProjectSections : projects.sectionsForProject(selectedProjectId)
@@ -1179,7 +1182,7 @@
 
   /** Saves the selected task, or creates the draft task; a submit while a save runs is ignored. */
   async function saveTaskDetail(): Promise<void> {
-    if (detailSaving) return;
+    if (detailSaving || !detailAccess.tasks) return;
     const patch = projectTaskDetailDraftPatch(currentDetailDraft());
     if (!patch.ok) {
       if (patch.reason === "title-required") {
@@ -1250,6 +1253,7 @@
         title={detailTitle}
         onTitleChange={(value) => { detailTitle = value; }}
         onClose={requestTaskDetailClose}
+        editable={detailAccess.tasks}
       />
 
       <form class="flex min-h-0 flex-1 flex-col" onsubmit={(event) => { event.preventDefault(); void saveTaskDetail(); }}>
@@ -1274,10 +1278,12 @@
                       onResolved={(text) => { detailDescription = text; }}
                     />
                   {/if}
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailDescriptionSection
                     value={detailDescription}
                     onChange={(value) => { detailDescription = value; }}
                   />
+                  </fieldset>
 
                   {#if sectionTask}
                   {@const selectedTaskHistory = historyForTask(sectionTask)}
@@ -1287,6 +1293,7 @@
                   {@const selectedTaskBlocks = blocksDependencies(sectionTask)}
                   {@const selectedTaskDependencyCandidates = dependencyCandidateTasks(sectionTask)}
                   {@const selectedTaskEventIds = eventIdsForTask(sectionTask)}
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailChecklistSection
                     task={sectionTask}
                     items={selectedTaskChecklist}
@@ -1305,8 +1312,10 @@
                     onDeleteItem={deleteChecklistItem}
                     onSubmitItem={submitChecklistItem}
                   />
+                  </fieldset>
 
                   <ProjectTaskDetailSubtasksSection
+                    editable={detailAccess.tasks}
                     task={sectionTask}
                     subtasks={selectedTaskSubtasks}
                     theme={theme.current}
@@ -1321,6 +1330,7 @@
                     onRemoveSubtask={draftMode ? removeDraftSubtask : undefined}
                   />
 
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailDependenciesSection
                     task={sectionTask}
                     blockedByDependencies={selectedTaskBlockedBy}
@@ -1332,6 +1342,7 @@
                     onAddBlockingDependency={addBlockingDependency}
                     onRemoveDependency={removeDependency}
                   />
+                  </fieldset>
 
                   <ProjectTaskDetailScheduledBlocksController
                     task={sectionTask}
@@ -1349,6 +1360,7 @@
                 </div>
                 <aside class="task-detail-properties" aria-label={t("projects.detail.properties")}>
                   <h2 class="text-[0.866667rem] font-semibold">{t("projects.detail.properties")}</h2>
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailPropertiesSection
                     projectId={selectedProjectId}
                     taskId={selectedTask?.id ?? null}
@@ -1399,6 +1411,7 @@
                     onStartReminderChange={(minutes) => { detailStartReminderMinutes = minutes; }}
                     onDueReminderChange={(minutes) => { detailDueReminderMinutes = minutes; }}
                     onCancelDatePicker={() => { datePickerTarget = null; }}
+                    remindersAvailable={detailAccess.reminders}
                   />
 
                   {#if sectionTask}
@@ -1479,6 +1492,7 @@
                     />
                   {/if}
                   {/if}
+                  </fieldset>
                 </aside>
               </div>
             {/key}
@@ -1495,13 +1509,15 @@
           <Notice class="shrink-0 border-t border-border px-5 py-2 text-[0.8rem]" message={detailError} />
         {/if}
 
-        <ProjectTaskDetailFooter
-          task={selectedTask ?? null}
-          saving={detailSaving}
-          dirty={detailCanSubmit}
-          onArchive={archiveTaskFromDetail}
-          onRestore={restoreTaskFromDetail}
-        />
+        {#if detailAccess.tasks}
+          <ProjectTaskDetailFooter
+            task={selectedTask ?? null}
+            saving={detailSaving}
+            dirty={detailCanSubmit}
+            onArchive={archiveTaskFromDetail}
+            onRestore={restoreTaskFromDetail}
+          />
+        {/if}
       </form>
     </div>
     </div>

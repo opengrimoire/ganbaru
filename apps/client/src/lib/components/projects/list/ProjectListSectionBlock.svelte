@@ -20,6 +20,7 @@
   import ProjectListColumnHeaders from "./ProjectListColumnHeaders.svelte";
   import ProjectListSectionHeader from "./ProjectListSectionHeader.svelte";
   import ProjectListTaskAddRow from "./ProjectListTaskAddRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectListTaskRows from "./ProjectListTaskRows.svelte";
   import type { ProjectListSubtaskQuickAdd } from "./quick-add-controller.svelte";
 
@@ -236,6 +237,8 @@
     onTaskAddActiveChange: (active: boolean) => void;
     onSubmitTask: () => MaybePromise;
   } = $props();
+
+  const editAccess = getProjectEditAccessContext();
 </script>
 
 {#if sectionDropMarkerBefore}
@@ -358,6 +361,7 @@
     {#if taskSectionDropMarkerVisible}
       <div class="h-1 rounded-full bg-primary"></div>
     {/if}
+    {#if editAccess.of(section.projectId).tasks}
     <ProjectListTaskAddRow
       mode="section"
       rowId={section.id}
@@ -372,6 +376,7 @@
       onActiveChange={onTaskAddActiveChange}
       onSubmit={onSubmitTask}
     />
+    {/if}
   {/if}
 </section>
 {#if sectionDropMarkerAfter}

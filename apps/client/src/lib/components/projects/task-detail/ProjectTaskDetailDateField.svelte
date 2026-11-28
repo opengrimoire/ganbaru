@@ -41,6 +41,7 @@
     onTimeChange = undefined,
     reminderMinutes = null,
     onReminderChange = undefined,
+    reminderUnavailableLabel = undefined,
     onToggle,
     onClear,
     onSelect,
@@ -58,6 +59,8 @@
     reminderMinutes?: number | null;
     /** Offers a reminder below the calendar once a date is set; null removes the reminder. */
     onReminderChange?: ((minutes: number | null) => void) | undefined;
+    /** Explains, in place of the reminder options, why this date cannot carry a reminder. */
+    reminderUnavailableLabel?: string | undefined;
     rangeEndDate?: string | undefined;
     highlightToday?: boolean | undefined;
     highlightMode?: MiniDatePickerHighlightMode | undefined;
@@ -210,6 +213,8 @@
           remindAtTime: t("projects.detail.remindAtTime"),
         }} />
       </div>
+    {:else if value && reminderUnavailableLabel}
+      <p class="mt-2 border-t border-border/70 pt-2 text-[0.733333rem] text-muted-foreground" data-reminder-unavailable>{reminderUnavailableLabel}</p>
     {/if}
 {/snippet}
 {#if pickerOpen && TOUCH_PICKERS}

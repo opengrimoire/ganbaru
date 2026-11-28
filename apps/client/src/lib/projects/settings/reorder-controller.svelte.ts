@@ -20,6 +20,8 @@ export interface ProjectSettingsMoveControllerOptions<T extends ReorderEntry> {
   reorderFailedMessage: () => string;
   /** Localized message for a failed move; localized text the failure carries takes its place. */
   saveFailedMessage: () => string;
+  /** Whether the viewer may reorder these entries at all; reordering is allowed when absent. */
+  canReorder?: () => boolean;
 }
 
 export interface ProjectSettingsReorderControllerOptions<T extends ReorderEntry>

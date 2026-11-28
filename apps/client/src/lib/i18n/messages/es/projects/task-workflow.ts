@@ -216,6 +216,17 @@ export const taskWorkflow = {
     formerPerson: "Exmiembro",
     more: (count: string) => `+${count}`,
   },
+  access: {
+    viewOnly: "Puedes ver este proyecto, pero no cambiarlo.",
+    tasksOnly: "Solo quienes gestionan este proyecto pueden cambiar sus secciones, estados, prioridades y campos.",
+    remindersShared: "Los recordatorios no están disponibles en proyectos compartidos.",
+    managersOnly: "Solo quienes administran este proyecto pueden cambiar esto.",
+    refusals: {
+      notPermitted: "No tienes permiso para hacer este cambio en este proyecto.",
+      personalValue: "Un proyecto compartido no puede guardar recordatorios, así que este cambio no se guardó.",
+      externalFolder: "Un proyecto compartido no puede contener una carpeta de este dispositivo.",
+    },
+  },
   taskReminder: {
     startTitle: (task: string) => `Empieza: ${task}`,
     dueTitle: (task: string) => `Vence: ${task}`,

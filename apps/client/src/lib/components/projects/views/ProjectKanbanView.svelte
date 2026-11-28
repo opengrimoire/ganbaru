@@ -19,6 +19,7 @@
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
   import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
 
   let { tasks, statuses, priorities, selectedTaskIds, taskSortMode, taskSortDirection, onOpenTask, onToggleTaskSelection, columnCounts, onNeedMore, mobileLayout = false }: {
     tasks: ProjectTask[];
@@ -40,6 +41,11 @@
   const { t } = localization;
   let error = $state<string | null>(null);
   const selectedTaskIdSet = $derived(new Set(selectedTaskIds));
+  const editAccess = getProjectEditAccessContext();
+
+  function tasksEditable(projectId: string): boolean {
+    return editAccess.of(projectId).tasks;
+  }
 
   function tasksForStatus(status: ProjectStatus): ProjectTask[] {
     const rows = tasks.filter((task) => task.statusId === status.id && !task.parentTaskId);
@@ -66,7 +72,7 @@
   }
 
   function canMove(task: ProjectTask, status: ProjectStatus): boolean {
-    return !task.archivedAt && !task.parentTaskId && (!status.deletedAt || task.statusId === status.id) && task.projectId === status.projectId;
+    return tasksEditable(task.projectId) && !task.archivedAt && !task.parentTaskId && (!status.deletedAt || task.statusId === status.id) && task.projectId === status.projectId;
   }
 </script>
 
@@ -97,18 +103,18 @@
             {#each [-1, 1] as direction}
               {@const order = tasksForStatus(status)}
               {@const index = order.findIndex((entry) => entry.id === task.id)}
-              <button type="button" class="menu-item" disabled={Boolean(task.archivedAt) || !order[index + direction]} onclick={() => { void perform(() => projects.moveTaskInStatus(task, (taskSortDirection === "asc" ? direction : -direction) as -1 | 1)); }}>{#if direction === -1}<ArrowUp class="size-4" />{:else}<ArrowDown class="size-4" />{/if}{direction === -1 ? t("projects.actions.moveTaskUp", task.title) : t("projects.actions.moveTaskDown", task.title)}</button>
+              <button type="button" class="menu-item" disabled={Boolean(task.archivedAt) || !tasksEditable(task.projectId) || !order[index + direction]} onclick={() => { void perform(() => projects.moveTaskInStatus(task, (taskSortDirection === "asc" ? direction : -direction) as -1 | 1)); }}>{#if direction === -1}<ArrowUp class="size-4" />{:else}<ArrowDown class="size-4" />{/if}{direction === -1 ? t("projects.actions.moveTaskUp", task.title) : t("projects.actions.moveTaskDown", task.title)}</button>
             {/each}
           {/if}
         </CollectionMenu>
       {/snippet}
-      <div class="flex flex-wrap items-center gap-1.5 text-muted-foreground"><PriorityFlagIcon color={projectPriorityDisplayColor(task.priority, priorities)} theme={theme.current} size={13} /><span>{projectPriorityDisplayLabel(task.priority, priorities, t)}</span><span class="ml-auto flex items-center gap-1.5">{#if task.dueDate}<span>{formatDateTime(localization.locale, new Date(`${task.dueDate}T00:00:00Z`), { month: "short", day: "numeric", timeZone: "UTC" })}</span>{/if}<ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="card" disabled={Boolean(task.archivedAt)} /></span></div>
+      <div class="flex flex-wrap items-center gap-1.5 text-muted-foreground"><PriorityFlagIcon color={projectPriorityDisplayColor(task.priority, priorities)} theme={theme.current} size={13} /><span>{projectPriorityDisplayLabel(task.priority, priorities, t)}</span><span class="ml-auto flex items-center gap-1.5">{#if task.dueDate}<span>{formatDateTime(localization.locale, new Date(`${task.dueDate}T00:00:00Z`), { month: "short", day: "numeric", timeZone: "UTC" })}</span>{/if}<ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="card" disabled={Boolean(task.archivedAt) || !tasksEditable(task.projectId)} /></span></div>
       {#if blockedByCount || blockingCount}<div class="mt-2 flex flex-wrap gap-1 text-[0.733333rem]">{#if blockedByCount}<span class="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive">{t("projects.list.blockedBy", blockedByCount)}</span>{/if}{#if blockingCount}<span class="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{t("projects.list.blocks", blockingCount)}</span>{/if}</div>{/if}
       {#if task.archivedAt}<span class="mt-1 block text-[0.733333rem] text-muted-foreground">{t("projects.taskLifecycle.archived")}</span>{/if}
     </CollectionCard>
   {/snippet}
   {#snippet footer(status)}
-    {#if !status.deletedAt}<CollectionQuickAdd label={t("projects.list.addTaskInSection", status.name)} onSubmit={async (title) => Boolean(await projects.addTask(status.projectId, title, undefined, status.id))} />{/if}
+    {#if !status.deletedAt && tasksEditable(status.projectId)}<CollectionQuickAdd label={t("projects.list.addTaskInSection", status.name)} onSubmit={async (title) => Boolean(await projects.addTask(status.projectId, title, undefined, status.id))} />{/if}
     {#if tasksForStatus(status).length < total(status)}<button type="button" class="min-h-9 w-full rounded-md px-2 text-[0.8rem] text-muted-foreground hover:bg-accent" onclick={onNeedMore}>{t("common.loadMore")}</button>{/if}
   {/snippet}
 </CollectionBoard>

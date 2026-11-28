@@ -83,6 +83,7 @@ import type {
 import { isProjectViewType } from "$lib/projects/views";
 import { translate } from "$lib/i18n/translator.svelte";
 import { PROJECT_CUSTOM_FIELD_TYPES } from "$lib/projects/types";
+import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
 import {
   systemProjectGroupName,
   systemProjectName,
@@ -1006,7 +1007,7 @@ async function invokeProjectMutation(
   command: string,
   args: Record<string, unknown>,
 ): Promise<ProjectMutation> {
-  return mapMutation(await invoke<ProjectsMutationRows>(command, args));
+  return mapMutation(await withLocalizedProjectsRefusal(() => invoke<ProjectsMutationRows>(command, args)));
 }
 
 export async function createProjectGroup(group: ProjectGroupCreate): Promise<ProjectMutation> {
@@ -1266,7 +1267,7 @@ export interface ProjectTaskBulkRequest {
 /** Apply one bulk task change. Retrying with the same operation ID and payload recovers the committed result after a lost response. */
 export async function applyProjectTaskBulk(request: ProjectTaskBulkRequest): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  const response = await invoke<unknown>("projects_apply_task_bulk", { dbUrl, request });
+  const response = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_apply_task_bulk", { dbUrl, request }));
   return mapMutation(parseCompoundProjectRows(response, request.projectId, { kind: "task" }));
 }
 
@@ -1285,7 +1286,7 @@ export interface ProjectReorderRequest {
 /** Move one item among its siblings and return only the validated committed result. */
 export async function reorderProjectItem(request: ProjectReorderRequest): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  const response = await invoke<unknown>("projects_reorder_item", { dbUrl, request });
+  const response = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_reorder_item", { dbUrl, request }));
   return mapMutation(parseCompoundProjectRows(response, request.projectId, request.item));
 }
 

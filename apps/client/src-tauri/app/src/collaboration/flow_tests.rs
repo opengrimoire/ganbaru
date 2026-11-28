@@ -21,7 +21,7 @@ use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::mailbox::MailboxId;
-use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind};
+use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind, SpaceId};
 use ganbaru_sync_replica::service::test_support::run_pass;
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use sqlx::SqlitePool;
@@ -1186,4 +1186,18 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     runtime
         .request_stop_sharing(space)
         .expect("ask the pass to stop sharing");
+    let closed = |space: SpaceId| {
+        runtime
+            .space_statuses()
+            .iter()
+            .any(|status| status.space == space && status.closed)
+    };
+    for _ in 0..MAX_PASSES {
+        if closed(space) {
+            break;
+        }
+        spawned_pass(&host, &runtime).await.expect("sync pass");
+    }
+    assert!(closed(space), "the project share closes");
+    assert!(closed(folder_space), "the joined folder stays closed");
 }

@@ -30,6 +30,8 @@ use crate::{
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
+mod budgets;
+
 const GUEST_VAULT: &str = "vault-guest";
 const GUEST_DEVICE: &str = "guest-desktop";
 const EDITOR_DEVICE: &str = "editor-desktop";

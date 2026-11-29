@@ -64,9 +64,9 @@ pub use child_enroll::{
     read_child_checkpoint_grant, read_child_enroll_request,
 };
 pub use code::{
-    CODE_ID_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES, CODE_VERSION,
-    CodeBook, CodeId, CodeState, InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES,
-    PendingApproval, REDEMPTION_SIGNATURE_DOMAIN, Redemption,
+    CODE_ID_BYTES, CODE_REFUSAL_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES,
+    CODE_VERSION, CodeBook, CodeId, CodeRefusal, CodeState, InvitationCode, IssuedCode,
+    MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, PendingApproval, REDEMPTION_SIGNATURE_DOMAIN, Redemption,
 };
 pub use contact_mail::{
     MailboxContactAnswer, MailboxContactRequest, MailboxContactResponse, read_contact_request,
@@ -84,8 +84,8 @@ pub use ledger::{
     Issued, IssuedInvitation, IssuedState, Revocation,
 };
 pub use message::{
-    acceptance_message, invitation_message, read_acceptance, read_invitation, read_redemption,
-    redemption_message,
+    acceptance_message, code_refusal_message, invitation_message, read_acceptance,
+    read_code_refusal, read_invitation, read_redemption, redemption_message,
 };
 pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,

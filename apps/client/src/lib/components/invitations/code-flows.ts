@@ -1,4 +1,4 @@
-import type { CollaborationErrorCode, ReceivedInvitation, RedeemedCode } from "$lib/api/collaboration";
+import type { CollaborationErrorCode, ReceivedInvitation, RedeemedCode, WaitingRedemptionState } from "$lib/api/collaboration";
 
 /**
  * Redeeming an invitation code someone handed over: one state type with one transition function, and every request
@@ -79,6 +79,8 @@ export interface WaitingCode {
   result: RedeemedCode;
   /** Invitation ids listed at redeem time, or null when the inbox had not loaded yet. */
   knownInvitationIds: readonly string[] | null;
+  /** Whether the inviter revoked the code, so the row says so instead of waiting. */
+  state: WaitingRedemptionState;
 }
 
 /**

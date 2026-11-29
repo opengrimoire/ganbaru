@@ -387,6 +387,7 @@ async fn route_as(
     let identity = identity_of(person);
     let runtime = SyncRuntime::default();
     let scopes = scopes();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let context = PassContext {
         pool,
         identity: &identity,
@@ -394,6 +395,7 @@ async fn route_as(
         runtime: &runtime,
         device_id,
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: Utc
             .timestamp_millis_opt(NOW_MS + DAY_MS / 12)
             .single()
@@ -509,6 +511,7 @@ async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation
     let identity = identity_of(&world.guest);
     let runtime = SyncRuntime::default();
     let scopes = scopes();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let context = PassContext {
         pool: &pool,
         identity: &identity,
@@ -516,6 +519,7 @@ async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation
         runtime: &runtime,
         device_id: "guest-desktop",
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: Utc
             .timestamp_millis_opt(NOW_MS + DAY_MS / 12)
             .single()
@@ -561,6 +565,7 @@ async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
     let identity = identity_of(&world.guest);
     let runtime = SyncRuntime::default();
     let scopes = scopes();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let context = PassContext {
         pool: &pool,
         identity: &identity,
@@ -568,6 +573,7 @@ async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
         runtime: &runtime,
         device_id: "guest-desktop",
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: Utc.timestamp_millis_opt(NOW_MS + DAY_MS).single().unwrap(),
     };
     assert!(resend_acceptances(&context).await.unwrap());

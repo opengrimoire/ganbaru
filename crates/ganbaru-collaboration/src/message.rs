@@ -1,15 +1,16 @@
-//! Mailbox carriage of invitations, acceptances, and code redemptions.
+//! Mailbox carriage of invitations, acceptances, code redemptions, and code refusals.
 //!
 //! The mailbox message's signature, checked when it is opened, proves who sent it; these
 //! helpers additionally require that sender to be the person who signed the body, so a relay or
 //! a third person cannot forward someone else's invitation, acceptance, or redemption as their
-//! own.
+//! own. A code refusal has no body signature: its sender is the inviter that answers.
 
 use crate::acceptance::SignedAcceptance;
-use crate::code::Redemption;
+use crate::code::{CodeRefusal, Redemption};
 use crate::contact_mail::check_message;
 use crate::error::CollaborationError;
 use crate::invitation::SignedInvitation;
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
 
 /// The mailbox message that carries `invitation` from its inviter, created at `now_ms`.
@@ -95,4 +96,29 @@ pub fn read_redemption(
         return Err(CollaborationError::WrongSender);
     }
     Ok(redemption)
+}
+
+/// The mailbox message that carries `refusal` from the code's inviter `inviter`, created at
+/// `now_ms`.
+pub fn code_refusal_message(
+    refusal: &CodeRefusal,
+    inviter: PersonPublicKey,
+    now_ms: i64,
+) -> Result<MailboxMessage, CollaborationError> {
+    Ok(MailboxMessage::new(
+        MailboxMessageKind::CodeRefusal,
+        inviter,
+        now_ms,
+        refusal.encode(),
+    )?)
+}
+
+/// The code refusal an opened mailbox `message` carries, checked to be current at `now_ms`. The
+/// caller accepts it only for a code it redeemed from the message's sender.
+pub fn read_code_refusal(
+    message: &MailboxMessage,
+    now_ms: i64,
+) -> Result<CodeRefusal, CollaborationError> {
+    check_message(message, MailboxMessageKind::CodeRefusal, now_ms)?;
+    CodeRefusal::decode(&message.body)
 }

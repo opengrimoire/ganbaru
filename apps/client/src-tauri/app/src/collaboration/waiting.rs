@@ -1,7 +1,8 @@
 //! The invitation codes this device redeemed that still wait for the inviter's approval.
 //!
 //! A redeemed code is listed in Received as waiting until an invitation from its inviter
-//! arrives, the person removes it, or the inviter's approval window lapses. The trace lives in a
+//! arrives, the person removes it, or the inviter's approval window lapses. A refusal from the
+//! inviter marks it revoked, and it stays listed as revoked until it is removed or lapses. The trace lives in a
 //! native-owned entry of the device preference file, so it survives a restart and never
 //! replicates, and redeeming a code this device already redeemed is refused before anything is
 //! sent. The stored entry is untrusted input: a malformed, oversized, or other-version entry
@@ -19,7 +20,7 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
 
 /// Version of the stored shape. A stored entry of another version is replaced.
-const WAITING_VERSION: u64 = 1;
+const WAITING_VERSION: u64 = 2;
 /// Most waiting codes kept. Recording one more drops the one that lapses first.
 const MAX_WAITING: usize = 64;
 /// Most invitation ids remembered per code as already listed when it was redeemed.
@@ -38,6 +39,34 @@ pub struct WaitingCodeView {
     /// Invitations from the inviter already listed when the code was redeemed; a new one ends
     /// the wait.
     known_invitation_ids: Vec<String>,
+    state: WaitingState,
+}
+
+/// Where a redeemed code stands as far as this device knows.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WaitingState {
+    /// The inviter has not answered.
+    Waiting,
+    /// The inviter answered that it revoked the code, so no approval follows.
+    Revoked,
+}
+
+impl WaitingState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "waiting" => Some(Self::Waiting),
+            "revoked" => Some(Self::Revoked),
+            _ => None,
+        }
+    }
 }
 
 /// One stored waiting code.
@@ -48,6 +77,7 @@ pub(crate) struct WaitingEntry {
     pub(crate) known_invitation_ids: Vec<String>,
     /// When the inviter can no longer approve the redemption.
     pub(crate) lapses_at_ms: i64,
+    pub(crate) state: WaitingState,
 }
 
 /// The waiting codes by code id.
@@ -93,6 +123,7 @@ impl WaitingLedger {
                         "inviterName": entry.inviter_name,
                         "knownInvitationIds": entry.known_invitation_ids,
                         "lapsesAtMs": entry.lapses_at_ms,
+                        "state": entry.state.as_str(),
                     }),
                 )
             })
@@ -138,6 +169,20 @@ impl WaitingLedger {
         self.codes.len() != before
     }
 
+    /// Marks `code_id` revoked when `inviter_key`, the person whose refusal arrived, is the
+    /// inviter this device redeemed it from. Returns whether a waiting code changed.
+    pub(crate) fn mark_revoked(&mut self, code_id: &str, inviter_key: &str) -> bool {
+        match self.codes.get_mut(code_id) {
+            Some(entry)
+                if entry.inviter_key == inviter_key && entry.state == WaitingState::Waiting =>
+            {
+                entry.state = WaitingState::Revoked;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The codes still waiting at `now_ms`, soonest to lapse last.
     pub(crate) fn views(&self, now_ms: i64) -> Vec<WaitingCodeView> {
         let mut listed: Vec<(&String, &WaitingEntry)> = self
@@ -156,6 +201,7 @@ impl WaitingLedger {
                     inviter_name: entry.inviter_name.clone(),
                     verification_code: key.verification_code(),
                     known_invitation_ids: entry.known_invitation_ids.clone(),
+                    state: entry.state,
                 })
             })
             .collect()
@@ -164,7 +210,7 @@ impl WaitingLedger {
 
 fn parse_entry(value: &Value) -> Option<WaitingEntry> {
     let record = value.as_object()?;
-    if record.len() != 4 {
+    if record.len() != 5 {
         return None;
     }
     let inviter_key = record.get("inviterKey")?.as_str()?;
@@ -193,6 +239,7 @@ fn parse_entry(value: &Value) -> Option<WaitingEntry> {
         inviter_name,
         known_invitation_ids,
         lapses_at_ms: record.get("lapsesAtMs")?.as_i64()?,
+        state: WaitingState::parse(record.get("state")?.as_str()?)?,
     })
 }
 
@@ -223,6 +270,7 @@ pub(crate) fn entry_for(
         inviter_name,
         known_invitation_ids,
         lapses_at_ms: now_ms.saturating_add(MAX_INVITATION_LIFETIME_MS),
+        state: WaitingState::Waiting,
     }
 }
 
@@ -295,7 +343,24 @@ mod tests {
             inviter_name: Some("Alice".to_string()),
             known_invitation_ids: vec!["a".repeat(32)],
             lapses_at_ms,
+            state: WaitingState::Waiting,
         }
+    }
+
+    #[test]
+    fn only_the_inviter_of_a_waiting_code_marks_it_revoked() {
+        let mut ledger = WaitingLedger::default();
+        ledger.record(code_id('1'), entry(1, NOW + 10), NOW);
+        assert!(!ledger.mark_revoked(&code_id('1'), &key(2)));
+        assert!(!ledger.mark_revoked(&code_id('2'), &key(1)));
+        assert_eq!(ledger.views(NOW)[0].state, WaitingState::Waiting);
+        assert!(ledger.mark_revoked(&code_id('1'), &key(1)));
+        assert!(!ledger.mark_revoked(&code_id('1'), &key(1)));
+        let restored = WaitingLedger::parse(Some(&ledger.to_value()));
+        assert_eq!(restored, ledger);
+        assert_eq!(restored.views(NOW)[0].state, WaitingState::Revoked);
+        assert!(restored.holds(&code_id('1'), NOW));
+        assert!(restored.views(NOW + 10).is_empty());
     }
 
     fn code_id(byte: char) -> String {
@@ -353,21 +418,24 @@ mod tests {
 
     #[test]
     fn a_malformed_foreign_or_oversized_stored_entry_reads_as_empty() {
-        let good = json!({ "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5 });
+        let good = json!({ "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" });
         let oversized_known: Vec<String> = (0..=MAX_KNOWN_INVITATIONS)
             .map(|index| format!("{index:032x}"))
             .collect();
         for value in [
             json!(null),
-            json!({ "version": 2, "codes": {} }),
-            json!({ "version": 1, "codes": {}, "extra": true }),
-            json!({ "version": 1, "codes": { "xyz": good } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5 } } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5 } } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5 } } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5 } } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5" } } }),
-            json!({ "version": 1, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
+            json!({ "version": 1, "codes": {} }),
+            json!({ "version": 2, "codes": {}, "extra": true }),
+            json!({ "version": 2, "codes": { "xyz": good } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5", "state": "waiting" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting", "extra": 1 } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "declined" } } }),
+            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": 1 } } }),
         ] {
             assert_eq!(
                 WaitingLedger::parse(Some(&value)),
@@ -378,9 +446,9 @@ mod tests {
         let many: Map<String, Value> = (0..=MAX_WAITING)
             .map(|index| (format!("{index:032x}"), good.clone()))
             .collect();
-        let value = json!({ "version": 1, "codes": many });
+        let value = json!({ "version": 2, "codes": many });
         assert_eq!(WaitingLedger::parse(Some(&value)), WaitingLedger::default());
-        let valid = json!({ "version": 1, "codes": { code_id('1'): good } });
+        let valid = json!({ "version": 2, "codes": { code_id('1'): good } });
         assert_eq!(WaitingLedger::parse(Some(&valid)).codes.len(), 1);
     }
 }

@@ -106,6 +106,7 @@ async fn receive(pool: &SqlitePool, seed: u8, message: &MailboxMessage, now_ms: 
     };
     let runtime = SyncRuntime::default();
     let scopes = ShareableScopes::released();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let context = PassContext {
         pool,
         identity: &identity,
@@ -113,6 +114,7 @@ async fn receive(pool: &SqlitePool, seed: u8, message: &MailboxMessage, now_ms: 
         runtime: &runtime,
         device_id: "this.desktop",
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: at(now_ms),
     };
     match message.kind {
@@ -335,6 +337,7 @@ async fn an_accepted_offer_stays_until_the_sync_service_reports_it_past_its_expi
     };
     let runtime = SyncRuntime::default();
     let scopes = ShareableScopes::released();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let pass_at = |now_ms| PassContext {
         pool: &owner_pool,
         identity: &identity,
@@ -342,6 +345,7 @@ async fn an_accepted_offer_stays_until_the_sync_service_reports_it_past_its_expi
         runtime: &runtime,
         device_id: "this.desktop",
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: at(now_ms),
     };
     let lapsed = offer.expires_at_ms + 1;

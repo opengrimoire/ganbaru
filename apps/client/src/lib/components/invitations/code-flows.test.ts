@@ -95,19 +95,19 @@ describe("stillWaiting", () => {
   }
 
   it("keeps a code waiting while only invitations listed at redeem time exist", () => {
-    const waiting = [{ result: ANA, knownInvitationIds: ["old"] }];
+    const waiting = [{ result: ANA, knownInvitationIds: ["old"], state: "waiting" as const }];
     expect(stillWaiting(waiting, [received("old", "declined")])).toEqual(waiting);
     expect(stillWaiting(waiting, [received("old", "declined"), received("new", "pending")])).toEqual([]);
   });
 
   it("counts only an open invitation when nothing was listed at redeem time", () => {
-    const waiting = [{ result: ANA, knownInvitationIds: null }];
+    const waiting = [{ result: ANA, knownInvitationIds: null, state: "waiting" as const }];
     expect(stillWaiting(waiting, [received("old", "declined")])).toEqual(waiting);
     expect(stillWaiting(waiting, [received("new", "pending")])).toEqual([]);
   });
 
   it("ignores invitations from someone else", () => {
-    const waiting = [{ result: ANA, knownInvitationIds: [] }];
+    const waiting = [{ result: ANA, knownInvitationIds: [], state: "waiting" as const }];
     expect(stillWaiting(waiting, [{ ...received("x", "pending"), inviterKey: "bob" }])).toEqual(waiting);
   });
 });

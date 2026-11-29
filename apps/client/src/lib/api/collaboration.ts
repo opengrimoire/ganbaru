@@ -921,12 +921,17 @@ export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
 const MAX_WAITING_CODES = 64;
 const MAX_KNOWN_INVITATIONS = 64;
 
+/** Where a redeemed code stands: still waiting, or revoked by its inviter so no approval follows. */
+export const WAITING_REDEMPTION_STATES = ["waiting", "revoked"] as const;
+export type WaitingRedemptionState = (typeof WAITING_REDEMPTION_STATES)[number];
+
 /** A code this device redeemed that waits for the inviter's approval, kept across restarts until it lapses or is removed. */
 export interface WaitingRedemption {
   codeId: string;
   result: RedeemedCode;
   /** Invitations from the inviter already listed when the code was redeemed; a new one ends the wait. */
   knownInvitationIds: string[];
+  state: WaitingRedemptionState;
 }
 
 function readWaitingRedemption(value: unknown, label: string): WaitingRedemption {
@@ -937,6 +942,7 @@ function readWaitingRedemption(value: unknown, label: string): WaitingRedemption
     codeId: readInvitationId(record.codeId, `${label}.codeId`),
     result: parseRedeemedCode(record),
     knownInvitationIds: known,
+    state: readEnum(record.state, WAITING_REDEMPTION_STATES, `${label}.state`),
   };
 }
 

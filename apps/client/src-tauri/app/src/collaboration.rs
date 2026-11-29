@@ -197,16 +197,35 @@ async fn run_pass<R: Runtime>(
     };
     let device_id = crate::vault::ensure_device_id(app)?;
     let runtime = app.state::<crate::sync::SyncRuntime>();
+    let code_refusals = codes::refusal::CodeRefusals::default();
     let context = pass::PassContext {
         pool: &pool,
         identity: &identity,
         key,
         runtime: runtime.inner(),
         device_id: &device_id,
+        code_refusals: &code_refusals,
         scopes: &ganbaru_collaboration::ShareableScopes::released(),
         now,
     };
-    pass::run(&context, memory).await
+    let outcome = pass::run(&context, memory).await;
+    // Refusals admitted before a failure are applied too: marking a code revoked is idempotent,
+    // and a redelivered refusal finds the code already marked.
+    let revoked =
+        codes::refusal::apply_code_refusals(app, &code_refusals.take(), now.timestamp_millis())
+            .unwrap_or_else(|error| {
+                eprintln!("collaboration: marking revoked codes failed: {error}");
+                false
+            });
+    match outcome {
+        Ok(changed) => Ok(changed || revoked),
+        Err(error) => {
+            if revoked {
+                emit_changed(app);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Tells every window that collaboration state changed.

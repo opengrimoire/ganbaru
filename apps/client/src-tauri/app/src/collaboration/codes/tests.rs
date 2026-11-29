@@ -175,6 +175,7 @@ async fn receive_as(
     };
     let runtime = SyncRuntime::default();
     let scopes = ShareableScopes::released();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let context = PassContext {
         pool,
         identity: &identity,
@@ -182,6 +183,7 @@ async fn receive_as(
         runtime: &runtime,
         device_id,
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: at(now_ms),
     };
     receive_redemption(&context, message).await.unwrap()
@@ -781,6 +783,7 @@ async fn the_pass_redelivers_nothing_it_cannot_and_forgets_ended_invitations() {
     };
     let runtime = SyncRuntime::default();
     let scopes = ShareableScopes::released();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let expires = approved.invitation.invitation.expires_at_ms;
     let context = PassContext {
         pool: &pool,
@@ -789,6 +792,7 @@ async fn the_pass_redelivers_nothing_it_cannot_and_forgets_ended_invitations() {
         runtime: &runtime,
         device_id: DEVICE,
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: at(expires),
     };
     assert!(redeliver_invitations(&context).await.unwrap());
@@ -928,9 +932,10 @@ async fn revoking_a_code_closes_it_and_forgets_its_offer() {
     let unknown = revoke_code(&pool, DEVICE, &unknown_id, NOW).await;
     assert_eq!(unknown.map_err(code), Err("refused"));
 
-    revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
+    let waiting = revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
         .await
         .unwrap();
+    assert!(waiting.is_none(), "nobody redeemed the code yet");
     assert_eq!(load_offer(&pool, &issued.id, NOW + 10).await.unwrap(), None);
     let records = records_store::load(&pool).await.unwrap();
     assert!(matches!(
@@ -949,16 +954,23 @@ async fn revoking_a_code_closes_it_and_forgets_its_offer() {
     let message = redemption_by(&issued, 4, NOW + 1_000);
     assert!(
         !receive_as(&pool, DEVICE, &message, NOW + 1_000).await,
-        "a redemption of a revoked code is dropped"
+        "a redemption of a revoked code is answered, not held"
     );
+    let records = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        records.codes.records().next().unwrap().state,
+        CodeState::Revoked
+    ));
 }
 
 #[tokio::test]
 async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
     let (pool, issued) = redeemed_code().await;
-    revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
+    let waiting = revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
         .await
-        .unwrap();
+        .unwrap()
+        .expect("the redeemer waits for approval");
+    assert_eq!(waiting.card.public_key, key(4).public_key());
     let owner = key(1).public_key();
     let approval = decide(&pool, &owner, DEVICE, &issued.id, true, at(NOW + 3_000));
     assert_eq!(approval.await.map_err(code), Err("refused"));
@@ -970,4 +982,66 @@ async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
         .unwrap();
     let revoked = revoke_code(&pool, DEVICE, &issued.id, NOW + 3_000).await;
     assert_eq!(revoked.map_err(code), Err("refused"));
+}
+
+#[tokio::test]
+async fn a_routed_code_refusal_is_collected_once_with_its_sender() {
+    use super::refusal::{CodeRefusals, ReceivedRefusal, receive_code_refusal};
+    use ganbaru_collaboration::{CodeRefusal, code_refusal_message};
+
+    let pool = migrated_memory_pool().await;
+    let redeemer = key(4);
+    let identity = LocalIdentity {
+        public_key: redeemer.public_key(),
+        card_nonce: Some([7; 16]),
+        card_revision: 1,
+        key: None,
+    };
+    let runtime = SyncRuntime::default();
+    let scopes = ShareableScopes::released();
+    let code_refusals = CodeRefusals::default();
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &redeemer,
+        runtime: &runtime,
+        device_id: DEVICE,
+        code_refusals: &code_refusals,
+        scopes: &scopes,
+        now: at(NOW + 1),
+    };
+    let id = CodeId::from_bytes([0xab; CODE_ID_BYTES]);
+    let message =
+        code_refusal_message(&CodeRefusal { code_id: id }, key(1).public_key(), NOW).unwrap();
+    assert!(!receive_code_refusal(&context, &message).unwrap());
+    assert!(!receive_code_refusal(&context, &message).unwrap());
+    let mut malformed = message.clone();
+    malformed.body.push(0);
+    assert!(!receive_code_refusal(&context, &malformed).unwrap());
+
+    let collected = code_refusals.take();
+    assert_eq!(
+        collected,
+        vec![ReceivedRefusal {
+            code_id: code_id_text(&id),
+            inviter_key: key(1).public_key().to_text(),
+        }]
+    );
+    assert!(code_refusals.take().is_empty());
+
+    let mut ledger = WaitingLedger::default();
+    let mut entry = waiting::entry_for(
+        &records_store::load(&pool).await.unwrap(),
+        &key(2).public_key(),
+        None,
+        NOW,
+    );
+    ledger.record(code_id_text(&id), entry.clone(), NOW);
+    assert!(
+        !ledger.mark_revoked(&collected[0].code_id, &collected[0].inviter_key),
+        "a refusal from someone other than the code's inviter changes nothing"
+    );
+    entry.inviter_key = key(1).public_key().to_text();
+    ledger.record(code_id_text(&id), entry, NOW);
+    assert!(ledger.mark_revoked(&collected[0].code_id, &collected[0].inviter_key));
 }

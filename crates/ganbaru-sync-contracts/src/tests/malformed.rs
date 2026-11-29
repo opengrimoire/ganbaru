@@ -232,6 +232,11 @@ const VERSION_OFFSET: usize = OPERATION_MAGIC.len();
 /// Whether an operation that seals at `sealed` may also be read at `received` with the same
 /// meaning: a writer may sign a later version below the header flags format, whose layout is
 /// unchanged for a value the earlier version expresses, and the signed version byte binds it.
+///
+/// The header flags format is a second encoding too: an operation without flags may be signed
+/// at that version with a zero flags byte. Its header is one byte longer, so a mutation that
+/// only rewrites bytes in place never reaches it, and the oracle need not accept it. It is safe
+/// for the same reason, because the writer signs both the version byte and the flags byte.
 fn same_layout_versions(sealed: u8, received: u8) -> bool {
     sealed <= received && received < GROUP_FORMAT_VERSION
 }

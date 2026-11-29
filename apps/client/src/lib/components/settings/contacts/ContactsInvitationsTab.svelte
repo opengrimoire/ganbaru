@@ -59,7 +59,7 @@
   const receivedTransfers = $derived(data === null ? [] : openReceivedTransfers(data.transfers, invitations.now));
   const sent = $derived(data === null ? [] : sentTransfers(data.transfers));
   /** Codes entered here whose invitation has not arrived; a new invitation from that inviter replaces its entry. */
-  const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map((entry) => entry.result));
+  const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map(({ result, state }) => ({ ...result, state })));
   const receivedCount = $derived((sections?.offered.length ?? 0) + receivedTransfers.length);
   const sentCount = $derived(sentAttentionCount(data?.approvals ?? []));
   const receivedEmpty = $derived(
@@ -357,8 +357,14 @@
             {#each waiting as entry (entry.inviterKey)}
               {@const name = entry.inviterName ?? t("collaboration.inbox.approvals.unknownPerson")}
               <MemberRow
-                name={entry.inviterName === null ? t("collaboration.inbox.redeem.waitingUnknown") : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
-                detail={t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
+                name={entry.state === "revoked"
+                  ? t("collaboration.inbox.redeem.revoked")
+                  : entry.inviterName === null
+                    ? t("collaboration.inbox.redeem.waitingUnknown")
+                    : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
+                detail={entry.state === "revoked"
+                  ? t("collaboration.inbox.redeem.revokedHint", entry.inviterName ?? t("collaboration.inbox.redeem.unknownInviter"))
+                  : t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
                 stacked
               >
                 {#snippet avatar()}<SharePersonAvatar personKey={entry.inviterKey} {name} hue={keyHue(entry.inviterKey)} size={AVATAR_SIZE} />{/snippet}

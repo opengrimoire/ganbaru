@@ -58,7 +58,7 @@ async function readWaiting(): Promise<void> {
   try {
     const listed = await emptyOffDesktop(listWaitingRedemptions());
     if (number !== waitingRead) return;
-    waiting = listed.map(({ result, knownInvitationIds }) => ({ result, knownInvitationIds }));
+    waiting = listed.map(({ result, knownInvitationIds, state }) => ({ result, knownInvitationIds, state }));
   } catch (error) {
     // The list on screen stays; the next redeem or removal reads it again.
     console.warn("[invitation codes] reading the waiting codes failed:", error);

@@ -2,12 +2,14 @@
 
 use super::fixtures::{DAY, NOW, card, person};
 use crate::code::{
-    CODE_TEXT_PREFIX, CodeBook, CodeState, InvitationCode, IssuedCode, MAX_CODE_BYTES,
-    MAX_REDEMPTION_BYTES, Redemption,
+    CODE_REFUSAL_BYTES, CODE_TEXT_PREFIX, CODE_VERSION, CodeBook, CodeRefusal, CodeState,
+    InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, Redemption,
 };
 use crate::error::CollaborationError;
 use crate::limits::{MAX_INVITATION_LIFETIME_MS, MAX_OPEN_CODES};
-use crate::message::{read_redemption, redemption_message};
+use crate::message::{
+    code_refusal_message, read_code_refusal, read_redemption, redemption_message,
+};
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
 
@@ -200,6 +202,103 @@ fn expired_revoked_and_unknown_codes_cannot_be_redeemed() {
         empty.redeem(&redemption, NOW + 2).err(),
         Some(CollaborationError::Unknown)
     );
+}
+
+#[test]
+fn revoking_a_redeemed_code_names_the_waiting_redeemer() {
+    let mut parties = parties();
+    let redemption = redemption(&parties, &parties.code);
+    let unredeemed = parties
+        .book
+        .issue(&card(&parties.inviter, false), &parties.inviter, DAY, NOW)
+        .unwrap();
+    assert_eq!(parties.book.revoke(&unredeemed.id), Ok(None));
+    parties.book.redeem(&redemption, NOW + 2).unwrap();
+    let waiting = parties.book.revoke(&parties.code.id).unwrap().unwrap();
+    assert_eq!(waiting.card.public_key, parties.redeemer.public_key());
+    assert_eq!(
+        parties.book.revoke(&parties.code.id),
+        Err(CollaborationError::NotPending)
+    );
+}
+
+#[test]
+fn only_a_holder_of_a_revoked_code_is_answered_with_a_refusal() {
+    let mut parties = parties();
+    let redemption = redemption(&parties, &parties.code);
+    assert!(!parties.book.answers_revoked(&redemption));
+    parties.book.revoke(&parties.code.id).unwrap();
+    assert!(parties.book.answers_revoked(&redemption));
+
+    let mut guessed = redemption.clone();
+    guessed.token[0] ^= 1;
+    assert!(!parties.book.answers_revoked(&guessed));
+    let mut elsewhere = redemption.clone();
+    elsewhere.inviter = person().public_key();
+    assert!(!parties.book.answers_revoked(&elsewhere));
+    let mut own = redemption.clone();
+    own.redeemer_card = card(&parties.inviter, false);
+    assert!(!parties.book.answers_revoked(&own));
+    assert!(!CodeBook::new().answers_revoked(&redemption));
+
+    let mut redeemed = CodeBook::new();
+    let code = redeemed
+        .issue(&card(&parties.inviter, false), &parties.inviter, DAY, NOW)
+        .unwrap();
+    let pending = Redemption::create(
+        &code,
+        &card(&parties.redeemer, false),
+        &parties.redeemer,
+        NOW + 1,
+    )
+    .unwrap();
+    redeemed.redeem(&pending, NOW + 2).unwrap();
+    assert!(!redeemed.answers_revoked(&pending));
+}
+
+#[test]
+fn a_code_refusal_travels_from_the_inviter_with_a_fixed_body() {
+    let parties = parties();
+    let refusal = CodeRefusal {
+        code_id: parties.code.id,
+    };
+    let bytes = refusal.encode();
+    assert_eq!(bytes.len(), CODE_REFUSAL_BYTES);
+    assert_eq!(CodeRefusal::decode(&bytes), Ok(refusal));
+
+    let message = code_refusal_message(&refusal, parties.inviter.public_key(), NOW).unwrap();
+    assert_eq!(message.kind, MailboxMessageKind::CodeRefusal);
+    assert_eq!(message.sender, parties.inviter.public_key());
+    assert_eq!(read_code_refusal(&message, NOW + 1), Ok(refusal));
+    assert_eq!(
+        read_code_refusal(&message, message.expires_at_ms).err(),
+        Some(CollaborationError::Mailbox(MailboxError::Expired))
+    );
+    let mut mislabeled = message.clone();
+    mislabeled.kind = MailboxMessageKind::CodeRedemption;
+    assert_eq!(
+        read_code_refusal(&mislabeled, NOW + 1).err(),
+        Some(CollaborationError::Mailbox(MailboxError::UnsupportedKind(
+            MailboxMessageKind::CodeRedemption
+        )))
+    );
+
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(CodeRefusal::decode(&trailing).is_err());
+    assert!(CodeRefusal::decode(&bytes[..bytes.len() - 1]).is_err());
+    assert!(CodeRefusal::decode(&[]).is_err());
+    let mut version = bytes.clone();
+    version[0] = CODE_VERSION + 1;
+    assert_eq!(
+        CodeRefusal::decode(&version),
+        Err(CollaborationError::Version)
+    );
+    for reason in [0, 2, u8::MAX] {
+        let mut unknown = bytes.clone();
+        unknown[CODE_REFUSAL_BYTES - 1] = reason;
+        assert!(CodeRefusal::decode(&unknown).is_err());
+    }
 }
 
 #[test]

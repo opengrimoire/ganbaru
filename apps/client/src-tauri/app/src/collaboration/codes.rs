@@ -432,28 +432,29 @@ pub(super) async fn scope_codes(
 }
 
 /// Revokes code `id`, which this device issued, while it waits for a redemption or for
-/// approval, and forgets its offer. A redemption that arrives later finds a revoked code and
-/// is dropped. An approved code is not revoked here: the invitation it led to is withdrawn
-/// from the scope's access view like any other.
+/// approval, and forgets its offer. Returns the card of the redeemer that was waiting for
+/// approval, who is told the code was revoked. A redemption that arrives later finds a revoked
+/// code and is answered the same way. An approved code is not revoked here: the invitation it
+/// led to is withdrawn from the scope's access view like any other.
 pub(super) async fn revoke_code(
     pool: &SqlitePool,
     device_id: &str,
     id: &CodeId,
     now_ms: i64,
-) -> Result<(), CollaborationError> {
+) -> Result<Option<SignedCard>, CollaborationError> {
     let mut records = records_store::load(pool).await?;
     if !records.issued_code_here(id, device_id) {
         return Err(CollaborationError::Refused(
             "the code is unknown or was issued on another device".to_string(),
         ));
     }
-    records
+    let redeemer = records
         .codes
         .revoke(id)
         .map_err(|_| CollaborationError::Refused("the code is no longer outstanding".into()))?;
     save_code_state(pool, &records, id, device_id).await?;
     drop_offer(pool, id, now_ms).await?;
-    Ok(())
+    Ok(redeemer)
 }
 
 /// Saves `records` and refuses unless the row of code `id` was written, so the effect the new
@@ -652,8 +653,9 @@ pub(super) async fn redeem_code(
 }
 
 /// Takes a redemption of a code this device issued and holds it for the person's approval. A
-/// redemption from a blocked sender, of a code issued elsewhere or with no kept offer, or one
-/// the code book refuses is logged and dropped.
+/// redemption of a code this device revoked is answered with a refusal when it presents the
+/// code's token. A redemption from a blocked sender, of a code issued elsewhere or with no kept
+/// offer, or one the code book refuses is logged and dropped.
 pub(super) async fn receive_redemption(
     context: &PassContext<'_>,
     message: &MailboxMessage,
@@ -677,6 +679,14 @@ pub(super) async fn receive_redemption(
     let id = redemption.code_id;
     if !records.issued_code_here(&id, context.device_id) {
         eprintln!("collaboration: the redeemed code was not issued on this device");
+        return Ok(false);
+    }
+    if records.codes.answers_revoked(&redemption) {
+        context.code_refusals.queue(
+            id,
+            &redemption.redeemer_card,
+            refusal::RefusalCause::LateRedemption,
+        );
         return Ok(false);
     }
     if load_offer(context.pool, &id, now_ms).await?.is_none() {
@@ -1060,13 +1070,22 @@ pub async fn collaboration_scope_codes<R: Runtime>(
 #[tauri::command]
 pub async fn collaboration_revoke_code<R: Runtime>(
     app: AppHandle<R>,
+    pass: State<'_, CollaborationPass>,
     request: RevokeCodeRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
     let device_id = own_device_id(&app)?;
-    revoke_code(&pool, &device_id, &id, Utc::now().timestamp_millis()).await?;
+    let now_ms = Utc::now().timestamp_millis();
+    let redeemer = revoke_code(&pool, &device_id, &id, now_ms).await?;
     emit_changed(&app);
+    if let Some(redeemer) = redeemer {
+        // The next mailbox pass sends the refusal, so Revoke never waits on the redeemer's
+        // relay.
+        pass.code_refusals
+            .queue(id, &redeemer, refusal::RefusalCause::Revoked);
+        pass.wake();
+    }
     Ok(())
 }
 
@@ -1179,5 +1198,6 @@ pub async fn collaboration_approve<R: Runtime>(
     }))
 }
 
+pub(crate) mod refusal;
 #[cfg(test)]
 mod tests;

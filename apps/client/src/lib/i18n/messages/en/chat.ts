@@ -640,6 +640,7 @@ export const chat = {
     queueOrSteerTooltip: (queueShortcut: string, steerShortcut: string) => `Queue (${queueShortcut})\nSteer (${steerShortcut})`,
     attachImages: "Attach images",
     insertEmoji: "Insert emoji",
+    viewOnly: "You can view this channel but can't post in it",
     imagePickerTitle: "Choose Chat images",
     removeAttachment: (name: string) => `Remove ${name}`,
     previewAttachment: (name: string) => `Preview ${name}`,

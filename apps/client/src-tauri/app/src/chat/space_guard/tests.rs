@@ -406,6 +406,7 @@ const ORGANIZATIONAL_MODULES: &[&str] = &[
     "chat::organization",
     "chat::organization::access",
     "chat::organization::direct",
+    "chat::organization::notices",
 ];
 
 /// Commands that write rows a shared space holds, each with the function that guards it: the
@@ -455,6 +456,8 @@ const UNGUARDED: &[&str] = &[
     "chat_read_channel",
     "chat_read_local_participant_id",
     "chat_set_channel_read",
+    "chat_set_direct_conversation_read",
+    "chat_list_personal_notices",
     "chat_conflicts",
     "chat_list_assignment_targets",
     "chat_preview_channel_membership_removal",

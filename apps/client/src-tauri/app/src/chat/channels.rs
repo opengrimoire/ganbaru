@@ -508,6 +508,37 @@ pub(crate) async fn mark_conversation_read(
     Ok(())
 }
 
+/// Counts the root messages of conversation `conversation_id` that another author posted past
+/// the read cursor of `participant_id`, the same count a channel row carries.
+pub(crate) async fn conversation_unread_count(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    participant_id: &str,
+) -> ChatResult<u32> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_conversation_items item
+         JOIN chat_communication_messages message ON message.item_id = item.id
+         WHERE item.conversation_id = ?1
+           AND item.reply_thread_id IS NULL
+           AND item.item_kind = 'message'
+           AND message.deleted_at IS NULL
+           AND message.author_participant_id IS NOT ?2
+           AND NOT EXISTS (
+                SELECT 1 FROM chat_conversation_read_cursors cursor
+                WHERE cursor.conversation_id = item.conversation_id
+                  AND cursor.participant_id = ?2
+                  AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                      >= (item.order_key, item.id)
+           )",
+    )
+    .bind(conversation_id)
+    .bind(participant_id)
+    .fetch_one(pool)
+    .await
+    .map_err(persistence_error)?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 /// Resets a participant's read cursor of a conversation to nothing read.
 ///
 /// This is the one write that moves a cursor backward. Sync merges read cursors as a maximum,

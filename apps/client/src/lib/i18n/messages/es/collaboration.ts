@@ -167,7 +167,7 @@ export const collaboration = {
       confirm: "¿Revocar este código?",
       confirmMessage: "Nadie podrá usarlo para unirse después de esto.",
     },
-    desktopOnly: "Continúa en una computadora para compartir esto o cambiar quién tiene acceso",
+    desktopOnly: "Invita a personas o cambia su acceso en una computadora",
     /** Why a private item can't be shared from here, shown before anything is asked. */
     block: {
       not_shareable: "Este elemento no se puede compartir",
@@ -360,6 +360,33 @@ export const collaboration = {
     readyHidden: "Un elemento compartido está listo",
     hiddenBody: "Abre tus invitaciones para verla",
     open: "Abrir",
+  },
+  agentGrants: {
+    heading: "Agentes a los que otros pueden pedir trabajo",
+    description: (item: string) => `Las personas con acceso a ${item} pueden pedir trabajo a tus agentes en todo su contenido, hasta el nivel que permitas.`,
+    descriptionUnnamed: "Las personas con acceso a este elemento compartido pueden pedir trabajo a tus agentes en todo su contenido, hasta el nivel que permitas.",
+    loading: "Cargando acceso de agentes",
+    loadFailed: "No se pudo cargar el acceso de agentes",
+    rereadFailed: "No se pudo actualizar el acceso de agentes",
+    block: {
+      pending: "Podrás dejar que otros pidan trabajo a tus agentes cuando termine de compartirse.",
+      notMember: "Solo las personas con acceso pueden dejar que otros pidan trabajo a sus agentes aquí.",
+    },
+    noAgents: "Agrega un agente para que otros puedan pedirle trabajo.",
+    openSettings: "Abrir ajustes de agentes",
+    notOffered: "Nadie más puede pedirle trabajo a este agente todavía.",
+    capReached: "Ya ofreces la mayor cantidad de agentes que admite un elemento compartido.",
+    everyone: "Todos con acceso",
+    standing: {
+      pending: "Invitación pendiente",
+      expired: "Acceso terminado",
+      removed: "Eliminado",
+      unlisted: "Ya no tiene acceso",
+    },
+    allow: "Permitir a alguien",
+    allowLabel: (agent: string) => `Permitir que alguien le pida trabajo a ${agent}`,
+    ceilingLabel: (person: string, agent: string) => `Qué puede pedirle ${person} a ${agent}`,
+    revoke: (person: string, agent: string) => `Dejar de permitir que ${person} le pida trabajo a ${agent}`,
   },
   privateChat: {
     section: "Privado",

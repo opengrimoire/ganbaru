@@ -80,3 +80,39 @@ describe("agent grants client", () => {
     expect(() => parsePublishedAgents(Array(MAX_PUBLISHED_AGENTS_PER_PERSON + 1).fill(agent))).toThrow();
   });
 });
+
+describe("agent access read", () => {
+  const shared = {
+    home: "shared",
+    spaceId: "ab".repeat(16),
+    spaceTitle: "Garden",
+    canManage: true,
+    published: [agent],
+    members: [{ personKey: "key-a", personId: member, name: "Ana", hue: 10, status: "active", isSelf: false }],
+  };
+
+  it("reads a channel or a scope with exactly one of them named", async () => {
+    const { loadAgentAccess } = await import("./agent-grants");
+    invokeMock.mockResolvedValue(shared);
+    expect((await loadAgentAccess({ kind: "channel", channelId: "channel:a" })).members[0]?.name).toBe("Ana");
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_agent_access", { request: { channelId: "channel:a" } });
+    await loadAgentAccess({ kind: "scope", scope: { kind: "project", rootKey: "project:a" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_agent_access", { request: { scope: { kind: "project", rootKey: "project:a" } } });
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("reads a personal home that lists nothing", async () => {
+    const { parseAgentAccess } = await import("./agent-grants");
+    expect(parseAgentAccess({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }).home).toBe("personal");
+  });
+
+  it.each([
+    ["a shared home without its space", { ...shared, spaceId: null }],
+    ["a pending home that lists agents", { ...shared, home: "pending", spaceId: null, spaceTitle: null, canManage: false, members: [] }],
+    ["a member without a person id", { ...shared, members: [{ ...shared.members[0], personId: "ana" }] }],
+    ["an unknown member status", { ...shared, members: [{ ...shared.members[0], status: "left" }] }],
+  ])("refuses %s", async (_label, value) => {
+    const { parseAgentAccess } = await import("./agent-grants");
+    expect(() => parseAgentAccess(value)).toThrow();
+  });
+});

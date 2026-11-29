@@ -161,7 +161,7 @@ export const collaboration = {
       confirm: "Revoke this code?",
       confirmMessage: "Nobody can use it to join after this.",
     },
-    desktopOnly: "Continue on a computer to share this or change who has access",
+    desktopOnly: "Invite people or change their access on a computer",
     /** Why a private item can't be shared from here, shown before anything is asked. */
     block: {
       not_shareable: "This item can't be shared",
@@ -357,6 +357,34 @@ export const collaboration = {
     readyHidden: "A shared item is ready",
     hiddenBody: "Open your invitations to see it",
     open: "Open",
+  },
+  /** Who may ask this person's agents for work in a shared item. */
+  agentGrants: {
+    heading: "Agents others can ask",
+    description: (item: string) => `People with access to ${item} can ask your agents for work in all of it, up to the level you allow.`,
+    descriptionUnnamed: "People with access to this shared item can ask your agents for work in all of it, up to the level you allow.",
+    loading: "Loading agent access",
+    loadFailed: "Couldn't load agent access",
+    rereadFailed: "Couldn't refresh agent access",
+    block: {
+      pending: "You can let others ask your agents once sharing finishes.",
+      notMember: "Only people with access can let others ask their agents here.",
+    },
+    noAgents: "Add an agent to let others ask it for work.",
+    openSettings: "Open agent settings",
+    notOffered: "Nobody else can ask this agent yet.",
+    capReached: "You already offer the most agents one shared item can hold.",
+    everyone: "Everyone with access",
+    standing: {
+      pending: "Invitation pending",
+      expired: "Access ended",
+      removed: "Removed",
+      unlisted: "No longer has access",
+    },
+    allow: "Allow someone",
+    allowLabel: (agent: string) => `Allow someone to ask ${agent}`,
+    ceilingLabel: (person: string, agent: string) => `What ${person} can ask ${agent} to do`,
+    revoke: (person: string, agent: string) => `Stop ${person} asking ${agent}`,
   },
   /** Private channels and direct conversations of a shared project. */
   privateChat: {

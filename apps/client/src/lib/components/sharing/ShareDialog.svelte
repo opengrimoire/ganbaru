@@ -23,6 +23,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
+  import AgentGrantsPanel from "./AgentGrantsPanel.svelte";
   import ShareAccessRow from "./ShareAccessRow.svelte";
   import EarlierShareList from "./EarlierShareList.svelte";
   import ShareFirstShare from "./ShareFirstShare.svelte";
@@ -60,6 +61,8 @@
   const scopeCodes = getScopeCodes();
   /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
   const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
+  /** Items whose people can ask each other's agents for work, so the dialog offers agent grants. */
+  const AGENT_SCOPE_KINDS: ReadonlySet<ScopeRef["kind"]> = new Set(["project", "chat_channel", "chat_conversation"]);
 
   let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
   let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
@@ -396,6 +399,10 @@
           {/each}
         </ul>
       </section>
+
+      {#if access.sharing === "shared" && AGENT_SCOPE_KINDS.has(kind)}
+        <AgentGrantsPanel place={{ kind: "scope", scope: { kind, rootKey } }} headingClass="menu-label -mx-2" onBeforeOpenSettings={onClose} />
+      {/if}
 
       {#if view.showGeneralAccess}
         <section class="flex flex-col gap-0.5" aria-labelledby="share-general-heading">

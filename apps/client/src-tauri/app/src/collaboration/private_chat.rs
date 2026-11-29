@@ -75,6 +75,8 @@ pub struct PrivateConversationView {
     created_by_self: bool,
     /// The people it admits or waits to admit besides the reader.
     people: Vec<PrivatePersonView>,
+    /// Root messages others posted past the reader's own read cursor.
+    unread_count: u32,
 }
 
 /// One person of a private conversation besides the reader.
@@ -268,6 +270,10 @@ pub(super) async fn private_conversations(
         else {
             continue;
         };
+        let unread_count =
+            crate::chat::channels::conversation_unread_count(pool, &conversation_id, &local_id)
+                .await
+                .map_err(|error| CollaborationError::Failed(error.message))?;
         conversations.push(PrivateConversationView {
             kind: if channel_id.is_some() {
                 PrivateKindView::Channel
@@ -279,6 +285,7 @@ pub(super) async fn private_conversations(
             channel_id,
             name,
             state: standing.state,
+            unread_count,
             people: standing
                 .people
                 .iter()

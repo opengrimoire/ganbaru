@@ -159,6 +159,15 @@
     untrack(() => load(target));
   });
 
+  // Leaving a direct conversation rereads the list, so its count reflects the reading done while it was open.
+  let shownDirectConversationId: string | null = null;
+  $effect(() => {
+    const shown = selectedDirectConversationId;
+    const previous = shownDirectConversationId;
+    shownDirectConversationId = shown;
+    if (previous !== null && previous !== shown) untrack(() => load(projectId));
+  });
+
   $effect(() => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
@@ -369,6 +378,7 @@
                 <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenDirect({ conversationId: conversation.conversationId, projectId, title: row.title, standing: directConversationStanding(row) })}>
                   <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
+                  {#if !selected && conversation.unreadCount > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", conversation.unreadCount)} data-direct-unread>{conversation.unreadCount}</span>{/if}
                 </button>
               {/if}
               <span class="explorer-row-trailing private-actions">{@render stateAndActions()}</span>
@@ -421,6 +431,7 @@
   .private-muted { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
   .private-state { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
   .private-actions { opacity: 1; }
+  .unread-count { flex: 0 0 auto; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
   .private-detail { overflow-wrap: anywhere; padding-inline: 2rem 0.5rem; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: 1.4; }
   @media (pointer: coarse) { .private-heading > button, .private-actions > button { min-width: var(--touch-target-min); min-height: var(--touch-target-min); } }
 </style>

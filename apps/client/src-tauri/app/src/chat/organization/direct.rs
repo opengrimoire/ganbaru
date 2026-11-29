@@ -105,6 +105,29 @@ pub async fn chat_post_direct_message(
     post_direct_message(&pool, &device_id, &request).await
 }
 
+/// Marks direct conversation `conversation_id` read up to its latest message for this
+/// device's person. The cursor is personal and never reaches the conversation's shared space.
+#[tauri::command]
+pub async fn chat_set_direct_conversation_read(
+    app: tauri::AppHandle,
+    db_url: String,
+    conversation_id: ChatConversationId,
+) -> ChatResult<()> {
+    let pool = chat_pool(app, db_url).await?;
+    mark_direct_conversation_read(&pool, &conversation_id).await
+}
+
+/// Advances this device's person's read cursor of direct conversation `conversation_id`.
+async fn mark_direct_conversation_read(
+    pool: &SqlitePool,
+    conversation_id: &ChatConversationId,
+) -> ChatResult<()> {
+    read_direct_conversation(pool, conversation_id).await?;
+    let local_id = local_participant_id(pool).await?;
+    let now = now_timestamp()?;
+    crate::chat::channels::mark_conversation_read(pool, conversation_id, &local_id, &now).await
+}
+
 /// Posts `request` from `device_id` once this device's person may comment where the direct
 /// conversation lives.
 async fn post_direct_message(

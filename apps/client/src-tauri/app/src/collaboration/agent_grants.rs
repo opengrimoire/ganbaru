@@ -8,10 +8,13 @@
 //! with `revoked` set, which outranks a concurrent grant when the rows merge.
 
 use super::CollaborationError;
-use super::scoped::parse_person_key;
+use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key};
 use crate::chat::sync::RevocationWake;
-use ganbaru_collaboration::{MemberStatus, members_of_space};
-use ganbaru_contacts::{PersonPublicKey, validate_display_text};
+use ganbaru_chat_contracts::models::ChatErrorCode;
+use ganbaru_collaboration::{
+    MemberStatus, PeopleSources, ScopeState, members_of_space, space_of_scope,
+};
+use ganbaru_contacts::{PersonPublicKey, is_contact_id, validate_display_text};
 use ganbaru_sync::domains::collaboration::{
     GRANT_CEILINGS, GRANTEE_EVERYONE, MAX_MEMBER_NAME_CHARS, MAX_PROVIDER_LABEL_CHARS,
 };
@@ -59,6 +62,8 @@ pub struct SetAgentGrantRequest {
 pub struct RevokeAgentGrantRequest {
     space_id: String,
     agent_id: String,
+    /// A member's person key, the person id a listed grant names, or `everyone`. A person id lets
+    /// a grant to someone the space no longer lists still be revoked.
     grantee: String,
 }
 
@@ -351,7 +356,12 @@ pub(super) async fn revoke_agent_grant(
     now_ms: i64,
 ) -> Result<(), CollaborationError> {
     let space = parse_space(&request.space_id)?;
-    let grantee = Grantee::parse(&request.grantee)?;
+    // Revoking only narrows this person's own rows, so the stored form of a grantee is enough.
+    let stored = if is_contact_id(&request.grantee) {
+        request.grantee.clone()
+    } else {
+        Grantee::parse(&request.grantee)?.stored()
+    };
     let person_id = own.contact_id();
     let space_hex = space.to_hex();
     let mut transaction = pool.begin().await.map_err(write_error)?;
@@ -364,7 +374,7 @@ pub(super) async fn revoke_agent_grant(
     .bind(&space_hex)
     .bind(&person_id)
     .bind(&published_id)
-    .bind(grantee.stored())
+    .bind(&stored)
     .execute(&mut *transaction)
     .await
     .map_err(write_error)?;
@@ -422,6 +432,189 @@ pub(super) async fn agent_grants(
         });
     }
     Ok(views)
+}
+
+/// Where to read agent access: a Chat channel, which lives where its conversation lives, or a
+/// shared scope root. Exactly one is named.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentAccessRequest {
+    channel_id: Option<String>,
+    scope: Option<ScopeRequest>,
+}
+
+/// Where a channel or scope lives, as agent access sees it.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAccessHome {
+    /// The personal space: only this person's agents work there and nothing is granted.
+    Personal,
+    /// The space is still being bound on this device.
+    Pending,
+    /// A shared space.
+    Shared,
+}
+
+/// One person a shared space lists, as a grant editor shows them.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccessMember {
+    /// The person key a grant request names.
+    person_key: String,
+    /// The person id a listed grant names.
+    person_id: String,
+    name: Option<String>,
+    hue: u16,
+    /// `active`, `expired`, `removed`, or `pending`.
+    status: &'static str,
+    is_self: bool,
+}
+
+/// What a grant editor needs for one channel or scope: where it lives, this person's agents
+/// published there with their grants, and the people a grant may name.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccessView {
+    home: AgentAccessHome,
+    /// The shared space, for a shared home.
+    space_id: Option<String>,
+    /// The name of the item the space shares, `None` when this vault holds none.
+    space_title: Option<String>,
+    /// Whether this person holds active access there, which publishing and granting need.
+    can_manage: bool,
+    published: Vec<PublishedAgentView>,
+    members: Vec<AgentAccessMember>,
+}
+
+/// Reads agent access for a channel or a scope.
+#[tauri::command]
+pub async fn collaboration_agent_access<R: Runtime>(
+    app: AppHandle<R>,
+    request: AgentAccessRequest,
+) -> Result<AgentAccessView, CollaborationError> {
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, own_name) = super::scoped::own_person(&app, &pool).await?;
+    let found = access_home(&pool, &request).await?;
+    let now_ms = super::scoped::now_ms();
+    let Some(space) = found else {
+        return Ok(AgentAccessView {
+            home: AgentAccessHome::Personal,
+            space_id: None,
+            space_title: None,
+            can_manage: false,
+            published: Vec::new(),
+            members: Vec::new(),
+        });
+    };
+    let Some(space) = space else {
+        return Ok(AgentAccessView {
+            home: AgentAccessHome::Pending,
+            space_id: None,
+            space_title: None,
+            can_manage: false,
+            published: Vec::new(),
+            members: Vec::new(),
+        });
+    };
+    let sources =
+        super::scoped::people_sources(&pool, own_name.map(|name| (own, name)), Some(space), now_ms)
+            .await
+            .map_err(CollaborationError::Failed)?;
+    agent_access(&pool, &own, space, &sources, now_ms).await
+}
+
+/// The space `request` names: `None` for the personal space, `Some(None)` for one still being
+/// bound, and `Some(Some(space))` for a shared space.
+async fn access_home(
+    pool: &SqlitePool,
+    request: &AgentAccessRequest,
+) -> Result<Option<Option<SpaceId>>, CollaborationError> {
+    match (&request.channel_id, &request.scope) {
+        (Some(channel_id), None) => {
+            let conversation_id: Option<String> =
+                sqlx::query_scalar("SELECT conversation_id FROM chat_channels WHERE id = ?")
+                    .bind(channel_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(read_error)?;
+            let conversation_id =
+                conversation_id.ok_or_else(|| invalid("the channel does not exist"))?;
+            let mut conn = pool.acquire().await.map_err(read_error)?;
+            match crate::chat::space_guard::conversation_home_on(&mut conn, &conversation_id).await
+            {
+                Ok(crate::chat::space_guard::ConversationHome::Personal) => Ok(None),
+                Ok(crate::chat::space_guard::ConversationHome::Shared(space)) => {
+                    Ok(Some(Some(space)))
+                }
+                Err(error) if error.code == ChatErrorCode::Conflict => Ok(Some(None)),
+                Err(error) => Err(CollaborationError::Failed(error.message)),
+            }
+        }
+        (None, Some(scope)) => {
+            let target = ScopeTarget::parse(scope)?;
+            let found = space_of_scope(pool, target.kind, &target.root_key)
+                .await
+                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+            Ok(match found {
+                None => None,
+                Some(found) if found.state == ScopeState::Active => Some(Some(found.space)),
+                Some(_) => Some(None),
+            })
+        }
+        _ => Err(invalid("name exactly one of a channel or a scope")),
+    }
+}
+
+/// Agent access in `space`: this person's published agents with their grants, and every person
+/// the space lists, removed and expired ones included so their grants can still be revoked.
+pub(super) async fn agent_access(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    space: SpaceId,
+    sources: &PeopleSources,
+    now_ms: i64,
+) -> Result<AgentAccessView, CollaborationError> {
+    let listed = members_of_space(pool, &space, now_ms)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let can_manage = listed
+        .iter()
+        .any(|member| member.person == *own && member.status == MemberStatus::Active);
+    let members = listed
+        .iter()
+        .map(|member| {
+            let view = sources.resolve_in(Some(space), &member.person);
+            AgentAccessMember {
+                person_key: member.person.to_text(),
+                person_id: member.person.contact_id(),
+                name: view.name,
+                hue: view.hue,
+                status: member_status_name(member.status),
+                is_self: member.person == *own,
+            }
+        })
+        .collect();
+    let published = agent_grants(pool, own, &space.to_hex()).await?;
+    let space_title = super::scoped::space_title(pool, &space)
+        .await
+        .map_err(CollaborationError::Failed)?;
+    Ok(AgentAccessView {
+        home: AgentAccessHome::Shared,
+        space_id: Some(space.to_hex()),
+        space_title,
+        can_manage,
+        published,
+        members,
+    })
+}
+
+fn member_status_name(status: MemberStatus) -> &'static str {
+    match status {
+        MemberStatus::Active => "active",
+        MemberStatus::Expired => "expired",
+        MemberStatus::Removed => "removed",
+        MemberStatus::Pending => "pending",
+    }
 }
 
 /// The published id of local agent `agent_id`, refused unless this person published it into the

@@ -545,6 +545,16 @@ export async function postChatDirectMessage(request: PostDirectMessageRequest): 
   }));
 }
 
+/**
+ * Marks a direct conversation read up to its newest message for this person. The read cursor stays on this person's
+ * devices and never reaches the other person.
+ *
+ * @param conversationId - The direct conversation, which must be of the direct message kind.
+ */
+export async function setChatDirectConversationRead(conversationId: ChatConversationId): Promise<void> {
+  await invoke("chat_set_direct_conversation_read", { dbUrl: await ensureDbUrl(), conversationId });
+}
+
 export async function readChatReplyThreadPage(
   replyThreadId: ChatReplyThreadId,
   cursor: string | null = null,

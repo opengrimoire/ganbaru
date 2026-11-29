@@ -314,6 +314,42 @@ async fn a_grant_names_a_member_or_everyone_and_a_revoke_keeps_the_row() {
 }
 
 #[tokio::test]
+async fn a_grant_revokes_by_the_person_id_it_lists() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    local_agent(&pool, AGENT).await;
+    let owner = person(1);
+    publish_agent(&pool, &owner, &publish(AGENT, "Helper"), NOW)
+        .await
+        .unwrap();
+    set_agent_grant(&pool, &owner, &grant(&person(2).to_text(), "talk"), NOW)
+        .await
+        .unwrap();
+    let listed = agent_grants(&pool, &owner, &space().to_hex())
+        .await
+        .unwrap();
+    revoke_agent_grant(
+        &pool,
+        &owner,
+        &RevokeAgentGrantRequest {
+            space_id: space().to_hex(),
+            agent_id: AGENT.to_string(),
+            grantee: listed[0].grants[0].grantee.clone(),
+        },
+        NOW,
+    )
+    .await
+    .unwrap();
+    let listed = agent_grants(&pool, &owner, &space().to_hex())
+        .await
+        .unwrap();
+    assert!(
+        listed[0].grants.is_empty(),
+        "a grant to someone the space no longer lists stays revocable"
+    );
+}
+
+#[tokio::test]
 async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
     let pool = migrated_memory_pool().await;
     shared_space(&pool).await;
@@ -359,4 +395,53 @@ async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn agent_access_lists_every_listed_person_with_their_standing_and_own_grants() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    local_agent(&pool, AGENT).await;
+    publish_agent(&pool, &person(1), &publish(AGENT, "Helper"), NOW)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES ('p1', 'Garden')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', 'p1', ?, 'active', 1)",
+    )
+    .bind(space().as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let sources = PeopleSources::default();
+    let view = agent_access(&pool, &person(1), space(), &sources, NOW)
+        .await
+        .unwrap();
+    assert!(view.can_manage);
+    assert_eq!(view.home, AgentAccessHome::Shared);
+    assert_eq!(view.space_title.as_deref(), Some("Garden"));
+    assert_eq!(view.published.len(), 1);
+    let mut statuses: Vec<(String, &str, bool)> = view
+        .members
+        .iter()
+        .map(|member| (member.person_id.clone(), member.status, member.is_self))
+        .collect();
+    statuses.sort();
+    let mut expected = vec![
+        (person(1).contact_id(), "active", true),
+        (person(2).contact_id(), "active", false),
+        (person(3).contact_id(), "removed", false),
+    ];
+    expected.sort();
+    assert_eq!(statuses, expected);
+
+    let removed = agent_access(&pool, &person(3), space(), &sources, NOW)
+        .await
+        .unwrap();
+    assert!(!removed.can_manage);
+    assert!(removed.published.is_empty());
 }

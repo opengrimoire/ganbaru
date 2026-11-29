@@ -1364,6 +1364,42 @@ pub struct ChatSharedAuthorRead {
     /// The name this device knows for that participant: a contact's own name first, then the
     /// name the person or agent published in the space. `None` when neither is known.
     pub display_name: Option<String>,
+    /// Whether the author is a person or a person's published agent.
+    pub kind: ChatSharedAuthorKind,
+    /// The public key text of the person, or of the agent's owner, when this device knows it.
+    pub person_key: Option<String>,
+    /// The hue the person or published agent shows in, 0 to 359.
+    pub hue: Option<u16>,
+    /// The name of a published agent's owner, as this device knows the owner.
+    pub owner_name: Option<String>,
+    /// Whether the author is the local person or one of the local person's published agents.
+    pub is_self: bool,
+    /// Whether the person, or the agent's owner, still holds access to the space.
+    pub standing: ChatSharedAuthorStanding,
+}
+
+/// The kind of participant the signed log binds as a shared message's author.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatSharedAuthorKind {
+    /// No creating writer is known on this device.
+    Unknown,
+    /// A person.
+    Person,
+    /// A person's published agent.
+    PublishedAgent,
+}
+
+/// Whether a shared message's author, or the owner of an authoring agent, is still a member.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatSharedAuthorStanding {
+    /// The person holds live access to the space.
+    Member,
+    /// The person was removed, their access ended, or they are not listed in the space.
+    Left,
+    /// This device does not know who the author is.
+    Unknown,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

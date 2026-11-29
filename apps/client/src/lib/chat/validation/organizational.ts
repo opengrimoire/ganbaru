@@ -28,6 +28,8 @@ import {
   CHAT_AGENT_ACCESS_LEVELS,
   CHAT_AGENT_ACCESS_SOURCES,
   CHAT_EFFECTIVE_AGENT_ACCESS_LEVELS,
+  CHAT_SHARED_AUTHOR_KINDS,
+  CHAT_SHARED_AUTHOR_STANDINGS,
   INTERACTION_MODES,
   type ChatAgentRunRead,
   type ChatAssignmentInputRead,
@@ -828,7 +830,22 @@ function parseChatSharedAuthor(value: unknown, label: string): ChatSharedAuthorR
   return {
     participantId: readNullable(record.participantId, `${label}.participantId`, readIdentifier),
     displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+    kind: readEnum(record.kind, CHAT_SHARED_AUTHOR_KINDS, `${label}.kind`),
+    personKey: readNullable(record.personKey, `${label}.personKey`, readIdentifier),
+    hue: readNullable(record.hue, `${label}.hue`, readSharedAuthorHue),
+    ownerName: readNullable(record.ownerName, `${label}.ownerName`, readString),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+    standing: readEnum(record.standing, CHAT_SHARED_AUTHOR_STANDINGS, `${label}.standing`),
   };
+}
+
+/** Most hues a shared author shows in, one per degree of the color wheel. */
+const SHARED_AUTHOR_HUES = 360;
+
+function readSharedAuthorHue(value: unknown, label: string): number {
+  const hue = readNonNegativeSafeInteger(value, label);
+  if (hue >= SHARED_AUTHOR_HUES) throw new Error(`${label} must be below ${SHARED_AUTHOR_HUES}`);
+  return hue;
 }
 
 export function parseChatMessage(value: unknown, label = "Chat message"): ChatMessageRead {

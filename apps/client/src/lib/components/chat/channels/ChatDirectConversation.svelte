@@ -3,7 +3,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Lock from "@lucide/svelte/icons/lock";
-  import { postChatDirectMessage, readChatDirectConversationPage } from "$lib/api/chat";
+  import { postChatDirectMessage, readChatDirectConversationPage, setChatDirectConversationRead } from "$lib/api/chat";
   import {
     finishPrivateConversation,
     listPrivateConversations,
@@ -29,6 +29,7 @@
     mergeDirectConversationPage,
     prependDirectConversationPage,
     privateConversationRow,
+    directReadWait,
     type DirectConversationMessages,
   } from "$lib/chat/private-conversations";
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
@@ -129,6 +130,26 @@
     if (feed) feed.scrollTop = feed.scrollHeight;
   }
 
+  /** The conversation whose newest message is not seen yet, marked read once focus returns or the reader reaches it. */
+  let unseen: string | null = null;
+
+  /**
+   * Moves this person's read cursor to the newest message shown once the reader has seen it: in view, in a focused
+   * window. Otherwise it waits, so a message that arrives unseen or below the reader still counts as unread and still
+   * notifies. A failed write only leaves the conversation counted as unread, which the next read retries, so it is
+   * logged rather than shown.
+   */
+  function markRead(conversationId: string, latestInView: boolean): void {
+    if (directReadWait({ focused: document.hasFocus(), latestInView }) !== "none") {
+      unseen = conversationId;
+      return;
+    }
+    unseen = null;
+    setChatDirectConversationRead(conversationId).catch((error: unknown) => {
+      console.error("Marking the direct conversation read failed", error);
+    });
+  }
+
   /** Reads the newest page and keeps the older pages it still reaches. */
   function loadLatest(): void {
     const token = ++nextToken;
@@ -143,6 +164,7 @@
         posting = page.posting;
         latest = { phase: "loaded" };
         if (followEnd) void scrollToEnd();
+        if (page.messages.length > 0) markRead(conversationId, followEnd);
       },
       (error: unknown) => {
         if (latest.phase !== "loading" || latest.token !== token) return;
@@ -330,14 +352,21 @@
       unlisten?.();
     };
   });
+  /** Marks the shown conversation read when the window regains focus or the reader scrolls to its newest message. */
+  function markReadIfSeen(): void {
+    const pending = unseen;
+    if (pending !== null && pending === target.conversationId) markRead(pending, atEnd());
+  }
 </script>
+
+<svelte:window onfocus={markReadIfSeen} />
 
 {#snippet finishAction()}
   <button type="button" class="notice-action-text" disabled={finish.phase === "running"} aria-busy={finish.phase === "running"} onclick={() => { void finishSetup(); }}>{#if finish.phase === "running"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("collaboration.privateChat.resume")}</span></button>
 {/snippet}
 
 <section class="direct-surface" style:--chat-composer-dock-height={`${dockHeight}px`} aria-label={t("collaboration.privateChat.directLabel", target.title)} data-direct-conversation-id={target.conversationId}>
-  <div bind:this={feed} data-mobile-scroll-fade class="direct-feed" role="feed" aria-busy={latest.phase === "loading"}>
+  <div bind:this={feed} data-mobile-scroll-fade class="direct-feed" role="feed" onscroll={markReadIfSeen} aria-busy={latest.phase === "loading"}>
     <div class="feed-canvas">
       {#if latest.phase === "failed"}
         <Notice class="feed-error" message={latest.message} onRetry={loadLatest} />

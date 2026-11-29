@@ -25,6 +25,10 @@
   import ChatPushApprovalsList from "./ChatPushApprovalsList.svelte";
   import ChatRememberedApprovalsList from "./ChatRememberedApprovalsList.svelte";
 
+  type GrantsPanel = typeof import("$lib/components/sharing/AgentGrantsPanel.svelte").default;
+  /** The grant editor loads on demand so a phone's Chat closure stays small; its load failure retries in place. */
+  type GrantsPanelLoad = { phase: "loading" } | { phase: "ready"; component: GrantsPanel } | { phase: "failed" };
+
   /**
    * The Agents section of a channel's details: the access and instructions every agent in the channel works
    * under, each agent with what it does on this device and the model it runs, and the channel's push and remembered approvals. It is
@@ -51,6 +55,19 @@
   let busyAgentId = $state<ChatParticipantId | null>(null);
   let removal = $state<{ agent: ChatAiAgentRead; preview: ChatChannelMembershipRemovalPreview } | null>(null);
   let request = 0;
+  let grantsPanel = $state.raw<GrantsPanelLoad>({ phase: "loading" });
+
+  function loadGrantsPanel(): void {
+    grantsPanel = { phase: "loading" };
+    import("$lib/components/sharing/AgentGrantsPanel.svelte").then(
+      (module) => { grantsPanel = { phase: "ready", component: module.default }; },
+      (error: unknown) => {
+        console.error("Load the agent grants panel failed", error);
+        grantsPanel = { phase: "failed" };
+      },
+    );
+  }
+  loadGrantsPanel();
 
   const rows = $derived.by((): AgentRow[] => {
     const current = settings;
@@ -197,6 +214,12 @@
       </ul>
     {/if}
     {#if rowError}<Notice class="text-panel-detail" message={rowError} copy={false} />{/if}
+
+    {#if grantsPanel.phase === "ready"}
+      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} headingClass="text-panel-detail font-medium text-muted-foreground" quietWhileLoading />
+    {:else if grantsPanel.phase === "failed"}
+      <Notice class="text-panel-detail" message={t("collaboration.agentGrants.loadFailed")} onRetry={loadGrantsPanel} copy={false} />
+    {/if}
 
     {#if settings.pushApprovals.length > 0}
       <div class="grid gap-1">

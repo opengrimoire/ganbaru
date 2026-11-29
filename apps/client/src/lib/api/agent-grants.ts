@@ -1,6 +1,6 @@
-import { readArray, readEnum, readIdentifier, readNonNegativeSafeInteger, readRecord, readString } from "$lib/utils/readers";
+import { readArray, readBoolean, readEnum, readIdentifier, readNonNegativeSafeInteger, readNullable, readRecord, readString } from "$lib/utils/readers";
 import { isPersonId } from "$lib/contacts/person-id";
-import { invokeCollaboration, invokeCollaborationChange } from "./collaboration";
+import { MEMBER_STATUSES, invokeCollaboration, invokeCollaborationChange, type MemberStatus, type ScopeRef } from "./collaboration";
 
 /**
  * Published agents and agent grants of shared spaces. A person publishes their own agents into a space so other members
@@ -112,9 +112,80 @@ export function setAgentGrant(spaceId: string, agentId: string, grantee: string,
   });
 }
 
-/** Revokes the grant of one member (by person key) or everyone; work already granted is not started again. */
+/** Revokes the grant of one person (by person key, or by the person id a listed grant names) or everyone; work already granted is not started again. */
 export function revokeAgentGrant(spaceId: string, agentId: string, grantee: string): Promise<void> {
   return invokeCollaborationChange("collaboration_revoke_agent_grant", () => undefined, {
     request: { spaceId, agentId, grantee },
   });
+}
+
+/** Where a grant editor reads agent access: a Chat channel or a shared scope root. */
+export type AgentAccessPlace = { kind: "channel"; channelId: string } | { kind: "scope"; scope: ScopeRef };
+
+/** Where a channel or scope lives, as agent access sees it. */
+export const AGENT_ACCESS_HOMES = ["personal", "pending", "shared"] as const;
+export type AgentAccessHome = (typeof AGENT_ACCESS_HOMES)[number];
+
+/** One person the space lists, as a grant editor names them. */
+export interface AgentAccessMember {
+  /** The person key a grant request names. */
+  personKey: string;
+  /** The person id a listed grant names. */
+  personId: string;
+  name: string | null;
+  hue: number;
+  status: MemberStatus;
+  isSelf: boolean;
+}
+
+/** Agent access of one channel or scope: where it lives, this person's published agents, and who a grant may name. */
+export interface AgentAccess {
+  home: AgentAccessHome;
+  /** The shared space, for a shared home. */
+  spaceId: string | null;
+  /** The name of the item the space shares, null when this vault holds none. */
+  spaceTitle: string | null;
+  /** Whether this person holds active access there, which publishing and granting need. */
+  canManage: boolean;
+  published: PublishedAgent[];
+  members: AgentAccessMember[];
+}
+
+/** Most people one access read lists: every member of the largest space. */
+const MAX_ACCESS_MEMBERS = 257;
+
+function readAccessMember(value: unknown, label: string): AgentAccessMember {
+  const record = readRecord(value, label);
+  if (!isPersonId(record.personId)) throw new Error(`${label}.personId must be a person id`);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    personId: record.personId,
+    name: readNullable(record.name, `${label}.name`, readString),
+    hue: readHue(record.hue, `${label}.hue`),
+    status: readEnum(record.status, MEMBER_STATUSES, `${label}.status`),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+  };
+}
+
+/** Reads agent access, refusing a shared home without its space and a personal or pending home that lists anything. */
+export function parseAgentAccess(value: unknown): AgentAccess {
+  const record = readRecord(value, "agent access");
+  const home = readEnum(record.home, AGENT_ACCESS_HOMES, "agent access.home");
+  const spaceId = readNullable(record.spaceId, "agent access.spaceId", readIdentifier);
+  const spaceTitle = readNullable(record.spaceTitle, "agent access.spaceTitle", readString);
+  const published = parsePublishedAgents(record.published);
+  const members = readArray(record.members, "agent access.members", readAccessMember);
+  if (members.length > MAX_ACCESS_MEMBERS) throw new Error("agent access.members lists too many people");
+  const canManage = readBoolean(record.canManage, "agent access.canManage");
+  const consistent = home === "shared"
+    ? spaceId !== null
+    : spaceId === null && spaceTitle === null && !canManage && published.length === 0 && members.length === 0;
+  if (!consistent) throw new Error("agent access does not match its home");
+  return { home, spaceId, spaceTitle, canManage, published, members };
+}
+
+/** Reads agent access for a channel or a scope. */
+export function loadAgentAccess(place: AgentAccessPlace): Promise<AgentAccess> {
+  const request = place.kind === "channel" ? { channelId: place.channelId } : { scope: { ...place.scope } };
+  return invokeCollaboration("collaboration_agent_access", parseAgentAccess, { request });
 }

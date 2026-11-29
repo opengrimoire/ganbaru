@@ -52,6 +52,8 @@ mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
 mod model_choice;
+#[cfg(desktop)]
+pub mod notices;
 mod primary_folder;
 #[cfg(desktop)]
 mod provider_agents;
@@ -1282,11 +1284,12 @@ async fn read_root_message_page(
         .transpose()
         .map_err(persistence_error)?;
     let mut messages = Vec::with_capacity(rows.len());
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
     for row in rows.into_iter().rev() {
         let item_id =
             ChatConversationItemId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
                 .map_err(identifier_error)?;
-        messages.push(read_message(pool, &item_id).await?);
+        messages.push(reads::read_message_with(pool, &item_id, &mut authors).await?);
     }
     Ok(RootMessagePage {
         messages,
@@ -1423,6 +1426,7 @@ async fn search_messages(
             })
         })
         .collect::<ChatResult<Vec<_>>>()?;
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
     for result in &mut results {
         if result.author_participant_id.is_some() {
             continue;
@@ -1430,6 +1434,7 @@ async fn search_messages(
         if let Some(author) = crate::chat::shared_authors::shared_message_author(
             pool,
             result.message_item_id.as_str(),
+            &mut authors,
         )
         .await?
         {

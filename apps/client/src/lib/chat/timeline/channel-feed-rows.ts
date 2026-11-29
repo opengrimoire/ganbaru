@@ -1,6 +1,7 @@
 import type { ChatMessageRead } from "$lib/chat/contracts";
 import { formatDateTime } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
+import { messageAuthorGroupKey } from "./organizational-message-model";
 import type { TimelineVirtualItem } from "./virtualization";
 
 /** Longest gap between two messages of one author that still renders them as one group. */
@@ -107,7 +108,9 @@ export function buildChannelFeedRows(
 }
 
 function groupsWithPrevious(current: ChatMessageRead, previous: ChatMessageRead | undefined): boolean {
-  if (!previous || current.author === null || current.author.id !== previous.author?.id) return false;
+  if (!previous) return false;
+  const key = messageAuthorGroupKey(current);
+  if (key === null || key !== messageAuthorGroupKey(previous)) return false;
   return localDayKey(current.createdAt) === localDayKey(previous.createdAt)
     && Date.parse(current.createdAt) - Date.parse(previous.createdAt) < CHANNEL_MESSAGE_GROUP_WINDOW_MS;
 }

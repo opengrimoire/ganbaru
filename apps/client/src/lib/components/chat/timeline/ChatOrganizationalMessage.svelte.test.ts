@@ -221,6 +221,40 @@ describe("ChatOrganizationalMessage", () => {
     expect(target.querySelector("[data-delegation-outcome]")?.textContent).toBe("Completed");
   });
 
+  it("draws a shared author from the verified author, not the row that claims the reader", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: {
+        message: {
+          ...message,
+          references: [],
+          normalizedMarkdown: "Hello",
+          authorLabelSnapshot: "Ana",
+          sharedAuthor: {
+            participantId: "agent:bob",
+            displayName: "Atlas",
+            kind: "published_agent",
+            personKey: "key-bob",
+            hue: 200,
+            ownerName: "Bob",
+            isSelf: false,
+            standing: "left",
+          },
+        },
+      },
+    });
+    await tick();
+
+    const header = target.querySelector("header");
+    expect(header?.querySelector("strong")?.textContent).toBe("Atlas");
+    expect(header?.textContent).toContain("Bob's agent");
+    expect(header?.querySelector(".author-left")?.textContent).toContain("Left");
+    expect(target.querySelector(".avatar-cell .shared-author-avatar")).not.toBeNull();
+    expect(target.querySelector(".avatar-cell button")).toBeNull();
+  });
+
   it("marks a reply strip whose thread holds an unseen failure", async () => {
     const thread = {
       id: "reply-thread:failed",

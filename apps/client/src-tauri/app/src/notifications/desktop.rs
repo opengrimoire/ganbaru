@@ -345,8 +345,9 @@ const MAX_CHAT_NOTIFICATION_ID_BYTES: usize = 256;
 /// Longest action label a Chat notification shows.
 const MAX_CHAT_NOTIFICATION_ACTION_CHARS: usize = 64;
 
-/// Where a Chat notification leads when it is opened: the reply thread of one assignment, or
-/// the review queue when the notification summarizes several.
+/// Where a Chat notification leads when it is opened: the reply thread of one assignment, the
+/// review queue when the notification summarizes several, or a message that mentions or writes to
+/// the reader.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ChatNotificationTarget {
@@ -358,6 +359,17 @@ pub enum ChatNotificationTarget {
         assignment_id: String,
     },
     ReviewQueue,
+    /// A message in a channel or its reply thread, or in a direct conversation when
+    /// `channel_id` is `None`. `title` names a direct conversation until its pane reads it.
+    #[serde(rename_all = "camelCase")]
+    Message {
+        project_id: String,
+        conversation_id: String,
+        channel_id: Option<String>,
+        reply_thread_id: Option<String>,
+        item_id: String,
+        title: Option<String>,
+    },
 }
 
 impl ChatNotificationTarget {
@@ -374,6 +386,24 @@ impl ChatNotificationTarget {
                 .iter()
                 .all(|id| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES),
             Self::ReviewQueue => true,
+            Self::Message {
+                project_id,
+                conversation_id,
+                channel_id,
+                reply_thread_id,
+                item_id,
+                title,
+            } => {
+                let bounded =
+                    |id: &String| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES;
+                [project_id, conversation_id, item_id].into_iter().all(bounded)
+                    && channel_id.iter().chain(reply_thread_id).all(bounded)
+                    // A reply thread lives in a channel.
+                    && (reply_thread_id.is_none() || channel_id.is_some())
+                    && title
+                        .as_ref()
+                        .is_none_or(|title| title.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES)
+            }
         }
     }
 }
@@ -923,6 +953,35 @@ mod notification_bounds_tests {
         assert!(!target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES + 1)).is_valid());
         assert!(!target(String::new()).is_valid());
         assert!(ChatNotificationTarget::ReviewQueue.is_valid());
+    }
+
+    #[test]
+    fn a_message_target_reads_the_wire_shape_and_needs_a_channel_for_a_reply_thread() {
+        let direct: ChatNotificationTarget = serde_json::from_value(serde_json::json!({
+            "kind": "message",
+            "projectId": "project-1",
+            "conversationId": "conversation-1",
+            "channelId": null,
+            "replyThreadId": null,
+            "itemId": "item-1",
+            "title": "Bob",
+        }))
+        .unwrap();
+        assert!(direct.is_valid());
+        let message = |channel_id: Option<&str>, reply_thread_id: Option<&str>, item_id: &str| {
+            ChatNotificationTarget::Message {
+                project_id: "project-1".to_owned(),
+                conversation_id: "conversation-1".to_owned(),
+                channel_id: channel_id.map(str::to_owned),
+                reply_thread_id: reply_thread_id.map(str::to_owned),
+                item_id: item_id.to_owned(),
+                title: None,
+            }
+        };
+        assert!(message(Some("channel-1"), Some("thread-1"), "item-1").is_valid());
+        assert!(!message(None, Some("thread-1"), "item-1").is_valid());
+        assert!(!message(Some(""), None, "item-1").is_valid());
+        assert!(!message(Some("channel-1"), None, "").is_valid());
     }
 
     #[test]

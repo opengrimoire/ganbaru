@@ -1132,6 +1132,8 @@ export interface PrivateConversation {
   createdBySelf: boolean;
   /** The people it admits or waits to admit besides the reader. */
   people: PrivatePerson[];
+  /** Root messages others posted past the reader's own read cursor. */
+  unreadCount: number;
 }
 
 /** The private conversations of a project and whether this device can start one. */
@@ -1178,6 +1180,7 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
     state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),
     createdBySelf: readBoolean(record.createdBySelf, `${label}.createdBySelf`),
     people: readArray(record.people, `${label}.people`, readPrivatePerson),
+    unreadCount: readNonNegativeSafeInteger(record.unreadCount, `${label}.unreadCount`),
   };
   if ((conversation.kind === "channel") !== (conversation.channelId !== null)) {
     throw new Error(`${label}.channelId must be set exactly for a channel`);

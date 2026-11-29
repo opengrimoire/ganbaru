@@ -234,7 +234,7 @@ fn process_is_running(process_id: u32) -> bool {
     } else if status == WAIT_FAILED {
         panic!(
             "query provider process state: {}",
-            windows::core::Error::from_win32()
+            windows::core::Error::from_thread()
         );
     } else {
         panic!("unexpected provider process wait status: {}", status.0);

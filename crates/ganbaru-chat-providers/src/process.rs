@@ -922,7 +922,7 @@ fn claim_windows_job(
                 let opened_process_id =
                     unsafe { GetProcessIdOfThread(HANDLE(thread.as_raw_handle())) };
                 if opened_process_id == 0 {
-                    return Err(windows::core::Error::from_win32());
+                    return Err(windows::core::Error::from_thread());
                 }
                 if opened_process_id != process_id {
                     return Err(windows::core::Error::new(
@@ -935,7 +935,7 @@ fn claim_windows_job(
                 let previous_suspend_count =
                     unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) };
                 if previous_suspend_count == u32::MAX {
-                    return Err(windows::core::Error::from_win32());
+                    return Err(windows::core::Error::from_thread());
                 }
                 if previous_suspend_count != 1 {
                     return Err(windows::core::Error::new(

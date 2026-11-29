@@ -665,7 +665,7 @@ mod windows {
                 continue;
             }
             if result == WAIT_FAILED {
-                break Err(windows::core::Error::from_win32().to_string());
+                break Err(windows::core::Error::from_thread().to_string());
             }
             if result.0 != WAIT_OBJECT_0.0 + handles.len() as u32 {
                 break Err(format!(

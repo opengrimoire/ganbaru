@@ -36,14 +36,16 @@ fn proposal(world: &World, device: &Device) -> SignedProposal {
     sign_device_proposal(&proposal, &device.key).unwrap()
 }
 
-fn request(world: &World) -> ChildEnrollRequest {
+/// The guest device's enrollment request into the world's space under [`parent`].
+pub(super) fn request(world: &World) -> ChildEnrollRequest {
     ChildEnrollRequest {
         parent: parent(),
         proposal: proposal(world, &world.guest_device),
     }
 }
 
-fn grant(world: &World) -> ChildCheckpointGrant {
+/// A child checkpoint grant for the guest device.
+pub(super) fn grant(world: &World) -> ChildCheckpointGrant {
     ChildCheckpointGrant {
         parent: parent(),
         child: world.charter.charter.space,

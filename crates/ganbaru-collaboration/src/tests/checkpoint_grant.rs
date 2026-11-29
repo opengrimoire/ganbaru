@@ -9,7 +9,11 @@ use crate::invitation::InvitationId;
 use ganbaru_sync_contracts::mailbox::{MailboxError, MailboxMessageKind};
 use ganbaru_sync_contracts::{CodecError, DeviceKeyPair};
 
-fn grant_for(world: &World, invitation: &crate::invitation::Invitation) -> CheckpointGrant {
+/// A checkpoint grant for the guest device joining through `invitation`.
+pub(super) fn grant_for(
+    world: &World,
+    invitation: &crate::invitation::Invitation,
+) -> CheckpointGrant {
     CheckpointGrant {
         invitation: invitation.id,
         space: invitation.space(),

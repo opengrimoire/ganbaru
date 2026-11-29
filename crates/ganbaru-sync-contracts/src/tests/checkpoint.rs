@@ -1,6 +1,8 @@
 //! The `GBCP` checkpoint format: sealing to one device, the builder signature, and refusal of
 //! tampered, moved, truncated, extended, misaddressed, transplanted, and oversized checkpoints.
 
+use super::fixtures::XorShift;
+use super::mutation::mutate;
 use crate::backup::{
     BACKUP_CHUNK_BYTES, BackupHeader, CHUNK_FRAME_PREFIX_BYTES, ChunkSealer, FileKey,
 };
@@ -156,6 +158,27 @@ fn checkpoint_refuses_truncation_at_every_boundary() {
             ),
             "{cut}: {error:?}"
         );
+    }
+}
+
+/// A checkpoint of one short chunk keeps a pass over every length cheap; the cuts at chunk
+/// boundaries of a longer checkpoint are covered above.
+#[test]
+fn checkpoint_refuses_every_prefix_and_seeded_mutation() {
+    let sealed = seal(b"rows of a short checkpoint");
+    assert!(open_checkpoint(&sealed, &pair(1)).is_ok());
+    for length in 0..sealed.len() {
+        assert!(
+            open_checkpoint(&sealed[..length], &pair(1)).is_err(),
+            "{length}"
+        );
+    }
+    let mut random = XorShift::new(0x6370_0001);
+    for _ in 0..1_500 {
+        let mutated = mutate(&sealed, &mut random);
+        if mutated != sealed {
+            assert!(open_checkpoint(&mutated, &pair(1)).is_err(), "{mutated:?}");
+        }
     }
 }
 

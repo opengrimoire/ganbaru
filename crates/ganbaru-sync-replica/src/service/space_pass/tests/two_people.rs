@@ -16,6 +16,7 @@ mod projects;
 use super::*;
 use crate::authority;
 use crate::keys::ensure_encryption_key;
+use crate::peers::admission::MemberRefusal;
 use crate::relay::fetch_relay_checkpoint;
 use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
 use crate::service::hubs::member_hub;
@@ -1251,6 +1252,83 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
         assert!(outbox().pending().is_empty());
         // The purge took the shared rows from Bob's device, while Alice keeps hers.
         assert_eq!(bob.device.count("project_tasks", "task-alice").await, 0);
+        assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
+    });
+}
+
+/// A member who keeps pushing after the close gets nothing in: the operations Bob's device
+/// wrote while the anchor was unreachable, pushed over his admitted link once Alice closed the
+/// space, are refused at admission, since the close took his device out of the space, and
+/// never reach her rows.
+#[test]
+fn operations_a_member_pushes_into_a_closed_space_are_refused() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        join(&inviter, &mut bob, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        alice.device.add_task("shared", "task-alice", 0).await;
+        settle_until(alice, &bob, "Alice's task reaching Bob", || async {
+            bob.device.count("project_tasks", "task-alice").await == 1
+        })
+        .await;
+
+        // Bob writes while Alice's anchor is unreachable, so his operation stays with him.
+        let alice_id = alice.device.host.0.device_id.clone();
+        network.set_offline(&alice_id, true);
+        bob.device.add_task("shared", "task-late", 1).await;
+        bob.device.pass().await;
+        network.set_offline(&alice_id, false);
+        alice
+            .device
+            .runtime
+            .request_stop_sharing(space)
+            .expect("request stop sharing");
+        alice.device.pass().await;
+        assert!(alice.view(space).await.closed_revision.is_some());
+
+        let pulled = member_hub(&bob.device.host, &bob.device.runtime)
+            .respond(ControlMessage::SyncPull {
+                protocol_version: protocol::PROTOCOL_VERSION,
+                space_id: space.to_hex(),
+                device_id: alice_id.clone(),
+                known: Vec::new(),
+                max_bytes: 1 << 20,
+            })
+            .await;
+        let ControlMessage::SyncOps { ops, .. } = pulled else {
+            panic!("Bob's hub serves his operations: {pulled:?}");
+        };
+        assert!(!ops.is_empty());
+        let answer = network
+            .dialer()
+            .member(
+                &bob.device.host.pairing(),
+                &[],
+                &fingerprint_of(&alice.device),
+                ControlMessage::SyncPush {
+                    protocol_version: protocol::PROTOCOL_VERSION,
+                    space_id: space.to_hex(),
+                    device_id: BOB.to_string(),
+                    ops,
+                },
+            )
+            .await;
+        assert!(
+            matches!(
+                &answer,
+                Ok(ControlMessage::Error { code, .. }) if code == MemberRefusal::Removed.code()
+            ),
+            "{answer:?}"
+        );
+        for _ in 0..2 {
+            alice.device.pass().await;
+        }
+        assert_eq!(alice.device.count("project_tasks", "task-late").await, 0);
         assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
     });
 }

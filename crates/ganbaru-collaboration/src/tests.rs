@@ -9,6 +9,7 @@ mod fixtures;
 mod inbox;
 mod invitations;
 mod join;
+mod malformed;
 mod messages;
 mod people;
 mod project_shares;

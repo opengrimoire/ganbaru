@@ -878,3 +878,71 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
         registry.close_all().await.expect("close pools");
     });
 }
+
+#[test]
+fn a_kept_founding_that_is_cut_short_padded_or_damaged_is_unusable() {
+    use super::writer::KeptFounding;
+    let directory = TestDirectory::new("founding-malformed");
+    let files = directory.files();
+    let charter = ganbaru_sync_contracts::sign_charter(
+        &ganbaru_sync_contracts::Charter {
+            space: SpaceId::personal(VAULT_ID),
+            founder: person().public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
+            anchor_device_id: DEVICE_ID.to_string(),
+            anchor_device_key: device().public_key(),
+            anchor_tls_fingerprint: [11; 32],
+            anchor_admin_key: anchor_keys().admin.public_key(),
+            recovery_admin_key: anchor_keys().recovery.admin,
+            discovery_key: [12; 32],
+            created_at_ms: NOW_MS as i64,
+        },
+        &person(),
+    )
+    .expect("sign charter");
+    assert_eq!(files.read_founding(), Ok(KeptFounding::None));
+    files.write_founding(&charter).expect("keep the charter");
+    assert_eq!(
+        files.read_founding(),
+        Ok(KeptFounding::Charter(Box::new(charter.clone())))
+    );
+    let bytes = charter.encode();
+    let mut damaged: Vec<Vec<u8>> = (0..bytes.len())
+        .map(|length| bytes[..length].to_vec())
+        .collect();
+    damaged.push([&bytes[..], &[0]].concat());
+    // The reader decodes without verifying, as the founding pass verifies the founder's
+    // signature before it resumes, so a damaged byte inside a field must fail that check.
+    let mut flipped = bytes.clone();
+    flipped[bytes.len() / 2] ^= 1;
+    std::fs::write(files.founding_path(), &flipped).expect("keep damaged bytes");
+    match files.read_founding() {
+        Ok(KeptFounding::Charter(kept)) => {
+            assert!(kept.verify(&person().public_key()).is_err());
+        }
+        other => assert!(matches!(other, Ok(KeptFounding::Unusable(_))), "{other:?}"),
+    }
+    damaged.push(vec![
+        0xff;
+        ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES
+    ]);
+    damaged.push(vec![
+        0;
+        ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES + 1
+    ]);
+    for (index, kept) in damaged.iter().enumerate() {
+        std::fs::write(files.founding_path(), kept).expect("keep damaged bytes");
+        assert!(
+            matches!(files.read_founding(), Ok(KeptFounding::Unusable(_))),
+            "damaged founding {index} of {} bytes: {:?}",
+            kept.len(),
+            files.read_founding()
+        );
+    }
+    files.remove_founding().expect("remove the founding");
+    std::fs::create_dir(files.founding_path()).expect("a directory at the founding path");
+    assert!(!matches!(
+        files.read_founding(),
+        Ok(KeptFounding::Charter(_)) | Ok(KeptFounding::None)
+    ));
+}

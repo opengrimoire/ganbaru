@@ -810,13 +810,20 @@ pub async fn insert_assignment_failure_message(
     if !inserted {
         return Ok(false);
     }
+    let author = crate::published_author::agent_message_author(
+        connection,
+        &conversation_id,
+        &agent_id,
+        now.as_str(),
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO chat_communication_messages
             (item_id, author_participant_id, author_label_snapshot, created_at)
          VALUES (?, ?, ?, ?)",
     )
     .bind(&item_id)
-    .bind(&agent_id)
+    .bind(&author)
     .bind(&author_label_snapshot)
     .bind(now.as_str())
     .execute(&mut *connection)

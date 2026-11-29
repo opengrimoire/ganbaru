@@ -23,6 +23,7 @@ pub mod ingestion;
 pub mod local_participant;
 pub mod project_defaults;
 pub mod provider_status;
+pub mod published_author;
 pub mod repository;
 #[cfg(feature = "native-runtime")]
 pub mod review_engine;

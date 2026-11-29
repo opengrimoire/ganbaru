@@ -101,7 +101,7 @@ pub use scope_context::{
 pub use scopes::{ChildSpaces, RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
 pub use space_read::{
     GrantSource, Member, MemberStatus, ScopeSpace, ScopeState, SpaceInvitations, SpaceReadError,
-    invitations_of_space, members_of_space, scope_of_space, space_of_scope,
+    invitations_of_space, members_of_space, members_of_space_on, scope_of_space, space_of_scope,
 };
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,

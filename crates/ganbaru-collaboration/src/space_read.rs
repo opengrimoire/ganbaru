@@ -9,7 +9,7 @@ use crate::join::JoinRecord;
 use crate::ledger::{InvitationLedger, IssuedInvitation};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{AccessLevel, Capabilities, ScopeKind, SpaceId};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 /// Why a space read failed.
 #[derive(Debug)]
@@ -245,10 +245,21 @@ pub async fn members_of_space(
     space: &SpaceId,
     now_ms: i64,
 ) -> Result<Vec<Member>, SpaceReadError> {
+    let mut connection = pool.acquire().await?;
+    members_of_space_on(&mut connection, space, now_ms).await
+}
+
+/// [`members_of_space`] read on `connection`, so a caller inside a transaction reads the
+/// membership its own snapshot holds.
+pub async fn members_of_space_on(
+    connection: &mut SqliteConnection,
+    space: &SpaceId,
+    now_ms: i64,
+) -> Result<Vec<Member>, SpaceReadError> {
     let parent: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT parent_space_id FROM sync_spaces WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())
-            .fetch_optional(pool)
+            .fetch_optional(&mut *connection)
             .await?
             .flatten();
     let parent = parent.as_deref().map(space_from).transpose()?;
@@ -258,7 +269,7 @@ pub async fn members_of_space(
          FROM sync_people WHERE space_id = ? ORDER BY is_owner DESC, person_key",
     )
     .bind(space.as_bytes().as_slice())
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     let mut members = Vec::with_capacity(rows.len());
     for row in rows {

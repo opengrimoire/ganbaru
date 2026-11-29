@@ -799,6 +799,13 @@ pub(crate) async fn insert_agent_update(
             .map_err(persistence_error)?;
     let order_key =
         next_order_key(connection, &conversation_id, Some(update.reply_thread_id)).await?;
+    let author = crate::published_author::agent_message_author(
+        connection,
+        &conversation_id,
+        update.agent_id,
+        update.created_at,
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO chat_conversation_items
             (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
@@ -818,7 +825,7 @@ pub(crate) async fn insert_agent_update(
          VALUES (?, ?, (SELECT display_name FROM chat_participants WHERE id = ?), ?)",
     )
     .bind(update.item_id)
-    .bind(update.agent_id)
+    .bind(&author)
     .bind(update.agent_id)
     .bind(update.created_at)
     .execute(&mut *connection)

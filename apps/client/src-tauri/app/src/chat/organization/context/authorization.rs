@@ -3,10 +3,18 @@
 
 use super::super::super::internal_mcp::generate_opaque_handle;
 use super::super::access::{
-    ChannelAgentAccess, read_reached_folders, require_working_agent_access,
+    ChannelAgentAccess, read_reached_folders, require_capped_working_access,
+    require_working_agent_access,
 };
 use super::super::provider_agents::DeviceProviders;
-use super::super::{i64_value, identifier_error, persistence_error, u64_value};
+use super::super::remote_requests::{
+    GrantedRequest, Requester, message_requester, published_agent_in_space, require_granted_request,
+};
+use super::super::{
+    i64_value, identifier_error, local_participant_id, persistence_error, u64_value,
+};
+use crate::chat::space_guard::{ConversationHome, conversation_home_on};
+use ganbaru_chat::coordination::agent_settings::read_channel_agent_settings;
 use ganbaru_chat::project_defaults::{
     current_folder_environment_id, ensure_working_folder_chat_defaults,
 };
@@ -17,6 +25,10 @@ use sqlx::{Row, Sqlite, Transaction};
 pub(super) struct AssignmentAccess {
     pub(super) requester_participant_id: ChatParticipantId,
     pub(super) channel: ChannelAgentAccess,
+    /// The shared space whose other person asked for the work, `None` for this person's own
+    /// request. Their message never chooses the folder, environment, execution target, or model
+    /// the work runs with, and the work never reads other channels.
+    pub(super) remote_space: Option<ganbaru_sync_contracts::SpaceId>,
 }
 
 /// The access an agent would hold if an assignment ran now on this device.
@@ -146,6 +158,19 @@ pub(super) async fn read_assignment_access(
     if !agent_active {
         return Err(not_allowed());
     }
+    if let ConversationHome::Shared(space) =
+        conversation_home_on(transaction, conversation_id.as_str()).await?
+    {
+        return read_shared_assignment_access(
+            transaction,
+            space,
+            conversation_id,
+            triggering_message_item_id,
+            agent_id,
+            providers,
+        )
+        .await;
+    }
     let requester: String = sqlx::query_scalar(
         "SELECT message.author_participant_id
          FROM chat_communication_messages message
@@ -171,6 +196,74 @@ pub(super) async fn read_assignment_access(
     Ok(AssignmentAccess {
         requester_participant_id: ChatParticipantId::new(requester).map_err(identifier_error)?,
         channel,
+        remote_space: None,
+    })
+}
+
+/// Resolves the access of the agent for a message of a conversation in shared space `space`.
+/// The agent takes part where this person published it in the space. The signed log names the
+/// message's author: this person's own request runs at the channel's access, and another
+/// person's request needs an active membership and a live grant, and runs at the narrowest of
+/// the grant's ceiling, the channel's access, and this person's app access.
+async fn read_shared_assignment_access(
+    transaction: &mut Transaction<'_, Sqlite>,
+    space: ganbaru_sync_contracts::SpaceId,
+    conversation_id: &ChatConversationId,
+    triggering_message_item_id: &ChatConversationItemId,
+    agent_id: &ChatParticipantId,
+    providers: &DeviceProviders,
+) -> ChatResult<AssignmentAccess> {
+    let not_published = || {
+        ChatError::new(
+            ChatErrorCode::Permission,
+            "The agent is not published in this channel's space",
+            true,
+        )
+    };
+    let own = local_participant_id(&mut **transaction).await?;
+    published_agent_in_space(transaction, space, &own, agent_id.as_str())
+        .await?
+        .ok_or_else(not_published)?;
+    let requester = message_requester(
+        transaction,
+        space,
+        triggering_message_item_id.as_str(),
+        &own,
+    )
+    .await?;
+    let (requester, cap, remote_space) = match requester {
+        Requester::Own => (own, ChatAgentAccess::Own, None),
+        Requester::Remote { person_id } => {
+            let channel = read_channel_agent_settings(transaction, conversation_id.as_str())
+                .await?
+                .effective
+                .access;
+            let level = require_granted_request(
+                transaction,
+                GrantedRequest {
+                    space,
+                    own_person_id: &own,
+                    agent_id: agent_id.as_str(),
+                    requester: &person_id,
+                    channel,
+                },
+            )
+            .await?;
+            (person_id, level, Some(space))
+        }
+    };
+    let channel = require_capped_working_access(
+        transaction,
+        conversation_id.as_str(),
+        agent_id.as_str(),
+        providers,
+        cap,
+    )
+    .await?;
+    Ok(AssignmentAccess {
+        requester_participant_id: ChatParticipantId::new(requester).map_err(identifier_error)?,
+        channel,
+        remote_space,
     })
 }
 

@@ -2,6 +2,7 @@
 
 mod messages;
 
+use super::common::untrusted_author_sql;
 use super::common::{
     assignment_input_id, serialization_error, wire_review_outcome, wire_work_state,
     work_assignment_id,
@@ -20,6 +21,7 @@ use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use ganbaru_chat::state::{ChatDispatchJobState, transition_assignment};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_sync_contracts::chat_agents::{published_agent_owner, published_agent_within_cap_sql};
 pub(super) use messages::{
     ChannelCopy, CommunicationMessageWrite, MessageAuthor, MessageContent, insert_channel_copy,
     insert_communication_message, next_item_order_key, read_message_references, read_post_receipt,
@@ -31,6 +33,102 @@ pub(super) struct ResolvedInvocation {
     pub(super) agent_id: ChatParticipantId,
     pub(super) active_assignment: Option<ChatWorkAssignmentRead>,
     pub(super) latest_assignment: Option<ChatWorkAssignmentRead>,
+}
+
+/// The published agents a post mentions.
+#[derive(Default)]
+struct PublishedMentions {
+    /// Whether the post mentions another person's agent that a live grant lets this person ask.
+    granted: bool,
+}
+
+/// What a mention of a published agent asks of this device.
+enum PublishedMention {
+    /// This person's own agent, under its local id.
+    Own(ChatParticipantId),
+    /// Another person's agent that a live grant lets this person ask; its owner's device
+    /// starts the work.
+    Granted,
+}
+
+/// The error a post gets when it mentions another person's agent without a live grant. Its
+/// details carry the owner's name, so the composer shows the hint that asks them for one.
+fn agent_not_granted(owner_name: Option<String>) -> ChatError {
+    let mut error = ChatError::new(
+        ChatErrorCode::Permission,
+        "Ask the agent's owner to allow their agent here",
+        true,
+    );
+    error.field = Some("references".to_string());
+    error.details = Some(Box::new(serde_json::json!({
+        "reason": AGENT_NOT_GRANTED_REASON,
+        "ownerName": owner_name,
+    })));
+    error
+}
+
+/// The `reason` detail of [`agent_not_granted`], read by the composer.
+pub(super) const AGENT_NOT_GRANTED_REASON: &str = "agent_not_granted";
+
+/// Resolves a mention of published agent `published` in conversation `conversation_id`. The
+/// mention must sit in the space the agent is published in. This person's own agent maps to its
+/// local id; another person's agent needs a live grant to this person, or the post is refused
+/// with [`agent_not_granted`] and sends nothing.
+async fn resolve_published_mention(
+    pool: &SqlitePool,
+    conversation_id: &ChatConversationId,
+    published: &ChatParticipantId,
+) -> ChatResult<PublishedMention> {
+    let mut connection = pool.acquire().await.map_err(persistence_error)?;
+    let space = match crate::chat::space_guard::conversation_home_on(
+        &mut connection,
+        conversation_id.as_str(),
+    )
+    .await?
+    {
+        crate::chat::space_guard::ConversationHome::Shared(space) => space,
+        crate::chat::space_guard::ConversationHome::Personal => {
+            return Err(ChatError::validation(
+                "references",
+                "Mention a shared agent only in a shared channel",
+            ));
+        }
+    };
+    let own = local_participant_id(&mut *connection).await?;
+    if let Some(agent_id) =
+        super::remote_requests::local_agent_of_published(&mut connection, &own, published.as_str())
+            .await?
+    {
+        return Ok(PublishedMention::Own(agent_id));
+    }
+    let owner = published_agent_owner(published.as_str()).unwrap_or_default();
+    let listed: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT member.name FROM collab_space_agents agent
+         LEFT JOIN collab_space_members member
+           ON member.space_id = agent.space_id AND member.person_id = agent.person_id
+         WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}",
+        published_agent_within_cap_sql("agent")
+    )))
+    .bind(space.to_hex())
+    .bind(&owner)
+    .bind(published.as_str())
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(persistence_error)?
+    .flatten();
+    let granted = super::remote_requests::live_grant_ceiling(
+        &mut connection,
+        space,
+        published.as_str(),
+        &own,
+    )
+    .await?
+    .is_some();
+    if granted && listed.is_some() {
+        Ok(PublishedMention::Granted)
+    } else {
+        Err(agent_not_granted(listed))
+    }
 }
 
 /// Where a post routed its invocation.
@@ -89,6 +187,7 @@ pub(super) async fn resolve_invoked_agent(
     references: &[ChatMessageReference],
 ) -> ChatResult<Option<ResolvedInvocation>> {
     let mut ai_mentions = Vec::new();
+    let mut published = PublishedMentions::default();
     for reference in references {
         let ChatMessageReference::Participant {
             participant_id,
@@ -98,6 +197,21 @@ pub(super) async fn resolve_invoked_agent(
         else {
             continue;
         };
+        if published_agent_owner(participant_id.as_str()).is_some() {
+            if *participant_kind != ChatParticipantKind::AiAgent {
+                return Err(ChatError::validation(
+                    "references",
+                    "A participant reference has stale identity data",
+                ));
+            }
+            match resolve_published_mention(pool, conversation_id, participant_id).await? {
+                PublishedMention::Own(agent_id) => {
+                    ai_mentions.push(agent_id);
+                }
+                PublishedMention::Granted => published.granted = true,
+            }
+            continue;
+        }
         let participant = read_participant(pool, participant_id).await?;
         if participant.kind != *participant_kind {
             return Err(ChatError::validation(
@@ -111,6 +225,17 @@ pub(super) async fn resolve_invoked_agent(
     }
     ai_mentions.sort();
     ai_mentions.dedup();
+    if published.granted {
+        // Another person's agent works on its owner's device, which reads the mention when the
+        // post arrives; this device starts nothing for it.
+        if !ai_mentions.is_empty() {
+            return Err(ChatError::validation(
+                "references",
+                "Assign one AI agent at a time",
+            ));
+        }
+        return Ok(None);
+    }
     if ai_mentions.len() > 1 {
         return Err(ChatError::validation(
             "references",
@@ -143,7 +268,32 @@ pub(super) async fn resolve_invoked_agent(
         ));
     }
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
-    require_participating_agent(&mut connection, conversation_id, &agent_id).await?;
+    match crate::chat::space_guard::conversation_home_on(&mut connection, conversation_id.as_str())
+        .await?
+    {
+        crate::chat::space_guard::ConversationHome::Personal => {
+            require_participating_agent(&mut connection, conversation_id, &agent_id).await?;
+        }
+        // In a shared space an agent takes part where its owner published it; its conversation
+        // membership would name a local id no other person can resolve.
+        crate::chat::space_guard::ConversationHome::Shared(space) => {
+            let own = local_participant_id(&mut *connection).await?;
+            super::remote_requests::published_agent_in_space(
+                &mut connection,
+                space,
+                &own,
+                agent_id.as_str(),
+            )
+            .await?
+            .ok_or_else(|| {
+                ChatError::new(
+                    ChatErrorCode::Permission,
+                    "Publish the agent in this space before asking it for work here",
+                    true,
+                )
+            })?;
+        }
+    }
     Ok(Some(ResolvedInvocation {
         agent_id,
         active_assignment,
@@ -778,24 +928,32 @@ pub(super) async fn create_assignment(
 }
 
 /// Resolves the model and instructions `assignment` freezes from its trigger and its channel.
+/// A trigger that someone other than this person or their agents wrote, such as another member
+/// of a shared channel, never chooses the model with `/model`.
 async fn read_new_work_settings(
     transaction: &mut Transaction<'_, Sqlite>,
     assignment: &NewAssignment<'_>,
     previous_id: Option<&ChatWorkAssignmentId>,
 ) -> ChatResult<super::model_choice::FrozenWorkSettings> {
-    let (conversation_id, trigger_text): (String, String) = sqlx::query_as(
-        "SELECT thread.conversation_id, coalesce(revision.normalized_markdown, '')
+    let untrusted =
+        untrusted_author_sql("author", &local_participant_id(&mut **transaction).await?)?;
+    let (conversation_id, trigger_text): (String, String) =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT thread.conversation_id,
+                CASE WHEN {untrusted} THEN ''
+                     ELSE coalesce(revision.normalized_markdown, '') END
          FROM chat_reply_threads thread
          LEFT JOIN chat_communication_messages message ON message.item_id = ?
          LEFT JOIN chat_communication_message_revisions revision
            ON revision.id = message.current_revision_id
-         WHERE thread.id = ?",
-    )
-    .bind(assignment.message_item_id.as_str())
-    .bind(assignment.reply_thread_id.as_str())
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(persistence_error)?;
+         LEFT JOIN chat_participants author ON author.id = message.author_participant_id
+         WHERE thread.id = ?"
+        )))
+        .bind(assignment.message_item_id.as_str())
+        .bind(assignment.reply_thread_id.as_str())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
     super::model_choice::resolve_frozen_work_settings(
         transaction,
         &conversation_id,

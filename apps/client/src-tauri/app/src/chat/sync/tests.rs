@@ -213,6 +213,7 @@ fn assignment_notices_hand_queued_and_started_work_and_pending_inputs_to_dispatc
             delegated: BTreeSet::from(["assignment:delegated".to_string()]),
             push_approvals_lapsed: true,
             remembered_approvals_lapsed: true,
+            mentions: BTreeSet::new(),
         }
     );
     assert_eq!(

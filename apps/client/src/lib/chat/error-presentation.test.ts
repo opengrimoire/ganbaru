@@ -56,6 +56,14 @@ describe("chatErrorMessage", () => {
       .toBe(en.chatErrors.reasons.executedElsewhere);
   });
 
+  it("asks the owner by name to allow an agent mentioned without a grant", () => {
+    const refusal = { code: "permission", details: { reason: "agent_not_granted", ownerName: "Ana" } };
+    expect(chatErrorMessage(refusal, "Fallback")).toBe("Ask Ana to allow their agent here.");
+    expect(chatErrorMessage({ code: "permission", details: { reason: "agent_not_granted", ownerName: " " } }))
+      .toBe(en.chatErrors.reasons.agentNotGrantedUnknownOwner);
+    expect(es.chatErrors.reasons.agentNotGranted("Ana")).toContain("Ana");
+  });
+
   it("ignores unknown reasons and falls through to the code", () => {
     expect(chatErrorMessage({ code: "conflict", details: { reason: "invented" } })).toBe(en.chatErrors.codes.conflict);
   });

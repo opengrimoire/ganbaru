@@ -1092,6 +1092,101 @@ async fn a_command_narrowing_revokes_the_same_work_as_an_applied_one() {
     assert_eq!(revoked_at.as_deref(), Some(LATER));
 }
 
+/// Records a shared space scope root for `conversation`, as sharing its channel does.
+async fn record_shared_root(pool: &SqlitePool, conversation: &str) {
+    let space = [9_u8; 16];
+    let personal = [8_u8; 16];
+    sqlx::query(
+        "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, membership,
+                                  created_at_ms)
+         VALUES (?1, 'vault-shared', 'personal', NULL, 'explicit', 0),
+                (?2, 'vault-shared', 'shared', ?1, 'explicit', 0)",
+    )
+    .bind(personal.as_slice())
+    .bind(space.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('chat_conversation', ?, ?, 'active', 1)",
+    )
+    .bind(conversation)
+    .bind(space.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_shared_destination_leaves_presence_to_the_app_and_still_judges_the_level() {
+    let pool = migrated_pool().await;
+    seed_organization(&pool).await;
+    seed_folder_authorization(&pool, "read", "ask").await;
+    let conversation = conversation_id();
+    record_shared_root(&pool, &conversation).await;
+    // A shared conversation holds no membership under the agent's local id.
+    sqlx::query("DELETE FROM chat_conversation_memberships WHERE participant_id = ?")
+        .bind(AGENT_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    set_channel_access(&pool, &conversation, Some("read")).await;
+    let mut connection = pool.acquire().await.unwrap();
+    assert!(
+        revoke_exceeding_authorizations(&mut connection, LATER)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    drop(connection);
+
+    set_channel_access(&pool, &conversation, Some("talk")).await;
+    let mut connection = pool.acquire().await.unwrap();
+    assert_eq!(
+        revoke_exceeding_authorizations(&mut connection, LATER)
+            .await
+            .unwrap(),
+        agents()
+    );
+    drop(connection);
+    assert!(
+        revoked(&pool)
+            .await
+            .contains(&"authorization:folder".to_string())
+    );
+}
+
+#[tokio::test]
+async fn an_authorization_exceeds_a_level_that_allows_less_than_it_holds() {
+    let pool = migrated_pool().await;
+    seed_organization(&pool).await;
+    seed_folder_authorization(&pool, "read", "ask").await;
+    let mut connection = pool.acquire().await.unwrap();
+    for (level, exceeds) in [
+        (ChatAgentAccess::Talk, true),
+        (ChatAgentAccess::Read, false),
+        (ChatAgentAccess::Ask, false),
+    ] {
+        assert_eq!(
+            authorization_exceeds_level(&mut connection, "authorization:folder", level)
+                .await
+                .unwrap(),
+            exceeds,
+            "{level:?}"
+        );
+    }
+    assert!(
+        !authorization_exceeds_level(
+            &mut connection,
+            "authorization:unknown",
+            ChatAgentAccess::Talk
+        )
+        .await
+        .unwrap()
+    );
+}
+
 /// Inserts an approval for the seeded agent to push the seeded folder from `conversation`.
 async fn add_push_approval(pool: &SqlitePool, conversation: &str) {
     sqlx::query(

@@ -60,8 +60,10 @@ mod push_approvals;
 mod push_requests;
 mod reads;
 mod remembered_approvals;
+mod remote_requests;
 pub(crate) mod review_queue;
 mod scheduling;
+mod shared_revocation;
 mod workflow;
 
 #[cfg(desktop)]
@@ -101,6 +103,7 @@ use reads::{
 };
 #[cfg(desktop)]
 pub(crate) use scheduling::validate_proposed_schedule;
+pub(crate) use shared_revocation::revoke_uncovered_shared_work;
 #[cfg(desktop)]
 use workflow::insert_policy_revision;
 use workflow::{

@@ -11,7 +11,8 @@
 
 use super::contracts::ChatPushRequestState;
 use super::reports::{
-    HOST_TOOL_SOURCE, HostCall, HostCallOutcome, HostUpdateIds, record_question_update,
+    HOST_TOOL_SOURCE, HostCall, HostCallOutcome, HostUpdateIds, own_person_sql,
+    record_question_update,
 };
 use crate::git::{
     GitPushTarget, GitWorktreeCommit, is_object_id, is_supported_push_url,
@@ -303,7 +304,8 @@ pub async fn read_push_request(
     connection: &mut SqliteConnection,
     item_id: &str,
 ) -> ChatResult<StoredPushRequest> {
-    let row: Option<PushRequestRow> = sqlx::query_as(
+    let own = own_person_sql(&mut *connection).await?;
+    let row: Option<PushRequestRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT semantic.payload_data, semantic.assignment_id,
                 assignment.state AS assignment_state, run.state AS run_state,
                 run.authorization_revision_id,
@@ -322,10 +324,8 @@ pub async fn read_push_request(
                 EXISTS(
                   SELECT 1 FROM chat_conversation_items reply
                   JOIN chat_communication_messages reply_message ON reply_message.item_id = reply.id
-                  JOIN chat_participants author
-                    ON author.id = reply_message.author_participant_id
                   WHERE reply.reply_thread_id = item.reply_thread_id
-                    AND author.participant_kind IN ('local_user', 'human')
+                    AND reply_message.author_participant_id = {own}
                     AND (reply.order_key > item.order_key
                       OR (reply.order_key = item.order_key AND reply.id > item.id))
                 ) AS person_replied_after,
@@ -345,8 +345,8 @@ pub async fn read_push_request(
          WHERE semantic.item_id = ? AND semantic.update_kind = 'question'
            AND json_extract(semantic.payload_data, '$.payload.source') = ?
            AND json_type(semantic.payload_data, '$.payload.push') = 'object'
-           AND message.deleted_at IS NULL",
-    )
+           AND message.deleted_at IS NULL"
+    )))
     .bind(item_id)
     .bind(HOST_TOOL_SOURCE)
     .fetch_optional(connection)

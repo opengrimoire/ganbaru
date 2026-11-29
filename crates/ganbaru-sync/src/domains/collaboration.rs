@@ -1,5 +1,6 @@
-//! Collaboration adapter: value checks for `collaboration_records`, the member directory, and
-//! the scope context, and the rank that orders concurrent record states.
+//! Collaboration adapter: value checks for `collaboration_records`, the member directory, the
+//! scope context, published agents, and agent grants, and the ranks that order concurrent record
+//! states and concurrent grants.
 //!
 //! Records and states travel as lowercase hexadecimal text of encodings the collaboration crate
 //! owns and decodes, bounded, before it trusts a row. This adapter checks what every replica can
@@ -11,7 +12,7 @@ use ganbaru_sync_contracts::bounds::{
 };
 use ganbaru_sync_contracts::chat_agents::{
     PERSON_PARTICIPANT_KEY_DIGITS, PUBLISHED_AGENT_KEY_DIGITS, PUBLISHED_AGENT_KEY_PREFIX,
-    published_agent_owner,
+    is_person_participant_key, published_agent_owner,
 };
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 
@@ -20,8 +21,8 @@ use ganbaru_contacts::validate_display_text;
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::domains::enrollment::decode_hex;
 use crate::manifest::vault::collaboration::{
-    ADAPTER, AGENTS_TABLE, MEMBERS_TABLE, RECORDS_TABLE, SCOPE_CONTEXT_TABLE, agent_group,
-    context_group, group, member_group,
+    ADAPTER, AGENTS_TABLE, GRANTS_TABLE, MEMBERS_TABLE, RECORDS_TABLE, SCOPE_CONTEXT_TABLE,
+    agent_group, context_group, grant_group, group, member_group,
 };
 
 /// Checks a member directory row: the name must pass the display text checks every client applies
@@ -61,6 +62,66 @@ fn validate_agent(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     validate_display_text(label, 4 * MAX_PROVIDER_LABEL_CHARS)
         .map_err(|_| AdapterError("agent provider label is not displayable"))
 }
+
+/// Checks an agent grant row: the agent is a published agent of the row's person, the grantee
+/// is another person or everyone, and the ceiling is talk, read, or ask, so no replica ever holds
+/// a grant of own or a grant its owner gives themselves.
+fn validate_grant(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == grant_group::IDENTITY {
+        let [
+            Field::Text(_),
+            Field::Text(person),
+            Field::Text(agent),
+            Field::Text(grantee),
+        ] = value.fields()
+        else {
+            return Err(AdapterError("agent grant identity"));
+        };
+        if published_agent_owner(agent).as_deref() != Some(person.as_str()) {
+            return Err(AdapterError("agent grant for another person's agent"));
+        }
+        if grantee != GRANTEE_EVERYONE && (!is_person_participant_key(grantee) || grantee == person)
+        {
+            return Err(AdapterError("agent grantee"));
+        }
+        return Ok(());
+    }
+    if group != grant_group::GRANT {
+        return Ok(());
+    }
+    let [Field::Text(ceiling), Field::Integer(0 | 1)] = value.fields() else {
+        return Err(AdapterError("agent grant"));
+    };
+    if !GRANT_CEILINGS.contains(&ceiling.as_str()) {
+        return Err(AdapterError("agent grant ceiling"));
+    }
+    Ok(())
+}
+
+/// A revocation outranks a concurrent grant, and a narrower ceiling outranks a wider one.
+fn grant_priority(fields: &[Field]) -> u8 {
+    match fields {
+        [_, Field::Integer(1)] => GRANT_REVOKED_PRIORITY,
+        [Field::Text(ceiling), Field::Integer(0)] => GRANT_CEILINGS
+            .iter()
+            .position(|candidate| candidate == ceiling)
+            .and_then(|position| u8::try_from(position + 1).ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Grant ceilings, widest first: own is never grantable.
+pub const GRANT_CEILINGS: [&str; 3] = ["ask", "read", "talk"];
+
+/// Merge rank of a revoked grant, above every ceiling.
+const GRANT_REVOKED_PRIORITY: u8 = GRANT_CEILINGS.len() as u8 + 1;
+
+/// Longest grant ceiling.
+pub const MAX_GRANT_CEILING_CHARS: usize = 4;
+
+/// The grantee of a grant to everyone in the space.
+pub const GRANTEE_EVERYONE: &str = "everyone";
 
 /// Checks a scope context row: the kind is one the device shell knows and the title passes the
 /// display text checks, so a manager's row that no shell could store or show never replicates.
@@ -153,6 +214,9 @@ impl DomainAdapter for CollaborationAdapter {
     }
 
     fn priority(&self, table: TableId, group: GroupId, value: &Value) -> u8 {
+        if table == GRANTS_TABLE && group == grant_group::GRANT {
+            return grant_priority(value.fields());
+        }
         if table != RECORDS_TABLE || group != group::STATE {
             return 0;
         }
@@ -171,6 +235,9 @@ impl DomainAdapter for CollaborationAdapter {
         }
         if table == AGENTS_TABLE {
             return validate_agent(group, value);
+        }
+        if table == GRANTS_TABLE {
+            return validate_grant(group, value);
         }
         if table != RECORDS_TABLE {
             return Ok(());
@@ -260,6 +327,67 @@ mod tests {
                 .validate(AGENTS_TABLE, agent_group::PROFILE, &value(vec![text("x")]))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn an_agent_grant_names_its_owners_agent_another_grantee_and_no_own_ceiling() {
+        use ganbaru_sync_contracts::chat_agents::published_agent_key;
+        let adapter = CollaborationAdapter;
+        let owner = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
+        let other = "person:ZyX-_9ZyX-_9ZyX-_9ZyX-_9ZyX-_9Zy";
+        let agent = published_agent_key(owner, "agent-model:codex").unwrap();
+        let identity = |person: &str, agent: &str, grantee: &str| {
+            adapter.validate(
+                GRANTS_TABLE,
+                grant_group::IDENTITY,
+                &value(vec![
+                    text("0".repeat(32).as_str()),
+                    text(person),
+                    text(agent),
+                    text(grantee),
+                ]),
+            )
+        };
+        assert_eq!(identity(owner, &agent, other), Ok(()));
+        assert_eq!(identity(owner, &agent, GRANTEE_EVERYONE), Ok(()));
+        assert!(identity(other, &agent, owner).is_err(), "another's agent");
+        assert!(identity(owner, &agent, owner).is_err(), "the owner");
+        assert!(identity(owner, &agent, "person:short").is_err());
+        assert!(identity(owner, &agent, "Everyone").is_err());
+        let grant = |ceiling: &str, revoked: i64| {
+            adapter.validate(
+                GRANTS_TABLE,
+                grant_group::GRANT,
+                &value(vec![text(ceiling), Field::Integer(revoked)]),
+            )
+        };
+        for ceiling in GRANT_CEILINGS {
+            assert_eq!(grant(ceiling, 0), Ok(()), "{ceiling}");
+        }
+        assert!(grant("own", 0).is_err(), "own is never grantable");
+        assert!(grant("talk", 2).is_err());
+        assert!(
+            adapter
+                .validate(GRANTS_TABLE, grant_group::GRANT, &value(vec![text("talk")]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_revoked_grant_outranks_every_ceiling_and_narrower_outranks_wider() {
+        let adapter = CollaborationAdapter;
+        let rank = |ceiling: &str, revoked: i64| {
+            adapter.priority(
+                GRANTS_TABLE,
+                grant_group::GRANT,
+                &value(vec![text(ceiling), Field::Integer(revoked)]),
+            )
+        };
+        assert!(rank("talk", 0) > rank("read", 0));
+        assert!(rank("read", 0) > rank("ask", 0));
+        assert!(rank("ask", 0) > 0);
+        assert!(rank("ask", 1) > rank("talk", 0));
+        assert_eq!(rank("own", 0), 0);
     }
 
     #[test]

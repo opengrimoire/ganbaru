@@ -168,8 +168,13 @@ async fn execute(pool: &SqlitePool, sql: &str) {
 }
 
 /// Seeds a working run of the helper in the default channel, with the helper a present member
-/// and a person to approve.
+/// and a person to approve. The run works for the person's own request.
 async fn seed_channel_run(pool: &SqlitePool) {
+    seed_channel_run_for(pool, OWNER).await;
+}
+
+/// Seeds the run of [`seed_channel_run`] for a request of participant `requester`.
+async fn seed_channel_run_for(pool: &SqlitePool, requester: &str) {
     seed(pool, "working", "working").await;
     let conversation = conversation_id();
     execute(
@@ -180,7 +185,14 @@ async fn seed_channel_run(pool: &SqlitePool) {
              VALUES ('{conversation}', '{AGENT}', 'membership:helper', 'member', '{NOW}', '{NOW}');
              INSERT INTO chat_agent_channel_memberships
                 (conversation_id, agent_id, sync_key, created_at, updated_at)
-             VALUES ('{conversation}', '{AGENT}', 'channel-membership:helper', '{NOW}', '{NOW}');"
+             VALUES ('{conversation}', '{AGENT}', 'channel-membership:helper', '{NOW}', '{NOW}');
+             INSERT INTO chat_assignment_authorization_revisions
+                (id, assignment_id, revision, requester_participant_id,
+                 destination_conversation_id, resolved_runtime_approval_policy, scope_digest,
+                 decision_state, created_at)
+             VALUES ('authorization:reports', 'assignment:reports', 1, '{requester}',
+                     '{conversation}', 'ask', '{digest}', 'allowed', '{NOW}');",
+            digest = "a".repeat(64),
         ),
     )
     .await;
@@ -234,6 +246,32 @@ async fn only_runs_that_work_in_a_channel_have_a_scope() {
             agent_id: AGENT.to_string(),
             access: ChatAgentAccess::Own,
         })
+    );
+}
+
+#[tokio::test]
+async fn remembered_approvals_never_answer_another_persons_request() {
+    let pool = migrated_pool().await;
+    let requester = format!("person:{}", "B".repeat(32));
+    execute(
+        &pool,
+        &format!(
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, created_at, updated_at)
+             VALUES ('{requester}', 'human', 'Bea', '{NOW}', '{NOW}');"
+        ),
+    )
+    .await;
+    seed_channel_run_for(&pool, &requester).await;
+    let mut connection = pool.acquire().await.unwrap();
+    sqlx::raw_sql(RUN_IN_FOLDER)
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    assert_eq!(
+        channel_run_scope(&mut connection, THREAD).await.unwrap(),
+        None,
+        "a run for another person's request has no scope to remember or match"
     );
 }
 

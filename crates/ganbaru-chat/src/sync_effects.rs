@@ -519,12 +519,31 @@ fn agent_present_sql(conversation_id: &str, agent_id: &str) -> String {
 /// scratch, a folder source may not rank above the level's folder capability, and any approval
 /// other than ask needs a level that auto approves. A level the ceiling table does not know
 /// allows nothing.
+///
+/// A destination that a recorded scope root places in a shared space holds no conversation
+/// membership under the agent's local id, so its presence is not judged here: the owner's
+/// publication of the agent and the grant behind another person's request are rechecked in
+/// Rust by the app, which runs after this sweep. Its level ceiling is still judged here.
 fn exceeding_authorizations_sql() -> String {
+    uncovered_authorizations_sql(
+        &effective_access_level_sql("authorization.destination_conversation_id"),
+        "",
+    )
+}
+
+/// The query of [`exceeding_authorizations_sql`] with the ceiling taken from the SQL expression
+/// `level` and the extra condition `filter` (empty or starting with `AND`).
+fn uncovered_authorizations_sql(level: &str, filter: &str) -> String {
     let tables = ceiling_tables_sql();
-    let level = effective_access_level_sql("authorization.destination_conversation_id");
-    let destination_present = agent_present_sql(
+    let shared_destination = crate::published_author::conversation_in_recorded_scope_sql(
         "authorization.destination_conversation_id",
-        "assignment.agent_id",
+    );
+    let destination_present = format!(
+        "({} OR {shared_destination})",
+        agent_present_sql(
+            "authorization.destination_conversation_id",
+            "assignment.agent_id",
+        )
     );
     let source_present = agent_present_sql("source.conversation_id", "assignment.agent_id");
     let ask = ChatRuntimeApprovalPolicy::Ask.as_str();
@@ -541,6 +560,7 @@ fn exceeding_authorizations_sql() -> String {
          WHERE authorization.decision_state = 'allowed'
            AND authorization.revoked_at IS NULL
            AND participant.participant_kind = 'ai_agent'
+           {filter}
            AND (
                participant.archived_at IS NOT NULL
                OR conversation.id IS NULL
@@ -615,6 +635,31 @@ pub async fn revoke_exceeding_authorizations(
         }
     }
     Ok(agents)
+}
+
+/// Whether active authorization `authorization_id` holds more than access level `level` allows,
+/// or anything else [`exceeding_authorizations_sql`] finds uncovered, such as an archived agent
+/// or a disclosed channel the agent left. The app asks it for work another person requested,
+/// whose level is the narrowest of their grant's ceiling and the channel's access.
+///
+/// # Errors
+///
+/// Returns a persistence error when the read fails.
+pub async fn authorization_exceeds_level(
+    connection: &mut SqliteConnection,
+    authorization_id: &str,
+    level: ChatAgentAccess,
+) -> ChatResult<bool> {
+    let query = uncovered_authorizations_sql(
+        &format!("'{}'", level.as_str()),
+        "AND authorization.id = ?1",
+    );
+    let uncovered: Option<(String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(query))
+        .bind(authorization_id)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(persistence_error)?;
+    Ok(uncovered.is_some())
 }
 
 /// SQL condition that holds when the push approval row `approval`, a table name or alias of the

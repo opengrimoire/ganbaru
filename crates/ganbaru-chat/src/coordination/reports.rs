@@ -352,14 +352,40 @@ pub async fn run_result_report(
     .map_err(persistence_error)
 }
 
-/// SQL condition that holds when the input in `input` was posted by a person, so it can answer
-/// a host question. An agent's message or a delegation outcome never answers one.
-const PERSON_INPUT_SQL: &str = "EXISTS(
+/// SQL condition that holds when the input in `input` was posted by this person, so it can
+/// answer a host question. An agent's message, a delegation outcome, and another person's message
+/// never answer one. Trust follows the author id, never the participant kind, which a writer
+/// chooses for the rows it replicates; a vault without a person identity has no one to answer.
+///
+/// # Errors
+///
+/// Returns a persistence error when the person identity cannot be read.
+pub(crate) async fn person_input_sql(connection: &mut SqliteConnection) -> ChatResult<String> {
+    let own = own_person_sql(connection).await?;
+    Ok(format!(
+        "EXISTS(
            SELECT 1 FROM chat_communication_messages message
-           JOIN chat_participants author ON author.id = message.author_participant_id
            WHERE message.item_id = input.message_item_id
-             AND author.participant_kind IN ('local_user', 'human')
-         )";
+             AND message.author_participant_id = {own}
+         )"
+    ))
+}
+
+/// This person's participant id as an SQL literal, or `NULL`, which equals nothing, in a vault
+/// without a person identity.
+///
+/// # Errors
+///
+/// Returns a persistence error when the person identity cannot be read.
+pub(crate) async fn own_person_sql(connection: &mut SqliteConnection) -> ChatResult<String> {
+    match crate::local_participant::local_participant_id(&mut *connection).await {
+        Ok(own) => crate::local_participant::local_participant_sql(&own),
+        Err(error) if crate::local_participant::is_identity_missing(&error) => {
+            Ok("NULL".to_owned())
+        }
+        Err(error) => Err(error),
+    }
+}
 
 /// Moves `assignment_id` from `waiting_for_answer` back to `working` when its message
 /// `message_item_id`, which a person posted, reached a run that still works, as when the person
@@ -377,6 +403,7 @@ pub async fn resume_answered_question(
     let to = ChatWorkAssignmentState::Working;
     let sources =
         narrowed_sources_sql(to, |from| from == ChatWorkAssignmentState::WaitingForAnswer);
+    let person_input = person_input_sql(&mut *connection).await?;
     let sql = format!(
         "UPDATE chat_work_assignments
          SET state = '{to}', state_reason = NULL, revision = revision + 1, updated_at = ?1
@@ -388,7 +415,7 @@ pub async fn resume_answered_question(
            AND EXISTS(
              SELECT 1 FROM chat_work_assignment_inputs input
              WHERE input.assignment_id = ?2 AND input.message_item_id = ?3
-               AND {PERSON_INPUT_SQL}
+               AND {person_input}
            )",
         to = to.as_str(),
     );
@@ -413,6 +440,7 @@ pub async fn answered_question_awaiting_dispatch(
     connection: &mut SqliteConnection,
     assignment_id: &str,
 ) -> ChatResult<bool> {
+    let person_input = person_input_sql(&mut *connection).await?;
     let sql = format!(
         "SELECT EXISTS(
            SELECT 1 FROM chat_work_assignments assignment
@@ -436,7 +464,7 @@ pub async fn answered_question_awaiting_dispatch(
                WHERE input.assignment_id = ?1
                  AND input.routing_kind IN ('steer', 'queued_continuation')
                  AND input.delivery_state = 'pending' AND input.held = 0
-                 AND {PERSON_INPUT_SQL}
+                 AND {person_input}
              )
          )"
     );
@@ -560,6 +588,7 @@ pub async fn read_answered_question(
     let Some((asking_run_id, item_id, revision, markdown)) = question else {
         return Ok(None);
     };
+    let person_input = person_input_sql(&mut *connection).await?;
     let sql = format!(
         "SELECT input.message_item_id, revision.revision, revision.normalized_markdown
          FROM chat_work_assignment_inputs input
@@ -569,7 +598,7 @@ pub async fn read_answered_question(
          WHERE input.assignment_id = ?1
            AND input.routing_kind IN ('steer', 'queued_continuation')
            AND input.delivery_state = 'pending' AND input.held = 0
-           AND {PERSON_INPUT_SQL}
+           AND {person_input}
            AND NOT EXISTS(
              SELECT 1 FROM chat_message_references reference
              WHERE reference.message_revision_id = message.current_revision_id
@@ -799,6 +828,13 @@ pub(crate) async fn insert_agent_update(
             .map_err(persistence_error)?;
     let order_key =
         next_order_key(connection, &conversation_id, Some(update.reply_thread_id)).await?;
+    let author = crate::published_author::agent_message_author(
+        connection,
+        &conversation_id,
+        update.agent_id,
+        update.created_at,
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO chat_conversation_items
             (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
@@ -818,7 +854,7 @@ pub(crate) async fn insert_agent_update(
          VALUES (?, ?, (SELECT display_name FROM chat_participants WHERE id = ?), ?)",
     )
     .bind(update.item_id)
-    .bind(update.agent_id)
+    .bind(&author)
     .bind(update.agent_id)
     .bind(update.created_at)
     .execute(&mut *connection)

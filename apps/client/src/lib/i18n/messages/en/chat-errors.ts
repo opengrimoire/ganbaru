@@ -35,6 +35,8 @@ export const chatErrors = {
     executedElsewhere: "This work ran on another device, so review it there.",
     assignmentCheckpoints: "This work has no saved checkpoints on this device to compare.",
     assignmentRepositoryChanged: "The folder's repository changed during this work, so its changes cannot be compared.",
+    agentNotGranted: (name: string) => `Ask ${name} to allow their agent here.`,
+    agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",

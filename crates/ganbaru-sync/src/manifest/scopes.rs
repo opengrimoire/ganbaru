@@ -900,9 +900,9 @@ pub const CHAT: &[TableScope] = &[
 pub const ENROLLMENT: &[TableScope] = &[personal(enrollment::ENROLLMENTS_TABLE)];
 
 /// A person's invitations, codes, received invitations, and joins stay personal. A member's
-/// directory row lives in the space it names and only that member writes it, and so does each
-/// agent the member publishes there. The scope context of a space lives in it and only its
-/// managers write it.
+/// directory row lives in the space it names and only that member writes it, and so do each
+/// agent the member publishes there and each grant of that agent. The scope context of a space
+/// lives in it and only its managers write it.
 pub const COLLABORATION: &[TableScope] = &[
     personal(collaboration::RECORDS_TABLE),
     TableScope {
@@ -917,6 +917,11 @@ pub const COLLABORATION: &[TableScope] = &[
     },
     TableScope {
         table: collaboration::AGENTS_TABLE,
+        rule: ScopeRule::InSpace("space_id"),
+        write: Some(MEMBER.author("person_id")),
+    },
+    TableScope {
+        table: collaboration::GRANTS_TABLE,
         rule: ScopeRule::InSpace("space_id"),
         write: Some(MEMBER.author("person_id")),
     },

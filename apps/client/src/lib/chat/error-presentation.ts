@@ -21,6 +21,12 @@ export const CHAT_ERROR_REASON_MESSAGES = {
 export type ChatErrorReason = keyof typeof CHAT_ERROR_REASON_MESSAGES;
 
 /**
+ * The `details.reason` of a post that mentions another person's agent without a grant. Its
+ * `details.ownerName` names the person to ask, so its message is built from that name.
+ */
+export const AGENT_NOT_GRANTED_REASON = "agent_not_granted";
+
+/**
  * Codes whose own message says less than the action the caller names, so a caller's localized
  * action message wins over them.
  */
@@ -39,6 +45,12 @@ export function chatErrorMessage(error: unknown, fallback?: string): string {
   const localized = localizedErrorText(error);
   if (localized) return localized;
   const reason = chatErrorReason(error);
+  if (reason === AGENT_NOT_GRANTED_REASON) {
+    const owner = chatErrorDetailText(error, "ownerName");
+    return owner
+      ? translate("chatErrors.reasons.agentNotGranted", owner)
+      : translate("chatErrors.reasons.agentNotGrantedUnknownOwner");
+  }
   if (reason && isChatErrorReason(reason)) return translate(CHAT_ERROR_REASON_MESSAGES[reason]);
   const code = chatErrorCode(error);
   if (code && !(fallback && ACTION_FIRST_CODES.has(code))) return translate(`chatErrors.codes.${code}`);

@@ -288,7 +288,7 @@ async function runCollaborationCommand<T>(
 }
 
 /** Runs a command that only reads collaboration state. */
-function invokeCollaboration<T>(command: string, parse: (value: unknown) => T, args?: Record<string, unknown>): Promise<T> {
+export function invokeCollaboration<T>(command: string, parse: (value: unknown) => T, args?: Record<string, unknown>): Promise<T> {
   return runCollaborationCommand("read", command, parse, args);
 }
 

@@ -1,6 +1,7 @@
 //! Work assignment review, cancellation, retry, and dispatch recovery.
 
 mod adoption;
+mod mentions;
 
 use super::common::{MAX_MESSAGE_BYTES, chat_writers, new_id, this_device_id, wire_work_state};
 use super::context::{FreezeOutcome, freeze_context_package};
@@ -1351,6 +1352,19 @@ async fn run_synced_assignment_work(
     }
     let writers = chat_writers(&app, &pool).await?;
     let device = PostingDevice::this_device(&device_id, &writers);
+    for reference_id in &work.mentions {
+        match mentions::start_granted_mention(&pool, reference_id, device).await {
+            Ok(Some(assignment_id)) => {
+                if let Err(error) =
+                    dispatch_assignment_job(app.clone(), db_url.clone(), assignment_id).await
+                {
+                    eprintln!("Work another person asked for did not dispatch: {error}");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("A mention of a published agent did not start work: {error}"),
+        }
+    }
     for assignment_id in &routed {
         let assignment_id =
             ChatWorkAssignmentId::new(assignment_id.clone()).map_err(identifier_error)?;

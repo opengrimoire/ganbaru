@@ -194,6 +194,25 @@ pub fn effective_channel_access(
     }
 }
 
+/// The widest access work another person asks of an agent can run under: the agent edits
+/// files only with its owner approving each command. Own is never granted to another person.
+pub const GRANTED_ACCESS_LIMIT: ChatAgentAccess = ChatAgentAccess::Ask;
+
+/// The access work another person asks of an agent runs under: the narrowest of the ceiling of
+/// the owner's grant, the channel's access, and the owner's app access, and never wider than
+/// [`GRANTED_ACCESS_LIMIT`]. The channel's access is a shared setting any channel editor
+/// changes, so it never widens what the owner granted or allows on their own device.
+pub fn granted_request_access(
+    grant_ceiling: ChatAgentAccess,
+    channel: ChatAgentAccess,
+    owner_app: ChatAgentAccess,
+) -> ChatAgentAccess {
+    grant_ceiling
+        .min(channel)
+        .min(owner_app)
+        .min(GRANTED_ACCESS_LIMIT)
+}
+
 /// Id of the single row of app agent settings.
 pub const APP_AGENT_SETTINGS_ID: &str = "vault";
 
@@ -529,5 +548,60 @@ mod tests {
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
         assert_ne!(instructions_digest("a"), instructions_digest("b"));
+    }
+
+    #[test]
+    fn a_talk_grant_reads_no_folder_even_where_the_channel_allows_reading() {
+        let level = granted_request_access(
+            ChatAgentAccess::Talk,
+            ChatAgentAccess::Read,
+            ChatAgentAccess::Own,
+        );
+        assert_eq!(level, ChatAgentAccess::Talk);
+        let resolved = resolve_agent_access(level, &full());
+        assert_eq!(resolved.folder_capability, ChatFolderCapability::None);
+        assert!(!resolved.scratch_allowed);
+        assert_eq!(
+            resolved.effective,
+            Some(ChatEffectiveAgentAccess::Talk),
+            "talk work only replies from the channel"
+        );
+    }
+
+    #[test]
+    fn granted_work_takes_the_narrowest_level_and_never_owns() {
+        for grant in ChatAgentAccess::ALL {
+            for channel in ChatAgentAccess::ALL {
+                for owner in ChatAgentAccess::ALL {
+                    let level = granted_request_access(grant, channel, owner);
+                    assert!(level <= grant && level <= channel && level <= owner);
+                    assert!(
+                        level <= GRANTED_ACCESS_LIMIT,
+                        "{grant:?} {channel:?} {owner:?}"
+                    );
+                    let resolved = resolve_agent_access(level, &full());
+                    assert_ne!(
+                        resolved.runtime_approval,
+                        ChatRuntimeApprovalPolicy::AutoApprove
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            granted_request_access(
+                ChatAgentAccess::Ask,
+                ChatAgentAccess::Own,
+                ChatAgentAccess::Own
+            ),
+            ChatAgentAccess::Ask
+        );
+        assert_eq!(
+            granted_request_access(
+                ChatAgentAccess::Ask,
+                ChatAgentAccess::Own,
+                ChatAgentAccess::Read
+            ),
+            ChatAgentAccess::Read
+        );
     }
 }

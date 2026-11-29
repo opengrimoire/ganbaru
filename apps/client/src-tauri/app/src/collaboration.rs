@@ -11,6 +11,7 @@
 //! or needs the mailbox pass runs on the desktop that polls the mailbox; [`mobile`] answers
 //! those commands with [`CollaborationError::DesktopOnly`].
 
+pub(crate) mod agent_grants;
 #[cfg(desktop)]
 pub(crate) mod codes;
 pub(crate) mod commands;

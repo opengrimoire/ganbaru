@@ -31,11 +31,13 @@ A replica applies an operation of a space only when every change stays in that s
 
 An operation that breaks containment is held as invalid, and its writer's later operations wait behind it.
 
+Containment never follows the parents of a row whose table can root a share, so such a row in a shared space keeps the parent its creator sealed. A replica shows that parent only when it lives in the same space, in the space's recorded parent while the parent's log binds the space, or in a space with the same owner; otherwise the reference shows as unavailable, so a share never files itself under a row of a space that never authorized it.
+
 A create of a key whose recorded home is another space is a key collision, not a containment failure: the first applied creation keeps the row, and the losing creation is recorded and skipped while the rest of the operation applies. Later changes of that space to the key, or to rows whose planned walk passes it, are skipped when their writer made the recorded creation or their context covers it. A write with no such recorded creation stays invalid. The same holds when a bind moved the key's home under the operation's space: a key collision past the bind's cutoff is recorded and skipped, never held, so a creation cannot stop a writer of that space. Replicas that met the creations in different orders keep the row in different spaces, so each recorded collision is a recovery entry an admin resolves. A reseal past a removal cutoff drops the collisions of the removed operations with their other effects.
 
 ## Assets
 
-A space reaches an asset while a row homed in the space, live or offered for recovery, retains a version that references exactly that asset (class, digest, content type, and size). Every retained version indexes its references, so a tombstone stops the reach and a bind carries it to the bound space with the row. The index records a fingerprint of the domains' asset rules and is rebuilt on the next engine write when the fingerprint differs; until then nothing is reachable, so a stale index fails closed. The hub serves an asset for a space only while the space reaches it.
+A space reaches an asset while a row homed in the space, live or offered for recovery through a version a writer of that space sealed, and not excluded by the space's baseline, retains a version that references exactly that asset (class, digest, content type, and size). Every retained version indexes its references, so a tombstone stops the reach and a bind carries it to the bound space with the row. The index records a fingerprint of the domains' asset rules and is rebuilt on the next engine write when the fingerprint differs; until then nothing is reachable, so a stale index fails closed. The hub serves an asset for a space only while the space reaches it.
 
 ## Superseded binds
 

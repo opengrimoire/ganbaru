@@ -25,9 +25,11 @@ use sqlx::{AssertSqlSafe, SqliteConnection};
 
 use crate::Engine;
 use crate::codec::{self, OwnedRow};
+use crate::enforce;
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::hooks::{ChangeNotice, ConcurrentVersion, Notices};
 use crate::hydrate::{self, Elision};
+use crate::manifest::scopes::{Parent, ScopeRule};
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, GroupSpec, MergeKind, OwnedTable, Resolution, TableSpec,
 };
@@ -145,6 +147,70 @@ async fn resolve_reference(
         return Ok(Field::Null);
     }
     Ok(Field::Text(target))
+}
+
+/// Whether the parent reference `column` of the row `key`, resolved to the row `target` of
+/// `target_table`, may show `target` when the row lives in a shared space S and its table can
+/// root a share. Containment never follows a root's parents, so the value is whatever the
+/// creator sealed and may name a row this replica holds in another space. It shows only when
+/// `target` lives in S, or in S's recorded parent while that parent's log binds S, or in a
+/// space whose owner also owns S by the selected logs, which covers a space parent entry, as
+/// its anchor admits only a parent of the same owner. Otherwise the reference materializes as
+/// unavailable, so a shared row never files itself under another space's row that space never
+/// authorized, and a share's root and the rows it holds decide alike. Every input is recorded
+/// sync state, so every replica decides alike. A row of the personal space, and a reference
+/// that is not one of the table's declared parents, show as resolved.
+async fn outward_reaches(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    key: &str,
+    column: &'static str,
+    target_table: TableId,
+    target: &str,
+) -> SyncResult<bool> {
+    let Some(ScopeRule::Root { parents, .. }) =
+        engine.manifest().scope(table.id).map(|scope| scope.rule)
+    else {
+        return Ok(true);
+    };
+    if !parents.contains(&Parent::Column(column)) {
+        return Ok(true);
+    }
+    let Some(space) = merge::row_home(conn, table.id, key).await? else {
+        return Ok(true);
+    };
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces WHERE space_id = ? AND kind = 'shared')",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !shared {
+        return Ok(true);
+    }
+    let Some(home) = merge::row_home(conn, target_table, target).await? else {
+        return Ok(true);
+    };
+    if home == space {
+        return Ok(true);
+    }
+    let bound: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces space
+             JOIN sync_binds bind
+               ON bind.space_id = space.parent_space_id AND bind.child_space_id = space.space_id
+             WHERE space.space_id = ? AND space.parent_space_id = ?
+               AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void')",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(home.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await?;
+    if bound {
+        return Ok(true);
+    }
+    let owner = enforce::owner_at(conn, space, u64::MAX).await?;
+    Ok(owner.is_some() && owner == enforce::owner_at(conn, home, u64::MAX).await?)
 }
 
 /// Resolves the references of one owned row in place. Returns false when one reaches no shown
@@ -307,7 +373,24 @@ async fn desired(
                 let resolved =
                     resolve_reference(engine, conn, visibility, reference.table, referenced)
                         .await?;
-                fields[field] = resolved;
+                fields[field] = match resolved {
+                    Field::Text(target)
+                        if group.columns()[field].ty != ColumnType::RowKey
+                            && !outward_reaches(
+                                engine,
+                                conn,
+                                table,
+                                key,
+                                reference.column,
+                                reference.table,
+                                &target,
+                            )
+                            .await? =>
+                    {
+                        Field::Null
+                    }
+                    resolved => resolved,
+                };
             }
             // Visibility hides a row whose required reference reaches no shown row, and a row
             // the domain cannot hold must never stop apply.

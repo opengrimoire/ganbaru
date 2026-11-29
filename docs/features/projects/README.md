@@ -1,6 +1,6 @@
 # Projects
 
-Status: Partial. Local planning, task views, scheduling, settings, dependencies, history, and task assignees are implemented; reviewers, guided planning, and reports are planned.
+Status: Partial. Local planning, task views, scheduling, settings, dependencies, history, and task assignees are implemented; sharing a whole project with contacts is implemented in source with physical two-person acceptance pending ([Sharing a whole project](../collaboration/README.md#sharing-a-whole-project)); reviewers, guided planning, and reports are planned.
 
 Projects turns intentions into durable tasks, schedules, decisions, and reviewable work. It provides a calm local planning surface without requiring AI and supplies the organizational context used by Calendar, Notes, Chat, and Music.
 

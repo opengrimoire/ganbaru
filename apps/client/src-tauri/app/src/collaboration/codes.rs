@@ -682,7 +682,11 @@ pub(super) async fn receive_redemption(
         return Ok(false);
     }
     if records.codes.answers_revoked(&redemption) {
-        refusal::send_refusal(context.key, &redemption.redeemer_card, &id, now_ms).await;
+        context.code_refusals.queue(
+            id,
+            &redemption.redeemer_card,
+            refusal::RefusalCause::LateRedemption,
+        );
         return Ok(false);
     }
     if load_offer(context.pool, &id, now_ms).await?.is_none() {
@@ -1066,6 +1070,7 @@ pub async fn collaboration_scope_codes<R: Runtime>(
 #[tauri::command]
 pub async fn collaboration_revoke_code<R: Runtime>(
     app: AppHandle<R>,
+    pass: State<'_, CollaborationPass>,
     request: RevokeCodeRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
@@ -1075,15 +1080,11 @@ pub async fn collaboration_revoke_code<R: Runtime>(
     let redeemer = revoke_code(&pool, &device_id, &id, now_ms).await?;
     emit_changed(&app);
     if let Some(redeemer) = redeemer {
-        // The revocation stands either way; without the person key here the redeemer's wait
-        // lapses with the approval window.
-        match load_identity(&app, &pool).await {
-            Ok(identity) => match person_key(&identity) {
-                Ok(key) => refusal::send_refusal(key, &redeemer, &id, now_ms).await,
-                Err(error) => eprintln!("collaboration: code refusal not sent: {error:?}"),
-            },
-            Err(error) => eprintln!("collaboration: code refusal not sent: {error:?}"),
-        }
+        // The next mailbox pass sends the refusal, so Revoke never waits on the redeemer's
+        // relay.
+        pass.code_refusals
+            .queue(id, &redeemer, refusal::RefusalCause::Revoked);
+        pass.wake();
     }
     Ok(())
 }

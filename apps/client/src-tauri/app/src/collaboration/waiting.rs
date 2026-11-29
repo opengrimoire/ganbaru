@@ -183,6 +183,14 @@ impl WaitingLedger {
         }
     }
 
+    /// The codes still waiting, not yet revoked, each with the inviter it was redeemed from.
+    pub(crate) fn awaiting_refusal(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.codes
+            .iter()
+            .filter(|(_, entry)| entry.state == WaitingState::Waiting)
+            .map(|(id, entry)| (id.as_str(), entry.inviter_key.as_str()))
+    }
+
     /// The codes still waiting at `now_ms`, soonest to lapse last.
     pub(crate) fn views(&self, now_ms: i64) -> Vec<WaitingCodeView> {
         let mut listed: Vec<(&String, &WaitingEntry)> = self

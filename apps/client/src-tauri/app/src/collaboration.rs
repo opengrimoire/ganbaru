@@ -122,6 +122,8 @@ pub(crate) struct CollaborationPass {
     /// Held while a mailbox is created, so a second submit cannot spend another setup token
     /// on a mailbox no row would name.
     creating_mailbox: tokio::sync::Mutex<()>,
+    /// Code refusals to send and the ones answered already, kept across passes.
+    code_refusals: codes::refusal::CodeRefusals,
 }
 
 #[cfg(desktop)]
@@ -197,14 +199,24 @@ async fn run_pass<R: Runtime>(
     };
     let device_id = crate::vault::ensure_device_id(app)?;
     let runtime = app.state::<crate::sync::SyncRuntime>();
-    let code_refusals = codes::refusal::CodeRefusals::default();
+    let pass_state = app.state::<CollaborationPass>();
+    let code_refusals = &pass_state.code_refusals;
+    let expected = match waiting::load(app) {
+        Ok(ledger) => codes::refusal::expected_refusals(&ledger),
+        Err(error) => {
+            // Without the ledger no refusal can be matched, so this pass keeps none.
+            eprintln!("collaboration: read the waiting codes: {error:?}");
+            Vec::new()
+        }
+    };
+    code_refusals.expect(expected);
     let context = pass::PassContext {
         pool: &pool,
         identity: &identity,
         key,
         runtime: runtime.inner(),
         device_id: &device_id,
-        code_refusals: &code_refusals,
+        code_refusals,
         scopes: &ganbaru_collaboration::ShareableScopes::released(),
         now,
     };

@@ -111,6 +111,9 @@ pub(crate) async fn run(
     // Served last and after the mailbox connection closed, since each step waits for a pass of
     // the sync service.
     serve_child_requests(context, child_requests).await;
+    // Sent after the mailbox connection closed and capped per pass, since each one dials the
+    // relay a redeemer's card names.
+    super::codes::refusal::send_queued_refusals(context).await;
     Ok(changed)
 }
 

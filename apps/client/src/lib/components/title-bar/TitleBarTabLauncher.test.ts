@@ -75,8 +75,10 @@ vi.mock("$lib/stores/chat.svelte", () => ({
     loaded: true,
     prewarmForProject: () => Promise.resolve(),
     channelsForProject: (projectId: string) => channels.filter((channel) => channel.projectId === projectId),
+    listedChannelsForProject: (projectId: string) => channels.filter((channel) => channel.projectId === projectId),
     showArchivedChannelsInPickers: false,
     archivedChannelsForProject: () => [],
+    listedArchivedChannelsForProject: () => [],
     loadArchivedChannelsForPicker: () => Promise.resolve(),
   }),
 }));

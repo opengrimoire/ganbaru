@@ -135,12 +135,9 @@ mod tests {
             GapEffect::Availability,
         ),
         (
-            "an earlier share adopted into a project is linked only by its space parent entry, \
-             which child enrollment, the child space count, and the access view do not read: a \
-             project member's device never enrolls in it through the project, stopping the \
-             project's share is not refused for it (its inherited grants end on its next mirror \
-             pass, like any removal from the parent), and the access view does not show it \
-             inside the project",
+            "a project member's device learns of an earlier share adopted into the project only \
+             by asking the project's anchor on the LAN, so a device that reaches that anchor \
+             only through the relay never enrolls in it through the project",
             GapEffect::Availability,
         ),
         (

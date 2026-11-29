@@ -313,14 +313,25 @@ pub(super) async fn anchors_space(pool: &SqlitePool, space: &SpaceId) -> Result<
     Ok(row.is_some_and(|row| row.get::<bool, _>("anchors")))
 }
 
-/// Whether another shared space hangs from `space`.
+/// Whether another shared space hangs from `space`: one recorded under it, or an earlier share
+/// whose own log adopted it into `space` and that is still open.
 pub(super) async fn has_child_spaces(pool: &SqlitePool, space: &SpaceId) -> Result<bool, String> {
-    sqlx::query("SELECT 1 FROM sync_spaces WHERE parent_space_id = ? LIMIT 1")
+    let nested = sqlx::query("SELECT 1 FROM sync_spaces WHERE parent_space_id = ? LIMIT 1")
         .bind(space.as_bytes().as_slice())
         .fetch_optional(pool)
         .await
-        .map(|row| row.is_some())
-        .map_err(|error| format!("read the child spaces: {error}"))
+        .map_err(|error| format!("read the child spaces: {error}"))?;
+    if nested.is_some() {
+        return Ok(true);
+    }
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("acquire a connection: {error}"))?;
+    ganbaru_sync::local::adopted_children(&mut conn, *space)
+        .await
+        .map(|adopted| !adopted.is_empty())
+        .map_err(|error| format!("read the adopted spaces: {error}"))
 }
 
 /// How a scope is shared, as the interface shows it.
@@ -1413,6 +1424,17 @@ async fn joined_project(
     space: SpaceId,
     project_space: SpaceId,
 ) -> Result<bool, CollaborationError> {
+    Ok(space_parent_link(pool, space)
+        .await?
+        .is_some_and(|link| link.parent == project_space))
+}
+
+/// The space parent link the selected chain of `space` sequenced, or `None` for a space this
+/// vault holds no charter for or whose log links it to no parent.
+async fn space_parent_link(
+    pool: &SqlitePool,
+    space: SpaceId,
+) -> Result<Option<SpaceParent>, CollaborationError> {
     let mut conn = pool
         .acquire()
         .await
@@ -1421,17 +1443,16 @@ async fn joined_project(
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let ctx = SpaceContext {
         space,
         person_key: charter.charter.founder,
     };
-    let link = Engine::vault()
+    Engine::vault()
         .space_parent(&mut conn, &ctx)
         .await
-        .map_err(|error| CollaborationError::Failed(format!("read the space log: {error}")))?;
-    Ok(link.is_some_and(|link| link.parent == project_space))
+        .map_err(|error| CollaborationError::Failed(format!("read the space log: {error}")))
 }
 
 /// The earlier shares inside the shared project `project_id`, whose space is `project_space`,
@@ -1875,9 +1896,9 @@ pub(super) struct SpaceStanding {
     pub anchored_here: bool,
 }
 
-/// The standing of `space` in this vault: whether its parent is itself a shared space, and
-/// whether this device anchors it. A space this device does not record stands as top-level and
-/// anchored elsewhere.
+/// The standing of `space` in this vault: whether its parent is itself a shared space, or its
+/// own log adopted it into one while it stays open, and whether this device anchors it. A space
+/// this device does not record stands as top-level and anchored elsewhere.
 pub(super) async fn space_standing(
     pool: &SqlitePool,
     space: &SpaceId,
@@ -1885,6 +1906,7 @@ pub(super) async fn space_standing(
     let row = sqlx::query(
         "SELECT s.membership,
                 parent.kind = 'shared' AS nested,
+                s.state = 'active' AS active,
                 s.state = 'active' AND s.anchor_device_id IS NOT NULL
                     AND s.anchor_device_id = s.local_device_id AS anchors
          FROM sync_spaces s
@@ -1903,6 +1925,9 @@ pub(super) async fn space_standing(
     };
     let nested = row.get::<Option<bool>, _>("nested").unwrap_or(false);
     let child_membership = match (nested, row.get::<String, _>("membership").as_str()) {
+        (false, _) if row.get::<bool, _>("active") => space_parent_link(pool, *space)
+            .await?
+            .map(|link| link.membership),
         (false, _) => None,
         (true, "inherit") => Some(SpaceMembership::Inherit),
         (true, "explicit") => Some(SpaceMembership::Explicit),
@@ -2331,24 +2356,6 @@ pub(super) async fn transfer_ownership(
         return Err(CollaborationError::HasChildSpaces(
             "a space other shared spaces hang from keeps its owner".to_string(),
         ));
-    }
-    // A share brought into a project follows it only while both have one owner, and the
-    // anchor's child space count does not see it, so a project an earlier share joined keeps its
-    // owner. A share kept separate, or one whose request to join never got sequenced, does not
-    // follow the project and blocks nothing.
-    if target.kind == ScopeKind::Project {
-        let shares = earlier_shares_in_project(pool, &target.root_key, own)
-            .await
-            .map_err(|error| {
-                CollaborationError::Failed(format!("read the earlier shares: {error}"))
-            })?;
-        for share in shares.iter().filter(|share| share.owned) {
-            if joined_project(pool, share.space, caller.space).await? {
-                return Err(CollaborationError::HasChildSpaces(
-                    "a project an earlier share joined keeps its owner".to_string(),
-                ));
-            }
-        }
     }
     if !anchors_space(pool, &caller.space).await? {
         return Err(CollaborationError::Refused(

@@ -751,7 +751,9 @@ impl SyncHub {
         );
         let checkpoint_request = matches!(
             request,
-            ControlMessage::SyncCheckpointGet { .. } | ControlMessage::SyncChildEnroll { .. }
+            ControlMessage::SyncCheckpointGet { .. }
+                | ControlMessage::SyncChildEnroll { .. }
+                | ControlMessage::SyncAdoptedChildren { .. }
         );
         if held.is_some() && (asset_request || checkpoint_request) {
             let held = super::peers::admission::MemberRefusal::Held;
@@ -782,6 +784,18 @@ impl SyncHub {
             }
             drop(conn);
             return self.checkpoint(&vault, &ctx, &device_id, offset).await;
+        }
+        if let ControlMessage::SyncAdoptedChildren { .. } = request {
+            if !shared {
+                return Err(invalid(
+                    "an adopted space list names a shared parent space".to_string(),
+                ));
+            }
+            let mut conn = acquire(&vault.pool).await?;
+            let children = child_enroll::adopted_list(&mut conn, &ctx, &contexts, &vault.device_id)
+                .await
+                .map_err(HubError::failed)?;
+            return Ok(ControlMessage::SyncAdoptedChildList { children });
         }
         if let ControlMessage::SyncChildEnroll { proposal, .. } = request {
             if !shared {

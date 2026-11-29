@@ -5,7 +5,9 @@
 //! of the parent passes: the requesting device is enrolled live in the parent's selected log,
 //! not departing, held, or joining. The gate then requires, each with its own rejection:
 //!
-//! - The proposal names a child space and charter the parent's selected log binds
+//! - The proposal names a child space and charter the parent's selected log binds, or a space
+//!   whose own selected log adopted it into the parent with a space parent entry and is not
+//!   closed, with the charter this anchor installed for it
 //!   ([`ProposalRejection::ChildNotBound`]).
 //! - Its entry is a person device entry ([`ProposalRejection::NotPermitted`]) whose certificate
 //!   and TLS proof verify ([`ProposalRejection::Malformed`]); the person signature already
@@ -24,11 +26,19 @@
 //! which checks the entry again as it checks any person device entry, including that the parent
 //! holds the device live.
 //!
+//! A member learns which spaces were adopted into the parent from
+//! [`ControlMessage::SyncAdoptedChildren`], answered over the parent's channel after the same
+//! checks with the adopted spaces this hub anchors, see [`adopted_list`].
+//!
 //! [`ControlMessage::SyncChildEnroll`]: ganbaru_handoff::protocol::ControlMessage::SyncChildEnroll
+//! [`ControlMessage::SyncAdoptedChildren`]: ganbaru_handoff::protocol::ControlMessage::SyncAdoptedChildren
 
+use ganbaru_handoff::protocol::{MAX_SYNC_ADOPTED_CHILDREN, SyncAdoptedChild};
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
+use ganbaru_sync_contracts::ids;
 use ganbaru_sync_contracts::{
-    DeviceCertificate, Entry, ProposalRejection, SignedProposal, SpaceKind, SpaceMembership,
+    DeviceCertificate, Digest32, Entry, ProposalRejection, SignedProposal, SpaceKind,
+    SpaceMembership,
 };
 use sqlx::SqliteConnection;
 
@@ -58,12 +68,11 @@ pub(crate) async fn admit(
     let answered = |rejection| Ok(ChildEnrollment::Answered(Err(rejection)));
     let child = proposal.proposal.space;
     let read = |error: ganbaru_sync::SyncError| format!("read sync authorization: {error}");
-    let bound = local::bound_children(conn, parent.space)
+    let Some(target) = linked_child(conn, parent, &proposal)
         .await
         .map_err(read)?
-        .into_iter()
-        .find(|bound| bound.space == child && bound.charter_digest == proposal.proposal.charter);
-    let Some(bound) = bound.filter(|_| child != parent.space) else {
+        .filter(|_| child != parent.space)
+    else {
         return answered(ProposalRejection::ChildNotBound);
     };
     let Entry::PersonDevice(device) = &proposal.proposal.entry else {
@@ -94,8 +103,9 @@ pub(crate) async fn admit(
     };
     let charter = engine.charter(conn, child_ctx).await.map_err(read)?;
     let founded_under_parent = charter.as_ref().is_some_and(|charter| {
-        charter.hash() == bound.charter_digest
-            && matches!(charter.charter.kind, SpaceKind::Shared { parent: founded, .. } if founded == parent.space)
+        charter.hash() == target.charter_digest
+            && (target.adopted
+                || matches!(charter.charter.kind, SpaceKind::Shared { parent: founded, .. } if founded == parent.space))
     });
     if !founded_under_parent {
         return answered(ProposalRejection::ChildNotBound);
@@ -128,12 +138,54 @@ pub(crate) async fn admit(
         .map_err(read)?
         .is_some_and(|access| access.member);
     if !child_member {
-        return answered(match bound.membership {
+        return answered(match target.membership {
             SpaceMembership::Explicit => ProposalRejection::NotListed,
             SpaceMembership::Inherit => ProposalRejection::CatchingUp,
         });
     }
     Ok(ChildEnrollment::Sequence(Box::new(proposal)))
+}
+
+/// A child space linked to a parent, by the parent's bind or by the child's own space parent
+/// entry.
+struct LinkedChild {
+    /// Who belongs to the child through the parent.
+    membership: SpaceMembership,
+    /// The child's charter digest the link names.
+    charter_digest: Digest32,
+    /// Whether the link is the child's own space parent entry rather than a bind.
+    adopted: bool,
+}
+
+/// The child `proposal` names, with the charter it names, when the selected log of `parent`
+/// binds it or its own selected log adopted it into `parent` and is not closed.
+async fn linked_child(
+    conn: &mut SqliteConnection,
+    parent: &SpaceContext,
+    proposal: &SignedProposal,
+) -> ganbaru_sync::SyncResult<Option<LinkedChild>> {
+    let child = proposal.proposal.space;
+    let charter = proposal.proposal.charter;
+    let bound = local::bound_children(conn, parent.space)
+        .await?
+        .into_iter()
+        .find(|bound| bound.space == child && bound.charter_digest == charter);
+    if let Some(bound) = bound {
+        return Ok(Some(LinkedChild {
+            membership: bound.membership,
+            charter_digest: bound.charter_digest,
+            adopted: false,
+        }));
+    }
+    let adopted = local::adopted_children(conn, parent.space)
+        .await?
+        .into_iter()
+        .find(|adopted| adopted.space == child && adopted.charter_digest == charter);
+    Ok(adopted.map(|adopted| LinkedChild {
+        membership: adopted.membership,
+        charter_digest: adopted.charter_digest,
+        adopted: true,
+    }))
 }
 
 /// Whether `view` holds `requester` live with exactly the facts `certificate` states for it.
@@ -155,9 +207,10 @@ fn holds_requester(
         })
 }
 
-/// Whether the parent of the shared space `ctx`, when the hub holds it among `contexts`,
-/// removed `device_id` or is removing it, so a child checkpoint never reaches a device its
-/// parent let go before the anchor carried the removal into the child.
+/// Whether a parent of the shared space `ctx`, when the hub holds it among `contexts`, removed
+/// `device_id` or is removing it, so a child checkpoint never reaches a device its parent let go
+/// before the anchor carried the removal into the child. A space adopted into a project answers
+/// to the parent its charter names and to the project, see [`Engine::parents_of_device`].
 pub(crate) async fn parent_lets_go(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -166,24 +219,53 @@ pub(crate) async fn parent_lets_go(
     device_id: &str,
 ) -> Result<bool, String> {
     let read = |error: ganbaru_sync::SyncError| format!("read sync authorization: {error}");
-    let Some(charter) = engine.charter(conn, ctx).await.map_err(read)? else {
-        return Ok(false);
-    };
-    let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
-        return Ok(false);
-    };
-    let Some(parent) = contexts.iter().find(|held| held.space == parent) else {
-        return Ok(false);
-    };
-    let Some(view) = engine.authorization(conn, parent).await.map_err(read)? else {
-        return Ok(false);
-    };
-    if super::removes_device(&view, device_id) {
-        return Ok(true);
-    }
-    let departing = engine
-        .pending_removal_devices(conn, parent)
+    let parents = engine
+        .parents_of_device(conn, ctx, device_id)
         .await
-        .map_err(|error| format!("read the pending sync removal: {error}"))?;
-    Ok(departing.iter().any(|departing| departing == device_id))
+        .map_err(read)?;
+    for parent in parents {
+        let Some(parent) = contexts.iter().find(|held| held.space == parent) else {
+            continue;
+        };
+        let Some(view) = engine.authorization(conn, parent).await.map_err(read)? else {
+            continue;
+        };
+        if super::removes_device(&view, device_id) {
+            return Ok(true);
+        }
+        let departing = engine
+            .pending_removal_devices(conn, parent)
+            .await
+            .map_err(|error| format!("read the pending sync removal: {error}"))?;
+        if departing.iter().any(|departing| departing == device_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The spaces adopted into the shared space `parent` that this hub anchors among `contexts`,
+/// ascending by space id and at most [`MAX_SYNC_ADOPTED_CHILDREN`], each with the charter digest
+/// a member's device needs to enroll in it through `parent`. Fails only on a read.
+pub(crate) async fn adopted_list(
+    conn: &mut SqliteConnection,
+    parent: &SpaceContext,
+    contexts: &[SpaceContext],
+    hub_device_id: &str,
+) -> Result<Vec<SyncAdoptedChild>, String> {
+    let adopted = local::adopted_children(conn, parent.space)
+        .await
+        .map_err(|error| format!("read the adopted sync spaces: {error}"))?;
+    Ok(adopted
+        .into_iter()
+        .filter(|adopted| {
+            adopted.anchor_device_id == hub_device_id
+                && contexts.iter().any(|ctx| ctx.space == adopted.space)
+        })
+        .take(MAX_SYNC_ADOPTED_CHILDREN)
+        .map(|adopted| SyncAdoptedChild {
+            space_id: adopted.space.to_hex(),
+            charter_digest: ids::hex(&adopted.charter_digest),
+        })
+        .collect())
 }

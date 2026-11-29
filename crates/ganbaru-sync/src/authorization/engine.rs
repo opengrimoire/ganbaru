@@ -7,8 +7,9 @@ use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, AuthorizationRecord, ChainLink, DeviceCertificate, Digest32, Entry,
     KeyEnvelope, KeyEpoch, PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal,
-    ProposalRejection, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId, SpaceKey,
-    SpaceKind, SpaceMembership, SpaceParent, VersionVector, WriterId, sign_device_proposal,
+    ProposalRejection, ScopeKind, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId,
+    SpaceKey, SpaceKind, SpaceMembership, SpaceParent, VersionVector, WriterId,
+    sign_device_proposal,
 };
 use sqlx::{Connection, SqliteConnection};
 use std::collections::BTreeMap;
@@ -801,19 +802,21 @@ impl Engine {
         .await
     }
 
-    /// Narrows the direct grants of an explicit child of a shared space to what each person
-    /// still holds in the parent, on the anchor of the child: a person whose parent grant lost
-    /// capabilities or gained an earlier end gets a direct access change the anchor's device
-    /// signs and sequences, holding the capabilities of both grants and the earlier end. A
-    /// private channel or direct conversation admits a project member with no more than they
-    /// hold in the project, so a project that narrows or ends that access reaches the child too.
-    /// The change never widens a grant, and it is derived from the two selected logs alone, so
-    /// every anchor reaches the same entries. The parent's owner, a person the parent no longer
-    /// names with a grant (whose removal [`Self::end_parent_removed`] sequences), and a space
-    /// that inherits or that a space parent entry adopted, whose direct grants stand on their
-    /// own, are left as they are. Returns the revisions sequenced, none for a personal space, a
-    /// closed space, or while the parent or its bind of this space is not held here, or why the
-    /// anchor cannot sequence them.
+    /// Narrows the direct grants of an explicit Chat channel or conversation child of a shared
+    /// space to what each person still holds in the parent, on the anchor of the child: a person
+    /// whose parent grant lost capabilities or gained an earlier end gets a direct access change
+    /// the anchor's device signs and sequences, holding the capabilities of both grants and the
+    /// earlier end. A private channel or direct conversation admits a project member with no
+    /// more than they hold in the project, so a project that narrows or ends that access reaches
+    /// the child too. A restricted page or folder, where the owner may raise a person above the
+    /// project, keeps its direct grants. The change never widens a grant, and it is derived from
+    /// the charter and the two selected logs alone, so every anchor reaches the same entries.
+    /// The parent's owner, a person the parent no longer names with a grant (whose removal
+    /// [`Self::end_parent_removed`] sequences), and a space that inherits or that a space parent
+    /// entry adopted, whose direct grants stand on their own, are left as they are. Returns the
+    /// revisions sequenced, none for a personal space, another root kind, a closed space, or
+    /// while the parent or its bind of this space is not held here, or why the anchor cannot
+    /// sequence them.
     pub async fn narrow_to_parent(
         &self,
         conn: &mut SqliteConnection,
@@ -826,11 +829,17 @@ impl Engine {
         let Some(charter) = load_charter(conn, ctx.space).await? else {
             return Err(SyncError::ResetRequired("the space has no charter"));
         };
-        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+        let SpaceKind::Shared { parent, root } = &charter.charter.kind else {
             return Ok(Ok(Vec::new()));
         };
+        if !matches!(
+            root.kind,
+            ScopeKind::ChatChannel | ScopeKind::ChatConversation
+        ) {
+            return Ok(Ok(Vec::new()));
+        }
         let (Some(child), Some(parent)) =
-            (select(conn, ctx.space).await?, select(conn, parent).await?)
+            (select(conn, ctx.space).await?, select(conn, *parent).await?)
         else {
             return Ok(Ok(Vec::new()));
         };

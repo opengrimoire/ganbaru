@@ -622,10 +622,10 @@ fn a_listed_member_enrolls_in_a_restricted_child_until_the_parent_removes_them()
     });
 }
 
-/// Once Alice narrows Bob in the parent, the anchor's pass narrows his direct grant in a child
-/// with its own member list to what the parent still grants, and he keeps the child.
+/// Once Alice narrows Bob in the parent, the anchor's passes leave his direct grant in a
+/// restricted folder as she set it there, since a folder may raise a person above the parent.
 #[test]
-fn a_parent_narrowing_narrows_a_listed_member_of_a_restricted_child() {
+fn a_parent_narrowing_keeps_a_listed_member_of_a_restricted_folder() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -655,11 +655,17 @@ fn a_parent_narrowing_narrows_a_listed_member_of_a_restricted_child() {
             expires_at_ms: None,
         });
         alice.sequence(alice_signs(alice, parent, entry)).await;
-        settle_until(alice, &bob, "the child narrowing Bob's grant", || async {
-            alice.access(child, &bob_key).await.capabilities == Capabilities::COMMENT
+        settle_until(alice, &bob, "the parent narrowing Bob's grant", || async {
+            alice.access(parent.0, &bob_key).await.capabilities == Capabilities::COMMENT
         })
         .await;
-        assert!(alice.access(child, &bob_key).await.member);
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            bob.device.pass().await;
+        }
+        let kept = alice.access(child, &bob_key).await;
+        assert!(kept.member);
+        assert_eq!(kept.capabilities, editing, "the folder keeps Bob's grant");
     });
 }
 

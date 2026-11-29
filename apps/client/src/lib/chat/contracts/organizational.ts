@@ -671,7 +671,27 @@ export interface ChatSharedAuthorRead {
   participantId: string | null;
   /** A contact's own name first, then the name published in the space; null when neither is known. */
   displayName: string | null;
+  /** Whether the author is a person or a person's published agent. */
+  kind: ChatSharedAuthorKind;
+  /** The public key text of the person, or of the agent's owner, when known here. */
+  personKey: string | null;
+  /** The hue the person or published agent shows in, 0 to 359. */
+  hue: number | null;
+  /** The name of a published agent's owner, as this device knows the owner. */
+  ownerName: string | null;
+  /** Whether the author is the local person or one of the local person's published agents. */
+  isSelf: boolean;
+  /** Whether the person, or the agent's owner, still holds access to the space. */
+  standing: ChatSharedAuthorStanding;
 }
+
+export const CHAT_SHARED_AUTHOR_KINDS = ["unknown", "person", "published_agent"] as const;
+/** The kind of participant the signed log binds as a shared message's author. */
+export type ChatSharedAuthorKind = (typeof CHAT_SHARED_AUTHOR_KINDS)[number];
+
+export const CHAT_SHARED_AUTHOR_STANDINGS = ["member", "left", "unknown"] as const;
+/** Whether a shared message's author, or an authoring agent's owner, is still a member. */
+export type ChatSharedAuthorStanding = (typeof CHAT_SHARED_AUTHOR_STANDINGS)[number];
 
 export interface ChatMessageRead {
   itemId: ChatConversationItemId;

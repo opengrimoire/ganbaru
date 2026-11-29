@@ -11,7 +11,30 @@ export interface ChatMessageReaction {
   participants: readonly ChatMessageReactionParticipant[];
 }
 
-/** Locates the first unread message while excluding messages authored by the local user. */
+type AuthorFields = Pick<ChatMessageRead, "author" | "authorLabelSnapshot" | "sharedAuthor">;
+
+/**
+ * Whether the local person wrote a message. A shared message is judged by its verified author alone, so a row whose
+ * participant id was set to the reader's id still counts as someone else's.
+ */
+export function isOwnMessage(message: Pick<ChatMessageRead, "author" | "sharedAuthor">): boolean {
+  if (message.sharedAuthor) return message.sharedAuthor.isSelf;
+  return message.author?.kind === "local_user";
+}
+
+/**
+ * The identity consecutive messages group under: the verified author in a shared space, otherwise the participant
+ * row. `null` never groups, as for an author this device does not know.
+ */
+export function messageAuthorGroupKey(message: Pick<ChatMessageRead, "author" | "sharedAuthor">): string | null {
+  if (message.sharedAuthor) {
+    const id = message.sharedAuthor.participantId;
+    return id === null ? null : `shared:${id}`;
+  }
+  return message.author ? `participant:${message.author.id}` : null;
+}
+
+/** Locates the first unread message while excluding messages the local person wrote. */
 export function unreadMessageStartIndex(
   messages: readonly ChatMessageRead[],
   unreadCount: number,
@@ -19,11 +42,82 @@ export function unreadMessageStartIndex(
   let remaining = Math.max(0, Math.floor(unreadCount));
   if (remaining === 0) return messages.length;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.author?.kind === "local_user") continue;
+    const message = messages[index];
+    if (message && isOwnMessage(message)) continue;
     remaining -= 1;
     if (remaining === 0) return index;
   }
   return 0;
+}
+
+/**
+ * Who wrote a message, as the timeline draws them.
+ *
+ * - `participant`: a participant row this device holds, in the personal space: the local person or a local agent.
+ * - `self`: the local person writing in a shared space.
+ * - `person`: another person in a shared space, with the hue their avatar shows in.
+ * - `published_agent`: a person's agent published in the space, with its owner.
+ * - `unknown`: a shared author this device cannot name.
+ * - `snapshot`: a personal-space message whose participant row is gone, named as posted.
+ */
+export type ChatMessageAuthorView =
+  | { kind: "participant"; name: string }
+  | { kind: "self"; name: string }
+  | { kind: "person"; name: string; personKey: string; hue: number; left: boolean }
+  | { kind: "published_agent"; name: string; ownerName: string | null; hue: number; left: boolean; ownAgent: boolean }
+  | { kind: "unknown"; name: string }
+  | { kind: "snapshot"; name: string };
+
+/** A steady hue for an author known only by an id, so the same stranger keeps one color. */
+function idHue(id: string): number {
+  let hash = 0;
+  for (let index = 0; index < id.length; index += 1) hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
+  return hash % 360;
+}
+
+/**
+ * Describes a message's author for the timeline. A shared message uses only its verified author; the row's participant
+ * and snapshot are writer claims there. The local person shows the current profile name.
+ *
+ * @param message The message whose author is described.
+ * @param labels Profile and localized fallback labels.
+ */
+export function organizationalMessageAuthor(
+  message: AuthorFields,
+  labels: ChatMessageAuthorLabels,
+): ChatMessageAuthorView {
+  const { author, sharedAuthor } = message;
+  const localName = labels.localProfileDisplayName.trim() || labels.you;
+  if (sharedAuthor) {
+    const name = sharedAuthor.displayName?.trim() || null;
+    const left = sharedAuthor.standing === "left";
+    if (sharedAuthor.kind === "person" && sharedAuthor.isSelf) return { kind: "self", name: localName };
+    if (sharedAuthor.kind === "person" && sharedAuthor.personKey) {
+      return {
+        kind: "person",
+        name: name ?? labels.unknownAuthor,
+        personKey: sharedAuthor.personKey,
+        hue: sharedAuthor.hue ?? idHue(sharedAuthor.personKey),
+        left,
+      };
+    }
+    if (sharedAuthor.kind === "published_agent" && sharedAuthor.participantId) {
+      return {
+        kind: "published_agent",
+        name: name ?? labels.unknownAuthor,
+        ownerName: sharedAuthor.isSelf ? localName : sharedAuthor.ownerName?.trim() || null,
+        hue: sharedAuthor.hue ?? idHue(sharedAuthor.participantId),
+        left,
+        ownAgent: sharedAuthor.isSelf,
+      };
+    }
+    return { kind: "unknown", name: name ?? labels.unknownAuthor };
+  }
+  if (author?.kind === "local_user" || (author && !message.authorLabelSnapshot)) {
+    return { kind: "participant", name: chatParticipantDisplayName(author, labels.localProfileDisplayName, labels.you) };
+  }
+  if (author) return { kind: "participant", name: message.authorLabelSnapshot };
+  return { kind: "snapshot", name: message.authorLabelSnapshot };
 }
 
 /** Localized and profile labels the author name of a message falls back to. */
@@ -45,19 +139,8 @@ export interface ChatMessageAuthorLabels {
  * @param labels Profile and localized fallback labels.
  * @returns The author name to display.
  */
-export function organizationalMessageAuthorName(
-  message: Pick<ChatMessageRead, "author" | "authorLabelSnapshot" | "sharedAuthor">,
-  labels: ChatMessageAuthorLabels,
-): string {
-  const { author, sharedAuthor } = message;
-  if (author?.kind === "local_user") {
-    return chatParticipantDisplayName(author, labels.localProfileDisplayName, labels.you);
-  }
-  if (sharedAuthor) return sharedAuthor.displayName?.trim() || labels.unknownAuthor;
-  if (author && !message.authorLabelSnapshot) {
-    return chatParticipantDisplayName(author, labels.localProfileDisplayName, labels.you);
-  }
-  return message.authorLabelSnapshot;
+export function organizationalMessageAuthorName(message: AuthorFields, labels: ChatMessageAuthorLabels): string {
+  return organizationalMessageAuthor(message, labels).name;
 }
 
 /** Rich content key the native side sets when it shortened a projected message to fit shared history. */

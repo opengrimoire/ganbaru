@@ -161,6 +161,24 @@ describe("delegated work reads", () => {
     });
 
     expect(parseChatReplyThreadPage(pageWire([child])).delegatedChildren).toEqual([child]);
+    const sharedAuthor = {
+      participantId: "person:bob",
+      displayName: "Bob",
+      kind: "published_agent",
+      personKey: "key-bob",
+      hue: 359,
+      ownerName: "Bob",
+      isSelf: false,
+      standing: "left",
+    };
+    const withAuthor = (author: unknown) => ({ ...pageWire([]), rootMessage: { ...message, sharedAuthor: author } });
+    expect(parseChatReplyThreadPage(withAuthor(sharedAuthor)).rootMessage.sharedAuthor).toEqual(sharedAuthor);
+    expect(() => parseChatReplyThreadPage(withAuthor({ ...sharedAuthor, hue: 360 })))
+      .toThrow("sharedAuthor.hue");
+    expect(() => parseChatReplyThreadPage(withAuthor({ ...sharedAuthor, standing: "owner" })))
+      .toThrow("sharedAuthor.standing");
+    expect(() => parseChatReplyThreadPage(withAuthor({ ...sharedAuthor, isSelf: undefined })))
+      .toThrow("sharedAuthor.isSelf");
     expect(() => parseChatReplyThreadPage(pageWire([{ ...child, state: "paused" }])))
       .toThrow("Chat reply thread page.delegatedChildren[0].state");
     expect(() => parseChatReplyThreadPage({ ...pageWire([]), delegatedChildren: undefined }))

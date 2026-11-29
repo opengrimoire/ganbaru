@@ -129,6 +129,7 @@ pub(super) async fn channel_messages(
     let mut messages = Vec::new();
     let mut last_position = None;
     let mut response_truncated = false;
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
     for row in rows.into_iter().take(limit as usize) {
         let text: String = row
             .try_get("normalized_markdown")
@@ -138,19 +139,23 @@ pub(super) async fn channel_messages(
         let created_at: String = row.try_get("created_at").map_err(persistence_error)?;
         let item_id: String = row.try_get("item_id").map_err(persistence_error)?;
         // A shared-space message names the author the signed log binds, never its snapshot.
-        let (author_id, author_name) =
-            match crate::chat::shared_authors::shared_message_author(context.pool, &item_id).await?
-            {
-                Some(author) => (author.participant_id, author.display_name),
-                None => (
-                    row.try_get::<Option<String>, _>("author_id")
+        let (author_id, author_name) = match crate::chat::shared_authors::shared_message_author(
+            context.pool,
+            &item_id,
+            &mut authors,
+        )
+        .await?
+        {
+            Some(author) => (author.participant_id, author.display_name),
+            None => (
+                row.try_get::<Option<String>, _>("author_id")
+                    .map_err(persistence_error)?,
+                Some(
+                    row.try_get::<String, _>("author_name")
                         .map_err(persistence_error)?,
-                    Some(
-                        row.try_get::<String, _>("author_name")
-                            .map_err(persistence_error)?,
-                    ),
                 ),
-            };
+            ),
+        };
         let candidate = json!({
             "messageId": item_id,
             "revisionId": row.try_get::<String, _>("revision_id").map_err(persistence_error)?,

@@ -328,6 +328,21 @@ pub(super) async fn read_message(
     pool: &SqlitePool,
     item_id: &ChatConversationItemId,
 ) -> ChatResult<ChatMessageRead> {
+    read_message_with(
+        pool,
+        item_id,
+        &mut crate::chat::shared_authors::SharedAuthors::default(),
+    )
+    .await
+}
+
+/// Reads message `item_id`, naming a shared author from what `authors` already learned, so a page
+/// of messages reads each space's people once.
+pub(super) async fn read_message_with(
+    pool: &SqlitePool,
+    item_id: &ChatConversationItemId,
+    authors: &mut crate::chat::shared_authors::SharedAuthors,
+) -> ChatResult<ChatMessageRead> {
     let row = sqlx::query(AssertSqlSafe(format!(
         "SELECT item.conversation_id, item.reply_thread_id, item.order_key, item.created_at,
                 {AWAITING_DELIVERY_SQL} AS awaiting_delivery,
@@ -406,8 +421,12 @@ pub(super) async fn read_message(
         author_label_snapshot: row
             .try_get("author_label_snapshot")
             .map_err(persistence_error)?,
-        shared_author: crate::chat::shared_authors::shared_message_author(pool, item_id.as_str())
-            .await?,
+        shared_author: crate::chat::shared_authors::shared_message_author(
+            pool,
+            item_id.as_str(),
+            authors,
+        )
+        .await?,
         normalized_markdown: row
             .try_get("normalized_markdown")
             .map_err(persistence_error)?,
@@ -572,6 +591,7 @@ pub(super) async fn read_reply_thread_page(
         .transpose()
         .map_err(persistence_error)?;
     let mut replies = Vec::with_capacity(reply_rows.len());
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
     for reply in reply_rows.into_iter().rev() {
         let item_id = ChatConversationItemId::new(
             reply
@@ -579,7 +599,7 @@ pub(super) async fn read_reply_thread_page(
                 .map_err(persistence_error)?,
         )
         .map_err(identifier_error)?;
-        replies.push(read_message(pool, &item_id).await?);
+        replies.push(read_message_with(pool, &item_id, &mut authors).await?);
     }
     let runs = read_agent_runs(pool, reply_thread_id).await?;
     let summary = read_reply_thread_summary(pool, reply_thread_id).await?;
@@ -596,7 +616,7 @@ pub(super) async fn read_reply_thread_page(
             unseen_failure: false,
             ..summary
         },
-        root_message: read_message(pool, &root_id).await?,
+        root_message: read_message_with(pool, &root_id, &mut authors).await?,
         replies,
         assignment: read_active_or_latest_assignment(pool, reply_thread_id).await?,
         agent_runs: runs,

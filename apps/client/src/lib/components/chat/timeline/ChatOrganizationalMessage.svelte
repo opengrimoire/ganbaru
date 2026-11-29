@@ -5,7 +5,7 @@
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
-  import { isTruncatedChatMessage, organizationalMessageAuthorName } from "$lib/chat/timeline/organizational-message-model";
+  import { isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
   import { chatAgentUpdatePresentation, chatFailureTechnicalDetail, type ChatAgentFailureCause } from "$lib/chat/timeline/agent-update";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -19,6 +19,7 @@
   import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
   import { heldMessageActionsKey, messageTouchActions } from "./message-touch-actions.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
+  import ChatSharedAuthorAvatar from "$lib/components/chat/identity/ChatSharedAuthorAvatar.svelte";
   import "./chat-markdown.css";
 
   let {
@@ -57,11 +58,22 @@
   const preferences = getPreferences();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
-  const authorDisplayName = $derived(organizationalMessageAuthorName(message, {
+  const authorView = $derived(organizationalMessageAuthor(message, {
     localProfileDisplayName: preferences.profileDisplayName,
     you: t("chat.timeline.you"),
     unknownAuthor: t("chat.timeline.unknownAuthor"),
   }));
+  const authorDisplayName = $derived(authorView.name);
+  /** The local participant row to open from the author, kept only where the row is not a writer claim. */
+  const authorParticipant = $derived(
+    message.sharedAuthor ? (authorView.kind === "self" && message.author?.kind === "local_user" ? message.author : null) : message.author,
+  );
+  const authorLeft = $derived((authorView.kind === "person" || authorView.kind === "published_agent") && authorView.left);
+  const authorOwnerLabel = $derived(
+    authorView.kind === "published_agent"
+      ? (authorView.ownerName ? t("chat.timeline.agentOf", authorView.ownerName) : t("chat.timeline.agentOfUnknown"))
+      : null,
+  );
   const actionTarget = $derived(organizationalMessageActionTarget(message));
   const agentUpdate = $derived(chatAgentUpdatePresentation(message.richContent));
   const failure = $derived(agentUpdate?.kind === "failure" ? agentUpdate : null);
@@ -215,12 +227,14 @@
   }}
 >
   <div class="avatar-cell">
-    {#if !grouped && message.author}<ChatIdentityButton participant={message.author} presentation="avatar" size={34} {currentResponseSettings} />{/if}
+    {#if !grouped && authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="avatar" size={34} {currentResponseSettings} />{:else if !grouped && message.sharedAuthor}<ChatSharedAuthorAvatar author={authorView} size={34} />{/if}
   </div>
   <div class="message-body">
     {#if !grouped}
       <header>
-        <strong>{#if message.author}<ChatIdentityButton participant={message.author} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else}{authorDisplayName}{/if}</strong>
+        <strong>{#if authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else}{authorDisplayName}{/if}</strong>
+        {#if authorOwnerLabel}<span class="author-note">{authorOwnerLabel}</span>{/if}
+        {#if authorLeft}<span class="author-note author-left" title={t("chat.timeline.authorLeftDetail")}>{t("chat.timeline.authorLeft")}<span class="sr-only">, {t("chat.timeline.authorLeftDetail")}</span></span>{/if}
         <time datetime={message.createdAt}>{formatDateTime(localization.locale, Date.parse(message.createdAt), { timeStyle: "short" })}</time>
       </header>
     {/if}
@@ -301,7 +315,9 @@
   .avatar-cell { min-height:1px; }
   .message-body { --chat-message-action-anchor-bottom:1.3rem; --chat-message-reaction-margin-top:0.35rem; position:relative; min-width:0; }
   .message-row:not(.grouped) .message-body { transform:translateY(-4px); }
-  header { display:flex; min-height:1.3rem; align-items:baseline; gap:0.4rem; }
+  header { display:flex; min-height:1.3rem; flex-wrap:wrap; align-items:baseline; gap:0 0.4rem; min-width:0; }
+  .author-note { color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); overflow-wrap:anywhere; }
+  .author-left { padding:0 0.3rem; border-radius:999px; background:var(--muted); }
   header strong { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); } header time { color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); }
   .message-copy { overflow-wrap:anywhere; color:var(--foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
   .message-copy :global(.inline-reference) { display:inline; border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 10%,transparent); padding-inline:0.1rem; color:color-mix(in srgb,var(--primary) 76%,var(--foreground)); font:inherit; }

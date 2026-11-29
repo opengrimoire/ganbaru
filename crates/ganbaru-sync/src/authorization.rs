@@ -271,6 +271,14 @@ pub(crate) struct Grant {
     pub(crate) expires_at_ms: Option<i64>,
 }
 
+/// The earlier of two grant ends, where `None` never ends.
+fn earlier_end(first: Option<i64>, second: Option<i64>) -> Option<i64> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(first.min(second)),
+        (end, None) | (None, end) => end,
+    }
+}
+
 /// A person the chain names other than the owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PersonState {
@@ -1016,6 +1024,27 @@ impl AuthState {
                         .is_some_and(|there| !there.live() && there.removed.is_some())
             })
             .map(|(person, _)| *person)
+            .collect()
+    }
+
+    /// The direct grants here that hold more than `parent` grants the same person, each with
+    /// the grant narrowed to it: the capabilities both hold and the earlier of the two ends, a
+    /// grant that never ends yielding to one that does. The owner here, the parent's owner, and
+    /// people the parent names without a grant or not at all are left out, as nothing in the
+    /// parent bounds them or [`Self::removed_people_in`] ends them instead.
+    pub(crate) fn narrowed_to(&self, parent: &AuthState) -> Vec<(PersonPublicKey, Grant)> {
+        self.people
+            .iter()
+            .filter(|(person, _)| **person != self.owner && **person != parent.owner)
+            .filter_map(|(person, held)| {
+                let direct = held.direct?;
+                let there = parent.people.get(person).filter(|there| there.live())?;
+                let narrowed = Grant {
+                    capabilities: direct.capabilities.intersection(there.capabilities()),
+                    expires_at_ms: earlier_end(direct.expires_at_ms, there.access_end()),
+                };
+                (narrowed != direct).then_some((*person, narrowed))
+            })
             .collect()
     }
 

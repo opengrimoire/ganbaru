@@ -801,6 +801,82 @@ impl Engine {
         .await
     }
 
+    /// Narrows the direct grants of an explicit child of a shared space to what each person
+    /// still holds in the parent, on the anchor of the child: a person whose parent grant lost
+    /// capabilities or gained an earlier end gets a direct access change the anchor's device
+    /// signs and sequences, holding the capabilities of both grants and the earlier end. A
+    /// private channel or direct conversation admits a project member with no more than they
+    /// hold in the project, so a project that narrows or ends that access reaches the child too.
+    /// The change never widens a grant, and it is derived from the two selected logs alone, so
+    /// every anchor reaches the same entries. The parent's owner, a person the parent no longer
+    /// names with a grant (whose removal [`Self::end_parent_removed`] sequences), and a space
+    /// that inherits or that a space parent entry adopted, whose direct grants stand on their
+    /// own, are left as they are. Returns the revisions sequenced, none for a personal space, a
+    /// closed space, or while the parent or its bind of this space is not held here, or why the
+    /// anchor cannot sequence them.
+    pub async fn narrow_to_parent(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        writer: &mut LocalWriter<'_>,
+        now_ms: u64,
+        discovery_keys: &mut (dyn FnMut() -> [u8; DISCOVERY_KEY_BYTES] + Send),
+    ) -> SyncResult<Result<Vec<u64>, ProposalRejection>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(charter) = load_charter(conn, ctx.space).await? else {
+            return Err(SyncError::ResetRequired("the space has no charter"));
+        };
+        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+            return Ok(Ok(Vec::new()));
+        };
+        let (Some(child), Some(parent)) =
+            (select(conn, ctx.space).await?, select(conn, parent).await?)
+        else {
+            return Ok(Ok(Vec::new()));
+        };
+        if child.state.closed().is_some() {
+            return Ok(Ok(Vec::new()));
+        }
+        if writer.certificate.certificate.device_id != child.state.anchor_device_id {
+            return Ok(Err(ProposalRejection::NotAnchor));
+        }
+        let digest = charter.hash();
+        let explicit = child.state.parent_link().is_none()
+            && parent.state.binds().values().any(|bind| {
+                bind.space == ctx.space
+                    && bind.membership == Some(SpaceMembership::Explicit)
+                    && bind.charter_digest == Some(digest)
+            });
+        if !explicit {
+            return Ok(Ok(Vec::new()));
+        }
+        let entries = child
+            .state
+            .narrowed_to(&parent.state)
+            .into_iter()
+            .map(|(person_key, grant)| {
+                Entry::PersonAccess(PersonAccess {
+                    person_key,
+                    capabilities: grant.capabilities,
+                    expires_at_ms: grant.expires_at_ms,
+                })
+            })
+            .take(MAX_MIRRORED_PER_PASS)
+            .collect();
+        let charter = child.state.charter;
+        self.sequence_own(
+            conn,
+            ctx,
+            charter,
+            entries,
+            false,
+            writer,
+            now_ms,
+            discovery_keys,
+        )
+        .await
+    }
+
     /// Removes the people admitted directly who enrolled no device by their deadline, on the
     /// anchor of the space. Each live person `deadlines` names becomes a direct person removal
     /// the anchor's device signs and sequences when `now_ms` reached the deadline, the direct

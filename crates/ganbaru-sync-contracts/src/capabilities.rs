@@ -74,6 +74,11 @@ impl Capabilities {
         Self(self.0 | other.0)
     }
 
+    /// The bits both masks hold, unknown bits included.
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
     /// `self` without the capabilities of `other`.
     pub const fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)

@@ -1,6 +1,6 @@
 # Collaboration space decisions
 
-**Status: Partial.** Recorded 2026-11-23. The engine implements spaces, home resolution, the seal firewall, containment, and binds; nothing in the app creates a shared space yet. Decisions that concern people, roles, and the interface are planned. The rules themselves are specified in [Spaces and binds](../../algorithms/sync/spaces.md), and authority inside one space in [Sync topology and authority](sync-topology-and-authority.md).
+**Status: Partial.** Recorded 2026-11-23. The engine implements spaces, home resolution, the seal firewall, containment, and binds, and the app founds shared spaces for the kinds a release shares, with people, access levels, and ownership transfer implemented in source ([Contacts and invitations](../../features/collaboration/README.md)). The rules themselves are specified in [Spaces and binds](../../algorithms/sync/spaces.md), and authority inside one space in [Sync topology and authority](sync-topology-and-authority.md).
 
 ## Constraints
 

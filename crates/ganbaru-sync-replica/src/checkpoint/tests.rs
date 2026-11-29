@@ -246,3 +246,90 @@ fn the_hub_holds_one_checkpoint_per_recipient_within_its_bound() {
             .is_none()
     );
 }
+
+/// Variable naming the directory of sealed checkpoints whose transfer is recorded, one file
+/// each, as the engine's checkpoint measurement writes them.
+const CHECKPOINT_DIR_VARIABLE: &str = "GANBARU_CHECKPOINT_DIR";
+/// Fetches of each checkpoint; the median is reported.
+const TRANSFER_RUNS: usize = 5;
+
+/// Moves every request and answer through the control frame encoding, validation included, as
+/// a pinned connection does, and answers each chunk request from one built checkpoint. No
+/// socket and no TLS are involved.
+struct Framed {
+    checkpoint: BuiltCheckpoint,
+    requests: AtomicUsize,
+}
+
+impl Framed {
+    async fn through_frame(message: &ControlMessage) -> Result<ControlMessage, String> {
+        let mut encoded = Vec::new();
+        ganbaru_handoff::protocol::write_frame(&mut encoded, message).await?;
+        ganbaru_handoff::protocol::read_frame(
+            &mut encoded.as_slice(),
+            ganbaru_handoff::protocol::MAX_CONTROL_BYTES,
+        )
+        .await
+    }
+}
+
+impl SyncTransport for Framed {
+    async fn request(&self, message: ControlMessage) -> Result<ControlMessage, String> {
+        let ControlMessage::SyncCheckpointGet { offset, .. } =
+            Self::through_frame(&message).await?
+        else {
+            return Err("unexpected request".to_string());
+        };
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        let answer = self
+            .checkpoint
+            .chunk(offset)
+            .ok_or_else(|| "a fetch past the end".to_string())?;
+        Self::through_frame(&answer).await
+    }
+}
+
+/// Records the chunked fetch of each sealed checkpoint in the directory
+/// [`CHECKPOINT_DIR_VARIABLE`] names, from the first chunk request to the digest check:
+/// `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' checkpoint_transfer -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "timings are meaningful only in the release profile"]
+async fn checkpoint_transfer_is_recorded() {
+    let Some(directory) = std::env::var_os(CHECKPOINT_DIR_VARIABLE) else {
+        println!("{CHECKPOINT_DIR_VARIABLE} is not set; no checkpoint transfer was measured");
+        return;
+    };
+    let mut paths: Vec<_> = std::fs::read_dir(&directory)
+        .expect("read the checkpoint directory")
+        .map(|entry| entry.expect("checkpoint entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "checkpoint")
+        })
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "no checkpoint in {directory:?}");
+    for path in paths {
+        let bytes = std::fs::read(&path).expect("read checkpoint");
+        let mut runs = Vec::with_capacity(TRANSFER_RUNS);
+        let mut requests = 0;
+        for _ in 0..TRANSFER_RUNS {
+            let transport = Framed {
+                checkpoint: built(bytes.clone()),
+                requests: AtomicUsize::new(0),
+            };
+            let started = std::time::Instant::now();
+            let fetched = fetch_checkpoint(&transport, &ids()).await.unwrap();
+            runs.push(started.elapsed());
+            assert_eq!(fetched, bytes);
+            requests = transport.requests.load(Ordering::SeqCst);
+        }
+        runs.sort();
+        println!(
+            "checkpoint transfer {}: {} bytes in {requests} chunks, median {:?} of {runs:?}",
+            path.file_stem().unwrap_or_default().to_string_lossy(),
+            bytes.len(),
+            runs[runs.len() / 2],
+        );
+    }
+}

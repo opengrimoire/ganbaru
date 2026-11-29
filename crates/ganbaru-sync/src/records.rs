@@ -505,13 +505,40 @@ struct Slot {
     stamp: u64,
 }
 
-/// Derives the nodes, certificates, and provable forks of the verified envelopes `space` stores,
-/// whose chains start at `charter_hash`.
-pub(crate) async fn load(
+/// One verified envelope row of a space, every column [`derive`] reads, kept whole so what the
+/// rows derive can be cached against the exact rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedRow {
+    role: String,
+    envelope_hash: Vec<u8>,
+    writer_id: Vec<u8>,
+    seq: i64,
+    previous_hash: Vec<u8>,
+    stamp: i64,
+    device_id: Option<String>,
+    device_key: Option<Vec<u8>>,
+    envelope: Vec<u8>,
+}
+
+impl VerifiedRow {
+    /// The bytes the row holds, which bound what a cache keeps of it.
+    pub(crate) fn size(&self) -> usize {
+        self.role.len()
+            + self.envelope_hash.len()
+            + self.writer_id.len()
+            + self.previous_hash.len()
+            + self.device_id.as_ref().map_or(0, String::len)
+            + self.device_key.as_ref().map_or(0, Vec::len)
+            + self.envelope.len()
+            + 16
+    }
+}
+
+/// The verified envelope rows `space` stores, in the order the store returns them.
+pub(crate) async fn verified_rows(
     conn: &mut SqliteConnection,
     space: SpaceId,
-    charter_hash: &Digest32,
-) -> SyncResult<Loaded> {
+) -> SyncResult<Vec<VerifiedRow>> {
     let rows = sqlx::query(
         "SELECT role, envelope_hash, writer_id, seq, previous_hash, stamp, device_id, device_key,
             envelope
@@ -520,17 +547,46 @@ pub(crate) async fn load(
     .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(VerifiedRow {
+                role: row.try_get(0)?,
+                envelope_hash: row.try_get(1)?,
+                writer_id: row.try_get(2)?,
+                seq: row.try_get(3)?,
+                previous_hash: row.try_get(4)?,
+                stamp: row.try_get(5)?,
+                device_id: row.try_get(6)?,
+                device_key: row.try_get(7)?,
+                envelope: row.try_get(8)?,
+            })
+        })
+        .collect()
+}
+
+/// Derives the nodes, certificates, and provable forks of the verified envelopes `space` stores,
+/// whose chains start at `charter_hash`.
+pub(crate) async fn load(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    charter_hash: &Digest32,
+) -> SyncResult<Loaded> {
+    derive(&verified_rows(conn, space).await?, charter_hash)
+}
+
+/// What `rows`, the verified envelopes of a space whose chains start at `charter_hash`, derive.
+/// It reads nothing but its arguments.
+pub(crate) fn derive(rows: &[VerifiedRow], charter_hash: &Digest32) -> SyncResult<Loaded> {
     let mut loaded = Loaded::default();
     let mut slots: BTreeMap<WriterId, BTreeMap<Seq, Vec<Slot>>> = BTreeMap::new();
     let mut stamps: BTreeMap<Digest32, u64> = BTreeMap::new();
     let mut bodies: BTreeMap<Digest32, (AuthorizationRecord, Vec<Carrier>)> = BTreeMap::new();
-    for row in &rows {
-        let role: String = row.try_get(0)?;
-        let hash = log::digest(&row.try_get::<Vec<u8>, _>(1)?)?;
-        let writer = log::writer_id(&row.try_get::<Vec<u8>, _>(2)?)?;
-        let seq = stored_u64(row.try_get(3)?, "sequence")?;
-        let previous_hash = log::digest(&row.try_get::<Vec<u8>, _>(4)?)?;
-        let stamp = stored_u64(row.try_get(5)?, "stamp")?;
+    for row in rows {
+        let hash = log::digest(&row.envelope_hash)?;
+        let writer = log::writer_id(&row.writer_id)?;
+        let seq = stored_u64(row.seq, "sequence")?;
+        let previous_hash = log::digest(&row.previous_hash)?;
+        let stamp = stored_u64(row.stamp, "stamp")?;
         if stamps.insert(hash, stamp).is_some() {
             continue;
         }
@@ -543,20 +599,20 @@ pub(crate) async fn load(
                 previous_hash,
                 stamp,
             });
-        match role.as_str() {
+        match row.role.as_str() {
             "certificate" => {
-                let device_id: String = row.try_get(6)?;
-                let key: Vec<u8> = row.try_get(7)?;
-                let key = DevicePublicKey::from_bytes(log::digest(&key)?);
+                let (Some(device_id), Some(key)) = (&row.device_id, &row.device_key) else {
+                    return Err(corrupt("a stored certificate names no device"));
+                };
+                let key = DevicePublicKey::from_bytes(log::digest(key)?);
                 loaded
                     .certificates
                     .entry(writer)
                     .or_default()
-                    .push((device_id, key));
+                    .push((device_id.clone(), key));
             }
             "record" => {
-                let envelope: Vec<u8> = row.try_get(8)?;
-                let record = crate::authorization::record_of(&envelope)
+                let record = crate::authorization::record_of(&row.envelope)
                     .ok_or_else(|| corrupt("a stored authorization record does not decode"))?;
                 let carrier = Carrier {
                     writer,

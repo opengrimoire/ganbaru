@@ -2099,17 +2099,29 @@ pub(crate) async fn load_charter(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Option<SignedCharter>> {
+    charter_bytes(conn, space)
+        .await?
+        .as_deref()
+        .map(decode_charter)
+        .transpose()
+}
+
+/// The stored encoding of the charter of `space`, `None` before one is installed.
+pub(crate) async fn charter_bytes(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<Vec<u8>>> {
     let bytes: Option<Option<Vec<u8>>> =
         sqlx::query_scalar("SELECT charter FROM sync_spaces WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())
             .fetch_optional(&mut *conn)
             .await?;
-    bytes
-        .flatten()
-        .map(|bytes| {
-            SignedCharter::decode(&bytes).map_err(|_| corrupt("stored charter does not decode"))
-        })
-        .transpose()
+    Ok(bytes.flatten())
+}
+
+/// The charter a stored encoding holds.
+pub(crate) fn decode_charter(bytes: &[u8]) -> SyncResult<SignedCharter> {
+    SignedCharter::decode(bytes).map_err(|_| corrupt("stored charter does not decode"))
 }
 
 /// Revision an operation's authorization revision must not exceed to be applied: the highest

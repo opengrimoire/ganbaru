@@ -13,7 +13,7 @@ const PASSES: usize = 11;
 /// Passes the pair may take to settle after the spaces are shared.
 const SETTLE_LIMIT: usize = 200;
 
-/// Process memory read from `/proc/self`, in KiB.
+/// Process memory read from `/proc/self`, in KiB, where the platform has it.
 #[derive(Clone, Copy, Debug)]
 struct Memory {
     resident: u64,
@@ -29,14 +29,15 @@ fn proc_kib(text: &str, name: &str) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
-fn memory() -> Memory {
-    let status = std::fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+/// The current process memory, or `None` off Linux, where `/proc/self` does not exist.
+fn memory() -> Option<Memory> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok();
-    Memory {
-        resident: proc_kib(&status, "VmRSS:").expect("VmRSS"),
-        peak: proc_kib(&status, "VmHWM:").expect("VmHWM"),
+    Some(Memory {
+        resident: proc_kib(&status, "VmRSS:")?,
+        peak: proc_kib(&status, "VmHWM:")?,
         proportional: rollup.as_deref().and_then(|text| proc_kib(text, "Pss:")),
-    }
+    })
 }
 
 fn mib(kib: u64) -> f64 {
@@ -73,7 +74,7 @@ async fn settle_many(pair: &Pair) -> usize {
 }
 
 /// A settled pair with `spaces` shared projects, each holding one task.
-async fn pair_with_spaces(spaces: u32) -> (Pair, Memory) {
+async fn pair_with_spaces(spaces: u32) -> (Pair, Option<Memory>) {
     let pair = Pair::linked().await;
     let before = memory();
     for index in 0..spaces {
@@ -99,8 +100,13 @@ async fn pair_with_spaces(spaces: u32) -> (Pair, Memory) {
     (pair, before)
 }
 
-/// Prints the median pass time of each device and the process memory.
-fn report(label: &str, coordinator: Vec<Duration>, member: Vec<Duration>, before: Memory) {
+/// A KiB reading in MiB, or `n/a` when the platform has none.
+fn shown(kib: Option<u64>) -> String {
+    kib.map_or_else(|| "n/a".to_string(), |kib| format!("{:.1}", mib(kib)))
+}
+
+/// Prints the median pass time of each device and the process memory, where it is available.
+fn report(label: &str, coordinator: Vec<Duration>, member: Vec<Duration>, before: Option<Memory>) {
     let after = memory();
     println!(
         "{label}: coordinator pass median {:?} of {coordinator:?}; member pass median {:?} of \
@@ -109,14 +115,12 @@ fn report(label: &str, coordinator: Vec<Duration>, member: Vec<Duration>, before
         median(member.clone()),
     );
     println!(
-        "{label}: resident {:.1} MiB ({:.1} MiB before sharing), peak {:.1} MiB, proportional \
-         {} MiB, for both replicas in one process",
-        mib(after.resident),
-        mib(before.resident),
-        mib(after.peak),
-        after
-            .proportional
-            .map_or_else(|| "n/a".to_string(), |kib| format!("{:.1}", mib(kib))),
+        "{label}: resident {} MiB ({} MiB before sharing), peak {} MiB, proportional {} MiB, \
+         for both replicas in one process",
+        shown(after.map(|memory| memory.resident)),
+        shown(before.map(|memory| memory.resident)),
+        shown(after.map(|memory| memory.peak)),
+        shown(after.and_then(|memory| memory.proportional)),
     );
 }
 
@@ -170,10 +174,11 @@ fn active_passes(spaces: u32, active: u32) {
             let started = Instant::now();
             pair.member.pass().await;
             member.push(started.elapsed());
+            let personal = SpaceId::personal(VAULT_ID).to_hex();
             let exchanged = pair
                 .dialed()
                 .iter()
-                .filter(|dialed| matches!(dialed, Dialed::Space(_)))
+                .filter(|dialed| matches!(dialed, Dialed::Space(space) if *space != personal))
                 .count();
             assert!(exchanged >= active as usize, "{exchanged} space requests");
             let started = Instant::now();

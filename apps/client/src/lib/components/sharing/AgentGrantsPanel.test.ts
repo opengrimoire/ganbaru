@@ -124,6 +124,41 @@ describe("AgentGrantsPanel", () => {
     expect(api.openSettings).toHaveBeenCalledWith("agents");
   });
 
+  it("describes what each grant's level lets the agent do", async () => {
+    api.loadAgentAccess.mockResolvedValue({
+      ...shared,
+      published: [{
+        agentId: "agent:one",
+        publishedId: `agent-of:${"B".repeat(32)}:agent:one`,
+        name: "Helper",
+        hue: 1,
+        providerLabel: "Codex",
+        grants: [{ grantee: "everyone", ceiling: "read" }],
+      }],
+    });
+    mountPanel();
+    await settle();
+    expect(target.textContent).toContain("Agents read the project's folders but cannot change them.");
+    expect(target.textContent).not.toContain("Nobody else can ask this agent yet.");
+  });
+
+  it("explains a published agent that nobody is granted yet", async () => {
+    api.loadAgentAccess.mockResolvedValue({
+      ...shared,
+      published: [{
+        agentId: "agent:one",
+        publishedId: `agent-of:${"B".repeat(32)}:agent:one`,
+        name: "Helper",
+        hue: 1,
+        providerLabel: "Codex",
+        grants: [],
+      }],
+    });
+    mountPanel();
+    await settle();
+    expect(target.textContent).toContain("Nobody else can ask this agent yet.");
+  });
+
   it("draws nothing for a personal channel", async () => {
     api.loadAgentAccess.mockResolvedValue({ ...shared, home: "personal", spaceId: null, spaceTitle: null, canManage: false });
     mountPanel();

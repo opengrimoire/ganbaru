@@ -405,12 +405,25 @@ async fn agent_access_lists_every_listed_person_with_their_standing_and_own_gran
     publish_agent(&pool, &person(1), &publish(AGENT, "Helper"), NOW)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES ('p1', 'Garden')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', 'p1', ?, 'active', 1)",
+    )
+    .bind(space().as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
     let sources = PeopleSources::default();
     let view = agent_access(&pool, &person(1), space(), &sources, NOW)
         .await
         .unwrap();
     assert!(view.can_manage);
     assert_eq!(view.home, AgentAccessHome::Shared);
+    assert_eq!(view.space_title.as_deref(), Some("Garden"));
     assert_eq!(view.published.len(), 1);
     let mut statuses: Vec<(String, &str, bool)> = view
         .members

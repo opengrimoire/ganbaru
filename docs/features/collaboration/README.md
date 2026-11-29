@@ -84,7 +84,7 @@ One access ladder applies everywhere:
 - **Full access:** every capability, management included.
 - **Owner:** every capability, held by the founder of the space, who cannot be removed and can transfer ownership explicitly.
 
-In a shared project, the controls follow the viewer's level once it is known: Can view and Can comment get read-only fields, Can edit changes tasks but not the project, its sections, statuses, priorities, fields, and views, and a line says which. Personal choices (view settings, starring, groups, timer music) stay editable at every level, and a refused write shows a localized reason.
+In a shared project, the controls follow the viewer's level once it is known: Can view and Can comment get read-only fields, Can edit changes tasks but not the project, its sections, statuses, priorities, fields, and views, and a line says which. In a shared Chat channel, or a channel of a shared project, Can view gets a read-only composer with a line saying why, while Can comment and above post. Personal choices (view settings, starring, groups, timer music) stay editable at every level, and a refused write shows a localized reason.
 
 Restoring page history as an editor keeps other people's comment threads and comments, because only Full access may remove rows that other people's replies hang from.
 

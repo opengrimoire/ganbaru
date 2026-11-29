@@ -65,6 +65,7 @@
     /** Stays open after a choice, and a repeat change applies to the selected time at once. */
     persistent?: boolean;
     scheduledMessages?: ChatScheduledMessageRead[];
+    /** Turns off every choice, and in the manage mode the send and retry actions, which a person who may not post cannot use. */
     disabled?: boolean;
     onSelect?: (scheduledFor: string, recurrence: ChatRecurrenceSpec | null) => void;
     onClear?: () => void;
@@ -330,8 +331,8 @@
         <ChatScheduledMessagePreview
           message={scheduled}
           pending={pendingMessageIds.has(scheduled.id)}
-          onSendNow={() => { void sendScheduledMessageNow(scheduled.id); }}
-          onRetry={() => retryScheduledMessage(scheduled.id)}
+          onSendNow={disabled ? undefined : () => { void sendScheduledMessageNow(scheduled.id); }}
+          onRetry={disabled ? undefined : () => retryScheduledMessage(scheduled.id)}
           onCancel={() => { void cancelScheduledMessage(scheduled.id); }}
           onEdit={onEdit ? () => { onEdit(scheduled); onClose(); } : undefined}
           onActionError={(cause) => { error = chatErrorMessage(cause, t("chatErrors.actions.scheduleAction")); }}

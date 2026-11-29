@@ -1169,7 +1169,7 @@
    */
   async function saveScheduledEdit(): Promise<void> {
     const editing = editingScheduled;
-    if (!editing || sending || !hasMessageContent) return;
+    if (!editing || postingLockReason || sending || !hasMessageContent) return;
     const original = editing.message;
     const originalScheduledFor = original.recurrence?.nextOccurrenceAt ?? original.scheduledFor;
     if (!scheduledFor) {
@@ -1246,7 +1246,7 @@
 
   async function saveInputEdit(): Promise<void> {
     const input = editingInput;
-    if (!input || inputBusyId || !normalizedMarkdown.trim()) return;
+    if (!input || postingLockReason || inputBusyId || !normalizedMarkdown.trim()) return;
     inputBusyId = input.inputId;
     error = null;
     try {
@@ -1310,17 +1310,19 @@
   }
 
   function setInputHeld(row: PendingInputRow, held: boolean): Promise<void> {
+    if (postingLockReason) return Promise.resolve();
     return changeWaitingInput(row, () => chatApi.setChatAssignmentInputHeld(row.input.inputId, held));
   }
 
   function steerInput(row: PendingInputRow): Promise<void> {
+    if (postingLockReason) return Promise.resolve();
     return changeWaitingInput(row, () => chatApi.steerChatAssignmentInput(row.input.inputId));
   }
 
   /** Saves the waiting replies in a new order, reloading the queue when it changed meanwhile. */
   async function reorderInputs(orderedInputIds: string[]): Promise<void> {
     const assignmentId = threadAssignment?.id;
-    if (!assignmentId || editingInput) return;
+    if (!assignmentId || postingLockReason || editingInput) return;
     const request = ++assignmentInputsRequest;
     error = null;
     try {
@@ -1342,8 +1344,10 @@
 
   /** Imports images pasted or dropped into the composer into the folder the image picker uses. */
   async function importFiles(files: File[]): Promise<void> {
-    if (toolLockReason) {
-      error = toolLockReason;
+    // The read-only line already says why posting is locked, so a viewer's drop is ignored quietly.
+    if (postingLockReason) return;
+    if (editLockReason) {
+      error = editLockReason;
       return;
     }
     const workingFolderId = composerWorkingFolderId();
@@ -1376,8 +1380,10 @@
 
   /** Attaches pasted or dropped text too large to read inline as a text attachment. */
   async function importLargeText(text: string): Promise<void> {
-    if (toolLockReason) {
-      error = toolLockReason;
+    // The read-only line already says why posting is locked, so a viewer's drop is ignored quietly.
+    if (postingLockReason) return;
+    if (editLockReason) {
+      error = editLockReason;
       return;
     }
     const workingFolderId = composerWorkingFolderId();
@@ -1971,7 +1977,7 @@
       <Pencil size={13} />
       <span>{t("chat.organization.editingScheduledMessage")}</span>
       <button type="button" data-scheduled-edit-action="discard" disabled={sending} onclick={discardScheduledEdit}>{t("chat.organization.discardScheduledMessageEdit")}</button>
-      <button type="button" data-scheduled-edit-action="save" disabled={sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
+      <button type="button" data-scheduled-edit-action="save" disabled={postingLockReason !== null || sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
     </div>
   {:else if nextScheduledMessage}
     <div class="scheduled-summary">
@@ -1992,7 +1998,7 @@
   {#if taskProgress}<ChatTaskProgressCard summary={taskProgress} />{/if}
 
   {#if pendingRows.length > 0}
-    <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={(row) => postingLockReason === null && canEditInput(row)} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} />
+    <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={(row) => postingLockReason === null && canEditInput(row)} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} locked={postingLockReason !== null} />
   {/if}
 
   <div bind:this={composerRoot} class="organizational-composer" data-organizational-composer onfocusin={() => { focusWithin = true; }} onfocusout={trackFocusLeaving}>

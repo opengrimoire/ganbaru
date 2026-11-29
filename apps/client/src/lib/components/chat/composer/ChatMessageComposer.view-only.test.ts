@@ -3,7 +3,7 @@
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollaborationCapability, ScopeAccess, ScopeRef } from "$lib/api/collaboration";
-import type { ChatChannelRead } from "$lib/chat/contracts";
+import type { ChatChannelRead, ChatScheduledMessageRead } from "$lib/chat/contracts";
 import { en } from "$lib/i18n/messages/en";
 import { getChat } from "$lib/stores/chat.svelte";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
@@ -61,6 +61,31 @@ function channel(id: string): ChatChannelRead {
   };
 }
 
+function scheduledMessage(channelId: string): ChatScheduledMessageRead {
+  return {
+    id: "scheduled-1",
+    channelId,
+    replyThreadId: null,
+    normalizedMarkdown: "Ship the notes",
+    richContent: { schemaVersion: 1, value: {} },
+    attachmentIds: [],
+    references: [],
+    alsoSendToChannel: false,
+    state: "scheduled",
+    scheduledFor: "2026-12-01T15:30:00.000Z",
+    lastError: null,
+    createdAt: "2026-11-14T10:00:00.000Z",
+    recurrence: null,
+  };
+}
+
+/** Drops plain text on an element the way a drag from another application does. */
+function dropText(element: Element, text: string): void {
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { files: [], getData: (type: string) => (type === "text/plain" ? text : "") } });
+  element.dispatchEvent(event);
+}
+
 async function settle(): Promise<void> {
   for (let round = 0; round < 4; round += 1) {
     await Promise.resolve();
@@ -92,18 +117,27 @@ describe("ChatMessageComposer for a viewer", () => {
     vi.restoreAllMocks();
   });
 
-  async function mountFor(channelId: string, project: ScopeAccess): Promise<HTMLDivElement> {
-    collaboration.loadScopeAccess.mockImplementation((scope) => Promise.resolve(
-      scope.kind === "project" ? project : access("private", []),
-    ));
+  function mountComposer(channelId: string, threadComposer = false): HTMLDivElement {
     chat.activeChannels = [channel(channelId)];
     chat.selectedChannelId = channelId;
     const host = document.createElement("div");
     document.body.append(host);
     target = host;
-    component = mount(ChatMessageComposer, { target: host, props: { destination: `channel:${channelId}`, placeholder: "Message" } });
+    component = mount(ChatMessageComposer, { target: host, props: { destination: `channel:${channelId}`, placeholder: "Message", threadComposer } });
+    return host;
+  }
+
+  async function mountFor(channelId: string, project: ScopeAccess, threadComposer = false): Promise<HTMLDivElement> {
+    collaboration.loadScopeAccess.mockImplementation((scope) => Promise.resolve(
+      scope.kind === "project" ? project : access("private", []),
+    ));
+    const host = mountComposer(channelId, threadComposer);
     await settle();
     return host;
+  }
+
+  function button(host: HTMLElement, label: string): HTMLButtonElement | null {
+    return host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   }
 
   it("turns the composer read-only with one line for a person who can only view the project", async () => {
@@ -124,5 +158,73 @@ describe("ChatMessageComposer for a viewer", () => {
     expect(host.querySelector("[data-chat-composer]")?.getAttribute("contenteditable")).toBe("true");
     expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${en.chat.composer.attachImages}"]`)?.disabled).toBe(false);
     expect(host.textContent).not.toContain(en.chat.composer.viewOnly);
+  });
+
+  it("locks the emoji picker and the reply sharing toggle for a viewer of a thread", async () => {
+    const host = await mountFor("channel-thread", access("shared", []), true);
+
+    expect(button(host, en.chat.composer.insertEmoji)?.disabled).toBe(true);
+    expect(button(host, en.chat.organization.shareReplyToChannel("general"))?.disabled).toBe(true);
+  });
+
+  it("keeps the emoji picker and the reply sharing toggle for a person who may comment in a thread", async () => {
+    const host = await mountFor("channel-thread-comment", access("shared", ["comment"]), true);
+
+    expect(button(host, en.chat.composer.insertEmoji)?.disabled).toBe(false);
+    expect(button(host, en.chat.organization.shareReplyToChannel("general"))?.disabled).toBe(false);
+  });
+
+  it("takes no dropped text while read-only and shows the lock line without a separate error", async () => {
+    const host = await mountFor("channel-drop", access("shared", []));
+    const container = host.querySelector("[data-chat-composer-container]");
+    expect(container).not.toBeNull();
+
+    dropText(container as Element, "dropped words");
+    await settle();
+
+    expect(host.querySelector("[data-chat-composer]")?.textContent).not.toContain("dropped words");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect(host.textContent).toContain(en.chat.composer.viewOnly);
+  });
+
+  it("takes dropped text for a person who may comment", async () => {
+    const host = await mountFor("channel-drop-comment", access("shared", ["comment"]));
+
+    dropText(host.querySelector("[data-chat-composer-container]") as Element, "dropped words");
+    await settle();
+
+    expect(host.querySelector("[data-chat-composer]")?.textContent).toContain("dropped words");
+  });
+
+  it("hides send now for a scheduled message while read-only", async () => {
+    vi.spyOn(chat, "listScheduledOrganizationalMessages").mockResolvedValue([scheduledMessage("channel-scheduled")]);
+    const host = await mountFor("channel-scheduled", access("shared", []));
+
+    const view = [...host.querySelectorAll<HTMLButtonElement>(".scheduled-summary button")].find((candidate) => candidate.textContent === en.chat.organization.viewScheduledMessages(1));
+    expect(view).toBeDefined();
+    view?.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-message-action="cancel"]')).not.toBeNull());
+
+    expect(host.querySelector('[data-message-action="send-now"]')).toBeNull();
+    expect(host.querySelector('[data-message-action="edit"]')).toBeNull();
+  });
+
+  it("switches from editable to read-only once the access reads resolve", async () => {
+    let resolveProject: (value: ScopeAccess) => void = () => undefined;
+    collaboration.loadScopeAccess.mockImplementation((scope) => (scope.kind === "project"
+      ? new Promise<ScopeAccess>((resolve) => { resolveProject = resolve; })
+      : Promise.resolve(access("private", []))));
+    const host = mountComposer("channel-switch");
+    await settle();
+
+    expect(host.querySelector("[data-chat-composer]")?.getAttribute("contenteditable")).toBe("true");
+    expect(host.textContent).not.toContain(en.chat.composer.viewOnly);
+
+    resolveProject(access("shared", []));
+    await settle();
+
+    expect(host.querySelector("[data-chat-composer]")?.getAttribute("contenteditable")).toBe("false");
+    expect(button(host, en.chat.composer.insertEmoji)?.disabled).toBe(true);
+    expect(host.textContent).toContain(en.chat.composer.viewOnly);
   });
 });

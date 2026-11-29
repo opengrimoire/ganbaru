@@ -41,6 +41,7 @@
     onSetHeld,
     onSteer,
     onReorder,
+    locked = false,
   }: {
     rows: readonly PendingInputRow[];
     /** The waiting reply the composer edits, if any. */
@@ -59,6 +60,8 @@
     onSteer: (row: PendingInputRow) => void;
     /** Saves the waiting replies in a new delivery order. */
     onReorder: (orderedInputIds: string[]) => Promise<void>;
+    /** Whether the person may only read here, so no reply can be saved, steered, held, resumed, or reordered. */
+    locked?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -66,10 +69,12 @@
   let menuAnchor = $state<HTMLButtonElement | undefined>();
   const menuRow = $derived(rows.find((row) => row.input.inputId === menuInputId) ?? null);
   const idle = $derived(editingInputId === null && busyInputId === null);
+  /** Whether a reply may be steered, held, resumed, or moved right now. */
+  const actionable = $derived(idle && !locked);
 
   const drag = createSidebarOrderDrag({
     getIds: () => rows.filter(pendingInputReorderable).map((row) => row.input.inputId),
-    enabled: () => editingInputId === null && busyInputId === null,
+    enabled: () => !locked && editingInputId === null && busyInputId === null,
     save: (orderedIds) => onReorder(orderedIds),
     description: "chat waiting replies",
   });
@@ -136,16 +141,16 @@
           </span>
           {#if editing}
             <span class="queued-actions">
-              <button type="button" class="queued-text-action" data-pending-action="save" disabled={busy} onclick={onSave}>{t("chat.composer.pendingInputs.save")}</button>
+              <button type="button" class="queued-text-action" data-pending-action="save" disabled={busy || locked} onclick={onSave}>{t("chat.composer.pendingInputs.save")}</button>
               <button type="button" class="queued-text-action" data-pending-action="discard" disabled={busy} onclick={onDiscard}>{t("chat.composer.pendingInputs.discard")}</button>
             </span>
           {:else}
             <span class="queued-actions">
               {#if held}
-                <button type="button" class="on-hold-chip" data-pending-action="resume-chip" disabled={!idle} aria-label={t("chat.composer.pendingInputs.resumeReply", row.input.preview)} data-app-tooltip={t("chat.composer.pendingInputs.resume")} onclick={() => onSetHeld(row, false)}><Pause size={12} /><span>{t("chat.composer.pendingInputs.onHold")}</span></button>
+                <button type="button" class="on-hold-chip" data-pending-action="resume-chip" disabled={!actionable} aria-label={t("chat.composer.pendingInputs.resumeReply", row.input.preview)} data-app-tooltip={t("chat.composer.pendingInputs.resume")} onclick={() => onSetHeld(row, false)}><Pause size={12} /><span>{t("chat.composer.pendingInputs.onHold")}</span></button>
               {/if}
               {#if pendingInputCanSteerNow(row)}
-                <button type="button" class="queued-text-action" data-pending-action="steer" disabled={!idle} aria-label={t("chat.composer.pendingInputs.steerReply", row.input.preview)} data-app-tooltip={t("chat.composer.pendingInputs.steerNowTooltip")} onclick={() => onSteer(row)}><CornerDownRight size={13} /><span>{t("chat.composer.pendingInputs.steerNow")}</span></button>
+                <button type="button" class="queued-text-action" data-pending-action="steer" disabled={!actionable} aria-label={t("chat.composer.pendingInputs.steerReply", row.input.preview)} data-app-tooltip={t("chat.composer.pendingInputs.steerNowTooltip")} onclick={() => onSteer(row)}><CornerDownRight size={13} /><span>{t("chat.composer.pendingInputs.steerNow")}</span></button>
               {/if}
               <button type="button" class="queued-icon-action" data-pending-action="cancel" disabled={!idle} aria-label={t("chat.composer.pendingInputs.cancelReply", row.input.preview)} data-app-tooltip={t("chat.composer.pendingInputs.remove")} onclick={() => onCancel(row)}><Trash size={14} /></button>
               <button type="button" class="queued-icon-action" data-pending-action="more" disabled={!idle} aria-label={t("chat.composer.pendingInputs.moreActions", row.input.preview)} data-app-tooltip={t("chat.moreActions")} aria-haspopup="menu" aria-expanded={menuInputId === inputId} onclick={(event) => { void openMenu(row, event.currentTarget); }}><Ellipsis size={14} /></button>
@@ -188,19 +193,19 @@
         <span>{t("chat.composer.pendingInputs.edit")}</span>
       </button>
       {#if row.input.held}
-        <button type="button" role="menuitem" class="menu-item" data-pending-action="resume" onclick={() => runMenuAction((target) => onSetHeld(target, false))}>
+        <button type="button" role="menuitem" class="menu-item" data-pending-action="resume" aria-disabled={locked ? "true" : undefined} onclick={() => { if (!locked) runMenuAction((target) => onSetHeld(target, false)); }}>
           <Play />
           <span>{t("chat.composer.pendingInputs.resume")}</span>
         </button>
       {:else}
-        <button type="button" role="menuitem" class="menu-item" data-pending-action="hold" onclick={() => runMenuAction((target) => onSetHeld(target, true))}>
+        <button type="button" role="menuitem" class="menu-item" data-pending-action="hold" aria-disabled={locked ? "true" : undefined} onclick={() => { if (!locked) runMenuAction((target) => onSetHeld(target, true)); }}>
           <Pause />
           <span>{t("chat.composer.pendingInputs.hold")}</span>
         </button>
       {/if}
       <MoveStepMenuItems
-        canMoveUp={drag.canMove(row.input.inputId, -1)}
-        canMoveDown={drag.canMove(row.input.inputId, 1)}
+        canMoveUp={!locked && drag.canMove(row.input.inputId, -1)}
+        canMoveDown={!locked && drag.canMove(row.input.inputId, 1)}
         onMove={(step) => runMenuAction((target) => drag.move(target.input.inputId, step))}
         onClose={() => undefined}
       />

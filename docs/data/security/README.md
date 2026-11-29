@@ -11,7 +11,7 @@ The application must limit:
 - A webview or frontend defect attempting to exceed its narrow native commands.
 - Path traversal, symlink escape, replaced external folders, stale Git identity, and unsafe archive or import expansion.
 - Accidental disclosure through logs, diagnostics, search, summaries, exports, attachments, caches, and cross-channel references.
-- Network observation of device linking, and server-side plaintext access when future remote synchronization is enabled.
+- Network observation of device linking and sync, server-side plaintext access on a relay, and other people's access beyond what was shared with them.
 - Release, updater, package-repository, and CI credential compromise.
 
 The application can constrain native processes it starts and the data it deliberately sends to external services. It cannot stop same-user malware from reading an unencrypted vault through ordinary operating-system access. Local data is not application-encrypted; the operating-system account and disk encryption protect files at rest (see [Network and privacy](network-and-privacy.md#local-data-encryption)).
@@ -28,9 +28,9 @@ The active vault is user-owned durable storage and may come from another device,
 
 ## Status
 
-Local LAN device linking, snapshot bootstrap, and concurrent operation sync are implemented in source: pinned certificates, mutual TLS, single-use invitations, and no relay or account. Received bundles are allow-listed to the vault layout. Before anything is written, a received bundle or restored backup must hold a database and a valid vault marker (the expected vault for a snapshot copy), and its declared entry sizes are summed against the restore limit and enforced while extracting. Repository and provider configuration inside received project folders stays inert until this device trusts its digest. Operation encryption, the end-to-end encrypted relay, and its key lifecycle remain planned. They are specified in [Synchronization](../sync.md).
+Local LAN device linking, snapshot bootstrap, and concurrent operation sync are implemented in source: pinned certificates, mutual TLS, single-use invitations, and no account. Received bundles are allow-listed to the vault layout. Before anything is written, a received bundle or restored backup must hold a database and a valid vault marker (the expected vault for a snapshot copy), and its declared entry sizes are summed against the restore limit and enforced while extracting. Repository and provider configuration inside received project folders stays inert until this device trusts its digest. The optional self-hosted relay, with records encrypted end to end, the always-on anchor server, which can read the vault it holds, and sharing with other people are implemented in source with physical acceptance pending ([Network and privacy](network-and-privacy.md#relay-encryption), [Collaboration security](collaboration.md)). They are specified in [Synchronization](../sync.md).
 
-Remote synchronization, hosted BYOK chat, an external MCP service, and the `ganbaru` CLI are not implemented. Their security requirements are normative design constraints, not claims about current traffic or capability. Documents must label current behavior and planned requirements separately.
+Hosted BYOK chat, an external MCP service, and the `ganbaru` CLI are not implemented. Their security requirements are normative design constraints, not claims about current traffic or capability. Documents must label current behavior and planned requirements separately.
 
 ## Required properties
 
@@ -51,7 +51,7 @@ These documents record rationale and policy. Exact capabilities, CSP directives,
 
 - [Supply chain](supply-chain.md): dependencies, CI, releases, copied code, and contributor rules.
 - [Application boundaries](application-boundaries.md): Tauri capabilities, CSP, native I/O, imports, assets, Notes, overlays, and loopback services.
-- [Collaboration security](collaboration.md): invitations, acceptances, invitation codes, mailbox contact messages, and their trust and replay limits.
+- [Collaboration security](collaboration.md): the threat model and invariants for sharing with other people, invitations, acceptances, invitation codes, mailbox contact messages, and known limits.
 - [Chat security](chat.md): provider processes, working folders, terminals, attachments, previews, checkpoints, and internal host tools.
 - [Network and privacy](network-and-privacy.md): telemetry, current and planned network flows, local encryption, sync encryption, and data minimization.
 - [Unsafe Rust](unsafe-rust.md): first-party unsafe-code policy and the reviewed native and FFI boundary inventory.

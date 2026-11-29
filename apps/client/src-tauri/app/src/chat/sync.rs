@@ -22,7 +22,7 @@
 use ganbaru_chat::sync_effects::{self, ChatSyncEffects};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::manifest::TableSpec;
-use ganbaru_sync::manifest::vault::chat;
+use ganbaru_sync::manifest::vault::{chat, collaboration};
 use ganbaru_sync::{ChangeSink, HookError, HookFuture, Hooks, MaterializeHook, rebuild_every_key};
 use sqlx::SqliteConnection;
 use std::path::Path;
@@ -134,7 +134,7 @@ impl MaterializeHook for ChatApplyHook {
                 .await
                 .map_err(hook_error)?;
             report_effects(effects, changes);
-            Ok(())
+            recheck_shared_work(conn, changes).await
         })
     }
 
@@ -148,10 +148,113 @@ impl MaterializeHook for ChatApplyHook {
     }
 }
 
+/// Revokes the shared work the owner's publication or grant no longer covers and reports the
+/// agents that lost work, so their runs stop.
+async fn recheck_shared_work(
+    conn: &mut SqliteConnection,
+    changes: &mut dyn ChangeSink,
+) -> Result<(), HookError> {
+    let now: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
+    let now_ms = now.timestamp_millis();
+    let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let revoked = crate::chat::organization::revoke_uncovered_shared_work(conn, &now, now_ms)
+        .await
+        .map_err(hook_error)?;
+    for agent_id in revoked {
+        changes.report(CHAT_ACCESS_REVOKED_TOPIC, agent_id);
+    }
+    Ok(())
+}
+
+/// Replicated collaboration tables whose applied rows can withdraw the publication, grant, or
+/// membership that shared work runs under, each registered with [`SharedGrantHook`].
+const GRANT_TABLES: [&TableSpec; 3] = [
+    &collaboration::AGENTS,
+    &collaboration::GRANTS,
+    &collaboration::MEMBERS,
+];
+
+/// Revokes shared work after an applied publication, grant, or membership row withdraws what
+/// covered it.
+struct SharedGrantHook;
+
+impl MaterializeHook for SharedGrantHook {
+    fn after_materialize<'a>(
+        &'a self,
+        conn: &'a mut SqliteConnection,
+        _table: &'static TableSpec,
+        _changed_keys: &'a [String],
+        changes: &'a mut dyn ChangeSink,
+    ) -> HookFuture<'a> {
+        Box::pin(recheck_shared_work(conn, changes))
+    }
+
+    fn rebuild_all<'a>(
+        &'a self,
+        conn: &'a mut SqliteConnection,
+        _table: &'static TableSpec,
+        changes: &'a mut dyn ChangeSink,
+    ) -> HookFuture<'a> {
+        Box::pin(recheck_shared_work(conn, changes))
+    }
+}
+
+/// Change notice topic of an arrived mention of a published agent; the key is the mention's
+/// reference id. Desktop decides from the grants whether the mention starts work.
+pub(crate) const CHAT_PUBLISHED_AGENT_MENTIONED_TOPIC: &str = "chat-published-agent-mentioned";
+
+/// Reports the arrived mentions of published agents. A mention another person wrote is only a
+/// message: the agent's owner decides on their own device whether it starts work. A rebuild
+/// reports nothing, so rows that arrived long ago never start work again.
+struct PublishedMentionHook;
+
+impl MaterializeHook for PublishedMentionHook {
+    fn after_materialize<'a>(
+        &'a self,
+        conn: &'a mut SqliteConnection,
+        _table: &'static TableSpec,
+        changed_keys: &'a [String],
+        changes: &'a mut dyn ChangeSink,
+    ) -> HookFuture<'a> {
+        Box::pin(async move {
+            let keys = serde_json::to_string(changed_keys)
+                .map_err(|error| HookError::from(error.to_string()))?;
+            let mentions: Vec<String> = sqlx::query_scalar(
+                "SELECT reference_id FROM chat_participant_reference_targets
+                 WHERE reference_id IN (SELECT value FROM json_each(?))
+                   AND substr(participant_id, 1, 9) = 'agent-of:'",
+            )
+            .bind(keys)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|error| HookError::from(error.to_string()))?;
+            for reference_id in mentions {
+                changes.report(CHAT_PUBLISHED_AGENT_MENTIONED_TOPIC, reference_id);
+            }
+            Ok(())
+        })
+    }
+
+    fn rebuild_all<'a>(
+        &'a self,
+        _conn: &'a mut SqliteConnection,
+        _table: &'static TableSpec,
+        _changes: &'a mut dyn ChangeSink,
+    ) -> HookFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// `hooks` with the Chat post-apply hooks added.
 pub(crate) fn with_hooks(hooks: Hooks) -> Hooks {
-    HOOKED_TABLES.into_iter().fold(hooks, |hooks, table| {
-        hooks.with(table.id, Box::new(ChatApplyHook))
+    let hooks = HOOKED_TABLES
+        .into_iter()
+        .fold(hooks, |hooks, table| {
+            hooks.with(table.id, Box::new(ChatApplyHook))
+        })
+        .with(chat::PARTICIPANT_TARGETS.id, Box::new(PublishedMentionHook));
+    GRANT_TABLES.into_iter().fold(hooks, |hooks, table| {
+        hooks.with(table.id, Box::new(SharedGrantHook))
     })
 }
 
@@ -164,7 +267,8 @@ mod waker {
         CHAT_ACCESS_REVOKED_TOPIC, CHAT_ASSIGNMENT_INPUT_TOPIC, CHAT_ASSIGNMENT_QUEUED_TOPIC,
         CHAT_ASSIGNMENT_REMOVED_TOPIC, CHAT_ASSIGNMENT_STARTED_TOPIC,
         CHAT_CONVERSATION_REMOVED_TOPIC, CHAT_DELEGATION_SETTLED_TOPIC,
-        CHAT_PUSH_APPROVALS_LAPSED_TOPIC, CHAT_REMEMBERED_APPROVALS_LAPSED_TOPIC,
+        CHAT_PUBLISHED_AGENT_MENTIONED_TOPIC, CHAT_PUSH_APPROVALS_LAPSED_TOPIC,
+        CHAT_REMEMBERED_APPROVALS_LAPSED_TOPIC,
     };
     use ganbaru_sync::ChangeNotice;
     use std::collections::BTreeSet;
@@ -184,6 +288,9 @@ mod waker {
         /// Delegated assignments whose outcome this device reports when it executes their
         /// parent.
         pub(crate) delegated: BTreeSet<String>,
+        /// Arrived mentions of published agents, by reference id, which start work only when
+        /// this person owns the agent and granted its use to the mention's author.
+        pub(crate) mentions: BTreeSet<String>,
         /// Whether an apply left unrevoked push approvals that lapsed, which this device
         /// revokes.
         pub(crate) push_approvals_lapsed: bool,
@@ -204,6 +311,8 @@ mod waker {
                 work.routed.insert(notice.key.clone());
             } else if notice.topic == CHAT_DELEGATION_SETTLED_TOPIC {
                 work.delegated.insert(notice.key.clone());
+            } else if notice.topic == CHAT_PUBLISHED_AGENT_MENTIONED_TOPIC {
+                work.mentions.insert(notice.key.clone());
             } else if notice.topic == CHAT_PUSH_APPROVALS_LAPSED_TOPIC {
                 work.push_approvals_lapsed = true;
             } else if notice.topic == CHAT_REMEMBERED_APPROVALS_LAPSED_TOPIC {

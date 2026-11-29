@@ -13,7 +13,7 @@ pub(super) use authorization::{GrantedAccess, read_granted_access};
 pub(super) use packing::{
     CHANNEL_NOTE_SOURCE_KIND, CONTEXT_PACKAGE_FORMAT_INSTRUCTIONS, SHORTENED_MARKER,
     asked_question_context_line, channel_note_removed_line, follow_up_context_line,
-    message_agent_authored, record_delivery_kind,
+    follow_up_context_line_by, message_authorship, record_delivery_kind,
 };
 use packing::{
     ContextSource, ContextSources, ContextTotals, count_value, pack_context_sources,
@@ -25,7 +25,7 @@ pub(super) use packing::{
 };
 
 use super::super::internal_mcp::generate_opaque_handle;
-use super::common::{new_id, sha256_hex};
+use super::common::{UNTRUSTED_AUTHOR_SQL, new_id, sha256_hex};
 use super::delegation::{
     DelegationBound, DelegationCeiling, cancel_for_revoked_parent, clamp_approval,
     read_delegation_bound,
@@ -104,16 +104,27 @@ pub(super) async fn freeze_context_package(
         providers,
     )
     .await?;
+    if let Some(space) = access.remote_space {
+        // The frozen package names the requester, so the approvals it asks name them too.
+        super::remote_requests::ensure_requester_participant(
+            transaction,
+            space,
+            access.requester_participant_id.as_str(),
+            now.as_str(),
+        )
+        .await?;
+    }
     // An agent reads its channel like a member who joined it: the whole thread and the
     // channel's recent top-level messages.
-    let source_rows = sqlx::query(
+    let source_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT item.id, revision.revision, revision.normalized_markdown,
                 CASE
                   WHEN item.id = ? THEN 'trigger'
                   WHEN item.id = ? THEN 'thread_root'
                   ELSE 'thread_reply'
                 END AS source_kind,
-                coalesce(author.participant_kind = 'ai_agent', 0) AS agent_authored
+                coalesce(author.participant_kind = 'ai_agent', 0) AS agent_authored,
+                {UNTRUSTED_AUTHOR_SQL} AS untrusted
          FROM chat_conversation_items item
          JOIN chat_communication_messages message ON message.item_id = item.id
          JOIN chat_communication_message_revisions_numbered revision
@@ -123,8 +134,8 @@ pub(super) async fn freeze_context_package(
            AND (item.id = ? OR item.reply_thread_id = ? OR item.id = ?)
          ORDER BY CASE WHEN item.id = ? THEN 0 WHEN item.id = ? THEN 1 ELSE 2 END,
                   item.order_key DESC, item.id DESC
-         LIMIT ?",
-    )
+         LIMIT ?"
+    )))
     .bind(triggering_message_item_id.as_str())
     .bind(root_item_id.as_str())
     .bind(triggering_message_item_id.as_str())
@@ -136,17 +147,19 @@ pub(super) async fn freeze_context_package(
     .fetch_all(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    let channel_rows = sqlx::query(
-        "SELECT item.id, revision.revision, revision.normalized_markdown
+    let channel_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT item.id, revision.revision, revision.normalized_markdown,
+                {UNTRUSTED_AUTHOR_SQL} AS untrusted
          FROM chat_conversation_items item
          JOIN chat_communication_messages message ON message.item_id = item.id
          JOIN chat_communication_message_revisions_numbered revision
            ON revision.id = message.current_revision_id
+         LEFT JOIN chat_participants author ON author.id = message.author_participant_id
          WHERE item.conversation_id = ? AND item.reply_thread_id IS NULL
            AND item.id != ?
            AND message.deleted_at IS NULL
-         ORDER BY item.order_key DESC, item.id DESC LIMIT ?",
-    )
+         ORDER BY item.order_key DESC, item.id DESC LIMIT ?"
+    )))
     .bind(conversation_id.as_str())
     .bind(root_item_id.as_str())
     .bind(i64::try_from(MAX_CHANNEL_CONTEXT_MESSAGES).unwrap_or(20))
@@ -187,6 +200,7 @@ pub(super) async fn freeze_context_package(
                 .try_get("normalized_markdown")
                 .map_err(persistence_error)?,
             agent_authored: row.try_get("agent_authored").map_err(persistence_error)?,
+            untrusted: row.try_get("untrusted").map_err(persistence_error)?,
             note: None,
         };
         match source.kind.as_str() {
@@ -212,6 +226,7 @@ pub(super) async fn freeze_context_package(
                 .try_get("normalized_markdown")
                 .map_err(persistence_error)?,
             agent_authored: false,
+            untrusted: row.try_get("untrusted").map_err(persistence_error)?,
             note: None,
         });
     }
@@ -279,14 +294,20 @@ pub(super) async fn freeze_context_package(
         None => grants,
     };
     let reaches_folders = access.channel.resolved.folder_capability != ChatFolderCapability::None;
+    // Another person's message never chooses where the owner's agent works or what it reads
+    // beyond this channel: its references, execution target, and channel sources are ignored,
+    // so the work runs in the folder this person's own settings choose.
+    let explicit_execution_target =
+        explicit_execution_target.filter(|_| access.remote_space.is_none());
+    let follows_references = reaches_folders && access.remote_space.is_none();
     // Under Talk the agent has no folder, so references to folders and environments in the
     // message do not select or authorize one.
-    let mut referenced_folder_ids = if reaches_folders {
+    let mut referenced_folder_ids = if follows_references {
         read_referenced_folder_ids(transaction, triggering_message_item_id).await?
     } else {
         Vec::new()
     };
-    let referenced_execution_environments = if reaches_folders {
+    let referenced_execution_environments = if follows_references {
         read_referenced_execution_environments(transaction, triggering_message_item_id).await?
     } else {
         Vec::new()
@@ -334,14 +355,18 @@ pub(super) async fn freeze_context_package(
         },
     )
     .await?;
-    let channel_sources = read_channel_sources(
-        transaction,
-        triggering_message_item_id,
-        &conversation_id,
-        &requester_participant_id,
-        agent_id,
-    )
-    .await?;
+    let channel_sources = if access.remote_space.is_some() {
+        Vec::new()
+    } else {
+        read_channel_sources(
+            transaction,
+            triggering_message_item_id,
+            &conversation_id,
+            &requester_participant_id,
+            agent_id,
+        )
+        .await?
+    };
     let mut authorized_folders = grants
         .iter()
         .filter(|grant| {

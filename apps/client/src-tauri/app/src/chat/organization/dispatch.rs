@@ -1383,12 +1383,12 @@ async fn prepare_assignment_input(
             .map_err(persistence_error)?,
     )
     .map_err(identifier_error)?;
-    let framed = super::context::follow_up_context_line(
+    let framed = super::context::follow_up_context_line_by(
         message_item_id.as_str(),
         u64_value(row.try_get("revision").map_err(persistence_error)?)?,
         row.try_get("normalized_markdown")
             .map_err(persistence_error)?,
-        super::context::message_agent_authored(pool, message_item_id.as_str()).await?,
+        super::context::message_authorship(pool, message_item_id.as_str()).await?,
     )?;
     Ok(Some(PreparedAssignmentInput {
         thread_id,

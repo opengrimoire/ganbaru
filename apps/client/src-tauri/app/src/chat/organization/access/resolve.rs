@@ -39,6 +39,25 @@ pub(in crate::chat::organization) async fn resolve_channel_agent_access(
     agent_id: &str,
     providers: &DeviceProviders,
 ) -> ChatResult<ChannelAgentAccess> {
+    resolve_capped_agent_access(
+        connection,
+        conversation_id,
+        agent_id,
+        providers,
+        ChatAgentAccess::Own,
+    )
+    .await
+}
+
+/// Resolves the access of `agent_id` in the channel of `conversation_id` as
+/// [`resolve_channel_agent_access`] does, never wider than `cap`.
+async fn resolve_capped_agent_access(
+    connection: &mut SqliteConnection,
+    conversation_id: &str,
+    agent_id: &str,
+    providers: &DeviceProviders,
+    cap: ChatAgentAccess,
+) -> ChatResult<ChannelAgentAccess> {
     let settings = read_channel_agent_settings(connection, conversation_id).await?;
     let provider_family_id: String =
         sqlx::query_scalar("SELECT provider_family_id FROM chat_agents WHERE participant_id = ?")
@@ -49,7 +68,7 @@ pub(in crate::chat::organization) async fn resolve_channel_agent_access(
             .ok_or_else(|| {
                 ChatError::new(ChatErrorCode::NotFound, "The agent was not found", true)
             })?;
-    let level = settings.effective.access;
+    let level = settings.effective.access.min(cap);
     let support = providers.support(&provider_family_id);
     Ok(ChannelAgentAccess {
         level,
@@ -76,8 +95,28 @@ pub(in crate::chat::organization) async fn require_working_agent_access(
             true,
         ));
     }
+    require_capped_working_access(
+        connection,
+        conversation_id,
+        agent_id,
+        providers,
+        ChatAgentAccess::Own,
+    )
+    .await
+}
+
+/// Resolves the access of `agent_id` in the channel of `conversation_id` for work, never wider
+/// than `cap`. The caller has already checked that the agent takes part in the channel, as a
+/// shared space checks the agent's publication rather than a conversation membership.
+pub(in crate::chat::organization) async fn require_capped_working_access(
+    connection: &mut SqliteConnection,
+    conversation_id: &str,
+    agent_id: &str,
+    providers: &DeviceProviders,
+    cap: ChatAgentAccess,
+) -> ChatResult<ChannelAgentAccess> {
     let access =
-        resolve_channel_agent_access(connection, conversation_id, agent_id, providers).await?;
+        resolve_capped_agent_access(connection, conversation_id, agent_id, providers, cap).await?;
     if !access.resolved.can_work() {
         return Err(ChatError::new(
             ChatErrorCode::Permission,

@@ -171,6 +171,13 @@ pub(super) async fn insert_revision_copied_attachments(
     Ok(())
 }
 
+/// SQL that is 1 when the author row `author` is neither this person nor one of their own
+/// agents, a missing row included. Rows of other people and their agents are never local
+/// `local_user` or `ai_agent` rows: a shared message keeps no author row for them, and a
+/// requester's row is a `human` one.
+pub(super) const UNTRUSTED_AUTHOR_SQL: &str =
+    "coalesce(author.participant_kind IN ('local_user', 'ai_agent'), 0) = 0";
+
 /// Returns whether a top-level post opens its reply thread at once: it mentions a person, an
 /// agent, or a channel, which invites a reply. Folder, file, and environment references only
 /// point at where work happens, so a post that has nothing else opens no thread.

@@ -305,6 +305,50 @@ fn is_shareable_participant(participant_id: &ChatParticipantId) -> bool {
 
 /// The home of `key` in `table`, or the personal space for a row with no merge state, which no
 /// shared space holds yet.
+/// The home of conversation `conversation_id`, read on `conn` so a caller inside a transaction
+/// reads its own snapshot. A conversation not sealed yet takes its project's home. A space still
+/// being bound, or a home that cannot be resolved, refuses, so a caller never treats a shared
+/// conversation as personal.
+pub(crate) async fn conversation_home_on(
+    conn: &mut SqliteConnection,
+    conversation_id: &str,
+) -> ChatResult<ConversationHome> {
+    let engine = Engine::vault();
+    let mut resolver = Resolver::new();
+    let home = resolver
+        .resolve(&engine, conn, CONVERSATIONS_TABLE, conversation_id)
+        .await
+        .map_err(guard_error)?;
+    let home = match home {
+        Home::Unresolved(Unresolved::Missing) => {
+            let project_id: Option<String> =
+                sqlx::query_scalar("SELECT project_id FROM chat_conversations WHERE id = ?")
+                    .bind(conversation_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(guard_error)?
+                    .flatten();
+            match project_id {
+                Some(project_id) => {
+                    resolve_unsealed(&engine, conn, &mut resolver, PROJECTS_TABLE, &project_id)
+                        .await?
+                }
+                None => Home::Personal,
+            }
+        }
+        home => home,
+    };
+    match home {
+        Home::Personal => Ok(ConversationHome::Personal),
+        Home::Space(space) => Ok(ConversationHome::Shared(space)),
+        Home::Pending(_) | Home::Unresolved(_) => Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "This channel's sharing is still being set up on this device",
+            true,
+        )),
+    }
+}
+
 async fn resolve_unsealed(
     engine: &Engine,
     conn: &mut SqliteConnection,

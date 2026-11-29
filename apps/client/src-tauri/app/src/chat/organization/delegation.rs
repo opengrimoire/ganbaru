@@ -150,6 +150,19 @@ pub(super) async fn persist_delegation(
     if request.agent_id == &parent.agent_id {
         return Ok(Err(DelegationRefusal::TargetUnavailable));
     }
+    // A delegated child posts under its local id and runs on this person's authority, neither
+    // of which a shared space accepts, so delegation stays in the personal space.
+    match crate::chat::space_guard::conversation_home_on(
+        &mut transaction,
+        request.conversation_id.as_str(),
+    )
+    .await
+    {
+        Ok(crate::chat::space_guard::ConversationHome::Personal) => {}
+        Ok(_) => return Ok(Err(DelegationRefusal::TargetUnavailable)),
+        Err(error) if error.code == ChatErrorCode::Persistence => return Err(error),
+        Err(_) => return Ok(Err(DelegationRefusal::TargetUnavailable)),
+    }
     match require_participating_agent(&mut transaction, request.conversation_id, request.agent_id)
         .await
     {

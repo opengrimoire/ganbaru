@@ -35,6 +35,8 @@ export const chatErrors = {
     executedElsewhere: "Este trabajo se ejecutó en otro dispositivo, así que revísalo allí.",
     assignmentCheckpoints: "Este trabajo no tiene puntos de control guardados en este dispositivo para comparar.",
     assignmentRepositoryChanged: "El repositorio de la carpeta cambió durante este trabajo, así que sus cambios no se pueden comparar.",
+    agentNotGranted: (name: string) => `Pídele a ${name} que permita su agente aquí.`,
+    agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
   },
   actions: {
     loadChat: "No se pudo cargar el chat.",

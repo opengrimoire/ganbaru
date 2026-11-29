@@ -1,0 +1,225 @@
+//! Personal notices: the recent unread messages that name this device's person in a structured
+//! mention, and the recent unread messages of their direct conversations. Notifications are drawn
+//! from this read only, so a channel message that mentions someone else never notifies.
+//!
+//! Only messages in a shared space count. There the author is the one the signed log binds, so a
+//! message whose row claims another author, or that claims the reader to stay quiet, is judged by
+//! who really wrote it. The personal space holds only this person's own writing and their local
+//! agents, whose work already reaches them through the review queue.
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use ganbaru_chat_contracts::models::{ChatResult, ChatSharedAuthorRead};
+use serde::Serialize;
+use sqlx::{Row, SqlitePool};
+use std::time::SystemTime;
+
+use super::{chat_pool, local_participant_id, persistence_error};
+use crate::chat::shared_authors::{SharedAuthors, shared_message_author};
+
+/// How far back a message may still become a notice, so a device that was away long does not
+/// announce a backlog.
+const NOTICE_WINDOW_DAYS: i64 = 7;
+/// The most candidate messages one read considers, newest first.
+const MAX_NOTICE_CANDIDATES: i64 = 50;
+/// The longest preview a notice carries, in characters.
+const MAX_PREVIEW_CHARS: usize = 160;
+
+/// Why a message is a notice for this device's person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatPersonalNoticeKind {
+    /// The message mentions the person.
+    Mention,
+    /// The message was posted to one of the person's direct conversations.
+    Direct,
+}
+
+/// One unread message for this device's person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPersonalNotice {
+    pub item_id: String,
+    pub conversation_id: String,
+    pub kind: ChatPersonalNoticeKind,
+    pub project_id: Option<String>,
+    /// The channel the message is in, `None` in a direct conversation.
+    pub channel_id: Option<String>,
+    pub channel_name: Option<String>,
+    /// The reply thread the message is in, `None` for a root message.
+    pub reply_thread_id: Option<String>,
+    /// The verified author's name as this device knows it, `None` when unknown.
+    pub author_name: Option<String>,
+    /// The start of the message text, shown only when the device allows content in notifications.
+    pub preview: String,
+    pub created_at: String,
+}
+
+/// A stored message that may become a notice, before its author is verified.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NoticeCandidate {
+    item_id: String,
+    conversation_id: String,
+    kind: ChatPersonalNoticeKind,
+    project_id: Option<String>,
+    channel_id: Option<String>,
+    channel_name: Option<String>,
+    reply_thread_id: Option<String>,
+    markdown: String,
+    created_at: String,
+}
+
+#[tauri::command]
+pub async fn chat_list_personal_notices(
+    app: tauri::AppHandle,
+    db_url: String,
+) -> ChatResult<Vec<ChatPersonalNotice>> {
+    let pool = chat_pool(app, db_url).await?;
+    list_personal_notices(
+        &pool,
+        &window_start(DateTime::<Utc>::from(SystemTime::now())),
+    )
+    .await
+}
+
+/// The notices of this device's person among messages created at or after `since`.
+async fn list_personal_notices(
+    pool: &SqlitePool,
+    since: &str,
+) -> ChatResult<Vec<ChatPersonalNotice>> {
+    let local_id = local_participant_id(pool).await?;
+    let candidates = notice_candidates(pool, &local_id, since).await?;
+    let mut authors = SharedAuthors::default();
+    let mut notices = Vec::new();
+    for candidate in candidates {
+        let author = shared_message_author(pool, &candidate.item_id, &mut authors).await?;
+        if let Some(notice) = admit(candidate, author) {
+            notices.push(notice);
+        }
+    }
+    Ok(notices)
+}
+
+/// The start of the notice window ending at `now`.
+fn window_start(now: DateTime<Utc>) -> String {
+    (now - chrono::Duration::days(NOTICE_WINDOW_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// The live, unread messages since `since` that mention `local_id` or sit at the root of a direct
+/// conversation, newest first. A root message is unread past the conversation cursor and a reply
+/// past its thread cursor, both of which are personal and never leave the person's devices.
+async fn notice_candidates(
+    pool: &SqlitePool,
+    local_id: &str,
+    since: &str,
+) -> ChatResult<Vec<NoticeCandidate>> {
+    let rows = sqlx::query(
+        "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
+                conversation.project_id, conversation.conversation_kind,
+                channel.id AS channel_id, channel.name AS channel_name,
+                revision.normalized_markdown,
+                EXISTS (
+                    SELECT 1 FROM chat_message_references reference
+                    JOIN chat_participant_reference_targets target
+                      ON target.reference_id = reference.id
+                    WHERE reference.message_revision_id = message.current_revision_id
+                      AND target.participant_id = ?1
+                ) AS mentioned
+         FROM chat_conversation_items item
+         JOIN chat_communication_messages message ON message.item_id = item.id
+         JOIN chat_communication_message_revisions revision
+           ON revision.id = message.current_revision_id
+         JOIN chat_conversations conversation ON conversation.id = item.conversation_id
+         LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
+         WHERE item.item_kind = 'message'
+           AND message.deleted_at IS NULL
+           AND message.author_participant_id IS NOT ?1
+           AND item.created_at >= ?2
+           AND conversation.archived_at IS NULL
+           AND channel.archived_at IS NULL
+           AND (mentioned
+                OR (conversation.conversation_kind = 'direct_message'
+                    AND item.reply_thread_id IS NULL))
+           AND CASE WHEN item.reply_thread_id IS NULL THEN NOT EXISTS (
+                    SELECT 1 FROM chat_conversation_read_cursors cursor
+                    WHERE cursor.conversation_id = item.conversation_id
+                      AND cursor.participant_id = ?1
+                      AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                          >= (item.order_key, item.id)
+                ) ELSE NOT EXISTS (
+                    SELECT 1 FROM chat_reply_thread_read_cursors cursor
+                    WHERE cursor.reply_thread_id = item.reply_thread_id
+                      AND cursor.participant_id = ?1
+                      AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                          >= (item.order_key, item.id)
+                ) END
+         ORDER BY item.created_at DESC, item.id DESC
+         LIMIT ?3",
+    )
+    .bind(local_id)
+    .bind(since)
+    .bind(MAX_NOTICE_CANDIDATES)
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)?;
+    rows.iter()
+        .map(|row| {
+            let mentioned: bool = row.try_get("mentioned").map_err(persistence_error)?;
+            Ok(NoticeCandidate {
+                item_id: row.try_get("id").map_err(persistence_error)?,
+                conversation_id: row.try_get("conversation_id").map_err(persistence_error)?,
+                kind: if mentioned {
+                    ChatPersonalNoticeKind::Mention
+                } else {
+                    ChatPersonalNoticeKind::Direct
+                },
+                project_id: row.try_get("project_id").map_err(persistence_error)?,
+                channel_id: row.try_get("channel_id").map_err(persistence_error)?,
+                channel_name: row.try_get("channel_name").map_err(persistence_error)?,
+                reply_thread_id: row.try_get("reply_thread_id").map_err(persistence_error)?,
+                markdown: row
+                    .try_get("normalized_markdown")
+                    .map_err(persistence_error)?,
+                created_at: row.try_get("created_at").map_err(persistence_error)?,
+            })
+        })
+        .collect()
+}
+
+/// The notice of `candidate` given its verified `author`: none in the personal space (`None`),
+/// none when no creating writer is known, and none when the reader or their own agent wrote it.
+fn admit(
+    candidate: NoticeCandidate,
+    author: Option<ChatSharedAuthorRead>,
+) -> Option<ChatPersonalNotice> {
+    let author = author?;
+    if author.participant_id.is_none() || author.is_self {
+        return None;
+    }
+    Some(ChatPersonalNotice {
+        preview: preview_of(&candidate.markdown),
+        item_id: candidate.item_id,
+        conversation_id: candidate.conversation_id,
+        kind: candidate.kind,
+        project_id: candidate.project_id,
+        channel_id: candidate.channel_id,
+        channel_name: candidate.channel_name,
+        reply_thread_id: candidate.reply_thread_id,
+        author_name: author.display_name.filter(|name| !name.trim().is_empty()),
+        created_at: candidate.created_at,
+    })
+}
+
+/// The first [`MAX_PREVIEW_CHARS`] characters of `markdown` with whitespace runs collapsed,
+/// ending in an ellipsis when it was cut.
+fn preview_of(markdown: &str) -> String {
+    let collapsed = markdown.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_PREVIEW_CHARS {
+        return collapsed;
+    }
+    let mut cut: String = collapsed.chars().take(MAX_PREVIEW_CHARS - 1).collect();
+    cut.push('\u{2026}');
+    cut
+}
+
+#[cfg(test)]
+mod tests;

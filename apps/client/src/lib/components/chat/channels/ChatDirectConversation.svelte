@@ -3,7 +3,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Lock from "@lucide/svelte/icons/lock";
-  import { postChatDirectMessage, readChatDirectConversationPage } from "$lib/api/chat";
+  import { postChatDirectMessage, readChatDirectConversationPage, setChatDirectConversationRead } from "$lib/api/chat";
   import {
     finishPrivateConversation,
     listPrivateConversations,
@@ -129,6 +129,25 @@
     if (feed) feed.scrollTop = feed.scrollHeight;
   }
 
+  /** The conversation whose newest messages arrived while the window was unfocused, marked read once focus returns. */
+  let unreadWhileAway: string | null = null;
+
+  /**
+   * Moves this person's read cursor to the newest message shown, but only while the window has focus, so a message that
+   * arrives unseen still counts as unread and still notifies. A failed write only leaves the conversation counted as
+   * unread, which the next read retries, so it is logged rather than shown.
+   */
+  function markRead(conversationId: string): void {
+    if (!document.hasFocus()) {
+      unreadWhileAway = conversationId;
+      return;
+    }
+    unreadWhileAway = null;
+    setChatDirectConversationRead(conversationId).catch((error: unknown) => {
+      console.error("Marking the direct conversation read failed", error);
+    });
+  }
+
   /** Reads the newest page and keeps the older pages it still reaches. */
   function loadLatest(): void {
     const token = ++nextToken;
@@ -143,6 +162,7 @@
         posting = page.posting;
         latest = { phase: "loaded" };
         if (followEnd) void scrollToEnd();
+        if (page.messages.length > 0) markRead(conversationId);
       },
       (error: unknown) => {
         if (latest.phase !== "loading" || latest.token !== token) return;
@@ -330,7 +350,14 @@
       unlisten?.();
     };
   });
+  /** Marks the shown conversation read when the window regains focus after its messages arrived unseen. */
+  function markReadOnReturn(): void {
+    const pending = unreadWhileAway;
+    if (pending !== null && pending === target.conversationId) markRead(pending);
+  }
 </script>
+
+<svelte:window onfocus={markReadOnReturn} />
 
 {#snippet finishAction()}
   <button type="button" class="notice-action-text" disabled={finish.phase === "running"} aria-busy={finish.phase === "running"} onclick={() => { void finishSetup(); }}>{#if finish.phase === "running"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("collaboration.privateChat.resume")}</span></button>

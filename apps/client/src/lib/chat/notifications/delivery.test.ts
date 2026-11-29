@@ -97,4 +97,22 @@ describe("chat notification target parsing", () => {
       assignmentId: "a",
     })).toThrow();
   });
+
+  it("reads a message target and refuses a reply thread outside a channel", () => {
+    const direct = {
+      kind: "message",
+      projectId: "p",
+      conversationId: "conversation",
+      channelId: null,
+      replyThreadId: null,
+      itemId: "item",
+      title: "Bob",
+    };
+    expect(parseChatNotificationTarget(direct)).toEqual(direct);
+    expect(parseChatNotificationTarget({ ...direct, channelId: "c", replyThreadId: "r", title: null }))
+      .toMatchObject({ channelId: "c", replyThreadId: "r", title: null });
+    expect(() => parseChatNotificationTarget({ ...direct, replyThreadId: "r" })).toThrow("needs a channel");
+    expect(() => parseChatNotificationTarget({ ...direct, title: "a".repeat(257) })).toThrow("title");
+    expect(() => parseChatNotificationTarget({ ...direct, itemId: "" })).toThrow();
+  });
 });

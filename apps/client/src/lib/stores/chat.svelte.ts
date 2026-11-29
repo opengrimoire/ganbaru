@@ -1411,6 +1411,36 @@ export class ChatStore {
     return { ...detail, sourceThreadId: thread.id, sourceWorkingFolderId: thread.workingFolderId };
   }
 
+  /**
+   * Opens the place of a message that mentions or writes to the person: its channel and reply thread, or its direct
+   * conversation in its project, titled by `title` until the pane reads it.
+   */
+  async openMessagePlace(target: {
+    projectId: string;
+    conversationId: ChatConversationId;
+    channelId: ChatChannelId | null;
+    replyThreadId: ChatReplyThreadId | null;
+    title: string | null;
+  }): Promise<void> {
+    if (target.channelId !== null) {
+      const isCurrent = await this.openPlaceChannel({ projectId: target.projectId, channelId: target.channelId });
+      if (isCurrent() && target.replyThreadId) await this.openReplyThread(target.replyThreadId);
+      return;
+    }
+    const navigation = ++this.placeNavigationRequest;
+    this.messageAnchorId = null;
+    await this.projects.selectProject(target.projectId);
+    if (navigation !== this.placeNavigationRequest) return;
+    await this.loadProjectChannels(target.projectId);
+    if (navigation !== this.placeNavigationRequest) return;
+    this.openDirectConversation({
+      conversationId: target.conversationId,
+      projectId: target.projectId,
+      title: target.title ?? "",
+      standing: null,
+    });
+  }
+
   /** Selects the project and channel of an assignment and opens its reply thread. */
   private async openAssignmentReplyThread(
     target: Pick<ChatReviewQueueItemRead, "projectId" | "channelId" | "replyThreadId">,

@@ -28,6 +28,14 @@
     type ChatNotificationTarget,
   } from "$lib/chat/notifications/delivery";
   import type { ChatNotificationDelivery } from "$lib/chat/notifications/gate";
+  import {
+    createPersonalNoticeCoordinator,
+    personalNoticeText,
+    type PersonalNoticeCoordinator,
+  } from "$lib/chat/notifications/personal-notices";
+  import { listChatPersonalNotices, type ChatPersonalNotice } from "$lib/api/chat/notices";
+  import { listenSyncApplied } from "$lib/api/sync";
+  import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import { formatList } from "$lib/i18n/formatters";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -201,6 +209,7 @@
   let unlistenDistractionsLimitsSettingsOpen: UnlistenFn | null = null;
   let unlistenChatNotificationOpen: UnlistenFn | null = null;
   let unlistenChatChangeForNotifications: UnlistenFn | null = null;
+  let unlistenSyncForChatNotices: UnlistenFn | null = null;
   const NOTES_NOTIFICATION_BODY_MAX_CHARS = 180;
   const AUTOMATIC_UPDATE_CHECK_DELAY_MS = 3_000;
   /** Provider CLI checks wait until startup work settles, since Grok checks by running its program. */
@@ -514,6 +523,27 @@
         },
       });
       if (activeVaultIdentity() !== null) chatNotifications.loadInputs();
+      chatNotices = createPersonalNoticeCoordinator({
+        list: listChatPersonalNotices,
+        isVisible: chatNoticeVisible,
+        enabled: () => chatBehavior()?.notifyWaitingForYou ?? null,
+        deliver: (notices) => {
+          void deliverChatNotices(notices)
+            .catch((e) => console.error("[chat notices] failed:", e));
+        },
+      });
+      if (activeVaultIdentity() !== null) chatNotices.refresh();
+      listenSyncApplied((tables) => {
+        if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) chatNotices?.refresh();
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenSyncForChatNotices = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for sync for Chat notices:", e));
       listen<unknown>("chat-notification-open", (event) => {
         if (disposed) return;
         let target: ChatNotificationTarget;
@@ -556,10 +586,12 @@
           notesProjectHistoryScheduler.switchVault();
           resetChatForVault();
           chatNotifications?.reset();
+          chatNotices?.reset();
           syncQuickNotesTrashPurge();
           projectTaskReminderScheduler.invalidate();
           if (!nextVaultId) return;
           chatNotifications?.loadInputs();
+          chatNotices?.refresh();
           const projectsRequest = previousVaultId ? projects.load() : projects.ensureLoaded();
           void projectsRequest.then(() => Promise.all([
             previousVaultId ? notes.load() : notes.ensureLoaded(),
@@ -674,6 +706,10 @@
       unlistenChatChangeForNotifications = null;
       chatNotifications?.dispose();
       chatNotifications = null;
+      unlistenSyncForChatNotices?.();
+      unlistenSyncForChatNotices = null;
+      chatNotices?.dispose();
+      chatNotices = null;
       document.removeEventListener("wheel", blockNativeWheelScale, { capture: true });
       document.removeEventListener("contextmenu", blockNativeContextMenu, { capture: true });
       document.removeEventListener("pointerdown", markPointerFocus, { capture: true });
@@ -1035,13 +1071,42 @@
     await showChatNotification({ ...text, playSound: true });
   }
 
-  /** Opens the reply thread or the review queue a Chat notification names, in the pane Chat shows in. */
+  // Mentions and direct messages for this person
+  let chatNotices: PersonalNoticeCoordinator | null = null;
+
+  /** Whether the person is looking at the place of a message now, in either pane of the focused main window. */
+  function chatNoticeVisible(notice: ChatPersonalNotice): boolean {
+    if (!document.hasFocus() || !shownKinds.includes("chat")) return false;
+    return [chat, secondaryChat].some((store) => {
+      if (notice.channelId === null) return store.directConversation?.conversationId === notice.conversationId;
+      if (notice.replyThreadId !== null) return store.openReplyThreadId === notice.replyThreadId;
+      return store.selectedChannelId === notice.channelId;
+    });
+  }
+
+  async function deliverChatNotices(notices: ChatPersonalNotice[]): Promise<void> {
+    // The coordinator holds notices while the settings are unknown; previews stay out if they were cleared since.
+    const text = personalNoticeText(notices, chatBehavior()?.notificationIncludeContent ?? false, {
+      mentionTitle: (author, channel) => t("chat.notifications.mentionTitle", author, channel),
+      directTitle: (author) => t("chat.notifications.directTitle", author),
+      messageBody: t("chat.notifications.messageBody"),
+      messagesTitle: (count) => t("chat.notifications.messagesTitle", count),
+      messagesBody: (people) => t("chat.notifications.messagesBody", people),
+      unknownAuthor: t("chat.timeline.unknownAuthor"),
+      list: (values) => formatList(locale, values),
+      openMessage: t("chat.notifications.openMessage"),
+    });
+    if (text) await showChatNotification({ ...text, playSound: true });
+  }
+
+  /** Opens the reply thread, review queue, or message a Chat notification names, in the pane Chat shows in. */
   async function openChatNotification(target: ChatNotificationTarget): Promise<void> {
-    const projectId = target.kind === "assignment" ? target.projectId : projects.selectedProjectId;
+    const projectId = target.kind === "reviewQueue" ? projects.selectedProjectId : target.projectId;
     const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
     const store = scope === "secondary" ? secondaryChat : chat;
     await store.ensureLoaded();
     if (target.kind === "assignment") await store.openReviewItem(target);
+    if (target.kind === "message") await store.openMessagePlace(target);
     workspaceTabs.navigateIn("chat", scope);
   }
 
@@ -1049,6 +1114,8 @@
   function handleChatChangeForNotifications(payload: unknown): void {
     const change = parseChatChangeNotification(payload);
     chatNotifications?.handleChange(change.changedProjectionKeys);
+    const keys = change.changedProjectionKeys;
+    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh();
   }
 
   $effect(() => {
@@ -1062,6 +1129,7 @@
     const settings = chat.settings;
     if (!settings || !chatNotifications) return;
     untrack(() => chatNotifications?.reevaluate());
+    untrack(() => chatNotices?.reevaluate());
   });
 
   $effect(() => {

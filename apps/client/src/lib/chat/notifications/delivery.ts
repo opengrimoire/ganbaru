@@ -1,8 +1,28 @@
 import type { ChatChannelId, ChatReplyThreadId, ChatWorkAssignmentId } from "$lib/chat/contracts";
-import { readEnum, readIdentifier, readRecord } from "$lib/chat/validation/readers";
+import { readEnum, readIdentifier, readNullable, readRecord, readString } from "$lib/chat/validation/readers";
 import type { ChatAttentionKind, ChatAttentionSignal, ChatNotificationDelivery } from "./gate";
 
-const CHAT_NOTIFICATION_TARGET_KINDS = ["assignment", "reviewQueue"] as const;
+const CHAT_NOTIFICATION_TARGET_KINDS = ["assignment", "reviewQueue", "message"] as const;
+/** Longest direct conversation title a message target carries, in bytes, as the native side bounds it. */
+export const MAX_TARGET_TITLE_BYTES = 256;
+
+/**
+ * Cuts a direct conversation title to the bytes a message target may carry, never splitting a character.
+ *
+ * @param title The title to fit.
+ */
+export function fitTargetTitle(title: string): string {
+  const encoder = new TextEncoder();
+  if (encoder.encode(title).byteLength <= MAX_TARGET_TITLE_BYTES) return title;
+  let bytes = 0;
+  let fitted = "";
+  for (const character of title) {
+    bytes += encoder.encode(character).byteLength;
+    if (bytes > MAX_TARGET_TITLE_BYTES) break;
+    fitted += character;
+  }
+  return fitted;
+}
 const SUMMARY_KIND_ORDER: readonly ChatAttentionKind[] = ["answer", "approval", "review", "failure"];
 
 /** Where an opened Chat notification leads, as `show_chat_notification` takes it and `chat-notification-open` returns it. */
@@ -14,7 +34,19 @@ export type ChatNotificationTarget =
     replyThreadId: ChatReplyThreadId;
     assignmentId: ChatWorkAssignmentId;
   }
-  | { kind: "reviewQueue" };
+  | { kind: "reviewQueue" }
+  | {
+    kind: "message";
+    projectId: string;
+    conversationId: string;
+    /** The channel, null for a direct conversation. */
+    channelId: ChatChannelId | null;
+    /** The reply thread, which only a channel has. */
+    replyThreadId: ChatReplyThreadId | null;
+    itemId: string;
+    /** The name that titles a direct conversation until its pane reads it, null for a channel. */
+    title: string | null;
+  };
 
 /** The localized text and target of one system notification. */
 export interface ChatNotificationText {
@@ -83,6 +115,29 @@ export function chatNotificationText(
   };
 }
 
+function readTargetTitle(value: unknown, label: string): string {
+  const title = readString(value, label);
+  if (new TextEncoder().encode(title).byteLength > MAX_TARGET_TITLE_BYTES) {
+    throw new Error(`${label} exceeds the ${MAX_TARGET_TITLE_BYTES} byte limit`);
+  }
+  return title;
+}
+
+function parseMessageTarget(record: Record<string, unknown>, label: string): ChatNotificationTarget {
+  const channelId = readNullable(record.channelId, `${label}.channelId`, readIdentifier);
+  const replyThreadId = readNullable(record.replyThreadId, `${label}.replyThreadId`, readIdentifier);
+  if (replyThreadId !== null && channelId === null) throw new Error(`${label}.replyThreadId needs a channel`);
+  return {
+    kind: "message",
+    projectId: readIdentifier(record.projectId, `${label}.projectId`),
+    conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
+    channelId,
+    replyThreadId,
+    itemId: readIdentifier(record.itemId, `${label}.itemId`),
+    title: readNullable(record.title, `${label}.title`, readTargetTitle),
+  };
+}
+
 /**
  * Validates the payload of `chat-notification-open`.
  *
@@ -92,6 +147,7 @@ export function parseChatNotificationTarget(value: unknown, label = "Chat notifi
   const record = readRecord(value, label);
   const kind = readEnum(record.kind, CHAT_NOTIFICATION_TARGET_KINDS, `${label}.kind`);
   if (kind === "reviewQueue") return { kind };
+  if (kind === "message") return parseMessageTarget(record, label);
   return {
     kind,
     projectId: readIdentifier(record.projectId, `${label}.projectId`),

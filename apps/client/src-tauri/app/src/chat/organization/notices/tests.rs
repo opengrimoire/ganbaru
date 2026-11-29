@@ -1,0 +1,394 @@
+//! Personal notices: which unread messages name the reader, and whose verified authorship admits them.
+
+use super::super::tests::{migrated_pool, seed_test_channel};
+use super::*;
+use ganbaru_chat_contracts::models::{
+    ChatConversationId, ChatSharedAuthorKind, ChatSharedAuthorStanding, UtcTimestamp,
+};
+
+const LOCAL: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
+const BOB: &str = "participant:bob";
+const EVE: &str = "participant:eve";
+const DIRECT: &str = "conversation:direct";
+const SINCE: &str = "2026-08-01T00:00:00.000Z";
+
+/// The channel fixture, a direct conversation [`DIRECT`] in its project, and people Bob and Eve.
+async fn seeded_pool() -> SqlitePool {
+    let pool = migrated_pool().await;
+    seed_test_channel(
+        &pool,
+        &UtcTimestamp::new("2026-08-04T10:00:00.000Z").unwrap(),
+    )
+    .await;
+    sqlx::raw_sql(
+        "INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('conversation:direct', 'project:test', 'direct_message',
+                 '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');
+         INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
+         VALUES ('participant:bob', 'human', 'Bob', '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z'),
+                ('participant:eve', 'human', 'Eve', '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool
+}
+
+/// A message `item` by `author` in `conversation`, optionally in `thread`, mentioning `mentions`.
+struct Message<'a> {
+    item: &'a str,
+    conversation: &'a str,
+    thread: Option<&'a str>,
+    order_key: &'a str,
+    author: &'a str,
+    text: &'a str,
+    mentions: &'a [&'a str],
+    created_at: &'a str,
+}
+
+impl Default for Message<'_> {
+    fn default() -> Self {
+        Self {
+            item: "item:one",
+            conversation: "conversation:test",
+            thread: None,
+            order_key: "a1",
+            author: BOB,
+            text: "Hello",
+            mentions: &[],
+            created_at: "2026-08-04T12:00:00.000Z",
+        }
+    }
+}
+
+async fn insert(pool: &SqlitePool, message: Message<'_>) {
+    let revision = format!("revision:{}", message.item);
+    sqlx::query(
+        "INSERT INTO chat_conversation_items
+            (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
+         VALUES (?, ?, ?, 'message', ?, ?)",
+    )
+    .bind(message.item)
+    .bind(message.conversation)
+    .bind(message.thread)
+    .bind(message.order_key)
+    .bind(message.created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, author_label_snapshot, created_at)
+         VALUES (?, ?, 'Snapshot', ?)",
+    )
+    .bind(message.item)
+    .bind(message.author)
+    .bind(message.created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO chat_communication_message_revisions
+            (id, message_item_id, normalized_markdown, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&revision)
+    .bind(message.item)
+    .bind(message.text)
+    .bind(message.created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?")
+        .bind(&revision)
+        .bind(message.item)
+        .execute(pool)
+        .await
+        .unwrap();
+    for (ordinal, participant) in message.mentions.iter().enumerate() {
+        let reference = format!("reference:{}:{ordinal}", message.item);
+        sqlx::query(
+            "INSERT INTO chat_message_references
+                (id, message_revision_id, reference_kind, label_snapshot,
+                 plain_text_projection, start_offset, end_offset, ordinal, created_at)
+             VALUES (?, ?, 'participant', 'Name', '@Name', 0, 5, ?, ?)",
+        )
+        .bind(&reference)
+        .bind(&revision)
+        .bind(i64::try_from(ordinal).unwrap())
+        .bind(message.created_at)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
+             VALUES (?, ?)",
+        )
+        .bind(&reference)
+        .bind(participant)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+async fn candidate_items(pool: &SqlitePool) -> Vec<(String, ChatPersonalNoticeKind)> {
+    notice_candidates(pool, LOCAL, SINCE)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|candidate| (candidate.item_id, candidate.kind))
+        .collect()
+}
+
+#[test]
+fn only_a_mention_of_the_reader_or_a_direct_message_is_a_candidate() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        insert(
+            &pool,
+            Message {
+                item: "item:plain",
+                ..Message::default()
+            },
+        )
+        .await;
+        insert(
+            &pool,
+            Message {
+                item: "item:eve",
+                order_key: "a2",
+                mentions: &[EVE],
+                ..Message::default()
+            },
+        )
+        .await;
+        insert(
+            &pool,
+            Message {
+                item: "item:me",
+                order_key: "a3",
+                mentions: &[LOCAL],
+                created_at: "2026-08-04T12:01:00.000Z",
+                ..Message::default()
+            },
+        )
+        .await;
+        insert(
+            &pool,
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                created_at: "2026-08-04T12:02:00.000Z",
+                ..Message::default()
+            },
+        )
+        .await;
+
+        assert_eq!(
+            candidate_items(&pool).await,
+            [
+                ("item:direct".to_owned(), ChatPersonalNoticeKind::Direct),
+                ("item:me".to_owned(), ChatPersonalNoticeKind::Mention),
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_readers_own_messages_old_messages_and_read_messages_are_not_candidates() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        insert(
+            &pool,
+            Message {
+                item: "item:own",
+                conversation: DIRECT,
+                author: LOCAL,
+                ..Message::default()
+            },
+        )
+        .await;
+        insert(
+            &pool,
+            Message {
+                item: "item:old",
+                conversation: DIRECT,
+                order_key: "a0",
+                created_at: "2026-07-01T12:00:00.000Z",
+                ..Message::default()
+            },
+        )
+        .await;
+        insert(
+            &pool,
+            Message {
+                item: "item:read",
+                conversation: DIRECT,
+                order_key: "a2",
+                ..Message::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            candidate_items(&pool).await,
+            [("item:read".to_owned(), ChatPersonalNoticeKind::Direct)]
+        );
+
+        mark_conversation_read_for_test(&pool, DIRECT).await;
+        assert!(candidate_items(&pool).await.is_empty());
+
+        insert(
+            &pool,
+            Message {
+                item: "item:later",
+                conversation: DIRECT,
+                order_key: "a3",
+                ..Message::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            candidate_items(&pool).await,
+            [("item:later".to_owned(), ChatPersonalNoticeKind::Direct)]
+        );
+    });
+}
+
+#[test]
+fn a_mention_in_a_reply_thread_is_read_by_the_thread_cursor() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        insert(
+            &pool,
+            Message {
+                item: "item:root",
+                author: LOCAL,
+                ..Message::default()
+            },
+        )
+        .await;
+        sqlx::raw_sql(
+            "INSERT INTO chat_reply_threads
+                (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
+             VALUES ('reply-thread:one', 'conversation:test', 'item:root',
+                     '2026-08-04T12:00:00.000Z', '2026-08-04T12:00:00.000Z',
+                     '2026-08-04T12:00:00.000Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert(
+            &pool,
+            Message {
+                item: "item:reply",
+                thread: Some("reply-thread:one"),
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+        )
+        .await;
+        // Reading the channel's root messages leaves a reply in its thread unread.
+        mark_conversation_read_for_test(&pool, "conversation:test").await;
+        assert_eq!(
+            candidate_items(&pool).await,
+            [("item:reply".to_owned(), ChatPersonalNoticeKind::Mention)]
+        );
+
+        sqlx::raw_sql(
+            "INSERT INTO chat_reply_thread_read_cursors
+                (reply_thread_id, participant_id, sync_key, last_read_order_key,
+                 last_read_item_id, updated_at)
+             VALUES ('reply-thread:one', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC',
+                     'cursor-key', 'a1', 'item:reply', '2026-08-04T12:05:00.000Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(candidate_items(&pool).await.is_empty());
+    });
+}
+
+#[test]
+fn a_personal_space_message_is_never_a_notice() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        insert(
+            &pool,
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+        )
+        .await;
+        assert_eq!(candidate_items(&pool).await.len(), 1);
+        assert!(
+            list_personal_notices(&pool, SINCE)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+async fn mark_conversation_read_for_test(pool: &SqlitePool, conversation: &str) {
+    crate::chat::channels::mark_conversation_read(
+        pool,
+        &ChatConversationId::new(conversation).unwrap(),
+        LOCAL,
+        &UtcTimestamp::new("2026-08-04T12:30:00.000Z").unwrap(),
+    )
+    .await
+    .unwrap();
+}
+
+fn candidate() -> NoticeCandidate {
+    NoticeCandidate {
+        item_id: "item:one".to_owned(),
+        conversation_id: DIRECT.to_owned(),
+        kind: ChatPersonalNoticeKind::Direct,
+        project_id: Some("project:test".to_owned()),
+        channel_id: None,
+        channel_name: None,
+        reply_thread_id: None,
+        markdown: "Hello\n\n  there".to_owned(),
+        created_at: "2026-08-04T12:00:00.000Z".to_owned(),
+    }
+}
+
+fn verified(participant_id: Option<&str>, is_self: bool) -> ChatSharedAuthorRead {
+    ChatSharedAuthorRead {
+        participant_id: participant_id.map(str::to_owned),
+        display_name: Some("Bob".to_owned()),
+        kind: ChatSharedAuthorKind::Person,
+        person_key: None,
+        hue: None,
+        owner_name: None,
+        is_self,
+        standing: ChatSharedAuthorStanding::Member,
+    }
+}
+
+#[test]
+fn a_notice_names_the_verified_author_and_never_the_readers_own_writing() {
+    let notice = admit(candidate(), Some(verified(Some(BOB), false))).unwrap();
+    assert_eq!(notice.author_name.as_deref(), Some("Bob"));
+    assert_eq!(notice.preview, "Hello there");
+
+    // A row that claims another author is judged by the signed writer, here the reader.
+    assert_eq!(admit(candidate(), Some(verified(Some(LOCAL), true))), None);
+    // No creating writer is known, so nothing vouches for who wrote it.
+    assert_eq!(admit(candidate(), Some(verified(None, false))), None);
+    // The personal space.
+    assert_eq!(admit(candidate(), None), None);
+}
+
+#[test]
+fn a_long_preview_is_cut_with_an_ellipsis() {
+    let long = "word ".repeat(100);
+    let preview = preview_of(&long);
+    assert_eq!(preview.chars().count(), MAX_PREVIEW_CHARS);
+    assert!(preview.ends_with('\u{2026}'));
+    assert_eq!(preview_of("  short  "), "short");
+}

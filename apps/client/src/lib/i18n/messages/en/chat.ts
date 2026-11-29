@@ -1127,6 +1127,12 @@ export const chat = {
     },
     openThread: "Open thread",
     openList: "Show list",
+    mentionTitle: (author: string, channel: string) => `${author} mentioned you in #${channel}`,
+    directTitle: (author: string) => `${author} wrote to you`,
+    messageBody: "Open Chat to read the message",
+    messagesTitle: (count: number) => `${count} new ${count === 1 ? "message" : "messages"} for you in Chat`,
+    messagesBody: (people: string) => `From ${people}`,
+    openMessage: "Open message",
   },
   timeline: {
     sessionBoundary: (ordinal: string) => `AI session ${ordinal}`,

@@ -23,6 +23,9 @@ use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::chat_agents::{is_person_participant_key, published_agent_owner};
 use sqlx::{Row, SqlitePool};
 
+/// The name a published agent shows, when it shows one, and its hue.
+type PublishedAgentLook = (Option<String>, u16);
+
 /// What a page read learned about the people of the spaces its messages live in, so each space's
 /// members, directory, and contacts are read once per page rather than once per message.
 #[derive(Default)]
@@ -34,7 +37,7 @@ pub(crate) struct SharedAuthors {
     /// The listed people of each space read so far, with their standing.
     spaces: HashMap<SpaceId, Vec<(PersonPublicKey, MemberStatus)>>,
     /// The published agents read so far, keyed by space and agent id.
-    agents: HashMap<(SpaceId, String), Option<(Option<String>, u16)>>,
+    agents: HashMap<(SpaceId, String), Option<PublishedAgentLook>>,
 }
 
 /// The verified author of message `item_id`, or `None` when the message lives in the personal
@@ -251,7 +254,7 @@ impl SharedAuthors {
         pool: &SqlitePool,
         space: SpaceId,
         agent_id: &str,
-    ) -> ChatResult<Option<(Option<String>, u16)>> {
+    ) -> ChatResult<Option<PublishedAgentLook>> {
         let cache_key = (space, agent_id.to_string());
         if let Some(agent) = self.agents.get(&cache_key) {
             return Ok(agent.clone());

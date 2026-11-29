@@ -53,6 +53,7 @@ const view: PrivateConversations = {
     state: "active",
     createdBySelf: true,
     people: [{ personKey: "bob", name: "Bob", admitted: true }],
+    unreadCount: 0,
   }],
 };
 
@@ -107,6 +108,21 @@ describe("ChatPrivateConversationsSection", () => {
     });
   });
 
+  it("counts unread messages on a direct conversation the timeline does not show", async () => {
+    api.listPrivateConversations.mockResolvedValue({
+      ...view,
+      conversations: view.conversations.map((conversation) => ({ ...conversation, unreadCount: 3 })),
+    });
+    await mountSection();
+    const badge = target.querySelector("[data-direct-unread]");
+    expect(badge?.textContent?.trim()).toBe("3");
+    expect(badge?.getAttribute("aria-label")).toContain("3");
+
+    if (component) await unmount(component);
+    await mountSection("conversation:bob");
+    expect(target.querySelector("[data-direct-unread]")).toBeNull();
+  });
+
   it("opens the conversation that messaging a project member creates or finds", async () => {
     api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [], stopped: null });
     await mountSection();
@@ -138,6 +154,7 @@ describe("ChatPrivateConversationsSection", () => {
         state: "held",
         createdBySelf: true,
         people: [{ personKey: "bob", name: "Bob", admitted: false }],
+        unreadCount: 0,
       }],
     });
     const onSetupReportUsed = vi.fn<() => void>();

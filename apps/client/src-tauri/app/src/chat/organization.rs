@@ -52,6 +52,8 @@ mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
 mod model_choice;
+#[cfg(desktop)]
+pub mod notices;
 mod primary_folder;
 #[cfg(desktop)]
 mod provider_agents;

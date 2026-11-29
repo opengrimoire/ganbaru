@@ -27,6 +27,7 @@ function conversation(overrides: Partial<PrivateConversation> = {}): PrivateConv
     state: "active",
     createdBySelf: true,
     people: [{ personKey: "bob", name: "Bob", admitted: true }],
+    unreadCount: 0,
     ...overrides,
   };
 }

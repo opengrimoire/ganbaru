@@ -1723,4 +1723,106 @@ mod tests {
         assert!(!constant_time_equal(b"abc", b"abd"));
         assert!(!constant_time_equal(b"abc", b"ab"));
     }
+
+    /// Relay setup code bytes with two endpoints.
+    fn setup_code_bytes() -> Vec<u8> {
+        RelaySetupCode {
+            endpoints: vec![
+                "relay.example.org:43823".to_string(),
+                "192.0.2.4:443".to_string(),
+            ],
+            certificate_fingerprint: [9; TLS_FINGERPRINT_BYTES],
+            token: RelaySetupToken::from_bytes([5; RELAY_SETUP_TOKEN_BYTES]),
+        }
+        .to_bytes()
+        .unwrap()
+    }
+
+    #[test]
+    fn setup_codes_refuse_every_truncation_oversized_counts_and_mutation() {
+        let bytes = setup_code_bytes();
+        for length in 0..bytes.len() {
+            assert!(
+                RelaySetupCode::from_bytes(&bytes[..length]).is_err(),
+                "{length}"
+            );
+        }
+        let count_at =
+            RELAY_SETUP_MAGIC.len() + 1 + TLS_FINGERPRINT_BYTES + RELAY_SETUP_TOKEN_BYTES;
+        for count in [0, MAX_SERVER_ENDPOINTS as u8 + 1, u8::MAX] {
+            let mut oversized = bytes[..=count_at].to_vec();
+            oversized[count_at] = count;
+            assert!(RelaySetupCode::from_bytes(&oversized).is_err(), "{count}");
+        }
+        let mut long_endpoint = bytes.clone();
+        long_endpoint[count_at + 1] = u8::MAX;
+        assert!(RelaySetupCode::from_bytes(&long_endpoint).is_err());
+        let mut state = 0x5e7u64;
+        for _ in 0..3_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mut mutated = bytes.clone();
+            let index = (state % bytes.len() as u64) as usize;
+            match (state >> 32) % 3 {
+                0 => mutated[index] ^= 1 << ((state >> 40) % 8),
+                1 => mutated.truncate(index),
+                _ => mutated.insert(index, (state >> 48) as u8),
+            }
+            if let Ok(code) = RelaySetupCode::from_bytes(&mutated) {
+                // Whatever parses is the canonical encoding of a valid code.
+                assert_eq!(code.to_bytes().unwrap(), mutated);
+            }
+            let _ = super::super::anchor::AnchorSetupCode::from_bytes(&mutated);
+        }
+        let text = format!("{RELAY_SETUP_TEXT_PREFIX}{}", "A".repeat(4_096));
+        assert!(RelaySetupCode::from_text(&text).is_err());
+    }
+
+    #[test]
+    fn mailbox_text_fields_refuse_damaged_and_hostile_forms() {
+        let mailbox = "0a".repeat(MAILBOX_ID_BYTES);
+        assert!(decode_relay_mailbox(&mailbox).is_ok());
+        let multibyte = format!("{}\u{e9}", &mailbox[..mailbox.len() - 2]);
+        for text in [
+            String::new(),
+            mailbox[..mailbox.len() - 1].to_string(),
+            format!("{mailbox}0"),
+            mailbox.to_uppercase(),
+            format!(" {}", &mailbox[1..]),
+            multibyte,
+            "g".repeat(MAILBOX_TEXT_LENGTH),
+        ] {
+            assert!(decode_relay_mailbox(&text).is_err(), "{text:?}");
+        }
+        let (_, owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let key = encode_relay_bytes(owner.public_key().as_bytes());
+        assert_eq!(decode_relay_mailbox_owner_key(&key), Ok(owner.public_key()));
+        let mut small_order = [0u8; PUBLIC_KEY_BYTES];
+        small_order[0] = 1;
+        for text in [
+            String::new(),
+            key[..key.len() - 1].to_string(),
+            format!("{key}A"),
+            format!("{key}="),
+            key.replace(|_: char| true, "+"),
+            encode_relay_bytes(&[0; PUBLIC_KEY_BYTES]),
+            encode_relay_bytes(&small_order),
+            encode_relay_bytes(&[7; PUBLIC_KEY_BYTES + 1]),
+            "{e9}".repeat(key.len() / 2),
+        ] {
+            assert!(decode_relay_mailbox_owner_key(&text).is_err(), "{text:?}");
+        }
+        // A final character with an unused bit set would be a second spelling of the same key.
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut bytes = key.into_bytes();
+        let last = bytes.len() - 1;
+        let value = alphabet
+            .iter()
+            .position(|byte| *byte == bytes[last])
+            .unwrap();
+        bytes[last] = alphabet[value ^ 1];
+        let respelled = String::from_utf8(bytes).unwrap();
+        assert!(decode_relay_mailbox_owner_key(&respelled).is_err());
+    }
 }

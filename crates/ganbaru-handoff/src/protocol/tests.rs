@@ -1,5 +1,6 @@
 use super::*;
 
+mod malformed;
 mod spaces;
 
 /// Hex text of a space id.

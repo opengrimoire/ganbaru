@@ -64,9 +64,11 @@ async fn participant_name(
     participant_id: &str,
 ) -> ChatResult<Option<String>> {
     if published_agent_owner(participant_id).is_some() {
-        return sqlx::query_scalar(
-            "SELECT name FROM collab_space_agents WHERE space_id = ? AND agent_id = ?",
-        )
+        return sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT name FROM collab_space_agents agent
+             WHERE agent.space_id = ? AND agent.agent_id = ? AND {}",
+            ganbaru_sync_contracts::chat_agents::published_agent_within_cap_sql("agent")
+        )))
         .bind(space.to_hex())
         .bind(participant_id)
         .fetch_optional(pool)

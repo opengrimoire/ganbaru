@@ -227,7 +227,6 @@ async fn a_request_from_someone_outside_the_space_is_refused_before_any_grant() 
             agent_id: AGENT,
             requester: REQUESTER,
             channel: ChatAgentAccess::Own,
-            now_ms: now_ms(),
         },
     )
     .await

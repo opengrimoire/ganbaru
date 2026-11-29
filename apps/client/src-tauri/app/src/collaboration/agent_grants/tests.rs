@@ -90,6 +90,62 @@ fn grant(grantee: &str, ceiling: &str) -> SetAgentGrantRequest {
     }
 }
 
+#[tokio::test]
+async fn a_replicated_agent_row_past_the_cap_counts_as_unpublished_whatever_its_arrival_order() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    let owner = person(1);
+    let owner_id = owner.contact_id();
+    let mut agents = Vec::new();
+    for index in 0..=MAX_PUBLISHED_AGENTS_PER_PERSON {
+        let id = format!("agent:hostile-{index}");
+        local_agent(&pool, &id).await;
+        let published = published_agent_key(&owner_id, &id).unwrap();
+        agents.push((published, id));
+    }
+    agents.sort();
+    let (past_cap, past_cap_local) = agents.last().cloned().unwrap();
+    // A client that skips the publish command seals a ninth row, which arrives first here.
+    for (index, (published, _)) in agents.iter().enumerate().rev() {
+        sqlx::query(
+            "INSERT INTO collab_space_agents
+               (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
+             VALUES (?, ?, ?, 'Helper', 10, 'Codex', ?)",
+        )
+        .bind(space().to_hex())
+        .bind(&owner_id)
+        .bind(published)
+        .bind(format!("hostile-{index}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let listed = agent_grants(&pool, &owner, &space().to_hex())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 8);
+    assert!(listed.iter().all(|agent| agent.published_id != past_cap));
+    let mut request = grant(GRANTEE_EVERYONE, "talk");
+    request.agent_id = past_cap_local;
+    let error = set_agent_grant(&pool, &owner, &request, NOW)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        kind(error),
+        "refused",
+        "the row past the cap takes no grant"
+    );
+    let within: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT agent_id FROM collab_space_agents agent WHERE {} ORDER BY agent_id",
+        published_agent_within_cap_sql("agent")
+    )))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expected: Vec<String> = agents[..8].iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(within, expected);
+}
+
 fn kind(error: CollaborationError) -> &'static str {
     match error {
         CollaborationError::InvalidRequest(_) => "invalid",

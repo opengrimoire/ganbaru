@@ -21,7 +21,7 @@ use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use ganbaru_chat::state::{ChatDispatchJobState, transition_assignment};
 use ganbaru_chat_contracts::models::*;
-use ganbaru_sync_contracts::chat_agents::published_agent_owner;
+use ganbaru_sync_contracts::chat_agents::{published_agent_owner, published_agent_within_cap_sql};
 pub(super) use messages::{
     ChannelCopy, CommunicationMessageWrite, MessageAuthor, MessageContent, insert_channel_copy,
     insert_communication_message, next_item_order_key, read_message_references, read_post_receipt,
@@ -102,12 +102,13 @@ async fn resolve_published_mention(
         return Ok(PublishedMention::Own(agent_id));
     }
     let owner = published_agent_owner(published.as_str()).unwrap_or_default();
-    let listed: Option<String> = sqlx::query_scalar(
+    let listed: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT member.name FROM collab_space_agents agent
          LEFT JOIN collab_space_members member
            ON member.space_id = agent.space_id AND member.person_id = agent.person_id
-         WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ?",
-    )
+         WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}",
+        published_agent_within_cap_sql("agent")
+    )))
     .bind(space.to_hex())
     .bind(&owner)
     .bind(published.as_str())

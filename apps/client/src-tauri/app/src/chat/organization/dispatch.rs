@@ -61,6 +61,9 @@ async fn claim_and_dispatch(
     else {
         return Ok(());
     };
+    if !turn_may_start(&app, pool, assignment_id, &device_id, Some(&claim.token)).await? {
+        return Ok(());
+    }
     let mut result = dispatch_claimed_assignment(
         app.clone(),
         db_url.clone(),
@@ -76,6 +79,9 @@ async fn claim_and_dispatch(
     {
         // The continued native session was lost, so the next run opens a new session with the
         // full package. That run is a handoff, which never requires another one.
+        if !turn_may_start(&app, pool, assignment_id, &device_id, Some(&claim.token)).await? {
+            return Ok(());
+        }
         result = dispatch_claimed_assignment(
             app.clone(),
             db_url.clone(),
@@ -99,6 +105,43 @@ async fn claim_and_dispatch(
         return Ok(());
     }
     deliver_pending_assignment_inputs(app, db_url, pool, assignment_id).await
+}
+
+/// Whether a provider turn of `assignment_id` may start on device `device_id`, judged by
+/// [`super::shared_revocation::shared_turn_gate`] right before it. When the merged assignment
+/// names another device, this device releases its device-local dispatch job `claim_token` and
+/// writes nothing replicated. When the gate revoked uncovered work, the revocation is drained so
+/// the run stops; a dispatch still continues, and its launch refuses the revoked authorization.
+async fn turn_may_start(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device_id: &str,
+    claim_token: Option<&str>,
+) -> ChatResult<bool> {
+    use super::shared_revocation::{TurnGate, shared_turn_gate};
+    let now = now_timestamp()?;
+    match shared_turn_gate(pool, assignment_id.as_str(), device_id, now.as_str()).await? {
+        TurnGate::Proceed => Ok(true),
+        TurnGate::AnotherExecutor => {
+            if let Some(token) = claim_token {
+                sqlx::query(
+                    "DELETE FROM chat_assignment_dispatch_jobs
+                     WHERE assignment_id = ? AND claim_token = ?",
+                )
+                .bind(assignment_id.as_str())
+                .bind(token)
+                .execute(pool)
+                .await
+                .map_err(persistence_error)?;
+            }
+            Ok(false)
+        }
+        TurnGate::Revoked => {
+            super::access::drain_revocations(app, pool).await;
+            Ok(claim_token.is_some())
+        }
+    }
 }
 
 /// The run a dispatch launched and how its launch ended.
@@ -1459,6 +1502,10 @@ pub(super) async fn deliver_assignment_input(
     message_item_id: ChatConversationItemId,
 ) -> ChatResult<()> {
     let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let device_id = this_device_id(&app)?;
+    if !turn_may_start(&app, &pool, &assignment_id, &device_id, None).await? {
+        return Ok(());
+    }
     let Some(prepared) = prepare_assignment_input(&pool, &assignment_id, &message_item_id).await?
     else {
         return Ok(());

@@ -303,8 +303,6 @@ fn is_shareable_participant(participant_id: &ChatParticipantId) -> bool {
     participant_person(participant_id.as_str()).is_some()
 }
 
-/// The home of `key` in `table`, or the personal space for a row with no merge state, which no
-/// shared space holds yet.
 /// The home of conversation `conversation_id`, read on `conn` so a caller inside a transaction
 /// reads its own snapshot. A conversation not sealed yet takes its project's home. A space still
 /// being bound, or a home that cannot be resolved, refuses, so a caller never treats a shared
@@ -349,6 +347,8 @@ pub(crate) async fn conversation_home_on(
     }
 }
 
+/// The home of `key` in `table`, or the personal space for a row with no merge state, which no
+/// shared space holds yet.
 async fn resolve_unsealed(
     engine: &Engine,
     conn: &mut SqliteConnection,

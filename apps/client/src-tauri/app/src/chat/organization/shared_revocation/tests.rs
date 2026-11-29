@@ -12,7 +12,6 @@ use sqlx::SqlitePool;
 
 const NOW: &str = "2026-11-28T09:00:00.000Z";
 const LATER: &str = "2026-11-28T09:05:00.000Z";
-const NOW_MS: i64 = 1_800_000_000_000;
 const PROJECT: &str = "project-shared";
 const CONVERSATION: &str = "conversation-shared";
 const AGENT: &str = "agent:local-helper";
@@ -35,6 +34,12 @@ fn space() -> SpaceId {
 /// the agent published there by this person, and work of the agent that the requester asked
 /// for and that reads [`FOLDER`].
 async fn shared_work(pool: &SqlitePool) -> String {
+    shared_work_executed_by(pool, None).await
+}
+
+/// [`shared_work`] whose assignment names `executor` as its executing device.
+async fn shared_work_executed_by(pool: &SqlitePool, executor: Option<&str>) -> String {
+    let executor = executor.map_or_else(|| "NULL".to_string(), |device| format!("'{device}'"));
     let mut conn = pool.acquire().await.unwrap();
     let own = local_participant_id(&mut *conn).await.unwrap();
     drop(conn);
@@ -118,9 +123,10 @@ async fn shared_work(pool: &SqlitePool) -> String {
          VALUES ('reply:ask', '{CONVERSATION}', 'item:ask', '{NOW}', '{NOW}', '{NOW}');
          INSERT INTO chat_work_assignments
             (id, reply_thread_id, agent_id, triggering_message_item_id, state,
-             model_selection_schema_version, model_selection_data, created_at, updated_at)
+             model_selection_schema_version, model_selection_data, executing_device_id,
+             created_at, updated_at)
          VALUES ('assignment:ask', 'reply:ask', '{AGENT}', 'item:ask', 'working', 1, '{{}}',
-                 '{NOW}', '{NOW}');
+                 {executor}, '{NOW}', '{NOW}');
          INSERT INTO project_working_folders (id, project_id, display_name, kind)
          VALUES ('{FOLDER}', '{PROJECT}', 'Code', 'external');
          INSERT INTO chat_execution_environments
@@ -146,7 +152,7 @@ async fn shared_work(pool: &SqlitePool) -> String {
 
 async fn sweep(pool: &SqlitePool) -> BTreeSet<String> {
     let mut conn = pool.acquire().await.unwrap();
-    revoke_uncovered_shared_work(&mut conn, LATER, NOW_MS)
+    revoke_uncovered_shared_work(&mut conn, LATER)
         .await
         .unwrap()
 }
@@ -228,6 +234,93 @@ async fn unpublishing_the_agent_or_losing_the_requesters_membership_revokes_the_
         .await
         .unwrap();
     assert_eq!(sweep(&pool).await, agents());
+}
+
+#[tokio::test]
+async fn a_membership_with_a_time_limit_never_covers_work_whatever_the_clock_reads() {
+    let pool = migrated_pool().await;
+    shared_work(&pool).await;
+    // An expiry far in the future still counts: the check reads the log, never a clock.
+    sqlx::query("UPDATE sync_people SET direct_expires_at_ms = ?")
+        .bind(i64::MAX - 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sweep(&pool).await, agents());
+}
+
+#[cfg(desktop)]
+const THIS_DEVICE: &str = "device:a-desktop";
+
+#[cfg(desktop)]
+async fn gate(pool: &SqlitePool, device: &str) -> TurnGate {
+    shared_turn_gate(pool, "assignment:ask", device, LATER)
+        .await
+        .unwrap()
+}
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn a_revoke_observed_at_a_turn_boundary_yields_no_further_turn() {
+    let pool = migrated_pool().await;
+    shared_work(&pool).await;
+    assert_eq!(gate(&pool, THIS_DEVICE).await, TurnGate::Proceed);
+    assert_eq!(state(&pool).await, "allowed");
+    // The revoke arrives while the run works, after the work froze under the grant.
+    sqlx::query("UPDATE collab_agent_grants SET revoked = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(gate(&pool, THIS_DEVICE).await, TurnGate::Revoked);
+    assert_eq!(state(&pool).await, "revoked");
+    assert_eq!(
+        gate(&pool, THIS_DEVICE).await,
+        TurnGate::Proceed,
+        "the revoked authorization is no active one, so launch refuses it instead"
+    );
+}
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn a_removed_requester_fails_the_gate_closed() {
+    let pool = migrated_pool().await;
+    shared_work(&pool).await;
+    sqlx::query("UPDATE sync_people SET removed_revision = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(gate(&pool, THIS_DEVICE).await, TurnGate::Revoked);
+    assert_eq!(state(&pool).await, "revoked");
+}
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn only_the_executor_the_merge_kept_proceeds_after_divergent_views_converge() {
+    // Two devices of the owner each saw a different device set and created the mention's work
+    // naming itself. The merge keeps one executing device; the column never changes in place,
+    // so the merged view is a replica holding the kept row.
+    let before_merge = migrated_pool().await;
+    shared_work_executed_by(&before_merge, Some("device:b-desktop")).await;
+    assert_eq!(
+        gate(&before_merge, "device:b-desktop").await,
+        TurnGate::Proceed
+    );
+    let first = migrated_pool().await;
+    let second = migrated_pool().await;
+    for pool in [&first, &second] {
+        shared_work_executed_by(pool, Some("device:a-desktop")).await;
+    }
+    assert_eq!(gate(&first, "device:a-desktop").await, TurnGate::Proceed);
+    assert_eq!(
+        gate(&second, "device:b-desktop").await,
+        TurnGate::AnotherExecutor,
+        "the device that lost the merge stops before its next turn"
+    );
+    assert_eq!(
+        state(&second).await,
+        "allowed",
+        "the losing device writes no replicated state"
+    );
 }
 
 #[tokio::test]

@@ -8,8 +8,7 @@ use super::super::access::{
 };
 use super::super::provider_agents::DeviceProviders;
 use super::super::remote_requests::{
-    GrantedRequest, Requester, message_requester, now_ms as remote_now_ms,
-    published_agent_in_space, require_granted_request,
+    GrantedRequest, Requester, message_requester, published_agent_in_space, require_granted_request,
 };
 use super::super::{
     i64_value, identifier_error, local_participant_id, persistence_error, u64_value,
@@ -247,7 +246,6 @@ async fn read_shared_assignment_access(
                     agent_id: agent_id.as_str(),
                     requester: &person_id,
                     channel,
-                    now_ms: remote_now_ms(),
                 },
             )
             .await?;

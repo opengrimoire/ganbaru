@@ -155,9 +155,8 @@ async fn recheck_shared_work(
     changes: &mut dyn ChangeSink,
 ) -> Result<(), HookError> {
     let now: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
-    let now_ms = now.timestamp_millis();
     let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let revoked = crate::chat::organization::revoke_uncovered_shared_work(conn, &now, now_ms)
+    let revoked = crate::chat::organization::revoke_uncovered_shared_work(conn, &now)
         .await
         .map_err(hook_error)?;
     for agent_id in revoked {

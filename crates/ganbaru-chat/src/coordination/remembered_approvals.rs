@@ -113,7 +113,7 @@ pub struct RememberedApprovalScope {
 /// The scope of the newest run of the provider thread `thread_id` when that run works in a
 /// channel with a folder, a scratch space, or an environment, or `None` for a thread that is no
 /// channel run, whose newest run only takes part in the conversation, or whose newest run works
-/// for a request this person did not make (its requester is not the vault's own `local_user`).
+/// for a request this person did not make (its requester is not this person's id).
 /// A remembered approval is this person's choice for their own requests, so it never answers a
 /// request someone else asked their agent for.
 ///
@@ -124,16 +124,15 @@ pub async fn channel_run_scope(
     connection: &mut SqliteConnection,
     thread_id: &str,
 ) -> ChatResult<Option<RememberedApprovalScope>> {
+    let own = crate::coordination::reports::own_person_sql(&mut *connection).await?;
     let row: Option<(String, String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT reply.conversation_id, assignment.agent_id, {access},
                     (run.working_folder_id IS NULL AND run.scratch_generation_id IS NULL
                         AND run.execution_environment_id IS NULL)
                     OR NOT EXISTS (
                         SELECT 1 FROM chat_assignment_authorization_revisions authorization
-                        JOIN chat_participants requester
-                          ON requester.id = authorization.requester_participant_id
                         WHERE authorization.id = run.authorization_revision_id
-                          AND requester.participant_kind = 'local_user')
+                          AND authorization.requester_participant_id = {own})
              FROM chat_agent_runs run
              JOIN chat_work_assignments assignment ON assignment.id = run.assignment_id
              JOIN chat_reply_threads reply ON reply.id = assignment.reply_thread_id

@@ -30,7 +30,7 @@ struct SharedAuthorization {
 
 /// Revokes the active authorizations of shared conversations that the owner's publication or
 /// grant no longer covers, and returns the agents whose work lost one. `now` is the revocation
-/// timestamp and `now_ms` the instant memberships are read at.
+/// timestamp, recorded only; coverage reads the applied log and no clock.
 ///
 /// # Errors
 ///
@@ -38,7 +38,6 @@ struct SharedAuthorization {
 pub(crate) async fn revoke_uncovered_shared_work(
     connection: &mut SqliteConnection,
     now: &str,
-    now_ms: i64,
 ) -> ChatResult<BTreeSet<String>> {
     let candidates = shared_authorizations(connection).await?;
     if candidates.is_empty() {
@@ -52,7 +51,7 @@ pub(crate) async fn revoke_uncovered_shared_work(
     let mut revoked_agents = BTreeSet::new();
     for authorization in candidates {
         let covered = match own.as_deref() {
-            Some(own) => is_covered(connection, &authorization, own, now_ms).await?,
+            Some(own) => is_covered(connection, &authorization, own).await?,
             None => false,
         };
         if !covered
@@ -64,6 +63,101 @@ pub(crate) async fn revoke_uncovered_shared_work(
         }
     }
     Ok(revoked_agents)
+}
+
+/// Whether a provider turn of an assignment may start on this device.
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnGate {
+    /// This device executes the work and its authorization is still covered.
+    Proceed,
+    /// The merged assignment names another executing device. This device stops without writing
+    /// replicated state, since the executing device owns the work's outcome.
+    AnotherExecutor,
+    /// The publication, grant, membership, or level no longer covers the work, so its
+    /// authorization was revoked here and the revocation stops the run.
+    Revoked,
+}
+
+/// Judges, before a provider turn of `assignment_id` starts on device `device_id`, whether it
+/// may: the merged assignment must name this device as its executor (or none), and an active
+/// authorization in a shared space must still be covered as [`revoke_uncovered_shared_work`]
+/// judges it, reading the applied log and no clock. Uncovered work is revoked in the same
+/// transaction, so a revoke this device has observed yields no further turn.
+///
+/// # Errors
+///
+/// Returns a persistence error when a read or the revocation fails.
+#[cfg(desktop)]
+pub(super) async fn shared_turn_gate(
+    pool: &sqlx::SqlitePool,
+    assignment_id: &str,
+    device_id: &str,
+    now: &str,
+) -> ChatResult<TurnGate> {
+    let mut transaction = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(persistence_error)?;
+    let executor: Option<Option<String>> =
+        sqlx::query_scalar("SELECT executing_device_id FROM chat_work_assignments WHERE id = ?")
+            .bind(assignment_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(persistence_error)?;
+    if executor
+        .flatten()
+        .is_some_and(|executor| executor != device_id)
+    {
+        return Ok(TurnGate::AnotherExecutor);
+    }
+    let shared = conversation_in_recorded_scope_sql("authorization.destination_conversation_id");
+    let active: Vec<SharedAuthorization> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT authorization.id, authorization.destination_conversation_id,
+                assignment.agent_id, authorization.requester_participant_id
+         FROM chat_assignment_authorization_revisions authorization
+         JOIN chat_work_assignments assignment ON assignment.id = authorization.assignment_id
+         WHERE authorization.assignment_id = ?
+           AND authorization.decision_state = 'allowed'
+           AND authorization.revoked_at IS NULL
+           AND {shared}
+         ORDER BY authorization.id"
+    )))
+    .bind(assignment_id)
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(persistence_error)?;
+    if active.is_empty() {
+        return Ok(TurnGate::Proceed);
+    }
+    let own = match local_participant_id(&mut *transaction).await {
+        Ok(own) => Some(own),
+        Err(error) if is_identity_missing(&error) => None,
+        Err(error) => return Err(error),
+    };
+    let mut revoked = false;
+    for authorization in active {
+        let covered = match own.as_deref() {
+            Some(own) => is_covered(&mut transaction, &authorization, own).await?,
+            None => false,
+        };
+        if !covered {
+            revoke_authorization(
+                &mut transaction,
+                &authorization.id,
+                now,
+                ACCESS_REDUCTION_REASON,
+            )
+            .await?;
+            revoked = true;
+        }
+    }
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(if revoked {
+        TurnGate::Revoked
+    } else {
+        TurnGate::Proceed
+    })
 }
 
 async fn shared_authorizations(
@@ -92,7 +186,6 @@ async fn is_covered(
     connection: &mut SqliteConnection,
     authorization: &SharedAuthorization,
     own: &str,
-    now_ms: i64,
 ) -> ChatResult<bool> {
     let space =
         match conversation_home_on(&mut *connection, &authorization.destination_conversation_id)
@@ -125,7 +218,6 @@ async fn is_covered(
             agent_id: &authorization.agent_id,
             requester: &authorization.requester_participant_id,
             channel,
-            now_ms,
         },
     )
     .await;

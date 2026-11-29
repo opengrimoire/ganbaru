@@ -21,7 +21,9 @@ use ganbaru_sync::scope::{Home, Resolver, Unresolved};
 use ganbaru_sync_contracts::SpaceId;
 #[cfg(desktop)]
 use ganbaru_sync_contracts::chat_agents::is_person_participant_key;
-use ganbaru_sync_contracts::chat_agents::{published_agent_key, published_agent_owner};
+use ganbaru_sync_contracts::chat_agents::{
+    published_agent_key, published_agent_owner, published_agent_within_cap_sql,
+};
 use sqlx::SqliteConnection;
 
 /// Who asked for the work a message starts.
@@ -123,12 +125,13 @@ pub(super) async fn published_agent_in_space(
     let Some(published) = published_agent_key(own_person_id, agent_id) else {
         return Ok(None);
     };
-    let present: bool = sqlx::query_scalar(
+    let present: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents
-           WHERE space_id = ? AND person_id = ? AND agent_id = ?
+           SELECT 1 FROM collab_space_agents agent
+           WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}
          )",
-    )
+        published_agent_within_cap_sql("agent")
+    )))
     .bind(space.to_hex())
     .bind(own_person_id)
     .bind(&published)
@@ -192,14 +195,19 @@ pub(super) async fn live_grant_ceiling(
     }))
 }
 
-/// Whether person `person_id` is an active member of `space` at `now_ms`.
+/// A reading time past every expiry, so a membership read at it counts only grants without a
+/// time limit. Grant checks read no clock: the decision depends only on the signed log this
+/// device has applied, so a requester whose access is timed is never served.
+const UNTIMED_ACCESS_ONLY: i64 = i64::MAX;
+
+/// Whether person `person_id` is an active member of `space` in the log this device has applied,
+/// through a grant without a time limit. The owner always is.
 pub(super) async fn is_active_member(
     conn: &mut SqliteConnection,
     space: SpaceId,
     person_id: &str,
-    now_ms: i64,
 ) -> ChatResult<bool> {
-    let members = members_of_space_on(conn, &space, now_ms)
+    let members = members_of_space_on(conn, &space, UNTIMED_ACCESS_ONLY)
         .await
         .map_err(sync_read_error)?;
     Ok(members.iter().any(|member| {
@@ -214,7 +222,7 @@ pub(super) async fn require_granted_request(
     conn: &mut SqliteConnection,
     request: GrantedRequest<'_>,
 ) -> ChatResult<ChatAgentAccess> {
-    if !is_active_member(conn, request.space, request.requester, request.now_ms).await? {
+    if !is_active_member(conn, request.space, request.requester).await? {
         return Err(not_allowed());
     }
     let published =
@@ -238,7 +246,6 @@ pub(super) struct GrantedRequest<'a> {
     pub(super) requester: &'a str,
     /// The channel's access for the agent.
     pub(super) channel: ChatAgentAccess,
-    pub(super) now_ms: i64,
 }
 
 /// Keeps a participant row for remote requester `person_id`, so the authorization of their work
@@ -272,16 +279,6 @@ pub(super) async fn ensure_requester_participant(
     .await
     .map_err(persistence_error)?;
     Ok(())
-}
-
-/// The milliseconds since the Unix epoch, for membership reads.
-#[cfg(desktop)]
-pub(super) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or(i64::MAX)
 }
 
 fn not_allowed() -> ChatError {

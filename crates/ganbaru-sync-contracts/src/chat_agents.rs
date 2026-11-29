@@ -57,6 +57,22 @@ pub const PUBLISHED_AGENT_KEY_PREFIX: &str = "agent-of:";
 /// Lowercase hexadecimal digits that follow the owner's digest in a published agent's id.
 pub const PUBLISHED_AGENT_KEY_DIGITS: usize = 32;
 
+/// Most agents one person publishes into one space, so a member cannot fill every other
+/// member's directory.
+pub const MAX_PUBLISHED_AGENTS_PER_PERSON: i64 = 8;
+
+/// SQL condition that holds when the `collab_space_agents` row under the SQL alias `alias` is
+/// one of the first [`MAX_PUBLISHED_AGENTS_PER_PERSON`] its person published in its space,
+/// ordered by agent id. A row past the cap, which only a client that skips the publish command
+/// writes, counts as unpublished on every device whatever order the rows arrived in.
+pub fn published_agent_within_cap_sql(alias: &'static str) -> String {
+    format!(
+        "(SELECT count(*) FROM collab_space_agents earlier
+          WHERE earlier.space_id = {alias}.space_id AND earlier.person_id = {alias}.person_id
+            AND earlier.agent_id < {alias}.agent_id) < {MAX_PUBLISHED_AGENTS_PER_PERSON}"
+    )
+}
+
 /// The id under which the person `person_id` publishes their agent `local_agent_id` into shared
 /// spaces, or `None` when `person_id` is not a person's participant id or `local_agent_id` is
 /// empty.

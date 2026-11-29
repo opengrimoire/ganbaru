@@ -421,12 +421,7 @@ pub(in crate::chat::organization) async fn revoke_uncovered(
     now: &UtcTimestamp,
 ) -> ChatResult<()> {
     revoke_exceeding_authorizations(connection, now.as_str()).await?;
-    super::super::revoke_uncovered_shared_work(
-        connection,
-        now.as_str(),
-        super::super::remote_requests::now_ms(),
-    )
-    .await?;
+    super::super::revoke_uncovered_shared_work(connection, now.as_str()).await?;
     revoke_lapsed_push_approvals(connection, now.as_str()).await?;
     revoke_lapsed_remembered_approvals(connection, now.as_str()).await?;
     Ok(())

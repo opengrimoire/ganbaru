@@ -15,7 +15,7 @@
 use crate::local_participant::{is_identity_missing, local_participant_id};
 use crate::models::{ChatError, ChatErrorCode, ChatResult};
 use ganbaru_sync_contracts::ScopeKind;
-use ganbaru_sync_contracts::chat_agents::published_agent_key;
+use ganbaru_sync_contracts::chat_agents::{published_agent_key, published_agent_within_cap_sql};
 use sqlx::SqliteConnection;
 
 /// The participant id agent `agent_id` writes a message of `conversation_id` under: its published
@@ -54,7 +54,7 @@ async fn published_where_conversation_lives(
     own: &str,
     published: &str,
 ) -> ChatResult<bool> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
            SELECT 1 FROM chat_conversations conversation
            LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
@@ -64,10 +64,11 @@ async fn published_where_conversation_lives(
              OR (scope.scope_kind = ?3 AND scope.root_key = conversation.project_id)
            JOIN collab_space_agents agent
              ON agent.space_id = lower(hex(scope.space_id))
-            AND agent.person_id = ?4 AND agent.agent_id = ?5
+            AND agent.person_id = ?4 AND agent.agent_id = ?5 AND {within_cap}
            WHERE conversation.id = ?6
          )",
-    )
+        within_cap = published_agent_within_cap_sql("agent"),
+    )))
     .bind(ScopeKind::ChatConversation.as_str())
     .bind(ScopeKind::ChatChannel.as_str())
     .bind(ScopeKind::Project.as_str())

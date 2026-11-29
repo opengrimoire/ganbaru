@@ -1,10 +1,11 @@
 //! Work that another person's mention of this person's published agent starts on this device.
 //!
 //! The mention arrives as an ordinary message. Every device of the owner sees it, so the work
-//! must start once: each device picks the same executing device from replicated state, only that
-//! device creates the assignment, and the assignment id derives from the message and the agent
-//! alone, so copies two devices wrote merge into one. The grant is checked again when the work
-//! freezes, in the same transaction, so a grant revoked before then starts nothing.
+//! must start once: each device picks the same executing device from the space's signed device
+//! set, only that device creates the assignment, and the assignment id derives from the message
+//! and the agent alone, so copies two devices wrote merge into one with one executing device.
+//! The grant is checked again when the work freezes, in the same transaction, so a grant revoked
+//! before then starts nothing, and again before every provider turn.
 
 use super::super::common::work_assignment_id;
 use super::super::remote_requests::{Requester, local_agent_of_published, message_requester};
@@ -12,6 +13,8 @@ use super::super::workflow::{NewAssignment, PostingDevice, create_assignment};
 use super::super::{identifier_error, local_participant_id, now_timestamp, persistence_error};
 use crate::chat::space_guard::{ConversationHome, conversation_home_on};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync_contracts::SpaceId;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 /// The message a mention belongs to and the reply thread its work runs in.
@@ -56,7 +59,7 @@ pub(super) async fn start_granted_mention(
     if thread_has_open_work(&mut transaction, &work.reply_thread_id, &assignment_id).await? {
         return Ok(None);
     }
-    let Some(executor) = mention_executor(&mut transaction, &agent_id, device).await? else {
+    let Some(executor) = mention_executor(&mut transaction, space, &own).await? else {
         return Ok(None);
     };
     if executor != device.id || !provider_ready(&mut transaction, &agent_id, device).await? {
@@ -164,45 +167,32 @@ async fn thread_has_open_work(
     .map_err(persistence_error)
 }
 
-/// The device that runs work another person asks of `agent_id`, chosen from replicated state so
-/// every device of this person picks the same one: the Chat writer that most recently ran the
-/// agent's work, else the linked desktop Chat writer with the lowest id.
-async fn mention_executor(
+/// The device that runs work another person asks of this person's agents in `space`: the
+/// enrolled, unremoved, unheld desktop of `own_person_id` with the lowest id. It reads only the
+/// device set the signed log of the space materializes, never which writers this device has
+/// seen, so every device of the person that applied the same log picks the same one. Devices
+/// whose views still differ can both create the work; the merge keeps one executing device, and
+/// [`super::super::shared_revocation::shared_turn_gate`] stops the other before its next turn.
+pub(super) async fn mention_executor(
     conn: &mut SqliteConnection,
-    agent_id: &ChatParticipantId,
-    device: PostingDevice<'_>,
+    space: SpaceId,
+    own_person_id: &str,
 ) -> ChatResult<Option<String>> {
-    let writers = device.chat_writers.json()?;
-    let last: Option<String> = sqlx::query_scalar(
-        "SELECT executing_device_id FROM chat_work_assignments
-         WHERE agent_id = ?1
-           AND state IN (
-             'working', 'waiting_for_answer', 'waiting_for_approval', 'ready_for_review',
-             'completed'
-           )
-           AND executing_device_id IN (SELECT value FROM json_each(?2))
-         ORDER BY created_at DESC, id DESC
-         LIMIT 1",
+    let devices: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT device_id, person_key FROM sync_devices
+         WHERE space_id = ? AND kind = 'desktop' AND removed_revision IS NULL AND held = 0
+           AND person_key IS NOT NULL
+         ORDER BY device_id",
     )
-    .bind(agent_id.as_str())
-    .bind(&writers)
-    .fetch_optional(&mut *conn)
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(conn)
     .await
     .map_err(persistence_error)?;
-    if last.is_some() {
-        return Ok(last);
-    }
-    sqlx::query_scalar(
-        "SELECT device_id FROM sync_devices
-         WHERE kind = 'desktop' AND removed_revision IS NULL
-           AND device_id IN (SELECT value FROM json_each(?1))
-         ORDER BY device_id
-         LIMIT 1",
-    )
-    .bind(&writers)
-    .fetch_optional(conn)
-    .await
-    .map_err(persistence_error)
+    Ok(devices.into_iter().find_map(|(device_id, key)| {
+        PersonPublicKey::from_slice(&key)
+            .is_ok_and(|key| key.contact_id() == own_person_id)
+            .then_some(device_id)
+    }))
 }
 
 /// Whether this device runs new work and the provider of `agent_id` is ready here.

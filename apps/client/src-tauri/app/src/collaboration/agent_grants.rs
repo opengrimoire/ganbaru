@@ -16,15 +16,13 @@ use ganbaru_sync::domains::collaboration::{
     GRANT_CEILINGS, GRANTEE_EVERYONE, MAX_MEMBER_NAME_CHARS, MAX_PROVIDER_LABEL_CHARS,
 };
 use ganbaru_sync::manifest::vault::collaboration::{AGENT_KEY_PREFIX, GRANT_KEY_PREFIX};
-use ganbaru_sync_contracts::chat_agents::published_agent_key;
+use ganbaru_sync_contracts::chat_agents::{published_agent_key, published_agent_within_cap_sql};
 use ganbaru_sync_contracts::{SpaceId, derived_key};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Runtime};
 
-/// Most agents one person publishes into one space, so a member cannot fill every other
-/// member's directory.
-pub const MAX_PUBLISHED_AGENTS_PER_PERSON: i64 = 8;
+pub use ganbaru_sync_contracts::chat_agents::MAX_PUBLISHED_AGENTS_PER_PERSON;
 
 /// Most grants one published agent holds, one per member of the largest space and everyone.
 const MAX_GRANTS_PER_AGENT: i64 = 257;
@@ -333,7 +331,7 @@ async fn revoke_uncovered_work(
     let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now_ms)
         .ok_or_else(|| invalid("the time is out of range"))?
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    crate::chat::organization::revoke_uncovered_shared_work(&mut *transaction, &now, now_ms)
+    crate::chat::organization::revoke_uncovered_shared_work(&mut *transaction, &now)
         .await
         .map_err(|error| {
             CollaborationError::Failed(format!(
@@ -384,12 +382,13 @@ pub(super) async fn agent_grants(
     let person_id = own.contact_id();
     let space_hex = space.to_hex();
     let mut conn = pool.acquire().await.map_err(read_error)?;
-    let published = sqlx::query(
-        "SELECT agent_id, name, hue, provider_label FROM collab_space_agents
-         WHERE space_id = ? AND person_id = ?
+    let published = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT agent_id, name, hue, provider_label FROM collab_space_agents agent
+         WHERE agent.space_id = ? AND agent.person_id = ? AND {}
          ORDER BY name, agent_id
          LIMIT ?",
-    )
+        published_agent_within_cap_sql("agent")
+    )))
     .bind(&space_hex)
     .bind(&person_id)
     .bind(MAX_PUBLISHED_AGENTS_PER_PERSON)
@@ -435,12 +434,13 @@ async fn own_published_agent(
 ) -> Result<String, CollaborationError> {
     let published_id = published_agent_key(person_id, agent_id)
         .ok_or_else(|| invalid("the agent id is malformed"))?;
-    let published: bool = sqlx::query_scalar(
+    let published: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents
-           WHERE space_id = ? AND person_id = ? AND agent_id = ?
+           SELECT 1 FROM collab_space_agents agent
+           WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}
          )",
-    )
+        published_agent_within_cap_sql("agent")
+    )))
     .bind(space_hex)
     .bind(person_id)
     .bind(&published_id)

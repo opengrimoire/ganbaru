@@ -512,7 +512,10 @@ impl Engine {
     /// log of the parent space removed; empty for a personal space or while the parent is not
     /// held here. The anchor removes each with an admin removal entry, the only way an owner's
     /// device leaves, so a device removed from the parent, the owner's or a member's that
-    /// enrolled through it, leaves the child too.
+    /// enrolled through it, leaves the child too. A space adopted into another through a space
+    /// parent entry follows both parents, the one its charter names and the one the entry
+    /// names, since a member's device enrolls in it through the latter; the latter never removes
+    /// a device of a person holding a direct grant here, see [`AuthState::removed_in_link`].
     pub async fn removed_in_parent(
         &self,
         conn: &mut SqliteConnection,
@@ -525,12 +528,52 @@ impl Engine {
         let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
             return Ok(Vec::new());
         };
-        let (Some(child), Some(parent)) =
-            (select(conn, ctx.space).await?, select(conn, parent).await?)
-        else {
+        let Some(child) = select(conn, ctx.space).await? else {
             return Ok(Vec::new());
         };
-        Ok(child.state.removed_in(&parent.state))
+        let mut removed = std::collections::BTreeSet::new();
+        if let Some(parent) = select(conn, parent).await? {
+            removed.extend(child.state.removed_in(&parent.state));
+        }
+        if let Some(link) = child.state.parent_link()
+            && link.parent != parent
+            && let Some(project) = select(conn, link.parent).await?
+        {
+            removed.extend(child.state.removed_in_link(&project.state));
+        }
+        Ok(removed.into_iter().collect())
+    }
+
+    /// The parents whose removal of `device_id` ends its place in this shared space: the one
+    /// its charter names, and the project a space parent entry adopted the space into unless the
+    /// device belongs to a person holding a direct grant here, whose own entry admitted them
+    /// before the project did. A device the space never enrolled answers to both. Empty for a
+    /// personal space or without a charter.
+    pub async fn parents_of_device(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        device_id: &str,
+    ) -> SyncResult<Vec<SpaceId>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(charter) = load_charter(conn, ctx.space).await? else {
+            return Ok(Vec::new());
+        };
+        let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+            return Ok(Vec::new());
+        };
+        let mut parents = vec![parent];
+        if let Some(child) = select(conn, ctx.space).await?
+            && let Some(link) = child.state.parent_link()
+            && link.parent != parent
+            && !child
+                .state
+                .person_of_device(device_id)
+                .is_some_and(|person| child.state.holds_direct_grant(&person))
+        {
+            parents.push(link.parent);
+        }
+        Ok(parents)
     }
 
     /// Mirrors the members of the parent space into this inheriting child space, on its anchor:
@@ -1404,13 +1447,6 @@ async fn bind_cutoffs(
         .collect()
 }
 
-/// On the anchor, whether a person device entry of the owner of `space`, whose selected state
-/// is `state`, follows from the parent space: a shared space admits the owner's device only
-/// while the parent's selected log holds it live with the certified key and TLS fingerprint,
-/// see [`AuthState::vouches_for`], and holds it back while the parent is not held here. The check
-/// runs only where the anchor sequences, since replicas validate the log without the parent's
-/// state; a person device of anyone but the owner, or in a personal space, is left to the
-/// entry's own checks.
 /// Why the anchor of `space` refuses to sequence the space parent entry `link`, if it does: what
 /// only the anchor's stored logs show. The space must be a top-level shared space, one its
 /// recorded parent is the personal space of, and the parent a shared space this anchor holds,
@@ -1486,7 +1522,10 @@ async fn effective_parent(
 /// A device of anyone else that the parent names, as a child enrollment by a parent member
 /// does, must be held there just as strictly, so a device the parent removed or names with
 /// other keys never enters a child; a device the parent never named answers only to the
-/// space's own person checks.
+/// space's own person checks. A space adopted into a project checks the project the same way
+/// while its space parent entry stays effective, since the project's members enroll in it
+/// through the project, except for a person holding a direct grant here, who answers to the
+/// space's own checks; a device of the owner must pass both the project and the parent.
 async fn parent_vouches(
     conn: &mut SqliteConnection,
     space: SpaceId,
@@ -1500,6 +1539,20 @@ async fn parent_vouches(
         return Ok(Ok(()));
     };
     let owner = certificate.person_key == *state.owner();
+    if !state.holds_direct_grant(&certificate.person_key)
+        && let Some(link) = state.parent_link()
+        && link.parent != parent
+        && parent_refusal(conn, space, state, link).await?.is_none()
+        && let Some(adopted) = select(conn, link.parent).await?
+        && adopted.state.names_device(&certificate.device_id)
+    {
+        let vouched = adopted.state.vouches_for(certificate);
+        // The owner's devices answer to the personal space as well, so a removal spreading
+        // there is never bypassed through the project.
+        if vouched.is_err() || !owner {
+            return Ok(vouched);
+        }
+    }
     let Some(parent) = select(conn, parent).await? else {
         return Ok(if owner {
             Err(ProposalRejection::CatchingUp)

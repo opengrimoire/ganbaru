@@ -30,7 +30,7 @@
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 517
+      "maxSourceModules": 519
     },
     {
       "name": "quick-notes",

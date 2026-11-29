@@ -28,7 +28,7 @@ use crate::manifest::scopes::{MAX_SCOPE_DEPTH, Parent, ScopeRule};
 use crate::merge;
 use crate::scope::{self, Home, Overlay, Resolver, Unresolved, column_position};
 use crate::visibility::RowRef;
-use crate::{Engine, SpaceContext, SyncError, bind};
+use crate::{Engine, SpaceContext, SyncError, bind, enforce};
 
 /// Where one resolved home places a change, from the point of view of a seal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,13 +91,16 @@ impl Firewall {
     }
 
     /// Keeps the planned changes that live in the sealed space. The captures of the others stay
-    /// out of `consumed`, so they are kept, and the report counts or lists them.
+    /// out of `consumed`, so they are kept, and the report counts or lists them. The rows whose
+    /// deletion waits for a seal of another space, a bind, or a row it names join `owed`: the
+    /// deletion is still owed to a seal, unlike that of a refused row.
     pub(crate) async fn route(
         &self,
         engine: &Engine,
         conn: &mut SqliteConnection,
         changes: Vec<Change>,
         consumed: &mut Vec<(i64, String)>,
+        owed: &mut BTreeSet<RowRef>,
         report: &mut SealReport,
     ) -> SyncResult<Vec<Change>> {
         // A row that names its space is always resolved, so it never seals into the personal
@@ -111,12 +114,14 @@ impl Firewall {
             }
             report.other_space_rows += changes.len();
             keep_captures(consumed, &changes);
+            owed.extend(deletions(engine, &changes));
             return Ok(Vec::new());
         }
         let overlay = Overlay::from_changes(&changes);
         let mut resolver = Resolver::new();
         let mut sealed = Vec::with_capacity(changes.len());
         let mut left = Vec::new();
+        let mut refused = BTreeSet::new();
         let mut discarded = BTreeSet::new();
         for change in changes {
             let key = change.row.as_str();
@@ -148,6 +153,7 @@ impl Firewall {
                     row_key: key.to_string(),
                     reason,
                 });
+                refused.insert(row_of(&change));
                 left.push(change);
             } else if resolved == Place::Space(self.space) {
                 sealed.push(change);
@@ -195,6 +201,7 @@ impl Firewall {
             left.extend(blocked);
         }
         keep_captures(consumed, &left);
+        owed.extend(deletions(engine, &left).filter(|row| !refused.contains(row)));
         Ok(sealed)
     }
 
@@ -296,6 +303,26 @@ async fn removed_spaces(conn: &mut SqliteConnection) -> SyncResult<BTreeSet<Spac
     rows.iter()
         .map(|space| SpaceId::from_slice(space).ok_or_else(|| corrupt("stored space id")))
         .collect()
+}
+
+/// The rows `changes` delete, see [`enforce::deletes`]. Only a deletion is owed to a later seal:
+/// materializing merge state would write the row back, so that seal would find nothing to
+/// delete. Any other edit stays captured and seals once merge state has applied over it.
+fn deletions<'a>(engine: &'a Engine, changes: &'a [Change]) -> impl Iterator<Item = RowRef> + 'a {
+    changes
+        .iter()
+        .filter(|change| {
+            engine
+                .manifest()
+                .table(change.table)
+                .is_some_and(|table| enforce::deletes(table, change))
+        })
+        .map(row_of)
+}
+
+/// The row a change writes.
+fn row_of(change: &Change) -> RowRef {
+    (change.table, change.row.as_str().to_string())
 }
 
 /// Removes the captures of `changes` from `consumed`, so they are kept.

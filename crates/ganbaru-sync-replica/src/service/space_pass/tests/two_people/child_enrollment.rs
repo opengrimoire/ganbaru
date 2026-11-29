@@ -15,6 +15,7 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, Digest32, PersonAdmit, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
 };
 
+mod adopted;
 #[cfg(desktop)]
 mod private_channel;
 mod relay;

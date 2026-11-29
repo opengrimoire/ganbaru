@@ -1037,6 +1037,34 @@ impl AuthState {
             .collect()
     }
 
+    /// The devices of [`Self::removed_in`] for the project `parent` a space parent entry adopted
+    /// this space into, less those of people who hold a direct grant here: such a person entered
+    /// the space on its own before the project, so the project ending their membership or
+    /// removing a device ends only what they inherit, which the mirror removes.
+    pub(crate) fn removed_in_link(&self, parent: &AuthState) -> Vec<String> {
+        self.removed_in(parent)
+            .into_iter()
+            .filter(|device_id| {
+                self.devices
+                    .get(device_id)
+                    .is_none_or(|device| !self.holds_direct_grant(&device.person))
+            })
+            .collect()
+    }
+
+    /// Whether `person` holds a grant the space's own entries set, which no parent ends.
+    pub(crate) fn holds_direct_grant(&self, person: &PersonPublicKey) -> bool {
+        self.people
+            .get(person)
+            .is_some_and(|held| held.direct.is_some())
+    }
+
+    /// The person of the enrolled device `device_id`, removed or not; `None` for a device the
+    /// state never enrolled.
+    pub(crate) fn person_of_device(&self, device_id: &str) -> Option<PersonPublicKey> {
+        self.devices.get(device_id).map(|device| device.person)
+    }
+
     /// What `person` holds: every bit for the owner, the union of their grants for anyone else,
     /// and nothing for a person the chain does not name or removed.
     pub(crate) fn capabilities_of(&self, person: &PersonPublicKey) -> Capabilities {

@@ -1793,3 +1793,137 @@ fn baselines_sealed_on_either_side_of_a_handover_converge() {
         }
     });
 }
+
+/// The attachment of the agent's message revision.
+const EXCLUDED_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+/// The attachment of a person's message deleted before the share.
+const DELETED_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+/// The person who wrote the deleted message.
+const WRITER: &str = "person-d";
+
+/// SQL for message `item` in `conversation-a` by `author`, whose revision `{item}:0` attaches
+/// one image with digest `digest`.
+fn attached_message_sql(item: &str, author: &str, order: u32, digest: &str) -> String {
+    let created = quoted(CREATED);
+    format!(
+        "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         VALUES ('{item}', 'conversation-a', 'message', {order}, {created});
+         INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, created_at, author_label_snapshot)
+         VALUES ('{item}', '{author}', {created}, 'Author');
+         INSERT INTO chat_communication_message_revisions
+            (id, message_item_id, normalized_markdown, created_at)
+         VALUES ('{item}:0', '{item}', 'See the diagram', {created});
+         UPDATE chat_communication_messages SET current_revision_id = '{item}:0'
+         WHERE item_id = '{item}';
+         INSERT INTO chat_communication_attachment_references
+            (message_revision_id, ordinal, attachment_id, working_folder_id, kind,
+             original_display_name, mime_type, byte_size, sha256)
+         VALUES ('{item}:0', 0, 'attachment:{item}', 'folder-a', 'image', 'diagram.png',
+             'image/png', 4096, '{digest}');",
+        order = quoted(&rank(order)),
+    )
+}
+
+fn attachment(digest: &str) -> crate::assets::AssetRef {
+    crate::assets::AssetRef::new(
+        &chat::ATTACHMENTS_CLASS,
+        digest.to_owned(),
+        "image/png".to_owned(),
+        4096,
+    )
+    .unwrap()
+}
+
+/// Whether `replica` serves `asset` for `space`, by both reach reads.
+async fn reaches(replica: &mut Replica, space: SpaceId, asset: &crate::assets::AssetRef) -> bool {
+    let reachable = replica
+        .engine
+        .asset_reachable(&mut replica.conn, space, asset)
+        .await
+        .unwrap();
+    let listed = replica
+        .engine
+        .space_assets(&mut replica.conn, space)
+        .await
+        .unwrap()
+        .contains(asset);
+    assert_eq!(reachable, listed, "both reach reads agree");
+    reachable
+}
+
+/// A bind moves an excluded revision and a revision deleted before the share into the shared
+/// space, and neither lets the space serve its attachment: the baseline never restates the
+/// first, and the recovery of the second is offered in the personal log the space's members
+/// never read.
+#[test]
+fn a_shared_space_never_serves_the_assets_of_excluded_rows_or_of_recoveries_it_never_sealed() {
+    block_on(async {
+        let (mut anchor, _) = vault(238, 0).await;
+        let personal = anchor.ctx.space;
+        let created = quoted(CREATED);
+        anchor.exec(&agent_message_sql()).await;
+        anchor
+            .exec(&format!(
+                "INSERT INTO chat_participants
+                    (id, participant_kind, display_name, created_at, updated_at)
+                 VALUES ('{WRITER}', 'human', 'Writer', {created}, {created});
+                 {}{}",
+                attached_message_sql("item-x", AGENT, 2, EXCLUDED_DIGEST),
+                attached_message_sql("item-d", WRITER, 3, DELETED_DIGEST),
+            ))
+            .await;
+        let sealed = anchor.seal().await.unwrap();
+        assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+        anchor
+            .exec("DELETE FROM chat_conversation_items WHERE id = 'item-d'")
+            .await;
+        anchor.seal().await.unwrap();
+        // A concurrent edit on another device of the owner would offer the deleted revision
+        // for recovery in the personal space.
+        let flag = format!(
+            "UPDATE sync_rows SET recovery = 1
+             WHERE table_id = {} AND row_key = 'item-d:0' AND state = 'tombstoned'",
+            chat::REVISIONS_TABLE.0
+        );
+        let flagged = format!(
+            "SELECT count(*) FROM sync_rows
+             WHERE table_id = {} AND row_key = 'item-d:0' AND recovery = 1",
+            chat::REVISIONS_TABLE.0
+        );
+        anchor.exec(&flag).await;
+        assert_eq!(anchor.count(&flagged).await, 1);
+        assert!(reaches(&mut anchor, personal, &attachment(EXCLUDED_DIGEST)).await);
+        assert!(reaches(&mut anchor, personal, &attachment(DELETED_DIGEST)).await);
+
+        let mut shared = Shared::found(&mut anchor, PROJECT, 238).await;
+        let space = shared.ctx.space;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        let restated = shared.seal(&mut anchor).await;
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        for key in ["item-x:0", "item-d:0"] {
+            assert_eq!(
+                row_space(&mut anchor, chat::REVISIONS_TABLE, key).await,
+                Some(space),
+                "{key}"
+            );
+        }
+        let excluded = format!(
+            "SELECT count(*) FROM sync_baseline_verdicts
+             WHERE table_id = {} AND row_key = 'item-x:0' AND reason IS NOT NULL",
+            chat::REVISIONS_TABLE.0
+        );
+        assert_eq!(anchor.count(&excluded).await, 1);
+        anchor.exec(&flag).await;
+        assert_eq!(anchor.count(&flagged).await, 1);
+
+        assert!(!reaches(&mut anchor, space, &attachment(EXCLUDED_DIGEST)).await);
+        assert!(!reaches(&mut anchor, space, &attachment(DELETED_DIGEST)).await);
+        assert!(!reaches(&mut anchor, personal, &attachment(EXCLUDED_DIGEST)).await);
+    });
+}

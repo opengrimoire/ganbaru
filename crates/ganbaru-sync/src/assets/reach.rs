@@ -3,9 +3,10 @@
 //! Every retained version of an asset group lists the references its value holds in
 //! `sync_version_assets`, written with the version and removed with it. A space reaches an
 //! asset while a row homed in the space retains a version that references it and the row is
-//! live or offered for recovery. A plain tombstone, a late change, and a displaced version reach
-//! nothing, so an asset stops being served once its row is deleted, and a row a bind moves
-//! takes its assets' reach with it to the bound space.
+//! live or offered for recovery, and never through a row the space's baseline excluded or a
+//! recovery the space's own log does not carry. A plain tombstone, a late change, and a
+//! displaced version reach nothing, so an asset stops being served once its row is deleted,
+//! and a row a bind moves takes its assets' reach with it to the bound space.
 //!
 //! The index records a fingerprint of the asset groups it was built for. An engine write
 //! rebuilds it from the retained versions whenever the stored fingerprint differs or is
@@ -28,13 +29,24 @@ use crate::merge::table_param;
 /// changed shape rebuilds it.
 const ASSET_RULES_DOMAIN: &[u8] = b"ganbaru-sync/version-asset-rules/v1";
 
+/// Whether the row `r` homed in a space lets the indexed reference `a` reach that space: the
+/// row is not one the space's baseline excluded, and it is live, or offered for recovery
+/// through a version a writer of the space sealed. A row a bind moved in already deleted
+/// offers its recovery in the log it came from, which the space's members never read.
+const REACHES: &str = "NOT EXISTS (SELECT 1 FROM sync_baseline_verdicts b
+        WHERE b.space_id = r.space_id AND b.table_id = r.table_id AND b.row_key = r.row_key
+            AND b.reason IS NOT NULL)
+    AND (r.state = 'live' OR (r.recovery = 1 AND a.writer_id IN
+        (SELECT w.writer_id FROM sync_writers w WHERE w.space_id = r.space_id)))";
+
 /// Most references one statement inserts.
 const INSERT_CHUNK: usize = 64;
 
 impl Engine {
     /// Whether `space` reaches `asset`: a live row homed in the space, or a deleted row it
-    /// offers for recovery, retains a version that references exactly this asset. The hub
-    /// serves an asset for a space only while this holds.
+    /// offers for recovery through a version a writer of the space sealed, retains a version
+    /// that references exactly this asset, and the space's baseline did not exclude the row.
+    /// The hub serves an asset for a space only while this holds.
     pub async fn asset_reachable(
         &self,
         conn: &mut SqliteConnection,
@@ -45,14 +57,14 @@ impl Engine {
             return Ok(false);
         }
         let size = i64::from(asset.byte_size());
-        let reached: bool = sqlx::query_scalar(
+        let reached: bool = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT EXISTS (
                 SELECT 1 FROM sync_version_assets a
                 JOIN sync_rows r ON r.table_id = a.table_id AND r.row_key = a.row_key
                 WHERE a.class = ? AND a.sha256 = ? AND a.content_type = ? AND a.byte_size = ?
-                    AND r.space_id = ? AND (r.state = 'live' OR r.recovery = 1)
-             )",
-        )
+                    AND r.space_id = ? AND {REACHES}
+             )"
+        )))
         .bind(asset.class().name)
         .bind(asset.sha256())
         .bind(asset.content_type())
@@ -73,13 +85,13 @@ impl Engine {
         if !self.asset_index_current(conn).await? {
             return Ok(Vec::new());
         }
-        let rows = sqlx::query(
+        let rows = sqlx::query(AssertSqlSafe(format!(
             "SELECT DISTINCT a.class, a.sha256, a.content_type, a.byte_size
              FROM sync_version_assets a
              JOIN sync_rows r ON r.table_id = a.table_id AND r.row_key = a.row_key
-             WHERE r.space_id = ? AND (r.state = 'live' OR r.recovery = 1)
-             ORDER BY a.class, a.sha256, a.content_type, a.byte_size",
-        )
+             WHERE r.space_id = ? AND {REACHES}
+             ORDER BY a.class, a.sha256, a.content_type, a.byte_size"
+        )))
         .bind(space.as_bytes().as_slice())
         .fetch_all(&mut *conn)
         .await?;

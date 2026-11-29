@@ -396,7 +396,7 @@ fn persistence_error<T>(_error: T) -> ChatError {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use crate::chat::workspace::{ProjectWorkingFolder, WorkingFolderKind};
     use ganbaru_chat_contracts::models::{ProjectWorkingFolderId, UtcTimestamp};
@@ -420,7 +420,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn unreadable_folder_is_unavailable_and_other_folders_stay() {
         use super::{FolderMarkdownScan, markdown_tree};

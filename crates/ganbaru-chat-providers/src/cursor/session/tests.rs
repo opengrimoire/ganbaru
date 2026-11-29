@@ -10,6 +10,7 @@ use crate::models::{ChatErrorCode, InteractionMode};
 use agent_client_protocol::schema::v1::CreateTerminalRequest;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 

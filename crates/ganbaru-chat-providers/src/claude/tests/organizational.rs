@@ -845,7 +845,7 @@ fn organizational_routing_denies_paths_that_leave_the_working_directory() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(parent.path(), root.join("escape")).unwrap();
     let policy = policy(EDIT_SCOPE, &root);
-    let mut denied = vec![
+    let denied = [
         ("Read", serde_json::json!({ "file_path": "/etc/hostname" })),
         ("Read", serde_json::json!({ "file_path": "../secret.txt" })),
         (
@@ -872,7 +872,7 @@ fn organizational_routing_denies_paths_that_leave_the_working_directory() {
         ("Glob", serde_json::json!({})),
     ];
     #[cfg(unix)]
-    denied.extend([
+    let denied = denied.into_iter().chain([
         (
             "Read",
             serde_json::json!({ "file_path": "escape/secret.txt" }),

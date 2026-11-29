@@ -3,9 +3,9 @@ use crate::{
     MAILBOX_ID_BYTES, MAX_CARD_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_ENDPOINT_HINT_BYTES,
     MAX_RELAY_ADDRESS_BYTES, PersonEncryptionKey, PersonKeyPair, PersonPublicKey, RELAY_PIN_BYTES,
     RelayAddress, RelayHost, SIGNATURE_BYTES, STORED_TIME_FORMAT, SignatureError, TrustKind,
-    decode_card, decode_card_text, decode_nonce, encode_nonce, is_stored_timestamp,
-    is_valid_public_key_text, is_valid_request_window, nonces_match, request_signature_payload,
-    sign_card, status_signature_payload, verification_code, verify,
+    decode_card, decode_card_text, decode_nonce, encode_card_text, encode_nonce,
+    is_stored_timestamp, is_valid_public_key_text, is_valid_request_window, nonces_match,
+    request_signature_payload, sign_card, status_signature_payload, verification_code, verify,
 };
 use chrono::{TimeZone, Utc};
 
@@ -894,4 +894,139 @@ fn encryption_keys_compare_by_the_point_they_decode_to() {
     }
     assert!(!base.same_point(&key));
     assert_eq!(key.canonical_bytes(), *key.as_bytes());
+}
+
+/// The canonical signed encoding of `card` under `key`. [`sign_card`] also requires the
+/// encryption key `key` derives, which a decoder cannot check from the public key alone, so a
+/// card naming another encryption key is signed with the derived one and the named key is put
+/// back in its place before signing again.
+fn canonical_card_bytes(card: &ContactCard, key: &PersonKeyPair) -> Vec<u8> {
+    let derived = key.encryption_key_pair().public_key();
+    let mut own = card.clone();
+    own.encryption_key = derived.clone();
+    let mut bytes = sign_card(&own, key).unwrap().bytes;
+    if card.encryption_key != derived {
+        let start = bytes
+            .windows(ENCRYPTION_KEY_BYTES)
+            .position(|window| window == derived.as_bytes())
+            .unwrap();
+        bytes[start..start + ENCRYPTION_KEY_BYTES].copy_from_slice(card.encryption_key.as_bytes());
+        bytes = resign(bytes, key);
+    }
+    bytes
+}
+
+/// A xorshift64 step, so mutation runs repeat exactly.
+fn next_random(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+#[test]
+fn malformed_cards_are_refused_and_accepted_cards_are_canonical() {
+    let key = PersonKeyPair::generate().unwrap().1;
+    let card = ContactCard {
+        mailbox: Some(sample_mailbox()),
+        ..sample_card(&key)
+    };
+    let bytes = sign_card(&card, &key).unwrap().bytes;
+    assert_eq!(decode_card(&bytes).unwrap().card, card);
+    for length in 0..bytes.len() {
+        assert!(decode_card(&bytes[..length]).is_err(), "{length}");
+        let truncated = encode_card_text(&bytes[..length]);
+        assert!(decode_card_text(&truncated).is_err(), "{length}");
+    }
+    for tail in [&[0u8][..], &[0xff; 9][..]] {
+        assert!(decode_card(&[&bytes[..], tail].concat()).is_err());
+    }
+    assert_eq!(
+        decode_card(&vec![0; MAX_CARD_BYTES + 1]).err(),
+        Some(CardError::Bounds)
+    );
+    let mut state = 0xc0ffee;
+    for round in 0..2_000 {
+        let random = next_random(&mut state);
+        let body_end = bytes.len() - SIGNATURE_BYTES;
+        let index = (random % body_end as u64) as usize;
+        let mut body = bytes[..body_end].to_vec();
+        match (random >> 32) % 3 {
+            0 => body[index] ^= 1 << ((random >> 40) % 8),
+            1 => body.insert(index, (random >> 48) as u8),
+            _ => drop(body.remove(index)),
+        }
+        body.extend_from_slice(&[0; SIGNATURE_BYTES]);
+        // Signed again, the mutation reaches the field checks instead of stopping at the
+        // signature.
+        let resigned = resign(body, &key);
+        if let Ok(decoded) = decode_card(&resigned) {
+            let reencoded = canonical_card_bytes(&decoded.card, &key);
+            assert_eq!(reencoded, resigned, "mutation {round} is not canonical");
+        }
+        let mut damaged = bytes.clone();
+        damaged[index] ^= 1;
+        assert!(decode_card(&damaged).is_err(), "unsigned mutation {round}");
+    }
+}
+
+#[test]
+fn malformed_card_text_relay_addresses_and_trust_names_are_refused() {
+    let key = PersonKeyPair::generate().unwrap().1;
+    let text = encode_card_text(&sign_card(&sample_card(&key), &key).unwrap().bytes);
+    let encoded = text.strip_prefix(CARD_TEXT_PREFIX).unwrap();
+    for hostile in [
+        String::new(),
+        CARD_TEXT_PREFIX.to_string(),
+        encoded.to_string(),
+        format!("{text}="),
+        format!("{text}A"),
+        format!("{text}!"),
+        format!("{CARD_TEXT_PREFIX}{}", "A".repeat(1 << 20)),
+        format!("{CARD_TEXT_PREFIX}{}", "\u{e9}".repeat(64)),
+        text.replace(CARD_TEXT_PREFIX, &CARD_TEXT_PREFIX.to_lowercase()),
+    ] {
+        assert!(decode_card_text(&hostile).is_err(), "{hostile:.80}");
+    }
+    let long_name = format!("{}.org:443", "a".repeat(MAX_RELAY_ADDRESS_BYTES));
+    let long_label = format!("{}.org:443", "a".repeat(64));
+    for hostile in [
+        "",
+        ":",
+        ":443",
+        "relay.example.org",
+        "relay.example.org:",
+        "relay.example.org:0",
+        "relay.example.org:65536",
+        "relay.example.org:+443",
+        "relay.example.org:443:443",
+        "[::1]:443",
+        "[2001:db8::1]",
+        "[2001:db8::1:443",
+        "2001:db8::1:443",
+        "user@relay.example.org:443",
+        "relay.example.org:443/path",
+        "relay example.org:443",
+        "localhost:443",
+        "127.0.0.1:443",
+        "0.0.0.0:443",
+        "224.0.0.1:443",
+        "169.254.1.1:443",
+        "r\u{e9}lay.org:443",
+        "\u{0}:443",
+        &long_name,
+        &long_label,
+    ] {
+        assert!(RelayAddress::parse(hostile).is_err(), "{hostile:.80}");
+    }
+    for hostile in [
+        "",
+        "Once",
+        "once ",
+        "until-revoked",
+        "\u{0}",
+        "not_allowed\n",
+    ] {
+        assert_eq!(TrustKind::parse(hostile), None, "{hostile:?}");
+    }
 }

@@ -9,7 +9,7 @@
 - **B:** a second desktop with Ben's own vault, independent of A's, coordinating it.
 - **P:** the Android 10 phone, linked to B's vault, so it is Ben's second device and keeps B's sync service running.
 - **C (optional):** a third desktop with a third person's vault, linked to another device of that person. Only rows marked "Needs C" use it.
-- **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, with two fresh `relay setup` codes, one per mailbox, never the code a vault used to add the server.
+- **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, and two `relay setup` codes, one per mailbox, never the code a vault used to add the server. A setup code lasts 10 minutes and works for one vault, so print each one just before CM2.
 - Release builds from the same revision on every device, a complete display name in Settings > Profile on A and B, and at least one detected agent provider on A and B.
 - Content on A, each item used only by the rows that name it:
   - **Project 1:** tasks, Notes pages, a database, and two channels; the main shared project.
@@ -21,12 +21,13 @@
 Run the matrix twice and fill one result column per pass. Each pass starts from fresh vaults on every device and two fresh setup codes, because mailboxes, contacts, shares, and blocks persist:
 
 - **Same network:** every device on one private LAN.
-- **Across networks:** A and B on different networks, both joined to one shared private network such as [Tailscale](https://tailscale.com), with S reachable from both; P stays on B's network and A2 on A's.
+- **Across networks:** A and B on different networks, both joined to one shared private network such as [Tailscale](https://tailscale.com), with S reachable from both; P stays on B's network and A2 on A's. Contact requests go directly to the address on the card, so for CM4 bring B onto A's network, then move it back before IN1.
 
 Run the sections in order, since later rows build on the state earlier rows leave.
 
 ## Limits that shape the rows
 
+- Contact requests are delivered only by dialing the address on the recipient's card, never through a mailbox.
 - Invitations, their answers, and code redemptions travel only through person mailboxes on a relay, so both people need a mailbox even on one network. Only the desktop that created a mailbox polls it, and only the desktop that anchors a space issues its invitations and codes.
 - The server carries only mailbox messages between people. Shared rows, checkpoints, and files move directly between a member's devices and the sharer's anchor desktop, so across networks they need the shared private network; without it an accepted invitation stays joining until it lapses. No control names a relay on a shared space.
 - A decline sends nothing, so the inviter sees the invitation lapse. The admission an invitation proposed stays in the space log until a person who manages members removes it, so a second invitation to the same person on the same item is refused until the first is withdrawn.
@@ -40,10 +41,10 @@ Run the sections in order, since later rows build on the state earlier rows leav
 
 | ID | Steps | Expected | Same network | Across networks |
 | --- | --- | --- | --- | --- |
-| CM1 | Before any mailbox exists, open Share on Page 2 on A and create an invitation code. | The code is refused with "Set up invitations in Contacts first". | | |
+| CM1 | Before any mailbox exists, open Share on Page 2 on A and create an invitation code. | The dialog shares Page 2 first, then refuses the code with "Set up invitations in Contacts first". Page 2 stays shared with nobody, which IN3 builds on. | | |
 | CM2 | On A, open Settings > Contacts > Invitations, paste the first setup code under Mailbox for invitations, and choose Create mailbox. On B, paste the same used code first, then the second code. | Each Invitations tab names the relay once its mailbox exists. The used code is refused on B with the relay message and no mailbox is created from it. | | |
 | CM3 | On P, open Settings > Contacts > Invitations. | No mailbox setup is offered on the phone. | | |
-| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. Across networks the request arrives through the mailbox. | | |
+| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. In the across networks pass B is on A's network for this row, since the request is dialed directly. | | |
 
 ## Invitations
 
@@ -53,9 +54,9 @@ Run the sections in order, since later rows build on the state earlier rows leav
 | IN2 | On B, open Settings > Contacts > Invitations > Received and accept the Page 1 invitation. | The invitation shows that A is a contact, A's invitation trust, and A's verification code. After acceptance it shows join progress, the page appears under Shared with me in the Notes home with "Shared with you", it fills once A is reachable, and it also reaches P. A's dialog lists B as having access. | | |
 | IN3 | On A, invite B to Page 2 at Can edit. On P, open the received invitation and decline it. | P lists the invitation and declines it; accepting is not possible on the phone and says to continue on a computer. B's desktop no longer offers it. A's dialog keeps B pending until the invitation lapses, since a decline sends nothing. | | |
 | IN4 | On A, invite B to Page 2 again. Then withdraw the pending invitation from the dialog, invite B again, and withdraw that one before B answers. | The second invitation is refused while the first stays pending. After the first withdrawal a new invitation is issued; after the second, B can no longer accept it and A's dialog drops the pending row. | | |
-| IN5 | On A, open Share on Project 1 and create an invitation code at Can edit. On B, redeem it under Received. On A, open Sent, compare B's verification code, and approve. On B, accept the invitation that follows. | The first share summary counts tasks, pages, databases, and channels and says that working folder files, private channels, Calendar events, and Focus history stay with each person. B sees "Waiting for approval". A's Share dialog lists the outstanding code with Revoke, and Sent lists B with the verification code. After approval the invitation reaches B, accepting joins the project, and it appears under Shared with me in B's Projects sidebar. B's tasks carry no reminders and the task detail says why. Redeeming the same code again says it was already used, and redeeming one's own code says so. | | |
-| IN6 | On A, create a second code for Project 1 and revoke it, then redeem it on B. | The revoked code is refused. | | |
-| IN7 | On B, edit A's contact trust to turn off Can invite me. On A, invite B to Page 3. | The invitation is held for review on B, shows A's standing, and raises no notification. Restore Can invite me afterwards. | | |
+| IN5 | On A, open Share on Project 1 and create an invitation code at Can edit. On B, redeem it under Received. On A, open Sent, compare B's verification code, and approve. On B, accept the invitation that follows. | The first share summary counts tasks, pages, databases, and channels and says that working folder files, private channels, Calendar events, and Focus history stay with each person. B sees "Waiting for approval". A's Share dialog lists the outstanding code with Revoke, and Sent lists B with the verification code. After approval the invitation reaches B, accepting joins the project, and it appears under Shared with me in B's Projects sidebar. B's tasks carry no reminders and the task detail says why. Redeeming the same code again on B before approval says it was already used, and redeeming one's own code on A says so. | | |
+| IN6 | On A, create a second code for Project 1 and revoke it, then redeem it on B. | Nothing appears under A's Sent, and B is told the code was revoked instead of waiting for approval (pending fix). | | |
+| IN7 | On B, edit A's contact trust to turn off Can invite me. On A, invite B to Page 3. | The invitation is held on B and raises no notification. Restore Can invite me afterwards. | | |
 
 ## Chat spaces
 
@@ -75,13 +76,13 @@ Set each level from A's Share dialog and check it on B, and on P where noted.
 | LV1 | Page 1 at Can view: on B and P, open the page, try to type, open and close a toggle, and open a database row. | The page is read-only with write controls hidden or inert, toggles open and close on that view only, database rows open with their edits locked, and comments are not offered. | | |
 | LV2 | Raise Page 1 to Can comment while B has it open. Comment on a block from its menu and on a text selection. | Commenting becomes available once the change arrives, A sees the comments under Ben's name, and block edits stay locked. | | |
 | LV3 | Raise Page 1 to Can edit. On B, edit block text, the title, and the subpage, then try to move, archive, and trash Page 1 itself. | Edits inside the page reach A. Moving, archiving, and trashing the shared root are refused or not offered. | | |
-| LV4 | Raise Page 1 to Full access. On B, open its Share dialog and try to invite someone or create a code. Needs C for the second part: with C also a member of Page 1, change C's level from B. | B sees who has access, but inviting and codes are refused, because only the anchoring desktop issues them. The change to C reaches A and C. | | |
+| LV4 | Raise Page 1 to Full access. On B, open its Share dialog and try to invite someone or create a code. Needs C for the second part: with C also a member of Page 1, change C's level from B. | B sees who has access. Invite and codes are hidden, and the dialog says "Invite people from the computer that shared this", because only the anchoring desktop issues them. The change to C reaches A and C. | | |
 | LV5 | Lower Page 1 from Full access to Can view while B has it open. | The page turns read-only on B and P once the change arrives, and B's earlier edits stay. | | |
-| LV6 | Project 1 at Can view, then Can comment: on B and P, open tasks, project settings, and a project channel, and change a personal view setting. | Fields are read-only with a line saying why. Personal choices such as view settings and starring stay editable. Can comment can post in the project's channels; Can view cannot. | | |
-| LV7 | Project 1 at Can edit: on B, edit and complete a task and assign it to A, then try to rename the project or change a section, status, priority, field, or view. | Task changes reach A, and the assignee picker lists only the project's active members. Project structure stays read-only with a line saying which. | | |
+| LV6 | Project 1 at Can view, then Can comment: on B and P, open tasks, project settings, and a project channel, and change a personal view setting. | Fields are read-only with a line saying why. Personal choices such as view settings and starring stay editable. Can comment can post in the project's channels. At Can view the channel composer is read-only (pending fix). | | |
+| LV7 | Project 1 at Can edit: on B, edit and complete a task and assign it to A, then try to rename the project or change a section, status, priority, field, or view. | Task changes reach A, and the assignee picker lists only the project's active members. Project structure stays read-only, with a line naming sections, statuses, priorities, and fields. | | |
 | LV8 | Project 1 at Full access: on B, rename the project, add a section, and create a channel in it. Lower it back to Can edit afterwards. | Every change reaches A. | | |
-| LV9 | CH1's channel at Can view, Can edit, then Full access: on B, read, post, then rename and archive it. | Can view reads with a read-only composer. Can edit posts like Can comment and adds nothing on a channel. Only Full access manages the channel. Restore Can comment and unarchive it afterwards. | | |
-| LV10 | On A, open Share on Folder 1. | The dialog says up front that this kind is not shareable yet and offers no invite. | | |
+| LV9 | CH1's channel at Can view, Can edit, then Full access: on B, read, post, then rename and archive it. | Can view reads with a read-only composer (pending fix). Can edit posts like Can comment and adds nothing on a channel. Only Full access manages the channel. Restore Can comment and unarchive it afterwards. | | |
+| LV10 | On A, open Share on Folder 1. | The dialog says up front "This item can't be shared" and offers no invite. | | |
 | LV11 | On P, open Share on Project 1 and Page 1. | A bottom sheet shows who has access and says in one sentence to continue on a computer for changes. | | |
 
 ## Agents
@@ -92,7 +93,7 @@ Set each level from A's Share dialog and check it on B, and on P where noted.
 | AG2 | In A's Share dialog of Project 1, let B ask that agent at Ask before commands, then mention it from B with a task that needs a command. | Work on their own is not offered. The agent is published into the space, the work runs on A's desktop only, never above Ask, uses no remembered approval, and waits for A's approval before any command. | | |
 | AG3 | Revoke the grant on A, then mention the agent from B again. | The agent stays listed in the space, since there is no unpublish yet. B is told to ask Ana to allow their agent here, and no work starts. | | |
 | AG4 | On P, open Share on Project 1 and grant one of Ben's agents to A at Talk only. Mention it from A. | The grant change from the phone is accepted and the work runs on B's desktop, never on P. | | |
-| AG5 | Grant A's agent to B again, quit the provider on A or make it unavailable, and mention the agent from B. | No device runs the work while A's provider is not ready. | | |
+| AG5 | Grant A's agent to B again, quit the provider on A or make it unavailable, and mention the agent from B. | No device runs the work while A's provider is not ready. No automated test covers this; record what B is shown. | | |
 
 ## Conflicts and offline anchors
 
@@ -122,8 +123,8 @@ Set each level from A's Share dialog and check it on B, and on P where noted.
 | RM2 | Share Page 4 with B at Can edit and accept on B. On A, stop sharing it, then edit it on B. | Once stopped, no change moves in either direction, every device keeps its rows, and the edit on B stays on B. | | |
 | RM3 | Share Page 5 with B at Can edit and accept on B. On A, try Transfer ownership, then give B Full access and offer ownership. Accept on B. | Before Full access the action says "Give Full access first". After B accepts, B is the owner and B's desktop anchors the page, A keeps Full access, and A can no longer stop sharing it. | | |
 | RM4 | On B, leave Page 1, confirming the prompt. Try Leave on P first. | P refuses and says to use a computer. On B the prompt says a new invitation is needed to come back, the page leaves B and P, and A sees B removed while keeping every row B wrote. | | |
-| RM5 | On A, remove B from CH1's channel. | The channel leaves B's devices and its Shared with me row shows Access ended. | | |
-| RM6 | Take B and P offline. On A, remove B from Project 1. On B, edit tasks offline, then reconnect B and P. | B's devices learn of the removal on reconnect and purge the project, and Shared with me shows Access ended. Edits B made after the removal never appear as ordinary changes on A; ones the anchor had not received become late changes that A restores or discards. | | |
+| RM5 | On A, remove B from CH1's channel. | The channel leaves B's devices and its row leaves Shared with me. | | |
+| RM6 | Take B and P offline. On A, remove B from Project 1. On B, edit tasks offline, then reconnect B and P. | B's devices learn of the removal on reconnect and purge the project, and its row leaves Shared with me. Edits B made after the removal never appear as ordinary changes on A; ones the anchor had not received become late changes that A restores or discards. | | |
 
 ## Blocking
 

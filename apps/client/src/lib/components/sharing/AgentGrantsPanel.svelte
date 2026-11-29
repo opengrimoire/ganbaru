@@ -66,6 +66,8 @@
   let request = 0;
   /** This device's agents, read once per mount; a collaboration change does not alter them. */
   let localAgents: LocalAgentChoice[] | null = null;
+  /** Whether a read of the shown place has settled once, so a retry shows its progress even where the first read stays quiet. */
+  let settled = $state(false);
 
   const view = $derived(load.phase === "loaded" ? buildAgentGrantsView(load.access, load.local) : null);
   const ceilingOptions = $derived(AGENT_GRANT_CEILINGS.map((ceiling) => ({ value: ceiling, label: t(`chat.agentAccess.levels.${ceiling}`) })));
@@ -106,12 +108,14 @@
       const [access, local] = await Promise.all([loadAgentAccess(target), readLocalAgents()]);
       if (current !== request || !samePlace(target, place)) return;
       load = { phase: "loaded", access, local, rereadFailed: false };
+      settled = true;
     } catch (cause: unknown) {
       if (current !== request) return;
       console.error("Read agent access failed", cause);
       load = load.phase === "loaded"
         ? { ...load, rereadFailed: true }
         : { phase: "failed", message: t("collaboration.agentGrants.loadFailed") };
+      settled = true;
     }
   }
 
@@ -189,6 +193,7 @@
     if (shownPlace !== null && samePlace(shownPlace, target)) return;
     shownPlace = target;
     load = { phase: "loading" };
+    settled = false;
     mutation = { phase: "idle" };
     void read(target);
   });
@@ -219,7 +224,7 @@
   {/if}
 {/snippet}
 
-{#if !(view !== null && view.kind === "blocked" && view.block === "personal") && !(quietWhileLoading && load.phase === "loading")}
+{#if !(view !== null && view.kind === "blocked" && view.block === "personal") && !(quietWhileLoading && !settled)}
 <section class="grid gap-2" aria-labelledby={headingId} aria-busy={load.phase === "loading" || mutation.phase === "running"}>
   <h3 id={headingId} class={headingClass}>{t("collaboration.agentGrants.heading")}</h3>
   {#if load.phase === "loaded" && load.rereadFailed}

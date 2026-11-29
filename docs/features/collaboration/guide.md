@@ -13,7 +13,8 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 ## Before you start
 
 - Both of you need Ganbaru and a display name in Settings > Profile.
-- Your computers must reach each other: the same home or office network, or the same VPN, such as [Tailscale](https://tailscale.com). Ganbaru does not connect to public Internet addresses between people.
+- To add each other as contacts without a server, your computers must be on the same home or office network.
+- Shared items move between your computers directly, over the same network or the same VPN, such as [Tailscale](https://tailscale.com), never over a public Internet address.
 
 ## Add a contact (no server needed)
 
@@ -25,9 +26,9 @@ A request waits seven days. When you accept, you also choose what the contact ma
 
 ## Share an item
 
-Open the item's Share entry: in project settings, the Notes page header, or the Chat channel header. Pick a contact and a level: Can view, Can comment, Can edit, or Full access. For someone who is not a contact yet, the dialog offers a one-time code instead. The first time you share, the dialog shows what the item carries before anything leaves your computer.
+Sending an invitation needs a person mailbox on your computer, and the app has no control to create one yet, so the steps below do not work from the app today.
 
-Sending an invitation needs a person mailbox on your computer, and the app has no control to create one yet, so this step does not work from the app today.
+Open the item's Share entry: in project settings, the Notes page header, or the Chat channel header. Pick a contact and a level: Can view, Can comment, Can edit, or Full access. For someone who is not a contact yet, the dialog offers a one-time code instead. The first time you share, the dialog shows what the item carries before anything leaves your computer.
 
 ## Add a server for always-on delivery and a mailbox
 
@@ -37,7 +38,7 @@ A [self-hosted server](../../platforms/server/README.md) in relay mode holds a p
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. Give that code to Ganbaru. The app can use it, but the control is not in Contacts yet.
 
-An anchor server holds no mailboxes, so use a relay for this. Today the server carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
+The other person's devices must reach your relay's address, so give it an address that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes, so use a relay for this. Today the server carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
 
 ## Remove people or stop sharing
 

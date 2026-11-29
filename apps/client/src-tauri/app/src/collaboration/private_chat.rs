@@ -113,6 +113,9 @@ pub enum PrivateStateView {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotAddedReason {
+    /// The conversation is still held on this device; finishing the setup founds it and admits
+    /// the person.
+    Held,
     /// The space waits for its bind; finishing the setup once it binds admits the person.
     Founding,
     /// The anchor did not take the admission; finishing the setup retries it.
@@ -487,7 +490,7 @@ pub(super) async fn create_private_channel(
     insert_held(pool, &rows, Some((&name, &topic)), &waiting, now_ms).await?;
     let channel_id = rows.channel_id().map_err(chat_refusal)?;
     let root = scope_root(ScopeKind::ChatChannel, channel_id.as_str())?;
-    let settled = settle(
+    let settled = settle_held(
         pool,
         runtime,
         signer,
@@ -577,7 +580,7 @@ pub(super) async fn open_direct_conversation(
     let rows = NewConversationRows::direct(&own.contact_id(), project_id).map_err(chat_refusal)?;
     insert_held(pool, &rows, None, std::slice::from_ref(other), now_ms).await?;
     let root = scope_root(ScopeKind::ChatConversation, &rows.conversation_id)?;
-    settle(
+    settle_held(
         pool,
         runtime,
         signer,
@@ -939,6 +942,58 @@ async fn settle(
         }
     }
     Ok(settled(PrivateStateView::Active, refused))
+}
+
+/// The first [`settle`] of a conversation whose rows this command just held. The rows are
+/// committed by then, so a failed step answers where the setup stands instead of an error: the
+/// conversation exists, and Finish setting up resumes it by its id, where creating it again
+/// would find its name taken.
+#[cfg(desktop)]
+#[allow(clippy::too_many_arguments)]
+async fn settle_held(
+    pool: &SqlitePool,
+    runtime: &ganbaru_sync_replica::service::SyncRuntime,
+    signer: &DeviceSigner,
+    conversation_id: &str,
+    root: ScopeRoot,
+    parent: &SharedParent,
+    own: &PersonPublicKey,
+    child_spaces: ChildSpaces,
+) -> Result<PrivateSettled, CollaborationError> {
+    let error = match settle(
+        pool,
+        runtime,
+        signer,
+        conversation_id,
+        root.clone(),
+        parent,
+        own,
+        child_spaces,
+    )
+    .await
+    {
+        Ok(settled) => return Ok(settled),
+        Err(error) => error,
+    };
+    eprintln!("collaboration: private conversation setup stopped: {error:?}");
+    let standing = private_standing(pool, &root, conversation_id, own, super::scoped::now_ms())
+        .await?
+        .ok_or(error)?;
+    let reason = match standing.state {
+        PrivateStateView::Held => NotAddedReason::Held,
+        PrivateStateView::Pending => NotAddedReason::Founding,
+        PrivateStateView::Active => NotAddedReason::Refused,
+    };
+    Ok(PrivateSettled {
+        conversation_id: conversation_id.to_string(),
+        state: standing.state,
+        not_added: standing
+            .people
+            .iter()
+            .filter(|(_, admitted)| !admitted)
+            .map(|(person, _)| not_added(person, reason))
+            .collect(),
+    })
 }
 
 /// How a private conversation stands for the reader.

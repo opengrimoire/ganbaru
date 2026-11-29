@@ -24,6 +24,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
+  import { listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
   import { channelAttentionMarker, channelUnreadBadge, reviewQueueCount } from "$lib/chat/review-queue/model";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import {
@@ -39,7 +40,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
-  import { useChat } from "$lib/stores/chat.svelte";
+  import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -127,6 +128,8 @@
   let moveMenuHoverTimer: ReturnType<typeof setTimeout> | null = null;
   let setupChannel = $state<ChatChannelRead | null | undefined>(undefined);
   let setupSectionId = $state<string | null>(null);
+  /** Who the last private channel created here left out, which the Private section names next to it. */
+  let privateSetupReport = $state.raw<PrivateSetupReport | null>(null);
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -149,7 +152,8 @@
   let messageSearch = $state.raw<MessageSearch>({ status: "idle" });
   let messageSearchRequest = 0;
   const messageSearchResults = $derived(messageSearch.status === "loading" || messageSearch.status === "ready" ? messageSearch.results : []);
-  const matchingChannels = $derived(chat.activeChannels.filter(matchesQuery));
+  /** Channels the project reads; private and held channels are listed once, in their own section. */
+  const matchingChannels = $derived(chat.activeChannels.filter((channel) => listsAmongProjectChannels(channel) && matchesQuery(channel)));
   const assignedChannelIds = $derived(new Set(sections.flatMap((section) => section.channelIds)));
   const unsectionedChannels = $derived(
     chatSidebarOrder.sortChannels(loadedProjectId, matchingChannels.filter((channel) => !assignedChannelIds.has(channel.id))),
@@ -682,8 +686,9 @@
     }
   }
 
-  function savedChannel(channel: ChatChannelRead, sectionId: string | null): void {
-    moveChannel(channel.id, sectionId);
+  function savedChannel(channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null): void {
+    if (setup) privateSetupReport = setup;
+    else moveChannel(channel.id, sectionId);
     setupChannel = undefined;
     setupSectionId = null;
     if (panel) onCollapse();
@@ -753,6 +758,13 @@
     } catch (cause: unknown) {
       railError = chatErrorMessage(cause, t("chatErrors.actions.channelAction"));
     }
+  }
+
+  /** Shows a direct conversation in the timeline, closing the rail where it covers the timeline. */
+  function openDirect(target: ChatDirectConversationTarget): void {
+    railError = null;
+    chat.openDirectConversation(target);
+    if (panel) onCollapse();
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
@@ -940,7 +952,7 @@
         </section>
 
         {#if projects.selectedProjectId && !query.trim()}
-          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} onOpenChannel={(channelId) => void selectChannel(channelId)} />
+          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} setupReport={privateSetupReport} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={(conversationId) => void chat.leaveDirectConversation(conversationId)} />
         {/if}
 
         {#each orderedSections as section (section.id)}

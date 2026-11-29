@@ -21,6 +21,7 @@ function channel(id: string, projectId: string, name: string, archivedAt: string
     unreadCount: 0,
     unreadReplyCount: 0,
     unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: "2026-01-01T00:00:00Z",
     attentionState: null,

@@ -89,6 +89,7 @@ function channel(): ChatChannelRead {
     unreadCount: 0,
     unreadReplyCount: 0,
     unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: "2026-08-16T12:00:00.000Z",
     attentionState: null,

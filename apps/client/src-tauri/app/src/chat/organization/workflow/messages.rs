@@ -37,6 +37,24 @@ impl MessageAuthor<'_> {
     }
 }
 
+/// The text a communication message carries: its Markdown, rich content, and references.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::chat::organization) struct MessageContent<'a> {
+    pub(in crate::chat::organization) normalized_markdown: &'a str,
+    pub(in crate::chat::organization) rich_content: &'a VersionedJson,
+    pub(in crate::chat::organization) references: &'a [ChatMessageReference],
+}
+
+impl<'a> From<&'a PostChatMessageCommand> for MessageContent<'a> {
+    fn from(request: &'a PostChatMessageCommand) -> Self {
+        Self {
+            normalized_markdown: &request.normalized_markdown,
+            rich_content: &request.rich_content,
+            references: &request.references,
+        }
+    }
+}
+
 pub(in crate::chat::organization) struct CommunicationMessageWrite<'a> {
     pub(in crate::chat::organization) author: MessageAuthor<'a>,
     pub(in crate::chat::organization) item_id: &'a ChatConversationItemId,
@@ -44,7 +62,7 @@ pub(in crate::chat::organization) struct CommunicationMessageWrite<'a> {
     pub(in crate::chat::organization) conversation_id: &'a ChatConversationId,
     pub(in crate::chat::organization) reply_thread_id: Option<&'a ChatReplyThreadId>,
     pub(in crate::chat::organization) order_key: &'a str,
-    pub(in crate::chat::organization) request: &'a PostChatMessageCommand,
+    pub(in crate::chat::organization) content: MessageContent<'a>,
     pub(in crate::chat::organization) attachments: AttachmentSource<'a>,
     pub(in crate::chat::organization) invoked_agent_id: Option<&'a ChatParticipantId>,
     pub(in crate::chat::organization) now: &'a UtcTimestamp,
@@ -99,14 +117,14 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     )
     .bind(write.revision_id.as_str())
     .bind(write.item_id.as_str())
-    .bind(write.request.normalized_markdown.trim())
-    .bind(i64::from(write.request.rich_content.schema_version))
-    .bind(json_object(&write.request.rich_content, "richContent")?)
+    .bind(write.content.normalized_markdown.trim())
+    .bind(i64::from(write.content.rich_content.schema_version))
+    .bind(json_object(write.content.rich_content, "richContent")?)
     .bind(write.now.as_str())
     .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    for (index, reference) in write.request.references.iter().enumerate() {
+    for (index, reference) in write.content.references.iter().enumerate() {
         insert_message_reference(transaction, &write, &writer_id, reference, index).await?;
     }
     insert_revision_attachments(transaction, write.revision_id.as_str(), write.attachments).await?;
@@ -525,7 +543,7 @@ pub(in crate::chat::organization) async fn insert_channel_copy(
             conversation_id,
             reply_thread_id: None,
             order_key: &order_key,
-            request: &copied_request,
+            content: (&copied_request).into(),
             attachments: copy.attachments,
             invoked_agent_id,
             now,

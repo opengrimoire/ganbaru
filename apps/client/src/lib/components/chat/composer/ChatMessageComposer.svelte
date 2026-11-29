@@ -19,6 +19,7 @@
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { chatAgentDefaultModelId } from "$lib/chat/agents/channel-access";
   import { isActiveChannelMember } from "$lib/chat/agents/channel-members";
+  import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import type {
@@ -78,6 +79,7 @@
     chatComposerDocumentVersioned,
     chatComposerMarkdown,
     chatComposerPlainText,
+    chatMessageTooLarge,
     replaceChatComposerText,
     parseChatComposerDocument,
     type ChatComposerDocument,
@@ -136,7 +138,6 @@
   }
 
   const REFERENCE_CLIPBOARD_TYPE = "application/x-ganbaru-chat-references+json";
-  const MAX_MESSAGE_BYTES = 131_072;
 
   let {
     destination,
@@ -277,7 +278,7 @@
   const hasMessageContent = $derived(Boolean(
     normalizedMarkdown.trim() || attachmentIds.length || editorReferences.length,
   ));
-  const messageTooLarge = $derived(new TextEncoder().encode(normalizedMarkdown).byteLength > MAX_MESSAGE_BYTES);
+  const messageTooLarge = $derived(chatMessageTooLarge(normalizedMarkdown));
   const channelName = $derived(chat.selectedChannel?.name ?? "");
   const activeAssignment = $derived.by(() => {
     const assignment = threadComposer ? chat.replyThread?.assignment : null;
@@ -745,7 +746,7 @@
     const normalized = query.trim().toLocaleLowerCase();
     const selectedProjectId = chat.selectedChannel?.projectId ?? null;
     return navigationChannels
-      .filter((channel) => channel.archivedAt === null)
+      .filter((channel) => channel.archivedAt === null && listsAmongProjectChannels(channel))
       .filter((channel) => !normalized || channel.name.toLocaleLowerCase().includes(normalized)
         || channelAncestry(channel).toLocaleLowerCase().includes(normalized))
       .map((channel) => ({

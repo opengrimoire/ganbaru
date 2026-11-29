@@ -45,6 +45,7 @@ mod context;
 mod continuation;
 #[cfg(desktop)]
 mod delegation;
+pub mod direct;
 #[cfg(desktop)]
 mod dispatch;
 mod inputs;
@@ -714,7 +715,7 @@ async fn persist_post_with(
             conversation_id: &channel.conversation_id,
             reply_thread_id: request.reply_thread_id.as_ref(),
             order_key: &order_key,
-            request,
+            content: request.into(),
             attachments,
             invoked_agent_id: resolved_invocation
                 .as_ref()
@@ -1213,9 +1214,6 @@ pub async fn chat_read_channel_page(
 }
 
 /// Reads one page of a channel's root messages ending at `cursor`, oldest first.
-///
-/// Root messages order by `(order_key, id)`, so messages that share an order key after a
-/// concurrent post page in a stable order without gaps or repeats.
 async fn read_channel_page(
     pool: &sqlx::SqlitePool,
     channel_id: ChatChannelId,
@@ -1223,6 +1221,32 @@ async fn read_channel_page(
     limit: Option<u32>,
 ) -> ChatResult<ChatChannelPageRead> {
     let channel = super::channels::read_channel(pool, &channel_id).await?;
+    let page = read_root_message_page(pool, &channel.conversation_id, cursor, limit).await?;
+    Ok(ChatChannelPageRead {
+        channel_id,
+        messages: page.messages,
+        previous_cursor: page.previous_cursor,
+        revision: channel.revision,
+    })
+}
+
+/// One page of a conversation's root messages, oldest first.
+struct RootMessagePage {
+    messages: Vec<ChatMessageRead>,
+    previous_cursor: Option<String>,
+}
+
+/// Reads one page of conversation `conversation_id`'s root messages ending at `cursor`, oldest
+/// first.
+///
+/// Root messages order by `(order_key, id)`, so messages that share an order key after a
+/// concurrent post page in a stable order without gaps or repeats.
+async fn read_root_message_page(
+    pool: &sqlx::SqlitePool,
+    conversation_id: &ChatConversationId,
+    cursor: Option<&str>,
+    limit: Option<u32>,
+) -> ChatResult<RootMessagePage> {
     let end = parse_cursor(cursor)?;
     let limit = limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
     let rows = sqlx::query(
@@ -1232,7 +1256,7 @@ async fn read_channel_page(
            AND (? IS NULL OR (order_key, id) < (?, ?) OR (? AND order_key = ? AND id = ?))
          ORDER BY order_key DESC, id DESC LIMIT ?",
     )
-    .bind(channel.conversation_id.as_str())
+    .bind(conversation_id.as_str())
     .bind(end.as_ref().map(|end| end.order_key.as_str()))
     .bind(end.as_ref().map(|end| end.order_key.as_str()))
     .bind(end.as_ref().map(|end| end.item_id.as_str()))
@@ -1261,11 +1285,9 @@ async fn read_channel_page(
                 .map_err(identifier_error)?;
         messages.push(read_message(pool, &item_id).await?);
     }
-    Ok(ChatChannelPageRead {
-        channel_id,
+    Ok(RootMessagePage {
         messages,
         previous_cursor,
-        revision: channel.revision,
     })
 }
 

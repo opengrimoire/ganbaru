@@ -29,6 +29,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { CollaborationError } from "$lib/api/collaboration";
   import { createPrivateChannel } from "$lib/api/private-channels";
+  import type { PrivateSetupReport } from "$lib/chat/private-conversations";
   import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
   import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "./members-panel-events";
 
@@ -42,7 +43,8 @@
     channel?: ChatChannelRead | null;
     sections: ChatSidebarSection[];
     initialSectionId?: string | null;
-    onSaved: (channel: ChatChannelRead, sectionId: string | null) => void;
+    /** Reports the saved channel, with who a new private channel's setup left out. */
+    onSaved: (channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null) => void;
     onCancel: () => void;
   } = $props();
 
@@ -78,6 +80,8 @@
   let privateChannel = $state(false);
   /** The channel this dialog already created, so a retry after a later step failed never creates it twice. */
   let createdChannel = $state.raw<ChatChannelRead | null>(null);
+  /** Who the private channel this dialog created left out, reported with the saved channel. */
+  let createdSetup = $state.raw<PrivateSetupReport | null>(null);
   let privateMembers = $state<ReadonlySet<string>>(new Set());
 
   const memberAgents = $derived(chat.agents.filter((agent) => selectedAgentIds.has(agent.participant.id)));
@@ -176,6 +180,7 @@
   async function createNewChannel(): Promise<ChatChannelRead> {
     if (!privateChannel) return chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name, topic });
     const created = await createPrivateChannel(projectId, name, topic, [...privateMembers]);
+    createdSetup = { conversationId: created.conversationId, notAdded: created.notAdded };
     await chat.adoptCreatedChannel(created.channel);
     return created.channel;
   }
@@ -191,7 +196,7 @@
       createdChannel = currentChannel ? null : saved;
       const addedAgents = await applyAgentChanges(saved.id);
       saved = chat.activeChannels.find((entry) => entry.id === saved.id) ?? saved;
-      onSaved(saved, sectionId || null);
+      onSaved(saved, sectionId || null, currentChannel ? null : createdSetup);
       if (addedAgents) openAgentSettings(saved.id);
     } catch (cause: unknown) {
       error = cause instanceof CollaborationError

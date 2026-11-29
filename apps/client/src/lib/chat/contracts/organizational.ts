@@ -706,6 +706,14 @@ export interface ChatChannelPageRead {
   revision: number;
 }
 
+/** One page of a direct conversation's messages, oldest first, with the cursor of the page before it. */
+export interface ChatDirectConversationPageRead {
+  conversationId: ChatConversationId;
+  messages: ChatMessageRead[];
+  previousCursor: string | null;
+  revision: number;
+}
+
 export interface ChatWorkAssignmentRead {
   id: ChatWorkAssignmentId;
   replyThreadId: ChatReplyThreadId;
@@ -906,6 +914,14 @@ export interface CreateChatAgentRequest {
   displayName: string;
   providerFamilyId: ProviderFamilyId;
   policy: ChatAgentPolicyInput;
+}
+
+/** A plain message to a direct conversation: no agents, references, attachments, reply threads, or scheduling. */
+export interface PostDirectMessageRequest {
+  clientCommandId: ChatCommandId;
+  conversationId: ChatConversationId;
+  normalizedMarkdown: string;
+  richContent: VersionedJson;
 }
 
 export interface PostChatMessageRequest {

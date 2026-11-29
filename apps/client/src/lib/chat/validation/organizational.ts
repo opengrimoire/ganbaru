@@ -38,6 +38,7 @@ import {
   type ChatAssignmentReview,
   type ChatAssignmentTargetRead,
   type ChatChannelPageRead,
+  type ChatDirectConversationPageRead,
   type ChatChannelMembershipRemovalPreview,
   type ChatChannelRosterRead,
   type ChatConversationMembershipRead,
@@ -861,6 +862,19 @@ export function parseChatChannelPage(value: unknown, label = "Chat channel page"
   const record = readRecord(value, label);
   return {
     channelId: readIdentifier(record.channelId, `${label}.channelId`),
+    messages: readArray(record.messages, `${label}.messages`, parseChatMessage),
+    previousCursor: readNullable(record.previousCursor, `${label}.previousCursor`, readString),
+    revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),
+  };
+}
+
+export function parseChatDirectConversationPage(
+  value: unknown,
+  label = "Chat direct conversation page",
+): ChatDirectConversationPageRead {
+  const record = readRecord(value, label);
+  return {
+    conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     messages: readArray(record.messages, `${label}.messages`, parseChatMessage),
     previousCursor: readNullable(record.previousCursor, `${label}.previousCursor`, readString),
     revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),

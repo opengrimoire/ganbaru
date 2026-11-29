@@ -21,25 +21,42 @@
     type PrivateConversations,
   } from "$lib/api/collaboration";
   import {
+    listedNames,
     notAddedCounts,
     privateCandidates,
     privateConversationRows,
     type PrivateConversationRow,
+    type PrivateSetupReport,
   } from "$lib/chat/private-conversations";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { listenSyncApplied } from "$lib/api/sync";
+  import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
+  import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
 
   let {
     projectId,
     selectedChannelId,
+    selectedDirectConversationId = null,
+    setupReport = null,
     onOpenChannel,
+    onOpenDirect,
+    onDiscarded,
   }: {
     projectId: string;
     selectedChannelId: string | null;
+    /** The direct conversation the Chat timeline shows, if any. */
+    selectedDirectConversationId?: string | null;
+    /** Who the last private channel the setup dialog created left out, named next to its row. */
+    setupReport?: PrivateSetupReport | null;
     /** Opens a private channel's timeline. */
     onOpenChannel: (channelId: string) => void;
+    /** Opens a direct conversation in the Chat timeline. */
+    onOpenDirect: (target: ChatDirectConversationTarget) => void;
+    /** Reports a discarded conversation, so a timeline showing it moves elsewhere. */
+    onDiscarded: (conversationId: string) => void;
   } = $props();
 
   const localization = getLocalization();
@@ -56,7 +73,7 @@
   type StepTarget =
     | { kind: "finish"; conversationId: string }
     | { kind: "discard"; conversationId: string }
-    | { kind: "direct"; personKey: string };
+    | { kind: "direct"; personKey: string; name: string };
   type Step =
     | { phase: "idle" }
     | { phase: "running"; target: StepTarget }
@@ -74,10 +91,18 @@
   const view = $derived(read?.phase === "loaded" ? read.view : read?.phase === "loading" ? read.previous : null);
   const rows = $derived(view ? privateConversationRows(view, t("collaboration.privateChat.unknownPerson"), localization.locale) : []);
   const canStart = $derived(view !== null && view.projectShared && view.block === null);
-  /** Hidden where this device never holds private conversations, and in a project that has none to show and cannot start one. */
-  const hidden = $derived(
-    (read?.phase === "failed" && read.code === "desktop_only") || (view !== null && rows.length === 0 && !canStart),
-  );
+  /** Why this device cannot start a private conversation here, shown in place of the entry it disables. */
+  const unavailable = $derived.by((): string | null => {
+    if (read?.phase === "failed" && read.code === "desktop_only") return t("collaboration.share.block.desktop_only");
+    if (view === null) return null;
+    if (!view.projectShared) return t("collaboration.privateChat.notShared");
+    return view.block === null ? null : t(`collaboration.share.block.${view.block}`);
+  });
+  /** A device that never holds private conversations has nothing to retry, only the reason. */
+  const desktopOnly = $derived(read?.phase === "failed" && read.code === "desktop_only");
+  const unavailableId = `private-unavailable-${crypto.randomUUID()}`;
+  /** How many names a "not added" line lists before it counts the rest. */
+  const LISTED_NAMES = 3;
   const peopleRead = $derived(projectPeople.read(projectId));
   const candidates = $derived(
     peopleRead.phase === "loaded"
@@ -128,6 +153,29 @@
   });
 
   $effect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    listenSyncApplied((tables) => {
+      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) load(projectId);
+    }).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+      (error: unknown) => console.error("Listen for synced private conversations failed", error),
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
+  $effect(() => {
+    const report = setupReport;
+    if (report) untrack(() => { leftOut = { ...leftOut, [report.conversationId]: report.notAdded }; });
+  });
+
+  $effect(() => {
     if (directOpen) projectPeople.ensure(projectId);
   });
 
@@ -158,11 +206,13 @@
         if (owner === projectId) leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
       } else if (target.kind === "discard") {
         await discardPrivateConversation(owner, target.conversationId);
+        onDiscarded(target.conversationId);
       } else {
         const settled = await openDirectConversation(owner, target.personKey);
         if (owner === projectId) {
           leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
           directOpen = false;
+          onOpenDirect({ conversationId: settled.conversationId, projectId: owner, title: target.name });
         }
       }
       if (owner === projectId) step = { phase: "idle" };
@@ -201,20 +251,21 @@
   }
 </script>
 
-{#if !hidden && read !== null}
+{#if read !== null}
   <section class="private-section" aria-label={t("collaboration.privateChat.section")}>
     <div class="private-heading">
       <button type="button" class="private-toggle" aria-expanded={!collapsed} onclick={() => { collapsed = !collapsed; }}>
         <span class="min-w-0 truncate">{t("collaboration.privateChat.section")}</span>
         {#if collapsed}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
       </button>
-      {#if canStart}
-        <button type="button" class="explorer-icon" aria-label={t("collaboration.privateChat.openDirect")} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={directOpen} onclick={() => { directOpen = !directOpen; }}><MessageSquarePlus size={14} /></button>
-      {/if}
+      <button type="button" class="explorer-icon" aria-label={t("collaboration.privateChat.openDirect")} aria-describedby={unavailable ? unavailableId : undefined} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={canStart ? directOpen : undefined} disabled={!canStart} onclick={() => { directOpen = !directOpen; }}><MessageSquarePlus size={14} /></button>
     </div>
+    {#if unavailable}
+      <p id={unavailableId} class="private-detail">{unavailable}</p>
+    {/if}
 
     {#if !collapsed}
-      {#if directOpen}
+      {#if directOpen && canStart}
         <div class="private-picker" role="group" aria-label={t("collaboration.privateChat.openDirect")}>
           {#if peopleRead.phase === "failed"}
             <Notice class="text-panel-detail" message={t("collaboration.privateChat.membersFailed")} onRetry={() => projectPeople.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
@@ -224,7 +275,7 @@
             <p class="private-row private-muted">{t("collaboration.privateChat.noCandidates")}</p>
           {:else}
             {#each candidates as person (person.personKey)}
-              {@const target = { kind: "direct" as const, personKey: person.personKey }}
+              {@const target = { kind: "direct" as const, personKey: person.personKey, name: person.name }}
               <button type="button" class="menu-item" disabled={step.phase === "running"} onclick={() => void run(target)}>
                 {#if runningOn(target)}<LoaderCircle size={14} class="animate-spin" />{:else}<UserRound size={14} />{/if}
                 <span class="min-w-0 truncate">{person.name}</span>
@@ -237,7 +288,7 @@
         </div>
       {/if}
 
-      {#if read.phase === "failed"}
+      {#if read.phase === "failed" && !desktopOnly}
         <Notice class="text-panel-detail" title={t("collaboration.privateChat.loadFailed")} message={errorText(read.code)} onRetry={() => load(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
       {:else if read.phase === "loading" && read.previous === null}
         <div class="private-row private-muted" role="status"><LoaderCircle size={12} class="animate-spin" /><span class="min-w-0 truncate">{t("collaboration.privateChat.loading")}</span></div>
@@ -248,21 +299,24 @@
           {@const label = stateLabel(row)}
           {@const failure = failureOn(conversation.conversationId)}
           {@const reasons = reasonLines(conversation.conversationId)}
+          {@const selected = conversation.channelId !== null
+            ? conversation.channelId === selectedChannelId
+            : conversation.conversationId === selectedDirectConversationId}
           <div class="private-entry">
-            <div class="private-row-group explorer-row" class:explorer-selected={conversation.channelId !== null && conversation.channelId === selectedChannelId} role="group" aria-label={row.title} data-private-conversation-id={conversation.conversationId}>
+            <div class="private-row-group explorer-row" class:explorer-selected={selected} role="group" aria-label={row.title} data-private-conversation-id={conversation.conversationId}>
               {#if conversation.channelId !== null}
                 {@const channelId = conversation.channelId}
-                <button type="button" class="private-row explorer-row-label" aria-current={channelId === selectedChannelId ? "page" : undefined} onclick={() => onOpenChannel(channelId)}>
+                <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenChannel(channelId)}>
                   <Lock size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
                   {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
                 </button>
               {:else}
-                <div class="private-row explorer-row-label" title={t("collaboration.privateChat.directPending")}>
+                <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenDirect({ conversationId: conversation.conversationId, projectId, title: row.title })}>
                   <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
                   {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
-                </div>
+                </button>
               {/if}
               <span class="explorer-row-trailing private-actions">
                 {#if row.canFinish}
@@ -275,10 +329,13 @@
                 {/if}
               </span>
             </div>
-            {#if row.waiting.length > 0}
-              <p class="private-detail" title={row.waiting.map((person) => person.name).join(", ")}>{t("collaboration.privateChat.notAdded", row.waiting.length)}</p>
+            {#if conversation.state === "held"}
+              <p class="private-detail">{t("collaboration.privateChat.heldHint")}</p>
             {/if}
-            {#each reasons as reason (reason)}<p class="private-detail">{reason}</p>{/each}
+            {#if row.waiting.length > 0}
+              <p class="private-detail" title={row.waiting.map((person) => person.name).join(", ")}>{t("collaboration.privateChat.notAddedNames", row.waiting.length, listedNames(row.waiting, LISTED_NAMES, (count) => t("collaboration.privateChat.moreNames", count), localization.locale))}</p>
+              {#each reasons as reason (reason)}<p class="private-detail">{reason}</p>{/each}
+            {/if}
             {#if failure !== null}
               <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(failure)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
             {/if}

@@ -190,7 +190,7 @@ pub(super) async fn persist_delegation(
             conversation_id: request.conversation_id,
             reply_thread_id: None,
             order_key: &order_key,
-            request: &message,
+            content: (&message).into(),
             attachments: super::common::AttachmentSource::Device(&[]),
             invoked_agent_id: Some(request.agent_id),
             now: &now,

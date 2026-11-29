@@ -460,6 +460,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::quiet_periods::chat_save_quiet_periods,
             chat::quiet_periods::chat_read_quiet_state,
             chat::organization::chat_read_channel_page,
+            chat::organization::direct::chat_read_direct_conversation_page,
+            chat::organization::direct::chat_post_direct_message,
             chat::organization::chat_read_reply_thread_page,
             chat::organization::chat_search_messages,
             chat::organization::chat_cancel_assignment,

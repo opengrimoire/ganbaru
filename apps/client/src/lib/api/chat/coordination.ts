@@ -3,6 +3,7 @@ import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { ensureDbUrl } from "$lib/api/db";
 import type {
   ChatChannelId,
+  ChatConversationId,
   ChatChannelRead,
   ChatParticipantId,
   ChatReplyThreadId,
@@ -43,6 +44,9 @@ import type {
   ChatScratchScopeRead,
   ChatProjectPrimaryWorkingFolderRead,
   ChatChannelPageRead,
+  ChatDirectConversationPageRead,
+  ChatMessageRead,
+  PostDirectMessageRequest,
   ChatReplyThreadPageRead,
   ChatMessageSearchResultRead,
   PostChatMessageRequest,
@@ -81,6 +85,8 @@ import {
   parseChatScratchScopes,
   parseChatProjectPrimaryWorkingFolder,
   parseChatChannelPage,
+  parseChatDirectConversationPage,
+  parseChatMessage,
   parseChatReplyThreadPage,
   parseChatMessageSearchResults,
   parseChatReviewQueue,
@@ -508,6 +514,34 @@ export async function readChatChannelPage(
 ): Promise<ChatChannelPageRead> {
   return parseChatChannelPage(await invoke<unknown>("chat_read_channel_page", {
     dbUrl: await ensureDbUrl(), channelId, cursor, limit,
+  }));
+}
+
+/**
+ * Reads one page of a direct conversation's messages ending at `cursor`, oldest first.
+ *
+ * @param conversationId - The direct conversation, which must be of the direct message kind.
+ * @param cursor - The page cursor, or null for the newest page.
+ * @param limit - The most messages the page holds.
+ */
+export async function readChatDirectConversationPage(
+  conversationId: ChatConversationId,
+  cursor: string | null = null,
+  limit = 50,
+): Promise<ChatDirectConversationPageRead> {
+  return parseChatDirectConversationPage(await invoke<unknown>("chat_read_direct_conversation_page", {
+    dbUrl: await ensureDbUrl(), conversationId, cursor, limit,
+  }));
+}
+
+/**
+ * Posts a plain message to a direct conversation this person may comment in.
+ *
+ * @param request - The message and its client command id, which makes a retried post land once.
+ */
+export async function postChatDirectMessage(request: PostDirectMessageRequest): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_post_direct_message", {
+    dbUrl: await ensureDbUrl(), request,
   }));
 }
 

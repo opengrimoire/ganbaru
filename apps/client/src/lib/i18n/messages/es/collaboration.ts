@@ -384,7 +384,12 @@ export const collaboration = {
     notShared: "Comparte el proyecto primero para hablar en privado en él",
     notAdded: (count: number) =>
       pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`,
+    notAddedNames: (count: number, names: string) =>
+      `${pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`}: ${names}`,
+    moreNames: (count: number) => `${count} más`,
+    onlyThisDevice: "Solo en este dispositivo",
     notAddedReason: {
+      held: "Se une cuando termines la configuración",
       founding: "Espera a que el proyecto confirme la configuración",
       refused: "El proyecto no dejó unirse a esta persona",
       not_member: "Ya no es miembro del proyecto",
@@ -392,12 +397,17 @@ export const collaboration = {
     resume: "Terminar la configuración",
     discard: "Descartar",
     discardTitle: (name: string) => `¿Descartar ${name}?`,
-    discardMessage: "Nunca salió de este dispositivo, así que nadie más pierde nada",
+    discardMessage: "Nadie más llegó a verlo, y los mensajes que escribiste en él se eliminan",
     loading: "Cargando las conversaciones privadas",
     loadFailed: "No se pudieron cargar las conversaciones privadas",
     actionFailed: "No se pudo terminar ese paso",
     retry: "Reintentar",
     unknownPerson: "Alguien",
-    directPending: "Las conversaciones directas se abrirán en su propia pestaña, que llega más adelante",
+    directLabel: (name: string) => `Conversación con ${name}`,
+    directPlaceholder: (name: string) => `Escribe a ${name}`,
+    directEmpty: "Todavía no hay mensajes",
+    directLoadFailed: "No se pudo cargar esta conversación",
+    directTextOnly: "Los mensajes directos solo llevan texto",
+    directSendFailed: "No se pudo enviar el mensaje",
   },
 } as const satisfies MessageShape<typeof enCollaboration>;

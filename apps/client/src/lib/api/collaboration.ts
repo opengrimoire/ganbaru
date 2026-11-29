@@ -1101,8 +1101,8 @@ export const PRIVATE_CONVERSATION_STATES = ["held", "pending", "active"] as cons
 /** `held` while the rows wait on this device for their space, `pending` while the founding waits for its bind, `active` once founded. */
 export type PrivateConversationState = (typeof PRIVATE_CONVERSATION_STATES)[number];
 
-export const NOT_ADDED_REASONS = ["founding", "refused", "not_member"] as const;
-/** Why a person is not admitted yet: the space still waits for its bind, the anchor refused the admission, or the person left the project. */
+export const NOT_ADDED_REASONS = ["held", "founding", "refused", "not_member"] as const;
+/** Why a person is not admitted yet: the conversation is still held on this device, the space waits for its bind, the anchor refused the admission, or the person left the project. */
 export type NotAddedReason = (typeof NOT_ADDED_REASONS)[number];
 
 /** Most private conversations one project list returns, matching the Rust bound. */

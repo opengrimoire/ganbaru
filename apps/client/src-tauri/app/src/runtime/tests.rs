@@ -141,6 +141,8 @@ fn mobile_runtime_registers_portable_core_commands() {
         "chat::attachment_commands::chat_read_attachments",
         "chat::attachment_commands::chat_attachment_data_url",
         "chat::organization::chat_read_channel_page",
+        "chat::organization::direct::chat_read_direct_conversation_page",
+        "chat::organization::direct::chat_post_direct_message",
         "chat::organization::chat_read_reply_thread_page",
         "chat::organization::chat_cancel_assignment",
         "chat::organization::chat_list_assignment_inputs",

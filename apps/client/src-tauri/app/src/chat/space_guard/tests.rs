@@ -345,6 +345,10 @@ const GUARD_SOURCES: &[&str] = &[
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/direct.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/src/chat/organization/assignments.rs"
     )),
     include_str!(concat!(
@@ -363,6 +367,7 @@ const ORGANIZATIONAL_MODULES: &[&str] = &[
     "chat::conflicts",
     "chat::organization",
     "chat::organization::access",
+    "chat::organization::direct",
 ];
 
 /// Commands that write rows a shared space holds, each with the function that guards it: the
@@ -374,6 +379,7 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_restore_channel", "set_channel_archived"),
     ("chat_resolve_conflict", "chat_resolve_conflict"),
     ("chat_post_message", "post_message"),
+    ("chat_post_direct_message", "post_direct_message"),
     ("chat_create_channel_note", "chat_create_channel_note"),
     ("chat_update_channel_note", "chat_update_channel_note"),
     ("chat_delete_channel_note", "chat_delete_channel_note"),
@@ -436,6 +442,7 @@ const UNGUARDED: &[&str] = &[
     "chat_list_scheduled_messages",
     "chat_read_agent",
     "chat_read_channel_page",
+    "chat_read_direct_conversation_page",
     "chat_read_mobile_channel_roster",
     "chat_read_note_proposal_states",
     "chat_read_project_primary_working_folder",

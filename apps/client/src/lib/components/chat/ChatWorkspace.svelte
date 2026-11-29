@@ -176,6 +176,16 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   /** A reply thread shown in a workspace tab of its own fills the view, without the rail, channel header, or feed. */
   const replyThreadTab = $derived(chat.replyThreadTabId !== null && !mobileShell);
+  /** The direct conversation view, loaded the first time one opens because most sessions never show one. */
+  let directConversationView = $state<Promise<typeof import("./channels/ChatDirectConversation.svelte")> | null>(null);
+
+  function loadDirectConversationView(): void {
+    directConversationView = import("./channels/ChatDirectConversation.svelte");
+  }
+
+  $effect(() => {
+    if (chat.directConversation && directConversationView === null) untrack(loadDirectConversationView);
+  });
   /** Whether the reply thread shows beside or over the channel feed, which a reply thread tab replaces. */
   const replyThreadBesideFeed = $derived(chat.openReplyThreadId !== null && !replyThreadTab);
   const auxiliaryPairOpen = $derived(replyThreadBesideFeed && chat.inspectorOpen);
@@ -706,9 +716,9 @@
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey && ["ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault();
-      const index = chat.activeChannels.findIndex((channel) => channel.id === chat.selectedChannelId);
-      const next = nextThreadIndex(index, chat.activeChannels.length, event.key === "ArrowDown" ? "next" : "previous");
-      const channel = chat.activeChannels[next];
+      const index = chat.listedActiveChannels.findIndex((channel) => channel.id === chat.selectedChannelId);
+      const next = nextThreadIndex(index, chat.listedActiveChannels.length, event.key === "ArrowDown" ? "next" : "previous");
+      const channel = chat.listedActiveChannels[next];
       if (channel) void chat.selectChannel(channel.id);
       return;
     }
@@ -1202,6 +1212,17 @@
           {:else}
             <ChatChannelFeed onThreadOpened={threadOpened} />
             {#if mobileShell && chat.openReplyThreadId && !threadColumnOpen}<ChatReplyThreadSheet onClose={closeReplyThread} />{/if}
+          {/if}
+        {:else if chat.directConversation}
+          {@const direct = chat.directConversation}
+          {#if directConversationView}
+            {#await directConversationView}
+              <Loading layout="fill" class="min-h-0 flex-1" />
+            {:then module}
+              {#key direct.conversationId}<module.default target={direct} />{/key}
+            {:catch error}
+              <div class="min-h-0 flex-1 text-sm"><Notice layout="fill" message={chatErrorMessage(error, t("collaboration.privateChat.directLoadFailed"))} onRetry={loadDirectConversationView} /></div>
+            {/await}
           {/if}
         {:else if !chat.loading && !chat.channelsLoading}
           <ChatFirstUse />

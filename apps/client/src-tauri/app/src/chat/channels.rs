@@ -9,8 +9,8 @@ use ganbaru_chat::local_participant::{local_participant_id, local_participant_sq
 const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::project_defaults;
 use ganbaru_chat_contracts::models::{
-    ChatChannelId, ChatChannelRead, ChatConversationId, ChatError, ChatErrorCode, ChatResult,
-    ChatWorkAssignmentState, UtcTimestamp,
+    ChatChannelAudience, ChatChannelId, ChatChannelRead, ChatConversationId, ChatError,
+    ChatErrorCode, ChatResult, ChatWorkAssignmentState, UtcTimestamp,
 };
 use ganbaru_sync::manifest::scopes::Capability;
 use serde::Deserialize;
@@ -602,6 +602,24 @@ async fn read_channels(
     Ok(channels)
 }
 
+/// Who reads `channel`: held while its root waits on this device for its private space,
+/// private once it roots a restricted child of a shared space, and the project otherwise. An
+/// earlier share adopted as an inheriting child is read by the project.
+const CHANNEL_AUDIENCE_SQL: &str = "CASE
+    WHEN EXISTS (
+        SELECT 1 FROM sync_held_roots held
+        WHERE held.scope_kind = 'chat_channel' AND held.root_key = channel.id
+    ) THEN 'held'
+    WHEN EXISTS (
+        SELECT 1 FROM sync_scopes scope
+        JOIN sync_spaces space ON space.space_id = scope.space_id
+        JOIN sync_spaces parent ON parent.space_id = space.parent_space_id
+        WHERE scope.scope_kind = 'chat_channel' AND scope.root_key = channel.id
+          AND space.membership = 'explicit' AND parent.kind = 'shared'
+    ) THEN 'private'
+    ELSE 'project'
+END";
+
 fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> String {
     let seen_at = channel_seen_at_sql(local_sql);
     let unseen_failure = unseen_thread_failure_sql(
@@ -679,7 +697,8 @@ fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> 
                AND item.reply_thread_id IS NULL
                AND message.deleted_at IS NULL
              ORDER BY item.order_key DESC, item.id DESC LIMIT 1) AS latest_preview,
-            attention.state AS attention_state
+            attention.state AS attention_state,
+            {CHANNEL_AUDIENCE_SQL} AS audience
          FROM chat_channels channel
          JOIN chat_conversations conversation ON conversation.id = channel.conversation_id
          LEFT JOIN open_assignment_attention attention
@@ -763,7 +782,24 @@ async fn channel_from_row(
         archived_at: optional_timestamp(row.try_get("archived_at").map_err(persistence_error)?)?,
         created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
         updated_at: timestamp(row.try_get("updated_at").map_err(persistence_error)?)?,
+        audience: parse_audience(
+            &row.try_get::<String, _>("audience")
+                .map_err(persistence_error)?,
+        )?,
     })
+}
+
+fn parse_audience(value: &str) -> ChatResult<ChatChannelAudience> {
+    match value {
+        "project" => Ok(ChatChannelAudience::Project),
+        "private" => Ok(ChatChannelAudience::Private),
+        "held" => Ok(ChatChannelAudience::Held),
+        _ => Err(ChatError::new(
+            ChatErrorCode::Persistence,
+            "A channel audience is unknown",
+            false,
+        )),
+    }
 }
 
 async fn set_channel_archived(

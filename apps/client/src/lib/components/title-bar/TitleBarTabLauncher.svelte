@@ -314,8 +314,8 @@
     const normalizedQuery = normalizeChatChannelSearch(query);
     const showArchived = chat.showArchivedChannelsInPickers;
     const { active, archived } = chatChannelPickerRows(
-      chatSidebarOrder.sortChannels(projectId, chat.channelsForProject(projectId)),
-      showArchived ? chat.archivedChannelsForProject(projectId) : [],
+      chatSidebarOrder.sortChannels(projectId, chat.listedChannelsForProject(projectId)),
+      showArchived ? chat.listedArchivedChannelsForProject(projectId) : [],
       showArchived,
       normalizedQuery,
     );

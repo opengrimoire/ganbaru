@@ -228,7 +228,7 @@ fn a_posted_push_confirmation_marks_its_request_pushed() {
                 conversation_id: &ChatConversationId::new("conversation:review").unwrap(),
                 reply_thread_id: request.reply_thread_id.as_ref(),
                 order_key: "a3",
-                request: &request,
+                content: (&request).into(),
                 attachments: super::common::AttachmentSource::Device(&request.attachment_ids),
                 invoked_agent_id: None,
                 now: &UtcTimestamp::new("2026-08-04T17:07:00.000Z").unwrap(),

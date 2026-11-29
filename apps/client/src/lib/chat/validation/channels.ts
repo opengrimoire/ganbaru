@@ -1,5 +1,5 @@
 import type { ChatChannelRead } from "../contracts";
-import { CHAT_WORK_ASSIGNMENT_STATES } from "../contracts";
+import { CHAT_CHANNEL_AUDIENCES, CHAT_WORK_ASSIGNMENT_STATES } from "../contracts";
 import { parseChatConversationMembership } from "./organizational";
 import {
   readArray,
@@ -38,6 +38,7 @@ export function parseChatChannel(value: unknown, label = "Chat channel"): ChatCh
     archivedAt: readNullable(record.archivedAt, `${label}.archivedAt`, readUtcTimestamp),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     updatedAt: readUtcTimestamp(record.updatedAt, `${label}.updatedAt`),
+    audience: readEnum(record.audience, CHAT_CHANNEL_AUDIENCES, `${label}.audience`),
   };
 }
 

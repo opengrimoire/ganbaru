@@ -217,7 +217,8 @@ pub struct RuntimeState {
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
-    /// Bumped whenever the join pass changes a join record or purges the space of an ended join.
+    /// Bumped whenever the join pass changes a join record or purges the space of an ended join,
+    /// or a space pass stores new authorization records.
     collaboration_changes: watch::Sender<u64>,
     /// Joins the person asked to leave, by invitation, until the join pass ends each.
     leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
@@ -380,9 +381,16 @@ impl RuntimeState {
     }
 
     /// A receiver that sees a change whenever the join pass changes a join record or purges
-    /// the space of an ended join, so the invitation list can refresh.
+    /// the space of an ended join, or a space pass stores new authorization records, so the
+    /// invitation list and the admissions it shows can refresh.
     pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
         self.collaboration_changes.subscribe()
+    }
+
+    /// Tells the collaboration change receivers that something they show changed.
+    fn note_collaboration_change(&self) {
+        self.collaboration_changes
+            .send_modify(|count| *count = count.wrapping_add(1));
     }
 
     /// Hands the service an opened mailbox message of kind
@@ -2351,9 +2359,7 @@ impl ServiceState {
             *inviters = report.inviters;
         }
         if report.changed {
-            runtime
-                .collaboration_changes
-                .send_modify(|count| *count = count.wrapping_add(1));
+            runtime.note_collaboration_change();
         }
         for (space, outcome) in report.purges {
             match outcome {

@@ -4,6 +4,7 @@ import type {
   ChatChangeNotification,
   ChatBehaviorPreferences,
   ChatChannelId,
+  ChatConversationId,
   ChatChannelRead,
   ChatChannelPageRead,
   ChatReviewQueueItemRead,
@@ -67,6 +68,7 @@ import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { preferredProjectWorkingFolder } from "$lib/chat/workspace/working-folder-selection";
 import { chatPanelScope, chatPanelVisibility, type ChatPanelScope } from "$lib/chat/workspace/panel-visibility.svelte";
 import { readLastChatChannelId, saveLastChatChannelId } from "$lib/chat/channel-sections";
+import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
 import {
   ChatOrganizationalController,
   type ChatOrganizationalDraft,
@@ -102,6 +104,19 @@ const localExecutionAvailable = platformHasCapability(
   "chat.local-execution",
 );
 export type { ChatComposerSendOptions, ChatThreadTurnRef } from "$lib/stores/chat/composer-runtime-controller.svelte";
+
+/** A direct conversation a pane shows in place of a channel. */
+export interface ChatDirectConversationTarget {
+  conversationId: ChatConversationId;
+  projectId: string;
+  /** The other person's name, which titles the conversation. */
+  title: string;
+}
+
+/** What a pane shows: one channel, or one direct conversation in place of a channel. */
+type ChatPaneTarget =
+  | { kind: "channel"; channelId: ChatChannelId }
+  | ({ kind: "direct" } & ChatDirectConversationTarget);
 
 /** Channels whose open reply thread is remembered, matching the bound on per-channel panel state. */
 const MAX_REMEMBERED_CHANNEL_REPLY_THREADS = 64;
@@ -229,7 +244,8 @@ export class ChatStore {
   private readonly timelineController: ChatTimelineController;
   /** Exact execution reads of recently shown reply threads, kept across remounts of the reply thread view. */
   readonly exactExecutionReads = new ExactExecutionReadCache<ExactExecutionRead>(EXACT_EXECUTION_READ_THREADS);
-  selectedChannelId = $state<ChatChannelId | null>(null);
+  /** The channel or direct conversation this pane shows, the one owner of which of them is shown. */
+  private selectedTarget = $state.raw<ChatPaneTarget | null>(null);
   agentIdentities = $derived([...this.agents, ...this.archivedAgents]);
   openReplyThreadId = $state<ChatReplyThreadId | null>(null);
   /**
@@ -547,6 +563,22 @@ export class ChatStore {
     return this.organizationalController.pushRequestsVersion;
   }
 
+  /** The channel this pane shows, null while it shows a direct conversation or nothing. */
+  get selectedChannelId(): ChatChannelId | null {
+    return this.selectedTarget?.kind === "channel" ? this.selectedTarget.channelId : null;
+  }
+
+  /** Points the pane at channel `channelId`, or at nothing, without loading it. */
+  set selectedChannelId(channelId: ChatChannelId | null) {
+    this.selectedTarget = channelId === null ? null : { kind: "channel", channelId };
+  }
+
+  /** The direct conversation this pane shows in place of a channel, or null. */
+  get directConversation(): ChatDirectConversationTarget | null {
+    const target = this.selectedTarget;
+    return target?.kind === "direct" ? target : null;
+  }
+
   get selectedChannel(): ChatChannelRead | null {
     return this.selectedChannelId
       ? this.channelNavigationController.find(this.selectedChannelId)
@@ -559,6 +591,21 @@ export class ChatStore {
 
   archivedChannelsForProject(projectId: string): ChatChannelRead[] {
     return this.channelNavigationController.archivedChannelsForProject(projectId);
+  }
+
+  /** Active channels a project's channel navigation and pickers list, leaving private and held ones to their section. */
+  listedChannelsForProject(projectId: string): ChatChannelRead[] {
+    return this.channelsForProject(projectId).filter(listsAmongProjectChannels);
+  }
+
+  /** Archived channels the pickers list, leaving private and held ones out like the active listing. */
+  listedArchivedChannelsForProject(projectId: string): ChatChannelRead[] {
+    return this.archivedChannelsForProject(projectId).filter(listsAmongProjectChannels);
+  }
+
+  /** Active channels of the current project that channel cycling steps through, in listing order. */
+  get listedActiveChannels(): ChatChannelRead[] {
+    return this.activeChannels.filter(listsAmongProjectChannels);
   }
 
   loadArchivedChannelsForPicker(projectId: string): Promise<void> {
@@ -614,7 +661,7 @@ export class ChatStore {
     this.projectSelectionPromise = null;
     this.channelReadPromise = null;
     this.sessionMessageReactions = {};
-    this.selectedChannelId = null;
+    this.selectedTarget = null;
     this.openReplyThreadId = null;
     this.openReplyThreadByChannel.clear();
     this.replyThreadTabId = null;
@@ -647,11 +694,7 @@ export class ChatStore {
       const projectId = this.projects.selectedProjectId;
       if (projectId) {
         await this.loadProjectChannels(projectId);
-        const rememberedChannelId = readLastChatChannelId(projectId);
-        const initial = this.activeChannels.find((channel) => channel.id === rememberedChannelId)
-          ?? this.activeChannels.find((channel) => channel.isDefault)
-          ?? this.activeChannels[0]
-          ?? null;
+        const initial = this.initialChannel(projectId);
         if (initial) await this.selectChannel(initial.id);
         else await this.restoreSelection(this.settings ?? settings);
       } else {
@@ -767,6 +810,7 @@ export class ChatStore {
   syncProjectSelection(projectId: string | null): Promise<void> {
     if (!projectId || !this.loaded) return Promise.resolve();
     if (this.selectedChannel?.projectId === projectId) return Promise.resolve();
+    if (this.directConversation?.projectId === projectId) return Promise.resolve();
     if (this.projectSelectionProjectId === projectId && this.projectSelectionPromise) {
       return this.projectSelectionPromise;
     }
@@ -789,12 +833,43 @@ export class ChatStore {
     const channelRequest = this.channelSelectionRequest;
     if (!await this.loadProjectChannels(projectId)) return;
     if (this.projects.selectedProjectId !== projectId || channelRequest !== this.channelSelectionRequest) return;
+    const selected = this.initialChannel(projectId);
+    if (selected) await this.selectChannel(selected.id);
+  }
+
+  /** The channel a project opens to: its remembered channel, else its default channel, else its first one. */
+  private initialChannel(projectId: string): ChatChannelRead | null {
     const rememberedChannelId = readLastChatChannelId(projectId);
-    const selected = this.activeChannels.find((channel) => channel.id === rememberedChannelId)
+    return this.activeChannels.find((channel) => channel.id === rememberedChannelId)
       ?? this.activeChannels.find((channel) => channel.isDefault)
       ?? this.activeChannels[0]
       ?? null;
-    if (selected) await this.selectChannel(selected.id);
+  }
+
+  /**
+   * Shows a direct conversation in place of a channel. It ends any channel selection still loading, so a late channel
+   * read never replaces the conversation, and takes the channel's reply thread and provider thread off screen.
+   */
+  openDirectConversation(target: ChatDirectConversationTarget): void {
+    this.channelSelectionRequest += 1;
+    this.settledChannelSelectionRequest = this.channelSelectionRequest;
+    this.hideReplyThread();
+    this.replyThreadTabId = null;
+    this.channelArchiveOpen = false;
+    this.dropThreadSelection();
+    this.selectedTarget = { kind: "direct", ...target };
+  }
+
+  /**
+   * Leaves direct conversation `conversationId` for its project's channel when the pane still shows it, such as after
+   * the conversation was discarded or can no longer be read.
+   */
+  async leaveDirectConversation(conversationId: ChatConversationId): Promise<void> {
+    const direct = this.directConversation;
+    if (direct?.conversationId !== conversationId) return;
+    const channel = this.initialChannel(direct.projectId);
+    if (channel) await this.selectChannel(channel.id);
+    else this.selectedTarget = null;
   }
 
   async loadProjectChannels(projectId: string): Promise<boolean> {
@@ -877,7 +952,7 @@ export class ChatStore {
     const changedChannel = this.selectedChannelId !== channelId;
     const changedProject = this.selectedChannel?.projectId !== channel.projectId;
     const changedMode = this.replyThreadTabId !== replyThreadTabId;
-    this.selectedChannelId = channelId;
+    this.selectedTarget = { kind: "channel", channelId };
     this.replyThreadTabId = replyThreadTabId;
     // Nothing chosen for the previous channel may stay a target while this channel's folder is read below.
     if (changedChannel) this.dropThreadSelection();

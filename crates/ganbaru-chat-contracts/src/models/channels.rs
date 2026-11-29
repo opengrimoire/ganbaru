@@ -30,6 +30,20 @@ pub struct ChatChannelRead {
     pub archived_at: Option<UtcTimestamp>,
     pub created_at: UtcTimestamp,
     pub updated_at: UtcTimestamp,
+    /// Who reads the channel.
+    pub audience: ChatChannelAudience,
+}
+
+/// Who reads a channel.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatChannelAudience {
+    /// Everyone who reads the project.
+    Project,
+    /// Only the people admitted to its own restricted space.
+    Private,
+    /// Only this device, until its private space is founded.
+    Held,
 }
 
 /// A live channel note: a short fact a person saved in a channel, with the agent update and

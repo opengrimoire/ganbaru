@@ -5,6 +5,7 @@
     MAX_PRIVATE_CHANNEL_MEMBERS,
     normalizeCollaborationError,
     type CollaborationErrorCode,
+    type ShareBlock,
   } from "$lib/api/collaboration";
   import { privateCandidates, togglePicked } from "$lib/chat/private-conversations";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
@@ -14,8 +15,8 @@
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
 
   /**
-   * The private choice of a new channel: shown once the project is shared and this device may start a private channel,
-   * with the project members the channel admits.
+   * The private choice of a new channel, with the project members the channel admits, or turned off with the reason
+   * when the project is not shared or this device may not start a private channel in it.
    */
   let {
     projectId,
@@ -33,10 +34,14 @@
   const { t } = localization;
   const projectPeople = getProjectPeople();
 
-  /** Whether this device may start a private channel in the project, keyed by a token so a late answer never lands on a newer read. */
+  /**
+   * Whether this device may start a private channel in the project, and why not when it may not, keyed by a token so a
+   * late answer never lands on a newer read.
+   */
   type Availability =
     | { phase: "loading"; token: number }
-    | { phase: "ready"; open: boolean }
+    | { phase: "open" }
+    | { phase: "unavailable"; reason: { kind: "not_shared" } | { kind: "blocked"; block: ShareBlock } }
     | { phase: "failed"; code: CollaborationErrorCode };
 
   let availability = $state.raw<Availability>({ phase: "loading", token: 0 });
@@ -55,14 +60,20 @@
     return listPrivateConversations(target).then(
       (view) => {
         if (availability.phase === "loading" && availability.token === token) {
-          availability = { phase: "ready", open: view.projectShared && view.block === null };
+          availability = !view.projectShared
+            ? { phase: "unavailable", reason: { kind: "not_shared" } }
+            : view.block !== null
+              ? { phase: "unavailable", reason: { kind: "blocked", block: view.block } }
+              : { phase: "open" };
         }
         return true;
       },
       (error: unknown) => {
         const code = normalizeCollaborationError(error).code;
         if (availability.phase === "loading" && availability.token === token) {
-          availability = code === "desktop_only" ? { phase: "ready", open: false } : { phase: "failed", code };
+          availability = code === "desktop_only"
+            ? { phase: "unavailable", reason: { kind: "blocked", block: "desktop_only" } }
+            : { phase: "failed", code };
         }
         return false;
       },
@@ -78,7 +89,16 @@
   });
 
   $effect(() => {
-    if (availability.phase === "ready" && !availability.open && enabled) enabled = false;
+    if (availability.phase !== "open" && enabled) enabled = false;
+  });
+
+  /** The hint under the private choice: what it does when open, or why this device cannot start one. */
+  const hint = $derived.by((): string | null => {
+    if (availability.phase === "open") return t("collaboration.privateChat.privateHint");
+    if (availability.phase !== "unavailable") return null;
+    return availability.reason.kind === "not_shared"
+      ? t("collaboration.privateChat.notShared")
+      : t(`collaboration.share.block.${availability.reason.block}`);
   });
 
   function toggle(personKey: string): void {
@@ -88,14 +108,14 @@
 
 {#if availability.phase === "failed"}
   <Notice class="text-panel-detail" title={t("collaboration.privateChat.privateOption")} message={t(`collaboration.share.error.${availability.code}`)} onRetry={() => check(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
-{:else if availability.phase === "ready" && availability.open}
+{:else if availability.phase !== "loading"}
   <div class="grid gap-1.5">
     <div class="private-option">
       <span class="grid min-w-0 gap-0.5">
         <span class="text-sm">{t("collaboration.privateChat.privateOption")}</span>
-        <span class="private-hint">{t("collaboration.privateChat.privateHint")}</span>
+        {#if hint}<span class="private-hint">{hint}</span>{/if}
       </span>
-      <Switch checked={enabled} ariaLabel={t("collaboration.privateChat.privateOption")} {disabled} onChange={(next) => { enabled = next; }} />
+      <Switch checked={enabled} ariaLabel={t("collaboration.privateChat.privateOption")} disabled={disabled || availability.phase !== "open"} onChange={(next) => { enabled = next; }} />
     </div>
     {#if enabled}
       <div class="grid gap-1" role="group" aria-label={t("collaboration.privateChat.members")}>

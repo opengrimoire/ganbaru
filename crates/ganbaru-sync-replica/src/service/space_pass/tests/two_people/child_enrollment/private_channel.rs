@@ -7,6 +7,11 @@
 use super::*;
 use ganbaru_sync_contracts::{OrderKey, RowKey, creator_key, derived_key};
 
+/// Carol, a project member no private conversation of these tests lists.
+const CAROL: &str = "device-carol";
+const CAROL_VAULT: &str = "vault-carol";
+const CAROL_SEED: [u8; 32] = [23; 32];
+
 /// The unique part of the private rows' keys.
 const UNIQUE: &str = "private";
 
@@ -189,13 +194,15 @@ async fn all_in(device: &Device, space: SpaceId, keys: &[&str]) -> bool {
 }
 
 /// What a project member outside the child learns from the project's log: one bind of the
-/// child, its scope kind, and a root key that commits to its creator alone, so the bind never
-/// names him or anyone else the child lists, and no person of the child reaches his device.
+/// child, its scope kind, and a root key that commits to its creator alone, so the bind names
+/// none of `hidden` (the member and the people the child lists), and no person of the child
+/// reaches his device.
 async fn assert_parent_log_hides_the_people(
     member: &Person,
     parent: SpaceId,
     child: SpaceId,
     rows: &PrivateRows,
+    hidden: &[&Person],
 ) {
     let binds: Vec<(String, String)> = sqlx::query_as(
         "SELECT scope_kind, root_key FROM sync_binds WHERE space_id = ? AND child_space_id = ?",
@@ -213,8 +220,10 @@ async fn assert_parent_log_hides_the_people(
         root_key,
         &rows.person
     ));
-    let member_id = member.key().public_key().contact_id();
-    assert!(!root_key.contains(&member_id), "{root_key}");
+    for person in hidden {
+        let id = person.key().public_key().contact_id();
+        assert!(!root_key.contains(&id), "{root_key}");
+    }
     let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_people WHERE space_id = ?")
         .bind(child.as_bytes().as_slice())
         .fetch_one(&member.device.pool)
@@ -230,6 +239,8 @@ async fn reaches_only_listed_members(held: Held) {
     let relay = start_relay().await;
     let network = Network::default();
     let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
+    let mut carol = Person::new(&network, &relay, CAROL, CAROL_SEED, CAROL_VAULT).await;
+    join(&inviter, &mut carol, &relay, Capabilities::COMMENT).await;
     let alice = &inviter.alice;
     let rows = PrivateRows::of(alice, held);
     create_held(alice, &rows).await;
@@ -269,7 +280,7 @@ async fn reaches_only_listed_members(held: Held) {
     assert!(!rows_in(&alice.device, inviter.space(), &keys).await);
     assert!(!holds(&bob, child).await);
     assert!(!stores(&bob, child), "Bob keeps no files of the child");
-    assert_parent_log_hides_the_people(&bob, inviter.space(), child, &rows).await;
+    assert_parent_log_hides_the_people(&bob, inviter.space(), child, &rows, &[&bob, &carol]).await;
     assert!(!rows_in(&bob.device, inviter.space(), &keys).await);
     assert_eq!(bob.device.count("chat_channels", &rows.channel).await, 0);
     assert_eq!(
@@ -285,7 +296,21 @@ async fn reaches_only_listed_members(held: Held) {
         0
     );
 
+    // A pass that stores no new authorization record leaves Alice's collaboration lists alone,
+    // and the pass that sequences her admission of Bob tells them, so his "not added" state
+    // clears.
+    let mut changes = alice.device.runtime.collaboration_changes();
+    changes.mark_unchanged();
+    alice.device.pass().await;
+    assert!(
+        !changes.has_changed().expect("change signal"),
+        "a quiet pass changes nothing"
+    );
     admit_bob(alice, &bob, target, Capabilities::COMMENT).await;
+    assert!(
+        changes.has_changed().expect("change signal"),
+        "the admission sequenced"
+    );
     let channels = i64::from(held == Held::Channel);
     settle_until(alice, &bob, "the private rows reaching Bob", || async {
         child_enrolls(alice, child, BOB).await
@@ -303,6 +328,26 @@ async fn reaches_only_listed_members(held: Held) {
                 == 1
     })
     .await;
+
+    // Carol stays a project member the child never lists: once Bob is in, her log of the
+    // project still names neither of them, and none of the private rows reach her.
+    for _ in 0..SETTLE_ROUNDS {
+        carol.device.pass().await;
+        alice.device.pass().await;
+    }
+    assert!(!holds(&carol, child).await);
+    assert_parent_log_hides_the_people(&carol, inviter.space(), child, &rows, &[&bob, &carol])
+        .await;
+    for key in keys {
+        assert!(!rows_in(&carol.device, inviter.space(), &[key]).await);
+    }
+    assert_eq!(
+        carol
+            .device
+            .count("chat_conversation_items", &rows.item)
+            .await,
+        0
+    );
 }
 
 #[test]

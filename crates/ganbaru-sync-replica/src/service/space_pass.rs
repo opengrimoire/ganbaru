@@ -1033,6 +1033,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let session = self.session;
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
+        let records_before = head.records;
         state.status.removed = self.removed(&head);
         // A closure the records brought counts before an apply writes it to the derived state.
         state.status.closed = self.closed().await?
@@ -1173,6 +1174,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             if self.turn {
                 outcome.more |= self.compact(state).await?;
             }
+        }
+        // A sequenced or received admission changes who the space admits, which the
+        // collaboration lists show.
+        if read_head(session).await?.records != records_before {
+            self.runtime.note_collaboration_change();
         }
         self.refresh_status(state, exchanged || outcome.applied)
             .await?;

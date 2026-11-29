@@ -1,9 +1,10 @@
 //! Chat write rules with hostile writers: a message speaks for its writer or one of the
 //! writer's published agents, a membership names a person or the writer's own agent, a mention
 //! never names a device-local agent, removing another person's message needs
-//! `manage_channels`, only a member writes their published agents, a timeline row is created
-//! only under a key that commits to its writer, and a personal Chat row never enters a shared
-//! space.
+//! `manage_channels`, as does creating a channel, only a member writes their published agents
+//! and only an agent's owner writes its grants, a timeline row is created only under a key that
+//! commits to its writer, and a personal Chat row, such as a work assignment, never enters a
+//! shared space.
 
 use ganbaru_sync_contracts::chat_agents::published_agent_key;
 use ganbaru_sync_contracts::{AccessLevel, Capabilities, ChangeAction, Field, derived_key};
@@ -11,7 +12,7 @@ use ganbaru_sync_contracts::{AccessLevel, Capabilities, ChangeAction, Field, der
 use super::super::block_on;
 use super::super::notes::{CREATED, EDITED};
 use super::super::people::guest;
-use super::super::projects::project_sql;
+use super::super::projects::{PROJECT, project_sql};
 use super::super::replica::{Replica, committed, forge_changes, quoted, rank, sealed_change};
 use super::{
     AGENT, AUTHORS, CONVERSATION, SALT, conversation_sql, deliver, denied, forger_source, held,
@@ -755,6 +756,30 @@ fn only_the_author_adds_parts_to_a_chat_message() {
 }
 
 #[test]
+fn only_the_author_edits_or_clears_a_chat_message() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut bob_device) = ana_posted(&ana, &bob).await;
+
+        // Bob marks Ana's message edited and clears its current revision; both are hers alone.
+        let item = item_of("ana", &ana);
+        let edit = format!(
+            "UPDATE chat_communication_messages
+             SET current_revision_id = NULL, edited_at = '2027-01-05T00:00:00.000Z'
+             WHERE item_id = {}",
+            quoted(&item)
+        );
+        refused_everywhere(&mut anchor, &mut bob_device, &edit, 10).await;
+        let content = "SELECT coalesce(current_revision_id, '') || ':' || coalesce(edited_at, '')
+             FROM chat_communication_messages";
+        assert_eq!(
+            texts(&mut anchor, content).await,
+            vec![format!("{item}:0:")]
+        );
+    });
+}
+
+#[test]
 fn a_chat_reference_names_only_rows_of_its_space() {
     block_on(async {
         let (ana, bob) = ana_and_bob();
@@ -914,5 +939,118 @@ fn a_chat_message_created_under_another_persons_key_is_held() {
             assert_eq!(texts(target, AUTHORS).await, expected);
         }
         assert_eq!(anchor.domain_dump().await, replica.domain_dump().await);
+    });
+}
+
+#[test]
+fn a_commenter_creates_no_chat_channel_or_conversation() {
+    block_on(async {
+        let author = guest(0x94).public_key().contact_id();
+        let mut anchor = chat_anchor(&[(&author, "human")]).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (_, mut commenter) = member(&mut anchor, 0x94, 1, commenting).await;
+
+        // Creating a channel and its conversation needs `manage_channels`, though the writer may
+        // comment in every channel of the project.
+        let create = format!(
+            "INSERT INTO chat_conversations
+                (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES ('conversation-new', {project}, 'channel', {created}, {created}, {created});
+             INSERT INTO chat_channels
+                (id, project_id, conversation_id, name, created_at, updated_at)
+             VALUES ('channel-new', {project}, 'conversation-new', 'side', {created}, {created});",
+            project = quoted(PROJECT),
+            created = quoted(CREATED),
+        );
+        refused_everywhere(&mut anchor, &mut commenter, &create, 10).await;
+        assert_eq!(
+            texts(&mut anchor, "SELECT id FROM chat_channels ORDER BY id").await,
+            vec!["channel-shared".to_string()]
+        );
+    });
+}
+
+#[test]
+fn a_grantee_raises_no_ceiling_on_the_owners_grant() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (owner, mut owner_device) = member(&mut anchor, 0x95, 1, commenting).await;
+        let (grantee, mut grantee_device) = member(&mut anchor, 0x96, 2, commenting).await;
+        let (owner, grantee) = (
+            owner.public_key().contact_id(),
+            grantee.public_key().contact_id(),
+        );
+        let space = owner_device.ctx.space.to_hex();
+        owner_device
+            .exec(&grant_row_sql(&space, &owner, &agent_of(&owner), &grantee))
+            .await;
+        assert_eq!(seal(&mut owner_device).await.denied_changes, 0);
+        anchor.pull(&mut owner_device).await;
+        grantee_device.pull(&mut anchor).await;
+
+        // Only the agent's owner writes its grants, so the grantee cannot widen the ceiling.
+        let widen = format!(
+            "UPDATE collab_agent_grants SET ceiling = 'ask' WHERE agent_id = {}",
+            quoted(&agent_of(&owner))
+        );
+        refused_everywhere(&mut anchor, &mut grantee_device, &widen, 10).await;
+        let ceilings = "SELECT grantee || ' ' || ceiling FROM collab_agent_grants";
+        assert_eq!(
+            texts(&mut anchor, ceilings).await,
+            vec![format!("{grantee} read")]
+        );
+    });
+}
+
+#[test]
+fn a_work_assignment_for_another_persons_published_agent_is_held() {
+    block_on(async {
+        let author = guest(0x97).public_key().contact_id();
+        let published = agent_of(&guest(0x98).public_key().contact_id());
+        let mut anchor = chat_anchor(&[(&author, "human"), (&published, "ai_agent")]).await;
+        let commenting = AccessLevel::CanComment.capabilities();
+        let (_, mut writer) = member(&mut anchor, 0x97, 1, commenting).await;
+        let item = committed("item-a", &author);
+        writer.exec(&mention_sql(&item, &author, &published)).await;
+        assert_eq!(seal(&mut writer).await.denied_changes, 0);
+        anchor.pull(&mut writer).await;
+
+        // The writer mentions another person's published agent, but only the owner's vault
+        // runs it: a work assignment never enters a shared space, so a forged one is held.
+        let mut source = forger_source(&mut anchor, 2).await;
+        source
+            .exec(&format!(
+                "INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
+                 VALUES ({agent}, 'codex', {created}, {created});
+                 INSERT INTO chat_reply_threads
+                    (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
+                 VALUES ({thread}, {conversation}, {item}, {created}, {created}, {created});
+                 INSERT INTO chat_work_assignments
+                    (id, reply_thread_id, agent_id, triggering_message_item_id,
+                     executing_device_id, model_selection_schema_version, model_selection_data,
+                     instructions, state, created_at, updated_at)
+                 VALUES ('assignment-y', {thread}, {agent}, {item}, 'device-1', 1,
+                         '{{\"providerManagedModel\":false,\"modelId\":\"first\",\"modelOptions\":[]}}', '', 'queued',
+                         {created}, {created});",
+                agent = quoted(&published),
+                conversation = quoted(CONVERSATION),
+                item = quoted(&item),
+                thread = quoted(&thread_of(&item)),
+                created = quoted(CREATED),
+            ))
+            .await;
+        seal(&mut source).await;
+        let change = last_change(&mut source, ASSIGNMENTS_TABLE, "assignment-y").await;
+        let forged = forge_changes(&mut writer, vec![change]).await;
+        let mut target = receiver(&mut anchor, 3).await;
+        assert_eq!(deliver(&mut target, &forged).await, 1);
+        assert_eq!(
+            target
+                .count("SELECT count(*) FROM chat_work_assignments")
+                .await,
+            0
+        );
+        assert_eq!(texts(&mut target, MENTIONS).await, vec![published]);
     });
 }

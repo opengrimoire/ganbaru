@@ -929,3 +929,59 @@ async fn the_owner_founds_no_child_of_a_parent_another_device_anchors() {
         .unwrap();
     assert_eq!(found.err(), Some(ShareBlock::ParentAnchoredElsewhere));
 }
+
+/// A conversation is shared only as a child of the shared project it lives in: a personal one
+/// founds no top-level space, while a personal channel does and a conversation in a shared
+/// project reaches the parent checks.
+#[tokio::test]
+async fn a_personal_conversation_founds_no_space_of_its_own() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, false).await;
+    let root = |kind: ScopeKind, key: &str| ganbaru_sync_contracts::ScopeRoot {
+        kind,
+        key: ganbaru_sync_contracts::RowKey::new(key).unwrap(),
+    };
+    let found = |root: ganbaru_sync_contracts::ScopeRoot| {
+        let pool = pool.clone();
+        async move {
+            founding(&pool, &root, &person(1), ChildSpaces::released(), NOW)
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(
+        found(root(ScopeKind::ChatConversation, "personal-conversation"))
+            .await
+            .err(),
+        Some(ShareBlock::NotShareable)
+    );
+    assert!(
+        matches!(
+            found(root(ScopeKind::ChatChannel, "personal-channel")).await,
+            Ok(None)
+        ),
+        "a personal channel founds a top-level space"
+    );
+    let table = Engine::vault()
+        .manifest()
+        .table_named("chat_conversations")
+        .expect("chat conversations table")
+        .id;
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, 'shared-conversation', ?, 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(space(2).as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        found(root(ScopeKind::ChatConversation, "shared-conversation"))
+            .await
+            .err(),
+        Some(ShareBlock::ParentAnchoredElsewhere),
+        "a conversation in a shared project reaches the parent checks"
+    );
+}

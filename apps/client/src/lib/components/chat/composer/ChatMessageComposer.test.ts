@@ -367,6 +367,9 @@ describe("ChatMessageComposer", () => {
 
   /** Mounts a channel composer with `scheduled` pending and opens its edit from the manage list. */
   async function editScheduledFromList(scheduled: ChatScheduledMessageRead): Promise<HTMLDivElement> {
+    // The composer loads the schedule menu on demand; loading it here keeps a cold transform of
+    // that module out of the wait for the manage list.
+    await import("./ChatMessageScheduleMenu.svelte");
     const destination = `channel:${crypto.randomUUID()}`;
     vi.spyOn(chat, "listScheduledOrganizationalMessages").mockResolvedValue([scheduled]);
     target = document.createElement("div");

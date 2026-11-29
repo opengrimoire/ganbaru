@@ -232,6 +232,75 @@ async fn assert_parent_log_hides_the_people(
     assert_eq!(people, 0, "the child's people never reach the member");
 }
 
+/// The private channel's name, which no device outside the child may learn.
+const SECRET_NAME: &str = "secret-plans";
+
+/// The tables and columns of `device`'s vault database whose stored value, read as text,
+/// contains `needle`, across every table, index shadow, and sync state table.
+async fn columns_holding(device: &Device, needle: &str) -> Vec<String> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(&device.pool)
+    .await
+    .expect("list tables");
+    let mut found = Vec::new();
+    for table in tables {
+        let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+            .bind(&table)
+            .fetch_all(&device.pool)
+            .await
+            .expect("list columns");
+        for column in columns {
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM \"{table}\" WHERE instr(CAST(\"{column}\" AS TEXT), ?) > 0"
+            )))
+            .bind(needle)
+            .fetch_one(&device.pool)
+            .await
+            .unwrap_or_else(|error| panic!("scan {table}.{column}: {error}"));
+            if count > 0 {
+                found.push(format!("{table}.{column}"));
+            }
+        }
+    }
+    found
+}
+
+/// Whether `device` stores any operation of `space`.
+async fn operations_of(device: &Device, space: SpaceId) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(&device.pool)
+        .await
+        .expect("read operations")
+}
+
+/// Asserts that `member`, a project member the child does not list, holds no operation, row,
+/// stored file, or name of the child.
+async fn assert_learns_nothing_of(
+    member: &Person,
+    vault: &str,
+    child: SpaceId,
+    rows: &PrivateRows,
+) {
+    assert_eq!(operations_of(&member.device, child).await, 0);
+    assert!(!rows_in(&member.device, child, &rows.keys()).await);
+    let files = member.device.host.sync_files(vault).expect("sync files");
+    assert!(
+        !files
+            .stored_spaces()
+            .expect("stored spaces")
+            .contains(&child),
+        "the member keeps no files of the child"
+    );
+    assert_eq!(
+        columns_holding(&member.device, SECRET_NAME).await,
+        Vec::<String>::new(),
+        "the private channel's name reaches no member outside it"
+    );
+}
+
 /// A held root founded as a restricted child lands in its own space, never in the project's,
 /// and a project member the child does not list receives none of its rows. Once Alice admits
 /// him, his device enrolls through the project and the rows reach him.
@@ -295,6 +364,13 @@ async fn reaches_only_listed_members(held: Held) {
             .await,
         0
     );
+    if held == Held::Channel {
+        assert!(
+            !columns_holding(&alice.device, SECRET_NAME).await.is_empty(),
+            "the scan finds the name where it is stored"
+        );
+    }
+    assert_learns_nothing_of(&bob, BOB_VAULT, child, &rows).await;
 
     // A pass that stores no new authorization record leaves Alice's collaboration lists alone,
     // and the pass that sequences her admission of Bob tells them, so his "not added" state
@@ -348,6 +424,7 @@ async fn reaches_only_listed_members(held: Held) {
             .await,
         0
     );
+    assert_learns_nothing_of(&carol, CAROL_VAULT, child, &rows).await;
 }
 
 #[test]

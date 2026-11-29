@@ -416,6 +416,77 @@ async fn delegation_refuses_a_fifth_open_child() {
     );
 }
 
+/// A delegated child posts under its local id and runs on this person's authority, so a parent
+/// whose conversation lives in a shared space delegates nothing, and no child or message lands
+/// in the shared timeline.
+#[tokio::test]
+async fn delegation_refuses_a_parent_in_a_shared_conversation() {
+    let pool = pool_with_helper().await;
+    for (id, kind, parent) in [
+        ([1_u8; 16], "personal", None),
+        ([2; 16], "shared", Some([1_u8; 16].to_vec())),
+    ] {
+        sqlx::query(
+            "INSERT INTO sync_spaces
+                (space_id, vault_id, kind, parent_space_id, membership, created_at_ms,
+                 anchor_device_id, local_device_id)
+             VALUES (?, 'vault', ?, ?, 'explicit', 0, 'anchor.desktop', 'anchor.desktop')",
+        )
+        .bind(id.as_slice())
+        .bind(kind)
+        .bind(parent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    delegate(
+        &pool,
+        &Caller::root(),
+        HELPER,
+        &parent_folders(),
+        "personal-1",
+    )
+    .await
+    .expect("the same delegation succeeds while the project is personal");
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', 'project-chat', ?, 'active', 1)",
+    )
+    .bind([2_u8; 16].as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let items_before: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_conversation_items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        delegate(
+            &pool,
+            &Caller::root(),
+            HELPER,
+            &parent_folders(),
+            "shared-1"
+        )
+        .await
+        .unwrap_err(),
+        DelegationRefusal::TargetUnavailable
+    );
+    let children: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_work_assignments WHERE parent_assignment_id = ?",
+    )
+    .bind(PARENT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(children, 1, "only the control delegation created a child");
+    let items_after: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_conversation_items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(items_after, items_before, "no delegation message is posted");
+}
+
 #[tokio::test]
 async fn delegation_refuses_the_caller_a_stranger_and_an_inactive_parent() {
     let pool = pool_with_helper().await;

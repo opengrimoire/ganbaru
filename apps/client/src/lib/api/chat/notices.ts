@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import {
-  readArray,
   readEnum,
   readIdentifier,
   readNullable,
@@ -62,12 +61,22 @@ function readNotice(value: unknown, label: string): ChatPersonalNotice {
 }
 
 /**
- * Validates the result of `chat_list_personal_notices`.
+ * Validates the result of `chat_list_personal_notices`. A malformed entry is logged and dropped, so one hostile
+ * message cannot silence every other notice.
  *
  * @param value The untrusted command result.
+ * @throws When the result is not a list.
  */
 export function parseChatPersonalNotices(value: unknown): ChatPersonalNotice[] {
-  return readArray(value, "Chat personal notices", readNotice);
+  if (!Array.isArray(value)) throw new Error("Chat personal notices must be an array");
+  return value.flatMap((entry: unknown, index) => {
+    try {
+      return [readNotice(entry, `Chat personal notices[${index}]`)];
+    } catch (cause: unknown) {
+      console.warn("Dropped a malformed Chat personal notice", cause);
+      return [];
+    }
+  });
 }
 
 /**

@@ -478,6 +478,8 @@ pub struct AgentAccessView {
     home: AgentAccessHome,
     /// The shared space, for a shared home.
     space_id: Option<String>,
+    /// The name of the item the space shares, `None` when this vault holds none.
+    space_title: Option<String>,
     /// Whether this person holds active access there, which publishing and granting need.
     can_manage: bool,
     published: Vec<PublishedAgentView>,
@@ -498,6 +500,7 @@ pub async fn collaboration_agent_access<R: Runtime>(
         return Ok(AgentAccessView {
             home: AgentAccessHome::Personal,
             space_id: None,
+            space_title: None,
             can_manage: false,
             published: Vec::new(),
             members: Vec::new(),
@@ -507,6 +510,7 @@ pub async fn collaboration_agent_access<R: Runtime>(
         return Ok(AgentAccessView {
             home: AgentAccessHome::Pending,
             space_id: None,
+            space_title: None,
             can_manage: false,
             published: Vec::new(),
             members: Vec::new(),
@@ -591,9 +595,13 @@ pub(super) async fn agent_access(
         })
         .collect();
     let published = agent_grants(pool, own, &space.to_hex()).await?;
+    let space_title = super::scoped::space_title(pool, &space)
+        .await
+        .map_err(CollaborationError::Failed)?;
     Ok(AgentAccessView {
         home: AgentAccessHome::Shared,
         space_id: Some(space.to_hex()),
+        space_title,
         can_manage,
         published,
         members,

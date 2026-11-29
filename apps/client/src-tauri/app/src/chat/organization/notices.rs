@@ -2,9 +2,10 @@
 //! mention, and the recent unread messages of their direct conversations. Notifications are drawn
 //! from this read only, so a channel message that mentions someone else never notifies.
 //!
-//! Only messages in a shared space count. There the author is the one the signed log binds, so a
-//! message whose row claims another author, or that claims the reader to stay quiet, is judged by
-//! who really wrote it. The personal space holds only this person's own writing and their local
+//! Only messages in a shared space count. There the author is the one the signed log binds, since
+//! the scope table in `ganbaru_sync::manifest::scopes` writes messages on behalf of their author,
+//! so a message whose row claims another author, or that claims the reader to stay quiet, is
+//! judged by who really wrote it. The personal space holds only this person's own writing and their local
 //! agents, whose work already reaches them through the review queue.
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -106,7 +107,9 @@ fn window_start(now: DateTime<Utc>) -> String {
 
 /// The live, unread messages since `since` that mention `local_id` or sit at the root of a direct
 /// conversation, newest first. A root message is unread past the conversation cursor and a reply
-/// past its thread cursor, both of which are personal and never leave the person's devices.
+/// past its thread cursor, both of which are personal and never leave the person's devices. A
+/// reply thread belongs to a channel, so a reply in a direct conversation, which only a modified
+/// client writes, is never a candidate.
 async fn notice_candidates(
     pool: &SqlitePool,
     local_id: &str,
@@ -136,6 +139,7 @@ async fn notice_candidates(
            AND item.created_at >= ?2
            AND conversation.archived_at IS NULL
            AND channel.archived_at IS NULL
+           AND (item.reply_thread_id IS NULL OR channel.id IS NOT NULL)
            AND (mentioned
                 OR (conversation.conversation_kind = 'direct_message'
                     AND item.reply_thread_id IS NULL))

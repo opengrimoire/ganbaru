@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PrivateConversation, ScopeMember } from "$lib/api/collaboration";
 import type { ChatMessageRead } from "$lib/chat/contracts";
 import {
+  directReadWait,
   directConversationReach,
   directConversationStanding,
   listedNames,
@@ -276,5 +277,20 @@ describe("direct conversation pages", () => {
     });
     expect(ids(shown.messages)).toEqual(["m0", "m1", "m2", "m3"]);
     expect(shown.previousCursor).toBeNull();
+  });
+});
+
+describe("direct conversation read", () => {
+  it("marks the newest message read only when it is in view in a focused window", () => {
+    expect(directReadWait({ focused: true, latestInView: true })).toBe("none");
+  });
+
+  it("waits for focus to return when the message arrived while the window was away", () => {
+    expect(directReadWait({ focused: false, latestInView: true })).toBe("focus");
+  });
+
+  it("waits for the reader to reach the end when they scrolled up, focused or not", () => {
+    expect(directReadWait({ focused: true, latestInView: false })).toBe("end");
+    expect(directReadWait({ focused: false, latestInView: false })).toBe("end");
   });
 });

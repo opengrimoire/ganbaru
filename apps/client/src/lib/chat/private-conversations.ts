@@ -226,3 +226,19 @@ export function prependDirectConversationPage(
     previousCursor: older.previousCursor,
   };
 }
+
+/** What the newest shown message of a direct conversation waits for before it counts as read. */
+export type DirectReadWait = "none" | "focus" | "end";
+
+/**
+ * Whether the reader has seen the newest shown message of a direct conversation: it must be in view, so a reader
+ * scrolled up through older messages keeps it unread, and the window must have focus, so a message that arrives
+ * unseen still notifies.
+ *
+ * @param view Whether the window has focus and whether the newest message is in view.
+ */
+export function directReadWait(view: { focused: boolean; latestInView: boolean }): DirectReadWait {
+  if (!view.latestInView) return "end";
+  if (!view.focused) return "focus";
+  return "none";
+}

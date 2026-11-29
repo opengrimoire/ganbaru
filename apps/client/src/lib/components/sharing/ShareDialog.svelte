@@ -401,7 +401,7 @@
       </section>
 
       {#if access.sharing === "shared" && AGENT_SCOPE_KINDS.has(kind)}
-        <AgentGrantsPanel place={{ kind: "scope", scope: { kind, rootKey } }} headingClass="menu-label -mx-2" />
+        <AgentGrantsPanel place={{ kind: "scope", scope: { kind, rootKey } }} headingClass="menu-label -mx-2" onBeforeOpenSettings={onClose} />
       {/if}
 
       {#if view.showGeneralAccess}

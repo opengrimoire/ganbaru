@@ -143,6 +143,8 @@ export interface AgentAccess {
   home: AgentAccessHome;
   /** The shared space, for a shared home. */
   spaceId: string | null;
+  /** The name of the item the space shares, null when this vault holds none. */
+  spaceTitle: string | null;
   /** Whether this person holds active access there, which publishing and granting need. */
   canManage: boolean;
   published: PublishedAgent[];
@@ -170,15 +172,16 @@ export function parseAgentAccess(value: unknown): AgentAccess {
   const record = readRecord(value, "agent access");
   const home = readEnum(record.home, AGENT_ACCESS_HOMES, "agent access.home");
   const spaceId = readNullable(record.spaceId, "agent access.spaceId", readIdentifier);
+  const spaceTitle = readNullable(record.spaceTitle, "agent access.spaceTitle", readString);
   const published = parsePublishedAgents(record.published);
   const members = readArray(record.members, "agent access.members", readAccessMember);
   if (members.length > MAX_ACCESS_MEMBERS) throw new Error("agent access.members lists too many people");
   const canManage = readBoolean(record.canManage, "agent access.canManage");
   const consistent = home === "shared"
     ? spaceId !== null
-    : spaceId === null && !canManage && published.length === 0 && members.length === 0;
+    : spaceId === null && spaceTitle === null && !canManage && published.length === 0 && members.length === 0;
   if (!consistent) throw new Error("agent access does not match its home");
-  return { home, spaceId, canManage, published, members };
+  return { home, spaceId, spaceTitle, canManage, published, members };
 }
 
 /** Reads agent access for a channel or a scope. */

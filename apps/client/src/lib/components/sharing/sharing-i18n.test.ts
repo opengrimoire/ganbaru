@@ -121,11 +121,15 @@ describe("shared indicator text", () => {
 describe("agent grants text", () => {
   it.each(catalogs)("describes every grant state in one sentence and labels each control as a phrase in %s", (_language, collaboration) => {
     const grants = collaboration.agentGrants;
-    for (const text of [grants.description, grants.noAgents, grants.notOffered, grants.capReached, ...Object.values(grants.block)]) {
+    for (const text of [grants.description("Garden"), grants.descriptionUnnamed, grants.noAgents, grants.notOffered, grants.capReached, ...Object.values(grants.block)]) {
       expectOneSentence(text);
     }
-    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.rereadFailed, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
+    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.rereadFailed, grants.openSettings, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
       expectPhrase(text);
+    }
+    expect(grants.description("Garden")).toContain("Garden");
+    for (const text of [grants.heading, grants.description("Garden"), grants.descriptionUnnamed, grants.capReached, ...Object.values(grants.standing)]) {
+      expect(text).not.toMatch(/\b(space|espacio)\b/i);
     }
     expectPhrase(grants.allowLabel("Helper"));
     expect(grants.ceilingLabel("Ana", "Helper")).toContain("Ana");

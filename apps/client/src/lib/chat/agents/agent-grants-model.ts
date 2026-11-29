@@ -60,7 +60,7 @@ export interface AgentGrantsAgent {
 /** The editor's whole view. */
 export type AgentGrantsView =
   | { kind: "blocked"; block: AgentGrantsBlock }
-  | { kind: "agents"; spaceId: string; agents: AgentGrantsAgent[]; capReached: boolean };
+  | { kind: "agents"; spaceId: string; spaceTitle: string | null; agents: AgentGrantsAgent[]; capReached: boolean };
 
 function byName(left: { name: string | null }, right: { name: string | null }): number {
   return (left.name ?? "").localeCompare(right.name ?? "");
@@ -147,5 +147,5 @@ export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly 
         candidates: candidatesFor([], access.members),
       }))
       .sort(byName);
-  return { kind: "agents", spaceId: access.spaceId, agents: [...published, ...unpublished], capReached };
+  return { kind: "agents", spaceId: access.spaceId, spaceTitle: access.spaceTitle, agents: [...published, ...unpublished], capReached };
 }

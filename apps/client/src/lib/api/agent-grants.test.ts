@@ -85,6 +85,7 @@ describe("agent access read", () => {
   const shared = {
     home: "shared",
     spaceId: "ab".repeat(16),
+    spaceTitle: "Garden",
     canManage: true,
     published: [agent],
     members: [{ personKey: "key-a", personId: member, name: "Ana", hue: 10, status: "active", isSelf: false }],
@@ -102,12 +103,12 @@ describe("agent access read", () => {
 
   it("reads a personal home that lists nothing", async () => {
     const { parseAgentAccess } = await import("./agent-grants");
-    expect(parseAgentAccess({ home: "personal", spaceId: null, canManage: false, published: [], members: [] }).home).toBe("personal");
+    expect(parseAgentAccess({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }).home).toBe("personal");
   });
 
   it.each([
     ["a shared home without its space", { ...shared, spaceId: null }],
-    ["a pending home that lists agents", { ...shared, home: "pending", spaceId: null, canManage: false, members: [] }],
+    ["a pending home that lists agents", { ...shared, home: "pending", spaceId: null, spaceTitle: null, canManage: false, members: [] }],
     ["a member without a person id", { ...shared, members: [{ ...shared.members[0], personId: "ana" }] }],
     ["an unknown member status", { ...shared, members: [{ ...shared.members[0], status: "left" }] }],
   ])("refuses %s", async (_label, value) => {

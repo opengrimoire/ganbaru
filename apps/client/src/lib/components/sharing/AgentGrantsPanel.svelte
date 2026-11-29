@@ -26,6 +26,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
   import { keyHue } from "./person-color";
 
@@ -39,11 +40,14 @@
     place,
     headingClass,
     quietWhileLoading = false,
+    onBeforeOpenSettings,
   }: {
     place: AgentAccessPlace;
     headingClass: string;
     /** Draws nothing until the first read settles, for a host where most places turn out personal. */
     quietWhileLoading?: boolean;
+    /** Lets a floating host close itself before Settings opens over it. */
+    onBeforeOpenSettings?: () => void;
   } = $props();
 
   const uid = $props.id();
@@ -61,6 +65,7 @@
     | { phase: "failed"; at: string; message: string; run: () => Promise<void> };
 
   const { t } = getLocalization();
+  const launcher = getSettingsLauncher();
   let load = $state.raw<LoadState>({ phase: "loading" });
   let mutation = $state.raw<Mutation>({ phase: "idle" });
   let request = 0;
@@ -172,6 +177,11 @@
     return AGENT_GRANT_CEILINGS.find((ceiling) => ceiling === value) ?? null;
   }
 
+  function openAgentSettings(): void {
+    onBeforeOpenSettings?.();
+    launcher.open("agents");
+  }
+
   function entryName(entry: AgentGrantEntry): string {
     if (entry.everyone) return t("collaboration.agentGrants.everyone");
     return entry.name ?? t("collaboration.share.unknownPerson");
@@ -238,9 +248,12 @@
     <p class="grants-detail">{t(`collaboration.agentGrants.block.${view.block}`)}</p>
   {:else if view !== null && view.kind === "agents"}
     {@const spaceId = view.spaceId}
-    <p class="grants-detail">{t("collaboration.agentGrants.description")}</p>
+    <p class="grants-detail">{view.spaceTitle === null ? t("collaboration.agentGrants.descriptionUnnamed") : t("collaboration.agentGrants.description", view.spaceTitle)}</p>
     {#if view.agents.length === 0}
-      <p class="grants-detail">{t("collaboration.agentGrants.noAgents")}</p>
+      <p class="grants-detail">
+        <span>{t("collaboration.agentGrants.noAgents")}</span>
+        <button type="button" class="grants-link" onclick={openAgentSettings}>{t("collaboration.agentGrants.openSettings")}</button>
+      </p>
     {/if}
     <ul class="grid gap-3">
       {#each view.agents as agent (agent.agentId)}
@@ -250,7 +263,7 @@
             <span class="grants-name" dir="auto">{agent.name}</span>
             <span class="grants-detail shrink-0">{agent.providerLabel}</span>
           </div>
-          {#if !agent.published}
+          {#if agent.grants.length === 0}
             <p class="grants-detail">{t("collaboration.agentGrants.notOffered")}</p>
           {/if}
           {#if agent.grants.length > 0}
@@ -292,6 +305,7 @@
                     ><X size={14} /></button>
                     </div>
                   </div>
+                  <p class="grants-detail">{t(`chat.agentAccess.descriptions.${entry.ceiling}`)}</p>
                   {@render failureAt(at)}
                 </li>
               {/each}
@@ -326,6 +340,8 @@
 
 <style>
   .grants-detail { margin: 0; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; overflow-wrap: anywhere; }
+  .grants-link { margin-inline-start: 0.25rem; color: var(--foreground); font-weight: 500; text-underline-offset: 2px; }
+  .grants-link:hover { text-decoration: underline; }
   .grants-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .grants-person { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grant-row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-block: 0.2rem; }

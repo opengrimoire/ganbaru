@@ -310,6 +310,46 @@ fn a_mention_in_a_reply_thread_is_read_by_the_thread_cursor() {
 }
 
 #[test]
+fn a_reply_thread_in_a_direct_conversation_is_never_a_candidate() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        insert(
+            &pool,
+            Message {
+                item: "item:root",
+                conversation: "conversation:direct",
+                author: LOCAL,
+                ..Message::default()
+            },
+        )
+        .await;
+        // Only a modified client writes a reply thread into a direct conversation.
+        sqlx::raw_sql(
+            "INSERT INTO chat_reply_threads
+                (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
+             VALUES ('reply-thread:direct', 'conversation:direct', 'item:root',
+                     '2026-08-04T12:00:00.000Z', '2026-08-04T12:00:00.000Z',
+                     '2026-08-04T12:00:00.000Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert(
+            &pool,
+            Message {
+                item: "item:hostile",
+                conversation: "conversation:direct",
+                thread: Some("reply-thread:direct"),
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+        )
+        .await;
+        assert!(candidate_items(&pool).await.is_empty());
+    });
+}
+
+#[test]
 fn a_personal_space_message_is_never_a_notice() {
     tauri::async_runtime::block_on(async {
         let pool = seeded_pool().await;

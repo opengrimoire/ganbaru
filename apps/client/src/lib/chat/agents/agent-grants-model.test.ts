@@ -22,6 +22,7 @@ function shared(overrides: Partial<AgentAccess> = {}): AgentAccess {
   return {
     home: "shared",
     spaceId: "ab".repeat(16),
+    spaceTitle: "Garden",
     canManage: true,
     published: [],
     members: [member("s", { isSelf: true }), member("b"), member("a")],
@@ -31,9 +32,9 @@ function shared(overrides: Partial<AgentAccess> = {}): AgentAccess {
 
 describe("agent grants view", () => {
   it("says why nothing is granted in the personal space, a space still binding, or without active access", () => {
-    expect(buildAgentGrantsView({ home: "personal", spaceId: null, canManage: false, published: [], members: [] }, [local("x")]))
+    expect(buildAgentGrantsView({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }, [local("x")]))
       .toEqual({ kind: "blocked", block: "personal" });
-    expect(buildAgentGrantsView({ home: "pending", spaceId: null, canManage: false, published: [], members: [] }, []))
+    expect(buildAgentGrantsView({ home: "pending", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }, []))
       .toEqual({ kind: "blocked", block: "pending" });
     expect(buildAgentGrantsView(shared({ canManage: false }), [local("x")])).toEqual({ kind: "blocked", block: "notMember" });
   });

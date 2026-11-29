@@ -439,6 +439,15 @@ async fn delegation_refuses_a_parent_in_a_shared_conversation() {
         .await
         .unwrap();
     }
+    delegate(
+        &pool,
+        &Caller::root(),
+        HELPER,
+        &parent_folders(),
+        "personal-1",
+    )
+    .await
+    .expect("the same delegation succeeds while the project is personal");
     sqlx::query(
         "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
          VALUES ('project', 'project-chat', ?, 'active', 1)",
@@ -470,7 +479,7 @@ async fn delegation_refuses_a_parent_in_a_shared_conversation() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(children, 0);
+    assert_eq!(children, 1, "only the control delegation created a child");
     let items_after: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_conversation_items")
         .fetch_one(&pool)
         .await

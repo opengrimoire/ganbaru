@@ -51,6 +51,25 @@
     }
   }
 
+  /**
+   * Reads the mailbox after a collaboration change. A settled view stays on screen while the read runs, so a change
+   * from the inbox never clears a typed code or a failure notice; a view without an answer yet reads as usual.
+   */
+  async function refresh(): Promise<void> {
+    const token = ++tokens;
+    const started = dispatch({ type: "refresh", token });
+    const background = "refreshing" in started && started.refreshing === token;
+    const foreground = started.phase === "loading" && started.token === token;
+    if (!background && !foreground) return;
+    try {
+      const mailbox = await loadPersonMailbox();
+      dispatch(background ? { type: "refreshSucceeded", token, mailbox } : { type: "readSucceeded", token, mailbox });
+    } catch (cause: unknown) {
+      console.warn("person mailbox could not be read", cause);
+      dispatch(background ? { type: "refreshFailed", token } : { type: "readFailed", token, error: errorCode(cause) });
+    }
+  }
+
   /** Creates the mailbox with `entered`, then reads it, since the command returns nothing. */
   async function create(entered: string): Promise<void> {
     const token = ++tokens;
@@ -95,7 +114,7 @@
     void read();
     let stop: (() => void) | null = null;
     let unmounted = false;
-    onCollaborationChanged(() => { void read(); })
+    onCollaborationChanged(() => { void refresh(); })
       .then((unlisten) => {
         if (unmounted) unlisten();
         else stop = unlisten;

@@ -2,21 +2,27 @@ import type { CollaborationErrorCode, PersonMailboxStatus } from "$lib/api/colla
 
 /**
  * The person mailbox setup on this desktop: reading whether a mailbox exists, then creating one from a relay setup
- * code. A create failure keeps the code it was sent with so a retry repeats the same request.
+ * code. A create failure keeps the code it was sent with so a retry repeats the same request. The settled phases
+ * carry the token of a background refresh in `refreshing`, so a change event checks the mailbox again without
+ * replacing what the person sees or types.
  */
 export type MailboxSetupState =
   | { phase: "loading"; token: number }
   | { phase: "loadFailed"; error: CollaborationErrorCode }
-  | { phase: "none" }
+  | { phase: "none"; refreshing: number | null }
   | { phase: "creating"; token: number; code: string }
-  | { phase: "createFailed"; code: string; error: CollaborationErrorCode }
-  | { phase: "exists"; relayAddress: string };
+  | { phase: "createFailed"; code: string; error: CollaborationErrorCode; refreshing: number | null }
+  | { phase: "exists"; relayAddress: string; refreshing: number | null };
 
 export type MailboxSetupEvent =
-  /** A read of the mailbox started. Ignored while a create runs, whose own end reads again. */
+  /** The person asked to read the mailbox again. Ignored while a create runs, whose own end reads again. */
   | { type: "read"; token: number }
   | { type: "readSucceeded"; token: number; mailbox: PersonMailboxStatus | null }
   | { type: "readFailed"; token: number; error: CollaborationErrorCode }
+  /** Something in collaboration changed; the mailbox is read in the background, keeping the current view. */
+  | { type: "refresh"; token: number }
+  | { type: "refreshSucceeded"; token: number; mailbox: PersonMailboxStatus | null }
+  | { type: "refreshFailed"; token: number }
   /** The person asked to create a mailbox with `code`; accepted only while none exists and nothing runs. */
   | { type: "create"; token: number; code: string }
   /** The create finished; the mailbox is read again under `readToken` because the command returns nothing. */
@@ -27,6 +33,25 @@ export const INITIAL_MAILBOX_SETUP: MailboxSetupState = { phase: "loading", toke
 
 /** What a retry after a create failure does: create again with the held code, read the mailbox again, or nothing. */
 export type MailboxRetry = "create" | "read" | "none";
+
+type SettledState = Extract<MailboxSetupState, { refreshing: number | null }>;
+
+function isSettled(state: MailboxSetupState): state is SettledState {
+  return state.phase === "none" || state.phase === "createFailed" || state.phase === "exists";
+}
+
+function settledFromRead(mailbox: PersonMailboxStatus | null): MailboxSetupState {
+  return mailbox === null ? { phase: "none", refreshing: null } : { phase: "exists", relayAddress: mailbox.relayAddress, refreshing: null };
+}
+
+/**
+ * The view a background refresh settles into. A mailbox that appeared or disappeared replaces the view; an unchanged
+ * answer keeps the form, its failure notice, and the relay line as they are.
+ */
+function settledFromRefresh(state: SettledState, mailbox: PersonMailboxStatus | null): MailboxSetupState {
+  if (mailbox === null) return state.phase === "exists" ? { phase: "none", refreshing: null } : { ...state, refreshing: null };
+  return { phase: "exists", relayAddress: mailbox.relayAddress, refreshing: null };
+}
 
 /**
  * Apply one event. An ignored event, such as a late result for an older request or a start the current phase does
@@ -39,10 +64,20 @@ export function transitionMailboxSetup(state: MailboxSetupState, event: MailboxS
       return { phase: "loading", token: event.token };
     case "readSucceeded":
       if (state.phase !== "loading" || state.token !== event.token) return state;
-      return event.mailbox === null ? { phase: "none" } : { phase: "exists", relayAddress: event.mailbox.relayAddress };
+      return settledFromRead(event.mailbox);
     case "readFailed":
       if (state.phase !== "loading" || state.token !== event.token) return state;
       return { phase: "loadFailed", error: event.error };
+    case "refresh":
+      if (state.phase === "loading" || state.phase === "loadFailed") return { phase: "loading", token: event.token };
+      if (!isSettled(state)) return state;
+      return { ...state, refreshing: event.token };
+    case "refreshSucceeded":
+      if (!isSettled(state) || state.refreshing !== event.token) return state;
+      return settledFromRefresh(state, event.mailbox);
+    case "refreshFailed":
+      if (!isSettled(state) || state.refreshing !== event.token) return state;
+      return { ...state, refreshing: null };
     case "create": {
       const code = event.code.trim();
       if ((state.phase !== "none" && state.phase !== "createFailed") || code.length === 0) return state;
@@ -53,7 +88,7 @@ export function transitionMailboxSetup(state: MailboxSetupState, event: MailboxS
       return { phase: "loading", token: event.readToken };
     case "createFailed":
       if (state.phase !== "creating" || state.token !== event.token) return state;
-      return { phase: "createFailed", code: state.code, error: event.error };
+      return { phase: "createFailed", code: state.code, error: event.error, refreshing: null };
   }
 }
 

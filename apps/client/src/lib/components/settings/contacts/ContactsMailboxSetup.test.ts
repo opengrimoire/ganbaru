@@ -168,6 +168,49 @@ describe("ContactsMailboxSetup", () => {
     expect(target.textContent).toContain(`Invitations go through ${RELAY}`);
   });
 
+  it("keeps the typed code and its field while a change event checks the mailbox again", async () => {
+    let answer: (mailbox: PersonMailboxStatus | null) => void = () => undefined;
+    await mountSetup();
+    enterCode(CODE);
+    const field = codeInput();
+    api.loadPersonMailbox.mockReturnValueOnce(new Promise((done) => { answer = done; }));
+    api.changed?.();
+    flushSync();
+    expect(target.textContent).not.toContain("Checking");
+    expect(codeInput()).toBe(field);
+    answer(null);
+    await settle();
+    expect(codeInput()).toBe(field);
+    expect(codeInput().value).toBe(CODE);
+    expect(createButton().disabled).toBe(false);
+  });
+
+  it("keeps a create failure on screen through a change event", async () => {
+    api.createPersonMailbox.mockRejectedValue(new CollaborationError("relay_unavailable", "connection refused"));
+    await mountSetup();
+    enterCode(CODE);
+    submitForm();
+    await settle();
+    api.changed?.();
+    await settle();
+    expect(target.querySelector("form [role=alert]")?.textContent).toContain("Couldn't create the mailbox on that relay");
+    expect(retryButton()).not.toBeNull();
+  });
+
+  it("keeps the relay line through a change event and follows a mailbox that went away", async () => {
+    api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
+    await mountSetup();
+    const line = target.querySelector("[role=status]");
+    api.loadPersonMailbox.mockRejectedValueOnce(new CollaborationError("failed", "database locked"));
+    api.changed?.();
+    await settle();
+    expect(target.querySelector("[role=status]")).toBe(line);
+    api.loadPersonMailbox.mockResolvedValue(null);
+    api.changed?.();
+    await settle();
+    expect(target.querySelector("form")).not.toBeNull();
+  });
+
   it("shows a failed read in place with a retry", async () => {
     api.loadPersonMailbox.mockRejectedValueOnce(new CollaborationError("failed", "database locked"));
     await mountSetup();

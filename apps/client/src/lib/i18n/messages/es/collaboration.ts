@@ -22,7 +22,7 @@ export const collaboration = {
     finishing: "Terminando de compartir",
     finishStalled: "No se terminó de compartir",
     anchoredElsewhere: "Invita personas desde la computadora que compartió esto",
-    openContacts: "Abrir Contactos",
+    setUpInvitations: "Configurar invitaciones",
     thisItem: {
       project: "este proyecto",
       notes_folder: "esta carpeta",
@@ -201,7 +201,7 @@ export const collaboration = {
       not_shareable: "Este elemento no se puede compartir",
       not_shared: "Este elemento no está compartido",
       not_permitted: "No tienes permiso para hacer esto",
-      no_mailbox: "Primero activa las invitaciones en Contactos",
+      no_mailbox: "Primero configura las invitaciones en Contactos",
       has_child_spaces: "Primero deja de compartir lo que está dentro",
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
       child_spaces_closed: "Esto ya está compartido con todos en el elemento superior",

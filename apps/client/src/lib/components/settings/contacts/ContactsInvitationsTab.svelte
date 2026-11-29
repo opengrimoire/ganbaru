@@ -5,6 +5,7 @@
   import type { TransferOffer } from "$lib/api/collaboration";
   import ContactsEmptyState from "$lib/components/contacts/ContactsEmptyState.svelte";
   import ContactsHeadingAction from "$lib/components/contacts/ContactsHeadingAction.svelte";
+  import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ApprovalRow from "$lib/components/invitations/ApprovalRow.svelte";
   import InvitationRowView from "$lib/components/invitations/InvitationRowView.svelte";
@@ -36,7 +37,8 @@
   /**
    * The invitations inbox. Received holds new invitations, what is shared with you, ownership offers, and the codes you
    * entered that wait for approval; Sent holds the people who used your codes and the ownership offers you made. Each
-   * toggle counts what waits on it, and every failure shows on the row it belongs to.
+   * toggle counts what waits on it, and every failure shows on the row it belongs to. On a computer, the mailbox setup
+   * that invitations need sits above the inbox.
    */
   type Direction = InboxDirection;
 
@@ -214,6 +216,10 @@
 {#snippet unreadMark(key: string)}
   {#if invitations.isUnread(key)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
 {/snippet}
+
+{#if desktopActions}
+  <ContactsMailboxSetup />
+{/if}
 
 <section class="inbox flex flex-col gap-4" bind:this={inbox}>
   <div class="flex items-center gap-2 px-1">

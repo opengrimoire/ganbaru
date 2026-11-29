@@ -216,7 +216,7 @@
     {#if rowError}<Notice class="text-panel-detail" message={rowError} copy={false} />{/if}
 
     {#if grantsPanel.phase === "ready"}
-      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} headingClass="text-panel-detail font-medium text-muted-foreground" />
+      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} headingClass="text-panel-detail font-medium text-muted-foreground" quietWhileLoading />
     {:else if grantsPanel.phase === "failed"}
       <Notice class="text-panel-detail" message={t("collaboration.agentGrants.loadFailed")} onRetry={loadGrantsPanel} copy={false} />
     {/if}

@@ -364,6 +364,7 @@ export const collaboration = {
     description: "People with access can ask your agents for work in everything this space shares, up to the level you allow.",
     loading: "Loading agent access",
     loadFailed: "Couldn't load agent access",
+    rereadFailed: "Couldn't refresh agent access",
     block: {
       pending: "You can let others ask your agents once sharing finishes.",
       notMember: "Only people with access can let others ask their agents here.",

@@ -366,6 +366,7 @@ export const collaboration = {
     description: "Las personas con acceso pueden pedir trabajo a tus agentes en todo lo que comparte este espacio, hasta el nivel que permitas.",
     loading: "Cargando acceso de agentes",
     loadFailed: "No se pudo cargar el acceso de agentes",
+    rereadFailed: "No se pudo actualizar el acceso de agentes",
     block: {
       pending: "Podrás dejar que otros pidan trabajo a tus agentes cuando termine de compartirse.",
       notMember: "Solo las personas con acceso pueden dejar que otros pidan trabajo a sus agentes aquí.",

@@ -35,14 +35,23 @@
    * grant to an agent publishes it into the space. Every read and change shows its error with a retry in place. A
    * channel or item in the personal space draws nothing, since nobody else could be granted there.
    */
-  let { place, headingClass }: { place: AgentAccessPlace; headingClass: string } = $props();
+  let {
+    place,
+    headingClass,
+    quietWhileLoading = false,
+  }: {
+    place: AgentAccessPlace;
+    headingClass: string;
+    /** Draws nothing until the first read settles, for a host where most places turn out personal. */
+    quietWhileLoading?: boolean;
+  } = $props();
 
   const uid = $props.id();
   const headingId = `agent-grants-${uid}`;
 
   type LoadState =
     | { phase: "loading" }
-    | { phase: "loaded"; access: AgentAccess; local: LocalAgentChoice[] }
+    | { phase: "loaded"; access: AgentAccess; local: LocalAgentChoice[]; rereadFailed: boolean }
     | { phase: "failed"; message: string };
 
   /** One change and where it was asked from, kept on failure so its retry runs the same change again. */
@@ -55,6 +64,8 @@
   let load = $state.raw<LoadState>({ phase: "loading" });
   let mutation = $state.raw<Mutation>({ phase: "idle" });
   let request = 0;
+  /** This device's agents, read once per mount; a collaboration change does not alter them. */
+  let localAgents: LocalAgentChoice[] | null = null;
 
   const view = $derived(load.phase === "loaded" ? buildAgentGrantsView(load.access, load.local) : null);
   const ceilingOptions = $derived(AGENT_GRANT_CEILINGS.map((ceiling) => ({ value: ceiling, label: t(`chat.agentAccess.levels.${ceiling}`) })));
@@ -64,17 +75,29 @@
     return right.kind === "scope" && left.scope.kind === right.scope.kind && left.scope.rootKey === right.scope.rootKey;
   }
 
+  /** Provider family names by id, best effort: an agent of an unnamed family shows its family id. */
+  async function readFamilyNames(): Promise<Map<string, string>> {
+    try {
+      const settings = await readChatSettings();
+      return new Map(settings.providerFamilies.map((family) => [family.familyId, family.displayName]));
+    } catch (cause: unknown) {
+      console.error("Read provider family names failed", cause);
+      return new Map();
+    }
+  }
+
   /** This device's agents that can be published: not archived and not removed from Settings. */
   async function readLocalAgents(): Promise<LocalAgentChoice[]> {
-    const [agents, settings] = await Promise.all([listChatAgents(false), readChatSettings()]);
-    const families = new Map(settings.providerFamilies.map((family) => [family.familyId, family.displayName]));
-    return agents
+    if (localAgents !== null) return localAgents;
+    const [agents, families] = await Promise.all([listChatAgents(false), readFamilyNames()]);
+    localAgents = agents
       .filter((agent) => agent.participant.archivedAt === null && agent.hiddenAt === null)
       .map((agent) => ({
         agentId: agent.participant.id,
         name: agent.participant.displayName,
         providerLabel: families.get(agent.providerFamilyId) ?? agent.providerFamilyId,
       }));
+    return localAgents;
   }
 
   async function read(target: AgentAccessPlace): Promise<void> {
@@ -82,11 +105,13 @@
     try {
       const [access, local] = await Promise.all([loadAgentAccess(target), readLocalAgents()]);
       if (current !== request || !samePlace(target, place)) return;
-      load = { phase: "loaded", access, local };
+      load = { phase: "loaded", access, local, rereadFailed: false };
     } catch (cause: unknown) {
       if (current !== request) return;
       console.error("Read agent access failed", cause);
-      if (load.phase !== "loaded") load = { phase: "failed", message: t("collaboration.agentGrants.loadFailed") };
+      load = load.phase === "loaded"
+        ? { ...load, rereadFailed: true }
+        : { phase: "failed", message: t("collaboration.agentGrants.loadFailed") };
     }
   }
 
@@ -194,9 +219,12 @@
   {/if}
 {/snippet}
 
-{#if !(view !== null && view.kind === "blocked" && view.block === "personal")}
+{#if !(view !== null && view.kind === "blocked" && view.block === "personal") && !(quietWhileLoading && load.phase === "loading")}
 <section class="grid gap-2" aria-labelledby={headingId} aria-busy={load.phase === "loading" || mutation.phase === "running"}>
   <h3 id={headingId} class={headingClass}>{t("collaboration.agentGrants.heading")}</h3>
+  {#if load.phase === "loaded" && load.rereadFailed}
+    <Notice class="text-panel-detail" message={t("collaboration.agentGrants.rereadFailed")} onRetry={() => read(place)} retryLabel={t("collaboration.share.retry")} copy={false} />
+  {/if}
   {#if load.phase === "loading"}
     <Loading layout="rows" rows={2} label={t("collaboration.agentGrants.loading")} />
   {:else if load.phase === "failed"}
@@ -233,10 +261,11 @@
                     {:else}
                       <SharePersonAvatar personKey={entry.requestGrantee} {name} hue={entry.hue} size={22} />
                     {/if}
-                    <div class="grid min-w-0 flex-1">
+                    <div class="grant-person">
                       <span class="grants-person" dir="auto">{name}</span>
                       {#if standing !== null}<span class="grants-detail">{standing}</span>{/if}
                     </div>
+                    <div class="grant-controls">
                     {#if mutation.phase === "running" && mutation.at === at}<Loading layout="inline" delay={0} />{/if}
                     <Select
                       inline
@@ -256,6 +285,7 @@
                       disabled={mutation.phase === "running"}
                       onclick={() => revoke(spaceId, agent, entry)}
                     ><X size={14} /></button>
+                    </div>
                   </div>
                   {@render failureAt(at)}
                 </li>
@@ -293,7 +323,9 @@
   .grants-detail { margin: 0; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; overflow-wrap: anywhere; }
   .grants-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .grants-person { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .grant-row { display: flex; min-width: 0; align-items: center; gap: 0.5rem; padding-block: 0.2rem; }
+  .grant-row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-block: 0.2rem; }
+  .grant-person { display: grid; min-width: 0; flex: 1 1 7rem; }
+  .grant-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 0.25rem; margin-inline-start: auto; }
   .grant-everyone { display: grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); }
   .grant-revoke { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--floating-item-radius); color: var(--muted-foreground); }
   .grant-revoke:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }

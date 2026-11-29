@@ -124,7 +124,7 @@ describe("agent grants text", () => {
     for (const text of [grants.description, grants.noAgents, grants.notOffered, grants.capReached, ...Object.values(grants.block)]) {
       expectOneSentence(text);
     }
-    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
+    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.rereadFailed, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
       expectPhrase(text);
     }
     expectPhrase(grants.allowLabel("Helper"));

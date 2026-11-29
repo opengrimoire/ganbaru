@@ -926,7 +926,7 @@ fn next_random(state: &mut u64) -> u64 {
 
 #[test]
 fn malformed_cards_are_refused_and_accepted_cards_are_canonical() {
-    let key = PersonKeyPair::generate().unwrap().1;
+    let key = PersonKeyPair::from_seed(&[0x2c; 32]).unwrap();
     let card = ContactCard {
         mailbox: Some(sample_mailbox()),
         ..sample_card(&key)
@@ -972,7 +972,7 @@ fn malformed_cards_are_refused_and_accepted_cards_are_canonical() {
 
 #[test]
 fn malformed_card_text_relay_addresses_and_trust_names_are_refused() {
-    let key = PersonKeyPair::generate().unwrap().1;
+    let key = PersonKeyPair::from_seed(&[0x2d; 32]).unwrap();
     let text = encode_card_text(&sign_card(&sample_card(&key), &key).unwrap().bytes);
     let encoded = text.strip_prefix(CARD_TEXT_PREFIX).unwrap();
     for hostile in [

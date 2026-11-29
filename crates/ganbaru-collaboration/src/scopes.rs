@@ -1,13 +1,16 @@
 //! The scope kinds that may be shared.
 //!
 //! A kind joins the list only when its domain is ready to replicate inside a shared space. A
-//! release build shares Notes pages and projects: a forged Create of a comment, thread,
-//! suggestion, or task history row under another person's key is held, since the row's key
-//! commits to its creator, and a project share keeps external working folders, reminders, and
-//! the Focus playlist, environment, and blocker choices personal. Notes folders stay closed,
-//! because a folder row references its project, which a folder share does not carry, and Chat
-//! channels and conversations wait for their own milestone. Both the command layer that creates
-//! an invitation and the acceptance of a received one check the same list.
+//! release build shares Notes pages, projects, Chat channels, and Chat conversations: a forged
+//! Create of a comment, thread, suggestion, task history row, or Chat timeline row under another
+//! person's key is held, since the row's key commits to its creator, and a project share keeps
+//! external working folders, reminders, and the Focus playlist, environment, and blocker choices
+//! personal. A Chat share carries the timeline, memberships, and published agents with their
+//! grants, while agent instructions, work assignments, remembered approvals, and executing state
+//! stay personal; a private channel or direct conversation holds its rows in a child space that
+//! reaches only the people it lists. Notes folders stay closed, because a folder row references
+//! its project, which a folder share does not carry. Both the command layer that creates an
+//! invitation and the acceptance of a received one check the same list.
 
 use ganbaru_sync_contracts::ScopeKind;
 
@@ -17,8 +20,12 @@ compile_error!(
 );
 
 /// The scope kinds a release build may share.
-pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] =
-    &[ScopeKind::NotesPage, ScopeKind::Project];
+pub const RELEASED_SHAREABLE_SCOPE_KINDS: &[ScopeKind] = &[
+    ScopeKind::NotesPage,
+    ScopeKind::Project,
+    ScopeKind::ChatChannel,
+    ScopeKind::ChatConversation,
+];
 
 /// The scope kinds this build offers and accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,14 +174,19 @@ mod tests {
     }
 
     #[test]
-    fn a_release_shares_notes_pages_and_projects_alone() {
+    fn a_release_shares_notes_pages_projects_and_chat_alone() {
         let released = ShareableScopes::released();
         for kind in ScopeKind::ALL {
             assert_eq!(
                 released.allows(kind),
-                matches!(kind, ScopeKind::NotesPage | ScopeKind::Project),
-                "{kind:?}: a folder references its project, which a folder share does not carry, \
-                 and the Chat kinds wait for their milestone"
+                matches!(
+                    kind,
+                    ScopeKind::NotesPage
+                        | ScopeKind::Project
+                        | ScopeKind::ChatChannel
+                        | ScopeKind::ChatConversation
+                ),
+                "{kind:?}: a folder references its project, which a folder share does not carry"
             );
         }
     }

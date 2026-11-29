@@ -550,7 +550,13 @@ fn only_released_scope_kinds_are_shareable() {
     for kind in ScopeKind::ALL {
         assert_eq!(
             released.allows(kind),
-            matches!(kind, ScopeKind::NotesPage | ScopeKind::Project),
+            matches!(
+                kind,
+                ScopeKind::NotesPage
+                    | ScopeKind::Project
+                    | ScopeKind::ChatChannel
+                    | ScopeKind::ChatConversation
+            ),
             "{kind:?}"
         );
     }
@@ -578,9 +584,21 @@ fn only_released_scope_kinds_are_shareable() {
         .expect("a release accepts a project invitation");
 
     for (kind, root) in [
-        (ScopeKind::NotesFolder, "folder-1"),
         (ScopeKind::ChatChannel, "channel-1"),
+        (ScopeKind::ChatConversation, "conversation-1"),
     ] {
+        let mut world = World::new();
+        world.charter = shared_charter(&world.owner, &world.owner_device, kind, root);
+        world.scopes = released.clone();
+        let issued = world.issue();
+        issued
+            .invitation
+            .check_received(&world.guest.public_key(), &released, NOW)
+            .unwrap_or_else(|error| panic!("a release accepts a {kind:?} invitation: {error:?}"));
+    }
+
+    let (kind, root) = (ScopeKind::NotesFolder, "folder-1");
+    {
         let mut world = World::new();
         world.charter = shared_charter(&world.owner, &world.owner_device, kind, root);
         let refused = world.ledger.issue(

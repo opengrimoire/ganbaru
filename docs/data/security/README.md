@@ -51,7 +51,7 @@ These documents record rationale and policy. Exact capabilities, CSP directives,
 
 - [Supply chain](supply-chain.md): dependencies, CI, releases, copied code, and contributor rules.
 - [Application boundaries](application-boundaries.md): Tauri capabilities, CSP, native I/O, imports, assets, Notes, overlays, and loopback services.
-- [Collaboration security](collaboration.md): invitations, acceptances, invitation codes, mailbox contact messages, and their trust and replay limits.
+- [Collaboration security](collaboration.md): the threat model and invariants for sharing with other people, invitations, acceptances, invitation codes, mailbox contact messages, and known limits.
 - [Chat security](chat.md): provider processes, working folders, terminals, attachments, previews, checkpoints, and internal host tools.
 - [Network and privacy](network-and-privacy.md): telemetry, current and planned network flows, local encryption, sync encryption, and data minimization.
 - [Unsafe Rust](unsafe-rust.md): first-party unsafe-code policy and the reviewed native and FFI boundary inventory.

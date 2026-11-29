@@ -21,7 +21,9 @@ use crate::manifest::vault::chat::{
     ASSIGNMENTS_TABLE, ITEMS_TABLE, MEMBERSHIP_KEY_PREFIX, MEMBERSHIPS_TABLE, MESSAGES_TABLE,
     REPLY_THREAD_KEY_PREFIX,
 };
-use crate::manifest::vault::collaboration::{AGENT_KEY_PREFIX, AGENTS_TABLE};
+use crate::manifest::vault::collaboration::{
+    AGENT_KEY_PREFIX, AGENTS_TABLE, GRANT_KEY_PREFIX, GRANTS_TABLE,
+};
 use crate::test_support;
 
 /// The local agent every person in these tests publishes.
@@ -107,6 +109,24 @@ fn agent_row_sql(space: &str, person: &str, agent: &str) -> String {
         key = quoted(key.as_str()),
     )
 }
+
+/// SQL granting `grantee` the use of the agent `agent` of `person` in the space with id `space`.
+fn grant_row_sql(space: &str, person: &str, agent: &str, grantee: &str) -> String {
+    let key = derived_key(GRANT_KEY_PREFIX, &[space, person, agent, grantee]).unwrap();
+    format!(
+        "INSERT INTO collab_agent_grants
+            (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
+         VALUES ({space}, {person}, {agent}, {grantee}, 'read', 0, {key});",
+        space = quoted(space),
+        person = quoted(person),
+        agent = quoted(agent),
+        grantee = quoted(grantee),
+        key = quoted(key.as_str()),
+    )
+}
+
+const GRANTS: &str = "SELECT agent_id || ' ' || grantee FROM collab_agent_grants
+     ORDER BY agent_id, grantee";
 
 const MEMBERS: &str = "SELECT participant_id FROM chat_conversation_memberships
      ORDER BY participant_id";
@@ -314,6 +334,68 @@ fn only_a_member_publishes_their_chat_agents_in_a_space() {
         let mut target = receiver(&mut anchor, 3).await;
         assert_eq!(deliver(&mut target, &forged).await, 1);
         assert_eq!(texts(&mut target, PUBLISHED).await, vec![agent_of(&own)]);
+    });
+}
+
+#[test]
+fn only_an_agents_owner_grants_its_use_in_a_space() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, SALT).await;
+        let viewing = AccessLevel::CanView.capabilities();
+        let (holder, mut replica) = member(&mut anchor, 0x6d, 1, viewing).await;
+        let own = holder.public_key().contact_id();
+        let other = guest(0x6e).public_key().contact_id();
+        let space = replica.ctx.space.to_hex();
+
+        // A member grants their own agent, never another person's.
+        replica
+            .exec(&grant_row_sql(&space, &own, &agent_of(&own), &other))
+            .await;
+        replica
+            .exec(&grant_row_sql(&space, &other, &agent_of(&other), &own))
+            .await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (1, 1));
+        anchor.pull(&mut replica).await;
+        let granted = format!("{} {other}", agent_of(&own));
+        assert_eq!(texts(&mut anchor, GRANTS).await, vec![granted.clone()]);
+
+        // The table refuses a grant of someone else's agent, a grant to the owner, and own.
+        assert!(
+            !replica
+                .try_exec(&grant_row_sql(&space, &own, &agent_of(&other), &other))
+                .await
+        );
+        assert!(
+            !replica
+                .try_exec(&grant_row_sql(&space, &own, &agent_of(&own), &own))
+                .await
+        );
+        let own_ceiling =
+            grant_row_sql(&space, &own, &agent_of(&own), "everyone").replace("'read'", "'own'");
+        assert!(!replica.try_exec(&own_ceiling).await);
+
+        // Forged by someone else, the other person's grant is held.
+        let mut source = forger_source(&mut anchor, 2).await;
+        source
+            .exec(&grant_row_sql(
+                &space,
+                &other,
+                &agent_of(&other),
+                "everyone",
+            ))
+            .await;
+        seal(&mut source).await;
+        let key = derived_key(
+            GRANT_KEY_PREFIX,
+            &[&space, &other, &agent_of(&other), "everyone"],
+        )
+        .unwrap();
+        let change = last_change(&mut source, GRANTS_TABLE, key.as_str()).await;
+        let forged = forge_changes(&mut replica, vec![change]).await;
+        let mut target = receiver(&mut anchor, 3).await;
+        assert_eq!(deliver(&mut target, &forged).await, 1);
+        assert_eq!(texts(&mut target, GRANTS).await, vec![granted]);
     });
 }
 

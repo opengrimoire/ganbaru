@@ -1023,3 +1023,12 @@ table 452 collab_space_agents replicated key sync_key rule any
   check agent_id,person_id within 0
   scope in space space_id
   write member author person_id
+table 453 collab_agent_grants replicated key sync_key rule any
+  derived key exists 2 inputs space_id,person_id,agent_id,grantee prefix agent-grant
+  group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74) grantee:text(..=39)
+  group 1 coupled ceiling:text(..=4) revoked:integer(0..=1)
+  group 2 register
+  check agent_id,person_id within 0
+  check grantee,person_id within 0
+  scope in space space_id
+  write member author person_id

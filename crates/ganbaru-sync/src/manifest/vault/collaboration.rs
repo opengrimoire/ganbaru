@@ -8,7 +8,8 @@
 //! device.
 //!
 //! `collab_space_members` (table 450) and `collab_scope_context` (table 451) live in the space
-//! their `space_id` column names, and so does `collab_space_agents` (table 452).
+//! their `space_id` column names, and so do `collab_space_agents` (table 452) and
+//! `collab_agent_grants` (table 453).
 
 use ganbaru_sync_contracts::bounds::{
     MAX_SCOPE_CONTEXT_ANCESTORS, MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_ICON_CHARS,
@@ -17,9 +18,9 @@ use ganbaru_sync_contracts::bounds::{
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::domains::collaboration::{
-    MAX_CONTEXT_KIND_CHARS, MAX_KIND_CHARS, MAX_MEMBER_NAME_CHARS, MAX_PERSON_ID_CHARS,
-    MAX_PROVIDER_LABEL_CHARS, MAX_PUBLISHED_AGENT_ID_CHARS, MAX_RECORD_CHARS, MAX_RECORD_KEY_CHARS,
-    MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
+    MAX_CONTEXT_KIND_CHARS, MAX_GRANT_CEILING_CHARS, MAX_KIND_CHARS, MAX_MEMBER_NAME_CHARS,
+    MAX_PERSON_ID_CHARS, MAX_PROVIDER_LABEL_CHARS, MAX_PUBLISHED_AGENT_ID_CHARS, MAX_RECORD_CHARS,
+    MAX_RECORD_KEY_CHARS, MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
 };
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
@@ -44,11 +45,18 @@ pub const SCOPE_CONTEXT_TABLE: TableId = TableId(451);
 /// `collab_space_agents`.
 pub const AGENTS_TABLE: TableId = TableId(452);
 
+/// `collab_agent_grants`.
+pub const GRANTS_TABLE: TableId = TableId(453);
+
 /// Prefix of member directory keys, over the space and the person id.
 pub const MEMBER_KEY_PREFIX: &str = "space-member";
 
 /// Prefix of published agent keys, over the space, the owner, and the published agent id.
 pub const AGENT_KEY_PREFIX: &str = "space-agent";
+
+/// Prefix of agent grant keys, over the space, the owner, the published agent id, and the
+/// grantee.
+pub const GRANT_KEY_PREFIX: &str = "agent-grant";
 
 /// Prefix of scope context keys, over the space and the ancestor position.
 pub use ganbaru_sync_contracts::SCOPE_CONTEXT_KEY_PREFIX;
@@ -83,6 +91,19 @@ pub mod agent_group {
     pub const IDENTITY: GroupId = group_id(0);
     /// `name`, `hue`, and `provider_label`.
     pub const PROFILE: GroupId = group_id(1);
+    /// Whether the row exists.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Agent grant field groups.
+pub mod grant_group {
+    use super::{GroupId, group_id};
+
+    /// `space_id`, `person_id`, `agent_id`, and `grantee`; the key derives from all four.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `ceiling` and `revoked`, where a revocation outranks a concurrent grant and a narrower
+    /// ceiling outranks a concurrent wider one.
+    pub const GRANT: GroupId = group_id(1);
     /// Whether the row exists.
     pub const EXISTS: GroupId = group_id(2);
 }
@@ -367,6 +388,70 @@ pub const AGENTS: TableSpec = TableSpec {
     ..MEMBERS
 };
 
+/// `collab_agent_grants`: who may ask a member's published agent for work in a space, and the
+/// most access such work gets. A grant names one person or everyone in the space, its ceiling is
+/// talk, read, or ask, never own, and only the agent's owner writes it. A revocation keeps the
+/// row with `revoked` set, so it outranks a concurrent grant, and a narrower ceiling outranks a
+/// concurrent wider one; an edit made after seeing the other still wins.
+pub const GRANTS: TableSpec = TableSpec {
+    id: GRANTS_TABLE,
+    name: "collab_agent_grants",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        group(
+            grant_group::IDENTITY,
+            "identity",
+            MergeKind::Immutable,
+            &[
+                text("space_id", MAX_SPACE_ID_CHARS),
+                text("person_id", MAX_PERSON_ID_CHARS),
+                text("agent_id", MAX_PUBLISHED_AGENT_ID_CHARS),
+                text("grantee", MAX_PERSON_ID_CHARS),
+            ],
+        ),
+        group(
+            grant_group::GRANT,
+            "grant",
+            MergeKind::Coupled,
+            &[
+                text("ceiling", MAX_GRANT_CEILING_CHARS),
+                ColumnSpec {
+                    name: "revoked",
+                    ty: ColumnType::Integer { min: 0, max: 1 },
+                },
+            ],
+        ),
+        group(grant_group::EXISTS, "exists", MergeKind::Register, &[]),
+    ],
+    triggers: &[
+        DomainTrigger {
+            name: "collab_agent_grants_sync_key_insert",
+            policy: TriggerPolicy::ApplierVisible,
+        },
+        DomainTrigger {
+            name: "collab_agent_grants_sync_key_update",
+            policy: TriggerPolicy::ApplierVisible,
+        },
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: grant_group::EXISTS,
+        prefix: Some(GRANT_KEY_PREFIX),
+        key_inputs: &["space_id", "person_id", "agent_id", "grantee"],
+    }),
+    // The agent id embeds its owner's digest, and a grant never names its owner.
+    resolutions: &[
+        Resolution::WithinGroup {
+            columns: &["agent_id", "person_id"],
+            group: grant_group::IDENTITY,
+        },
+        Resolution::WithinGroup {
+            columns: &["grantee", "person_id"],
+            group: grant_group::IDENTITY,
+        },
+    ],
+    ..MEMBERS
+};
+
 /// A device table without domain triggers: the join schedules only the device that issued or
 /// accepted an invitation keeps.
 const fn device(name: &'static str) -> DeviceTable {
@@ -385,7 +470,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         first: 449,
         last: 479,
     },
-    tables: &[RECORDS, MEMBERS, SCOPE_CONTEXT, AGENTS],
+    tables: &[RECORDS, MEMBERS, SCOPE_CONTEXT, AGENTS, GRANTS],
     derived: &[],
     local: &[
         device("collaboration_regrants"),

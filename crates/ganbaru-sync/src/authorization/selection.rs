@@ -17,8 +17,8 @@ use crate::error::SyncResult;
 use crate::records::{self, Node};
 
 use super::{
-    AuthState, AuthorizationView, EpochKeys, Rank, Revocation, Signer, Vetoes, load_charter,
-    push_epoch_keys,
+    AuthState, AuthorizationView, EpochKeys, Rank, Revocation, Signer, Vetoes, charter_bytes,
+    decode_charter, load_charter, push_epoch_keys,
 };
 
 /// One entry of the selected chain, with the first stored record envelope that carries it in
@@ -185,14 +185,19 @@ impl Stored {
             return Ok(None);
         };
         let loaded = records::load(conn, space, &charter.hash()).await?;
-        Ok(Some(Self {
+        Ok(Some(Self::of(charter, loaded)))
+    }
+
+    /// What `charter` and the envelopes `loaded` derives from store.
+    fn of(charter: SignedCharter, loaded: records::Loaded) -> Self {
+        Self {
             charter,
             nodes: loaded.nodes,
             certificates: loaded.certificates,
             provable: loaded.provable,
             others: loaded.others,
             check_binding: true,
-        }))
+        }
     }
 
     /// The carriers of `node` bound at `state`, its parent: those with a certificate that names
@@ -969,14 +974,100 @@ impl<'a> Resolution<'a> {
 
 /// Selects the chain from the charter through the stored entries, or `None` without a charter.
 /// See [`Resolution`] for the rule.
+///
+/// The selection is a function of the stored charter encoding and the verified envelope rows
+/// alone, so it is cached in [`SELECTIONS`] against exactly those bytes: every call reads them
+/// again, and any write that changes one of them, a rolled back one included, misses the cache.
 pub(crate) async fn select(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Option<Selection>> {
-    let Some(stored) = Stored::load(conn, space).await? else {
+    let Some(charter) = charter_bytes(conn, space).await? else {
         return Ok(None);
     };
-    Ok(Some(Resolution::new(&stored).selected()))
+    let key = SelectionKey {
+        charter,
+        rows: records::verified_rows(conn, space).await?,
+    };
+    if let Some(selection) = SELECTIONS.lookup(space, &key) {
+        return Ok(Some(selection));
+    }
+    let charter = decode_charter(&key.charter)?;
+    let loaded = records::derive(&key.rows, &charter.hash())?;
+    let selection = Resolution::new(&Stored::of(charter, loaded)).selected();
+    SELECTIONS.store(space, key, &selection);
+    Ok(Some(selection))
+}
+
+/// Everything a selection reads from the store: the charter encoding and the verified
+/// envelope rows in the order the store returned them.
+#[derive(Debug, PartialEq, Eq)]
+struct SelectionKey {
+    charter: Vec<u8>,
+    rows: Vec<records::VerifiedRow>,
+}
+
+impl SelectionKey {
+    fn size(&self) -> usize {
+        self.charter.len()
+            + self
+                .rows
+                .iter()
+                .map(records::VerifiedRow::size)
+                .sum::<usize>()
+    }
+}
+
+/// Bytes of stored content the selection cache keeps across all spaces; past it the cache
+/// starts over, and a space whose own content exceeds it is never cached.
+const SELECTION_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The last selection of each space with the stored content it was derived from. Process wide,
+/// since the key is the whole input: two databases holding the same bytes select the same chain,
+/// and different bytes miss.
+static SELECTIONS: SelectionCache = SelectionCache(Mutex::new(SelectionSlots {
+    spaces: BTreeMap::new(),
+    bytes: 0,
+}));
+
+struct SelectionCache(Mutex<SelectionSlots>);
+
+struct SelectionSlots {
+    spaces: BTreeMap<SpaceId, (SelectionKey, Selection)>,
+    /// The summed [`SelectionKey::size`] of the cached keys.
+    bytes: usize,
+}
+
+impl SelectionCache {
+    /// The cached selection of `space` when it was derived from exactly `key`. A poisoned lock
+    /// misses, so the caller derives again.
+    fn lookup(&self, space: SpaceId, key: &SelectionKey) -> Option<Selection> {
+        let slots = self.0.lock().ok()?;
+        slots
+            .spaces
+            .get(&space)
+            .filter(|(cached, _)| cached == key)
+            .map(|(_, selection)| selection.clone())
+    }
+
+    fn store(&self, space: SpaceId, key: SelectionKey, selection: &Selection) {
+        let size = key.size();
+        let Ok(mut slots) = self.0.lock() else {
+            return;
+        };
+        if let Some((old, _)) = slots.spaces.remove(&space) {
+            slots.bytes -= old.size();
+        }
+        if size > SELECTION_CACHE_BYTES {
+            return;
+        }
+        if slots.bytes + size > SELECTION_CACHE_BYTES {
+            slots.spaces.clear();
+            slots.bytes = 0;
+        }
+        slots.bytes += size;
+        slots.spaces.insert(space, (key, selection.clone()));
+    }
 }
 
 /// [`select`] for an anchor about to sequence `proposal`, with whether a stored branch off the

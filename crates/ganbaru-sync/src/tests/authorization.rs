@@ -2438,3 +2438,67 @@ fn a_follower_refuses_anchor_sealed_person_and_space_entries_the_log_does_not_ad
         assert_eq!(view(&mut observer).await.revision, revision);
     });
 }
+
+const DELETE_RECORDS: &str = "DELETE FROM sync_auth_envelopes
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+const UNVERIFY_RECORDS: &str = "UPDATE sync_auth_envelopes SET verified = 0
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+const REWRITE_RECORDS: &str = "UPDATE sync_auth_envelopes SET envelope = X'00'
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+
+/// Runs `sql`, which edits the record envelopes of the space `?1` and the entry `?2`.
+async fn edit_records(replica: &mut Replica, sql: &'static str, hash: &Digest32) {
+    sqlx::query(sql)
+        .bind(replica.ctx.space.as_bytes().as_slice())
+        .bind(hash.as_slice())
+        .execute(&mut replica.conn)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn the_selected_chain_follows_every_change_to_the_stored_records_it_was_read_from() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 654).await;
+        let before = view(&mut hub).await;
+        assert_eq!(
+            view(&mut hub).await,
+            before,
+            "unchanged records select the same chain"
+        );
+        let enrolled = hub
+            .sequence(enroll_entry(&person(), 20, DeviceRole::Member))
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, _, entry) = head(&mut hub).await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        // A write inside a transaction is read at once, and its rollback is read again.
+        hub.exec("BEGIN").await;
+        edit_records(&mut hub, DELETE_RECORDS, &entry).await;
+        assert_eq!(view(&mut hub).await, before);
+        hub.exec("ROLLBACK").await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        hub.exec("BEGIN").await;
+        edit_records(&mut hub, UNVERIFY_RECORDS, &entry).await;
+        assert_eq!(
+            view(&mut hub).await,
+            before,
+            "an unverified record is not selected"
+        );
+        hub.exec("ROLLBACK").await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        // Envelope bytes rewritten under the same hash are decoded again, not answered from
+        // the selection of the bytes they replaced.
+        edit_records(&mut hub, REWRITE_RECORDS, &entry).await;
+        assert!(
+            hub.engine
+                .authorization(&mut hub.conn, &hub.ctx)
+                .await
+                .is_err()
+        );
+    });
+}

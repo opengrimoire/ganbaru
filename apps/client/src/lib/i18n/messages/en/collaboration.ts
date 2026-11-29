@@ -1,4 +1,5 @@
 import type { SharedScopeKind } from "$lib/api/collaboration";
+import { pluralCategory } from "$lib/i18n/formatters";
 
 export const collaboration = {
   share: {
@@ -356,5 +357,62 @@ export const collaboration = {
     readyHidden: "A shared item is ready",
     hiddenBody: "Open your invitations to see it",
     open: "Open",
+  },
+  /** Private channels and direct conversations of a shared project. */
+  privateChat: {
+    section: "Private",
+    kind: {
+      channel: "Private channel",
+      direct: "Direct conversation",
+    },
+    state: {
+      held: "Not set up yet",
+      pending: "Setting up",
+      active: "Private",
+    },
+    heldHint: "Only on this device until its setup finishes",
+    privateOption: "Private channel",
+    privateHint: "Only the project members you pick can read it",
+    members: "People",
+    membersHint: (max: number) => `Pick up to ${max} project members who can read this channel`,
+    noCandidates: "No other project members can join yet",
+    loadingMembers: "Loading project members",
+    membersFailed: "Couldn't load the project members",
+    openDirect: "Message a project member",
+    notShared: "Share the project first to talk privately in it",
+    notAdded: (count: number) => (pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`),
+    notAddedNames: (count: number, names: string) =>
+      `${pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`}: ${names}`,
+    moreNames: (count: number) => `${count} more`,
+    onlyThisDevice: "Only on this device",
+    notAddedReason: {
+      held: "Joins once you finish setting up",
+      founding: "Waits until the project confirms the setup",
+      refused: "The project didn't let this person join",
+      not_member: "No longer a project member",
+    },
+    resume: "Finish setting up",
+    discard: "Discard",
+    discardTitle: (name: string) => `Discard ${name}?`,
+    discardMessage: "Nobody else ever saw it, and the messages you wrote in it are deleted",
+    loading: "Loading private conversations",
+    loadFailed: "Couldn't load private conversations",
+    actionFailed: "Couldn't finish that step",
+    retry: "Try again",
+    unknownPerson: "Someone",
+    directLabel: (name: string) => `Conversation with ${name}`,
+    directPlaceholder: (name: string) => `Message ${name}`,
+    directEmpty: "No messages yet",
+    directLoadFailed: "Couldn't load this conversation",
+    directTextOnly: "Direct messages carry text only",
+    directSendFailed: "Couldn't send the message",
+    notAddedYet: "Not added yet",
+    notAddedFor: (names: string, reason: string) => `${names}: ${reason}`,
+    directHeld: (name: string) => `${name} sees these messages only after you finish setting up this conversation`,
+    directSettingUp: (name: string) => `${name} sees this conversation once the project confirms its setup`,
+    directNotAdded: (name: string) => `${name} isn't in this conversation yet, so nobody else reads it`,
+    directReadOnly: "You can read this conversation but can't reply in it",
+    directUnavailable: "This conversation isn't available on this device",
+    sending: "Sending",
   },
 } as const;

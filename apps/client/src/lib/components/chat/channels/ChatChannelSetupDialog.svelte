@@ -27,6 +27,10 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { CollaborationError } from "$lib/api/collaboration";
+  import { createPrivateChannel } from "$lib/api/private-channels";
+  import type { PrivateSetupReport } from "$lib/chat/private-conversations";
+  import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
   import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "./members-panel-events";
 
   let {
@@ -39,7 +43,8 @@
     channel?: ChatChannelRead | null;
     sections: ChatSidebarSection[];
     initialSectionId?: string | null;
-    onSaved: (channel: ChatChannelRead, sectionId: string | null) => void;
+    /** Reports the saved channel, with who a new private channel's setup left out. */
+    onSaved: (channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null) => void;
     onCancel: () => void;
   } = $props();
 
@@ -72,6 +77,12 @@
   let error = $state<string | null>(null);
   let removal = $state<{ agentId: string; preview: ChatChannelMembershipRemovalPreview } | null>(null);
   let removalBusy = $state(false);
+  let privateChannel = $state(false);
+  /** The channel this dialog already created, so a retry after a later step failed never creates it twice. */
+  let createdChannel = $state.raw<ChatChannelRead | null>(null);
+  /** Who the private channel this dialog created left out, reported with the saved channel. */
+  let createdSetup = $state.raw<PrivateSetupReport | null>(null);
+  let privateMembers = $state<ReadonlySet<string>>(new Set());
 
   const memberAgents = $derived(chat.agents.filter((agent) => selectedAgentIds.has(agent.participant.id)));
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
@@ -162,6 +173,18 @@
     return added.length > 0;
   }
 
+  /**
+   * Creates the channel, private when the person chose so. A private channel's people who were not added show in the
+   * rail, where finishing its setup retries them.
+   */
+  async function createNewChannel(): Promise<ChatChannelRead> {
+    if (!privateChannel) return chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name, topic });
+    const created = await createPrivateChannel(projectId, name, topic, [...privateMembers]);
+    createdSetup = { conversationId: created.conversationId, notAdded: created.notAdded, stopped: created.stopped };
+    await chat.adoptCreatedChannel(created.channel);
+    return created.channel;
+  }
+
   async function save(): Promise<void> {
     if (!projectId || saving || !name.trim()) return;
     saving = true;
@@ -169,13 +192,16 @@
     try {
       let saved = currentChannel
         ? await chat.updateChannelDetails(currentChannel, name, topic)
-        : await chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name, topic });
+        : (createdChannel ?? await createNewChannel());
+      createdChannel = currentChannel ? null : saved;
       const addedAgents = await applyAgentChanges(saved.id);
       saved = chat.activeChannels.find((entry) => entry.id === saved.id) ?? saved;
-      onSaved(saved, sectionId || null);
+      onSaved(saved, sectionId || null, currentChannel ? null : createdSetup);
       if (addedAgents) openAgentSettings(saved.id);
     } catch (cause: unknown) {
-      error = chatErrorMessage(cause, t("chatErrors.actions.channelAction"));
+      error = cause instanceof CollaborationError
+        ? t(`collaboration.share.error.${cause.code}`)
+        : chatErrorMessage(cause, t("chatErrors.actions.channelAction"));
     } finally {
       saving = false;
     }
@@ -240,6 +266,9 @@
           <span class="field-label">{t("chat.channels.section")}</span>
           <Select inline class="w-full" value={sectionId} options={sectionOptions} ariaLabel={t("chat.channels.section")} onChange={(value) => { sectionId = value; }} />
         </div>
+      {/if}
+      {#if !currentChannel && projectId}
+        <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:picked={privateMembers} disabled={saving || createdChannel !== null} />
       {/if}
 
       <div class="grid gap-1.5">

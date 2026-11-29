@@ -8,6 +8,10 @@ import type {
   ChatWorkAssignmentState,
 } from "./organizational";
 
+/** Who reads a channel: the project, the people admitted to its private space, or only this device until that space is founded. */
+export const CHAT_CHANNEL_AUDIENCES = ["project", "private", "held"] as const;
+export type ChatChannelAudience = (typeof CHAT_CHANNEL_AUDIENCES)[number];
+
 export interface ChatChannelRead {
   id: ChatChannelId;
   conversationId: ChatConversationId;
@@ -29,6 +33,8 @@ export interface ChatChannelRead {
   archivedAt: UtcTimestamp | null;
   createdAt: UtcTimestamp;
   updatedAt: UtcTimestamp;
+  /** Who reads the channel. */
+  audience: ChatChannelAudience;
 }
 
 export interface CreateChatChannelRequest {

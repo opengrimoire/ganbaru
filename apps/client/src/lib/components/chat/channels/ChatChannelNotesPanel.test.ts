@@ -41,6 +41,7 @@ const channel: ChatChannelRead = {
   unreadCount: 0,
   unreadReplyCount: 0,
   unseenFailure: false,
+  audience: "project",
   latestPreview: null,
   lastActivityAt: timestamp,
   attentionState: null,

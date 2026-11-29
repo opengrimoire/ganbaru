@@ -21,7 +21,7 @@ use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use ganbaru_chat::state::{ChatDispatchJobState, transition_assignment};
 use ganbaru_chat_contracts::models::*;
 pub(super) use messages::{
-    ChannelCopy, CommunicationMessageWrite, MessageAuthor, insert_channel_copy,
+    ChannelCopy, CommunicationMessageWrite, MessageAuthor, MessageContent, insert_channel_copy,
     insert_communication_message, next_item_order_key, read_message_references, read_post_receipt,
 };
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};

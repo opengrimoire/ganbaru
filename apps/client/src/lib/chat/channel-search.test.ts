@@ -16,6 +16,7 @@ function channel(id: string, projectId: string, name: string, topic = ""): ChatC
     unreadCount: 0,
     unreadReplyCount: 0,
     unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: timestamp,
     attentionState: null,

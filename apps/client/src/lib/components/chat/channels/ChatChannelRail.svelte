@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
   import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
@@ -17,6 +17,7 @@
   import FolderInput from "@lucide/svelte/icons/folder-input";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import Hash from "@lucide/svelte/icons/hash";
+  import Lock from "@lucide/svelte/icons/lock";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
@@ -24,6 +25,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
+  import { listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
   import { channelAttentionMarker, channelUnreadBadge, reviewQueueCount } from "$lib/chat/review-queue/model";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import {
@@ -39,7 +41,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
-  import { useChat } from "$lib/stores/chat.svelte";
+  import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -53,6 +55,8 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
+  import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
+  import type { PrivateChannelRowArgs } from "./ChatPrivateConversationsSection.svelte";
   import ChatReviewQueueSection from "./ChatReviewQueueSection.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
@@ -126,6 +130,8 @@
   let moveMenuHoverTimer: ReturnType<typeof setTimeout> | null = null;
   let setupChannel = $state<ChatChannelRead | null | undefined>(undefined);
   let setupSectionId = $state<string | null>(null);
+  /** Who the last private channel created here left out, which the Private section names next to it. */
+  let privateSetupReport = $state.raw<PrivateSetupReport | null>(null);
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -148,7 +154,8 @@
   let messageSearch = $state.raw<MessageSearch>({ status: "idle" });
   let messageSearchRequest = 0;
   const messageSearchResults = $derived(messageSearch.status === "loading" || messageSearch.status === "ready" ? messageSearch.results : []);
-  const matchingChannels = $derived(chat.activeChannels.filter(matchesQuery));
+  /** Channels the project reads; private and held channels are listed once, in their own section. */
+  const matchingChannels = $derived(chat.activeChannels.filter((channel) => listsAmongProjectChannels(channel) && matchesQuery(channel)));
   const assignedChannelIds = $derived(new Set(sections.flatMap((section) => section.channelIds)));
   const unsectionedChannels = $derived(
     chatSidebarOrder.sortChannels(loadedProjectId, matchingChannels.filter((channel) => !assignedChannelIds.has(channel.id))),
@@ -681,8 +688,9 @@
     }
   }
 
-  function savedChannel(channel: ChatChannelRead, sectionId: string | null): void {
-    moveChannel(channel.id, sectionId);
+  function savedChannel(channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null): void {
+    if (setup) privateSetupReport = setup;
+    else moveChannel(channel.id, sectionId);
     setupChannel = undefined;
     setupSectionId = null;
     if (panel) onCollapse();
@@ -752,6 +760,19 @@
     } catch (cause: unknown) {
       railError = chatErrorMessage(cause, t("chatErrors.actions.channelAction"));
     }
+  }
+
+  /** Shows a direct conversation in the timeline, closing the rail where it covers the timeline. */
+  function openDirect(target: ChatDirectConversationTarget): void {
+    railError = null;
+    chat.openDirectConversation(target);
+    if (panel) onCollapse();
+  }
+
+  /** Moves the timeline off a conversation discarded from the Private section, whether a channel or direct. */
+  function leaveDiscarded(conversationId: string, channelId: string | null): void {
+    if (channelId !== null) void chat.leaveDiscardedChannel(channelId);
+    else void chat.leaveDirectConversation(conversationId);
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
@@ -938,6 +959,10 @@
           {/if}
         </section>
 
+        {#if projects.selectedProjectId && !query.trim()}
+          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} setupReport={privateSetupReport} onSetupReportUsed={() => { privateSetupReport = null; }} channelRow={privateChannelRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+        {/if}
+
         {#each orderedSections as section (section.id)}
           <section
             class="channel-section"
@@ -1046,6 +1071,7 @@
   >
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
+    {#if listsAmongProjectChannels(channelContextMenu.channel)}
     <div
       role="group"
       aria-label={t("chat.channels.moveTo")}
@@ -1072,8 +1098,9 @@
         </div>
       {/if}
     </div>
+    {/if}
     <button type="button" role="menuitem" class="menu-item" onclick={toggleChannelStarFromContextMenu}><Star class={channelStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{channelStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
-    {#if customOrderActive}
+    {#if customOrderActive && listsAmongProjectChannels(channelContextMenu.channel)}
       {@const channelId = channelContextMenu.channel.id}
       <MoveStepMenuItems
         canMoveUp={steppedBy(channelSiblings.get(channelId) ?? [], channelId, -1) !== null}
@@ -1087,23 +1114,30 @@
 {/if}
 {/snippet}
 
-{#snippet ChannelRow({ channel }: { channel: ChatChannelRead })}
+{#snippet ChannelRow({ channel, extra }: { channel: ChatChannelRead; extra?: Snippet })}
   {@const attention = channelAttentionMarker(channel.attentionState)}
   {@const unread = channelUnreadBadge(channel)}
-  <div class="channel-row-group explorer-row" class:explorer-selected={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen} role="group" aria-label={channel.name} data-chat-channel-id={channel.id} class:rail-touch-dragged={draggedChannelId === channel.id && channelTouchPress !== null} onpointerdown={(event) => handleChannelPointerDown(event, channel.id)} class:rail-reorder-before={reorderLine(channel.id, "before")} class:rail-reorder-after={reorderLine(channel.id, "after")} draggable="true" ondragstart={(event) => beginDrag(event, channel.id)} ondragend={clearRailDrag} ondragover={(event) => handleChannelDragOver(event, channel.id)} ondrop={(event) => handleChannelDrop(event, channel.id)}>
+  {@const reorderable = listsAmongProjectChannels(channel)}
+  <div class="channel-row-group explorer-row" class:explorer-selected={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen} role="group" aria-label={channel.name} data-chat-channel-id={channel.id} class:rail-touch-dragged={reorderable && draggedChannelId === channel.id && channelTouchPress !== null} onpointerdown={reorderable ? (event) => handleChannelPointerDown(event, channel.id) : undefined} class:rail-reorder-before={reorderable && reorderLine(channel.id, "before")} class:rail-reorder-after={reorderable && reorderLine(channel.id, "after")} draggable={reorderable} ondragstart={reorderable ? (event) => beginDrag(event, channel.id) : undefined} ondragend={reorderable ? clearRailDrag : undefined} ondragover={reorderable ? (event) => handleChannelDragOver(event, channel.id) : undefined} ondrop={reorderable ? (event) => handleChannelDrop(event, channel.id) : undefined}>
     <button type="button" class="channel-row explorer-row-label" class:selected={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen} aria-current={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen ? "page" : undefined} onmousedown={preventMiddleClickAutoscroll} onclick={(event) => handleChannelRowClick(event, channel)} onauxclick={(event) => handleChannelRowClick(event, channel)} oncontextmenu={(event) => void openChannelContextMenu(event, channel)}>
-      <Hash size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" />
+      {#if reorderable}<Hash size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" />{:else}<Lock size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />{/if}
       <span class="min-w-0 flex-1 truncate" use:overflowTooltip={channel.name}>{channel.name}</span>
       <SharedBadge scope={{ kind: "chat_channel", rootKey: channel.id }} />
       {#if attention}<span class="attention-marker" role="img" data-attention={attention} aria-label={t(`chat.reviewQueue.attention.${attention}`)}></span>{/if}
       {#if unread.count > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", unread.count)}>{unread.count}</span>{/if}
       {#if unread.failure}<span class="failure-marker" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-unseen-failure></span>{/if}
     </button>
+    {#if extra}<span class="channel-row-extra">{@render extra()}</span>{/if}
     <span class="explorer-row-trailing">
       {#if chatSidebarOrder.isChannelStarred(channel.id)}<ExplorerRowStar />{/if}
       <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("chat.channels.actions")}: ${channel.name}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={channelContextMenu?.channel.id === channel.id} onclick={(event) => void openChannelContextMenu(event, channel)}><EllipsisVertical size={14} /></button>
     </span>
   </div>
+{/snippet}
+
+{#snippet privateChannelRow({ channelId, extra, fallback }: PrivateChannelRowArgs)}
+  {@const channel = chat.activeChannels.find((candidate) => candidate.id === channelId)}
+  {#if channel}{@render ChannelRow({ channel, extra })}{:else}{@render fallback()}{/if}
 {/snippet}
 
 {#snippet railDialogs()}
@@ -1118,6 +1152,7 @@
 
 <style>
   .channel-section + .channel-section { margin-top: 0.5rem; }
+  .channel-row-extra { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; gap: 0.125rem; }
   .message-results { margin-block:0.3rem 0.45rem; border-bottom:1px solid var(--border); padding-bottom:0.45rem; }
   .message-result { display:grid; width:100%; gap:0.18rem; border-radius:0.4rem; padding:0.42rem 0.5rem; text-align:left; }
   .message-result:hover,.message-result:focus-visible { background:var(--explorer-icon-hover, var(--accent)); }

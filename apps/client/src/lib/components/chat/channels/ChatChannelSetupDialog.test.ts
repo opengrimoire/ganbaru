@@ -3,6 +3,7 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatChannelRead } from "$lib/chat/contracts";
+import type { PrivateSetupReport } from "$lib/chat/private-conversations";
 import ChatChannelSetupDialog from "./ChatChannelSetupDialog.svelte";
 
 const chat = vi.hoisted(() => ({
@@ -27,6 +28,7 @@ const created: ChatChannelRead = {
   unreadCount: 0,
   unreadReplyCount: 0,
   unseenFailure: false,
+  audience: "project",
   latestPreview: null,
   lastActivityAt: timestamp,
   attentionState: null,
@@ -55,7 +57,7 @@ describe("ChatChannelSetupDialog", () => {
   it("stays open while a save runs, so the save's report cannot close a dialog opened after it", async () => {
     let finishCreate: (channel: ChatChannelRead) => void = () => undefined;
     chat.createChannel.mockReturnValue(new Promise((resolve) => { finishCreate = resolve; }));
-    const onSaved = vi.fn<(channel: ChatChannelRead, sectionId: string | null) => void>();
+    const onSaved = vi.fn<(channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null) => void>();
     const onCancel = vi.fn<() => void>();
     target = document.createElement("div");
     document.body.append(target);
@@ -79,7 +81,7 @@ describe("ChatChannelSetupDialog", () => {
 
     finishCreate(created);
     for (let index = 0; index < 4; index += 1) await tick();
-    expect(onSaved).toHaveBeenCalledWith(created, null);
+    expect(onSaved).toHaveBeenCalledWith(created, null, null);
 
     target.querySelector<HTMLButtonElement>(".chat-secondary-button")?.click();
     expect(onCancel).toHaveBeenCalledOnce();

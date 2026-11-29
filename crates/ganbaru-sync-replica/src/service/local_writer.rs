@@ -452,10 +452,13 @@ impl<H: SyncHost> Session<'_, H> {
             let report = {
                 let mut conn = acquire(&self.pool).await?;
                 let mut local = writer.as_mut().map(ActiveWriter::local);
-                self.engine
-                    .apply(&mut conn, &self.ctx, local.as_mut(), now_ms()?)
-                    .await
-                    .map_err(|error| format!("apply sync operations: {error}"))?
+                // Boxed: the engine future is about 11 KB in debug builds, see `crate::authority`.
+                Box::pin(
+                    self.engine
+                        .apply(&mut conn, &self.ctx, local.as_mut(), now_ms()?),
+                )
+                .await
+                .map_err(|error| format!("apply sync operations: {error}"))?
             };
             tables.extend(table_names(&report.changed_tables));
             notices.extend(report.notices.iter().cloned());

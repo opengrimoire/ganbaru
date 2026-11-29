@@ -226,6 +226,44 @@ async fn a_space_still_being_bound_refuses_until_it_is_active() {
 }
 
 #[tokio::test]
+async fn a_conversation_standing_says_in_place_what_the_guard_would_refuse() {
+    async fn standing(pool: &SqlitePool, device_id: &str) -> HomeStanding {
+        conversation_standing(
+            pool,
+            device_id,
+            CONVERSATION,
+            Some(PROJECT),
+            Capability::Comment,
+        )
+        .await
+        .unwrap()
+    }
+    let personal = migrated_memory_pool().await;
+    assert_eq!(
+        standing(&personal, COMMENTER_DEVICE).await,
+        HomeStanding::Allowed(ConversationHome::Personal),
+    );
+    let pending = migrated_memory_pool().await;
+    shared_project(&pending, "pending").await;
+    assert_eq!(
+        standing(&pending, OWNER_DEVICE).await,
+        HomeStanding::Pending
+    );
+    let active = migrated_memory_pool().await;
+    let shared = shared_project(&active, "active").await;
+    assert_eq!(
+        standing(&active, COMMENTER_DEVICE).await,
+        HomeStanding::Allowed(ConversationHome::Shared(shared)),
+    );
+    let denied = standing(&active, "stranger.desktop").await;
+    assert_eq!(denied, HomeStanding::Denied);
+    assert_eq!(
+        denied.into_result().unwrap_err().code,
+        ChatErrorCode::Permission
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_channel_is_not_found() {
     let pool = migrated_memory_pool().await;
     let refused = require_channel_capability(&pool, OWNER_DEVICE, "missing", Capability::Comment)
@@ -345,6 +383,10 @@ const GUARD_SOURCES: &[&str] = &[
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/direct.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/src/chat/organization/assignments.rs"
     )),
     include_str!(concat!(
@@ -363,6 +405,7 @@ const ORGANIZATIONAL_MODULES: &[&str] = &[
     "chat::conflicts",
     "chat::organization",
     "chat::organization::access",
+    "chat::organization::direct",
 ];
 
 /// Commands that write rows a shared space holds, each with the function that guards it: the
@@ -374,6 +417,7 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_restore_channel", "set_channel_archived"),
     ("chat_resolve_conflict", "chat_resolve_conflict"),
     ("chat_post_message", "post_message"),
+    ("chat_post_direct_message", "post_direct_message"),
     ("chat_create_channel_note", "chat_create_channel_note"),
     ("chat_update_channel_note", "chat_update_channel_note"),
     ("chat_delete_channel_note", "chat_delete_channel_note"),
@@ -436,6 +480,7 @@ const UNGUARDED: &[&str] = &[
     "chat_list_scheduled_messages",
     "chat_read_agent",
     "chat_read_channel_page",
+    "chat_read_direct_conversation_page",
     "chat_read_mobile_channel_roster",
     "chat_read_note_proposal_states",
     "chat_read_project_primary_working_folder",

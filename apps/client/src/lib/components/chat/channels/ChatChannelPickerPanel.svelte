@@ -84,7 +84,7 @@
   let archivedError = $state<string | null>(null);
   const rows = $derived(chatChannelPickerRows(
     channels,
-    orderProjectId ? chat.archivedChannelsForProject(orderProjectId) : [],
+    orderProjectId ? chat.listedArchivedChannelsForProject(orderProjectId) : [],
     showArchived,
     normalizedSearch,
   ));

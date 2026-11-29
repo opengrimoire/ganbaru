@@ -353,6 +353,54 @@ fn a_refused_fresh_bind_keeps_the_rows_held_until_they_are_released() {
     });
 }
 
+/// Discarding a held channel before its founding deletes its rows and releases the hold in one
+/// transaction, and nothing of it ever seals: no change, no tombstone, and no pending capture.
+#[test]
+fn a_discarded_held_channel_never_seals_its_rows_or_their_deletion() {
+    block_on(async {
+        let (mut anchor, mut members) = vault(305, 1).await;
+        let mut member = members.pop().unwrap();
+        let channel = channel_key("dropped", &owner_id());
+        create_held(&mut anchor, &channel).await;
+        let root = channel_root(&channel);
+        anchor.exec("BEGIN").await;
+        anchor
+            .exec(&format!(
+                "DELETE FROM chat_conversations WHERE id = {}",
+                quoted(&conversation_of(&channel))
+            ))
+            .await;
+        assert!(
+            anchor
+                .engine
+                .release_root(&mut anchor.conn, &root)
+                .await
+                .unwrap()
+        );
+        anchor.exec("COMMIT").await;
+        assert_eq!(channels(&mut anchor).await, 0);
+        for _ in 0..2 {
+            let report = anchor.seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{report:?}");
+            assert_eq!(report.pending_scope_rows, 0, "{report:?}");
+            assert_eq!(report.changes, 0, "{report:?}");
+        }
+        for (table, key) in held_rows(&channel) {
+            assert_eq!(row_space(&mut anchor, table, &key).await, None);
+            let tombstones = format!(
+                "SELECT COUNT(*) FROM sync_tombstones WHERE table_id = {} AND row_key = {}",
+                table.0,
+                quoted(&key)
+            );
+            assert_eq!(anchor.count(&tombstones).await, 0);
+        }
+        assert_eq!(anchor.count("SELECT COUNT(*) FROM sync_capture").await, 0);
+        assert!(!held(&mut anchor, &channel).await);
+        member.pull(&mut anchor).await;
+        assert_eq!(channels(&mut member).await, 0);
+    });
+}
+
 /// The operation of `member`'s writer after its last one carrying `changes`, signed as if it
 /// knew authorization revision `revision`.
 async fn parent_create(

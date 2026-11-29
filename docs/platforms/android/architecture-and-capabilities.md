@@ -6,6 +6,8 @@ Android uses the Tauri mobile library entry and a mobile-specific Rust compositi
 
 The product uses one visible Activity and one WebView. Feature navigation happens inside the shared Svelte shell. Native services and providers do background or transfer work but never create competing application shells. Cross-window synchronization is a build-time no-op because there is only one WebView.
 
+A WorkManager background sync pass reads its arguments on the calling JNI thread, then runs on a dedicated native thread with the same 2 MiB stack a desktop Tokio worker has and joins it before returning, because a pass needs more stack than a WorkManager thread is guaranteed and an overflow there would abort the process. Physical acceptance on a device is pending.
+
 ## Build-time exclusion
 
 The Android artifact does not compile or initialize:
@@ -30,7 +32,7 @@ Exclusion at build time, rather than hiding controls in the UI, reduces artifact
 | Pomodoro | Canonical accepted runs, history and recovery in `ganbaru-pomodoro` | Commitment reminders, accepted-phase deadline alarms and ongoing notification |
 | Music | Canonical library, playlists, assignments, player state | Selected document tree and Media3 local audio; no desktop soundscape engine |
 | Distraction blocker | Shared rule and usage-limit intent | Selected packages, Usage Access, Accessibility Home action, native journal, linked-device combined usage |
-| Contacts and sharing | Person identity, contacts, received invitations, shared space access | Contacts, received invitations and their decline, and a scope's access list and share summary; accepting, leaving, inviting, codes, access changes, sharing, and ownership transfer answer `desktop_only` because they need the desktop mailbox pass or a space proposal only the desktop sync service takes |
+| Contacts and sharing | Person identity, contacts, received invitations, shared space access | Contacts, received invitations and their decline, a scope's access list and share summary, and a project's private conversations; accepting, leaving, inviting, codes, access changes, sharing, creating private channels and direct conversations, and ownership transfer answer `desktop_only` because they need the desktop mailbox pass or a space proposal only the desktop sync service takes |
 | Settings | Shared portable preferences | Platform equivalents and direct special-access recovery |
 | Updates | Version and release information | Distribution source owns installation and updates; desktop updater absent |
 

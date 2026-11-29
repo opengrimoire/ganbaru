@@ -197,6 +197,25 @@ pub(super) fn validate_policy(policy: &ChatAgentPolicyInput) -> ChatResult<()> {
     Ok(())
 }
 
+/// Refuses message Markdown over the 128 KiB limit or rich content over its own limit.
+pub(super) fn validate_message_size(
+    normalized_markdown: &str,
+    rich_content: &VersionedJson,
+) -> ChatResult<()> {
+    if normalized_markdown.len() > MAX_MESSAGE_BYTES {
+        return Err(ChatError::validation(
+            "normalizedMarkdown",
+            "Message content exceeds the 128 KiB limit",
+        ));
+    }
+    if json_object(rich_content, "richContent")?.len()
+        > ganbaru_chat::timeline::MAX_RICH_CONTENT_BYTES
+    {
+        return Err(ganbaru_chat::timeline::rich_content_too_large());
+    }
+    Ok(())
+}
+
 pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> ChatResult<()> {
     let markdown = request.normalized_markdown.trim();
     if markdown.is_empty() && request.attachment_ids.is_empty() && request.references.is_empty() {
@@ -205,17 +224,7 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
             "Message content is required",
         ));
     }
-    if request.normalized_markdown.len() > MAX_MESSAGE_BYTES {
-        return Err(ChatError::validation(
-            "normalizedMarkdown",
-            "Message content exceeds the 128 KiB limit",
-        ));
-    }
-    if json_object(&request.rich_content, "richContent")?.len()
-        > ganbaru_chat::timeline::MAX_RICH_CONTENT_BYTES
-    {
-        return Err(ganbaru_chat::timeline::rich_content_too_large());
-    }
+    validate_message_size(&request.normalized_markdown, &request.rich_content)?;
     let mut ranges = Vec::with_capacity(request.references.len());
     let mut reference_ids = BTreeSet::new();
     let mut semantic_targets = BTreeSet::new();

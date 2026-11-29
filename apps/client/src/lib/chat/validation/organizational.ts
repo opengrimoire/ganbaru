@@ -7,6 +7,7 @@ import {
   CHAT_ASSIGNMENT_TARGET_BINDING_STATES,
   CHAT_ASSIGNMENT_TARGET_KINDS,
   CHAT_ASSIGNMENT_TARGET_LIFECYCLE_STATES,
+  CHAT_DIRECT_POSTINGS,
   CHAT_FOLDER_CAPABILITIES,
   CHAT_FOLLOWUP_ROUTINGS,
   CHAT_PARTICIPANT_KINDS,
@@ -38,6 +39,7 @@ import {
   type ChatAssignmentReview,
   type ChatAssignmentTargetRead,
   type ChatChannelPageRead,
+  type ChatDirectConversationPageRead,
   type ChatChannelMembershipRemovalPreview,
   type ChatChannelRosterRead,
   type ChatConversationMembershipRead,
@@ -864,6 +866,20 @@ export function parseChatChannelPage(value: unknown, label = "Chat channel page"
     messages: readArray(record.messages, `${label}.messages`, parseChatMessage),
     previousCursor: readNullable(record.previousCursor, `${label}.previousCursor`, readString),
     revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),
+  };
+}
+
+export function parseChatDirectConversationPage(
+  value: unknown,
+  label = "Chat direct conversation page",
+): ChatDirectConversationPageRead {
+  const record = readRecord(value, label);
+  return {
+    conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
+    messages: readArray(record.messages, `${label}.messages`, parseChatMessage),
+    previousCursor: readNullable(record.previousCursor, `${label}.previousCursor`, readString),
+    revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),
+    posting: readEnum(record.posting, CHAT_DIRECT_POSTINGS, `${label}.posting`),
   };
 }
 

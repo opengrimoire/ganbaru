@@ -2,6 +2,14 @@ import type { JsonValue, VersionedJson } from "$lib/chat/contracts";
 
 export const CHAT_COMPOSER_RICH_TEXT_SCHEMA_VERSION = 1;
 
+/** The most UTF-8 bytes a message's Markdown may hold, matching the limit Chat enforces when it stores a message. */
+export const CHAT_MESSAGE_MAX_BYTES = 131_072;
+
+/** Returns whether `markdown` is over the stored message limit. */
+export function chatMessageTooLarge(markdown: string): boolean {
+  return new TextEncoder().encode(markdown).byteLength > CHAT_MESSAGE_MAX_BYTES;
+}
+
 export const CHAT_COMPOSER_MARKS = ["bold", "italic", "strikethrough", "code"] as const;
 
 export type ChatComposerMark = (typeof CHAT_COMPOSER_MARKS)[number];

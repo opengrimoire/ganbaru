@@ -58,6 +58,25 @@ describe("ChatChannelRail", () => {
     vi.restoreAllMocks();
   });
 
+  it("lists private and held channels only in their own section, never among the project's channels", async () => {
+    const chat = getChat();
+    chat.activeChannels = [
+      channel("channel-general", "general"),
+      { ...channel("channel-secret", "secret"), audience: "private" },
+      { ...channel("channel-draft", "draft"), audience: "held" },
+    ];
+    component = mount(ChatChannelRail, {
+      target,
+      props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
+    });
+    await tick();
+
+    const listed = [...document.querySelectorAll<HTMLElement>("[data-chat-channel-id]")].map((row) => row.dataset.chatChannelId);
+    expect(listed).toContain("channel-general");
+    expect(listed).not.toContain("channel-secret");
+    expect(listed).not.toContain("channel-draft");
+  });
+
   it("uses right-side disclosure chevrons and collapses every channel section", async () => {
     component = mount(ChatChannelRail, {
       target,
@@ -844,6 +863,7 @@ function channel(id: string, name: string): ChatChannelRead {
     unreadCount: 0,
     unreadReplyCount: 0,
     unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: timestamp,
     attentionState: null,

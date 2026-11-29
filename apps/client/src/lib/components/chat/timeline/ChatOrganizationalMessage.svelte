@@ -25,6 +25,7 @@
     message,
     grouped = false,
     showReplyStrip = true,
+    actions = true,
     currentResponseSettings = false,
     onOpenThread = () => undefined,
     onActionError,
@@ -35,6 +36,8 @@
     message: ChatMessageRead;
     grouped?: boolean;
     showReplyStrip?: boolean;
+    /** Offers reactions and the message action toolbar, which a direct conversation leaves out. */
+    actions?: boolean;
     currentResponseSettings?: boolean;
     onOpenThread?: (trigger: HTMLElement) => void;
     /** Shows a failed message action, such as a Sent from lookup, in the surrounding view. */
@@ -279,13 +282,15 @@
         {#if message.replyThread.unseenFailure}<span class="unread-dot failure-dot" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-thread-failure></span>{/if}
       </button>
     {/if}
-    <ChatMessageReactionList target={actionTarget} />
-    <ChatMessageActionToolbar
-      target={actionTarget}
-      visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
-      placement={grouped ? "grouped-message" : "participant-header"}
-      onError={onActionError}
-    />
+    {#if actions}
+      <ChatMessageReactionList target={actionTarget} />
+      <ChatMessageActionToolbar
+        target={actionTarget}
+        visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
+        placement={grouped ? "grouped-message" : "participant-header"}
+        onError={onActionError}
+      />
+    {/if}
   </div>
 </article>
 

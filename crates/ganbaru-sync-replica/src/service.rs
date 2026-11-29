@@ -217,7 +217,8 @@ pub struct RuntimeState {
     space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
-    /// Bumped whenever the join pass changes a join record or purges the space of an ended join.
+    /// Bumped whenever the join pass changes a join record or purges the space of an ended join,
+    /// or a space pass stores new authorization records.
     collaboration_changes: watch::Sender<u64>,
     /// Joins the person asked to leave, by invitation, until the join pass ends each.
     leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
@@ -380,9 +381,16 @@ impl RuntimeState {
     }
 
     /// A receiver that sees a change whenever the join pass changes a join record or purges
-    /// the space of an ended join, so the invitation list can refresh.
+    /// the space of an ended join, or a space pass stores new authorization records, so the
+    /// invitation list and the admissions it shows can refresh.
     pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
         self.collaboration_changes.subscribe()
+    }
+
+    /// Tells the collaboration change receivers that something they show changed.
+    fn note_collaboration_change(&self) {
+        self.collaboration_changes
+            .send_modify(|count| *count = count.wrapping_add(1));
     }
 
     /// Hands the service an opened mailbox message of kind
@@ -1931,23 +1939,28 @@ impl ServiceState {
         let mut linked_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
-            let actions = session
-                .run_proposal_actions(
-                    &manager,
-                    &vault_id,
-                    is_hub,
-                    &mut self.writer,
-                    runtime.take_authority_requests(),
-                )
-                .await;
+            // The large steps of a pass are boxed so `pass_inner` does not hold their futures
+            // inline, see `crate::authority`.
+            let actions = Box::pin(session.run_proposal_actions(
+                &manager,
+                &vault_id,
+                is_hub,
+                &mut self.writer,
+                runtime.take_authority_requests(),
+            ))
+            .await;
             if !actions.restored.is_empty() {
                 host.emit_applied(actions.restored.into_iter().collect());
             }
             // The kit code of each recovery is wiped once its shared spaces followed.
             for recovery in &actions.kit_recoveries {
-                self.spaces
-                    .follow_kit_recovery(&session, &manager, &self.records, recovery)
-                    .await;
+                Box::pin(self.spaces.follow_kit_recovery(
+                    &session,
+                    &manager,
+                    &self.records,
+                    recovery,
+                ))
+                .await;
             }
             actions.take_anchor
         };
@@ -2118,15 +2131,14 @@ impl ServiceState {
                     )
                     .await;
                 #[cfg(desktop)]
-                self.spaces
-                    .found_requested(
-                        &session,
-                        &manager,
-                        &mut self.writer,
-                        &self.records,
-                        runtime.take_founding_requests(|request| request.child_of.is_none()),
-                    )
-                    .await;
+                Box::pin(self.spaces.found_requested(
+                    &session,
+                    &manager,
+                    &mut self.writer,
+                    &self.records,
+                    runtime.take_founding_requests(|request| request.child_of.is_none()),
+                ))
+                .await;
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -2288,24 +2300,22 @@ impl ServiceState {
             }
         }
         if !view.paused {
-            self.drive_joins(&session, &manager, runtime).await;
+            Box::pin(self.drive_joins(&session, &manager, runtime)).await;
         }
-        let more = self
-            .spaces
-            .run(
-                &session,
-                &manager,
-                &links,
-                space_pass::RunOptions {
-                    may_sequence: spaces_may_sequence,
-                    relay: !view.paused,
-                    records: &self.records,
-                    unreachable_anchors: &unreachable_anchors,
-                },
-                runtime,
-                view,
-            )
-            .await?;
+        let more = Box::pin(self.spaces.run(
+            &session,
+            &manager,
+            &links,
+            space_pass::RunOptions {
+                may_sequence: spaces_may_sequence,
+                relay: !view.paused,
+                records: &self.records,
+                unreachable_anchors: &unreachable_anchors,
+            },
+            runtime,
+            view,
+        ))
+        .await?;
         let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
             Next::Continue
         } else {
@@ -2349,9 +2359,7 @@ impl ServiceState {
             *inviters = report.inviters;
         }
         if report.changed {
-            runtime
-                .collaboration_changes
-                .send_modify(|count| *count = count.wrapping_add(1));
+            runtime.note_collaboration_change();
         }
         for (space, outcome) in report.purges {
             match outcome {

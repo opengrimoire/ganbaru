@@ -111,3 +111,22 @@ fn a_derived_creator_id_pattern_matches_the_id_of_every_creator_only() {
     assert!(!pattern.contains('_'));
     assert!(derived_creator_id_pattern("message_reference", &parts).is_err());
 }
+
+#[test]
+fn a_creator_bound_id_keeps_an_id_of_its_creator_and_rebinds_any_other() {
+    let requested = "channel:4b2a7c1e-9d3f-4e5a-8b6c-1f2e3d4c5b6a";
+    let bound = creator_bound_id("channel", ALICE, requested).expect("bound id");
+
+    assert!(ganbaru_sync_contracts::key_commits_to(&bound, ALICE));
+    assert!(bound.starts_with("channel:"));
+    assert!(bound.ends_with(":4b2a7c1e-9d3f-4e5a-8b6c-1f2e3d4c5b6a"));
+    assert!(bound.len() <= MAX_ROW_KEY_BYTES);
+    assert_eq!(
+        creator_bound_id("channel", ALICE, &bound).expect("kept id"),
+        bound
+    );
+
+    let rebound = creator_bound_id("channel", BOB, &bound).expect("rebound id");
+    assert!(ganbaru_sync_contracts::key_commits_to(&rebound, BOB));
+    assert!(!ganbaru_sync_contracts::key_commits_to(&rebound, ALICE));
+}

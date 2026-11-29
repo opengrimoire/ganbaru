@@ -1,6 +1,7 @@
 import type { collaboration as enCollaboration } from "../en/collaboration";
 import type { MessageShape } from "../types";
 import type { SharedScopeKind } from "$lib/api/collaboration";
+import { pluralCategory } from "$lib/i18n/formatters";
 
 /** "Compartido" agreeing with the kind's noun: página, carpeta, and conversación are feminine. */
 function sharedWord(kind: SharedScopeKind): string {
@@ -359,5 +360,62 @@ export const collaboration = {
     readyHidden: "Un elemento compartido está listo",
     hiddenBody: "Abre tus invitaciones para verla",
     open: "Abrir",
+  },
+  privateChat: {
+    section: "Privado",
+    kind: {
+      channel: "Canal privado",
+      direct: "Conversación directa",
+    },
+    state: {
+      held: "Sin configurar",
+      pending: "Configurando",
+      active: "Privado",
+    },
+    heldHint: "Solo en este dispositivo hasta que termine su configuración",
+    privateOption: "Canal privado",
+    privateHint: "Solo los miembros del proyecto que elijas pueden leerlo",
+    members: "Personas",
+    membersHint: (max: number) => `Elige hasta ${max} miembros del proyecto que puedan leer este canal`,
+    noCandidates: "Aún no hay otros miembros del proyecto que puedan unirse",
+    loadingMembers: "Cargando los miembros del proyecto",
+    membersFailed: "No se pudieron cargar los miembros del proyecto",
+    openDirect: "Escribir a un miembro del proyecto",
+    notShared: "Comparte el proyecto primero para hablar en privado en él",
+    notAdded: (count: number) =>
+      pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`,
+    notAddedNames: (count: number, names: string) =>
+      `${pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`}: ${names}`,
+    moreNames: (count: number) => `${count} más`,
+    onlyThisDevice: "Solo en este dispositivo",
+    notAddedReason: {
+      held: "Se une cuando termines la configuración",
+      founding: "Espera a que el proyecto confirme la configuración",
+      refused: "El proyecto no dejó unirse a esta persona",
+      not_member: "Ya no es miembro del proyecto",
+    },
+    resume: "Terminar la configuración",
+    discard: "Descartar",
+    discardTitle: (name: string) => `¿Descartar ${name}?`,
+    discardMessage: "Nadie más llegó a verlo, y los mensajes que escribiste en él se eliminan",
+    loading: "Cargando las conversaciones privadas",
+    loadFailed: "No se pudieron cargar las conversaciones privadas",
+    actionFailed: "No se pudo terminar ese paso",
+    retry: "Reintentar",
+    unknownPerson: "Alguien",
+    directLabel: (name: string) => `Conversación con ${name}`,
+    directPlaceholder: (name: string) => `Escribe a ${name}`,
+    directEmpty: "Todavía no hay mensajes",
+    directLoadFailed: "No se pudo cargar esta conversación",
+    directTextOnly: "Los mensajes directos solo llevan texto",
+    directSendFailed: "No se pudo enviar el mensaje",
+    notAddedYet: "Todavía sin añadir",
+    notAddedFor: (names: string, reason: string) => `${names}: ${reason}`,
+    directHeld: (name: string) => `${name} ve estos mensajes solo cuando termines de configurar esta conversación`,
+    directSettingUp: (name: string) => `${name} ve esta conversación cuando el proyecto confirme su configuración`,
+    directNotAdded: (name: string) => `${name} todavía no está en esta conversación, así que nadie más la lee`,
+    directReadOnly: "Puedes leer esta conversación, pero no responder en ella",
+    directUnavailable: "Esta conversación no está disponible en este dispositivo",
+    sending: "Enviando",
   },
 } as const satisfies MessageShape<typeof enCollaboration>;

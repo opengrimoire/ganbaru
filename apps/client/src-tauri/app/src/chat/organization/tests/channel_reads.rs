@@ -424,7 +424,7 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
                 conversation_id: &ChatConversationId::new("conversation:review").unwrap(),
                 reply_thread_id: request.reply_thread_id.as_ref(),
                 order_key: "a3",
-                request: &request,
+                content: (&request).into(),
                 attachments: super::common::AttachmentSource::Device(&request.attachment_ids),
                 invoked_agent_id: Some(&agent_id),
                 now: &UtcTimestamp::new("2026-08-04T17:07:00.000Z").unwrap(),

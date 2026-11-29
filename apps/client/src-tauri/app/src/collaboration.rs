@@ -21,6 +21,7 @@ pub(crate) mod mobile;
 pub(crate) mod notices;
 #[cfg(desktop)]
 mod pass;
+pub(crate) mod private_chat;
 #[cfg(desktop)]
 mod scope_context;
 pub(crate) mod scoped;
@@ -53,7 +54,7 @@ const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Stable collaboration failure codes the frontend branches on.
 #[cfg_attr(mobile, allow(dead_code))]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "code", content = "message", rename_all = "snake_case")]
 pub enum CollaborationError {
     /// The pasted relay setup code or invitation code does not decode.

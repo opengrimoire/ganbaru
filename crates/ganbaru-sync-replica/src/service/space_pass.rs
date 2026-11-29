@@ -464,8 +464,42 @@ pub(super) struct Spaces {
     turn: usize,
     /// Captures the seals of the last pass left in the vault.
     leftover: u64,
+    /// The held roots and settled binds the last seal saw.
+    bind_mark: Option<BindMark>,
     /// When each child space this device asks to enroll in may be asked again.
     child_backoff: child_enrollment::ChildBackoff,
+}
+
+/// What decides where held or bound captures may seal: the roots this device holds back and
+/// the binds that settled. A change means captures a stalled space could not seal may now seal
+/// in some space, without the count of captures changing. The hold times are summed along with
+/// the count, so a release and a later hold between two seals still move the mark. The sum is
+/// a heuristic: two different hold sets can collide on it, which only delays sealing the
+/// stalled captures until the next local write moves the capture count.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct BindMark {
+    held_roots: i64,
+    held_since: i64,
+    settled_binds: i64,
+}
+
+impl BindMark {
+    /// Reads the mark of the vault behind `pool`.
+    async fn read(pool: &SqlitePool) -> Result<Self, String> {
+        let (held_roots, held_since, settled_binds): (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM sync_held_roots),
+                    (SELECT COALESCE(SUM(held_at_ms % 1000000007), 0) FROM sync_held_roots),
+                    (SELECT COUNT(*) FROM sync_binds WHERE outcome <> 'pending')",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("read held roots and settled binds: {error}"))?;
+        Ok(Self {
+            held_roots,
+            held_since,
+            settled_binds,
+        })
+    }
 }
 
 /// A session of the shared space `ctx` over the pool of the vault session `personal`.
@@ -581,7 +615,9 @@ impl Spaces {
     /// right after the personal one. A space that fails keeps its captures and reports why.
     /// `before_personal` counts the captures of the vault before the personal seal of this
     /// pass: when it differs from what the last pass left, captures arrived, so every space
-    /// seals even if the personal seal brought the count back to where it was.
+    /// seals even if the personal seal brought the count back to where it was. A bind that
+    /// settled or a hold that was taken or released since the last seal also lets every space
+    /// seal, since it moves captures between spaces without changing their count.
     pub(super) async fn seal<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -591,7 +627,9 @@ impl Spaces {
         let contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, records)
             .await?;
-        if before_personal != self.leftover {
+        let bind_mark = BindMark::read(&personal.pool).await?;
+        let binds_moved = self.bind_mark.replace(bind_mark) != Some(bind_mark);
+        if binds_moved || before_personal != self.leftover {
             for state in self.states.values_mut() {
                 state.stalled_captures = None;
             }
@@ -762,7 +800,9 @@ impl Spaces {
                 runtime,
             };
             state.status.in_step = pass.in_step();
-            match pass.run(state).await {
+            // The space, child enrollment, and founding steps are boxed so `Spaces::run` does not
+            // hold their futures inline, see `crate::authority`.
+            match Box::pin(pass.run(state)).await {
                 Ok(outcome) => {
                     more |= outcome.more;
                     applied |= outcome.applied;
@@ -779,7 +819,7 @@ impl Spaces {
         }
         // A child the parent's log binds is enrolled in after the parent's pass applied what its
         // anchor holds, and a child imported here joins the contexts of the next pass.
-        match child_enrollment::run(
+        match Box::pin(child_enrollment::run(
             personal,
             manager,
             links,
@@ -788,7 +828,7 @@ impl Spaces {
             &held,
             &ended,
             &mut self.child_backoff,
-        )
+        ))
         .await
         {
             Ok(imported) => more |= imported,
@@ -798,8 +838,14 @@ impl Spaces {
         {
             let children = runtime.take_founding_requests(|request| request.child_of.is_some());
             if !children.is_empty() {
-                self.found_children(personal, manager, options.records, &sequencing, children)
-                    .await;
+                Box::pin(self.found_children(
+                    personal,
+                    manager,
+                    options.records,
+                    &sequencing,
+                    children,
+                ))
+                .await;
             }
         }
         refuse_unknown_proposals(personal, runtime, &known);
@@ -987,6 +1033,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let session = self.session;
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
+        let records_before = head.records;
         state.status.removed = self.removed(&head);
         // A closure the records brought counts before an apply writes it to the derived state.
         state.status.closed = self.closed().await?
@@ -1127,6 +1174,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             if self.turn {
                 outcome.more |= self.compact(state).await?;
             }
+        }
+        // A sequenced or received admission changes who the space admits, which the
+        // collaboration lists show.
+        if read_head(session).await?.records != records_before {
+            self.runtime.note_collaboration_change();
         }
         self.refresh_status(state, exchanged || outcome.applied)
             .await?;
@@ -1424,17 +1476,16 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let mut keys = crate::authority::RotatedDiscoveryKeys::generate()?;
         let outcome = {
             let mut conn = acquire(&session.pool).await?;
-            session
-                .engine
-                .stop_sharing(
-                    &mut conn,
-                    &session.ctx,
-                    &mut active.local(),
-                    now_ms()?,
-                    &mut || keys.next_key(),
-                )
-                .await
-                .map_err(|error| format!("stop sharing the space: {error}"))?
+            // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
+            Box::pin(session.engine.stop_sharing(
+                &mut conn,
+                &session.ctx,
+                &mut active.local(),
+                now_ms()?,
+                &mut || keys.next_key(),
+            ))
+            .await
+            .map_err(|error| format!("stop sharing the space: {error}"))?
         };
         // The record must name what the step sealed, also when a rejection stopped it.
         session.record_commit(active).await?;

@@ -16,6 +16,8 @@ use ganbaru_sync_contracts::{
 };
 
 mod adopted;
+#[cfg(desktop)]
+mod private_channel;
 mod relay;
 
 const FOLDER: &str = "folder-child";

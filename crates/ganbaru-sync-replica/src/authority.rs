@@ -1,6 +1,10 @@
 //! The anchor's authority over a vault's space: the keys it founds the space with, the charter,
 //! the admin-signed proposals it places in its outbox, and the sequencing of proposals through
 //! the engine.
+//!
+//! Engine sealing and sequencing futures are about 10 KB each in debug builds and every sync
+//! pass reaches them through several nested calls, so each is boxed where this module awaits it
+//! to keep the pass inside a worker thread's default stack.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -389,10 +393,17 @@ pub async fn sequence_covering(
         Entry::Remove(_) => *DiscoveryKey::generate()?.as_bytes(),
         _ => current_discovery_key(engine, conn, ctx).await?,
     };
-    engine
-        .sequence_proposal_covering(conn, ctx, proposal, discovery_key, covered, writer, now_ms)
-        .await
-        .map_err(|error| format!("sequence sync proposal: {error}"))
+    Box::pin(engine.sequence_proposal_covering(
+        conn,
+        ctx,
+        proposal,
+        discovery_key,
+        covered,
+        writer,
+        now_ms,
+    ))
+    .await
+    .map_err(|error| format!("sequence sync proposal: {error}"))
 }
 
 /// Sequences every waiting proposal of the anchor's outbox in order, records final rejections,
@@ -1027,10 +1038,10 @@ pub async fn maintain_people(
 ) -> Result<Result<PeopleMaintenance, ProposalRejection>, String> {
     let mut keys = RotatedDiscoveryKeys::generate()?;
     let mut done = PeopleMaintenance::default();
-    let ended = engine
-        .end_parent_removed(conn, ctx, writer, now_ms, &mut || keys.next_key())
-        .await
-        .map_err(|error| format!("end access the parent removed: {error}"))?;
+    let ended =
+        Box::pin(engine.end_parent_removed(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+            .await
+            .map_err(|error| format!("end access the parent removed: {error}"))?;
     match ended {
         Ok(revisions) => done.revisions.extend(revisions),
         Err(ProposalRejection::RotationPending) => {
@@ -1041,10 +1052,10 @@ pub async fn maintain_people(
     }
     let mut rounds = 0;
     loop {
-        let mirrored = engine
-            .mirror_inherited(conn, ctx, writer, now_ms, &mut || keys.next_key())
-            .await
-            .map_err(|error| format!("mirror inherited access: {error}"))?;
+        let mirrored =
+            Box::pin(engine.mirror_inherited(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+                .await
+                .map_err(|error| format!("mirror inherited access: {error}"))?;
         let revisions = match mirrored {
             Ok(revisions) => revisions,
             Err(rejection) => return Ok(Err(rejection)),
@@ -1060,8 +1071,7 @@ pub async fn maintain_people(
             break;
         }
     }
-    let ended = engine
-        .end_expired(conn, ctx, writer, now_ms, &mut || keys.next_key())
+    let ended = Box::pin(engine.end_expired(conn, ctx, writer, now_ms, &mut || keys.next_key()))
         .await
         .map_err(|error| format!("end expired access: {error}"))?;
     match ended {
@@ -1146,8 +1156,7 @@ pub async fn seal_handover_here(
         }),
         now_ms,
     )?;
-    engine
-        .seal_handover(conn, ctx, &proposal, old_anchor_vector, writer, now_ms)
+    Box::pin(engine.seal_handover(conn, ctx, &proposal, old_anchor_vector, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync handover: {error}"))
 }
@@ -1417,17 +1426,17 @@ async fn force_handover_with(
     outbox.prune(engine, conn, ctx).await?;
     outbox.withdraw_gated()?;
     outbox.add_gated(follow_up, gate)?;
-    let mut revision = match engine
-        .seal_handover(conn, ctx, &handover, None, writer, now_ms)
-        .await
-        .map_err(|error| format!("seal sync handover: {error}"))?
-    {
-        Ok(revision) => revision,
-        Err(rejection) => {
-            outbox.withdraw_gated()?;
-            return Ok(Err(rejection));
-        }
-    };
+    let mut revision =
+        match Box::pin(engine.seal_handover(conn, ctx, &handover, None, writer, now_ms))
+            .await
+            .map_err(|error| format!("seal sync handover: {error}"))?
+        {
+            Ok(revision) => revision,
+            Err(rejection) => {
+                outbox.withdraw_gated()?;
+                return Ok(Err(rejection));
+            }
+        };
     #[cfg(test)]
     if CRASH_AFTER_FORCED_SEAL.with(std::cell::Cell::get) {
         return Err("the test stopped the forced handover after its seal".to_string());
@@ -1660,8 +1669,7 @@ pub async fn complete_rotation(
     writer: &mut LocalWriter<'_>,
     now_ms: u64,
 ) -> Result<Result<Option<u64>, ProposalRejection>, String> {
-    engine
-        .complete_rotation(conn, ctx, writer, now_ms)
+    Box::pin(engine.complete_rotation(conn, ctx, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync key epoch: {error}"))
 }
@@ -1697,8 +1705,7 @@ pub async fn yield_here(
     writer: &mut LocalWriter<'_>,
     now_ms: u64,
 ) -> Result<Result<u64, ContestRejection>, String> {
-    engine
-        .seal_yield(conn, ctx, admin, handover, writer, now_ms)
+    Box::pin(engine.seal_yield(conn, ctx, admin, handover, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync yield: {error}"))
 }
@@ -1716,8 +1723,7 @@ pub async fn object_here(
     now_ms: u64,
 ) -> Result<Result<u64, ContestRejection>, String> {
     let discovery_key = *DiscoveryKey::generate()?.as_bytes();
-    engine
-        .seal_objection(conn, ctx, admin, handover, discovery_key, writer, now_ms)
+    Box::pin(engine.seal_objection(conn, ctx, admin, handover, discovery_key, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync objection: {error}"))
 }

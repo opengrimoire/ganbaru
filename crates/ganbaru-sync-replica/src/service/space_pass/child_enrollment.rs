@@ -691,22 +691,21 @@ async fn import<H: SyncHost>(
     let own = with.own;
     let now = now_ms()?;
     let mut conn = acquire(&personal.pool).await?;
-    let ctx = personal
-        .engine
-        .import_checkpoint(
-            &mut conn,
-            bytes,
-            own.keys.encryption(),
-            charter,
-            Joiner {
-                device_id: &own.device_id,
-                device_key: &own.keys.device_key().public_key(),
-            },
-            now,
-        )
-        .await
-        .map(|imported| imported.ctx)
-        .map_err(|error| format!("import the child checkpoint: {error}"))?;
+    // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
+    let ctx = Box::pin(personal.engine.import_checkpoint(
+        &mut conn,
+        bytes,
+        own.keys.encryption(),
+        charter,
+        Joiner {
+            device_id: &own.device_id,
+            device_key: &own.keys.device_key().public_key(),
+        },
+        now,
+    ))
+    .await
+    .map(|imported| imported.ctx)
+    .map_err(|error| format!("import the child checkpoint: {error}"))?;
     let read = |error: ganbaru_sync::SyncError| format!("read the imported child: {error}");
     let founded_under = personal
         .engine

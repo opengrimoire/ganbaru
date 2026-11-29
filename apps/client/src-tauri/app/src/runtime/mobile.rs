@@ -135,6 +135,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::quiet_periods::chat_save_quiet_periods,
             chat::quiet_periods::chat_read_quiet_state,
             chat::organization::chat_read_channel_page,
+            chat::organization::direct::chat_read_direct_conversation_page,
+            chat::organization::direct::chat_post_direct_message,
             chat::organization::chat_read_reply_thread_page,
             chat::organization::chat_search_messages,
             chat::organization::chat_cancel_assignment,
@@ -536,6 +538,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::scoped::collaboration_scope_access,
             crate::collaboration::scoped::collaboration_share_summary,
+            crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::shared::collaboration_shared_scopes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
@@ -559,6 +562,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::mobile::collaboration_issue_invitation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_stop_sharing,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_private_channel,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_open_direct_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_finish_private_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_discard_private_conversation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_transfer_ownership,
             #[cfg(mobile)]

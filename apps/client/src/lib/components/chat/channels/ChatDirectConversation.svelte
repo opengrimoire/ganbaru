@@ -1,0 +1,413 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from "svelte";
+  import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Lock from "@lucide/svelte/icons/lock";
+  import { postChatDirectMessage, readChatDirectConversationPage } from "$lib/api/chat";
+  import {
+    finishPrivateConversation,
+    listPrivateConversations,
+    normalizeCollaborationError,
+    onCollaborationChanged,
+    type CollaborationErrorCode,
+  } from "$lib/api/collaboration";
+  import { listenSyncApplied } from "$lib/api/sync";
+  import type { ChatDirectPosting } from "$lib/chat/contracts";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { ChatComposerEditor, type ChatComposerEditorChange } from "$lib/chat/composer/editor";
+  import {
+    chatComposerDocumentFromText,
+    chatComposerDocumentVersioned,
+    chatComposerPlainText,
+    chatMessageTooLarge,
+    type ChatComposerDocument,
+  } from "$lib/chat/composer/rich-text";
+  import { chatErrorCode, chatErrorMessage } from "$lib/chat/error-presentation";
+  import {
+    directConversationReach,
+    directConversationStanding,
+    mergeDirectConversationPage,
+    prependDirectConversationPage,
+    privateConversationRow,
+    type DirectConversationMessages,
+  } from "$lib/chat/private-conversations";
+  import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
+  import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+  import ChatComposerFrame from "$lib/components/chat/composer/ChatComposerFrame.svelte";
+  import { chatComposerDock, type ChatComposerDockMetrics } from "$lib/components/chat/composer/composer-dock";
+  import ChatOrganizationalMessage from "$lib/components/chat/timeline/ChatOrganizationalMessage.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
+
+  let { target }: { target: ChatDirectConversationTarget } = $props();
+
+  const localization = getLocalization();
+  const { t } = localization;
+  const chat = useChat();
+
+  /** The read of the newest page, keyed by token so a late answer never replaces a newer one. */
+  type LatestRead =
+    | { phase: "loading"; token: number }
+    | { phase: "loaded" }
+    | { phase: "failed"; message: string };
+  /** The read of an older page, keyed by token so a newest-page reload discards it. */
+  type OlderRead =
+    | { phase: "idle" }
+    | { phase: "loading"; token: number }
+    | { phase: "failed"; message: string };
+  /**
+   * The post of the current draft. A failed post keeps its command id, so retrying the same draft
+   * lands once even when the first attempt was stored before its answer was lost.
+   */
+  type Send =
+    | { phase: "idle" }
+    | { phase: "sending"; commandId: string; markdown: string }
+    | { phase: "failed"; commandId: string; markdown: string; message: string };
+  /** Finishing the conversation's setup from the notice that says it reaches nobody yet. */
+  type Finish =
+    | { phase: "idle" }
+    | { phase: "running" }
+    | { phase: "failed"; code: CollaborationErrorCode };
+  /** Why the composer is closed, said in its place: the setup is unfinished, or this person may only read. */
+  type Closed = "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
+
+  /** Text entry focuses on mount only where a keyboard is expected, so a touch layout does not raise one unasked. */
+  const focusEditorOnMount = BUILD_PLATFORM_PROFILE.shell === "desktop";
+  const savedDraft = untrack(() => chat.directDraft(target.conversationId));
+
+  let shown = $state.raw<DirectConversationMessages | null>(null);
+  let latest = $state.raw<LatestRead>({ phase: "loading", token: 0 });
+  let older = $state.raw<OlderRead>({ phase: "idle" });
+  let send = $state.raw<Send>({ phase: "idle" });
+  let finish = $state.raw<Finish>({ phase: "idle" });
+  let posting = $state<ChatDirectPosting | null>(null);
+  let draft = $state.raw<ChatComposerDocument>(savedDraft?.document ?? chatComposerDocumentFromText(""));
+  let draftMarkdown = $state(savedDraft?.markdown ?? "");
+  let refusal = $state<string | null>(null);
+  let editorRoot: HTMLDivElement | undefined = $state();
+  let editor: ChatComposerEditor | null = null;
+  let feed: HTMLDivElement | undefined = $state();
+  let dockHeight = $state(0);
+  let nextToken = 0;
+  let standingToken = 0;
+
+  const messages = $derived(shown?.messages ?? []);
+  const rows = $derived(buildChannelFeedRows(messages, -1, 0, localization.locale));
+  const tooLarge = $derived(chatMessageTooLarge(draftMarkdown));
+  const hasContent = $derived(chatComposerPlainText(draft).trim().length > 0);
+  const placeholder = $derived(t("collaboration.privateChat.directPlaceholder", target.title));
+  /** What the composer says in its place, from the newest page's posting and the Private section's standing. */
+  const closed = $derived.by((): Closed | null => {
+    if (posting === "read_only" || posting === "unavailable") return posting;
+    const reach = target.standing ? directConversationReach(target.standing) : null;
+    if (reach) return reach;
+    return posting === "pending" ? "setting_up" : null;
+  });
+  const closedMessage = $derived.by((): string | null => {
+    switch (closed) {
+      case "only_this_device": return t("collaboration.privateChat.directHeld", target.title);
+      case "setting_up": return t("collaboration.privateChat.directSettingUp", target.title);
+      case "not_added": return t("collaboration.privateChat.directNotAdded", target.title);
+      case "read_only": return t("collaboration.privateChat.directReadOnly");
+      case "unavailable": return t("collaboration.privateChat.directUnavailable");
+      case null: return null;
+    }
+  });
+  const canFinish = $derived(
+    target.standing?.canFinish === true && (closed === "only_this_device" || closed === "not_added"),
+  );
+
+  function atEnd(): boolean {
+    if (!feed) return true;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48;
+  }
+
+  async function scrollToEnd(): Promise<void> {
+    await tick();
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+
+  /** Reads the newest page and keeps the older pages it still reaches. */
+  function loadLatest(): void {
+    const token = ++nextToken;
+    const conversationId = target.conversationId;
+    const followEnd = shown === null || atEnd();
+    latest = { phase: "loading", token };
+    if (older.phase === "loading") older = { phase: "idle" };
+    readChatDirectConversationPage(conversationId).then(
+      (page) => {
+        if (latest.phase !== "loading" || latest.token !== token) return;
+        shown = mergeDirectConversationPage(shown ?? { messages: [], previousCursor: null }, page);
+        posting = page.posting;
+        latest = { phase: "loaded" };
+        if (followEnd) void scrollToEnd();
+      },
+      (error: unknown) => {
+        if (latest.phase !== "loading" || latest.token !== token) return;
+        if (chatErrorCode(error) === "not_found") {
+          void chat.leaveDirectConversation(conversationId);
+          return;
+        }
+        latest = { phase: "failed", message: chatErrorMessage(error, t("collaboration.privateChat.directLoadFailed")) };
+      },
+    );
+  }
+
+  function loadOlder(): void {
+    const cursor = shown?.previousCursor ?? null;
+    if (cursor === null || older.phase === "loading") return;
+    const token = ++nextToken;
+    const before = feed ? feed.scrollHeight - feed.scrollTop : 0;
+    older = { phase: "loading", token };
+    readChatDirectConversationPage(target.conversationId, cursor).then(
+      async (page) => {
+        if (older.phase !== "loading" || older.token !== token || shown === null) return;
+        shown = prependDirectConversationPage(shown, page);
+        older = { phase: "idle" };
+        await tick();
+        if (feed) feed.scrollTop = feed.scrollHeight - before;
+      },
+      (error: unknown) => {
+        if (older.phase !== "loading" || older.token !== token) return;
+        older = { phase: "failed", message: chatErrorMessage(error, t("collaboration.privateChat.directLoadFailed")) };
+      },
+    );
+  }
+
+  /** Reloads the newest page when the conversation may have changed, unless a reload is already running. */
+  function refresh(): void {
+    if (latest.phase === "loading") return;
+    loadLatest();
+  }
+
+  /**
+   * Rereads where the conversation's setup stands, so the header and the composer follow a finish or a join made
+   * anywhere, whether or not the rail is open. A failed read keeps the last standing, which the next change rereads.
+   */
+  function loadStanding(): void {
+    const token = ++standingToken;
+    const { conversationId, projectId } = target;
+    listPrivateConversations(projectId).then(
+      (view) => {
+        if (token !== standingToken) return;
+        const conversation = view.conversations.find((entry) => entry.conversationId === conversationId);
+        if (!conversation) return;
+        const row = privateConversationRow(conversation, t("collaboration.privateChat.unknownPerson"), view.projectShared && view.block === null);
+        chat.updateDirectConversation(conversationId, row.title, directConversationStanding(row));
+      },
+      (error: unknown) => console.error("Read direct conversation standing failed", error),
+    );
+  }
+
+  function refreshAll(): void {
+    refresh();
+    loadStanding();
+  }
+
+  function handleChange(change: ChatComposerEditorChange): void {
+    draft = change.document;
+    draftMarkdown = change.markdown;
+    refusal = null;
+    chat.saveDirectDraft(target.conversationId, { document: change.document, markdown: change.markdown });
+    // An edited draft is another message, so a failed post of the earlier text is not retried as this one.
+    if (send.phase === "failed" && send.markdown !== change.markdown) send = { phase: "idle" };
+  }
+
+  async function post(): Promise<void> {
+    if (send.phase === "sending" || closed !== null || !hasContent || tooLarge) return;
+    const markdown = draftMarkdown;
+    const commandId = send.phase === "failed" && send.markdown === markdown ? send.commandId : crypto.randomUUID();
+    send = { phase: "sending", commandId, markdown };
+    try {
+      await postChatDirectMessage({
+        clientCommandId: commandId,
+        conversationId: target.conversationId,
+        normalizedMarkdown: markdown,
+        richContent: chatComposerDocumentVersioned(draft),
+      });
+      send = { phase: "idle" };
+      // Text typed while the message was on its way is another message, so only the sent text clears.
+      if (draftMarkdown === markdown) {
+        const empty = chatComposerDocumentFromText("");
+        editor?.setDocument(empty);
+        draft = empty;
+        draftMarkdown = "";
+        chat.saveDirectDraft(target.conversationId, { document: empty, markdown: "" });
+      }
+      loadLatest();
+      void scrollToEnd();
+    } catch (error: unknown) {
+      if (send.phase === "sending" && send.commandId === commandId) {
+        send = { phase: "failed", commandId, markdown, message: chatErrorMessage(error, t("collaboration.privateChat.directSendFailed")) };
+      }
+    }
+  }
+
+  /** Finishes the conversation's setup; a step that stops short keeps the notice and names why. */
+  async function finishSetup(): Promise<boolean> {
+    if (finish.phase === "running") return false;
+    finish = { phase: "running" };
+    try {
+      const settled = await finishPrivateConversation(target.projectId, target.conversationId);
+      finish = settled.stopped === null ? { phase: "idle" } : { phase: "failed", code: settled.stopped };
+      refresh();
+      loadStanding();
+      return settled.stopped === null;
+    } catch (error: unknown) {
+      finish = { phase: "failed", code: normalizeCollaborationError(error).code };
+      return false;
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent): void {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (editor?.handleKeydown(event)) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void post();
+    }
+  }
+
+  function reserveDockSpace(metrics: ChatComposerDockMetrics): void {
+    if (metrics.height === dockHeight) return;
+    const followEnd = atEnd();
+    dockHeight = metrics.height;
+    if (followEnd) void scrollToEnd();
+  }
+
+  onMount(() => {
+    if (!editorRoot) return;
+    editor = new ChatComposerEditor(editorRoot, draft, {
+      onChange: handleChange,
+      onSelectionChange: () => undefined,
+    });
+    if (focusEditorOnMount && closed === null) editor.focus();
+    return () => {
+      editor = null;
+    };
+  });
+
+  $effect(() => {
+    void target.conversationId;
+    untrack(() => {
+      loadLatest();
+      loadStanding();
+    });
+  });
+
+  $effect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    onCollaborationChanged(refreshAll).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+      (error: unknown) => console.error("Listen for direct conversation changes failed", error),
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
+  $effect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    listenSyncApplied((tables) => {
+      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refreshAll();
+    }).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+      (error: unknown) => console.error("Listen for synced direct messages failed", error),
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+</script>
+
+{#snippet finishAction()}
+  <button type="button" class="notice-action-text" disabled={finish.phase === "running"} aria-busy={finish.phase === "running"} onclick={() => { void finishSetup(); }}>{#if finish.phase === "running"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("collaboration.privateChat.resume")}</span></button>
+{/snippet}
+
+<section class="direct-surface" style:--chat-composer-dock-height={`${dockHeight}px`} aria-label={t("collaboration.privateChat.directLabel", target.title)} data-direct-conversation-id={target.conversationId}>
+  <div bind:this={feed} data-mobile-scroll-fade class="direct-feed" role="feed" aria-busy={latest.phase === "loading"}>
+    <div class="feed-canvas">
+      {#if latest.phase === "failed"}
+        <Notice class="feed-error" message={latest.message} onRetry={loadLatest} />
+      {/if}
+      {#if older.phase === "failed"}
+        <Notice class="feed-error" message={older.message} onRetry={loadOlder} />
+      {:else if shown?.previousCursor}
+        <button type="button" class="load-older" disabled={older.phase === "loading"} aria-busy={older.phase === "loading"} onclick={loadOlder}>{#if older.phase === "loading"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("chat.organization.loadOlder")}</span></button>
+      {/if}
+      {#each rows as row (row.id)}
+        <div class="feed-row" data-feed-row-id={row.id}>
+          {#if row.kind === "date-divider"}
+            <div class="divider" class:first-date={row.first}><span>{row.label}</span></div>
+          {:else if row.kind === "message"}
+            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={false} />
+          {/if}
+        </div>
+      {/each}
+      {#if shown === null && latest.phase === "loading"}
+        <Loading layout="fill" />
+      {:else if shown !== null && messages.length === 0 && latest.phase !== "failed"}
+        <p class="direct-empty">{t("collaboration.privateChat.directEmpty")}</p>
+      {/if}
+    </div>
+  </div>
+  <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
+    <div class="direct-composer">
+      <ChatComposerFrame
+        bind:editorRoot
+        editor={() => editor ?? undefined}
+        disabled={closed !== null}
+        label={placeholder}
+        {placeholder}
+        showMeter={false}
+        onKeydown={handleKeydown}
+        onFiles={() => { refusal = t("collaboration.privateChat.directTextOnly"); }}
+      >
+        {#snippet actions()}
+          <button type="button" class="send-button" disabled={send.phase === "sending" || closed !== null || !hasContent} aria-disabled={tooLarge} aria-busy={send.phase === "sending"} aria-label={send.phase === "sending" ? t("collaboration.privateChat.sending") : t("chat.composer.send")} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={() => { void post(); }}>{#if send.phase === "sending"}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
+        {/snippet}
+        {#snippet below()}
+          {#if closedMessage}
+            <Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={closedMessage} copy={false} actions={canFinish ? finishAction : undefined} />
+            {#if finish.phase === "failed"}<Notice class="composer-error" title={t("collaboration.privateChat.actionFailed")} message={t(`collaboration.share.error.${finish.code}`)} onRetry={finishSetup} retryLabel={t("collaboration.privateChat.retry")} />{/if}
+          {/if}
+          {#if tooLarge}<Notice class="composer-error" message={t("chat.organization.messageTooLarge")} copy={false} />{/if}
+          {#if refusal}<Notice class="composer-error" role="status" tone="neutral" message={refusal} copy={false} />{/if}
+          {#if send.phase === "failed"}<Notice class="composer-error" message={send.message} onRetry={post} />{/if}
+        {/snippet}
+      </ChatComposerFrame>
+    </div>
+  </div>
+</section>
+
+<style>
+  .direct-surface { position:relative; display:flex; min-height:0; flex:1; flex-direction:column; overflow:hidden; }
+  .direct-feed { min-height:0; flex:1; overflow-y:scroll; overscroll-behavior:contain; }
+  .feed-canvas { --channel-feed-section-space:1.2rem; --chat-message-row-padding-inline:0rem; width:min(calc(100% - var(--chat-conversation-gutter,1rem) - var(--chat-conversation-gutter,1rem)),var(--chat-conversation-max-width,60rem)); min-height:100%; margin-inline:auto; padding-bottom:calc(var(--chat-composer-dock-height,0px) + 1rem); }
+  .feed-row { display:flow-root; }
+  .divider { display:flex; align-items:center; gap:0.5rem; margin:0.75rem 0; color:var(--muted-foreground); font-size:calc(0.65rem * var(--type-scale)); }
+  .divider.first-date { margin-top:var(--channel-feed-section-space); margin-bottom:calc(var(--channel-feed-section-space) - var(--chat-conversation-entry-space,0.45rem)); }
+  .divider::before,.divider::after { height:1px; flex:1; background:var(--border); content:""; }
+  .load-older { display:flex; width:fit-content; align-items:center; gap:0.3rem; margin:0.6rem auto; border-radius:0.4rem; padding:0.3rem 0.55rem; color:var(--muted-foreground); font-size:calc(0.7rem * var(--type-scale)); }.load-older:hover:not(:disabled) { background:var(--accent); }.load-older:disabled { opacity:0.6; }
+  .direct-empty { padding:2rem 1rem; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); text-align:center; }
+  .feed-canvas > :global(.feed-error) { width:fit-content; max-width:100%; margin-inline:auto; padding:1rem; font-size:calc(0.78rem * var(--type-scale)); }
+  /* The dock floats over the feed end like a channel's, and only the composer takes pointer input. */
+  .direct-composer-dock { position:absolute; inset:auto 0 0; z-index:1; display:flex; justify-content:center; padding:0.5rem var(--chat-conversation-gutter,1rem) 0.75rem; background:linear-gradient(to bottom,transparent var(--chat-composer-dock-backdrop-top,0px),var(--cal-bg) var(--chat-composer-dock-backdrop-top,0px)); pointer-events:none; }
+  .direct-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:auto; }
+  .direct-composer :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
+  .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }
+  @media (pointer:coarse) { .send-button { min-width:2.75rem; min-height:2.75rem; } }
+  @container chat-shell (max-width:440px) { .direct-surface { --chat-conversation-gutter:0.5rem; } }
+</style>

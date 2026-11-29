@@ -22,6 +22,7 @@ function archivedChannel(id: string): ChatChannelRead {
     unreadCount: 0,
     unreadReplyCount: 0,
     unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: ARCHIVED_AT,
     attentionState: null,

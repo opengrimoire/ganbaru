@@ -29,14 +29,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const VAULT_ID: &str = "vault-flow";
+pub(super) const VAULT_ID: &str = "vault-flow";
 const DEVICE_ID: &str = "device-flow-desktop";
 const TIMESTAMP: &str = "2027-01-01T00:00:00.000Z";
 /// Most passes a command waits through before the test fails.
-const MAX_PASSES: usize = 20;
+pub(super) const MAX_PASSES: usize = 20;
 
 /// An unlinked coordinator vault in `config_dir` holding the person identity and one project.
-async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
+pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
     let database = crate::vault::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
@@ -89,7 +89,7 @@ async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyP
 }
 
 /// A project with one section and one status, as a share's baseline restates it.
-async fn add_project(pool: &SqlitePool, id: &str) {
+pub(super) async fn add_project(pool: &SqlitePool, id: &str) {
     sqlx::query(
         "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?1, ?2, ?2);
          INSERT INTO collab_placements (id, order_key, created_at, updated_at)
@@ -109,7 +109,7 @@ async fn add_project(pool: &SqlitePool, id: &str) {
 
 /// Runs `command` while the sync pass of `host` keeps answering the runtime's requests. Both
 /// futures are boxed so their joined state stays off the test thread's stack.
-async fn with_passes<T>(
+pub(super) async fn with_passes<T>(
     host: &HeadlessHost,
     runtime: &SyncRuntime,
     command: impl std::future::Future<Output = T>,
@@ -138,7 +138,7 @@ async fn with_passes<T>(
 /// Runs one sync pass as a task of its own, as the desktop sync service runs it beside the
 /// commands that wait on it, so the stack a test measures is the pass's own and not the pass
 /// stacked under the test body.
-async fn spawned_pass(
+pub(super) async fn spawned_pass(
     host: &HeadlessHost,
     runtime: &SyncRuntime,
 ) -> Result<ganbaru_sync_replica::service::status::SyncStatusView, String> {

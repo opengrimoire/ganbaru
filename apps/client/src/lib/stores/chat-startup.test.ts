@@ -53,7 +53,7 @@ function settings(sendKey: "enter" | "mod_enter" = "enter"): ChatSettingsRead {
 function channel(id = "general", projectId = "project"): ChatChannelRead {
   return {
     id, conversationId: `conversation-${id}`, projectId, name: id, topic: "",
-    isDefault: id === "general", memberships: [], messageCount: 0, unreadCount: 0, unreadReplyCount: 0, unseenFailure: false,
+    isDefault: id === "general", memberships: [], messageCount: 0, unreadCount: 0, unreadReplyCount: 0, unseenFailure: false, audience: "project",
     latestPreview: null, lastActivityAt: "2026-09-22T12:00:00Z", attentionState: null,
     revision: 1, archivedAt: null, createdAt: "2026-09-22T12:00:00Z", updatedAt: "2026-09-22T12:00:00Z",
   };

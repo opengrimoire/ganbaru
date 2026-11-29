@@ -126,6 +126,7 @@ describe("ChatWorkspaceHeader", () => {
       unreadCount: 0,
       unreadReplyCount: 0,
       unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -145,6 +146,7 @@ describe("ChatWorkspaceHeader", () => {
       unreadCount: 0,
       unreadReplyCount: 0,
       unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -164,6 +166,7 @@ describe("ChatWorkspaceHeader", () => {
       unreadCount: 0,
       unreadReplyCount: 0,
       unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -281,6 +284,41 @@ describe("ChatWorkspaceHeader", () => {
     expect(collapsed.querySelector("[data-chat-new-channel-button]")).not.toBeNull();
   });
 
+  it("marks a private or held channel with a lock and a readable label, and a project channel with neither", () => {
+    const project = setup(true);
+    expect(project.querySelector("[data-chat-channel-audience]")).toBeNull();
+
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "private" } : entry);
+    const privateHeader = setup(true);
+    expect(privateHeader.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "held" } : entry);
+    const held = setup(true);
+    expect(held.querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+  });
+
+  it("titles a direct conversation with the other person's name and leaves out the channel controls", () => {
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    const desktop = setup(true);
+    expect(desktop.querySelector("[data-chat-direct-title]")?.textContent).toBe("Bob");
+    expect(desktop.querySelector("[data-chat-channel-trigger]")).toBeNull();
+    expect(desktop.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+
+    const mobile = setup(true, false, false, true);
+    expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
+    expect(mobile.querySelector("[data-mobile-channel-name]")).toBeNull();
+  });
+
+  it("says when a direct conversation's messages do not reach the other person yet", () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true } });
+    expect(setup(true).querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+
+    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true });
+    expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
+  });
+
   it("opens the selected channel's members panel from the avatar stack", async () => {
     const target = setup(true);
     const membersTrigger = target.querySelector<HTMLButtonElement>("[data-chat-members-trigger]");
@@ -328,6 +366,18 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     expect(channelPicker?.querySelectorAll("[data-chat-channel-option]")).toHaveLength(1);
     expect(channelPicker?.querySelector("[data-chat-channel-option]")?.textContent).toContain("design");
+  });
+
+  it("leaves a private channel out of the project's channel navigator", async () => {
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-design" ? { ...entry, audience: "private" } : entry);
+    const target = setup(false);
+    (target.querySelector("[data-chat-channel-trigger]") as HTMLButtonElement | null)?.click();
+    await tick();
+
+    const options = [...document.querySelectorAll("[data-chat-channel-picker] [data-chat-channel-option]")];
+    expect(options).toHaveLength(1);
+    expect(options[0]?.textContent).toContain("general");
   });
 
   it("cascades from a hovered project to that project's channels", async () => {

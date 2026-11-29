@@ -106,6 +106,7 @@ describe("Chat provider contracts", () => {
       unreadCount: 2,
       unreadReplyCount: 1,
       unseenFailure: true,
+      audience: "project",
       latestPreview: "Review is ready",
       lastActivityAt: timestamp,
       attentionState: "ready_for_review",

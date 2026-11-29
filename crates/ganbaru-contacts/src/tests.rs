@@ -903,7 +903,7 @@ fn encryption_keys_compare_by_the_point_they_decode_to() {
 fn canonical_card_bytes(card: &ContactCard, key: &PersonKeyPair) -> Vec<u8> {
     let derived = key.encryption_key_pair().public_key();
     let mut own = card.clone();
-    own.encryption_key = derived.clone();
+    own.encryption_key = derived;
     let mut bytes = sign_card(&own, key).unwrap().bytes;
     if card.encryption_key != derived {
         let start = bytes

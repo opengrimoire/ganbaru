@@ -1809,7 +1809,7 @@ mod tests {
             encode_relay_bytes(&[0; PUBLIC_KEY_BYTES]),
             encode_relay_bytes(&small_order),
             encode_relay_bytes(&[7; PUBLIC_KEY_BYTES + 1]),
-            "{e9}".repeat(key.len() / 2),
+            "\u{e9}".repeat(key.len() / 2),
         ] {
             assert!(decode_relay_mailbox_owner_key(&text).is_err(), "{text:?}");
         }

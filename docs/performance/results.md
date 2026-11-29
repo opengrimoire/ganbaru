@@ -176,17 +176,19 @@ The engine budgets measured in the same run, at the same ref:
 | Measure | Budget | Result | Status |
 |---|---|---|---|
 | Capture overhead per write | 200 µs | 86 µs | Met |
-| Seal of 100 changed Quick notes | 20 ms | 69 ms (64 to 70) | Missed |
+| Seal of 100 changed Quick notes | 20 ms | 69 ms (64 to 70) | Missed before collaboration: 66 to 68 ms at the merge base |
 | Apply of a 16-operation batch | 50 ms | 28 ms | Met |
 | Apply of a 16-operation Projects batch | 50 ms | 42 ms | Met |
 | Apply of one 16-change operation | 50 ms | 15 ms | Met |
-| Seal of a closed Focus run with 40 segments and 300 block events | 100 ms | 232 ms | Missed |
-| Apply retaining displaced versions against the anchor | 1.1 times | 1.18 times (0.89 to 1.43 over 11 pairs) | Missed, noisy |
+| Seal of a closed Focus run with 40 segments and 300 block events | 100 ms | 232 ms | Missed before collaboration: 189 to 212 ms at the merge base |
+| Apply retaining displaced versions against the anchor | 1.1 times | 1.18 times (0.89 to 1.43 over 11 pairs) | Missed, noisy: 0.93 to 1.09 times at the merge base, 1.02 to 1.19 times here |
 | Removal excluding 1,024 applied operations | 1 s | 377 ms | Met |
 | Fork exclusion of 1,024 applied operations, member and anchor | 1 s | 305 ms and 340 ms | Met |
 | Apply of a 64-operation continuing group | 50 ms, recorded | 78 ms | Recorded |
 | Seal and apply of 1,000 imported Calendar events | 3 s and 10 s, recorded | 2.0 s and 1.8 s | Recorded |
 | Apply of a 1,000-block Notes page, and save of a 2,048-character block | 2 s and 50 ms, recorded | 1.31 s and 9 ms | Recorded |
+
+The three missed budgets were rerun at the merge base of the collaboration branch with `dev` (175851d67), alternating two rounds of the merge base and this ref under the same locks, with the load average between 1.0 and 1.3. The Quick notes and Focus seals miss by the same margin there, so they predate collaboration. The retention ratio spreads from 0.7 to 1.6 within one run at both refs and passed in one round at each, so it is not a measured regression; the absolute apply of 256 superseding updates rose from 270 to 336 ms at the merge base to 378 to 428 ms here.
 
 Pending, run in the app (not measured here, because they need the running app and a display):
 

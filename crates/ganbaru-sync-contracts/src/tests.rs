@@ -13,6 +13,7 @@ mod golden;
 mod ids;
 mod key_entries;
 mod mailbox;
+mod malformed;
 mod mutation;
 mod order_keys;
 mod person_entries;

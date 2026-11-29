@@ -2,7 +2,7 @@
 
 mod messages;
 
-use super::common::UNTRUSTED_AUTHOR_SQL;
+use super::common::untrusted_author_sql;
 use super::common::{
     assignment_input_id, serialization_error, wire_review_outcome, wire_work_state,
     work_assignment_id,
@@ -934,10 +934,12 @@ async fn read_new_work_settings(
     assignment: &NewAssignment<'_>,
     previous_id: Option<&ChatWorkAssignmentId>,
 ) -> ChatResult<super::model_choice::FrozenWorkSettings> {
+    let untrusted =
+        untrusted_author_sql("author", &local_participant_id(&mut **transaction).await?)?;
     let (conversation_id, trigger_text): (String, String) =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT thread.conversation_id,
-                CASE WHEN {UNTRUSTED_AUTHOR_SQL} THEN ''
+                CASE WHEN {untrusted} THEN ''
                      ELSE coalesce(revision.normalized_markdown, '') END
          FROM chat_reply_threads thread
          LEFT JOIN chat_communication_messages message ON message.item_id = ?

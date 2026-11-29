@@ -25,7 +25,7 @@ pub(super) use packing::{
 };
 
 use super::super::internal_mcp::generate_opaque_handle;
-use super::common::{UNTRUSTED_AUTHOR_SQL, new_id, sha256_hex};
+use super::common::{new_id, sha256_hex, untrusted_author_sql};
 use super::delegation::{
     DelegationBound, DelegationCeiling, cancel_for_revoked_parent, clamp_approval,
     read_delegation_bound,
@@ -33,7 +33,7 @@ use super::delegation::{
 use super::provider_agents::DeviceProviders;
 use super::{
     MAX_CHANNEL_CONTEXT_MESSAGES, MAX_THREAD_CONTEXT_REPLIES, i64_value, identifier_error,
-    persistence_error, u64_value,
+    local_participant_id, persistence_error, u64_value,
 };
 use ganbaru_chat_contracts::models::*;
 use sqlx::{Row, Sqlite, Transaction};
@@ -114,6 +114,8 @@ pub(super) async fn freeze_context_package(
         )
         .await?;
     }
+    let untrusted =
+        untrusted_author_sql("author", &local_participant_id(&mut **transaction).await?)?;
     // An agent reads its channel like a member who joined it: the whole thread and the
     // channel's recent top-level messages.
     let source_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -124,7 +126,7 @@ pub(super) async fn freeze_context_package(
                   ELSE 'thread_reply'
                 END AS source_kind,
                 coalesce(author.participant_kind = 'ai_agent', 0) AS agent_authored,
-                {UNTRUSTED_AUTHOR_SQL} AS untrusted
+                {untrusted} AS untrusted
          FROM chat_conversation_items item
          JOIN chat_communication_messages message ON message.item_id = item.id
          JOIN chat_communication_message_revisions_numbered revision
@@ -149,7 +151,7 @@ pub(super) async fn freeze_context_package(
     .map_err(persistence_error)?;
     let channel_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT item.id, revision.revision, revision.normalized_markdown,
-                {UNTRUSTED_AUTHOR_SQL} AS untrusted
+                {untrusted} AS untrusted
          FROM chat_conversation_items item
          JOIN chat_communication_messages message ON message.item_id = item.id
          JOIN chat_communication_message_revisions_numbered revision

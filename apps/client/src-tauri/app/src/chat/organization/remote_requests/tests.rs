@@ -234,3 +234,59 @@ async fn a_request_from_someone_outside_the_space_is_refused_before_any_grant() 
     .unwrap_err();
     assert_eq!(error.code, ChatErrorCode::Permission);
 }
+
+/// Whether context packing treats a message by `author` as untrusted.
+async fn untrusted_author(conn: &mut SqliteConnection, own: &str, author: &str) -> bool {
+    let sql = crate::chat::organization::common::untrusted_author_sql("author", own).unwrap();
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {sql} FROM (SELECT ? AS wanted) LEFT JOIN chat_participants author
+         ON author.id = wanted"
+    )))
+    .bind(author)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn trust_follows_the_authors_id_never_the_kind_its_writer_chose() {
+    let pool = migrated_pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let own = ganbaru_chat::local_participant::ensure_local_participant(&mut conn)
+        .await
+        .unwrap();
+    seed_agent(&mut conn).await;
+    let own_published = published_agent_key(&own, AGENT).unwrap();
+    let remote_published = published_agent_key(REQUESTER, AGENT).unwrap();
+    // Every person's own row replicates as a `local_user` one, and a writer chooses the kind of
+    // the rows it creates.
+    for (id, kind) in [
+        (REQUESTER, "local_user"),
+        (remote_published.as_str(), "ai_agent"),
+        (own_published.as_str(), "human"),
+    ] {
+        sqlx::query(
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, created_at, updated_at)
+             VALUES (?, ?, 'Someone', '2026-11-28T00:00:00.000Z', '2026-11-28T00:00:00.000Z')",
+        )
+        .bind(id)
+        .bind(kind)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    assert!(!untrusted_author(&mut conn, &own, &own).await);
+    assert!(!untrusted_author(&mut conn, &own, AGENT).await);
+    assert!(!untrusted_author(&mut conn, &own, &own_published).await);
+    assert!(untrusted_author(&mut conn, &own, REQUESTER).await);
+    assert!(untrusted_author(&mut conn, &own, &remote_published).await);
+    assert!(
+        untrusted_author(&mut conn, &own, OTHER).await,
+        "a missing row"
+    );
+    assert!(
+        crate::chat::organization::common::untrusted_author_sql("author", "person:x' OR 1=1")
+            .is_err()
+    );
+}

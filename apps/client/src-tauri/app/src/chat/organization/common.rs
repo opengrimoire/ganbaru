@@ -171,12 +171,37 @@ pub(super) async fn insert_revision_copied_attachments(
     Ok(())
 }
 
-/// SQL that is 1 when the author row `author` is neither this person nor one of their own
-/// agents, a missing row included. Rows of other people and their agents are never local
-/// `local_user` or `ai_agent` rows: a shared message keeps no author row for them, and a
-/// requester's row is a `human` one.
-pub(super) const UNTRUSTED_AUTHOR_SQL: &str =
-    "coalesce(author.participant_kind IN ('local_user', 'ai_agent'), 0) = 0";
+/// SQL that is 1 when the participant row `alias` is neither this person, `own_person_id`, nor
+/// one of their own agents, a missing row included. A participant's kind replicates as its
+/// writer chose it, and every person's own row is a `local_user` one, so trust follows the id:
+/// this person's id, an agent this person published, or a local agent, whose id is neither a
+/// person's nor a published agent's. The write rules bind the author, editor, and proposer of a
+/// shared row to its writer or the writer's published agent, so another person cannot take any
+/// of these ids.
+pub(super) fn untrusted_author_sql(alias: &'static str, own_person_id: &str) -> ChatResult<String> {
+    use ganbaru_sync_contracts::chat_agents::{
+        PERSON_PARTICIPANT_KEY_PREFIX, PUBLISHED_AGENT_KEY_PREFIX, is_person_participant_key,
+    };
+    // A person id holds only base64url characters, so it is safe inside an SQL literal and a
+    // GLOB pattern.
+    let digest = own_person_id
+        .strip_prefix(PERSON_PARTICIPANT_KEY_PREFIX)
+        .filter(|_| is_person_participant_key(own_person_id))
+        .ok_or_else(|| {
+            ChatError::new(
+                ChatErrorCode::Internal,
+                "The local person id is not a person id",
+                false,
+            )
+        })?;
+    Ok(format!(
+        "coalesce({alias}.id = '{own_person_id}'
+                  OR {alias}.id GLOB '{PUBLISHED_AGENT_KEY_PREFIX}{digest}:*'
+                  OR ({alias}.participant_kind = 'ai_agent'
+                      AND {alias}.id NOT GLOB '{PUBLISHED_AGENT_KEY_PREFIX}*'
+                      AND {alias}.id NOT GLOB '{PERSON_PARTICIPANT_KEY_PREFIX}*'), 0) = 0"
+    ))
+}
 
 /// Returns whether a top-level post opens its reply thread at once: it mentions a person, an
 /// agent, or a channel, which invites a reply. Folder, file, and environment references only

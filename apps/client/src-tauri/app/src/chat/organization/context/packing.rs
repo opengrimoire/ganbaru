@@ -1,8 +1,8 @@
 //! Packing context sources into a bounded package: budgets, pointers for long sources, channel
 //! notes, follow-up and question lines, and the encoding of each context line.
 
-use super::super::common::{MAX_MESSAGE_BYTES, UNTRUSTED_AUTHOR_SQL, sha256_hex, truncate_utf8};
-use super::super::{persistence_error, u64_value};
+use super::super::common::{MAX_MESSAGE_BYTES, sha256_hex, truncate_utf8, untrusted_author_sql};
+use super::super::{local_participant_id, persistence_error, u64_value};
 use ganbaru_chat::agent_runs::DeliveryKind;
 use ganbaru_chat_contracts::models::*;
 use sqlx::{Row, Sqlite, Transaction};
@@ -322,19 +322,21 @@ pub(super) async fn read_channel_note_sources(
     channel_id: &str,
 ) -> ChatResult<Vec<ContextSource>> {
     // A note another person saved or proposed is untrusted, the same as their messages.
-    let rows = sqlx::query(
+    let own = local_participant_id(&mut **transaction).await?;
+    let untrusted_editor = untrusted_author_sql("editor", &own)?;
+    let untrusted_proposer = untrusted_author_sql("proposer", &own)?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT note.id, note.revision, note.body,
                 editor.display_name AS saved_by, proposer.display_name AS proposed_by,
-                coalesce(editor.participant_kind IN ('local_user', 'ai_agent'), 0) = 0
-                  OR (note.proposed_by_participant_id IS NOT NULL
-                      AND coalesce(proposer.participant_kind IN ('local_user', 'ai_agent'), 0) = 0)
+                {untrusted_editor}
+                  OR (note.proposed_by_participant_id IS NOT NULL AND {untrusted_proposer})
                   AS untrusted
          FROM chat_channel_notes note
          LEFT JOIN chat_participants editor ON editor.id = note.edited_by_participant_id
          LEFT JOIN chat_participants proposer ON proposer.id = note.proposed_by_participant_id
          WHERE note.channel_id = ? AND note.deleted_at IS NULL
-         ORDER BY note.updated_at DESC, note.id DESC",
-    )
+         ORDER BY note.updated_at DESC, note.id DESC"
+    )))
     .bind(channel_id)
     .fetch_all(&mut **transaction)
     .await
@@ -453,8 +455,9 @@ pub(in crate::chat::organization) async fn message_authorship(
     pool: &sqlx::SqlitePool,
     message_item_id: &str,
 ) -> ChatResult<MessageAuthorship> {
+    let untrusted = untrusted_author_sql("author", &local_participant_id(pool).await?)?;
     let row: Option<(bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT coalesce(author.participant_kind = 'ai_agent', 0), {UNTRUSTED_AUTHOR_SQL}
+        "SELECT coalesce(author.participant_kind = 'ai_agent', 0), {untrusted}
          FROM chat_communication_messages message
          LEFT JOIN chat_participants author ON author.id = message.author_participant_id
          WHERE message.item_id = ?"

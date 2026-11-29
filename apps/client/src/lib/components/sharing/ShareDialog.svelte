@@ -263,11 +263,6 @@
     launcher.open("contacts", { contactsTab: "invitations" });
   }
 
-  /** Opens Contacts > Invitations, whose first section creates the mailbox invitations travel through. */
-  function openMailboxSetup(): void {
-    openInvitations();
-  }
-
   /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
   function reviewSent(): void {
     invitations.showDirection("sent");
@@ -298,7 +293,7 @@
     <Notice message={entry.message} onRetry={entry.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={entry.onDismiss} copy={false}>
       {#snippet actions()}
         {#if failure?.error.code === "no_mailbox"}
-          <button type="button" class="notice-action-text" onclick={openMailboxSetup}>{t("collaboration.share.setUpInvitations")}</button>
+          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.setUpInvitations")}</button>
         {/if}
       {/snippet}
     </Notice>

@@ -3,6 +3,7 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollaborationError, type PersonMailboxStatus } from "$lib/api/collaboration";
+import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
 import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
 
 const api = vi.hoisted(() => ({
@@ -19,6 +20,9 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => ({
     return Promise.resolve(() => { api.changed = null; });
   },
 }));
+
+const opener = vi.hoisted(() => ({ openUrl: vi.fn<(url: string) => Promise<void>>() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: opener.openUrl }));
 
 const RELAY = "relay.example:7443";
 const CODE = "ganbaru-relay:setup";
@@ -41,6 +45,7 @@ describe("ContactsMailboxSetup", () => {
     api.loadPersonMailbox.mockReset().mockResolvedValue(null);
     api.createPersonMailbox.mockReset().mockResolvedValue(undefined);
     api.changed = null;
+    opener.openUrl.mockReset().mockResolvedValue(undefined);
     target = document.createElement("div");
     document.body.append(target);
   });
@@ -96,6 +101,25 @@ describe("ContactsMailboxSetup", () => {
     expect(createButton().disabled).toBe(false);
   });
 
+  it("puts focus on the code field when it lands without a mailbox and opens the mailbox guide", async () => {
+    await mountSetup();
+    expect(document.activeElement).toBe(codeInput());
+    expect(target.textContent).toContain("someone you trust");
+    const guide = [...target.querySelectorAll("button")].find((button) => button.textContent?.includes("How to get a mailbox"));
+    guide?.click();
+    await settle();
+    expect(opener.openUrl).toHaveBeenCalledWith(MAILBOX_GUIDE_URL);
+    expect(MAILBOX_GUIDE_URL).toMatch(/\/docs\/features\/collaboration\/guide\.md#set-up-a-mailbox$/);
+  });
+
+  it("names the relay of an existing mailbox without asking to share the contact code again", async () => {
+    api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
+    await mountSetup();
+    expect(target.querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${RELAY}`);
+    expect(target.textContent).not.toContain("Share your contact code again");
+    expect(document.activeElement).not.toBe(target.querySelector("input"));
+  });
+
   it("shows the pending create, then the relay once the mailbox exists", async () => {
     let finish: () => void = () => undefined;
     api.createPersonMailbox.mockReturnValue(new Promise<void>((done) => { finish = done; }));
@@ -130,6 +154,7 @@ describe("ContactsMailboxSetup", () => {
     submitForm();
     await settle();
     expect(target.querySelector("form [role=alert]")?.textContent).toContain("Couldn't create the mailbox on that relay");
+    expect(retryButton()?.getAttribute("aria-label")).toBe("Try again");
 
     api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
     retryButton()?.click();
@@ -160,6 +185,7 @@ describe("ContactsMailboxSetup", () => {
     submitForm();
     await settle();
     expect(target.textContent).toContain(message);
+    expect(retryButton()?.getAttribute("aria-label")).toBe("Check again");
 
     api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
     retryButton()?.click();
@@ -183,6 +209,21 @@ describe("ContactsMailboxSetup", () => {
     expect(codeInput()).toBe(field);
     expect(codeInput().value).toBe(CODE);
     expect(createButton().disabled).toBe(false);
+  });
+
+  it("drops a create failure once the code changes, so the only action sends the code on screen", async () => {
+    api.createPersonMailbox.mockRejectedValueOnce(new CollaborationError("relay_unavailable", "connection refused"));
+    await mountSetup();
+    enterCode(CODE);
+    submitForm();
+    await settle();
+    expect(retryButton()).not.toBeNull();
+    enterCode("ganbaru-relay:fresh");
+    expect(target.querySelector("form [role=alert]")).toBeNull();
+    expect(retryButton()).toBeNull();
+    submitForm();
+    await settle();
+    expect(api.createPersonMailbox).toHaveBeenLastCalledWith("ganbaru-relay:fresh");
   });
 
   it("keeps a create failure on screen through a change event", async () => {
@@ -216,6 +257,7 @@ describe("ContactsMailboxSetup", () => {
     await mountSetup();
     expect(target.textContent).toContain("Couldn't check whether this computer has a mailbox");
     expect(target.querySelector("form")).toBeNull();
+    expect(retryButton()?.getAttribute("aria-label")).toBe("Check again");
     retryButton()?.click();
     await settle();
     expect(target.querySelector("form")).not.toBeNull();

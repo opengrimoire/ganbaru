@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import { CollaborationError, createPersonMailbox, loadPersonMailbox, onCollaborationChanged, type CollaborationErrorCode } from "$lib/api/collaboration";
   import { SETTINGS_PRIMARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -6,6 +7,7 @@
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
   import {
     INITIAL_MAILBOX_SETUP,
     mailboxErrorMessage,
@@ -19,15 +21,37 @@
   /**
    * Settings > Contacts > Invitations: the person mailbox on a relay that invitations travel through. Without one it
    * asks for a relay setup code and creates the mailbox; with one it names the relay. Desktop only, because a phone
-   * neither polls a mailbox nor sends invitations.
+   * neither polls a mailbox nor sends invitations. When the first read finds no mailbox, the code field takes focus,
+   * so a person sent here to set up invitations lands on the task.
    */
   const { t } = getLocalization();
   let setup = $state.raw<MailboxSetupState>(INITIAL_MAILBOX_SETUP);
   let code = $state("");
+  let codeField = $state<HTMLInputElement | null>(null);
+  let landed = false;
   let tokens = 0;
 
   const busy = $derived(mailboxSetupBusy(setup));
   const createFailure = $derived(setup.phase === "createFailed" ? setup : null);
+
+  $effect(() => {
+    if (landed || setup.phase === "loading") return;
+    if (setup.phase !== "none") {
+      landed = true;
+      return;
+    }
+    if (codeField === null) return;
+    landed = true;
+    codeField.focus({ preventScroll: true });
+  });
+
+  async function openGuide(): Promise<void> {
+    try {
+      await openUrl(MAILBOX_GUIDE_URL);
+    } catch (cause: unknown) {
+      console.warn("mailbox setup guide could not be opened", cause);
+    }
+  }
 
   function dispatch(event: MailboxSetupEvent): MailboxSetupState {
     setup = transitionMailboxSetup(setup, event);
@@ -138,11 +162,11 @@
   {#if setup.phase === "loading"}
     <div class="px-1"><Loading layout="inline" label={t("contacts.mailbox.loading")} showLabel /></div>
   {:else if setup.phase === "loadFailed"}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={t("contacts.mailbox.loadFailed")} onRetry={read} retryLabel={t("contacts.mailbox.retry")} copy={false} />
+    <Notice class="px-1 text-[0.8rem] leading-5" message={t("contacts.mailbox.loadFailed")} onRetry={read} retryLabel={t("contacts.mailbox.checkAgain")} copy={false} />
   {:else if setup.phase === "exists"}
     <div class="flex min-w-0 flex-col gap-0.5 px-1 text-[0.8rem] leading-5" role="status">
-      <div class="min-w-0 break-all text-foreground">{t("contacts.mailbox.ready", setup.relayAddress)}</div>
-      <div class="text-muted-foreground">{t("contacts.mailbox.shareAgain")}</div>
+      <div class="min-w-0 wrap-break-word text-foreground">{t("contacts.mailbox.ready", setup.relayAddress)}</div>
+      {#if setup.created}<div class="text-muted-foreground">{t("contacts.mailbox.shareAgain")}</div>{/if}
     </div>
   {:else}
     <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={submit}>
@@ -157,15 +181,22 @@
         spellcheck="false"
         placeholder={t("contacts.mailbox.codePlaceholder")}
         bind:value={code}
+        bind:input={codeField}
+        oninput={() => dispatch({ type: "edited" })}
         disabled={busy}
       />
       <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("contacts.mailbox.codeHint")}</p>
+      <div>
+        <button type="button" class="text-[0.8rem] text-muted-foreground underline underline-offset-2" onclick={() => void openGuide()}>
+          {t("contacts.mailbox.guide")}
+        </button>
+      </div>
       {#if createFailure !== null}
         <Notice
           class="text-[0.8rem] leading-5"
           message={t(`contacts.mailbox.error.${mailboxErrorMessage(createFailure.error)}`)}
           onRetry={retryFor(createFailure)}
-          retryLabel={t("contacts.mailbox.retry")}
+          retryLabel={mailboxRetryFor(createFailure.error) === "read" ? t("contacts.mailbox.checkAgain") : t("contacts.mailbox.retry")}
           copy={false}
         />
       {/if}

@@ -15,7 +15,7 @@ describe("transitionMailboxSetup", () => {
   it("settles a read into none or exists", () => {
     expect(transitionMailboxSetup(INITIAL_MAILBOX_SETUP, { type: "readSucceeded", token: 0, mailbox: null })).toEqual(NONE);
     expect(transitionMailboxSetup(INITIAL_MAILBOX_SETUP, { type: "readSucceeded", token: 0, mailbox: { relayAddress: RELAY } }))
-      .toEqual({ phase: "exists", relayAddress: RELAY, refreshing: null });
+      .toEqual({ phase: "exists", relayAddress: RELAY, created: false, refreshing: null });
   });
 
   it("ignores a read result for an older token", () => {
@@ -25,19 +25,19 @@ describe("transitionMailboxSetup", () => {
     expect(transitionMailboxSetup(newer, { type: "readFailed", token: 2, error: "failed" })).toEqual({ phase: "loadFailed", error: "failed" });
   });
 
-  it("creates with the trimmed code and reads again under the new token once it succeeds", () => {
+  it("creates with the trimmed code and reads again under the new token once it succeeds, marking the mailbox as just created", () => {
     const creating = transitionMailboxSetup(NONE, { type: "create", token: 3, code: "  ganbaru-relay:abc \n" });
     expect(creating).toEqual({ phase: "creating", token: 3, code: "ganbaru-relay:abc" });
     expect(mailboxSetupBusy(creating)).toBe(true);
     const reading = transitionMailboxSetup(creating, { type: "createSucceeded", token: 3, readToken: 4 });
-    expect(reading).toEqual({ phase: "loading", token: 4 });
+    expect(reading).toEqual({ phase: "loading", token: 4, afterCreate: true });
     expect(transitionMailboxSetup(reading, { type: "readSucceeded", token: 4, mailbox: { relayAddress: RELAY } }))
-      .toEqual({ phase: "exists", relayAddress: RELAY, refreshing: null });
+      .toEqual({ phase: "exists", relayAddress: RELAY, created: true, refreshing: null });
   });
 
   it("refuses a blank code and a create outside none or a failed create", () => {
     expect(transitionMailboxSetup(NONE, { type: "create", token: 1, code: "   " })).toBe(NONE);
-    const exists: MailboxSetupState = { phase: "exists", relayAddress: RELAY, refreshing: null };
+    const exists: MailboxSetupState = { phase: "exists", relayAddress: RELAY, created: false, refreshing: null };
     expect(transitionMailboxSetup(exists, { type: "create", token: 1, code: "code" })).toBe(exists);
     expect(transitionMailboxSetup(INITIAL_MAILBOX_SETUP, { type: "create", token: 1, code: "code" })).toBe(INITIAL_MAILBOX_SETUP);
     const creating = transitionMailboxSetup(NONE, { type: "create", token: 1, code: "code" });
@@ -52,6 +52,14 @@ describe("transitionMailboxSetup", () => {
     expect(transitionMailboxSetup(failed, { type: "create", token: 2, code: "code" })).toEqual({ phase: "creating", token: 2, code: "code" });
   });
 
+  it("drops a create failure once the code field changes, keeping a refresh that runs", () => {
+    const failed: MailboxSetupState = { phase: "createFailed", code: "code", error: "relay_unavailable", refreshing: 7 };
+    expect(transitionMailboxSetup(failed, { type: "edited" })).toEqual({ phase: "none", refreshing: 7 });
+    expect(transitionMailboxSetup(NONE, { type: "edited" })).toBe(NONE);
+    const creating = transitionMailboxSetup(NONE, { type: "create", token: 1, code: "code" });
+    expect(transitionMailboxSetup(creating, { type: "edited" })).toBe(creating);
+  });
+
   it("ignores a create result for another token", () => {
     const creating = transitionMailboxSetup(NONE, { type: "create", token: 5, code: "code" });
     expect(transitionMailboxSetup(creating, { type: "createSucceeded", token: 4, readToken: 6 })).toBe(creating);
@@ -63,13 +71,13 @@ describe("transitionMailboxSetup", () => {
     const creating = transitionMailboxSetup(NONE, { type: "create", token: 1, code: "code" });
     expect(transitionMailboxSetup(creating, { type: "read", token: 2 })).toBe(creating);
     const failed: MailboxSetupState = { phase: "createFailed", code: "code", error: "mailbox_exists", refreshing: null };
-    expect(transitionMailboxSetup(failed, { type: "read", token: 2 })).toEqual({ phase: "loading", token: 2 });
+    expect(transitionMailboxSetup(failed, { type: "read", token: 2 })).toEqual({ phase: "loading", token: 2, afterCreate: false });
   });
 });
 
 describe("background refresh", () => {
   const FAILED: MailboxSetupState = { phase: "createFailed", code: "code", error: "relay_unavailable", refreshing: null };
-  const EXISTS: MailboxSetupState = { phase: "exists", relayAddress: RELAY, refreshing: null };
+  const EXISTS: MailboxSetupState = { phase: "exists", relayAddress: RELAY, created: false, refreshing: null };
 
   it("keeps the form, its failure, and the relay line while a refresh runs and after an unchanged answer", () => {
     const none = transitionMailboxSetup(NONE, { type: "refresh", token: 2 });
@@ -96,14 +104,21 @@ describe("background refresh", () => {
     expect(transitionMailboxSetup(second, { type: "refreshFailed", token: 2 })).toEqual(EXISTS);
   });
 
-  it("leaves a running create alone and turns a view without an answer into a read", () => {
+  it("keeps the just created mark and takes a new relay address through a refresh", () => {
+    const created: MailboxSetupState = { ...EXISTS, created: true };
+    const refreshing = transitionMailboxSetup(created, { type: "refresh", token: 1 });
+    expect(transitionMailboxSetup(refreshing, { type: "refreshSucceeded", token: 1, mailbox: { relayAddress: "other.example:7443" } }))
+      .toEqual({ phase: "exists", relayAddress: "other.example:7443", created: true, refreshing: null });
+  });
+
+  it("leaves a running create or read alone and turns a failed read into a new read", () => {
     const creating = transitionMailboxSetup(NONE, { type: "create", token: 1, code: "code" });
     expect(transitionMailboxSetup(creating, { type: "refresh", token: 2 })).toBe(creating);
     const refreshing = transitionMailboxSetup(NONE, { type: "refresh", token: 3 });
     const started = transitionMailboxSetup(refreshing, { type: "create", token: 4, code: "code" });
     expect(transitionMailboxSetup(started, { type: "refreshSucceeded", token: 3, mailbox: null })).toBe(started);
-    expect(transitionMailboxSetup(INITIAL_MAILBOX_SETUP, { type: "refresh", token: 5 })).toEqual({ phase: "loading", token: 5 });
-    expect(transitionMailboxSetup({ phase: "loadFailed", error: "failed" }, { type: "refresh", token: 6 })).toEqual({ phase: "loading", token: 6 });
+    expect(transitionMailboxSetup(INITIAL_MAILBOX_SETUP, { type: "refresh", token: 5 })).toBe(INITIAL_MAILBOX_SETUP);
+    expect(transitionMailboxSetup({ phase: "loadFailed", error: "failed" }, { type: "refresh", token: 6 })).toEqual({ phase: "loading", token: 6, afterCreate: false });
   });
 });
 

@@ -360,3 +360,39 @@ async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn agent_access_lists_every_listed_person_with_their_standing_and_own_grants() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    local_agent(&pool, AGENT).await;
+    publish_agent(&pool, &person(1), &publish(AGENT, "Helper"), NOW)
+        .await
+        .unwrap();
+    let sources = PeopleSources::default();
+    let view = agent_access(&pool, &person(1), space(), &sources, NOW)
+        .await
+        .unwrap();
+    assert!(view.can_manage);
+    assert_eq!(view.home, AgentAccessHome::Shared);
+    assert_eq!(view.published.len(), 1);
+    let mut statuses: Vec<(String, &str, bool)> = view
+        .members
+        .iter()
+        .map(|member| (member.person_id.clone(), member.status, member.is_self))
+        .collect();
+    statuses.sort();
+    let mut expected = vec![
+        (person(1).contact_id(), "active", true),
+        (person(2).contact_id(), "active", false),
+        (person(3).contact_id(), "removed", false),
+    ];
+    expected.sort();
+    assert_eq!(statuses, expected);
+
+    let removed = agent_access(&pool, &person(3), space(), &sources, NOW)
+        .await
+        .unwrap();
+    assert!(!removed.can_manage);
+    assert!(removed.published.is_empty());
+}

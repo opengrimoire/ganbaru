@@ -239,7 +239,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
 
 #[test]
 fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
-    const ON_MOBILE: [&str; 12] = [
+    const ON_MOBILE: [&str; 13] = [
         "crate::collaboration::commands::collaboration_mailbox",
         "crate::collaboration::commands::collaboration_invitations",
         "crate::collaboration::commands::collaboration_decline",
@@ -247,6 +247,7 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::scoped::collaboration_scope_access",
         "crate::collaboration::scoped::collaboration_share_summary",
         "crate::collaboration::private_chat::collaboration_private_conversations",
+        "crate::collaboration::agent_grants::collaboration_agent_access",
         "crate::collaboration::agent_grants::collaboration_agent_grants",
         "crate::collaboration::agent_grants::collaboration_publish_agent",
         "crate::collaboration::agent_grants::collaboration_set_agent_grant",

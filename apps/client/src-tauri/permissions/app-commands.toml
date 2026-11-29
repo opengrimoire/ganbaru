@@ -254,6 +254,7 @@ commands.allow = [
   "clear_benchmark_state",
   "collaboration_accept",
   "collaboration_adopt_earlier_share",
+  "collaboration_agent_access",
   "collaboration_agent_grants",
   "collaboration_answer_transfer",
   "collaboration_approve",

@@ -264,9 +264,13 @@ fn helper_command(policy: &SandboxPolicy) -> Command {
 
 /// A shell that runs `redirections` and then becomes `command`, so the redirections decide
 /// which descriptors the helper starts with.
+///
+/// The shell is Bash because POSIX shells redirect only single digit descriptors, and a test runner
+/// may leak a higher one.
 fn through_shell(command: &Command, redirections: &str) -> Command {
-    let mut shell = Command::new("/bin/sh");
+    let mut shell = Command::new("bash");
     shell
+        .env_remove("BASH_ENV")
         .arg("-c")
         .arg(format!("exec {redirections} \"$@\""))
         .arg("sh")
@@ -283,14 +287,7 @@ fn close_inherited_descriptors() -> String {
         .unwrap()
         .filter_map(|entry| entry.unwrap().file_name().to_str()?.parse::<u32>().ok())
         .filter(|descriptor| *descriptor > 2 && !closes_on_exec(*descriptor))
-        .map(|descriptor| {
-            // The POSIX shell redirects only single digit descriptors.
-            assert!(
-                descriptor < 10,
-                "descriptor {descriptor} would reach the helper"
-            );
-            format!("{descriptor}>&- ")
-        })
+        .map(|descriptor| format!("{descriptor}>&- "))
         .collect()
 }
 

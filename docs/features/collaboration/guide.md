@@ -31,7 +31,7 @@ A person mailbox is a box on a relay, a [self-hosted server](../../platforms/ser
 
 1. Set up the server in relay mode as the [server guide](../../platforms/server/README.md) describes.
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
-3. Enter that code in Ganbaru on your desktop. The app has no control for this step yet.
+3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
 The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. The relay carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
 

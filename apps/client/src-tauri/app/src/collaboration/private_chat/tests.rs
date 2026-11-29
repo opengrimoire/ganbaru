@@ -395,6 +395,7 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
         "{:?}",
         created.settled.not_added
     );
+    assert_eq!(created.settled.stopped, None);
     assert_eq!(created.channel.topic, "Plans");
     let channel_id = created.channel.id.as_str().to_string();
     let conversation_id = created.settled.conversation_id.clone();
@@ -441,6 +442,7 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
         .expect("finish a founded channel");
     assert_eq!(finished.state, PrivateStateView::Active);
     assert!(finished.not_added.is_empty());
+    assert_eq!(finished.stopped, None);
     let discarded = discard_private_conversation(
         &anchor.pool,
         &named(&conversation_id),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseChatCustomAgentRemoval,
+  parseChatDirectConversationPage,
   parseChatLinkedProviderStatus,
   parseChatReplyThreadPage,
   parseChatReviewQueue,
@@ -303,5 +304,19 @@ describe("parseChatLinkedProviderStatus", () => {
     expect(() => parseChatLinkedProviderStatus({ ...statusWire, available: "yes" })).toThrow();
     expect(() => parseChatLinkedProviderStatus({ ...statusWire, models: [{ id: "gpt-5" }] })).toThrow();
     expect(() => parseChatLinkedProviderStatus({ ...statusWire, deviceId: "" })).toThrow();
+  });
+});
+
+describe("parseChatDirectConversationPage", () => {
+  const pageWire = { conversationId: "conversation:direct", messages: [], previousCursor: null, revision: 2 };
+
+  it("reads whether this person may post, so the view says why before anyone types", () => {
+    expect(parseChatDirectConversationPage({ ...pageWire, posting: "allowed" }).posting).toBe("allowed");
+    expect(parseChatDirectConversationPage({ ...pageWire, posting: "read_only" }).posting).toBe("read_only");
+  });
+
+  it("refuses a page without a known posting standing", () => {
+    expect(() => parseChatDirectConversationPage(pageWire)).toThrow();
+    expect(() => parseChatDirectConversationPage({ ...pageWire, posting: "maybe" })).toThrow();
   });
 });

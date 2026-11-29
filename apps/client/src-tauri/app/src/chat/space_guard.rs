@@ -40,6 +40,21 @@ pub(crate) async fn require_conversation_capability(
     project_id: Option<&str>,
     capability: Capability,
 ) -> ChatResult<ConversationHome> {
+    conversation_standing(pool, device_id, conversation_id, project_id, capability)
+        .await?
+        .into_result()
+}
+
+/// Whether this device's person holds `capability` where conversation `conversation_id` of
+/// project `project_id` lives, judged as [`require_conversation_capability`] judges it, so a
+/// view can say in place why a command would refuse. Only a failure to read sync state errs.
+pub(crate) async fn conversation_standing(
+    pool: &SqlitePool,
+    device_id: &str,
+    conversation_id: &str,
+    project_id: Option<&str>,
+    capability: Capability,
+) -> ChatResult<HomeStanding> {
     let engine = Engine::vault();
     let mut conn = pool.acquire().await.map_err(guard_error)?;
     let mut resolver = Resolver::new();
@@ -63,7 +78,7 @@ pub(crate) async fn require_conversation_capability(
         },
         home => home,
     };
-    require_in_home(&engine, &mut conn, home, device_id, capability).await
+    standing_in_home(&engine, &mut conn, home, device_id, capability).await
 }
 
 /// Refuses unless this device's person holds `capability` where the conversation of channel
@@ -307,6 +322,44 @@ async fn resolve_unsealed(
     })
 }
 
+/// Where this device's person stands for one capability in a row's home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HomeStanding {
+    /// The home is personal, or a shared space where the person holds the capability.
+    Allowed(ConversationHome),
+    /// The home's space is still being bound or held on this device, so it refuses until its
+    /// setup finishes.
+    Pending,
+    /// The home is a shared space where the person lacks the capability.
+    Denied,
+    /// The home's shared space cannot be found.
+    Unresolved,
+}
+
+impl HomeStanding {
+    /// The home when allowed, else the typed refusal a guarded command returns.
+    pub(crate) fn into_result(self) -> ChatResult<ConversationHome> {
+        match self {
+            Self::Allowed(home) => Ok(home),
+            Self::Pending => Err(ChatError::new(
+                ChatErrorCode::Permission,
+                "This channel is still being shared",
+                true,
+            )),
+            Self::Unresolved => Err(ChatError::new(
+                ChatErrorCode::Permission,
+                "This channel's shared space cannot be found",
+                false,
+            )),
+            Self::Denied => Err(ChatError::new(
+                ChatErrorCode::Permission,
+                "Your access to this shared channel does not allow this",
+                false,
+            )),
+        }
+    }
+}
+
 /// Refuses unless `home` is personal or a shared space where this device's person holds
 /// `capability`.
 async fn require_in_home(
@@ -316,36 +369,34 @@ async fn require_in_home(
     device_id: &str,
     capability: Capability,
 ) -> ChatResult<ConversationHome> {
+    standing_in_home(engine, conn, home, device_id, capability)
+        .await?
+        .into_result()
+}
+
+/// Where this device's person stands for `capability` in `home`.
+async fn standing_in_home(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    home: Home,
+    device_id: &str,
+    capability: Capability,
+) -> ChatResult<HomeStanding> {
     let space = match home {
-        Home::Personal => return Ok(ConversationHome::Personal),
+        Home::Personal => return Ok(HomeStanding::Allowed(ConversationHome::Personal)),
         Home::Space(space) => space,
-        Home::Pending(_) => {
-            return Err(ChatError::new(
-                ChatErrorCode::Permission,
-                "This channel is still being shared",
-                true,
-            ));
-        }
-        Home::Unresolved(_) => {
-            return Err(ChatError::new(
-                ChatErrorCode::Permission,
-                "This channel's shared space cannot be found",
-                false,
-            ));
-        }
+        Home::Pending(_) => return Ok(HomeStanding::Pending),
+        Home::Unresolved(_) => return Ok(HomeStanding::Unresolved),
     };
     let allowed = engine
         .can(conn, space, device_id, capability)
         .await
         .map_err(guard_error)?;
-    if !allowed {
-        return Err(ChatError::new(
-            ChatErrorCode::Permission,
-            "Your access to this shared channel does not allow this",
-            false,
-        ));
-    }
-    Ok(ConversationHome::Shared(space))
+    Ok(if allowed {
+        HomeStanding::Allowed(ConversationHome::Shared(space))
+    } else {
+        HomeStanding::Denied
+    })
 }
 
 /// The stable id of this device, whose person the guards judge.

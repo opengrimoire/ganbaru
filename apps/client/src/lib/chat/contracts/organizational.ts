@@ -706,12 +706,20 @@ export interface ChatChannelPageRead {
   revision: number;
 }
 
+export const CHAT_DIRECT_POSTINGS = ["allowed", "pending", "read_only", "unavailable"] as const;
+/**
+ * Whether the reader may post to a direct conversation: `pending` while its space is held on this device or still
+ * being bound, `read_only` when the reader may read but not comment, and `unavailable` when its space cannot be found.
+ */
+export type ChatDirectPosting = (typeof CHAT_DIRECT_POSTINGS)[number];
+
 /** One page of a direct conversation's messages, oldest first, with the cursor of the page before it. */
 export interface ChatDirectConversationPageRead {
   conversationId: ChatConversationId;
   messages: ChatMessageRead[];
   previousCursor: string | null;
   revision: number;
+  posting: ChatDirectPosting;
 }
 
 export interface ChatWorkAssignmentRead {

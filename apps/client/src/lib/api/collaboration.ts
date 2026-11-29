@@ -1155,6 +1155,8 @@ export interface PrivateSettled {
   state: PrivateConversationState;
   /** Each person not admitted yet; finishing the setup retries the ones the anchor refused. */
   notAdded: NotAdded[];
+  /** Why the step stopped short after the conversation was kept, shown once next to Finish setting up. */
+  stopped: CollaborationErrorCode | null;
 }
 
 function readPrivatePerson(value: unknown, label: string): PrivatePerson {
@@ -1218,6 +1220,8 @@ export function readPrivateSettled(record: Record<string, unknown>, label: strin
     conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),
     notAdded,
+    stopped: readNullable(record.stopped, `${label}.stopped`, (item, itemLabel) =>
+      readEnum(readRecord(item, itemLabel).code, COLLABORATION_ERROR_CODES, `${itemLabel}.code`)),
   };
 }
 

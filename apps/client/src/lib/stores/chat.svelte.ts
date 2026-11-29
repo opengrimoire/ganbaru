@@ -45,6 +45,7 @@ import type {
   VersionedJson,
 } from "$lib/chat/contracts";
 import type { ChatComposerSnapshot } from "$lib/chat/composer/controller";
+import type { ChatComposerDocument } from "$lib/chat/composer/rich-text";
 import type { ChatOpenReviewDetail } from "$lib/chat/workspace/events";
 import { chatErrorCode, chatErrorMessage } from "$lib/chat/error-presentation";
 import { translate } from "$lib/i18n/translator.svelte";
@@ -68,7 +69,8 @@ import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { preferredProjectWorkingFolder } from "$lib/chat/workspace/working-folder-selection";
 import { chatPanelScope, chatPanelVisibility, type ChatPanelScope } from "$lib/chat/workspace/panel-visibility.svelte";
 import { readLastChatChannelId, saveLastChatChannelId } from "$lib/chat/channel-sections";
-import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
+import { listsAmongProjectChannels, type DirectConversationStanding } from "$lib/chat/private-conversations";
+import { onCollaborationChanged } from "$lib/api/collaboration-events";
 import {
   ChatOrganizationalController,
   type ChatOrganizationalDraft,
@@ -111,6 +113,14 @@ export interface ChatDirectConversationTarget {
   projectId: string;
   /** The other person's name, which titles the conversation. */
   title: string;
+  /** Where its setup stands, once the Private section has read it, so the pane says when messages reach nobody yet. */
+  standing: DirectConversationStanding | null;
+}
+
+/** The unsent text of a direct conversation, as the composer document and its Markdown. */
+export interface ChatDirectDraft {
+  document: ChatComposerDocument;
+  markdown: string;
 }
 
 /** What a pane shows: one channel, or one direct conversation in place of a channel. */
@@ -310,6 +320,8 @@ export class ChatStore {
   private vaultGeneration = 0;
   private otherWindowListening = false;
   private syncListening = false;
+  /** Unsent direct conversation text per conversation, as Markdown, for this pane's lifetime. */
+  private readonly directDrafts = new Map<ChatConversationId, ChatDirectDraft>();
   /** Whether this is the primary pane's store, which loads shared state and persists its selection. */
   private readonly owner: boolean;
   /** The Projects store of this pane's scope, whose selection the pane follows. */
@@ -858,6 +870,42 @@ export class ChatStore {
     this.channelArchiveOpen = false;
     this.dropThreadSelection();
     this.selectedTarget = { kind: "direct", ...target };
+  }
+
+  /**
+   * Takes the title and setup standing of direct conversation `conversationId` from a newer read of it, when the pane
+   * still shows it.
+   */
+  updateDirectConversation(conversationId: ChatConversationId, title: string, standing: DirectConversationStanding): void {
+    const target = this.selectedTarget;
+    if (target?.kind !== "direct" || target.conversationId !== conversationId) return;
+    const current = target.standing;
+    const sameStanding = current !== null
+      && current.state === standing.state
+      && current.partnerAdmitted === standing.partnerAdmitted
+      && current.canFinish === standing.canFinish;
+    if (target.title === title && sameStanding) return;
+    this.selectedTarget = { ...target, title, standing };
+  }
+
+  /** The unsent text of direct conversation `conversationId`, kept while the pane shows other places. */
+  directDraft(conversationId: ChatConversationId): ChatDirectDraft | null {
+    return this.directDrafts.get(conversationId) ?? null;
+  }
+
+  /** Keeps the unsent text of direct conversation `conversationId`; empty text forgets it. */
+  saveDirectDraft(conversationId: ChatConversationId, draft: ChatDirectDraft): void {
+    if (draft.markdown.trim().length === 0) this.directDrafts.delete(conversationId);
+    else this.directDrafts.set(conversationId, draft);
+  }
+
+  /**
+   * Moves the pane off private channel `channelId` once it was discarded, rereading navigation so the next channel
+   * is one that still exists.
+   */
+  async leaveDiscardedChannel(channelId: ChatChannelId): Promise<void> {
+    if (this.selectedChannelId !== channelId) return;
+    await this.refreshFromSync();
   }
 
   /**
@@ -1743,6 +1791,10 @@ export class ChatStore {
       });
     };
     onChatSyncChanged(refresh);
+    // Finishing or discarding a private conversation changes which channels exist and who reads them.
+    void onCollaborationChanged(refresh).catch((error: unknown) => {
+      console.error("Chat could not listen for collaboration changes", error);
+    });
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
     });
@@ -1775,13 +1827,23 @@ export class ChatStore {
     if (!this.loaded) return;
     const vaultGeneration = this.vaultGeneration;
     const isCurrentVault = () => vaultGeneration === this.vaultGeneration;
+    const shownChannelId = this.selectedChannelId;
+    const shownProjectId = shownChannelId ? this.channelNavigationController.find(shownChannelId)?.projectId ?? null : null;
     const channels = await chatApi.listChatNavigationChannels();
     if (!isCurrentVault()) return;
     this.channelNavigationController.refreshNavigation(channels);
     this.refreshReviewQueue();
     if (this.owner) await this.refreshAgents();
     const channelId = this.selectedChannelId;
-    if (!isCurrentVault() || !channelId || !this.channelNavigationController.find(channelId)) return;
+    if (!isCurrentVault() || !channelId) return;
+    if (!this.channelNavigationController.find(channelId)) {
+      // The shown channel is gone, such as a private channel discarded here, so the pane moves to its project's channel.
+      if (channelId !== shownChannelId || shownProjectId === null) return;
+      const next = this.initialChannel(shownProjectId);
+      if (next) await this.selectChannel(next.id);
+      else this.selectedTarget = null;
+      return;
+    }
     this.organizationalController.scheduledMessagesVersion += 1;
     this.organizationalController.channelNotesVersion += 1;
     this.organizationalController.pushRequestsVersion += 1;

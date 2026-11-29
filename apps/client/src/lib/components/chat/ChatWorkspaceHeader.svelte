@@ -10,6 +10,7 @@
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import type { ChatChannelRead } from "$lib/chat/contracts";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
+  import { directConversationReach } from "$lib/chat/private-conversations";
   import {
     COMPACT_IDENTITY_EMOJI_SCALE,
     COMPACT_IDENTITY_ICON_SIZE,
@@ -127,12 +128,22 @@
   const selectedChannel = $derived(chat.selectedChannel);
   /** The direct conversation the timeline shows in place of a channel. */
   const directConversation = $derived(chat.directConversation);
-  /** Who else reads the open channel, named only when it is not the whole project. */
-  const audienceLabel = $derived(
-    selectedChannel?.audience === "private"
-      ? t("collaboration.privateChat.state.active")
-      : selectedChannel?.audience === "held" ? t("collaboration.privateChat.onlyThisDevice") : null,
-  );
+  /**
+   * Who reads the open place, named only when it is not the whole project: a private or held channel, or a direct
+   * conversation whose messages may not reach the other person yet.
+   */
+  const audience = $derived.by((): { kind: string; label: string } | null => {
+    if (selectedChannel?.audience === "private") return { kind: "private", label: t("collaboration.privateChat.state.active") };
+    if (selectedChannel?.audience === "held") return { kind: "held", label: t("collaboration.privateChat.onlyThisDevice") };
+    if (selectedChannel || !directConversation) return null;
+    const reach = directConversation.standing ? directConversationReach(directConversation.standing) : null;
+    switch (reach) {
+      case "only_this_device": return { kind: "held", label: t("collaboration.privateChat.onlyThisDevice") };
+      case "setting_up": return { kind: "pending", label: t("collaboration.privateChat.state.pending") };
+      case "not_added": return { kind: "not_added", label: t("collaboration.privateChat.notAddedYet") };
+      case null: return { kind: "private", label: t("collaboration.privateChat.state.active") };
+    }
+  });
   const selectedProjectChannels = $derived(
     selectedProject ? chatSidebarOrder.sortChannels(selectedProject.id, chat.listedChannelsForProject(selectedProject.id)) : [],
   );
@@ -310,10 +321,10 @@
 
 <!-- A private or held channel shows a lock; its label is read aloud always and shown once the header has room. -->
 {#snippet audienceBadge()}
-  {#if audienceLabel}
-    <span class="flex shrink-0 items-center gap-1 px-1 text-xs text-muted-foreground" data-chat-channel-audience={selectedChannel?.audience}>
+  {#if audience}
+    <span class="flex shrink-0 items-center gap-1 px-1 text-xs text-muted-foreground" data-chat-channel-audience={audience.kind}>
       <Lock size={12} aria-hidden="true" class="shrink-0" />
-      <span class="sr-only @min-[520px]:not-sr-only @min-[520px]:truncate">{audienceLabel}</span>
+      <span class="sr-only @min-[520px]:not-sr-only @min-[520px]:truncate">{audience.label}</span>
     </span>
   {/if}
 {/snippet}
@@ -342,7 +353,7 @@
           {#if projectViewSwitcher}{@render projectViewSwitcher()}{/if}
           <!-- The top bar switcher names only the project, so the row names the open channel in the view switcher type. -->
           {#if selectedChannel}<span class="min-w-0 flex-1 truncate px-1.5 text-xs font-medium text-foreground" data-mobile-channel-name>#{selectedChannel.name}</span>{@render audienceBadge()}
-          {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-xs font-medium text-foreground" data-mobile-direct-name><UserRound size={12} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{/if}
+          {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-xs font-medium text-foreground" data-mobile-direct-name><UserRound size={12} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{@render audienceBadge()}{/if}
         </div>
       {/if}
     {:else}
@@ -365,6 +376,7 @@
         {:else if directConversation}
           <span class="chat-context-divider">/</span>
           <span class="chat-context-segment" data-chat-direct-title><UserRound size={identityIconSize} strokeWidth={identityIconStrokeWidth} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>
+          {@render audienceBadge()}
         {/if}
         <button type="button" class="chat-inline-new-button" aria-label={t("chat.channels.createTitle")} data-chat-new-channel-button onclick={() => paneEvents.dispatchEvent(new Event("ganbaru:chat-new-channel"))}><WorkspaceBreadcrumbTerminalIcon kind="plus" /></button>
       {:else}

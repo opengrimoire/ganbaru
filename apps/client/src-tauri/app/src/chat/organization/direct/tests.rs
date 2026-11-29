@@ -5,6 +5,8 @@ use super::*;
 use serde_json::json;
 
 const DIRECT: &str = "conversation:direct";
+/// The reading device; no shared space names it, so the fixture's conversations are personal.
+const DEVICE: &str = "reader.desktop";
 
 /// Seeds the channel fixture's project with direct conversation [`DIRECT`].
 async fn seeded_pool() -> SqlitePool {
@@ -57,7 +59,7 @@ fn a_direct_post_lands_once_in_its_conversation_and_reads_back_in_order() {
             .await
             .unwrap();
 
-        let page = read_direct_conversation_page(&pool, direct_id(), None, None)
+        let page = read_direct_conversation_page(&pool, DEVICE, direct_id(), None, None)
             .await
             .unwrap();
         let texts: Vec<_> = page
@@ -73,6 +75,11 @@ fn a_direct_post_lands_once_in_its_conversation_and_reads_back_in_order() {
         );
         assert_eq!(page.previous_cursor, None);
         assert!(page.revision > 1, "a post advances the conversation");
+        assert_eq!(
+            page.posting,
+            DirectPosting::Allowed,
+            "a personal conversation takes posts"
+        );
     });
 }
 
@@ -88,11 +95,12 @@ fn a_direct_page_pages_back_by_cursor() {
             .await
             .unwrap();
         }
-        let newest = read_direct_conversation_page(&pool, direct_id(), None, Some(2))
+        let newest = read_direct_conversation_page(&pool, DEVICE, direct_id(), None, Some(2))
             .await
             .unwrap();
         let older = read_direct_conversation_page(
             &pool,
+            DEVICE,
             direct_id(),
             newest.previous_cursor.as_deref(),
             Some(2),
@@ -115,7 +123,7 @@ fn the_direct_commands_refuse_a_channel_conversation_and_empty_text() {
     tauri::async_runtime::block_on(async {
         let pool = seeded_pool().await;
         let channel = ChatConversationId::new("conversation:test").unwrap();
-        let read = read_direct_conversation_page(&pool, channel, None, None).await;
+        let read = read_direct_conversation_page(&pool, DEVICE, channel, None, None).await;
         assert_eq!(read.unwrap_err().code, ChatErrorCode::NotFound);
         let posted =
             write_direct_message(&pool, &post("command:c", "conversation:test", "hi")).await;

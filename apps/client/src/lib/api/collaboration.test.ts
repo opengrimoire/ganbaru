@@ -828,6 +828,7 @@ describe("private conversations", () => {
       conversationId: "conversation:one",
       state: "active",
       notAdded: [{ personKey: bob, reason: "refused" }],
+      stopped: null,
     });
     const { createPrivateChannel } = await import("./private-channels");
     const created = await createPrivateChannel("project-1", "design", "", [bob]);
@@ -842,7 +843,7 @@ describe("private conversations", () => {
   it("refuses a created channel whose setup names another conversation", async () => {
     const { parsePrivateChannelCreated } = await import("./private-channels");
     expect(() =>
-      parsePrivateChannelCreated({ channel: channelRead, conversationId: "conversation:two", state: "active", notAdded: [] }),
+      parsePrivateChannelCreated({ channel: channelRead, conversationId: "conversation:two", state: "active", notAdded: [], stopped: null }),
     ).toThrow();
     expect(() =>
       parsePrivateChannelCreated({
@@ -850,6 +851,7 @@ describe("private conversations", () => {
         conversationId: "conversation:one",
         state: "active",
         notAdded: [{ personKey: bob, reason: "later" }],
+        stopped: null,
       }),
     ).toThrow();
   });
@@ -859,6 +861,7 @@ describe("private conversations", () => {
       conversationId: "conversation:direct",
       state: "pending",
       notAdded: [{ personKey: bob, reason: "founding" }],
+      stopped: null,
     });
     const { openDirectConversation } = await import("./collaboration");
     const opened = await openDirectConversation("project-1", bob);
@@ -869,19 +872,24 @@ describe("private conversations", () => {
       conversationId: "conversation:direct",
       state: "pending",
       notAdded: [{ personKey: bob, reason: "founding" }],
+      stopped: null,
     });
     invokeMock.mockResolvedValue({ conversationId: "conversation:direct", admitted: false });
     await expect(openDirectConversation("project-1", bob)).rejects.toMatchObject({ code: "failed" });
   });
 
   it("finishes and discards a setup by its conversation id", async () => {
-    invokeMock.mockResolvedValue({ conversationId: "conversation:one", state: "active", notAdded: [] });
+    invokeMock.mockResolvedValue({ conversationId: "conversation:one", state: "held", notAdded: [], stopped: { code: "relay_unavailable", message: "offline" } });
     const { discardPrivateConversation, finishPrivateConversation } = await import("./collaboration");
     const finished = await finishPrivateConversation("project-1", "conversation:one");
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_finish_private_conversation", {
       request: { projectId: "project-1", conversationId: "conversation:one" },
     });
     expect(finished.notAdded).toEqual([]);
+    expect(finished.stopped).toBe("relay_unavailable");
+    const { parsePrivateSettled } = await import("./collaboration");
+    expect(() => parsePrivateSettled({ conversationId: "conversation:one", state: "held", notAdded: [], stopped: { code: "unknown" } })).toThrow();
+    expect(() => parsePrivateSettled({ conversationId: "conversation:one", state: "held", notAdded: [] })).toThrow();
     invokeMock.mockResolvedValue(null);
     await discardPrivateConversation("project-1", "conversation:one");
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_discard_private_conversation", {

@@ -409,5 +409,13 @@ export const collaboration = {
     directLoadFailed: "No se pudo cargar esta conversación",
     directTextOnly: "Los mensajes directos solo llevan texto",
     directSendFailed: "No se pudo enviar el mensaje",
+    notAddedYet: "Todavía sin añadir",
+    notAddedFor: (names: string, reason: string) => `${names}: ${reason}`,
+    directHeld: (name: string) => `${name} ve estos mensajes solo cuando termines de configurar esta conversación`,
+    directSettingUp: (name: string) => `${name} ve esta conversación cuando el proyecto confirme su configuración`,
+    directNotAdded: (name: string) => `${name} todavía no está en esta conversación, así que nadie más la lee`,
+    directReadOnly: "Puedes leer esta conversación, pero no responder en ella",
+    directUnavailable: "Esta conversación no está disponible en este dispositivo",
+    sending: "Enviando",
   },
 } as const satisfies MessageShape<typeof enCollaboration>;

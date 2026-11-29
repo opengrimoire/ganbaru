@@ -7,6 +7,7 @@ import {
   CHAT_ASSIGNMENT_TARGET_BINDING_STATES,
   CHAT_ASSIGNMENT_TARGET_KINDS,
   CHAT_ASSIGNMENT_TARGET_LIFECYCLE_STATES,
+  CHAT_DIRECT_POSTINGS,
   CHAT_FOLDER_CAPABILITIES,
   CHAT_FOLLOWUP_ROUTINGS,
   CHAT_PARTICIPANT_KINDS,
@@ -878,6 +879,7 @@ export function parseChatDirectConversationPage(
     messages: readArray(record.messages, `${label}.messages`, parseChatMessage),
     previousCursor: readNullable(record.previousCursor, `${label}.previousCursor`, readString),
     revision: readNonNegativeSafeInteger(record.revision, `${label}.revision`),
+    posting: readEnum(record.posting, CHAT_DIRECT_POSTINGS, `${label}.posting`),
   };
 }
 

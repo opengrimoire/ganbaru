@@ -180,7 +180,7 @@
   async function createNewChannel(): Promise<ChatChannelRead> {
     if (!privateChannel) return chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name, topic });
     const created = await createPrivateChannel(projectId, name, topic, [...privateMembers]);
-    createdSetup = { conversationId: created.conversationId, notAdded: created.notAdded };
+    createdSetup = { conversationId: created.conversationId, notAdded: created.notAdded, stopped: created.stopped };
     await chat.adoptCreatedChannel(created.channel);
     return created.channel;
   }

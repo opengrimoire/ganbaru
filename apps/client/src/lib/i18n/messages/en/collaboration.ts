@@ -406,5 +406,13 @@ export const collaboration = {
     directLoadFailed: "Couldn't load this conversation",
     directTextOnly: "Direct messages carry text only",
     directSendFailed: "Couldn't send the message",
+    notAddedYet: "Not added yet",
+    notAddedFor: (names: string, reason: string) => `${names}: ${reason}`,
+    directHeld: (name: string) => `${name} sees these messages only after you finish setting up this conversation`,
+    directSettingUp: (name: string) => `${name} sees this conversation once the project confirms its setup`,
+    directNotAdded: (name: string) => `${name} isn't in this conversation yet, so nobody else reads it`,
+    directReadOnly: "You can read this conversation but can't reply in it",
+    directUnavailable: "This conversation isn't available on this device",
+    sending: "Sending",
   },
 } as const;

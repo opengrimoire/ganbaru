@@ -1,3 +1,16 @@
+<script lang="ts" module>
+  import type { Snippet } from "svelte";
+
+  /** What the section hands the rail to render one private channel with the regular channel row. */
+  export interface PrivateChannelRowArgs {
+    channelId: string;
+    /** The setup state and setup actions, shown at the row's end. */
+    extra: Snippet;
+    /** The section's own row, for a channel the Chat store does not list yet. */
+    fallback: Snippet;
+  }
+</script>
+
 <script lang="ts">
   import { untrack } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -12,23 +25,24 @@
     discardPrivateConversation,
     finishPrivateConversation,
     listPrivateConversations,
-    NOT_ADDED_REASONS,
     normalizeCollaborationError,
     onCollaborationChanged,
     openDirectConversation,
     type CollaborationErrorCode,
-    type NotAdded,
     type PrivateConversations,
   } from "$lib/api/collaboration";
   import {
+    directConversationStanding,
     listedNames,
-    notAddedCounts,
+    notAddedGroups,
     privateCandidates,
     privateConversationRows,
     type PrivateConversationRow,
+    type PrivatePersonLabel,
     type PrivateSetupReport,
   } from "$lib/chat/private-conversations";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
@@ -41,6 +55,8 @@
     selectedChannelId,
     selectedDirectConversationId = null,
     setupReport = null,
+    onSetupReportUsed,
+    channelRow,
     onOpenChannel,
     onOpenDirect,
     onDiscarded,
@@ -51,12 +67,19 @@
     selectedDirectConversationId?: string | null;
     /** Who the last private channel the setup dialog created left out, named next to its row. */
     setupReport?: PrivateSetupReport | null;
+    /** Reports that the section took `setupReport`, so a later mount never shows it again. */
+    onSetupReportUsed?: () => void;
+    /**
+     * Renders a private channel with the regular channel row's features, given its setup state and actions to show
+     * at its end, and the section's own row to fall back on when the channel is not listed yet.
+     */
+    channelRow?: Snippet<[PrivateChannelRowArgs]>;
     /** Opens a private channel's timeline. */
     onOpenChannel: (channelId: string) => void;
     /** Opens a direct conversation in the Chat timeline. */
     onOpenDirect: (target: ChatDirectConversationTarget) => void;
-    /** Reports a discarded conversation, so a timeline showing it moves elsewhere. */
-    onDiscarded: (conversationId: string) => void;
+    /** Reports a discarded conversation and its channel, if any, so a timeline showing it moves elsewhere. */
+    onDiscarded: (conversationId: string, channelId: string | null) => void;
   } = $props();
 
   const localization = getLocalization();
@@ -72,7 +95,7 @@
   /** One setup step this person started, keyed by what it acts on so a failure shows next to it with its retry. */
   type StepTarget =
     | { kind: "finish"; conversationId: string }
-    | { kind: "discard"; conversationId: string }
+    | { kind: "discard"; conversationId: string; channelId: string | null }
     | { kind: "direct"; personKey: string; name: string };
   type Step =
     | { phase: "idle" }
@@ -81,8 +104,8 @@
 
   let read = $state.raw<ListRead | null>(null);
   let step = $state.raw<Step>({ phase: "idle" });
-  /** The people the last setup step left out, per conversation, so the row names why. */
-  let leftOut = $state.raw<Record<string, NotAdded[]>>({});
+  /** The people the last setup step left out and why it stopped short, per conversation, so the row names both. */
+  let leftOut = $state.raw<Record<string, Omit<PrivateSetupReport, "conversationId">>>({});
   let collapsed = $state(false);
   let directOpen = $state(false);
   let discardCandidate = $state.raw<PrivateConversationRow | null>(null);
@@ -172,8 +195,16 @@
 
   $effect(() => {
     const report = setupReport;
-    if (report) untrack(() => { leftOut = { ...leftOut, [report.conversationId]: report.notAdded }; });
+    if (!report) return;
+    untrack(() => {
+      keepReport(report);
+      onSetupReportUsed?.();
+    });
   });
+
+  function keepReport(report: PrivateSetupReport): void {
+    leftOut = { ...leftOut, [report.conversationId]: { notAdded: report.notAdded, stopped: report.stopped } };
+  }
 
   $effect(() => {
     if (directOpen) projectPeople.ensure(projectId);
@@ -203,16 +234,21 @@
     try {
       if (target.kind === "finish") {
         const settled = await finishPrivateConversation(owner, target.conversationId);
-        if (owner === projectId) leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
+        if (owner === projectId) keepReport(settled);
       } else if (target.kind === "discard") {
         await discardPrivateConversation(owner, target.conversationId);
-        onDiscarded(target.conversationId);
+        onDiscarded(target.conversationId, target.channelId);
       } else {
         const settled = await openDirectConversation(owner, target.personKey);
         if (owner === projectId) {
-          leftOut = { ...leftOut, [settled.conversationId]: settled.notAdded };
+          keepReport(settled);
           directOpen = false;
-          onOpenDirect({ conversationId: settled.conversationId, projectId: owner, title: target.name });
+          onOpenDirect({
+            conversationId: settled.conversationId,
+            projectId: owner,
+            title: target.name,
+            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false },
+          });
         }
       }
       if (owner === projectId) step = { phase: "idle" };
@@ -234,15 +270,22 @@
   function confirmDiscard(): void {
     const candidate = discardCandidate;
     discardCandidate = null;
-    if (candidate) void run({ kind: "discard", conversationId: candidate.conversation.conversationId });
+    if (candidate) void run({ kind: "discard", conversationId: candidate.conversation.conversationId, channelId: candidate.conversation.channelId });
   }
 
-  /** The reasons the last step gave for the people it left out, one line per reason that applies. */
-  function reasonLines(conversationId: string): string[] {
-    const counts = notAddedCounts(leftOut[conversationId] ?? []);
-    return NOT_ADDED_REASONS.filter((reason) => counts[reason] > 0).map(
-      (reason) => `${t("collaboration.privateChat.notAdded", counts[reason])}: ${t(`collaboration.privateChat.notAddedReason.${reason}`)}`,
-    );
+  function names(people: readonly PrivatePersonLabel[]): string {
+    return listedNames(people, LISTED_NAMES, (count) => t("collaboration.privateChat.moreNames", count), localization.locale);
+  }
+
+  /** Who the last step left out of a row, one line per reason, naming only people the row still lists as waiting. */
+  function reasonLines(row: PrivateConversationRow): string[] {
+    return notAddedGroups(leftOut[row.conversation.conversationId]?.notAdded ?? [], row.waiting).map((group) =>
+      t("collaboration.privateChat.notAddedFor", names(group.people), t(`collaboration.privateChat.notAddedReason.${group.reason}`)));
+  }
+
+  /** Why the last setup step stopped short for a row, unless a newer step on it failed and says so itself. */
+  function stoppedOn(conversationId: string): CollaborationErrorCode | null {
+    return failureOn(conversationId) === null ? (leftOut[conversationId]?.stopped ?? null) : null;
   }
 
   function stateLabel(row: PrivateConversationRow): string | null {
@@ -270,7 +313,7 @@
           {#if peopleRead.phase === "failed"}
             <Notice class="text-panel-detail" message={t("collaboration.privateChat.membersFailed")} onRetry={() => projectPeople.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
           {:else if peopleRead.phase !== "loaded"}
-            <div class="private-row private-muted" role="status"><LoaderCircle size={12} class="animate-spin" /><span class="min-w-0 truncate">{t("collaboration.privateChat.loadingMembers")}</span></div>
+            <Loading layout="rows" rows={2} label={t("collaboration.privateChat.loadingMembers")} />
           {:else if candidates.length === 0}
             <p class="private-row private-muted">{t("collaboration.privateChat.noCandidates")}</p>
           {:else}
@@ -291,53 +334,63 @@
       {#if read.phase === "failed" && !desktopOnly}
         <Notice class="text-panel-detail" title={t("collaboration.privateChat.loadFailed")} message={errorText(read.code)} onRetry={() => load(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
       {:else if read.phase === "loading" && read.previous === null}
-        <div class="private-row private-muted" role="status"><LoaderCircle size={12} class="animate-spin" /><span class="min-w-0 truncate">{t("collaboration.privateChat.loading")}</span></div>
+        <Loading layout="rows" rows={2} label={t("collaboration.privateChat.loading")} />
       {:else}
         {#each rows as row (row.conversation.conversationId)}
           {@const conversation = row.conversation}
           {@const finishTarget = { kind: "finish" as const, conversationId: conversation.conversationId }}
           {@const label = stateLabel(row)}
           {@const failure = failureOn(conversation.conversationId)}
-          {@const reasons = reasonLines(conversation.conversationId)}
+          {@const stopped = stoppedOn(conversation.conversationId)}
+          {@const reasons = reasonLines(row)}
           {@const selected = conversation.channelId !== null
             ? conversation.channelId === selectedChannelId
             : conversation.conversationId === selectedDirectConversationId}
-          <div class="private-entry">
+          {#snippet stateAndActions()}
+            {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
+            {#if row.canFinish}
+              <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.resume")}: ${row.title}`} aria-busy={runningOn(finishTarget)} data-app-tooltip={t("collaboration.privateChat.resume")} disabled={step.phase === "running"} onclick={(event) => { event.stopPropagation(); void run(finishTarget); }}>
+                {#if runningOn(finishTarget)}<LoaderCircle size={14} class="animate-spin" />{:else}<RotateCw size={14} />{/if}
+              </button>
+            {/if}
+            {#if row.canDiscard}
+              <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={(event) => { event.stopPropagation(); discardCandidate = row; }}><Trash size={14} /></button>
+            {/if}
+          {/snippet}
+          {#snippet ownRow()}
             <div class="private-row-group explorer-row" class:explorer-selected={selected} role="group" aria-label={row.title} data-private-conversation-id={conversation.conversationId}>
               {#if conversation.channelId !== null}
                 {@const channelId = conversation.channelId}
                 <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenChannel(channelId)}>
                   <Lock size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
-                  {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
                 </button>
               {:else}
-                <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenDirect({ conversationId: conversation.conversationId, projectId, title: row.title })}>
+                <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenDirect({ conversationId: conversation.conversationId, projectId, title: row.title, standing: directConversationStanding(row) })}>
                   <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
-                  {#if label}<span class="private-state" title={conversation.state === "held" ? t("collaboration.privateChat.heldHint") : undefined}>{label}</span>{/if}
                 </button>
               {/if}
-              <span class="explorer-row-trailing private-actions">
-                {#if row.canFinish}
-                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.resume")}: ${row.title}`} data-app-tooltip={t("collaboration.privateChat.resume")} disabled={step.phase === "running"} onclick={() => void run(finishTarget)}>
-                    {#if runningOn(finishTarget)}<LoaderCircle size={14} class="animate-spin" />{:else}<RotateCw size={14} />{/if}
-                  </button>
-                {/if}
-                {#if row.canDiscard}
-                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={() => { discardCandidate = row; }}><Trash size={14} /></button>
-                {/if}
-              </span>
+              <span class="explorer-row-trailing private-actions">{@render stateAndActions()}</span>
             </div>
+          {/snippet}
+          <div class="private-entry">
+            {#if conversation.channelId !== null && channelRow}
+              {@render channelRow({ channelId: conversation.channelId, extra: stateAndActions, fallback: ownRow })}
+            {:else}
+              {@render ownRow()}
+            {/if}
             {#if conversation.state === "held"}
               <p class="private-detail">{t("collaboration.privateChat.heldHint")}</p>
             {/if}
             {#if row.waiting.length > 0}
-              <p class="private-detail" title={row.waiting.map((person) => person.name).join(", ")}>{t("collaboration.privateChat.notAddedNames", row.waiting.length, listedNames(row.waiting, LISTED_NAMES, (count) => t("collaboration.privateChat.moreNames", count), localization.locale))}</p>
+              <p class="private-detail" title={row.waiting.map((person) => person.name).join(", ")}>{t("collaboration.privateChat.notAddedNames", row.waiting.length, names(row.waiting))}</p>
               {#each reasons as reason (reason)}<p class="private-detail">{reason}</p>{/each}
             {/if}
             {#if failure !== null}
               <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(failure)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
+            {:else if stopped !== null}
+              <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(stopped)} onRetry={row.canFinish ? () => void run(finishTarget) : undefined} retryLabel={t("collaboration.privateChat.retry")} />
             {/if}
           </div>
         {/each}

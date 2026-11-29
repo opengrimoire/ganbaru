@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { PrivateConversation, ScopeMember } from "$lib/api/collaboration";
 import type { ChatMessageRead } from "$lib/chat/contracts";
 import {
+  directConversationReach,
+  directConversationStanding,
   listedNames,
   listsAmongProjectChannels,
   mergeDirectConversationPage,
-  notAddedCounts,
+  notAddedGroups,
   prependDirectConversationPage,
   privateCandidates,
   privateConversationRow,
@@ -141,14 +143,65 @@ describe("picking people", () => {
     expect([...togglePicked(two, "a", 2)]).toEqual(["b"]);
   });
 
-  it("counts the people not added by reason", () => {
+});
+
+describe("notAddedGroups", () => {
+  const waiting = [
+    { personKey: "a", name: "Ann", admitted: false },
+    { personKey: "b", name: "Ben", admitted: false },
+    { personKey: "c", name: "Cid", admitted: false },
+  ];
+
+  it("groups the people left out by reason in the order the step named the reasons", () => {
     expect(
-      notAddedCounts([
-        { personKey: "a", reason: "refused" },
-        { personKey: "b", reason: "refused" },
-        { personKey: "c", reason: "not_member" },
-      ]),
-    ).toEqual({ held: 0, founding: 0, refused: 2, not_member: 1 });
+      notAddedGroups(
+        [
+          { personKey: "c", reason: "not_member" },
+          { personKey: "a", reason: "refused" },
+          { personKey: "b", reason: "not_member" },
+        ],
+        waiting,
+      ),
+    ).toEqual([
+      { reason: "not_member", people: [waiting[2], waiting[1]] },
+      { reason: "refused", people: [waiting[0]] },
+    ]);
+  });
+
+  it("names only people the conversation still lists as waiting, once each", () => {
+    expect(
+      notAddedGroups(
+        [
+          { personKey: "a", reason: "refused" },
+          { personKey: "a", reason: "refused" },
+          { personKey: "gone", reason: "held" },
+        ],
+        waiting,
+      ),
+    ).toEqual([{ reason: "refused", people: [waiting[0]] }]);
+    expect(notAddedGroups([{ personKey: "a", reason: "refused" }], [])).toEqual([]);
+  });
+});
+
+describe("direct conversation reach", () => {
+  it("says nothing once the conversation reaches the other person", () => {
+    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false })).toBeNull();
+  });
+
+  it("names a held, pending, or unadmitted conversation before anyone types into it", () => {
+    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true })).toBe("only_this_device");
+    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true })).toBe("setting_up");
+    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true })).toBe("not_added");
+  });
+
+  it("reads the standing from a direct row, waiting on a person who is not admitted", () => {
+    const row = privateConversationRow(
+      conversation({ kind: "direct", channelId: null, name: null, people: [{ personKey: "bob", name: "Bob", admitted: false }] }),
+      UNKNOWN,
+      true,
+    );
+    expect(directConversationStanding(row)).toEqual({ state: "active", partnerAdmitted: false, canFinish: row.canFinish });
+    expect(directConversationReach(directConversationStanding(row))).toBe("not_added");
   });
 });
 

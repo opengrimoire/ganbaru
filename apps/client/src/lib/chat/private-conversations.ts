@@ -1,7 +1,9 @@
 import type {
+  CollaborationErrorCode,
   NotAdded,
   NotAddedReason,
   PrivateConversation,
+  PrivateConversationState,
   PrivateConversations,
   ScopeMember,
 } from "$lib/api/collaboration";
@@ -15,10 +17,66 @@ export function listsAmongProjectChannels(channel: Pick<ChatChannelRead, "audien
   return channel.audience === "project";
 }
 
-/** The people a private conversation's setup step left out, so the rail names why next to it. */
+/** The people a private conversation's setup step left out, and why the step stopped short, so the rail names both. */
 export interface PrivateSetupReport {
   conversationId: string;
   notAdded: NotAdded[];
+  stopped: CollaborationErrorCode | null;
+}
+
+/**
+ * Where a direct conversation's setup stands for the reader, so the header and the conversation say when its
+ * messages reach nobody yet.
+ */
+export interface DirectConversationStanding {
+  state: PrivateConversationState;
+  /** Whether the other person is admitted, without which they do not receive the conversation yet. */
+  partnerAdmitted: boolean;
+  /** Whether finishing the setup can do anything from this device. */
+  canFinish: boolean;
+}
+
+/** The standing of a direct conversation from its rail row. */
+export function directConversationStanding(row: PrivateConversationRow): DirectConversationStanding {
+  return {
+    state: row.conversation.state,
+    partnerAdmitted: row.waiting.length === 0,
+    canFinish: row.canFinish,
+  };
+}
+
+/** What a direct conversation says about its reach: nothing once it reaches the other person. */
+export type DirectConversationReach = "only_this_device" | "setting_up" | "not_added" | null;
+
+/** Whether a direct conversation's messages reach the other person yet, and if not, why. */
+export function directConversationReach(standing: DirectConversationStanding): DirectConversationReach {
+  if (standing.state === "held") return "only_this_device";
+  if (standing.state === "pending") return "setting_up";
+  return standing.partnerAdmitted ? null : "not_added";
+}
+
+/** People a setup step left out for one reason, named from the people the conversation still lists as waiting. */
+export interface NotAddedGroup {
+  reason: NotAddedReason;
+  people: PrivatePersonLabel[];
+}
+
+/**
+ * Groups the people a setup step left out by reason, keeping only people the conversation still lists as waiting and
+ * naming them as the row names them, so a reason never names someone the row no longer shows. Groups keep the order
+ * in which the step first named each reason.
+ */
+export function notAddedGroups(notAdded: readonly NotAdded[], waiting: readonly PrivatePersonLabel[]): NotAddedGroup[] {
+  const byKey = new Map(waiting.map((person) => [person.personKey, person]));
+  const groups = new Map<NotAddedReason, PrivatePersonLabel[]>();
+  for (const entry of notAdded) {
+    const person = byKey.get(entry.personKey);
+    if (!person) continue;
+    const people = groups.get(entry.reason) ?? [];
+    if (!people.some((listed) => listed.personKey === person.personKey)) people.push(person);
+    groups.set(entry.reason, people);
+  }
+  return [...groups].map(([reason, people]) => ({ reason, people }));
 }
 
 /** A person a private conversation lists, with the name the interface shows. */
@@ -122,13 +180,6 @@ export function listedNames(
   const shown = people.slice(0, Math.max(1, limit)).map((person) => person.name);
   const rest = people.length - shown.length;
   return new Intl.ListFormat(locale).format(rest > 0 ? [...shown, more(rest)] : shown);
-}
-
-/** How many people a setup step did not admit, by reason, so the interface names the reason that applies. */
-export function notAddedCounts(notAdded: readonly NotAdded[]): Record<NotAddedReason, number> {
-  const counts: Record<NotAddedReason, number> = { held: 0, founding: 0, refused: 0, not_member: 0 };
-  for (const entry of notAdded) counts[entry.reason] += 1;
-  return counts;
 }
 
 /** Toggles `personKey` in a picked set, refusing to grow past `max` people. */

@@ -226,6 +226,44 @@ async fn a_space_still_being_bound_refuses_until_it_is_active() {
 }
 
 #[tokio::test]
+async fn a_conversation_standing_says_in_place_what_the_guard_would_refuse() {
+    async fn standing(pool: &SqlitePool, device_id: &str) -> HomeStanding {
+        conversation_standing(
+            pool,
+            device_id,
+            CONVERSATION,
+            Some(PROJECT),
+            Capability::Comment,
+        )
+        .await
+        .unwrap()
+    }
+    let personal = migrated_memory_pool().await;
+    assert_eq!(
+        standing(&personal, COMMENTER_DEVICE).await,
+        HomeStanding::Allowed(ConversationHome::Personal),
+    );
+    let pending = migrated_memory_pool().await;
+    shared_project(&pending, "pending").await;
+    assert_eq!(
+        standing(&pending, OWNER_DEVICE).await,
+        HomeStanding::Pending
+    );
+    let active = migrated_memory_pool().await;
+    let shared = shared_project(&active, "active").await;
+    assert_eq!(
+        standing(&active, COMMENTER_DEVICE).await,
+        HomeStanding::Allowed(ConversationHome::Shared(shared)),
+    );
+    let denied = standing(&active, "stranger.desktop").await;
+    assert_eq!(denied, HomeStanding::Denied);
+    assert_eq!(
+        denied.into_result().unwrap_err().code,
+        ChatErrorCode::Permission
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_channel_is_not_found() {
     let pool = migrated_memory_pool().await;
     let refused = require_channel_capability(&pool, OWNER_DEVICE, "missing", Capability::Comment)

@@ -99,11 +99,16 @@ describe("ChatPrivateConversationsSection", () => {
     expect(row.getAttribute("aria-current")).toBe("page");
 
     row.click();
-    expect(onOpenDirect).toHaveBeenCalledWith({ conversationId: "conversation:bob", projectId: "project:alpha", title: "Bob" });
+    expect(onOpenDirect).toHaveBeenCalledWith({
+      conversationId: "conversation:bob",
+      projectId: "project:alpha",
+      title: "Bob",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+    });
   });
 
   it("opens the conversation that messaging a project member creates or finds", async () => {
-    api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [] });
+    api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [], stopped: null });
     await mountSection();
     target.querySelector<HTMLButtonElement>(".private-heading .explorer-icon")?.click();
     flushSync();
@@ -114,6 +119,47 @@ describe("ChatPrivateConversationsSection", () => {
     await Promise.resolve();
 
     expect(api.openDirectConversation).toHaveBeenCalledWith("project:alpha", "carol");
-    expect(onOpenDirect).toHaveBeenCalledWith({ conversationId: "conversation:carol", projectId: "project:alpha", title: "Carol" });
+    expect(onOpenDirect).toHaveBeenCalledWith({
+      conversationId: "conversation:carol",
+      projectId: "project:alpha",
+      title: "Carol",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+    });
+  });
+
+  it("names who the setup left out and why, and takes the report once so a later mount never shows it again", async () => {
+    api.listPrivateConversations.mockResolvedValue({
+      ...view,
+      conversations: [{
+        kind: "channel",
+        conversationId: "conversation:design",
+        channelId: "channel:design",
+        name: "design",
+        state: "held",
+        createdBySelf: true,
+        people: [{ personKey: "bob", name: "Bob", admitted: false }],
+      }],
+    });
+    const onSetupReportUsed = vi.fn<() => void>();
+    component = mount(ChatPrivateConversationsSection, {
+      target,
+      props: {
+        projectId: "project:alpha",
+        selectedChannelId: null,
+        setupReport: { conversationId: "conversation:design", notAdded: [{ personKey: "bob", reason: "held" }], stopped: "relay_unavailable" },
+        onSetupReportUsed,
+        onOpenChannel: () => undefined,
+        onOpenDirect,
+        onDiscarded: () => undefined,
+      },
+    });
+    await tick();
+    await Promise.resolve();
+    flushSync();
+
+    expect(onSetupReportUsed).toHaveBeenCalledTimes(1);
+    const details = [...target.querySelectorAll(".private-detail")].map((detail) => detail.textContent ?? "");
+    expect(details.some((detail) => detail.startsWith("Bob: "))).toBe(true);
+    expect(target.textContent).toContain("Couldn't reach your sync server");
   });
 });

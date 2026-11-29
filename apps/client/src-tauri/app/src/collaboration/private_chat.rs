@@ -176,6 +176,9 @@ pub struct PrivateSettled {
     state: PrivateStateView,
     /// Each person not admitted yet; finishing the setup retries them.
     not_added: Vec<NotAddedView>,
+    /// Why this step stopped short, when it did after the rows were committed, so the
+    /// interface shows the cause once next to Finish setting up.
+    stopped: Option<CollaborationError>,
 }
 
 /// A created private channel and where its setup stands.
@@ -530,6 +533,7 @@ pub(super) async fn open_direct_conversation(
                 conversation_id: found.conversation_id,
                 state: found.standing.state,
                 not_added: Vec::new(),
+                stopped: None,
             });
         }
         let parent = startable_parent(
@@ -616,6 +620,7 @@ pub(super) async fn finish_private_conversation(
             conversation_id: request.conversation_id.clone(),
             state: standing.state,
             not_added: Vec::new(),
+            stopped: None,
         });
     }
     let parent = startable_parent(
@@ -852,6 +857,7 @@ async fn settle(
         conversation_id: conversation_id.to_string(),
         state,
         not_added,
+        stopped: None,
     };
     let (space, charter) = match found {
         Some(found) if found.state == ScopeState::Active => {
@@ -975,10 +981,11 @@ async fn settle_held(
         Ok(settled) => return Ok(settled),
         Err(error) => error,
     };
-    eprintln!("collaboration: private conversation setup stopped: {error:?}");
-    let standing = private_standing(pool, &root, conversation_id, own, super::scoped::now_ms())
-        .await?
-        .ok_or(error)?;
+    let Some(standing) =
+        private_standing(pool, &root, conversation_id, own, super::scoped::now_ms()).await?
+    else {
+        return Err(error);
+    };
     let reason = match standing.state {
         PrivateStateView::Held => NotAddedReason::Held,
         PrivateStateView::Pending => NotAddedReason::Founding,
@@ -993,6 +1000,7 @@ async fn settle_held(
             .filter(|(_, admitted)| !admitted)
             .map(|(person, _)| not_added(person, reason))
             .collect(),
+        stopped: Some(error),
     })
 }
 

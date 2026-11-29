@@ -299,14 +299,24 @@ describe("ChatWorkspaceHeader", () => {
   });
 
   it("titles a direct conversation with the other person's name and leaves out the channel controls", () => {
-    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob" });
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
     const desktop = setup(true);
     expect(desktop.querySelector("[data-chat-direct-title]")?.textContent).toBe("Bob");
     expect(desktop.querySelector("[data-chat-channel-trigger]")).toBeNull();
+    expect(desktop.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
 
     const mobile = setup(true, false, false, true);
     expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
     expect(mobile.querySelector("[data-mobile-channel-name]")).toBeNull();
+  });
+
+  it("says when a direct conversation's messages do not reach the other person yet", () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true } });
+    expect(setup(true).querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+
+    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true });
+    expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
   });
 
   it("opens the selected channel's members panel from the avatar stack", async () => {

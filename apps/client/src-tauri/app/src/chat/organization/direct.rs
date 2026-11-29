@@ -45,6 +45,33 @@ pub struct ChatDirectConversationPageRead {
     pub previous_cursor: Option<String>,
     /// The conversation's revision.
     pub revision: u64,
+    /// Whether this device's person may post here now, so the view says why before anyone types.
+    pub posting: DirectPosting,
+}
+
+/// Whether this device's person may post to a direct conversation, as the post guard judges it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectPosting {
+    /// Posts are accepted.
+    Allowed,
+    /// The conversation's space is held on this device or still being bound, so posts wait until
+    /// its setup finishes.
+    Pending,
+    /// The person may read the conversation but not comment in it.
+    ReadOnly,
+    /// The conversation's shared space cannot be found.
+    Unavailable,
+}
+
+/// The posting standing of a Comment `standing`.
+fn posting_of(standing: space_guard::HomeStanding) -> DirectPosting {
+    match standing {
+        space_guard::HomeStanding::Allowed(_) => DirectPosting::Allowed,
+        space_guard::HomeStanding::Pending => DirectPosting::Pending,
+        space_guard::HomeStanding::Denied => DirectPosting::ReadOnly,
+        space_guard::HomeStanding::Unresolved => DirectPosting::Unavailable,
+    }
 }
 
 /// The stored facts of a direct conversation a command needs.
@@ -61,8 +88,10 @@ pub async fn chat_read_direct_conversation_page(
     cursor: Option<String>,
     limit: Option<u32>,
 ) -> ChatResult<ChatDirectConversationPageRead> {
+    let device_id = this_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
-    read_direct_conversation_page(&pool, conversation_id, cursor.as_deref(), limit).await
+    read_direct_conversation_page(&pool, &device_id, conversation_id, cursor.as_deref(), limit)
+        .await
 }
 
 #[tauri::command]
@@ -95,20 +124,31 @@ async fn post_direct_message(
     write_direct_message(pool, request).await
 }
 
-/// Reads one page of direct conversation `conversation_id` ending at `cursor`, oldest first.
+/// Reads one page of direct conversation `conversation_id` ending at `cursor`, oldest first,
+/// with whether `device_id` may post to it.
 async fn read_direct_conversation_page(
     pool: &SqlitePool,
+    device_id: &str,
     conversation_id: ChatConversationId,
     cursor: Option<&str>,
     limit: Option<u32>,
 ) -> ChatResult<ChatDirectConversationPageRead> {
     let conversation = read_direct_conversation(pool, &conversation_id).await?;
+    let posting = space_guard::conversation_standing(
+        pool,
+        device_id,
+        conversation_id.as_str(),
+        conversation.project_id.as_deref(),
+        Capability::Comment,
+    )
+    .await?;
     let page = read_root_message_page(pool, &conversation_id, cursor, limit).await?;
     Ok(ChatDirectConversationPageRead {
         conversation_id,
         messages: page.messages,
         previous_cursor: page.previous_cursor,
         revision: conversation.revision,
+        posting: posting_of(posting),
     })
 }
 

@@ -1604,8 +1604,9 @@ async fn share_block(
 /// `child_spaces` switch, a caller who owns the parent and holds the manage space capability
 /// there, and this device anchoring the parent; the replica also refuses a founder other than the
 /// parent's owner (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`,
-/// `bind_log`). A parent that is closed shares nothing new, and a scope holding rows other
-/// people created stays in its parent, see [`holds_others_rows`]. Each failed check is the
+/// `bind_log`). A conversation outside a shared space is not shareable. A parent that is closed
+/// shares nothing new, and a scope holding rows other people created stays in its parent, see
+/// [`holds_others_rows`]. Each failed check is the
 /// [`ShareBlock`] the access view reports and the share command refuses with.
 async fn founding(
     pool: &SqlitePool,
@@ -1615,6 +1616,11 @@ async fn founding(
     now_ms: i64,
 ) -> Result<Result<Option<SharedParent>, ShareBlock>, CollaborationError> {
     let parent = match shared_parent(pool, root).await {
+        // A conversation is shared only as a child of the shared project it lives in; a
+        // personal one founded alone would hand a contact a conversation with no project.
+        Ok(None) if root.kind == ScopeKind::ChatConversation => {
+            return Ok(Err(ShareBlock::NotShareable));
+        }
         Ok(None) => return Ok(Ok(None)),
         Ok(Some(parent)) => parent,
         Err(CollaborationError::Refused(_)) => return Ok(Err(ShareBlock::NotShareable)),

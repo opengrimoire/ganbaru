@@ -286,6 +286,56 @@ async fn a_standing_push_needs_a_matching_approval_in_a_channel_at_ask_or_own() 
 }
 
 #[tokio::test]
+async fn a_standing_push_never_answers_work_another_person_asked_for() {
+    let (pool, stored, _) = standing_fixture().await;
+    remember_push_approval(&pool, &stored).await.unwrap();
+    assert_eq!(
+        standing_permission(&pool, &stored).await.unwrap(),
+        Some(StandingPermission::Approval)
+    );
+
+    let mut gone_run = stored.clone();
+    gone_run.authorization_revision_id = None;
+    assert_eq!(
+        standing_permission(&pool, &gone_run).await.unwrap(),
+        None,
+        "a request whose run is gone asks again"
+    );
+
+    sqlx::query(
+        "INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
+         VALUES ('participant:invitee', 'human', 'Invitee', '2026-10-20T12:00:00.000Z',
+                 '2026-10-20T12:00:00.000Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO chat_assignment_authorization_revisions
+            (id, assignment_id, revision, requester_participant_id, destination_conversation_id,
+             execution_environment_id, working_folder_id, resolved_runtime_approval_policy,
+             scope_digest, decision_state, created_at)
+         SELECT 'authorization:invitee', assignment_id, 3, 'participant:invitee',
+                destination_conversation_id, execution_environment_id, working_folder_id,
+                resolved_runtime_approval_policy, scope_digest, decision_state, created_at
+         FROM chat_assignment_authorization_revisions WHERE id = 'authorization:working'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut invitee_run = stored.clone();
+    invitee_run.authorization_revision_id = Some("authorization:invitee".to_string());
+    for access in ["ask", "own"] {
+        set_channel_access(&pool, access).await;
+        assert_eq!(
+            standing_permission(&pool, &invitee_run).await.unwrap(),
+            None,
+            "work another person asked for asks the owner in a channel at {access}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn remembering_a_push_approves_again_under_one_key_by_the_local_person() {
     let (pool, stored, _) = standing_fixture().await;
     remember_push_approval(&pool, &stored).await.unwrap();

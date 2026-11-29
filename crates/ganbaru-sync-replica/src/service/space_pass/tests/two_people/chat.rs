@@ -192,6 +192,60 @@ fn a_channel_guest_holds_the_channel_without_its_project() {
     });
 }
 
+/// A guest who holds a project of their own with the id the shared channel names never sees the
+/// channel filed under it: the channel's space neither descends from that project's space nor
+/// shares its owner, so the reference shows as unavailable, and Bob's project stays as it was.
+#[test]
+fn a_channel_never_files_itself_under_a_project_of_another_space() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, _) = share_channel(alice_with_channel(&network, &relay).await).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        bob.device.add_project("shared", 0).await;
+        bob.device.pass().await;
+        let sealed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sync_rows WHERE table_id = ? AND row_key = 'shared'",
+        )
+        .bind(i64::from(PROJECTS_TABLE.0))
+        .fetch_one(&bob.device.pool)
+        .await
+        .expect("read the project's sync state");
+        assert_eq!(sealed, 1, "Bob's own project is published in his space");
+
+        let issued = enroll(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let id = issued.invitation.invitation.id;
+        let alice = &inviter.alice;
+        settle_until(alice, &bob, "the channel join", || async {
+            matches!(join_status(&bob, &id).await, JoinStatus::Joined { .. })
+        })
+        .await;
+        settle_until(alice, &bob, "the channel reaching Bob", || async {
+            bob.device.count("chat_channels", CHANNEL).await == 1
+        })
+        .await;
+        settle(alice, &bob).await;
+
+        assert_eq!(
+            project_of(&bob.device, "chat_channels", CHANNEL).await,
+            None,
+            "the channel is not filed under Bob's project"
+        );
+        assert_eq!(
+            project_of(&bob.device, "chat_conversations", CONVERSATION).await,
+            None
+        );
+        assert_eq!(project_name(&bob.device, "shared").await, "shared");
+        assert_eq!(
+            project_of(&alice.device, "chat_channels", CHANNEL)
+                .await
+                .as_deref(),
+            Some("shared"),
+            "Alice's channel keeps her project"
+        );
+    });
+}
+
 /// The newest operation `writer` sealed in `space` on `device`.
 async fn last_operation(
     device: &Device,

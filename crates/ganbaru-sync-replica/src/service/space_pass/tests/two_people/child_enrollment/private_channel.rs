@@ -437,6 +437,51 @@ fn a_direct_conversation_reaches_only_the_members_it_lists() {
     block_on(|| reaches_only_listed_members(Held::Direct));
 }
 
+/// Once Alice narrows Bob in the project, the anchor's pass narrows his grant in a private
+/// channel to what the project still grants, and he keeps the channel.
+#[test]
+fn a_project_narrowing_narrows_a_listed_member_of_a_private_channel() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, issued) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let parent = (
+            inviter.space(),
+            issued.invitation.invitation.charter_digest(),
+        );
+        let rows = PrivateRows::of(alice, Held::Channel);
+        create_held(alice, &rows).await;
+        let target = found_private(&inviter, &rows).await;
+        let child = target.0;
+        admit_bob(alice, &bob, target, Capabilities::COMMENT).await;
+        settle_until(
+            alice,
+            &bob,
+            "Bob enrolled in the private channel",
+            || async { child_enrolls(alice, child, BOB).await && !joining(&bob, child).await },
+        )
+        .await;
+        let bob_key = bob.key().public_key();
+        assert_eq!(
+            alice.access(child, &bob_key).await.capabilities,
+            Capabilities::COMMENT
+        );
+
+        let entry = Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+            person_key: bob_key,
+            capabilities: Capabilities::NONE,
+            expires_at_ms: None,
+        });
+        alice.sequence(alice_signs(alice, parent, entry)).await;
+        settle_until(alice, &bob, "the channel narrowing Bob's grant", || async {
+            alice.access(child, &bob_key).await.capabilities == Capabilities::NONE
+        })
+        .await;
+        assert!(alice.access(child, &bob_key).await.member);
+    });
+}
+
 /// A held channel that Alice releases to her project, with no other local change after the
 /// release, seals into the project's space and reaches Bob: a seal that stalled on the held
 /// captures runs again once the hold is gone.

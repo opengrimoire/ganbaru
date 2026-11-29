@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 
 use super::authorization::view;
 use super::block_on;
-use super::projects::{PROJECT, project_sql, task_sql};
+use super::projects::{CREATED, PROJECT, project_sql, task_sql};
 use super::replica::{
-    ANCHOR_DEVICE_ID, Replica, START_MS, anchor_device_key, device_id, device_key, person,
+    ANCHOR_DEVICE_ID, Replica, START_MS, anchor_device_key, device_id, device_key, person, quoted,
     test_charter, tls_fingerprint,
 };
 use super::seal_firewall::Shared;
@@ -629,24 +629,70 @@ fn removing_a_person_removes_every_device_of_theirs_and_rotates_the_discovery_ke
 /// The personal space of `anchor` with [`PROJECT`] sealed, a shared child space rooted at it
 /// that inherits the personal space's people, and the child's anchor able to sign.
 pub(super) async fn inheriting_child(anchor: &mut Replica, salt: u8) -> Shared {
+    bound_child(anchor, salt, SpaceMembership::Inherit, ScopeKind::Project).await
+}
+
+/// SQL adding a root row of `kind` under [`PROJECT`], none for the project itself, with the
+/// root's key.
+fn child_root_sql(kind: ScopeKind) -> (String, &'static str) {
+    let created = quoted(CREATED);
+    match kind {
+        ScopeKind::Project => (String::new(), PROJECT),
+        ScopeKind::ChatChannel => (
+            format!(
+                "INSERT INTO chat_conversations
+                    (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+                 VALUES ('conversation-child', '{PROJECT}', 'channel', {created}, {created},
+                    {created});
+                 INSERT INTO chat_channels
+                    (id, project_id, conversation_id, name, created_at, updated_at)
+                 VALUES ('channel-child', '{PROJECT}', 'conversation-child', 'private',
+                    {created}, {created});"
+            ),
+            "channel-child",
+        ),
+        ScopeKind::NotesPage => (
+            format!(
+                "INSERT INTO notes_pages
+                    (id, parent_type, project_id, title, created_time, last_edited_time)
+                 VALUES ('page-child', 'workspace', '{PROJECT}', 'Plan', {created}, {created});"
+            ),
+            "page-child",
+        ),
+        ScopeKind::NotesFolder | ScopeKind::ChatConversation => {
+            unreachable!("no test roots a child at this kind")
+        }
+    }
+}
+
+/// As [`inheriting_child`], with the child bound under `membership` and its charter rooted at
+/// a row of `kind`.
+async fn bound_child(
+    anchor: &mut Replica,
+    salt: u8,
+    membership: SpaceMembership,
+    kind: ScopeKind,
+) -> Shared {
+    let (root_sql, key) = child_root_sql(kind);
     anchor
         .exec(&format!(
-            "{}{}",
+            "{}{}{root_sql}",
             project_sql(),
             task_sql("task-a", "Write", 1)
         ))
         .await;
     anchor.seal().await.unwrap();
-    let mut child = Shared::found(anchor, PROJECT, salt).await;
+    let root = ScopeRoot {
+        kind,
+        key: RowKey::new(key).unwrap(),
+    };
+    let mut child = Shared::found_root(anchor, root.clone(), salt).await;
     anchor
         .sequence(Entry::ChildSpace(ChildSpace {
             charter_digest: child.charter,
             space: child.ctx.space,
-            root: ScopeRoot {
-                kind: ScopeKind::Project,
-                key: RowKey::new(PROJECT).unwrap(),
-            },
-            membership: SpaceMembership::Inherit,
+            root,
+            membership,
         }))
         .await
         .unwrap()
@@ -883,6 +929,226 @@ fn a_parent_removal_ends_the_direct_grant_in_the_child() {
         assert_eq!(
             person_row(&mut anchor, space, &holder_key).await,
             (None, Some(i64::from(edit.bits())), None)
+        );
+    });
+}
+
+async fn narrow_to_parent(
+    anchor: &mut Replica,
+    child: &mut Shared,
+) -> Result<Vec<u64>, ProposalRejection> {
+    let ctx: SpaceContext = child.ctx.clone();
+    anchor.now_ms += 1;
+    anchor
+        .engine
+        .narrow_to_parent(
+            &mut anchor.conn,
+            &ctx,
+            &mut child.anchor.local(),
+            anchor.now_ms,
+            &mut || [9; 32],
+        )
+        .await
+        .unwrap()
+}
+
+/// The end of the direct grant `person` holds in `space`.
+async fn direct_end(
+    replica: &mut Replica,
+    space: SpaceId,
+    person: &PersonPublicKey,
+) -> Option<i64> {
+    sqlx::query_scalar(
+        "SELECT direct_expires_at_ms FROM sync_people WHERE space_id = ? AND person_key = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.as_bytes().as_slice())
+    .fetch_one(&mut replica.conn)
+    .await
+    .unwrap()
+}
+
+/// A restricted page of a project where the owner raised a person above their project access
+/// keeps that grant when the project narrows the person, since the page's own grant is the
+/// owner's decision and no copy of the project grant.
+#[test]
+fn a_parent_narrowing_keeps_a_raised_grant_in_a_restricted_page() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 623).await;
+        let owner = anchor_device_key(&person());
+        let mut child = bound_child(
+            &mut anchor,
+            68,
+            SpaceMembership::Explicit,
+            ScopeKind::NotesPage,
+        )
+        .await;
+        let space = child.ctx.space;
+        let ctx = child.ctx.clone();
+        let holder = guest(0x70);
+        let holder_key = holder.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        propose(
+            &mut anchor,
+            &owner,
+            admit(&holder_key, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+        let raised = signed_in(
+            space,
+            child.charter,
+            &owner,
+            now(&anchor),
+            admit(&holder_key, edit, None),
+        );
+        anchor
+            .engine
+            .sequence_proposal(
+                &mut anchor.conn,
+                &ctx,
+                &raised,
+                [7; 32],
+                &mut child.anchor.local(),
+                anchor.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        propose(&mut anchor, &owner, access(&holder_key, Capabilities::NONE))
+            .await
+            .unwrap();
+        assert_eq!(
+            narrow_to_parent(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (Some(i64::from(edit.bits())), None, None),
+            "the page keeps the grant its owner raised"
+        );
+    });
+}
+
+/// A project that narrows a person's access or gives it an end narrows the direct grant they
+/// hold in a private channel of the project to match, and a project that widens it again gives
+/// nothing back: the child admitted them with no more than the project granted.
+#[test]
+fn a_parent_narrowing_narrows_the_direct_grant_in_an_explicit_child() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 622).await;
+        let owner = anchor_device_key(&person());
+        let mut child = bound_child(
+            &mut anchor,
+            67,
+            SpaceMembership::Explicit,
+            ScopeKind::ChatChannel,
+        )
+        .await;
+        let space = child.ctx.space;
+        let ctx = child.ctx.clone();
+        let holder = guest(0x6e);
+        let holder_key = holder.public_key();
+        let bystander = guest(0x6f);
+        let bystander_key = bystander.public_key();
+        let edit = AccessLevel::CanEdit.capabilities();
+        let comment = Capabilities::COMMENT;
+        for person in [&holder_key, &bystander_key] {
+            propose(&mut anchor, &owner, admit(person, edit, None))
+                .await
+                .unwrap();
+            let direct = signed_in(
+                space,
+                child.charter,
+                &owner,
+                now(&anchor),
+                admit(person, comment, None),
+            );
+            anchor
+                .engine
+                .sequence_proposal(
+                    &mut anchor.conn,
+                    &ctx,
+                    &direct,
+                    [7; 32],
+                    &mut child.anchor.local(),
+                    anchor.now_ms,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(
+            narrow_to_parent(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+
+        // The project takes commenting away from one person and gives the other an end.
+        propose(&mut anchor, &owner, access(&holder_key, Capabilities::NONE))
+            .await
+            .unwrap();
+        let end = now(&anchor) + 86_400_000;
+        propose(
+            &mut anchor,
+            &owner,
+            Entry::PersonAccess(PersonAccess {
+                person_key: bystander_key,
+                capabilities: edit,
+                expires_at_ms: Some(end),
+            }),
+        )
+        .await
+        .unwrap();
+        let refused = anchor
+            .engine
+            .narrow_to_parent(
+                &mut anchor.conn,
+                &ctx,
+                &mut child.writer.local(),
+                anchor.now_ms,
+                &mut || [9; 32],
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused, Err(ProposalRejection::NotAnchor));
+        assert_eq!(
+            narrow_to_parent(&mut anchor, &mut child)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (Some(i64::from(Capabilities::NONE.bits())), None, None),
+            "the person may no longer comment in the child"
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &bystander_key).await,
+            (Some(i64::from(comment.bits())), None, None)
+        );
+        assert_eq!(
+            direct_end(&mut anchor, space, &bystander_key).await,
+            Some(end),
+            "the child access ends with the project access"
+        );
+        assert_eq!(
+            narrow_to_parent(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+
+        // Widening the project again leaves the child as narrowed.
+        propose(&mut anchor, &owner, access(&holder_key, edit))
+            .await
+            .unwrap();
+        assert_eq!(
+            narrow_to_parent(&mut anchor, &mut child).await,
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            person_row(&mut anchor, space, &holder_key).await,
+            (Some(i64::from(Capabilities::NONE.bits())), None, None)
         );
     });
 }

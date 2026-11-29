@@ -622,6 +622,53 @@ fn a_listed_member_enrolls_in_a_restricted_child_until_the_parent_removes_them()
     });
 }
 
+/// Once Alice narrows Bob in the parent, the anchor's passes leave his direct grant in a
+/// restricted folder as she set it there, since a folder may raise a person above the parent.
+#[test]
+fn a_parent_narrowing_keeps_a_listed_member_of_a_restricted_folder() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, issued) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let parent = (
+            inviter.space(),
+            issued.invitation.invitation.charter_digest(),
+        );
+        let target = found_child(&inviter, SpaceMembership::Explicit).await;
+        let child = target.0;
+        let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
+        admit_bob(alice, &bob, target, editing).await;
+        settle_until(
+            alice,
+            &bob,
+            "Bob enrolled in the restricted child",
+            || async { child_enrolls(alice, child, BOB).await && !joining(&bob, child).await },
+        )
+        .await;
+        let bob_key = bob.key().public_key();
+        assert_eq!(alice.access(child, &bob_key).await.capabilities, editing);
+
+        let entry = Entry::PersonAccess(ganbaru_sync_contracts::PersonAccess {
+            person_key: bob_key,
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: None,
+        });
+        alice.sequence(alice_signs(alice, parent, entry)).await;
+        settle_until(alice, &bob, "the parent narrowing Bob's grant", || async {
+            alice.access(parent.0, &bob_key).await.capabilities == Capabilities::COMMENT
+        })
+        .await;
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            bob.device.pass().await;
+        }
+        let kept = alice.access(child, &bob_key).await;
+        assert!(kept.member);
+        assert_eq!(kept.capabilities, editing, "the folder keeps Bob's grant");
+    });
+}
+
 /// A child of a child enrolls Bob's device through the child it sits in, and delivers its rows.
 #[test]
 fn a_member_enrolls_in_a_child_nested_two_levels_down() {

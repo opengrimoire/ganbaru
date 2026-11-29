@@ -169,6 +169,17 @@ fn a_member_enrolls_in_an_adopted_share_until_the_project_removes_them() {
             },
         )
         .await;
+        let filed: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM notes_folders WHERE id = ?")
+                .bind(FOLDER)
+                .fetch_one(&bob.device.pool)
+                .await
+                .expect("read the folder's project");
+        assert_eq!(
+            filed.as_deref(),
+            Some("shared"),
+            "a share its own owner files under their project keeps the project"
+        );
         let bob_key = bob.key().public_key();
         assert!(alice.access(folder, &bob_key).await.member);
 

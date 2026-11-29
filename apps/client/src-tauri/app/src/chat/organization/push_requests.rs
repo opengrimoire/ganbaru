@@ -267,7 +267,9 @@ async fn release_claim(pool: &SqlitePool, claim: &ClaimedPush<'_>) {
 /// What lets the open request `stored` push without a person, or `None` when a person must
 /// confirm it: an active approval of the agent's push from the folder to the same push URL and
 /// destination branch, given in the request's channel while the channel lets agents ask or own.
-/// An archived or removed agent never pushes on its own.
+/// An archived or removed agent never pushes on its own. An approval is this person's choice for
+/// their own requests, so it never answers a request whose asking run works for someone else (its
+/// authorization's requester is not this person) or whose run is gone.
 ///
 /// # Errors
 ///
@@ -279,10 +281,23 @@ async fn standing_permission(
     if stored.agent_name.is_none() {
         return Ok(None);
     }
+    let Some(authorization_revision_id) = stored.authorization_revision_id.as_deref() else {
+        return Ok(None);
+    };
+    let own = match local_participant_id(pool).await {
+        Ok(own) => own,
+        Err(error) if ganbaru_chat::local_participant::is_identity_missing(&error) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
     let approved: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
            SELECT 1 FROM chat_push_approvals approval
            JOIN chat_channels channel ON channel.conversation_id = approval.conversation_id
+           JOIN chat_assignment_authorization_revisions authorization
+             ON authorization.id = ? AND authorization.assignment_id = ?
+            AND authorization.requester_participant_id = ?
            WHERE channel.id = ? AND approval.agent_id = ? AND approval.working_folder_id = ?
              AND approval.push_url = ? AND approval.destination_branch = ?
              AND approval.revoked_at IS NULL
@@ -292,6 +307,9 @@ async fn standing_permission(
         ask = ChatAgentAccess::Ask.as_str(),
         own = ChatAgentAccess::Own.as_str(),
     )))
+    .bind(authorization_revision_id)
+    .bind(&stored.assignment_id)
+    .bind(&own)
     .bind(&stored.channel_id)
     .bind(&stored.agent_id)
     .bind(&stored.request.working_folder_id)

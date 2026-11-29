@@ -149,7 +149,7 @@ An anchor takes the anchor role only when it is added. If a desktop later takes 
 
 ## Contact mailboxes
 
-A relay can also hold person mailboxes, so people who are never online together can exchange contact requests, invitations, and acceptances. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. A mailbox needs a relay; an anchor holds none. The app can create a mailbox from a relay setup code that differs from the vault's own server code, but Contacts has no control for it yet, so inviting people is not reachable from the app yet.
+A relay can also hold person mailboxes, so people who are never online together can exchange contact requests, invitations, and acceptances. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. A mailbox needs a relay; an anchor holds none. Sending and receiving invitations needs a mailbox for each person, and the app creates one from a relay setup code that differs from the vault's own server code. The app has no control for entering that code yet.
 
 ## Shared space checkpoints
 

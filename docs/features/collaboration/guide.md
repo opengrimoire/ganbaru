@@ -1,6 +1,6 @@
 # Sharing with other people
 
-**Status: Partial.** Contacts work today. Sharing items with contacts is implemented in source with physical two-person acceptance pending, and inviting needs a person mailbox that the app cannot create yet ([Contacts and invitations](README.md)).
+**Status: Partial.** Contacts work today. Sharing items with contacts is implemented in source with physical two-person acceptance pending ([Contacts and invitations](README.md)).
 
 This guide explains sharing in plain terms. [Contacts and invitations](README.md) owns the behavior, and [Collaboration security](../../data/security/collaboration.md) owns what sharing protects and what it cannot.
 
@@ -14,9 +14,10 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 
 - Both of you need Ganbaru and a display name in Settings > Profile.
 - To add each other as contacts without a server, your computers must be on the same home or office network.
+- Invitations and their answers travel through a person mailbox on a relay, so both of you need one, even on the same network ([Set up a mailbox](#set-up-a-mailbox)).
 - Shared items move between your computers directly, over the same network or the same VPN, such as [Tailscale](https://tailscale.com), never over a public Internet address.
 
-## Add a contact (no server needed)
+## Add a contact
 
 1. Open Settings > Contacts. Under **Share your contact**, copy the code, or show the QR code.
 2. Send it to the other person any way you like. They choose **Add contact** and paste it.
@@ -24,21 +25,25 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 
 A request waits seven days. When you accept, you also choose what the contact may do without asking, for example **Can invite me**.
 
-## Share an item
+## Set up a mailbox
 
-Sending an invitation needs a person mailbox on your computer, and the app has no control to create one yet, so the steps below do not work from the app today.
-
-Open the item's Share entry: in project settings, the Notes page header, or the Chat channel header. Pick a contact and a level: Can view, Can comment, Can edit, or Full access. For someone who is not a contact yet, the dialog offers a one-time code instead. The first time you share, the dialog shows what the item carries before anything leaves your computer.
-
-## Add a server for always-on delivery and a mailbox
-
-A [self-hosted server](../../platforms/server/README.md) in relay mode holds a person mailbox: a box on a machine you control where invitations, answers, and contact requests wait while the other person is offline. The relay cannot read them.
+A person mailbox is a box on a relay, a [self-hosted server](../../platforms/server/README.md) that you or someone you trust runs, where invitations, answers, and contact requests wait while the other person is offline. The relay cannot read them. Several people can each have a mailbox on the same relay.
 
 1. Set up the server in relay mode as the [server guide](../../platforms/server/README.md) describes.
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
-3. Give that code to Ganbaru. The app can use it, but the control is not in Contacts yet.
+3. Enter that code in Ganbaru on your desktop. The app has no control for this step yet.
 
-The other person's devices must reach your relay's address, so give it an address that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes, so use a relay for this. Today the server carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
+The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. The relay carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
+
+## Share an item
+
+Open the item's Share entry: in project settings, the Notes page header, or the Chat channel header. Pick a contact and a level: Can view, Can comment, Can edit, or Full access. For someone who is not a contact yet, the dialog offers a one-time code instead. The first time you share, the dialog shows what the item carries before anything leaves your computer.
+
+## Receive an invitation
+
+A received invitation appears in Settings > Contacts, with a notification on desktop. It shows who sent it, whether they are your contact, and their verification code to compare. Choose accept or decline; declining tells the sender only that you declined. An invitation lapses after seven days.
+
+Once you accept, the item appears under **Shared with me** in the Projects or Chat sidebar, or in the Notes home, and fills in as soon as the sharer's anchor computer is on and reachable.
 
 ## Remove people or stop sharing
 

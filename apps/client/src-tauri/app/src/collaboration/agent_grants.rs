@@ -14,7 +14,7 @@ use ganbaru_chat_contracts::models::ChatErrorCode;
 use ganbaru_collaboration::{
     MemberStatus, PeopleSources, ScopeState, members_of_space, space_of_scope,
 };
-use ganbaru_contacts::{PersonPublicKey, validate_display_text};
+use ganbaru_contacts::{PersonPublicKey, is_contact_id, validate_display_text};
 use ganbaru_sync::domains::collaboration::{
     GRANT_CEILINGS, GRANTEE_EVERYONE, MAX_MEMBER_NAME_CHARS, MAX_PROVIDER_LABEL_CHARS,
 };
@@ -62,6 +62,8 @@ pub struct SetAgentGrantRequest {
 pub struct RevokeAgentGrantRequest {
     space_id: String,
     agent_id: String,
+    /// A member's person key, the person id a listed grant names, or `everyone`. A person id lets
+    /// a grant to someone the space no longer lists still be revoked.
     grantee: String,
 }
 
@@ -354,7 +356,12 @@ pub(super) async fn revoke_agent_grant(
     now_ms: i64,
 ) -> Result<(), CollaborationError> {
     let space = parse_space(&request.space_id)?;
-    let grantee = Grantee::parse(&request.grantee)?;
+    // Revoking only narrows this person's own rows, so the stored form of a grantee is enough.
+    let stored = if is_contact_id(&request.grantee) {
+        request.grantee.clone()
+    } else {
+        Grantee::parse(&request.grantee)?.stored()
+    };
     let person_id = own.contact_id();
     let space_hex = space.to_hex();
     let mut transaction = pool.begin().await.map_err(write_error)?;
@@ -367,7 +374,7 @@ pub(super) async fn revoke_agent_grant(
     .bind(&space_hex)
     .bind(&person_id)
     .bind(&published_id)
-    .bind(grantee.stored())
+    .bind(&stored)
     .execute(&mut *transaction)
     .await
     .map_err(write_error)?;

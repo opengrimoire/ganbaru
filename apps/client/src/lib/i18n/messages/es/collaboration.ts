@@ -361,6 +361,30 @@ export const collaboration = {
     hiddenBody: "Abre tus invitaciones para verla",
     open: "Abrir",
   },
+  agentGrants: {
+    heading: "Agentes a los que otros pueden pedir",
+    description: "Las personas con acceso pueden pedir trabajo a tus agentes en todo lo que comparte este espacio, hasta el nivel que permitas.",
+    loading: "Cargando acceso de agentes",
+    loadFailed: "No se pudo cargar el acceso de agentes",
+    block: {
+      pending: "Podrás dejar que otros pidan trabajo a tus agentes cuando termine de compartirse.",
+      notMember: "Solo las personas con acceso pueden dejar que otros pidan trabajo a sus agentes aquí.",
+    },
+    noAgents: "Agrega un agente en Ajustes para que otros puedan pedirle trabajo.",
+    notOffered: "Nadie más puede pedirle trabajo a este agente todavía.",
+    capReached: "Ya ofreces la mayor cantidad de agentes que admite un espacio compartido.",
+    everyone: "Todos con acceso",
+    standing: {
+      pending: "Invitado",
+      expired: "Acceso terminado",
+      removed: "Eliminado",
+      unlisted: "Ya no está en este espacio",
+    },
+    allow: "Permitir a alguien",
+    allowLabel: (agent: string) => `Permitir que alguien le pida trabajo a ${agent}`,
+    ceilingLabel: (person: string, agent: string) => `Qué puede pedirle ${person} a ${agent}`,
+    revoke: (person: string, agent: string) => `Dejar de permitir que ${person} le pida trabajo a ${agent}`,
+  },
   privateChat: {
     section: "Privado",
     kind: {

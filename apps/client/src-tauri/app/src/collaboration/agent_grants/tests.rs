@@ -314,6 +314,42 @@ async fn a_grant_names_a_member_or_everyone_and_a_revoke_keeps_the_row() {
 }
 
 #[tokio::test]
+async fn a_grant_revokes_by_the_person_id_it_lists() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    local_agent(&pool, AGENT).await;
+    let owner = person(1);
+    publish_agent(&pool, &owner, &publish(AGENT, "Helper"), NOW)
+        .await
+        .unwrap();
+    set_agent_grant(&pool, &owner, &grant(&person(2).to_text(), "talk"), NOW)
+        .await
+        .unwrap();
+    let listed = agent_grants(&pool, &owner, &space().to_hex())
+        .await
+        .unwrap();
+    revoke_agent_grant(
+        &pool,
+        &owner,
+        &RevokeAgentGrantRequest {
+            space_id: space().to_hex(),
+            agent_id: AGENT.to_string(),
+            grantee: listed[0].grants[0].grantee.clone(),
+        },
+        NOW,
+    )
+    .await
+    .unwrap();
+    let listed = agent_grants(&pool, &owner, &space().to_hex())
+        .await
+        .unwrap();
+    assert!(
+        listed[0].grants.is_empty(),
+        "a grant to someone the space no longer lists stays revocable"
+    );
+}
+
+#[tokio::test]
 async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
     let pool = migrated_memory_pool().await;
     shared_space(&pool).await;

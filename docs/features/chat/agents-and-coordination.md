@@ -12,6 +12,8 @@ An agent's policy holds its model and model options; without one it uses the mod
 
 Nothing grants authority by itself. An agent acts in a channel only after it is added to the channel, and then works under the channel's effective access (Talk only, Read only, Ask before commands, or Work on their own), inherited from the project and the app and resolved against what the provider on the device can enforce by [Chat access control](../../data/access-control.md).
 
+In a shared space, other people ask a person's agent for work only under that person's grants, which the channel's agent settings and the Share dialog of a shared project, channel, or conversation manage: each of the person's agents lists who may ask it, everyone with access or one person, at Talk only (the default), Read only, or Ask before commands, and never Work on their own. The first grant to an agent publishes it into the space, at most eight agents per person, and a grant to someone whose access ended stays listed until it is revoked. A published agent stays in the space once its grants are revoked, since there is no unpublish yet. A person who mentions an agent they have no grant for is told to ask its owner to allow it.
+
 ## Invocation
 
 Ordinary messages never invoke every visible agent. Work starts through an explicit mention, including one a scheduled message posts, or, in the future, a typed assignment or a documented workflow; an agent may propose a schedule, and a person confirms it before anything is scheduled. Mentions distinguish reference from invocation: naming an agent in prose is not enough, and an actionable invocation is visible before execution begins.

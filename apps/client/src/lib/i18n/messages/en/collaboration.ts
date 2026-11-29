@@ -358,6 +358,31 @@ export const collaboration = {
     hiddenBody: "Open your invitations to see it",
     open: "Open",
   },
+  /** Who may ask this person's agents for work in a shared space. */
+  agentGrants: {
+    heading: "Agents others can ask",
+    description: "People with access can ask your agents for work in everything this space shares, up to the level you allow.",
+    loading: "Loading agent access",
+    loadFailed: "Couldn't load agent access",
+    block: {
+      pending: "You can let others ask your agents once sharing finishes.",
+      notMember: "Only people with access can let others ask their agents here.",
+    },
+    noAgents: "Add an agent in Settings to let others ask it for work.",
+    notOffered: "Nobody else can ask this agent yet.",
+    capReached: "You already offer the most agents a shared space holds.",
+    everyone: "Everyone with access",
+    standing: {
+      pending: "Invited",
+      expired: "Access ended",
+      removed: "Removed",
+      unlisted: "No longer in this space",
+    },
+    allow: "Allow someone",
+    allowLabel: (agent: string) => `Allow someone to ask ${agent}`,
+    ceilingLabel: (person: string, agent: string) => `What ${person} can ask ${agent} to do`,
+    revoke: (person: string, agent: string) => `Stop ${person} asking ${agent}`,
+  },
   /** Private channels and direct conversations of a shared project. */
   privateChat: {
     section: "Private",

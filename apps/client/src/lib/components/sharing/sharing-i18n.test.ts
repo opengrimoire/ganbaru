@@ -117,3 +117,18 @@ describe("shared indicator text", () => {
     expect(sharedWithYou("chat_channel")).toMatch(/^Compartido/);
   });
 });
+
+describe("agent grants text", () => {
+  it.each(catalogs)("describes every grant state in one sentence and labels each control as a phrase in %s", (_language, collaboration) => {
+    const grants = collaboration.agentGrants;
+    for (const text of [grants.description, grants.noAgents, grants.notOffered, grants.capReached, ...Object.values(grants.block)]) {
+      expectOneSentence(text);
+    }
+    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
+      expectPhrase(text);
+    }
+    expectPhrase(grants.allowLabel("Helper"));
+    expect(grants.ceilingLabel("Ana", "Helper")).toContain("Ana");
+    expect(grants.revoke("Ana", "Helper")).toContain("Helper");
+  });
+});

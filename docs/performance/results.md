@@ -151,6 +151,48 @@ Pending physical acceptance, not estimated:
 - An arm64 home server applying a 100,000-operation catch-up in under 5 minutes, and its idle memory with a full vault.
 - Android battery use.
 
+## Sync with many shared spaces
+
+Recorded 2026-11-29 at build ref c05f45dab (clean tree) with release test builds, on the headless Linux x86_64 mini PC with 8 cores and 7 GB of memory. The build and test locks were held for the whole run, so no other build or test ran; the load average stayed between 1.0 and 1.3. The replica rows ran with debug assertions on for `ganbaru-collaboration` alone, which its test feature requires. Each time is the median of 5 runs, or of 11 passes for the service pass. No collaboration measurement existed before, so every row is the baseline. Commands are in `docs/testing/README.md`.
+
+| Measure | Budget | Result | Status |
+|---|---|---|---|
+| Service pass with 1 idle shared space | None set | Coordinator 67 ms, linked computer 92 ms (its pass includes the coordinator answering it in process) | Baseline |
+| Service pass with 10 idle shared spaces | None set | Coordinator 416 ms, linked computer 424 ms | Baseline |
+| Service pass with 50 idle shared spaces | Not 50 times the 1-space pass | Coordinator 2,398 ms (35.7 times), linked computer 1,956 ms (21.2 times); about 37 to 50 ms per idle space, CPU-bound | Met by the ratio; a 2.4 s idle pass is slow |
+| Service pass with 5 shared spaces, all active | None set | Coordinator 330 ms applying, linked computer 665 ms sealing and exchanging one new task in each space | Baseline |
+| Service pass with 5 active of 50 shared spaces | None set | Coordinator 2,470 ms, linked computer 2,754 ms | Baseline |
+| Service memory added by shared spaces | None set | 1.0, 1.2, and 2.1 MiB resident for 1, 10, and 50 idle spaces, 1.9 MiB with 5 active of 50, over about 76 MiB for both replicas in one test process | Baseline |
+| Shared-space seal of 100 changed tasks | 20 ms (the personal seal budget) | Founder 124 ms (100 to 172), guest editor 128 ms (86 to 184), personal control 101 ms (98 to 105) | Missed, as the personal control is |
+| Shared-space apply of 16 single-task operations | 50 ms | Guest editor from the founder 29 ms (25 to 57), founder from the guest editor 38 ms (26 to 62), personal control 44 ms (40 to 46) | Met; no overhead beyond the spread |
+| Checkpoint of a small project (10 tasks, 5 operations, 11.6 KB) | None set | Build 2.8 ms, in-process transfer 0.12 ms in 1 chunk, import 66 ms | Baseline |
+| Checkpoint of a typical project (200 tasks, 17 operations, 136 KB) | None set | Build 3.9 ms, in-process transfer 1.3 ms in 1 chunk, import 319 ms | Baseline |
+| Checkpoint of a large project (2,000 tasks, 130 operations, 1.31 MB) | None set | Build 27 ms, in-process transfer 13 ms in 3 chunks, import 3,842 ms | Baseline |
+
+The service pass runs a coordinator and a linked computer in one process over an in-memory dialer; an idle pass exchanged no shared space, and the cost grows linearly with idle spaces. Most of it is user CPU with few file syncs, and the hot path was not isolated because no profiler could attach on this host. The in-process transfer moves every request and chunk through the control frame encoding and validation, without TLS or a socket. The resolver and write rules are on in the shared rows: tasks resolve into the project's space as they seal, and each applied operation is checked against its author's capabilities. The personal control matches the recorded Projects apply row below.
+
+The engine budgets measured in the same run, at the same ref:
+
+| Measure | Budget | Result | Status |
+|---|---|---|---|
+| Capture overhead per write | 200 µs | 86 µs | Met |
+| Seal of 100 changed Quick notes | 20 ms | 69 ms (64 to 70) | Missed |
+| Apply of a 16-operation batch | 50 ms | 28 ms | Met |
+| Apply of a 16-operation Projects batch | 50 ms | 42 ms | Met |
+| Apply of one 16-change operation | 50 ms | 15 ms | Met |
+| Seal of a closed Focus run with 40 segments and 300 block events | 100 ms | 232 ms | Missed |
+| Apply retaining displaced versions against the anchor | 1.1 times | 1.18 times (0.89 to 1.43 over 11 pairs) | Missed, noisy |
+| Removal excluding 1,024 applied operations | 1 s | 377 ms | Met |
+| Fork exclusion of 1,024 applied operations, member and anchor | 1 s | 305 ms and 340 ms | Met |
+| Apply of a 64-operation continuing group | 50 ms, recorded | 78 ms | Recorded |
+| Seal and apply of 1,000 imported Calendar events | 3 s and 10 s, recorded | 2.0 s and 1.8 s | Recorded |
+| Apply of a 1,000-block Notes page, and save of a 2,048-character block | 2 s and 50 ms, recorded | 1.31 s and 9 ms | Recorded |
+
+Pending, run in the app (not measured here, because they need the running app and a display):
+
+- App start with 50 shared roots: cold start to an interactive sidebar, against the same vault without shares.
+- Sidebar load with 50 shared roots: time to list and badge every shared root, and memory after it settles.
+
 ## Package size
 
 Package size is not produced by the benchmark harness, but it is deterministic enough to track here. Use decimal MB from byte size.

@@ -166,6 +166,18 @@ async fn receive_as(
     message: &MailboxMessage,
     now_ms: i64,
 ) -> bool {
+    let code_refusals = refusal::CodeRefusals::default();
+    receive_with(pool, device_id, message, now_ms, &code_refusals).await
+}
+
+/// Routes a redemption as the inviter, queueing any refusal it draws in `code_refusals`.
+async fn receive_with(
+    pool: &SqlitePool,
+    device_id: &str,
+    message: &MailboxMessage,
+    now_ms: i64,
+    code_refusals: &refusal::CodeRefusals,
+) -> bool {
     let owner = key(1);
     let identity = LocalIdentity {
         public_key: owner.public_key(),
@@ -182,6 +194,7 @@ async fn receive_as(
         runtime: &runtime,
         device_id,
         scopes: &scopes,
+        code_refusals,
         now: at(now_ms),
     };
     receive_redemption(&context, message).await.unwrap()
@@ -781,6 +794,7 @@ async fn the_pass_redelivers_nothing_it_cannot_and_forgets_ended_invitations() {
     };
     let runtime = SyncRuntime::default();
     let scopes = ShareableScopes::released();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
     let expires = approved.invitation.invitation.expires_at_ms;
     let context = PassContext {
         pool: &pool,
@@ -789,6 +803,7 @@ async fn the_pass_redelivers_nothing_it_cannot_and_forgets_ended_invitations() {
         runtime: &runtime,
         device_id: DEVICE,
         scopes: &scopes,
+        code_refusals: &code_refusals,
         now: at(expires),
     };
     assert!(redeliver_invitations(&context).await.unwrap());
@@ -928,9 +943,10 @@ async fn revoking_a_code_closes_it_and_forgets_its_offer() {
     let unknown = revoke_code(&pool, DEVICE, &unknown_id, NOW).await;
     assert_eq!(unknown.map_err(code), Err("refused"));
 
-    revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
+    let waiting = revoke_code(&pool, DEVICE, &issued.id, NOW + 10)
         .await
         .unwrap();
+    assert!(waiting.is_none(), "nobody redeemed the code yet");
     assert_eq!(load_offer(&pool, &issued.id, NOW + 10).await.unwrap(), None);
     let records = records_store::load(&pool).await.unwrap();
     assert!(matches!(
@@ -946,19 +962,53 @@ async fn revoking_a_code_closes_it_and_forgets_its_offer() {
     let again = revoke_code(&pool, DEVICE, &issued.id, NOW + 30).await;
     assert_eq!(again.map_err(code), Err("refused"));
 
+    let refusals = refusal::CodeRefusals::default();
     let message = redemption_by(&issued, 4, NOW + 1_000);
     assert!(
-        !receive_as(&pool, DEVICE, &message, NOW + 1_000).await,
-        "a redemption of a revoked code is dropped"
+        !receive_with(&pool, DEVICE, &message, NOW + 1_000, &refusals).await,
+        "a redemption of a revoked code is answered, not held"
     );
+    assert_eq!(
+        refusals.queued_len(),
+        1,
+        "the refusal waits for the end of the pass"
+    );
+    let records = records_store::load(&pool).await.unwrap();
+    assert!(matches!(
+        records.codes.records().next().unwrap().state,
+        CodeState::Revoked
+    ));
+
+    // A poll that failed opens the same redemption again: it is neither queued nor sent twice.
+    assert!(!receive_with(&pool, DEVICE, &message, NOW + 1_001, &refusals).await);
+    assert_eq!(refusals.queued_len(), 1);
+    let sent = refusals.take_to_send();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].code_id, issued.id);
+    assert_eq!(sent[0].redeemer.card.public_key, key(4).public_key());
+    assert!(!receive_with(&pool, DEVICE, &message, NOW + 1_002, &refusals).await);
+    assert_eq!(
+        refusals.queued_len(),
+        0,
+        "an answered redemption is not answered again"
+    );
+
+    // A stranger's redemption with a wrong token draws nothing.
+    let mut forged = issued.clone();
+    forged.token = [0x55; 16];
+    let stranger = redemption_by(&forged, 9, NOW + 1_003);
+    assert!(!receive_with(&pool, DEVICE, &stranger, NOW + 1_003, &refusals).await);
+    assert_eq!(refusals.queued_len(), 0);
 }
 
 #[tokio::test]
 async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
     let (pool, issued) = redeemed_code().await;
-    revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
+    let waiting = revoke_code(&pool, DEVICE, &issued.id, NOW + 2_000)
         .await
-        .unwrap();
+        .unwrap()
+        .expect("the redeemer waits for approval");
+    assert_eq!(waiting.card.public_key, key(4).public_key());
     let owner = key(1).public_key();
     let approval = decide(&pool, &owner, DEVICE, &issued.id, true, at(NOW + 3_000));
     assert_eq!(approval.await.map_err(code), Err("refused"));
@@ -970,4 +1020,132 @@ async fn a_redeemed_code_can_be_revoked_but_an_approved_one_cannot() {
         .unwrap();
     let revoked = revoke_code(&pool, DEVICE, &issued.id, NOW + 3_000).await;
     assert_eq!(revoked.map_err(code), Err("refused"));
+}
+
+#[test]
+fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
+    use refusal::{CodeRefusals, MAX_REFUSALS_SENT_PER_PASS, RefusalCause};
+
+    let refusals = CodeRefusals::default();
+    let redeemer = card(&key(4), "Bo");
+    let code_id = |byte: u8| CodeId::from_bytes([byte; CODE_ID_BYTES]);
+    for byte in 0..40 {
+        refusals.queue(code_id(byte), &redeemer, RefusalCause::LateRedemption);
+    }
+    assert_eq!(
+        refusals.queued_len(),
+        16,
+        "late redemptions beyond the queue are not answered"
+    );
+    refusals.queue(code_id(0), &redeemer, RefusalCause::LateRedemption);
+    assert_eq!(
+        refusals.queued_len(),
+        16,
+        "a queued code and redeemer is kept once"
+    );
+
+    // A revocation goes first even when the queue is full.
+    refusals.queue(code_id(0xf0), &redeemer, RefusalCause::Revoked);
+    assert_eq!(refusals.queued_len(), 16);
+    let first = refusals.take_to_send();
+    assert_eq!(first.len(), MAX_REFUSALS_SENT_PER_PASS);
+    assert_eq!(first[0].code_id, code_id(0xf0));
+    assert_eq!(refusals.queued_len(), 16 - MAX_REFUSALS_SENT_PER_PASS);
+
+    // Taken refusals count as answered, so they are not queued again.
+    for refusal in &first {
+        refusals.queue(refusal.code_id, &redeemer, RefusalCause::Revoked);
+    }
+    assert_eq!(refusals.queued_len(), 16 - MAX_REFUSALS_SENT_PER_PASS);
+    // The same code redeemed by someone else is a different answer.
+    refusals.queue(
+        code_id(0xf0),
+        &card(&key(5), "Cy"),
+        RefusalCause::LateRedemption,
+    );
+    assert_eq!(refusals.queued_len(), 16 - MAX_REFUSALS_SENT_PER_PASS + 1);
+    let mut drained = 0;
+    while !refusals.take_to_send().is_empty() {
+        drained += 1;
+    }
+    assert_eq!(drained, 4);
+}
+
+#[tokio::test]
+async fn a_routed_code_refusal_is_kept_only_for_a_code_waiting_from_its_sender() {
+    use ganbaru_collaboration::{CodeRefusal, code_refusal_message};
+    use refusal::{CodeRefusals, ReceivedRefusal, expected_refusals, receive_code_refusal};
+
+    let pool = migrated_memory_pool().await;
+    let redeemer = key(4);
+    let identity = LocalIdentity {
+        public_key: redeemer.public_key(),
+        card_nonce: Some([7; 16]),
+        card_revision: 1,
+        key: None,
+    };
+    let runtime = SyncRuntime::default();
+    let scopes = ShareableScopes::released();
+    let code_refusals = CodeRefusals::default();
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &redeemer,
+        runtime: &runtime,
+        device_id: DEVICE,
+        code_refusals: &code_refusals,
+        scopes: &scopes,
+        now: at(NOW + 1),
+    };
+    let records = records_store::load(&pool).await.unwrap();
+    let waiting_id = CodeId::from_bytes([0xab; CODE_ID_BYTES]);
+    let mut ledger = WaitingLedger::default();
+    ledger.record(
+        code_id_text(&waiting_id),
+        waiting::entry_for(&records, &key(1).public_key(), None, NOW),
+        NOW,
+    );
+    let revoked_id = CodeId::from_bytes([0xac; CODE_ID_BYTES]);
+    ledger.record(
+        code_id_text(&revoked_id),
+        waiting::entry_for(&records, &key(2).public_key(), None, NOW),
+        NOW,
+    );
+    assert!(ledger.mark_revoked(&code_id_text(&revoked_id), &key(2).public_key().to_text()));
+    code_refusals.expect(expected_refusals(&ledger));
+
+    let refusal_from = |id: CodeId, sender: u8| {
+        code_refusal_message(&CodeRefusal { code_id: id }, key(sender).public_key(), NOW).unwrap()
+    };
+    let genuine = refusal_from(waiting_id, 1);
+    for message in [
+        refusal_from(waiting_id, 3),
+        refusal_from(CodeId::from_bytes([0xcd; CODE_ID_BYTES]), 1),
+        refusal_from(revoked_id, 2),
+        genuine.clone(),
+        genuine.clone(),
+    ] {
+        assert!(!receive_code_refusal(&context, &message).unwrap());
+    }
+    let mut malformed = genuine.clone();
+    malformed.body.push(0);
+    assert!(!receive_code_refusal(&context, &malformed).unwrap());
+
+    let kept = code_refusals.take();
+    assert_eq!(
+        kept,
+        vec![ReceivedRefusal {
+            code_id: code_id_text(&waiting_id),
+            inviter_key: key(1).public_key().to_text(),
+        }],
+        "only the inviter's refusal of a code still waiting is kept, once"
+    );
+    assert!(code_refusals.take().is_empty());
+    assert!(ledger.mark_revoked(&kept[0].code_id, &kept[0].inviter_key));
+    assert!(expected_refusals(&ledger).is_empty());
+
+    // A new pass drops whatever an earlier pass left behind.
+    code_refusals.expect(Vec::new());
+    assert!(!receive_code_refusal(&context, &genuine).unwrap());
+    assert!(code_refusals.take().is_empty());
 }

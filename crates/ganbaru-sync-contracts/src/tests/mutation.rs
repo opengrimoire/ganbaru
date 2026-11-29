@@ -11,7 +11,9 @@ use crate::{
 const MUTATIONS_PER_VECTOR: usize = 3_000;
 const RANDOM_INPUTS: usize = 2_000;
 
-fn mutate(bytes: &[u8], random: &mut XorShift) -> Vec<u8> {
+/// One seeded mutation of `bytes`: bit flips, truncation, appended or inserted bytes, or an
+/// overwritten range. `bytes` must not be empty.
+pub(super) fn mutate(bytes: &[u8], random: &mut XorShift) -> Vec<u8> {
     let mut mutated = bytes.to_vec();
     match random.below(6) {
         0 => {

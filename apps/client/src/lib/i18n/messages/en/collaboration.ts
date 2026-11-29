@@ -15,7 +15,7 @@ export const collaboration = {
     finishing: "Finishing sharing",
     finishStalled: "Sharing didn't finish",
     anchoredElsewhere: "Invite people from the computer that shared this",
-    openContacts: "Open Contacts",
+    setUpInvitations: "Set up invitations",
     /** The item the dialog shares, as a confirmation names it. */
     thisItem: {
       project: "this project",
@@ -195,7 +195,7 @@ export const collaboration = {
       not_shareable: "This item can't be shared",
       not_shared: "This item isn't shared",
       not_permitted: "You don't have permission to do this",
-      no_mailbox: "Turn on invitations in Contacts first",
+      no_mailbox: "Set up invitations in Contacts first",
       has_child_spaces: "Stop sharing the items inside it first",
       not_child_space: "Only an item inside a shared item can follow its people",
       child_spaces_closed: "This is already shared with everyone in the parent",
@@ -273,6 +273,8 @@ export const collaboration = {
       waitingUnknown: "Waiting for approval",
       waitingVerification: (code: string) => `Verification code ${code}`,
       removeWaiting: "Remove",
+      revoked: "This code was revoked",
+      revokedHint: (name: string) => `Ask ${name} for a new code`,
     },
     approvals: {
       heading: "Codes people used",

@@ -5,6 +5,7 @@
   import type { TransferOffer } from "$lib/api/collaboration";
   import ContactsEmptyState from "$lib/components/contacts/ContactsEmptyState.svelte";
   import ContactsHeadingAction from "$lib/components/contacts/ContactsHeadingAction.svelte";
+  import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ApprovalRow from "$lib/components/invitations/ApprovalRow.svelte";
   import InvitationRowView from "$lib/components/invitations/InvitationRowView.svelte";
@@ -36,7 +37,8 @@
   /**
    * The invitations inbox. Received holds new invitations, what is shared with you, ownership offers, and the codes you
    * entered that wait for approval; Sent holds the people who used your codes and the ownership offers you made. Each
-   * toggle counts what waits on it, and every failure shows on the row it belongs to.
+   * toggle counts what waits on it, and every failure shows on the row it belongs to. On a computer, the mailbox setup
+   * that invitations need sits above the inbox.
    */
   type Direction = InboxDirection;
 
@@ -57,7 +59,7 @@
   const receivedTransfers = $derived(data === null ? [] : openReceivedTransfers(data.transfers, invitations.now));
   const sent = $derived(data === null ? [] : sentTransfers(data.transfers));
   /** Codes entered here whose invitation has not arrived; a new invitation from that inviter replaces its entry. */
-  const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map((entry) => entry.result));
+  const waiting = $derived(stillWaiting(codes.waiting, data?.invitations ?? []).map(({ result, state }) => ({ ...result, state })));
   const receivedCount = $derived((sections?.offered.length ?? 0) + receivedTransfers.length);
   const sentCount = $derived(sentAttentionCount(data?.approvals ?? []));
   const receivedEmpty = $derived(
@@ -215,6 +217,10 @@
   {#if invitations.isUnread(key)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
 {/snippet}
 
+{#if desktopActions}
+  <ContactsMailboxSetup />
+{/if}
+
 <section class="inbox flex flex-col gap-4" bind:this={inbox}>
   <div class="flex items-center gap-2 px-1">
     <h2 class="panel-heading">{t("contacts.invitations.heading")}</h2>
@@ -351,8 +357,14 @@
             {#each waiting as entry (entry.inviterKey)}
               {@const name = entry.inviterName ?? t("collaboration.inbox.approvals.unknownPerson")}
               <MemberRow
-                name={entry.inviterName === null ? t("collaboration.inbox.redeem.waitingUnknown") : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
-                detail={t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
+                name={entry.state === "revoked"
+                  ? t("collaboration.inbox.redeem.revoked")
+                  : entry.inviterName === null
+                    ? t("collaboration.inbox.redeem.waitingUnknown")
+                    : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
+                detail={entry.state === "revoked"
+                  ? t("collaboration.inbox.redeem.revokedHint", entry.inviterName ?? t("collaboration.inbox.redeem.unknownInviter"))
+                  : t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
                 stacked
               >
                 {#snippet avatar()}<SharePersonAvatar personKey={entry.inviterKey} {name} hue={keyHue(entry.inviterKey)} size={AVATAR_SIZE} />{/snippet}

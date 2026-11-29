@@ -5,6 +5,7 @@
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileIcon from "@lucide/svelte/icons/file";
   import FileText from "@lucide/svelte/icons/file-text";
+  import Lock from "@lucide/svelte/icons/lock";
   import Folder from "@lucide/svelte/icons/folder";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
@@ -113,6 +114,9 @@
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat, type ChatOrganizationalDraft } from "$lib/stores/chat.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { getChannelAccess } from "$lib/stores/channel-access.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
@@ -155,6 +159,8 @@
   const preferences = getPreferences();
   const paneEvents = useChatPaneEvents();
   const projects = useProjects();
+  const channelAccess = getChannelAccess();
+  const projectPeople = getProjectPeople();
   const localization = getLocalization();
   const { t } = localization;
   const localExecutionAvailable = platformHasCapability(
@@ -261,6 +267,17 @@
   let inputBusyId = $state<string | null>(null);
   /** Why every tool beyond text is off: an edit replaces only the text of a waiting reply. */
   const editLockReason = $derived(editingInput ? t("chat.composer.pendingInputs.textOnly") : null);
+  /** Whether this person may post in the channel, from its access read and, for a project channel, its project's. */
+  const posting = $derived.by((): ChannelPosting => {
+    const channel = chat.selectedChannel;
+    if (!channel) return "allowed";
+    const projectRead = channel.projectId ? projectPeople.read(channel.projectId) : null;
+    return channelPosting(channelAccess.read(channel.id), projectRead);
+  });
+  /** Why posting is off: the person can view this channel but not post in it. */
+  const postingLockReason = $derived(posting === "view_only" ? t("chat.composer.viewOnly") : null);
+  /** Why every tool beyond text is off, the posting lock first since it also covers the text. */
+  const toolLockReason = $derived(postingLockReason ?? editLockReason);
 
   const participantReferences = $derived(editorReferences.filter((reference) => (
     reference.kind === "participant"
@@ -378,6 +395,14 @@
     if (editingInput || pickerOpen) return null;
     const roster = mentionRoster.filter((candidate) => !dismissedMentionSuggestions.includes(candidate.id));
     return suggestAgentMention(draftPlainText, editorReferences, roster);
+  });
+
+  /** Reads the channel's access, and its project's for a project channel, so a viewer's composer turns read-only. */
+  $effect(() => {
+    const channelId = chat.selectedChannel?.id ?? null;
+    const projectId = chat.selectedChannel?.projectId ?? null;
+    if (channelId) channelAccess.ensure(channelId);
+    if (projectId) projectPeople.ensure(projectId);
   });
 
   onMount(() => {
@@ -1144,7 +1169,7 @@
    */
   async function saveScheduledEdit(): Promise<void> {
     const editing = editingScheduled;
-    if (!editing || sending || !hasMessageContent) return;
+    if (!editing || postingLockReason || sending || !hasMessageContent) return;
     const original = editing.message;
     const originalScheduledFor = original.recurrence?.nextOccurrenceAt ?? original.scheduledFor;
     if (!scheduledFor) {
@@ -1221,7 +1246,7 @@
 
   async function saveInputEdit(): Promise<void> {
     const input = editingInput;
-    if (!input || inputBusyId || !normalizedMarkdown.trim()) return;
+    if (!input || postingLockReason || inputBusyId || !normalizedMarkdown.trim()) return;
     inputBusyId = input.inputId;
     error = null;
     try {
@@ -1285,17 +1310,19 @@
   }
 
   function setInputHeld(row: PendingInputRow, held: boolean): Promise<void> {
+    if (postingLockReason) return Promise.resolve();
     return changeWaitingInput(row, () => chatApi.setChatAssignmentInputHeld(row.input.inputId, held));
   }
 
   function steerInput(row: PendingInputRow): Promise<void> {
+    if (postingLockReason) return Promise.resolve();
     return changeWaitingInput(row, () => chatApi.steerChatAssignmentInput(row.input.inputId));
   }
 
   /** Saves the waiting replies in a new order, reloading the queue when it changed meanwhile. */
   async function reorderInputs(orderedInputIds: string[]): Promise<void> {
     const assignmentId = threadAssignment?.id;
-    if (!assignmentId || editingInput) return;
+    if (!assignmentId || postingLockReason || editingInput) return;
     const request = ++assignmentInputsRequest;
     error = null;
     try {
@@ -1317,6 +1344,8 @@
 
   /** Imports images pasted or dropped into the composer into the folder the image picker uses. */
   async function importFiles(files: File[]): Promise<void> {
+    // The read-only line already says why posting is locked, so a viewer's drop is ignored quietly.
+    if (postingLockReason) return;
     if (editLockReason) {
       error = editLockReason;
       return;
@@ -1351,6 +1380,8 @@
 
   /** Attaches pasted or dropped text too large to read inline as a text attachment. */
   async function importLargeText(text: string): Promise<void> {
+    // The read-only line already says why posting is locked, so a viewer's drop is ignored quietly.
+    if (postingLockReason) return;
     if (editLockReason) {
       error = editLockReason;
       return;
@@ -1540,7 +1571,7 @@
 
   async function pickImages(): Promise<void> {
     const workingFolderId = composerWorkingFolderId();
-    if (!workingFolderId || editLockReason) return;
+    if (!workingFolderId || toolLockReason) return;
     const available = Math.max(0, CHAT_IMAGE_LIMIT - attachmentIds.length);
     if (available === 0) return;
     if (!localExecutionAvailable) {
@@ -1583,6 +1614,7 @@
    * `followupRouting`; other posts ignore it.
    */
   async function post(followupRouting: ChatFollowupRouting = "queue"): Promise<void> {
+    if (postingLockReason) return;
     const plan = composerSubmitPlan(editTarget);
     if (plan.action === "saveReply") {
       await saveInputEdit();
@@ -1945,7 +1977,7 @@
       <Pencil size={13} />
       <span>{t("chat.organization.editingScheduledMessage")}</span>
       <button type="button" data-scheduled-edit-action="discard" disabled={sending} onclick={discardScheduledEdit}>{t("chat.organization.discardScheduledMessageEdit")}</button>
-      <button type="button" data-scheduled-edit-action="save" disabled={sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
+      <button type="button" data-scheduled-edit-action="save" disabled={postingLockReason !== null || sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
     </div>
   {:else if nextScheduledMessage}
     <div class="scheduled-summary">
@@ -1956,7 +1988,7 @@
         {#if scheduledMessagesOpen}
           {#if ScheduleMenu}
             {@const LoadedScheduledMessagesMenu = ScheduleMenu}
-            <LoadedScheduledMessagesMenu mode="manage" align="right" {scheduledMessages} onMessagesChange={updateScheduledMessages} onEdit={editingInput ? undefined : startScheduledEdit} onClose={() => { scheduledMessagesOpen = false; }} />
+            <LoadedScheduledMessagesMenu mode="manage" align="right" {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onClose={() => { scheduledMessagesOpen = false; }} />
           {:else}<div class="composer-menu schedule-loading align-right surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
         {/if}
       </div>
@@ -1966,7 +1998,7 @@
   {#if taskProgress}<ChatTaskProgressCard summary={taskProgress} />{/if}
 
   {#if pendingRows.length > 0}
-    <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={canEditInput} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} />
+    <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={(row) => postingLockReason === null && canEditInput(row)} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} locked={postingLockReason !== null} />
   {/if}
 
   <div bind:this={composerRoot} class="organizational-composer" data-organizational-composer onfocusin={() => { focusWithin = true; }} onfocusout={trackFocusLeaving}>
@@ -1979,10 +2011,10 @@
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
         menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen,
-        showsStatus: Boolean(error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled),
+        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled),
       })}
       editor={() => editorController ?? undefined}
-      disabled={false}
+      disabled={postingLockReason !== null}
       label={placeholder}
       {placeholder}
       role="combobox"
@@ -2052,19 +2084,19 @@
         {/if}
       {/snippet}
       {#snippet leading()}
-        <button type="button" class="tool-button" disabled={editLockReason !== null || (!localExecutionAvailable && primaryAttachmentFolderId === null)} aria-label={t("chat.composer.attachImages")} title={editLockReason ?? t("chat.composer.attachImages")} onclick={() => void pickImages()}><Plus size={16} /></button>
+        <button type="button" class="tool-button" disabled={toolLockReason !== null || (!localExecutionAvailable && primaryAttachmentFolderId === null)} aria-label={t("chat.composer.attachImages")} title={toolLockReason ?? t("chat.composer.attachImages")} onclick={() => void pickImages()}><Plus size={16} /></button>
         {#if !localExecutionAvailable}<input bind:this={imageInput} type="file" accept={CHAT_IMAGE_CONTENT_TYPES.join(",")} multiple class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />{/if}
         {#if EmojiPicker}
           <EmojiPicker value="none" onChange={insertEmoji} ariaLabel={t("chat.composer.insertEmoji")} showIcons={false} showUpload={false} showRemove={false} showCustomEmoji={false} panelAlign="start" initiallyOpen onOpenChange={(open) => { emojiPickerOpen = open; }}>
             {#snippet trigger({ open, toggle, panelId })}
-              <button type="button" class="tool-button" class:active={open} aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} disabled={editLockReason !== null} title={editLockReason ?? t("chat.composer.insertEmoji")} onclick={toggle}><Smile size={15} /></button>
+              <button type="button" class="tool-button" class:active={open} aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} disabled={toolLockReason !== null} title={toolLockReason ?? t("chat.composer.insertEmoji")} onclick={toggle}><Smile size={15} /></button>
             {/snippet}
           </EmojiPicker>
         {:else}
-          <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={editLockReason !== null} title={editLockReason ?? t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
+          <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={toolLockReason !== null} title={toolLockReason ?? t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
         {/if}
         <div bind:this={scheduleMenuAnchor} class="menu-anchor">
-          <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={editLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={editLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduleMenu}><Clock3 size={15} /></button>
+          <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduleMenu}><Clock3 size={15} /></button>
           {#if scheduleMenuOpen}
             {#if ScheduleMenu}
               {@const LoadedScheduleMenu = ScheduleMenu}
@@ -2072,12 +2104,13 @@
             {:else}<div class="composer-menu schedule-loading surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
           {/if}
         </div>
-        {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={editLockReason !== null} aria-pressed={alsoSendToChannel} title={editLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
+        {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
-        <button type="button" class="send-button" data-action={editingInput || editingScheduled ? "save" : "send"} disabled={sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
+        <button type="button" class="send-button" data-action={editingInput || editingScheduled ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
       {/snippet}
       {#snippet below()}
+        {#if postingLockReason}<Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={postingLockReason} copy={false} />{/if}
         {#if validation || disclosureBlocker || providerBlockers.length || messageTooLarge}
           <div bind:this={blockerElement} class="composer-blocker" tabindex="-1" role="alert">
             <CircleAlert size={13} />

@@ -29,9 +29,10 @@
   }: {
     message: ChatScheduledMessageRead;
     pending?: boolean;
-    onSendNow: () => void;
-    /** Retries a failed delivery and rejects when the retry fails. */
-    onRetry: () => Promise<void>;
+    /** Sends the message at once; the send action is left out when it is absent, as for a person who may not post. */
+    onSendNow?: () => void;
+    /** Retries a failed delivery and rejects when the retry fails; the retry is left out when it is absent. */
+    onRetry?: () => Promise<void>;
     /** Loads the message into the composer; the edit action is left out when it is absent. */
     onEdit?: () => void;
     onCancel: () => void;
@@ -68,7 +69,7 @@
     ];
   });
   const toolbarActions = $derived.by((): ChatMessageToolbarAction[] => [
-    ...(message.state === "failed" ? [] : [{
+    ...(message.state === "failed" || !onSendNow ? [] : [{
       id: "send-now",
       label: t("chat.organization.sendScheduledNow"),
       icon: Send,

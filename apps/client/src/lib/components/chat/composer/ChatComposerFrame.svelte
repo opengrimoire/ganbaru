@@ -180,6 +180,11 @@
   }
 
   function handlePaste(event: ClipboardEvent): void {
+    // A disabled composer takes nothing: inserting text programmatically bypasses contenteditable.
+    if (disabled) {
+      event.preventDefault();
+      return;
+    }
     if (onPaste?.(event)) return;
     const files = clipboardImageFiles(event.clipboardData);
     if (files.length > 0) {
@@ -195,6 +200,7 @@
 
   function handleDrop(event: DragEvent): void {
     event.preventDefault();
+    if (disabled) return;
     const files = [...(event.dataTransfer?.files ?? [])].filter((file) => file.type.startsWith("image/"));
     if (files.length > 0) {
       onFiles(files);

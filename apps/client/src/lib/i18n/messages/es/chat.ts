@@ -643,6 +643,7 @@ export const chat = {
     queueOrSteerTooltip: (queueShortcut: string, steerShortcut: string) => `Poner en cola (${queueShortcut})\nRedirigir (${steerShortcut})`,
     attachImages: "Adjuntar imágenes",
     insertEmoji: "Insertar emoji",
+    viewOnly: "Puedes ver este canal, pero no publicar en él",
     imagePickerTitle: "Elegir imágenes de Chat",
     removeAttachment: (name: string) => `Quitar ${name}`,
     previewAttachment: (name: string) => `Vista previa de ${name}`,

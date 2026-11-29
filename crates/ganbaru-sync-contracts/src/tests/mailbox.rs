@@ -1,6 +1,8 @@
 //! Mailbox messages: seal and open round trips, recipient and mailbox binding, the sender
 //! signature, lifetimes, reserved kinds, framing bounds, and the contact body decoders.
 
+use super::fixtures::XorShift;
+use super::mutation::mutate;
 use crate::codec::CodecError;
 use crate::crypto::{CryptoError, EncryptionKeyPair, SPACE_KEY_BYTES, TAG_BYTES};
 use crate::mailbox::{
@@ -159,6 +161,34 @@ fn a_flipped_byte_anywhere_in_the_sealed_message_fails_to_open() {
         let opened = SealedMailboxMessage::decode(&altered)
             .map(|sealed| sealed.open(&mailbox(1), &encryption(2), NOW_MS));
         assert!(!matches!(opened, Ok(Ok(_))), "byte {index} was not covered");
+    }
+}
+
+/// Whether `bytes` decode as a sealed message that is its own canonical encoding and opens.
+fn decodes_canonically_and_opens(bytes: &[u8]) -> bool {
+    let Ok(sealed) = SealedMailboxMessage::decode(bytes) else {
+        return false;
+    };
+    assert_eq!(sealed.encode(), bytes, "accepted a non-canonical encoding");
+    sealed.open(&mailbox(1), &encryption(2), NOW_MS).is_ok()
+}
+
+#[test]
+fn every_prefix_and_seeded_mutation_of_a_sealed_message_fails_to_open() {
+    let encoded = sealed(&person(1)).encode();
+    assert!(decodes_canonically_and_opens(&encoded));
+    for length in 0..encoded.len() {
+        assert!(
+            !decodes_canonically_and_opens(&encoded[..length]),
+            "{length}"
+        );
+    }
+    let mut random = XorShift::new(0x6d61_0001);
+    for _ in 0..1_500 {
+        let mutated = mutate(&encoded, &mut random);
+        if mutated != encoded {
+            assert!(!decodes_canonically_and_opens(&mutated), "{mutated:?}");
+        }
     }
 }
 
@@ -389,7 +419,7 @@ fn reserved_kinds_are_refused_until_their_formats_exist() {
         );
     }
     assert_eq!(MailboxMessageKind::from_code(0), None);
-    assert_eq!(MailboxMessageKind::from_code(13), None);
+    assert_eq!(MailboxMessageKind::from_code(14), None);
 }
 
 #[test]
@@ -404,6 +434,7 @@ fn collaboration_kinds_open_with_their_bodies_intact() {
         (MailboxMessageKind::TransferAnswer, 10),
         (MailboxMessageKind::ChildEnrollRequest, 11),
         (MailboxMessageKind::ChildCheckpointGrant, 12),
+        (MailboxMessageKind::CodeRefusal, 13),
     ] {
         assert_eq!(kind.code(), code);
         assert_eq!(MailboxMessageKind::from_code(code), Some(kind));

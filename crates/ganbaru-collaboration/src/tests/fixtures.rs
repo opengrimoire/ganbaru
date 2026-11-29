@@ -20,9 +20,27 @@ pub(super) const NOW: i64 = 1_790_000_000_000;
 /// One day in milliseconds.
 pub(super) const DAY: i64 = 86_400_000;
 
-/// A fresh person key.
+std::thread_local! {
+    /// Seeds handed out so far on this test's thread.
+    static SEEDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A key seed distinct from every earlier one of the same test, and the same on every run, so
+/// a failing test replays with the same keys. Each test runs on its own thread.
+fn next_seed() -> [u8; 32] {
+    let count = SEEDS.with(|seeds| {
+        let count = seeds.get() + 1;
+        seeds.set(count);
+        count
+    });
+    let mut seed = [0x5e; 32];
+    seed[..8].copy_from_slice(&count.to_be_bytes());
+    seed
+}
+
+/// A person key distinct from the test's other keys.
 pub(super) fn person() -> PersonKeyPair {
-    PersonKeyPair::generate().unwrap().1
+    PersonKeyPair::from_seed(&next_seed()).unwrap()
 }
 
 /// A device with its certificate and TLS identity.
@@ -36,7 +54,7 @@ pub(super) struct Device {
 impl Device {
     /// A desktop device of `owner` named `id`.
     pub(super) fn of(owner: &PersonKeyPair, id: &str) -> Self {
-        let key = DeviceKeyPair::generate().unwrap().1;
+        let key = DeviceKeyPair::from_seed(&next_seed()).unwrap();
         let (tls_certificate, tls_key) = tls_identity();
         let certificate = sign_device_certificate(
             &DeviceCertificate {
@@ -107,8 +125,8 @@ pub(super) fn shared_charter(
         anchor_device_id: anchor.certificate.certificate.device_id.clone(),
         anchor_device_key: anchor.key.public_key(),
         anchor_tls_fingerprint: anchor.certificate.certificate.tls_fingerprint,
-        anchor_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
-        recovery_admin_key: AdminKeyPair::generate().unwrap().1.public_key(),
+        anchor_admin_key: AdminKeyPair::from_seed(&next_seed()).unwrap().public_key(),
+        recovery_admin_key: AdminKeyPair::from_seed(&next_seed()).unwrap().public_key(),
         discovery_key: [0xd1; 32],
         created_at_ms: NOW - 2 * DAY,
     };

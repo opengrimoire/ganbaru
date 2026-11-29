@@ -533,7 +533,7 @@ fn rejection_reasons_are_a_closed_stable_set() {
 }
 
 /// The bind entries the golden vectors freeze, with their record sequencing.
-fn bind_entries() -> Vec<(&'static str, Entry, Sequencing)> {
+pub(super) fn bind_entries() -> Vec<(&'static str, Entry, Sequencing)> {
     let root = ScopeRoot {
         kind: ScopeKind::NotesPage,
         key: RowKey::new("page-shared").unwrap(),

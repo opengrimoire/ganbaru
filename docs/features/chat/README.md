@@ -1,6 +1,6 @@
 # Chat
 
-Status: Partial. Project channels and messaging are implemented on desktop and Android; local coding-agent execution is desktop-only. Direct messages, task discussions, and human collaboration are planned.
+Status: Partial. Project channels and messaging are implemented on desktop and Android; local coding-agent execution is desktop-only. Shared channels and conversations, and private channels and direct conversations inside a shared project, are implemented in source with physical two-person acceptance pending ([Contacts and invitations](../collaboration/README.md)); direct messages outside a shared project and task discussions are planned.
 
 Chat is Ganbaru's project communication and coding-work surface. It combines durable human-readable conversations with bounded provider runs, review, files, terminals, and checkpoints without making provider threads the organizational source of truth.
 

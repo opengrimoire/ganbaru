@@ -9,6 +9,8 @@
 //! milliseconds (8) | redeemer card length (2) and signed card | person signature (64) by the
 //! redeemer card's key over the redemption domain and everything before it.
 //!
+//! Refusal, fixed length: version (1) | code id (16) | reason (1, revoked).
+//!
 //! A code carries the inviter's card and a one-time token. Redeeming it sends the redeemer's
 //! card and the token back; the inviter's code book matches the token in constant time, accepts
 //! one redemption per code, and holds it for the inviter's approval. Approval yields only the
@@ -51,6 +53,10 @@ pub const MAX_REDEMPTION_BYTES: usize =
     1 + CODE_ID_BYTES + CODE_TOKEN_BYTES + 32 + 8 + 2 + MAX_CARD_BYTES + SIGNATURE_BYTES;
 // A redemption travels in one mailbox message.
 const _: () = assert!(MAX_REDEMPTION_BYTES <= MAX_MAILBOX_BODY_BYTES);
+/// Exact length of an encoded code refusal.
+pub const CODE_REFUSAL_BYTES: usize = 1 + CODE_ID_BYTES + 1;
+/// The refusal reason for a revoked code, the only one so far.
+const REFUSAL_REVOKED: u8 = 1;
 
 /// The random id of one code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -288,6 +294,43 @@ impl Redemption {
     }
 }
 
+/// The inviter's answer that a redeemed code will never be approved because the inviter revoked
+/// it. Its mailbox message's signature proves the inviter sent it; the redeemer accepts it only
+/// for a code it redeemed from that inviter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeRefusal {
+    /// The revoked code.
+    pub code_id: CodeId,
+}
+
+impl CodeRefusal {
+    /// The fixed-length encoding.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut writer = Writer::with_capacity(CODE_REFUSAL_BYTES);
+        writer.u8(CODE_VERSION);
+        writer.raw(self.code_id.as_bytes());
+        writer.u8(REFUSAL_REVOKED);
+        writer.into_bytes()
+    }
+
+    /// Decodes a refusal, refusing any other length, version, reason, or trailing bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CollaborationError> {
+        if bytes.len() != CODE_REFUSAL_BYTES {
+            return Err(CodecError::Bounds("code refusal").into());
+        }
+        let mut reader = Reader::new(bytes);
+        if reader.u8()? != CODE_VERSION {
+            return Err(CollaborationError::Version);
+        }
+        let code_id = CodeId(reader.array()?);
+        if reader.u8()? != REFUSAL_REVOKED {
+            return Err(CodecError::Malformed("code refusal reason").into());
+        }
+        reader.finish()?;
+        Ok(Self { code_id })
+    }
+}
+
 /// What became of one issued code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeState {
@@ -499,14 +542,32 @@ impl CodeBook {
         Ok(())
     }
 
-    /// Revokes `id` while it is issued or waiting for approval.
-    pub fn revoke(&mut self, id: &CodeId) -> Result<(), CollaborationError> {
+    /// Revokes `id` while it is issued or waiting for approval, and returns the card of the
+    /// redeemer that was waiting, whom the inviter tells the code was revoked.
+    pub fn revoke(&mut self, id: &CodeId) -> Result<Option<SignedCard>, CollaborationError> {
         let record = self.codes.get_mut(id).ok_or(CollaborationError::Unknown)?;
-        if !matches!(record.state, CodeState::Issued | CodeState::Redeemed { .. }) {
-            return Err(CollaborationError::NotPending);
-        }
+        let redeemer = match &record.state {
+            CodeState::Issued => None,
+            CodeState::Redeemed { redeemer, .. } => Some(SignedCard::clone(redeemer)),
+            CodeState::Approved { .. } | CodeState::Declined | CodeState::Revoked => {
+                return Err(CollaborationError::NotPending);
+            }
+        };
         record.state = CodeState::Revoked;
-        Ok(())
+        Ok(redeemer)
+    }
+
+    /// Whether `redemption` is answered with a [`CodeRefusal`]: its code was revoked, and it
+    /// names this code's inviter, presents the code's token, and comes from someone else. Only a
+    /// holder of the code learns it was revoked; a guessed id or token is not answered.
+    pub fn answers_revoked(&self, redemption: &Redemption) -> bool {
+        let Some(record) = self.codes.get(&redemption.code_id) else {
+            return false;
+        };
+        matches!(record.state, CodeState::Revoked)
+            && redemption.inviter == record.code.inviter()
+            && nonces_match(&redemption.token, &record.code.token)
+            && redemption.redeemer() != record.code.inviter()
     }
 }
 

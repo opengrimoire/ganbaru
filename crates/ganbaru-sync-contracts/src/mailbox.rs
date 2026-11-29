@@ -243,6 +243,9 @@ pub enum MailboxMessageKind {
     /// Where an enrolled child member fetches the child's checkpoint from a relay, sent in
     /// answer to a child enrollment request. Its body format belongs to the collaboration crate.
     ChildCheckpointGrant,
+    /// The inviter's answer to a redemption of a code it revoked. Its body format belongs to
+    /// the collaboration crate.
+    CodeRefusal,
 }
 
 impl MailboxMessageKind {
@@ -261,6 +264,7 @@ impl MailboxMessageKind {
             Self::TransferAnswer => 10,
             Self::ChildEnrollRequest => 11,
             Self::ChildCheckpointGrant => 12,
+            Self::CodeRefusal => 13,
         }
     }
 
@@ -279,6 +283,7 @@ impl MailboxMessageKind {
             10 => Some(Self::TransferAnswer),
             11 => Some(Self::ChildEnrollRequest),
             12 => Some(Self::ChildCheckpointGrant),
+            13 => Some(Self::CodeRefusal),
             _ => None,
         }
     }
@@ -298,6 +303,7 @@ impl MailboxMessageKind {
                 | Self::TransferAnswer
                 | Self::ChildEnrollRequest
                 | Self::ChildCheckpointGrant
+                | Self::CodeRefusal
         )
     }
 }

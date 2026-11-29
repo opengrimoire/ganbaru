@@ -293,7 +293,7 @@
     <Notice message={entry.message} onRetry={entry.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={entry.onDismiss} copy={false}>
       {#snippet actions()}
         {#if failure?.error.code === "no_mailbox"}
-          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.openContacts")}</button>
+          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.setUpInvitations")}</button>
         {/if}
       {/snippet}
     </Notice>

@@ -491,16 +491,24 @@ describe("waiting redemptions", () => {
     inviterName: "Ada",
     verificationCode: "1234 5678",
     knownInvitationIds: ["fedcba9876543210fedcba9876543210"],
+    state: "waiting",
   };
 
   it("reads the codes this device redeemed and forgets one by inviter", async () => {
-    invokeMock.mockResolvedValueOnce([entry]).mockResolvedValueOnce(null);
+    invokeMock.mockResolvedValueOnce([entry, { ...entry, codeId: "f".repeat(32), state: "revoked" }]).mockResolvedValueOnce(null);
     const { forgetWaitingRedemption, listWaitingRedemptions } = await import("./collaboration");
     await expect(listWaitingRedemptions()).resolves.toEqual([
       {
         codeId: entry.codeId,
         result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
         knownInvitationIds: entry.knownInvitationIds,
+        state: "waiting",
+      },
+      {
+        codeId: "f".repeat(32),
+        result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
+        knownInvitationIds: entry.knownInvitationIds,
+        state: "revoked",
       },
     ]);
     await forgetWaitingRedemption(entry.inviterKey);
@@ -512,6 +520,8 @@ describe("waiting redemptions", () => {
     ["a malformed known invitation", { ...entry, knownInvitationIds: ["nope"] }],
     ["too many known invitations", { ...entry, knownInvitationIds: Array.from({ length: 65 }, () => entry.codeId) }],
     ["no verification code", { ...entry, verificationCode: undefined }],
+    ["no state", { ...entry, state: undefined }],
+    ["an unknown state", { ...entry, state: "declined" }],
   ])("refuses a waiting code with %s", async (_label, value) => {
     const { parseWaitingRedemptions } = await import("./collaboration");
     expect(() => parseWaitingRedemptions([value])).toThrow();

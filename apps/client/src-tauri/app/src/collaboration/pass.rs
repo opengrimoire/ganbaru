@@ -55,6 +55,8 @@ pub(crate) struct PassContext<'a> {
     pub runtime: &'a SyncRuntime,
     /// This installation's device id, which must have issued an invitation to answer it.
     pub device_id: &'a str,
+    /// The code refusals the pass admitted, applied to the waiting ledger after it.
+    pub code_refusals: &'a super::codes::refusal::CodeRefusals,
     /// The scope kinds this build lets an invitation offer.
     pub scopes: &'a ShareableScopes,
     pub now: DateTime<Utc>,
@@ -109,6 +111,9 @@ pub(crate) async fn run(
     // Served last and after the mailbox connection closed, since each step waits for a pass of
     // the sync service.
     serve_child_requests(context, child_requests).await;
+    // Sent after the mailbox connection closed and capped per pass, since each one dials the
+    // relay a redeemer's card names.
+    super::codes::refusal::send_queued_refusals(context).await;
     Ok(changed)
 }
 
@@ -276,6 +281,9 @@ pub(super) async fn route(
         MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
         MailboxMessageKind::CodeRedemption => {
             super::codes::receive_redemption(context, message).await
+        }
+        MailboxMessageKind::CodeRefusal => {
+            super::codes::refusal::receive_code_refusal(context, message)
         }
         MailboxMessageKind::TransferOffer => super::transfer::receive_offer(context, message).await,
         MailboxMessageKind::TransferAnswer => {

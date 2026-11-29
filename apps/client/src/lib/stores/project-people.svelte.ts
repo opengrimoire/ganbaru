@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { loadScopeAccess, normalizeCollaborationError, onCollaborationChanged, type ScopeRef } from "$lib/api/collaboration";
 import { beginAccessRead, IDLE_ACCESS_READ, settleAccessRead, type AccessRead } from "$lib/components/sharing/access-read";
 import { assigneePeople, personLabel, type OwnPersonRead } from "$lib/projects/assignees";
@@ -81,11 +82,16 @@ export function getProjectPeople() {
     read(projectId: string): AccessRead {
       return reads[projectId] ?? IDLE_ACCESS_READ;
     },
-    /** Starts the read of `projectId`'s access unless one already exists. Call it from an effect, not while rendering. */
+    /**
+     * Starts the read of `projectId`'s access unless one already exists. Call it from an effect, not while rendering. The
+     * calling effect tracks only `projectId`, so a failed read settling does not rerun it into an endless retry.
+     */
     ensure(projectId: string): void {
-      startListening();
-      void getContacts().ensureLoaded();
-      if (reads[projectId] === undefined) void load(projectId);
+      untrack(() => {
+        startListening();
+        void getContacts().ensureLoaded();
+        if (reads[projectId] === undefined) void load(projectId);
+      });
     },
     /** Names the people project `projectId`'s task history refers to, from its access read, the identity, and contacts. */
     labels(projectId: string): PersonLabelLookup {

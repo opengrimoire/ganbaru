@@ -86,6 +86,16 @@ async fn join_channel(
     relay: &TestRelay,
     capabilities: Capabilities,
 ) -> (Inviter, Person, SpaceId) {
+    let (inviter, bob, parent, _) = join_channel_issued(network, relay, capabilities).await;
+    (inviter, bob, parent)
+}
+
+/// [`join_channel`], also returning the invitation Bob joined through.
+async fn join_channel_issued(
+    network: &Network,
+    relay: &TestRelay,
+    capabilities: Capabilities,
+) -> (Inviter, Person, SpaceId, Issued) {
     let (inviter, parent) = share_channel(alice_with_channel(network, relay).await).await;
     let mut bob = Person::new(network, relay, BOB, BOB_SEED, BOB_VAULT).await;
     let issued = enroll(&inviter, &mut bob, relay, capabilities).await;
@@ -98,7 +108,7 @@ async fn join_channel(
         bob.device.count("chat_channels", CHANNEL).await == 1
     })
     .await;
-    (inviter, bob, parent)
+    (inviter, bob, parent, issued)
 }
 
 async fn project_of(device: &Device, table: &'static str, id: &str) -> Option<String> {
@@ -594,6 +604,181 @@ fn a_project_member_cannot_rewrite_the_project_of_a_conversation() {
             blocked |= state == "held";
             alice_keeps_the_project(alice).await;
         }
+    });
+}
+
+/// A second channel of the shared project, which only the project's members hold.
+const OTHER_CHANNEL: &str = "channel-roadmap";
+const OTHER_CONVERSATION: &str = "conversation-roadmap";
+
+/// Alice posts a message in `conversation` under a key minted from `unique`, and returns the
+/// message's item key.
+async fn post(alice: &Person, conversation: &str, unique: &str) -> String {
+    let person = alice.key().public_key().contact_id();
+    let item = ganbaru_sync_contracts::creator_key("conversation-item", &person, unique)
+        .expect("creator key")
+        .into_string();
+    let order_key = ganbaru_sync_contracts::OrderKey::rank(1)
+        .expect("order key")
+        .into_string();
+    let statements = [
+        "INSERT INTO chat_participants
+             (id, participant_kind, display_name, avatar_data, created_at, updated_at)
+         SELECT ?1, 'local_user', 'Alice', '{\"kind\":\"initials\"}', ?3, ?3
+         WHERE ?2 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM chat_participants WHERE id = ?1)",
+        "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
+         SELECT ?4, ?2, 'message', ?5, ?3 WHERE ?1 IS NOT NULL",
+        "INSERT INTO chat_communication_messages
+             (item_id, author_participant_id, created_at, author_label_snapshot)
+         SELECT ?4, ?1, ?3, 'Alice' WHERE ?2 IS NOT NULL AND ?5 IS NOT NULL",
+    ];
+    let mut transaction = alice.device.pool.begin().await.expect("begin");
+    for statement in statements {
+        sqlx::query(statement)
+            .bind(&person)
+            .bind(conversation)
+            .bind(TIMESTAMP)
+            .bind(&item)
+            .bind(&order_key)
+            .execute(&mut *transaction)
+            .await
+            .expect("post the message");
+    }
+    transaction.commit().await.expect("commit");
+    item
+}
+
+/// Whether `device` records `key` as a row of any space.
+async fn row_anywhere(device: &Device, key: &str) -> bool {
+    let found: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_rows WHERE row_key = ?")
+        .bind(key)
+        .fetch_one(&device.pool)
+        .await
+        .expect("read sync rows");
+    found > 0
+}
+
+/// A guest of one channel holds that channel alone: another channel of the same project, its
+/// conversation, and its messages never reach him, while a message in his channel does. Once
+/// Alice removes him from the channel space, nothing new reaches him and his device purges the
+/// channel.
+#[test]
+fn a_channel_guest_holds_only_their_channel_and_removal_purges_it() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, parent, issued) =
+            join_channel_issued(&network, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let id = issued.invitation.invitation.id;
+
+        sqlx::query(
+            "INSERT INTO chat_conversations
+                 (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES (?1, 'shared', 'channel', ?3, ?3, ?3);
+             INSERT INTO chat_channels
+                 (id, project_id, conversation_id, name, created_at, updated_at)
+             VALUES (?2, 'shared', ?1, 'roadmap', ?3, ?3)",
+        )
+        .bind(OTHER_CONVERSATION)
+        .bind(OTHER_CHANNEL)
+        .bind(TIMESTAMP)
+        .execute(&alice.device.pool)
+        .await
+        .expect("insert the other channel");
+        let hidden = post(alice, OTHER_CONVERSATION, "roadmap").await;
+        let shown = post(alice, CONVERSATION, "design").await;
+        settle_until(
+            alice,
+            &bob,
+            "the channel's message reaching Bob",
+            || async { bob.device.count("chat_conversation_items", &shown).await == 1 },
+        )
+        .await;
+        settle(alice, &bob).await;
+        assert_eq!(bob.device.count("chat_channels", OTHER_CHANNEL).await, 0);
+        assert_eq!(
+            bob.device
+                .count("chat_conversations", OTHER_CONVERSATION)
+                .await,
+            0
+        );
+        assert_eq!(
+            bob.device.count("chat_conversation_items", &hidden).await,
+            0
+        );
+        for key in [OTHER_CHANNEL, OTHER_CONVERSATION, hidden.as_str()] {
+            assert!(!row_anywhere(&bob.device, key).await, "{key}");
+        }
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM chat_channels")
+            .fetch_all(&bob.device.pool)
+            .await
+            .expect("read channel names");
+        assert_eq!(names, vec!["design".to_owned()]);
+        assert!(!holds(&bob, parent).await);
+
+        // Alice removes Bob from the channel space; a later message never reaches him.
+        let device = alice.device_key();
+        let remove = sign_device_proposal(
+            &Proposal {
+                space,
+                charter: issued.invitation.invitation.charter_digest(),
+                author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                created_at_ms: now_ms(),
+                entry: Entry::PersonRemove(PersonRemove {
+                    person_key: bob.key().public_key(),
+                }),
+            },
+            &device,
+        )
+        .expect("sign person removal");
+        alice.sequence(remove).await;
+        assert!(!alice.access(space, &bob.key().public_key()).await.member);
+        let after = post(alice, CONVERSATION, "after").await;
+        alice.device.pass().await;
+        let removed_at = network.dials().len();
+        let mut purged = false;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+            let dials = network.dials_by(&bob.device, removed_at);
+            assert_eq!(
+                dials.iter().map(Dial::ops).sum::<usize>(),
+                0,
+                "Alice's listener sent the removed guest operations"
+            );
+            assert_eq!(bob.device.count("chat_conversation_items", &after).await, 0);
+            if !holds(&bob, space).await {
+                purged = true;
+                break;
+            }
+        }
+        assert!(purged, "Bob never purged the channel space");
+        assert_eq!(
+            join_status(&bob, &id).await,
+            JoinStatus::Ended(JoinEnd::Removed)
+        );
+        settle(alice, &bob).await;
+        for (table, key) in [
+            ("chat_channels", CHANNEL),
+            ("chat_conversations", CONVERSATION),
+            ("chat_conversation_items", shown.as_str()),
+            ("chat_conversation_items", after.as_str()),
+        ] {
+            assert_eq!(bob.device.count(table, key).await, 0, "{table} {key}");
+        }
+        let files = bob.device.host.sync_files(BOB_VAULT).expect("sync files");
+        assert!(
+            !files
+                .stored_spaces()
+                .expect("stored spaces")
+                .contains(&space)
+        );
+        assert!(holds(&bob, SpaceId::personal(BOB_VAULT)).await);
+        // Alice keeps her channel.
+        assert_eq!(alice.device.count("chat_channels", CHANNEL).await, 1);
     });
 }
 

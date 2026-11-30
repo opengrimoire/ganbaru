@@ -17,7 +17,7 @@ import {
 } from "$lib/notes/blocks/factory";
 import { normalizeNotesClipboardPlainText, shouldHandleNotesPlainTextPaste } from "$lib/notes/clipboard/blocks";
 import { isNotesTabKey, planNotesKeyboardAction, type NotesKeyboardAction } from "$lib/notes/blocks/keyboard";
-import { shouldDeferNotesCompositionInput, shouldLetNativeCompositionHandleKeydown } from "$lib/notes/rich-text/composition";
+import { notesCompositions, shouldDeferNotesCompositionInput, shouldLetNativeCompositionHandleKeydown } from "$lib/notes/rich-text/composition";
 import { planNotesControlledTextEdit } from "$lib/notes/rich-text/controlled-text-input";
 import {
   normalizeNotesSelectionForAtomicRanges,
@@ -278,6 +278,13 @@ export class NotesTextEditorRuntime {
       return () => { cancelled = true; };
     });
 
+    $effect(() => () => notesCompositions.end(this));
+  }
+
+  /** Open an input composition in the editor's block. */
+  beginComposition(): void {
+    this.compositionActive = true;
+    notesCompositions.begin(this, this.source.block().id);
   }
 
   requestControl(kind: NotesTextControlKind, retry = false): void {
@@ -584,7 +591,7 @@ export class NotesTextEditorController {
   handleCompositionStart = (): void => {
     this.cancelLinkEditor();
     this.#shouldResumeSlashAfterComposition = this.slashOpen;
-    this.runtime.compositionActive = true;
+    this.runtime.beginComposition();
     this.closeCompositionSensitiveMenus();
   };
 
@@ -1368,6 +1375,8 @@ export class NotesTextEditorController {
       this.slashOpen = shouldResumeSlash;
       this.commitRichTextInput(event.currentTarget);
     }
+    // Ends after the commit, so no merge runs between the composed text and its save.
+    notesCompositions.end(this.runtime);
   };
 
   handlePaste = async (event: ClipboardEvent): Promise<void> => {
@@ -1441,6 +1450,7 @@ export class NotesTextEditorController {
   handleEditorBlur = (): void => {
     this.#shouldResumeSlashAfterComposition = false;
     this.runtime.compositionActive = false;
+    notesCompositions.end(this.runtime);
     this.slashOpen = false;
     window.setTimeout(() => {
       this.mentionQuery = null;

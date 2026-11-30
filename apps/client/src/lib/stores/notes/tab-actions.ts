@@ -1,4 +1,4 @@
-import { createNotesCompoundPersistence, enqueueNotesCompoundEdit } from "./compound-edits";
+import { createNotesCompoundPersistence, enqueueNotesCompoundEdit, notesMergedSinceCaptureError } from "./compound-edits";
 import { reconcileNotesCompoundUndo } from "$lib/notes/history/undo-compound";
 import {
   moveNotesBlock,
@@ -44,6 +44,8 @@ export interface NotesTabActionsContext {
   localApplyBlockUpdate: (blockId: string, update: NotesBlockUpdate) => void;
   saveBlockNow: (blockId: string, update: NotesBlockUpdate) => Promise<void>;
   flushPendingBlockSaves: () => Promise<void>;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
   createUndoSnapshot: (
     focusBlockId: string | null,
     extraBlocks?: readonly NotesBlock[],
@@ -113,12 +115,18 @@ export function createNotesTabActions(context: NotesTabActionsContext): NotesTab
   }
 
   async function updateTabLabel(labelBlockId: string, label: string): Promise<void> {
-    const labelBlock = context.blockById(labelBlockId);
-    if (!labelBlock || labelBlock.type !== "paragraph") return;
     if (!tabBlockIdForLabel(labelBlockId)) return;
     const trimmed = label.trim();
     if (!trimmed) return;
+    const token = context.captureToken?.() ?? null;
     await context.flushPendingBlockSaves();
+    // The whole label was typed before the flush, which can merge it with text saved elsewhere.
+    if (token !== null && context.mergedSince?.(labelBlockId, token)) {
+      await context.enqueueEditorMutation(() => Promise.reject(notesMergedSinceCaptureError()));
+      return;
+    }
+    const labelBlock = context.blockById(labelBlockId);
+    if (!labelBlock || labelBlock.type !== "paragraph") return;
     const before = undoSnapshot(labelBlockId);
     const update = notesTabLabelWithText(labelBlock, trimmed);
     context.localApplyBlockUpdate(labelBlockId, update);
@@ -128,10 +136,10 @@ export function createNotesTabActions(context: NotesTabActionsContext): NotesTab
   }
 
   async function updateTabIcon(labelBlockId: string, icon: NotesIcon | null): Promise<void> {
-    const labelBlock = context.blockById(labelBlockId);
-    if (!labelBlock || labelBlock.type !== "paragraph") return;
     if (!tabBlockIdForLabel(labelBlockId)) return;
     await context.flushPendingBlockSaves();
+    const labelBlock = context.blockById(labelBlockId);
+    if (!labelBlock || labelBlock.type !== "paragraph") return;
     const before = undoSnapshot(labelBlockId);
     const update = notesTabLabelWithIcon(labelBlock, icon);
     context.localApplyBlockUpdate(labelBlockId, update);

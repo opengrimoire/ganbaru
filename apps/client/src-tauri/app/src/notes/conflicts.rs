@@ -1,10 +1,14 @@
-//! Notes sync conflict commands: reading a page's conflicts and resolving one.
+//! Notes conflict commands: reading a page's sync conflicts, resolving one, and merging an unsaved
+//! edit's text with text saved meanwhile.
 
+use ganbaru_notes::block_storage::MAX_BLOCK_TEXT_BYTES;
+use ganbaru_notes::blocking::run_blocking;
 use ganbaru_notes::conflicts::{
     NotesBlockTextChange, NotesBlockTextOutcome, NotesConflictError, NotesConflictRead,
     NotesConflictResolution, NotesConflictTarget,
 };
 use ganbaru_notes::models::NoteBlockUpdate;
+use ganbaru_notes::text_merge::{MergeOutcome, merge_block_text};
 use ganbaru_notes::writes::NoteTrashRoot;
 use tauri::{AppHandle, Runtime};
 
@@ -38,6 +42,7 @@ fn resolution_write(resolution: &NotesConflictResolution) -> (Item, NoteWrite) {
         NotesConflictTarget::PropertyValue => (Item::page(&resolution.page_id), NoteWrite::Content),
     }
 }
+
 /// Reads whether converting a row value stored under another type than its property's drops data.
 #[tauri::command]
 pub async fn notes_preview_mismatched_value<R: Runtime>(
@@ -115,4 +120,89 @@ pub async fn notes_record_set_aside_edit<R: Runtime>(
     guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
     ganbaru_notes::conflicts::record_set_aside_edit_from_pool(&pool, &page_id, &block_id, update)
         .await
+}
+
+/// Merges two edits of one encoded block text group, or returns none when they need the user's
+/// choice.
+///
+/// It reads and writes nothing, so it needs no vault access: saving the merged text is an ordinary
+/// edit with its own checks.
+#[tauri::command]
+pub async fn notes_merge_block_text(
+    base: String,
+    left: String,
+    right: String,
+) -> Result<Option<String>, String> {
+    let bounded = |text: &String| text.len() <= MAX_BLOCK_TEXT_BYTES;
+    if ![&base, &left, &right].into_iter().all(bounded) {
+        return Ok(None);
+    }
+    run_blocking(move || {
+        Ok(match merge_block_text(&base, &left, &right) {
+            MergeOutcome::Merged(merged) => Some(merged),
+            MergeOutcome::Abstained(_) => None,
+        })
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn text(content: &str) -> String {
+        json!({ "rich_text": [{
+            "type": "text",
+            "text": { "content": content, "link": null },
+            "annotations": {
+                "bold": false, "italic": false, "strikethrough": false,
+                "underline": false, "code": false, "color": "default",
+            },
+            "plain_text": content,
+            "href": null,
+        }] })
+        .to_string()
+    }
+
+    async fn merge(base: &str, left: &str, right: &str) -> Option<Value> {
+        notes_merge_block_text(base.to_owned(), left.to_owned(), right.to_owned())
+            .await
+            .expect("the merge runs")
+            .map(|merged| serde_json::from_str(&merged).expect("merged JSON"))
+    }
+
+    #[tokio::test]
+    async fn edits_to_different_words_merge() {
+        let merged = merge(
+            &text("one two three"),
+            &text("1 two three"),
+            &text("one two 3"),
+        )
+        .await;
+        let expected: Value = serde_json::from_str(&text("1 two 3")).expect("expected JSON");
+        assert_eq!(merged, Some(expected));
+    }
+
+    #[tokio::test]
+    async fn edits_that_need_a_choice_return_none() {
+        assert_eq!(
+            merge(&text("one"), &text("mine"), &text("theirs")).await,
+            None
+        );
+        assert_eq!(
+            merge("not json", &text("mine"), &text("theirs")).await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn an_input_above_the_block_bound_returns_none_in_every_position() {
+        let large = text(&"a".repeat(MAX_BLOCK_TEXT_BYTES));
+        let small = text("one");
+        assert_eq!(merge(&large, &small, &small).await, None);
+        assert_eq!(merge(&small, &large, &small).await, None);
+        assert_eq!(merge(&small, &small, &large).await, None);
+    }
 }

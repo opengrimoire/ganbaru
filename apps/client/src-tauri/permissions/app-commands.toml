@@ -550,6 +550,7 @@ commands.allow = [
   "notes_local_user",
   "notes_mark_comment_threads_read",
   "notes_mark_mention_notifications_delivered",
+  "notes_merge_block_text",
   "notes_move_block",
   "notes_move_data_source_board_row",
   "notes_move_page",

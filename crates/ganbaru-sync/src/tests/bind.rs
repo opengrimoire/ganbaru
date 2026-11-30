@@ -63,7 +63,7 @@ fn root(key: &str) -> ScopeRoot {
 }
 
 /// The child space entry that binds [`PROJECT`] to `shared`.
-fn child_entry(shared: &Shared) -> Entry {
+pub(super) fn child_entry(shared: &Shared) -> Entry {
     Entry::ChildSpace(ChildSpace {
         charter_digest: shared.charter,
         space: shared.ctx.space,
@@ -85,7 +85,7 @@ async fn title(replica: &mut Replica) -> Option<String> {
         .await
 }
 
-async fn rename(replica: &mut Replica, title: &str) {
+pub(super) async fn rename(replica: &mut Replica, title: &str) {
     replica
         .exec(&format!(
             "UPDATE project_tasks SET title = '{title}' WHERE id = '{TASK}'"
@@ -97,7 +97,7 @@ async fn rename(replica: &mut Replica, title: &str) {
 
 /// An anchor that sealed [`PROJECT`] with [`TASK`] into the personal space, and members that
 /// pulled it.
-async fn vault(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
+pub(super) async fn vault(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
     let mut anchor = Replica::anchor(0, salt).await;
     anchor
         .exec(&format!("{}{}", project_sql(), task_sql(TASK, "Write", 1)))

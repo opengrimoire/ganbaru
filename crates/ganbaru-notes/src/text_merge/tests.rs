@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -241,6 +240,53 @@ fn a_word_split_by_formats_never_merges_inside() {
 }
 
 #[test]
+fn an_unchanged_piece_inside_a_formatted_word_does_not_separate_edits() {
+    for (start, middle, end, new_start, new_end) in [
+        ("10", ":", "30", "11", "45"),
+        ("un", "believ", "able", "dis", "ing"),
+    ] {
+        let word = |start: &str, end: &str| rich(&[plain(start), bold(middle), plain(end)]);
+        assert_eq!(
+            merge(
+                &word(start, end),
+                &word(new_start, end),
+                &word(start, new_end)
+            ),
+            abstained(AbstainReason::Overlap),
+            "{start}{middle}{end}"
+        );
+        // One edit inside the word still merges with an edit of another word.
+        let sentence =
+            |start: &str, last: &str| rich(&[plain(start), bold(middle), plain(end), plain(last)]);
+        assert_eq!(
+            merge(
+                &sentence(start, " and more"),
+                &sentence(new_start, " and more"),
+                &sentence(start, " and less")
+            ),
+            merged(rich(&[
+                plain(new_start),
+                bold(middle),
+                plain(&format!("{end} and less"))
+            ]))
+        );
+    }
+}
+
+#[test]
+fn a_word_one_side_joined_counts_as_a_whole() {
+    // The left side joins the two base words, so the first one is part of its edit.
+    assert_eq!(
+        merge(
+            &rich(&[plain("one"), bold(" "), plain("two")]),
+            &rich(&[plain("one"), bold("-"), plain("two")]),
+            &rich(&[plain("1"), bold(" "), plain("two")])
+        ),
+        abstained(AbstainReason::Overlap)
+    );
+}
+
+#[test]
 fn edits_that_together_form_a_new_word_abstain() {
     // Around a stable colon, one side writes the hour and the other the minutes.
     assert_eq!(
@@ -458,6 +504,60 @@ fn malformed_inputs_abstain_in_every_position() {
 }
 
 #[test]
+fn private_parser_keys_abstain_wherever_they_are() {
+    let good = text("one two three");
+    let other = text("one two 3");
+    let item = plain("one").to_string();
+    let fields = item.strip_prefix('{').unwrap();
+    for key in [
+        "$serde_json::private::RawValue",
+        "$serde_json::private::Number",
+        r"$serde_json::private::RawValue",
+        r"$serde_json::private::RawValue",
+        r"$serde_json::private::Number",
+    ] {
+        for value in [r#""[1]""#, r#""5""#, "5", "{}"] {
+            let object = format!(r#"{{"{key}":{value}}}"#);
+            for bad in [
+                object.clone(),
+                format!(r#"{{"rich_text":{object}}}"#),
+                format!(r#"{{"rich_text":[{object}]}}"#),
+                format!(r#"{{"rich_text":[{{"source_key":{object},{fields}]}}"#),
+                format!(r#"{{"rich_text":[{{"source_key":{{"a":1,"{key}":{value}}},{fields}]}}"#),
+            ] {
+                assert_eq!(
+                    merge(&bad, &good, &other),
+                    abstained(AbstainReason::Malformed),
+                    "{bad}"
+                );
+                assert_eq!(
+                    merge(&good, &bad, &good),
+                    abstained(AbstainReason::Malformed),
+                    "{bad}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_raw_value_key_cannot_restart_the_depth_limit() {
+    // Each level is a string that a raw value parser would parse again from depth zero.
+    let mut nested = "1".to_string();
+    for _ in 0..10 {
+        nested = format!(
+            "{}{{\"$serde_json::private::RawValue\":{}}}{}",
+            "[".repeat(20),
+            Value::String(nested),
+            "]".repeat(20)
+        );
+    }
+    assert!(nested.len() < MAX_BLOCK_TEXT_BYTES);
+    let bad = format!(r#"{{"rich_text":[{{"source_key":{nested}}}]}}"#);
+    assert_eq!(merge(&bad, &bad, &bad), abstained(AbstainReason::Malformed));
+}
+
+#[test]
 fn a_result_above_the_block_bound_abstains() {
     let word = "x".repeat(MAX_BLOCK_TEXT_BYTES / 3);
     let base = text("a b c");
@@ -558,7 +658,7 @@ fn token_set(encoded: &str) -> HashSet<String> {
     parsed
         .rich_text
         .into_iter()
-        .flatten()
+        .flat_map(|runs| runs.ids)
         .map(|id| table.render(&[id]).unwrap())
         .collect()
 }
@@ -602,6 +702,105 @@ fn random_edits_keep_the_merge_laws() {
         }
     }
     assert!(merges > 40, "only {merges} of the random edits merged");
+}
+
+/// Random text whose format changes inside words, as characters that are bold or not.
+fn random_characters(random: &mut Random, length: usize) -> Vec<(char, bool)> {
+    const CHARACTERS: [char; 8] = ['a', 'b', '1', ':', '-', ' ', ' ', '\u{4e2d}'];
+    (0..length)
+        .map(|_| {
+            (
+                CHARACTERS[random.below(CHARACTERS.len())],
+                random.below(2) == 0,
+            )
+        })
+        .collect()
+}
+
+fn rich_characters(characters: &[(char, bool)]) -> String {
+    let items: Vec<Value> = characters
+        .chunk_by(|a, b| a.1 == b.1)
+        .map(|chunk| {
+            let content: String = chunk.iter().map(|(character, _)| character).collect();
+            run(&content, chunk[0].1, None)
+        })
+        .collect();
+    rich(&items)
+}
+
+/// The segments of formatted text, found from the characters and not from the tokens.
+fn formatted_segments(characters: &[(char, bool)]) -> HashSet<Vec<(char, bool)>> {
+    let content: String = characters.iter().map(|(character, _)| character).collect();
+    let mut rest = characters;
+    segments::segments(&content)
+        .into_iter()
+        .map(|range| {
+            let (segment, after) = rest.split_at(content[range].chars().count());
+            rest = after;
+            segment.to_vec()
+        })
+        .collect()
+}
+
+fn characters_of(encoded: &str) -> Vec<(char, bool)> {
+    let value: Value = serde_json::from_str(encoded).unwrap();
+    value["rich_text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|item| {
+            let bold = item["annotations"]["bold"].as_bool().unwrap();
+            item["plain_text"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .map(move |character| (character, bold))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn random_formatted_splits_never_merge_into_a_new_segment() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let mut merges = 0;
+    for _ in 0..1500 {
+        let length = 4 + random.below(16);
+        let base = random_characters(&mut random, length);
+        let mut edited = || {
+            let mut side = base.clone();
+            for _ in 0..1 + random.below(2) {
+                let start = random.below(side.len() + 1);
+                let end = (start + random.below(3)).min(side.len());
+                let inserted = random.below(3);
+                let inserted = random_characters(&mut random, inserted);
+                side.splice(start..end, inserted);
+            }
+            side
+        };
+        let (left, right) = (edited(), edited());
+        let outcome = merge(
+            &rich_characters(&base),
+            &rich_characters(&left),
+            &rich_characters(&right),
+        );
+        match outcome {
+            MergeOutcome::Merged(output) => {
+                merges += 1;
+                assert_eq!(canonical(&output), output);
+                let mut allowed = formatted_segments(&base);
+                allowed.extend(formatted_segments(&left));
+                allowed.extend(formatted_segments(&right));
+                let found = formatted_segments(&characters_of(&output));
+                assert!(
+                    found.is_subset(&allowed),
+                    "{base:?}\n{left:?}\n{right:?}\n{output}"
+                );
+            }
+            MergeOutcome::Abstained(reason) => assert_eq!(reason, AbstainReason::Overlap),
+        }
+    }
+    assert!(merges > 100, "only {merges} of the random edits merged");
 }
 
 /// Far above what a bounded merge takes in a test build on a loaded machine, and far below what an

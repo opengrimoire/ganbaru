@@ -4,6 +4,8 @@
 //! device, whichever side is called left, or it abstains and the caller falls back to the conflict
 //! the user resolves. The output holds only tokens of the two sides.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::block_storage::{BLOCK_TEXT_KEYS, MAX_BLOCK_TEXT_BYTES};
@@ -11,13 +13,16 @@ use crate::validation::validate_rich_text_item;
 
 mod canonical;
 mod diff;
+mod parse;
 mod segments;
 #[cfg(test)]
 mod tests;
 mod tokens;
 
 use canonical::canonical_json;
+use diff::Sequence;
 pub use diff::{MAX_EDIT_DISTANCE, MAX_MIDDLE_TOKENS};
+use parse::parse_json;
 use tokens::TokenTable;
 
 /// The result of merging two edits of one base text.
@@ -75,11 +80,10 @@ fn try_merge(base: &str, left: &str, right: &str) -> Result<String, AbstainReaso
     } else if left == base {
         right
     } else {
-        merge_both_changed(&base, &left, &right)?
+        merge_both_changed(&base, &left, &right, &mut table)?
     };
     let encoded = merged.encode(&table)?;
-    // The result passes the same checks as an input before anyone stores it. Reading it back as
-    // other tokens means the two edits joined into a word that neither side wrote.
+    // The result passes the same checks as an input before anyone stores it.
     if BlockText::parse(&encoded, &mut table)? != merged {
         return Err(AbstainReason::Overlap);
     }
@@ -90,6 +94,7 @@ fn merge_both_changed(
     base: &BlockText,
     left: &BlockText,
     right: &BlockText,
+    table: &mut TokenTable,
 ) -> Result<BlockText, AbstainReason> {
     if base.keys() != left.keys() || base.keys() != right.keys() {
         return Err(AbstainReason::KeysDiffer);
@@ -98,21 +103,41 @@ fn merge_both_changed(
         return Err(AbstainReason::CellsDiffer);
     }
     Ok(BlockText {
-        rich_text: merge_key(&base.rich_text, &left.rich_text, &right.rich_text)?,
-        caption: merge_key(&base.caption, &left.caption, &right.caption)?,
+        rich_text: merge_key(&base.rich_text, &left.rich_text, &right.rich_text, table)?,
+        caption: merge_key(&base.caption, &left.caption, &right.caption, table)?,
         cells: base.cells.clone(),
     })
 }
 
 fn merge_key(
-    base: &Option<Vec<u32>>,
-    left: &Option<Vec<u32>>,
-    right: &Option<Vec<u32>>,
-) -> Result<Option<Vec<u32>>, AbstainReason> {
+    base: &Option<Sequence>,
+    left: &Option<Sequence>,
+    right: &Option<Sequence>,
+    table: &mut TokenTable,
+) -> Result<Option<Sequence>, AbstainReason> {
     match (base, left, right) {
-        (Some(base), Some(left), Some(right)) => diff::merge_ids(base, left, right).map(Some),
+        (Some(base), Some(left), Some(right)) => {
+            let ids = diff::merge_ids(base, left, right)?;
+            read_merged(ids, [base, left, right], table).map(Some)
+        }
         (None, None, None) => Ok(None),
         _ => Err(AbstainReason::KeysDiffer),
+    }
+}
+
+/// Reads merged tokens back from their encoding. Other tokens, or a unit of none of the `sources`,
+/// mean the two edits joined into a word that nobody wrote.
+fn read_merged(
+    ids: Vec<u32>,
+    sources: [&Sequence; 3],
+    table: &mut TokenTable,
+) -> Result<Sequence, AbstainReason> {
+    let merged = parse_runs(&parse_json(&table.render(&ids)?)?, table)?;
+    let known: HashSet<&[u32]> = sources.into_iter().flat_map(Sequence::units).collect();
+    if merged.ids == ids && merged.units().all(|unit| known.contains(unit)) {
+        Ok(merged)
+    } else {
+        Err(AbstainReason::Overlap)
     }
 }
 
@@ -120,9 +145,9 @@ fn merge_key(
 /// their content is.
 #[derive(PartialEq, Eq)]
 struct BlockText {
-    rich_text: Option<Vec<u32>>,
-    caption: Option<Vec<u32>>,
-    cells: Option<Vec<Vec<u32>>>,
+    rich_text: Option<Sequence>,
+    caption: Option<Sequence>,
+    cells: Option<Vec<Sequence>>,
 }
 
 impl BlockText {
@@ -130,7 +155,7 @@ impl BlockText {
         if encoded.len() > MAX_BLOCK_TEXT_BYTES {
             return Err(AbstainReason::TooLarge);
         }
-        let Ok(Value::Object(object)) = serde_json::from_str::<Value>(encoded) else {
+        let Value::Object(object) = parse_json(encoded)? else {
             return Err(AbstainReason::Malformed);
         };
         if object
@@ -178,23 +203,23 @@ impl BlockText {
     fn encode(&self, table: &TokenTable) -> Result<String, AbstainReason> {
         let mut entries = Vec::new();
         if let Some(runs) = &self.caption {
-            entries.push(format!("\"caption\":{}", table.render(runs)?));
+            entries.push(format!("\"caption\":{}", table.render(&runs.ids)?));
         }
         if let Some(cells) = &self.cells {
             let cells = cells
                 .iter()
-                .map(|cell| table.render(cell))
+                .map(|cell| table.render(&cell.ids))
                 .collect::<Result<Vec<_>, _>>()?;
             entries.push(format!("\"cells\":[{}]", cells.join(",")));
         }
         if let Some(runs) = &self.rich_text {
-            entries.push(format!("\"rich_text\":{}", table.render(runs)?));
+            entries.push(format!("\"rich_text\":{}", table.render(&runs.ids)?));
         }
         Ok(format!("{{{}}}", entries.join(",")))
     }
 }
 
-fn parse_runs(value: &Value, table: &mut TokenTable) -> Result<Vec<u32>, AbstainReason> {
+fn parse_runs(value: &Value, table: &mut TokenTable) -> Result<Sequence, AbstainReason> {
     let items = value.as_array().ok_or(AbstainReason::Malformed)?;
     for item in items {
         validate_rich_text_item(item).map_err(|_| AbstainReason::InvalidRichText)?;

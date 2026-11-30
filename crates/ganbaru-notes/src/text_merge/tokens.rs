@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use super::AbstainReason;
 use super::canonical::{canonical_json, canonical_object};
+use super::diff::Sequence;
 use super::segments::segments;
 
 /// One mergeable unit of rich text.
@@ -38,9 +39,10 @@ impl TokenTable {
     ///
     /// Adjacent text runs with the same format count as one, and empty text runs disappear.
     /// Segments are found across format changes, so a word stays one word for the purpose of
-    /// splitting and is then cut where its format changes.
-    pub(super) fn tokenize(&mut self, items: &[Value]) -> Result<Vec<u32>, AbstainReason> {
-        let mut ids = Vec::new();
+    /// splitting and is then cut where its format changes. The pieces of one segment are one unit
+    /// of the sequence.
+    pub(super) fn tokenize(&mut self, items: &[Value]) -> Result<Sequence, AbstainReason> {
+        let mut sequence = Sequence::default();
         let mut pending: Vec<FormattedText> = Vec::new();
         for item in items {
             match splittable_text(item) {
@@ -56,13 +58,15 @@ impl TokenTable {
                     }
                 }
                 None => {
-                    self.flush(&mut pending, &mut ids)?;
-                    ids.push(self.intern(Token::Atom(canonical_json(item)?))?);
+                    self.flush(&mut pending, &mut sequence)?;
+                    let atom = self.intern(Token::Atom(canonical_json(item)?))?;
+                    sequence.ids.push(atom);
+                    sequence.continues.push(false);
                 }
             }
         }
-        self.flush(&mut pending, &mut ids)?;
-        Ok(ids)
+        self.flush(&mut pending, &mut sequence)?;
+        Ok(sequence)
     }
 
     /// Encodes token ids as a canonical JSON array of runs, joining text under one format.
@@ -114,7 +118,7 @@ impl TokenTable {
     fn flush(
         &mut self,
         pending: &mut Vec<FormattedText>,
-        ids: &mut Vec<u32>,
+        sequence: &mut Sequence,
     ) -> Result<(), AbstainReason> {
         let text: String = pending.iter().map(|run| run.text.as_str()).collect();
         let mut runs = pending.drain(..);
@@ -124,10 +128,12 @@ impl TokenTable {
             while let Some((format, run_end)) = run {
                 let end = segment.end.min(run_end);
                 if start < end {
-                    ids.push(self.intern(Token::Text {
+                    let piece = self.intern(Token::Text {
                         format,
                         text: text[start..end].to_string(),
-                    })?);
+                    })?;
+                    sequence.ids.push(piece);
+                    sequence.continues.push(start > segment.start);
                 }
                 start = end;
                 if run_end >= segment.end {

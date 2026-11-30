@@ -36,23 +36,62 @@ struct Region {
     changed_right: bool,
 }
 
+/// Token ids, and which of them belong to the same unit as the token before. A change to one token
+/// of a unit counts as a change to all of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Sequence {
+    pub(super) ids: Vec<u32>,
+    /// One flag per token. A missing flag means the token starts a unit, so a caller whose tokens
+    /// are all whole units leaves this empty.
+    pub(super) continues: Vec<bool>,
+}
+
+impl Sequence {
+    /// Whether `position` is between two tokens of one unit.
+    fn inside_unit(&self, position: usize) -> bool {
+        self.continues.get(position).copied().unwrap_or(false)
+    }
+
+    /// The tokens of each unit, in order.
+    pub(super) fn units(&self) -> impl Iterator<Item = &[u32]> {
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            if start >= self.ids.len() {
+                return None;
+            }
+            let mut end = start + 1;
+            while self.inside_unit(end) {
+                end += 1;
+            }
+            let unit = self.ids.get(start..end);
+            start = end;
+            unit
+        })
+    }
+}
+
 /// Merges two token sequences that changed from one base.
 ///
-/// Changes that overlap or touch abstain unless both sides turned the same base region into the
-/// same tokens.
+/// Changes to units that overlap or touch abstain unless both sides turned the same base region
+/// into the same tokens.
 pub(super) fn merge_ids(
-    base: &[u32],
-    left: &[u32],
-    right: &[u32],
+    base_sequence: &Sequence,
+    left_sequence: &Sequence,
+    right_sequence: &Sequence,
 ) -> Result<Vec<u32>, AbstainReason> {
+    let base = base_sequence.ids.as_slice();
+    let left = left_sequence.ids.as_slice();
+    let right = right_sequence.ids.as_slice();
     if left == right || right == base {
         return Ok(left.to_vec());
     }
     if left == base {
         return Ok(right.to_vec());
     }
-    let left_hunks = place_hunks(base, left, diff(base, left)?);
-    let right_hunks = place_hunks(base, right, diff(base, right)?);
+    let mut left_hunks = place_hunks(base, left, diff(base, left)?);
+    cover_units(base_sequence, left_sequence, &mut left_hunks);
+    let mut right_hunks = place_hunks(base, right, diff(base, right)?);
+    cover_units(base_sequence, right_sequence, &mut right_hunks);
 
     let mut merged = Vec::with_capacity(left.len().max(right.len()));
     let mut cursor = 0;
@@ -170,6 +209,32 @@ fn place_hunks(base: &[u32], side: &[u32], hunks: Vec<Hunk>) -> Vec<PlacedHunk> 
             }
         })
         .collect()
+}
+
+/// Widens each extent until neither end is inside a unit of the base or of the side. An extent that
+/// reaches the next hunk stops there: the two touch, so they form one region.
+fn cover_units(base: &Sequence, side: &Sequence, hunks: &mut [PlacedHunk]) {
+    let mut floor = 0;
+    for index in 0..hunks.len() {
+        let ceiling = hunks
+            .get(index + 1)
+            .map_or(base.ids.len(), |next| next.hunk.base.start);
+        let PlacedHunk { hunk, extent } = &mut hunks[index];
+        // The tokens around the hunk match, so their side positions follow from the hunk's ends.
+        while extent.start > floor
+            && (base.inside_unit(extent.start)
+                || side.inside_unit(hunk.side.start - (hunk.base.start - extent.start)))
+        {
+            extent.start -= 1;
+        }
+        while extent.end < ceiling
+            && (base.inside_unit(extent.end)
+                || side.inside_unit(hunk.side.end + (extent.end - hunk.base.end)))
+        {
+            extent.end += 1;
+        }
+        floor = hunk.base.end;
+    }
 }
 
 /// How many tokens the window `range` of `tokens` can move each way and still select the same
@@ -303,8 +368,35 @@ mod tests {
     }
 
     fn merge(base: &str, left: &str, right: &str) -> Result<String, AbstainReason> {
-        let merged = merge_ids(&ids(base), &ids(left), &ids(right));
-        let swapped = merge_ids(&ids(base), &ids(right), &ids(left));
+        let [base, left, right] = [base, left, right].map(|text| Sequence {
+            ids: ids(text),
+            continues: Vec::new(),
+        });
+        merge_sequences(&base, &left, &right)
+    }
+
+    /// Merges sequences written as units separated by `|`.
+    fn merge_units(base: &str, left: &str, right: &str) -> Result<String, AbstainReason> {
+        let [base, left, right] = [base, left, right].map(|text| {
+            let mut sequence = Sequence::default();
+            for unit in text.split('|') {
+                sequence.ids.extend(ids(unit));
+                sequence
+                    .continues
+                    .extend((0..unit.len()).map(|index| index > 0));
+            }
+            sequence
+        });
+        merge_sequences(&base, &left, &right)
+    }
+
+    fn merge_sequences(
+        base: &Sequence,
+        left: &Sequence,
+        right: &Sequence,
+    ) -> Result<String, AbstainReason> {
+        let merged = merge_ids(base, left, right);
+        let swapped = merge_ids(base, right, left);
         assert_eq!(merged, swapped, "the sides are interchangeable");
         merged.map(|tokens| {
             tokens
@@ -396,6 +488,54 @@ mod tests {
         ] {
             assert_eq!(merge(base, left, right), Err(AbstainReason::Overlap));
         }
+    }
+
+    #[test]
+    fn a_change_covers_its_whole_unit_in_the_base_and_in_the_side() {
+        // One unit of the base.
+        assert_eq!(
+            merge_units("abc", "xbc", "aby"),
+            Err(AbstainReason::Overlap)
+        );
+        // A unit only one side formed.
+        assert_eq!(
+            merge_units("a|b|c|d", "axb|c|d", "y|b|c|d"),
+            Err(AbstainReason::Overlap)
+        );
+        assert_eq!(
+            merge_units("a|b|c|d", "a|bxc|d", "a|b|y|d"),
+            Err(AbstainReason::Overlap)
+        );
+        // Two changes of one side inside one unit.
+        assert_eq!(
+            merge_units("abcde|f", "xbcdy|f", "abzde|f"),
+            Err(AbstainReason::Overlap)
+        );
+        // Whole units between the changes keep them apart.
+        assert_eq!(
+            merge_units("ab|c|de", "xb|c|de", "ab|c|dy").unwrap(),
+            "xbcdy"
+        );
+        assert_eq!(
+            merge_units("ab|c|de", "xb|c|de", "xb|c|dy").unwrap(),
+            "xbcdy"
+        );
+    }
+
+    #[test]
+    fn units_split_the_tokens_without_losing_any() {
+        let sequence = Sequence {
+            ids: ids("abcd"),
+            continues: vec![false, true, false, true],
+        };
+        let units: Vec<_> = sequence.units().collect();
+        assert_eq!(units, [ids("ab"), ids("cd")]);
+        let plain = Sequence {
+            ids: ids("ab"),
+            continues: Vec::new(),
+        };
+        assert_eq!(plain.units().count(), 2);
+        assert_eq!(Sequence::default().units().count(), 0);
     }
 
     #[test]

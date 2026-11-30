@@ -14,7 +14,9 @@ mod connection;
 pub mod mailbox;
 
 pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
-pub use connection::{Connection, claim_space, probe, remove_space};
+pub use connection::{
+    Claimant, Connection, claim_space, claim_space_authorized, probe, remove_space,
+};
 
 use crate::assets::AssetStore;
 use ganbaru_handoff::dial::LoopbackPolicy;
@@ -226,7 +228,8 @@ impl RelayProblem {
             | RelayRefusalCode::AssetMismatch
             | RelayRefusalCode::MailboxFull
             | RelayRefusalCode::UnknownCheckpoint
-            | RelayRefusalCode::CheckpointFull => Self::Refused,
+            | RelayRefusalCode::CheckpointFull
+            | RelayRefusalCode::ClaimLimit => Self::Refused,
         }
     }
 
@@ -1455,6 +1458,10 @@ mod unit_tests {
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::AdminCounter),
             RelayProblem::AdminRefused
+        );
+        assert_eq!(
+            RelayProblem::of_refusal(RelayRefusalCode::ClaimLimit),
+            RelayProblem::Refused
         );
         assert!(RelayProblem::of_refusal(RelayRefusalCode::Busy).relay_answered());
         assert!(!RelayProblem::Unreachable.relay_answered());

@@ -39,6 +39,7 @@ pub use requests::{
     validate_folder_project_id, validate_folder_update, validate_page_create,
     validate_page_properties, validate_page_update, validate_parent,
 };
+pub(crate) use rich_text::validate_rich_text_item;
 pub use rich_text::{
     date_mention_reminder_minutes_before, validate_comment_body_rich_text,
     validate_comment_rich_text, validate_date_mention_reminder, validate_rich_text_url,

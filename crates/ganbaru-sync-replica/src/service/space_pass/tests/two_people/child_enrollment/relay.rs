@@ -24,14 +24,7 @@ async fn joined_over_relay(network: &Network, relay: &TestRelay) -> (Inviter, Pe
     let (inviter, bob, issued) = joined_with_folder(network, relay).await;
     let alice = &inviter.alice;
     let parent = inviter.space();
-    name_relay_on(
-        &alice.device,
-        ALICE_VAULT,
-        alice.key().public_key(),
-        relay,
-        parent,
-    )
-    .await;
+    name_relay_on(&alice.device, relay).await;
     settle_until(alice, &bob, "the parent's relay reaching Bob", || async {
         crate::relay::RelayTarget::of(&bob.view(parent).await).is_some()
     })
@@ -40,7 +33,7 @@ async fn joined_over_relay(network: &Network, relay: &TestRelay) -> (Inviter, Pe
     (inviter, bob, issued)
 }
 
-/// Alice founds a child as [`found_child`] does and names the parent's relay on it.
+/// Alice founds a child as [`found_child`] does, and her next pass names the relay on it.
 async fn found_relay_child(
     inviter: &Inviter,
     relay: &TestRelay,
@@ -48,15 +41,8 @@ async fn found_relay_child(
 ) -> (SpaceId, Digest32) {
     let found = found_child(inviter, membership).await;
     let alice = &inviter.alice;
-    name_relay_on(
-        &alice.device,
-        ALICE_VAULT,
-        alice.key().public_key(),
-        relay,
-        found.0,
-    )
-    .await;
     alice.device.pass().await;
+    assert_eq!(alice.view(found.0).await.server, Some(relay_server(relay)));
     found
 }
 

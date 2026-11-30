@@ -19,7 +19,7 @@ use crate::error::{SyncResult, corrupt, failpoint};
 use crate::exclusion;
 use crate::log::{self, WriterRow, WriterState, clamp_ms, seq_i64};
 use crate::op_state::OpState;
-use crate::{Engine, SpaceContext, bind, fork, records, validate};
+use crate::{Engine, SpaceContext, fork, records, validate};
 
 /// Why a stored operation cannot be applied yet or ever.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -717,9 +717,6 @@ async fn store_next(
     .bind(writer.id.as_bytes().as_slice())
     .execute(&mut *conn)
     .await?;
-    if excluded.is_some() && envelope.kind == OperationKind::Changes.as_u8() {
-        bind::record_stored_moves(engine, conn, ctx.space, writer.id, envelope.seq).await?;
-    }
     Ok(StoreOutcome::Stored { held })
 }
 

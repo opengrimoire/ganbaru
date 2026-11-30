@@ -1,4 +1,5 @@
 use super::models::{ProjectTaskRow, ProjectTaskUpdate};
+use super::task_completion::completion_change;
 
 pub(crate) async fn status_is_terminal(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -152,13 +153,7 @@ pub(crate) async fn insert_task_update_change_events(
     if previous.status_id != next.status_id {
         let previous_terminal = status_is_terminal(tx, &previous.status_id).await?;
         let next_terminal = status_is_terminal(tx, &next.status_id).await?;
-        let event_type = if !previous_terminal && next_terminal {
-            "completed"
-        } else if previous_terminal && !next_terminal {
-            "reopened"
-        } else {
-            "status_changed"
-        };
+        let event_type = completion_change(previous_terminal, next_terminal).status_event_type();
         let old_status = label_for_project_status(tx, &previous.status_id).await?;
         let new_status = label_for_project_status(tx, &next.status_id).await?;
         insert_task_field_change_event(
@@ -296,23 +291,6 @@ pub(crate) async fn insert_task_update_change_events(
         )
         .await?;
     }
-    if previous.archived_at != next.archived_at {
-        let event_type = if previous.archived_at.is_none() && next.archived_at.is_some() {
-            "archived"
-        } else {
-            "updated"
-        };
-        insert_task_field_change_event(
-            tx,
-            task_id,
-            event_type,
-            "archived_at",
-            previous.archived_at.clone(),
-            next.archived_at.clone(),
-            change_reason.as_deref(),
-        )
-        .await?;
-    }
     if previous.blocker_reason != next.blocker_reason {
         insert_task_field_change_event(
             tx,
@@ -363,17 +341,21 @@ async fn insert_task_change_event_with_reason(
     new_value: Option<&str>,
     reason: Option<&str>,
 ) -> Result<(), String> {
+    let actor = crate::person::local_person_id(tx).await?;
+    let id = crate::keys::change_event_key(actor.as_deref())?;
     sqlx::query(
         "INSERT INTO project_task_change_events
-            (id, task_id, event_type, field_name, old_value, new_value, reason)
-         VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?)",
+            (id, task_id, event_type, field_name, old_value, new_value, reason, actor_person_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(id)
     .bind(task_id)
     .bind(event_type)
     .bind(field_name)
     .bind(old_value)
     .bind(new_value)
     .bind(reason)
+    .bind(actor)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("insert project task change event: {e}"))?;

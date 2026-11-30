@@ -2,6 +2,7 @@
 //! its device key entry, the epoch keys opened from the log, and quarantined devices.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
@@ -20,7 +21,8 @@ use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_handoff::key_wrap::is_envelope;
 use ganbaru_sync::Engine;
 use ganbaru_sync_contracts::{
-    DeviceKeyPair, DeviceKind, EncryptionKeyPair, ProposalRejection, RecoverySeed, VersionVector,
+    DeviceKeyPair, DeviceKind, EncryptionKeyPair, ProposalRejection, RecoverySeed, SpaceId,
+    VersionVector,
 };
 
 const PHONE_ID: &str = "device-phone";
@@ -379,4 +381,135 @@ fn the_founding_kit_starts_the_key_epochs_after_the_anchor_key() {
         drop(conn);
         registry.close_all().await.expect("close pools");
     });
+}
+
+/// A space of the vault other than its personal one.
+fn shared_space() -> SpaceId {
+    SpaceId::from_bytes([0x5a; 16])
+}
+
+#[test]
+fn two_spaces_never_share_a_writer_or_admin_key() {
+    let keys = MemoryKeyStore::default();
+    let personal = SpaceId::personal(VAULT_ID);
+    let shared = shared_space();
+    assert!(
+        keys.writer_key(VAULT_ID, &personal, 0)
+            .expect("read")
+            .is_none(),
+        "a vault without a root secret derives nothing"
+    );
+    assert!(keys.admin_key(VAULT_ID, &personal).expect("read").is_none());
+
+    let writer = |vault: &str, space: &SpaceId, index: u64| {
+        keys.ensure_writer_key(vault, space, index)
+            .expect("derive writer key")
+            .public_key()
+    };
+    let admin = |vault: &str, space: &SpaceId| {
+        keys.ensure_admin_key(vault, space)
+            .expect("derive admin key")
+            .public_key()
+    };
+    assert_ne!(writer(VAULT_ID, &personal, 0), writer(VAULT_ID, &shared, 0));
+    assert_ne!(
+        writer(VAULT_ID, &personal, 0),
+        writer(VAULT_ID, &personal, 1)
+    );
+    assert_ne!(admin(VAULT_ID, &personal), admin(VAULT_ID, &shared));
+    assert_ne!(
+        writer(VAULT_ID, &personal, 0).as_bytes(),
+        admin(VAULT_ID, &personal).as_bytes(),
+        "the writer and admin labels separate the two keys of one space"
+    );
+    assert_ne!(
+        writer(VAULT_ID, &shared, 0),
+        writer("vault-other", &shared, 0),
+        "each vault has its own root secret"
+    );
+
+    assert_eq!(writer(VAULT_ID, &shared, 7), writer(VAULT_ID, &shared, 7));
+    assert_eq!(
+        keys.writer_key(VAULT_ID, &shared, 7)
+            .expect("read")
+            .expect("derived")
+            .public_key(),
+        writer(VAULT_ID, &shared, 7),
+        "reading derives the key the store created"
+    );
+    assert_eq!(
+        keys.admin_key(VAULT_ID, &shared)
+            .expect("read")
+            .expect("derived")
+            .public_key(),
+        admin(VAULT_ID, &shared)
+    );
+}
+
+/// Every regular file under `directory`, with its bytes.
+fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).expect("read directory") {
+            let path = entry.expect("directory entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("read file");
+                found.push((path, bytes));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_root_secret_never_leaves_the_key_store() {
+    let directory = TestDirectory::new("device-root");
+    let keys = FileKeyStore::new(directory.path().join("keys"), test_wrapper());
+    let vault_files = directory.vault_files();
+    let spaces = [SpaceId::personal(VAULT_ID), shared_space()];
+    let mut writers = BTreeSet::new();
+    for space in &spaces {
+        let files = vault_files.space(space);
+        let writer = create_writer(
+            &files,
+            &keys,
+            SuccessorPlan::default(),
+            &device(),
+            DEVICE_ID,
+            NOW_MS,
+        )
+        .expect("create writer");
+        keys.ensure_admin_key(VAULT_ID, space).expect("admin key");
+        assert!(files.record_path().starts_with(files.space_directory()));
+        writers.insert(writer.id());
+    }
+    assert_eq!(writers.len(), spaces.len(), "each space has its own writer");
+
+    let root = keys
+        .read(VAULT_ID, SyncKey::DeviceRoot)
+        .expect("read root")
+        .expect("the first derived key created the root");
+    let stored = files_under(&directory.path().join("keys"));
+    let names: Vec<_> = stored
+        .iter()
+        .filter_map(|(path, _)| path.file_name()?.to_str())
+        .collect();
+    assert_eq!(
+        names,
+        [format!("device-root-{VAULT_ID}.key")],
+        "derived writer and admin keys are never stored"
+    );
+    let synced = files_under(&vault_files.directory);
+    assert_eq!(synced.len(), spaces.len(), "one writer record per space");
+    for (path, bytes) in stored.iter().chain(&synced) {
+        assert!(
+            !bytes.windows(root.len()).any(|window| window == root),
+            "{} holds the root secret in the clear",
+            path.display()
+        );
+    }
+    assert!(stored.iter().all(|(_, bytes)| is_envelope(bytes)));
 }

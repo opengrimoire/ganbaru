@@ -24,7 +24,9 @@ import {
   insertWorkspaceTab,
   isWithinTabScope,
   kindLocation,
+  locationKeepsItem,
   moveWorkspaceTab,
+  newTabLocation,
   parseClosedWorkspaceTabs,
   parseWorkspaceTabsState,
   relativeWorkspaceTabId,
@@ -58,6 +60,17 @@ import {
   type WorkspaceTabSplit,
   type WorkspaceTabsState,
 } from "$lib/workspace-tabs/model";
+import {
+  IDLE_TAB_DRAG,
+  arrivalTarget,
+  ownsTabDrag,
+  shouldAskForTab,
+  transitionTabDrag,
+  type LiveTabDrag,
+  type TabDragEvent,
+  type TabDragState,
+  type TabDropTarget,
+} from "$lib/workspace-tabs/drag-state";
 
 /** Reads and restores the view stores that a tab location describes. */
 export interface WorkspaceLocationAdapter {
@@ -90,15 +103,7 @@ export interface WorkspaceTabsConnection {
 
 export type WorkspaceTabDetachBlock = "unsupported" | "last-tab";
 
-/**
- * A tab drag under way in this vault, started in this window or another. Every window draws the tab while the
- * drag passes over it, and whichever window holds the tab moves it along its strip.
- */
-export interface LiveTabDrag extends TabDragGrab {
-  /** Window the drag started in, or null when this window cannot share tabs with others. */
-  sourceLabel: string | null;
-  tab: WorkspaceTab;
-}
+export type { LiveTabDrag } from "$lib/workspace-tabs/drag-state";
 
 /** How a tab drag ended, as each window hears of it once. */
 export interface TabDragEnd extends TabDragOutcome {
@@ -118,8 +123,6 @@ const TEAR_OFF_SETTLE_MS = 250;
  * the window it left while it has not gone.
  */
 export const TAB_ARRIVAL_TIMEOUT_MS = 3000;
-/** How often a window asks again for a tab dragged over its strip, until the window holding it lets it go. */
-const CLAIM_INTERVAL_MS = 150;
 
 function createTabId(): string {
   return crypto.randomUUID();
@@ -131,6 +134,8 @@ let launcherRequests = $state(0);
 /** The shown tab that reads and restores the secondary view stores, or null when the shown tabs use different stores. */
 let secondaryTabId = $state<string | null>(null);
 let restoreSequence = 0;
+/** The latest restore of the shown tabs, settled once they show their locations or a later change takes over. */
+let latestRestore: Promise<void> = Promise.resolve();
 let activationOrder: string[] = [];
 let connection: WorkspaceTabsConnection | null = null;
 /** The last tab opened in the background and the tab it was opened from, so a run of them keeps its order. */
@@ -148,23 +153,10 @@ const departedTabIds = new SvelteSet<string>();
 const departingTabIds = new Set<string>();
 /** Tabs another window asked for, so a tear-off of the same drag leaves them to that window. */
 const requestedTabIds = new Set<string>();
-/**
- * Where a tab this window asked for goes once it arrives, or null to keep it at the end, and whether it was
- * dropped here, so it is still expected after its drag ends.
- */
-let pendingDrop: {
-  tabId: string;
-  target: { id: string; placement: WorkspaceTabPlacement } | null;
-  dropped: boolean;
-} | null = null;
-/** The tab drag under way in this vault, from this window or another, until it ends. */
-let liveDrag = $state.raw<LiveTabDrag | null>(null);
-/** Tab whose drag started in this window, whose drag source must stay on screen until the drag ends. */
-let nativeDragTabId: string | null = null;
-/** This window's last tab left during a drag it started, so it closes once that drag ends. */
-let closeAfterDrag = false;
-/** When this window last asked for a dragged tab, so it asks again only now and then. */
-let lastClaim: { tabId: string; at: number } | null = null;
+/** The drag this window draws, its own drag source, and the tab it waits for, until each ends. */
+let dragState = $state.raw<TabDragState>(IDLE_TAB_DRAG);
+/** The drawn drag alone, so its readers wake only when it changes, not on every claim. */
+const liveDrag = $derived(dragState.live);
 let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
 /** What this window does when a drag ends elsewhere. */
 let dragEndListener: ((end: TabDragEnd) => void) | null = null;
@@ -333,7 +325,12 @@ function cancelRestore(): void {
  * Show the active tab and the tab beside it. The partner goes first, so the active tab's own location wins
  * wherever the two touch the same stores.
  */
-async function restoreActive(): Promise<void> {
+function restoreActive(): Promise<void> {
+  latestRestore = restoreShownTabs();
+  return latestRestore;
+}
+
+async function restoreShownTabs(): Promise<void> {
   const host = connection;
   if (!host) return;
   const tab = currentTab();
@@ -365,11 +362,16 @@ async function restoreActive(): Promise<void> {
 
 /**
  * Drop the lock of a tab whose project or item could not be shown, for example because it was deleted, so
- * the tab follows the stores again instead of opening a new tab every time it is selected.
+ * the tab follows the stores again instead of opening a new tab every time it is selected. A tab kept on its
+ * item without a lock takes what the stores show instead.
  */
 function unlockIfUnreachable(tabId: string, shown: WorkspaceTabLocation): void {
   const tab = tabsState.tabs.find((candidate) => candidate.id === tabId);
-  if (tab?.locked && !isWithinTabScope(tab, shown)) setState(updateWorkspaceTab(tabsState, tabId, { locked: false }));
+  if (!tab || isWithinTabScope(tab, shown)) return;
+  if (tab.locked) setState(updateWorkspaceTab(tabsState, tabId, { locked: false }));
+  else if (locationKeepsItem(tab.location) && meaningfulLocation(shown)) {
+    setState(updateWorkspaceTab(tabsState, tabId, { location: shown }));
+  }
 }
 
 function commitState(next: WorkspaceTabsState): void {
@@ -498,7 +500,7 @@ function adoptTransfer(transfer: TabWindowTransfer): void {
   const id = transfer.tab.id;
   if (!windows || transfer.vaultId !== storageVaultId) return;
   const existing = tabsState.tabs.find((tab) => tab.id === id);
-  const target = pendingDrop?.tabId === id ? pendingDrop.target : null;
+  const target = arrivalTarget(dragState, id);
   if (existing) {
     departedTabIds.delete(id);
     commitState(activateWorkspaceTab(tabsState, existing.id));
@@ -510,8 +512,7 @@ function adoptTransfer(transfer: TabWindowTransfer): void {
     return;
   }
   requestedTabIds.delete(id);
-  if (pendingDrop?.tabId === id) pendingDrop = null;
-  if (lastClaim?.tabId === id) lastClaim = null;
+  dispatchDrag({ type: "arrived", tabId: id });
   stopAwaitingArrival();
   void windows.release(transfer.sourceLabel, transfer.vaultId, id).catch((error: unknown) => {
     console.error("Failed to confirm a moved tab:", error);
@@ -530,8 +531,8 @@ function releaseTab(tabId: string, vaultId: string): void {
   const next = takeWorkspaceTab(tabsState, tabId);
   if (next) {
     commitState(next);
-  } else if (nativeDragTabId !== null && host.windows) {
-    closeAfterDrag = true;
+  } else if (ownsTabDrag(dragState) && host.windows) {
+    dispatchDrag({ type: "leftEmpty" });
     void host.windows.minimize().catch((error: unknown) => {
       console.error("Failed to minimize a window whose last tab left:", error);
     });
@@ -604,7 +605,7 @@ function connectWindows(host: WorkspaceTabsConnection): () => void {
     dragStarted: (started) => {
       if (started.vaultId !== storageVaultId) return;
       requestedTabIds.delete(started.tab.id);
-      liveDrag = started;
+      dispatchDrag({ type: "remoteBegun", drag: started });
     },
     dragEnded: (ended) => {
       if (ended.vaultId === storageVaultId) concludeDrag(ended);
@@ -715,7 +716,7 @@ function openInSplit(id: string): void {
 function newKindTab(kind: View): WorkspaceTab | null {
   const host = connection;
   if (!host || !canAddWorkspaceTab(tabsState)) return null;
-  const tab = createWorkspaceTab(createTabId(), host.adapter.read(kind) ?? kindLocation(kind));
+  const tab = createWorkspaceTab(createTabId(), newTabLocation(host.adapter.read(kind) ?? kindLocation(kind)));
   return { ...tab, ...tabNames(host.adapter, tab) };
 }
 
@@ -757,7 +758,7 @@ function showNeighborOf(id: string): void {
 function openKind(kind: View): void {
   const host = connection;
   if (!host) return;
-  const location = host.adapter.read(kind) ?? kindLocation(kind);
+  const location = newTabLocation(host.adapter.read(kind) ?? kindLocation(kind));
   const tab = createWorkspaceTab(createTabId(), location);
   commitState(insertWorkspaceTab(tabsState, { ...tab, ...tabNames(host.adapter, tab) }, "end"));
 }
@@ -890,9 +891,7 @@ function beginDrag(id: string, grab: TabDragGrab): TabWindowDrag | null {
   if (!found) return null;
   const tab = { ...found, location: liveLocation(found) };
   requestedTabIds.delete(id);
-  nativeDragTabId = id;
-  lastClaim = null;
-  liveDrag = { sourceLabel: windows?.label ?? null, tab, ...grab };
+  dispatchDrag({ type: "begun", drag: { sourceLabel: windows?.label ?? null, tab, ...grab } });
   if (!windows || !vaultId) return null;
   void connection?.flushPendingEdits?.().catch((error: unknown) => {
     if (!reportNotesHeldEditFailure(error)) console.error("Failed to save pending edits before a tab drag:", error);
@@ -909,8 +908,8 @@ function beginDrag(id: string, grab: TabDragGrab): TabWindowDrag | null {
  * a drag's end once.
  */
 function finishDrag(tabId: string, outcome: TabDragOutcome): TabDragEnd | null {
-  if (nativeDragTabId === tabId) nativeDragTabId = null;
-  if (liveDrag?.tab.id !== tabId) {
+  dispatchDrag({ type: "sourceEnded", tabId });
+  if (dragState.live?.tab.id !== tabId) {
     closeIfLeftEmpty();
     return null;
   }
@@ -928,7 +927,7 @@ function finishDrag(tabId: string, outcome: TabDragOutcome): TabDragEnd | null {
 
 /** Act on the end of a drag another window saw end, unless this window already heard of it. */
 function concludeDrag(ended: TabWindowDragEnded): void {
-  if (liveDrag?.tab.id !== ended.tabId) return;
+  if (dragState.live?.tab.id !== ended.tabId) return;
   const end = { tabId: ended.tabId, accepted: ended.accepted, screen: ended.screen };
   settleDrag(end);
   dragEndListener?.(end);
@@ -936,27 +935,26 @@ function concludeDrag(ended: TabWindowDragEnded): void {
 
 /** Forget a drag that ended. A tab dropped here that has not arrived keeps its place until it does. */
 function settleDrag(end: TabDragEnd): void {
-  liveDrag = null;
-  lastClaim = null;
-  if (nativeDragTabId === end.tabId) nativeDragTabId = null;
-  if (pendingDrop?.tabId === end.tabId && !pendingDrop.dropped) pendingDrop = null;
+  dispatchDrag({ type: "settled", tabId: end.tabId });
   closeIfLeftEmpty();
 }
 
 /** Close this window once the drag it started ended, when its last tab left during that drag. */
 function closeIfLeftEmpty(): void {
-  if (!closeAfterDrag || nativeDragTabId !== null) return;
-  closeAfterDrag = false;
+  if (dragState.own.phase !== "closePending") return;
+  dispatchDrag({ type: "closed" });
   connection?.requestWindowClose();
 }
 
 /** Forget any drag under way, as when this window changes vault or disconnects. */
 function resetDrag(): void {
-  liveDrag = null;
-  nativeDragTabId = null;
-  pendingDrop = null;
-  lastClaim = null;
+  dispatchDrag({ type: "reset" });
   stopAwaitingArrival();
+}
+
+/** Apply a tab drag event to this window's drag state. */
+function dispatchDrag(event: TabDragEvent): void {
+  dragState = transitionTabDrag(dragState, event);
 }
 
 function stopAwaitingArrival(): void {
@@ -969,7 +967,7 @@ function awaitArrival(tabId: string): void {
   stopAwaitingArrival();
   arrivalTimer = setTimeout(() => {
     arrivalTimer = null;
-    if (pendingDrop?.tabId === tabId) pendingDrop = null;
+    dispatchDrag({ type: "arrivalTimedOut", tabId });
   }, TAB_ARRIVAL_TIMEOUT_MS);
 }
 
@@ -981,7 +979,7 @@ function awaitArrival(tabId: string): void {
  */
 function claim(
   tabId: string,
-  target: { id: string; placement: WorkspaceTabPlacement } | null,
+  target: TabDropTarget,
   { dropped = false }: { dropped?: boolean } = {},
 ): boolean {
   const windows = connection?.windows;
@@ -989,11 +987,11 @@ function claim(
   if (!windows || !vaultId) return false;
   if (holds(tabId)) return true;
   if (!canAddWorkspaceTab(tabsState)) return false;
-  pendingDrop = { tabId, target, dropped };
-  if (dropped) awaitArrival(tabId);
   const now = performance.now();
-  if (!dropped && lastClaim?.tabId === tabId && now - lastClaim.at < CLAIM_INTERVAL_MS) return true;
-  lastClaim = { tabId, at: now };
+  const ask = shouldAskForTab(dragState, tabId, dropped, now);
+  dispatchDrag({ type: "claimed", tabId, target, dropped, askedAt: ask ? now : null });
+  if (dropped) awaitArrival(tabId);
+  if (!ask) return true;
   void windows.claim(vaultId, tabId).catch((error: unknown) => {
     console.error("Failed to ask for a dragged tab:", error);
   });
@@ -1118,6 +1116,10 @@ export function getWorkspaceTabs() {
     },
     /** The view stores a shown tab reads and restores. */
     paneScope: scopeOf,
+    /** Settles once the shown tabs finish restoring their locations into the view stores. */
+    whenRestored(): Promise<void> {
+      return latestRestore;
+    },
     navigationScope,
     navigateIn,
     holds,

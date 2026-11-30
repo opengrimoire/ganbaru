@@ -6,7 +6,9 @@
   import LinkIcon from "@lucide/svelte/icons/link";
   import Sigma from "@lucide/svelte/icons/sigma";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesErrorDetail } from "$lib/notes/failure";
   import { bookmarkCaptionPlainText, canOpenBookmarkUrl } from "$lib/notes/block-types/bookmark";
   import { blockPlainText } from "$lib/notes/blocks/factory";
   import {
@@ -53,6 +55,8 @@
   } = $props();
 
   const { t } = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   let bookmarkUrlInput: HTMLInputElement | null = $state(null);
   let linkPreviewUrlInput: HTMLInputElement | null = $state(null);
   let embedUrlInput: HTMLInputElement | null = $state(null);
@@ -148,7 +152,7 @@
       bookmarkOpenError = null;
       await openNotesExternalUrl(block.bookmark.url.trim());
     } catch (error) {
-      bookmarkOpenError = error instanceof Error ? error.message : String(error);
+      bookmarkOpenError = notesErrorDetail(error);
     }
   }
 
@@ -158,7 +162,7 @@
       embedOpenError = null;
       await openNotesExternalUrl(block.embed.url.trim());
     } catch (error) {
-      embedOpenError = error instanceof Error ? error.message : String(error);
+      embedOpenError = notesErrorDetail(error);
     }
   }
 
@@ -168,7 +172,7 @@
       linkPreviewOpenError = null;
       await openNotesExternalUrl(block.link_preview.url.trim());
     } catch (error) {
-      linkPreviewOpenError = error instanceof Error ? error.message : String(error);
+      linkPreviewOpenError = notesErrorDetail(error);
     }
   }
 </script>
@@ -193,6 +197,7 @@
         aria-label={t("notes.bookmarkUrl")}
         value={block.bookmark.url}
         placeholder={t("notes.bookmarkUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleBookmarkInput(event.currentTarget.value, bookmarkCaption);
         }}
@@ -204,13 +209,14 @@
         aria-label={t("notes.bookmarkCaption")}
         value={bookmarkCaption}
         placeholder={t("notes.bookmarkCaptionPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleBookmarkInput(block.bookmark.url, event.currentTarget.value);
         }}
         onkeydown={(event) => handleInputKeydown(event, text || event.currentTarget.value)}
       />
       {#if bookmarkOpenError}
-        <Notice class="text-[0.733333rem]" message={t("notes.openBookmarkFailed", bookmarkOpenError)} copy={bookmarkOpenError} />
+        <Notice class="text-[0.733333rem]" message={t("notes.openBookmarkFailed")} copy={bookmarkOpenError} />
       {/if}
     </div>
     <button
@@ -245,6 +251,7 @@
         aria-label={t("notes.linkPreviewUrl")}
         value={linkPreviewUrl}
         placeholder={t("notes.linkPreviewUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleLinkPreviewInput(event.currentTarget.value);
         }}
@@ -264,7 +271,7 @@
         {/if}
       </output>
       {#if linkPreviewOpenError}
-        <Notice class="text-[0.733333rem]" message={t("notes.openLinkPreviewFailed", linkPreviewOpenError)} copy={linkPreviewOpenError} />
+        <Notice class="text-[0.733333rem]" message={t("notes.openLinkPreviewFailed")} copy={linkPreviewOpenError} />
       {/if}
     </div>
     <button
@@ -299,6 +306,7 @@
         aria-label={t("notes.embedUrl")}
         value={embedUrl}
         placeholder={t("notes.embedUrlPlaceholder")}
+        readonly={!editable}
         oninput={(event) => {
           handleEmbedInput(event.currentTarget.value);
         }}
@@ -311,7 +319,7 @@
         {embedTitle || t("notes.blockType.embed")}
       </output>
       {#if embedOpenError}
-        <Notice class="text-[0.733333rem]" message={t("notes.openEmbedFailed", embedOpenError)} copy={embedOpenError} />
+        <Notice class="text-[0.733333rem]" message={t("notes.openEmbedFailed")} copy={embedOpenError} />
       {/if}
     </div>
     <button
@@ -346,6 +354,7 @@
         aria-label={t("notes.equationExpression")}
         value={equationExpression}
         placeholder={t("notes.equationPlaceholder")}
+        readonly={!editable}
         spellcheck={false}
         oninput={(event) => {
           onEquationExpressionChange(block.id, event.currentTarget.value);

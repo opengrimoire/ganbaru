@@ -63,6 +63,8 @@
   let error = $state<string | null>(null);
   let destroyed = false;
   let cancelRenderWait: (() => void) | null = null;
+  /** Counts runtime loads and releases so a load that a release or newer load superseded stops after its await. */
+  let loadRequest = 0;
 
   onMount(() => {
     const observer = new MutationObserver(() => applyOptions());
@@ -102,11 +104,12 @@
 
   async function loadRuntime(): Promise<void> {
     if (!active || !host || runtime || destroyed) return;
+    const request = ++loadRequest;
     enhancedFailed = false;
     error = null;
     try {
       const module = await loadChatReviewDiffRuntime();
-      if (!active || !host || destroyed) return;
+      if (request !== loadRequest || !active || !host || destroyed) return;
       runtime = new module.ReviewDiffRuntime(host, runtimeOptions());
       rejectedItems = runtime.setItems(items);
       onViewport({
@@ -115,13 +118,14 @@
         clearSelection: () => runtime?.clearSelection(),
       });
       await waitForRenderedDiff(host);
-      if (!destroyed) enhancedVisible = true;
+      if (request === loadRequest && !destroyed) enhancedVisible = true;
     } catch (reason: unknown) {
-      if (!destroyed) failEnhanced(reason);
+      if (request === loadRequest && !destroyed) failEnhanced(reason);
     }
   }
 
   function releaseRuntime(): void {
+    loadRequest += 1;
     cancelRenderWait?.();
     cancelRenderWait = null;
     runtime?.cleanUp();
@@ -232,7 +236,7 @@
 
 <style>
   .diff-stack { position: relative; display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
-  .pierre-host { position: absolute; inset: 0; display: block; min-width: 0; min-height: 0; overflow: auto; visibility: hidden; pointer-events: none; overscroll-behavior: contain; scrollbar-gutter: stable; background: var(--cal-bg); color: var(--foreground); --diffs-font-size: calc(0.75rem * var(--type-scale)); --diffs-line-height: calc(1.25rem * var(--type-scale)); --diffs-font-family: "SF Mono", "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Consolas, monospace; --diffs-header-font-family: inherit; --diffs-light-bg: var(--cal-bg); --diffs-dark-bg: var(--cal-bg); --diffs-light: var(--foreground); --diffs-dark: var(--foreground); --diffs-addition-color: var(--action-confirm); --diffs-deletion-color: var(--destructive); --diffs-modified-color: var(--primary); --diffs-bg-context-override: color-mix(in srgb, var(--muted) 58%, var(--cal-bg)); --diffs-bg-context-gutter-override: color-mix(in srgb, var(--muted) 76%, var(--cal-bg)); --diffs-bg-separator-override: color-mix(in srgb, var(--muted) 72%, var(--cal-bg)); }
+  .pierre-host { position: absolute; inset: 0; display: block; min-width: 0; min-height: 0; overflow: auto; visibility: hidden; pointer-events: none; overscroll-behavior: contain; scrollbar-gutter: stable; background: var(--cal-bg); color: var(--foreground); --diffs-font-size: calc(0.75rem * var(--type-scale)); --diffs-line-height: calc(1.25rem * var(--type-scale)); --diffs-font-family: "SF Mono", "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Consolas, monospace; --diffs-header-font-family: inherit; --diffs-light-bg: var(--cal-bg); --diffs-dark-bg: var(--cal-bg); --diffs-light: var(--foreground); --diffs-dark: var(--foreground); --diffs-addition-color: var(--action-confirm-signal); --diffs-deletion-color: var(--destructive); --diffs-modified-color: var(--primary); --diffs-bg-context-override: color-mix(in srgb, var(--muted) 58%, var(--cal-bg)); --diffs-bg-context-gutter-override: color-mix(in srgb, var(--muted) 76%, var(--cal-bg)); --diffs-bg-separator-override: color-mix(in srgb, var(--muted) 72%, var(--cal-bg)); }
   .enhanced > .pierre-host { position: relative; inset: auto; flex: 1; visibility: visible; pointer-events: auto; }
   .partial-fallback { display: flex; max-height: 16rem; min-height: 6rem; flex: 0 0 auto; flex-direction: column; border-top: 1px solid var(--border); }
   .partial-fallback > p { padding: 0.35rem 0.55rem; color: var(--muted-foreground); font-size: calc(0.666667rem * var(--type-scale)); }

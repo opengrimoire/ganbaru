@@ -1,26 +1,35 @@
 //! Live Codex session routing, approvals, and structured input.
 
+use super::capacity_retry::{CodexRetryResources, begin_capacity_retry};
 use super::normalizer::{CodexEventNormalizer, CodexRouteState};
-use super::transport::{CodexInboundMessage, CodexRpcClient};
+use super::transport::{
+    CodexInboundMessage, CodexRpcClient, CodexRpcFailure, OVERSIZED_MESSAGE_ERROR,
+};
 use crate::events::*;
+use crate::live_session::{ConnectionKill, LiveSessionLifecycle};
 use crate::models::*;
+use crate::process::systemd_scope::{memory_limit_warning, reached_memory_limit};
 use crate::{DriverOperationContext, ProviderEventSink};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+/// How long a failed session waits for the app-server to exit after it is force stopped.
+const SESSION_FAILURE_FORCE_STOP: Duration = Duration::from_secs(2);
 const MAX_REQUEST_TEXT_BYTES: usize = 64 * 1024;
 const MAX_QUESTIONS: usize = 16;
 const MAX_OPTIONS_PER_QUESTION: usize = 32;
 /// Largest write root an approval shows as a session grant. Allow for session is withheld for
 /// longer roots, because the grant could not be shown in full.
 const MAX_GRANT_ROOT_BYTES: usize = 4 * 1024;
+/// The Codex server request that relays an MCP elicitation.
+pub(super) const ELICITATION_REQUEST_METHOD: &str = "mcpServer/elicitation/request";
+/// Byte limit of the MCP server name a declined elicitation warning shows.
+const MAX_ELICITATION_SERVER_BYTES: usize = 256;
 
 #[derive(Clone, Debug)]
 pub enum PendingCodexRequestKind {
@@ -67,9 +76,32 @@ pub struct CodexRouterResources {
     pub pending_requests: PendingCodexRequests,
     pub sink: Arc<dyn ProviderEventSink>,
     pub provider_thread_sender: watch::Sender<Option<String>>,
-    pub expected_shutdown: Arc<AtomicBool>,
-    pub terminal_error: Arc<Mutex<Option<ChatError>>>,
+    pub lifecycle: LiveSessionLifecycle,
+    /// Stops the provider process when the session fails.
+    pub kill: ConnectionKill,
     pub organizational: bool,
+    /// Tells whether the resource scope's memory ceiling stopped the provider; `None` when unscoped.
+    pub memory_limit: Option<crate::process::systemd_scope::MemoryLimitWatch>,
+}
+
+impl CodexRouterResources {
+    fn retry_resources(&self) -> CodexRetryResources {
+        CodexRetryResources {
+            client: self.client.clone(),
+            route: Arc::clone(&self.route),
+            normalizer: Arc::clone(&self.normalizer),
+            sink: Arc::clone(&self.sink),
+            lifecycle: self.lifecycle.clone(),
+        }
+    }
+}
+
+/// Cancels the armed capacity retry when the session ends, so no retry starts on a closed
+/// connection.
+fn cancel_capacity_retry(resources: &CodexRouterResources) {
+    if let Ok(mut state) = resources.route.lock() {
+        state.cancel_capacity_retry();
+    }
 }
 
 pub fn spawn_codex_router(resources: CodexRouterResources) -> JoinHandle<()> {
@@ -100,15 +132,17 @@ async fn run_codex_router(mut resources: CodexRouterResources) {
                     });
                 emit_events(&resources.sink, event.map(|event| vec![event])).await
             }
+            CodexInboundMessage::Oversized { byte_length } => {
+                route_oversized(&resources, byte_length).await;
+                return;
+            }
             CodexInboundMessage::Closed => {
                 route_closed(&resources).await;
                 return;
             }
         };
         if let Err(error) = result {
-            if let Ok(mut terminal) = resources.terminal_error.lock() {
-                *terminal = Some(error);
-            }
+            route_failed(&resources, error).await;
             return;
         }
     }
@@ -122,6 +156,11 @@ async fn route_notification(
 ) -> ChatResult<()> {
     if method == "serverRequest/resolved" {
         resolve_provider_cleared_request(resources, &params).await?;
+    }
+    if method == "turn/completed"
+        && begin_capacity_retry(&resources.retry_resources(), &params).await?
+    {
+        return Ok(());
     }
     let (events, provider_thread) = {
         let mut state = resources.route.lock().map_err(|_| router_state_error())?;
@@ -152,7 +191,7 @@ async fn route_server_request(
         .map_err(|_| router_state_error())?
         .clone();
     let provenance = CodexRequestProvenance {
-        chat_turn_id: route.active_chat_turn_id.clone(),
+        chat_turn_id: route.turn().chat_turn().cloned(),
         provider_turn_id: text(object, "turnId")
             .and_then(|value| ProviderTurnId::new(value.to_string()).ok()),
         provider_item_id: text(object, "itemId")
@@ -163,13 +202,23 @@ async fn route_server_request(
             resources,
             rpc_id.clone(),
             method,
-            object,
             &route,
             &provenance,
         )
         .await?
     {
         return Ok(());
+    }
+    if method == ELICITATION_REQUEST_METHOD {
+        return decline_elicitation(
+            resources,
+            rpc_id,
+            object,
+            &route,
+            provider_request_id,
+            provenance,
+        )
+        .await;
     }
     let (pending_kind, event) = match method {
         "item/commandExecution/requestApproval" => {
@@ -275,54 +324,59 @@ async fn route_server_request(
         }
         return Err(error);
     }
-    if let Ok(mut state) = resources.route.lock() {
-        state.session_state = match method {
-            "item/tool/requestUserInput" => ProviderSessionState::WaitingForUserInput,
-            _ => ProviderSessionState::WaitingForApproval,
-        };
-    }
     Ok(())
 }
 
+/// Declines an MCP elicitation and records a warning, so the MCP server continues without the
+/// answer instead of waiting. Ganbaru has no elicitation form, and an explicit decline tells the
+/// server that no user input will arrive.
+async fn decline_elicitation(
+    resources: &CodexRouterResources,
+    rpc_id: Value,
+    object: &Map<String, Value>,
+    route: &CodexRouteState,
+    provider_request_id: ProviderRequestId,
+    provenance: CodexRequestProvenance,
+) -> ChatResult<()> {
+    resources
+        .client
+        .respond(rpc_id, json!({ "action": "decline" }))
+        .await
+        .map_err(|error| error.to_chat_error("elicitation response"))?;
+    let server = text(object, "serverName")
+        .map(|value| bounded_text(value, MAX_ELICITATION_SERVER_BYTES))
+        .unwrap_or_else(|| "An MCP server".to_string());
+    let warning = resources.normalizer.request_event(
+        route,
+        provider_request_id,
+        provenance.provider_turn_id,
+        None,
+        provenance.chat_turn_id,
+        CanonicalEvent::RuntimeWarning(NotificationEvent {
+            code: "codex_elicitation_declined".to_string(),
+            title: "MCP input request declined".to_string(),
+            detail: Some(format!(
+                "{server} asked for input that Ganbaru cannot collect, so the request was declined"
+            )),
+        }),
+    )?;
+    resources.sink.emit(warning).await
+}
+
+/// Declines every native Codex approval of an organizational session, whatever thread sent it.
+///
+/// Codex asks for these only after its sandbox refused a write or command, and accepting one
+/// retries the operation outside the sandbox, even when the request names no wider root, so no
+/// answer other than decline keeps the scope. Requests from subagent threads carry their own
+/// thread ids and are declined the same way.
 async fn deny_organizational_authority_escalation(
     resources: &CodexRouterResources,
     rpc_id: Value,
     method: &str,
-    object: &Map<String, Value>,
     route: &CodexRouteState,
     provenance: &CodexRequestProvenance,
 ) -> ChatResult<bool> {
-    let response = match method {
-        "item/permissions/requestApproval" => Some(json!({
-            "permissions": {},
-            "scope": "turn",
-        })),
-        "item/fileChange/requestApproval"
-            if object
-                .get("grantRoot")
-                .is_some_and(|value| !value.is_null()) =>
-        {
-            Some(json!({ "decision": "decline" }))
-        }
-        "item/commandExecution/requestApproval"
-            if object
-                .get("additionalPermissions")
-                .is_some_and(|value| !value.is_null())
-                || object
-                    .get("networkApprovalContext")
-                    .is_some_and(|value| !value.is_null())
-                || object
-                    .get("proposedExecpolicyAmendment")
-                    .is_some_and(|value| !value.is_null())
-                || object
-                    .get("proposedNetworkPolicyAmendments")
-                    .is_some_and(|value| !value.is_null()) =>
-        {
-            Some(json!({ "decision": "decline" }))
-        }
-        _ => None,
-    };
-    let Some(response) = response else {
+    let Some(response) = organizational_approval_denial(method) else {
         return Ok(false);
     };
     resources
@@ -349,6 +403,21 @@ async fn deny_organizational_authority_escalation(
         )?)
         .await?;
     Ok(true)
+}
+
+/// The answer that refuses a native approval request of an organizational session, or none for
+/// a request that is not a native approval.
+pub(super) fn organizational_approval_denial(method: &str) -> Option<Value> {
+    match method {
+        "item/permissions/requestApproval" => Some(json!({
+            "permissions": {},
+            "scope": "turn",
+        })),
+        "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
+            Some(json!({ "decision": "decline" }))
+        }
+        _ => None,
+    }
 }
 
 /// What a Codex approval panel shows besides the provider's title, and whether Allow for session
@@ -601,21 +670,8 @@ pub async fn resolve_codex_approval(
         restore_pending(pending_requests, pending)?;
         return Err(error.to_chat_error("approval response"));
     }
-    if request.decision.kind == ApprovalDecisionKind::Cancel {
-        let state = route.lock().map_err(|_| router_state_error())?.clone();
-        if let (Some(thread_id), Some(turn_id)) =
-            (state.provider_thread_id, state.active_provider_turn_id)
-        {
-            client
-                .request(
-                    "turn/interrupt",
-                    json!({ "threadId": thread_id, "turnId": turn_id }),
-                    context,
-                )
-                .await
-                .map_err(|error| error.to_chat_error("approval cancel"))?;
-        }
-    }
+    // Codex holds the decision once the response is sent, so the request is resolved whatever
+    // the interrupt below does.
     let state = route.lock().map_err(|_| router_state_error())?.clone();
     let event = normalizer.request_event(
         &state,
@@ -630,8 +686,21 @@ pub async fn resolve_codex_approval(
         }),
     )?;
     sink.emit(event).await?;
-    if let Ok(mut state) = route.lock() {
-        state.session_state = ProviderSessionState::Active;
+    if request.decision.kind == ApprovalDecisionKind::Cancel
+        && let (Some(thread_id), Some(turn_id)) = (
+            state.provider_thread_id.clone(),
+            state.turn().provider_turn().map(str::to_string),
+        )
+    {
+        // Best effort: a refused interrupt leaves the turn running, and the person can still
+        // interrupt it from the turn itself.
+        let _ = client
+            .request(
+                "turn/interrupt",
+                json!({ "threadId": thread_id, "turnId": turn_id }),
+                context,
+            )
+            .await;
     }
     Ok(())
 }
@@ -683,9 +752,6 @@ pub async fn resolve_codex_user_input(
         }),
     )?;
     sink.emit(event).await?;
-    if let Ok(mut state) = route.lock() {
-        state.session_state = ProviderSessionState::Active;
-    }
     Ok(())
 }
 
@@ -741,50 +807,140 @@ async fn resolve_provider_cleared_request(
     resources.sink.emit(event).await
 }
 
+/// Ends the session when the app-server stream closes: a stop the driver began reports the
+/// session stopped, and any other close fails it.
 async fn route_closed(resources: &CodexRouterResources) {
-    let expected = resources.expected_shutdown.load(Ordering::Acquire);
-    let event = resources
+    cancel_capacity_retry(resources);
+    if resources.lifecycle.is_stopping() {
+        let event = resources
+            .route
+            .lock()
+            .map_err(|_| router_state_error())
+            .and_then(|state| {
+                session_state_event(
+                    resources,
+                    &state,
+                    ProviderSessionState::Stopped,
+                    "Codex session stopped",
+                )
+            });
+        let _ = emit_events(&resources.sink, event.map(|event| vec![event])).await;
+        return;
+    }
+    if reached_memory_limit(resources.memory_limit.as_ref()).await {
+        let warning = resources
+            .route
+            .lock()
+            .map_err(|_| router_state_error())
+            .and_then(|state| {
+                resources.normalizer.event(
+                    &state,
+                    "transport/memory_limit",
+                    None,
+                    None,
+                    None,
+                    CanonicalEvent::RuntimeWarning(memory_limit_warning()),
+                )
+            });
+        let _ = emit_events(&resources.sink, warning.map(|event| vec![event])).await;
+    }
+    let error = ChatError::new(
+        ChatErrorCode::TransportUnavailable,
+        "Codex app-server stream closed unexpectedly",
+        true,
+    );
+    fail_session(resources, error, "Codex app-server stream closed", |_| {
+        Ok(None)
+    })
+    .await;
+}
+
+fn session_state_event(
+    resources: &CodexRouterResources,
+    state: &CodexRouteState,
+    next: ProviderSessionState,
+    reason: &str,
+) -> ChatResult<CanonicalRuntimeEvent> {
+    resources.normalizer.event(
+        state,
+        "transport/closed",
+        None,
+        None,
+        None,
+        CanonicalEvent::SessionStateChanged(SessionStateChangedEvent {
+            session_id: resources.normalizer.session_id(),
+            previous_state: state.running_session_state(),
+            state: next,
+            reason: Some(reason.to_string()),
+        }),
+    )
+}
+
+/// Ends the session after Codex sent a line over the byte bound: records the protocol error,
+/// marks the session failed, and keeps that error as the terminal error so later commands
+/// report it instead of a generic transport loss.
+async fn route_oversized(resources: &CodexRouterResources, byte_length: usize) {
+    let error = CodexRpcFailure::Oversized.to_chat_error("message");
+    fail_session(
+        resources,
+        error,
+        OVERSIZED_MESSAGE_ERROR,
+        |state: &CodexRouteState| {
+            resources
+                .normalizer
+                .oversized_event(state, byte_length)
+                .map(Some)
+        },
+    )
+    .await;
+}
+
+/// Ends the session after a message could not be routed: reports an unrecoverable error, which
+/// settles the turn and its work assignment, marks the session failed, and keeps the error as
+/// the terminal error so later commands report why.
+async fn route_failed(resources: &CodexRouterResources, error: ChatError) {
+    let reason = error.message.clone();
+    let lead_error = error.clone();
+    fail_session(resources, error, &reason, |state: &CodexRouteState| {
+        resources
+            .normalizer
+            .route_failed_event(state, &lead_error)
+            .map(Some)
+    })
+    .await;
+}
+
+/// The one fail transition of a live Codex session.
+///
+/// Only the first failure of a running session acts; a failure while the driver stops the
+/// session is the stop's own consequence. The winner cancels the armed capacity retry, emits
+/// `lead` when there is one and then the failed session state with `reason`, and stops the
+/// app-server so it does not outlive the session. `error` stays the session's failure, unless
+/// the emit fails, since the timeline then never learned of the failure.
+async fn fail_session(
+    resources: &CodexRouterResources,
+    error: ChatError,
+    reason: &str,
+    lead: impl FnOnce(&CodexRouteState) -> ChatResult<Option<CanonicalRuntimeEvent>>,
+) {
+    if !resources.lifecycle.fail(error) {
+        return;
+    }
+    cancel_capacity_retry(resources);
+    let events = resources
         .route
         .lock()
         .map_err(|_| router_state_error())
-        .and_then(|mut state| {
-            let previous = state.session_state;
-            state.session_state = if expected {
-                ProviderSessionState::Stopped
-            } else {
-                ProviderSessionState::Failed
-            };
-            resources.normalizer.event(
-                &state,
-                "transport/closed",
-                None,
-                None,
-                None,
-                CanonicalEvent::SessionStateChanged(SessionStateChangedEvent {
-                    session_id: resources.normalizer.session_id(),
-                    previous_state: previous,
-                    state: state.session_state,
-                    reason: Some(if expected {
-                        "Codex session stopped".to_string()
-                    } else {
-                        "Codex app-server stream closed".to_string()
-                    }),
-                }),
-            )
+        .and_then(|state| {
+            let lead = lead(&state)?;
+            let failed =
+                session_state_event(resources, &state, ProviderSessionState::Failed, reason)?;
+            Ok(lead.into_iter().chain([failed]).collect())
         });
-    let result = emit_events(&resources.sink, event.map(|event| vec![event])).await;
-    if !expected {
-        let error = result.err().unwrap_or_else(|| {
-            ChatError::new(
-                ChatErrorCode::TransportUnavailable,
-                "Codex app-server stream closed unexpectedly",
-                true,
-            )
-        });
-        if let Ok(mut terminal) = resources.terminal_error.lock() {
-            *terminal = Some(error);
-        }
+    if let Err(emit_error) = emit_events(&resources.sink, events).await {
+        resources.lifecycle.replace_failure(emit_error);
     }
+    let _ = resources.kill.kill(SESSION_FAILURE_FORCE_STOP).await;
 }
 
 fn take_pending(
@@ -882,6 +1038,7 @@ fn redacted_answers(
             } else {
                 answer.free_form_text.clone()
             },
+            attachment_ids: answer.attachment_ids.clone(),
         })
         .collect()
 }

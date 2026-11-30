@@ -16,7 +16,7 @@ use ganbaru_sync::{SpaceContext, local};
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DeviceKind, RecoverySeed, SignedCharter,
 };
-use ganbaru_sync_contracts::{DevicePublicKey, VersionVector};
+use ganbaru_sync_contracts::{DevicePublicKey, SpaceId, VersionVector};
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::assets::ContentAddressedStore;
 use ganbaru_sync_replica::authority::Enrollment;
@@ -216,7 +216,9 @@ async fn hub_vault(
         .await
         .expect("found hub space");
     let mut writer = create_writer(
-        &SyncFiles::new(directory.join("sync"), VAULT_ID).expect("hub sync files"),
+        &SyncFiles::new(directory.join("sync"), VAULT_ID)
+            .expect("hub sync files")
+            .space(&SpaceId::personal(VAULT_ID)),
         &FileKeyStore::new(
             directory.join("keys"),
             crate::sync::key_protection::test_wrapper(),
@@ -396,7 +398,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     .expect("the priming pass finishes")
     .expect("priming headless pass");
     assert_eq!(
-        priming.status.state,
+        priming.status.state(),
         SyncState::Idle,
         "{:?}",
         priming.status
@@ -411,7 +413,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     .expect("headless pass");
 
     assert!(!pass.delegated, "no runtime was live");
-    assert_eq!(pass.status.state, SyncState::Idle, "{:?}", pass.status);
+    assert_eq!(pass.status.state(), SyncState::Idle, "{:?}", pass.status);
     let phone_registry = DatabasePoolRegistry::default();
     let phone_pool = phone_registry
         .connect_path_read_only(&phone_database)
@@ -561,8 +563,8 @@ async fn a_failed_apply_still_runs_proposal_actions() {
         matches!(answer, Ok(AuthorityAnswer::Proposed)),
         "{answer:?}"
     );
-    assert_eq!(status.state, SyncState::Error, "{status:?}");
-    let error = status.last_error.expect("the pass reports the failure");
+    assert_eq!(status.state(), SyncState::Error, "{status:?}");
+    let error = status.last_error().expect("the pass reports the failure");
     assert!(error.contains("apply sync operations"), "{error}");
     drop(hub_pool);
     hub_registry.close_all().await.expect("close hub pools");
@@ -667,7 +669,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         .await
         .unwrap_or_else(|_| panic!("{label} finishes"))
         .unwrap_or_else(|error| panic!("{label}: {error}"));
-        assert_eq!(pass.status.state, SyncState::Idle, "{:?}", pass.status);
+        assert_eq!(pass.status.state(), SyncState::Idle, "{:?}", pass.status);
     }
     let hub_ops = count_rows(&hub_pool, "SELECT COUNT(*) FROM sync_ops").await;
     assert!(hub_ops > 1, "the linked passes pushed the phone writer");
@@ -694,8 +696,9 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let recovery =
         authority::recovery_admin(&view, &RecoverySeed::from_bytes(RECOVERY_SEED).kit_code())
             .expect("the kit recovers the vault");
-    let laptop_files =
-        SyncFiles::new(laptop_directory.path().join("sync"), VAULT_ID).expect("laptop files");
+    let laptop_files = SyncFiles::new(laptop_directory.path().join("sync"), VAULT_ID)
+        .expect("laptop files")
+        .space(&SpaceId::personal(VAULT_ID));
     let mut laptop_outbox = ganbaru_sync_replica::outbox::Outbox::load(&laptop_files.outbox_path())
         .expect("laptop outbox");
     let mut laptop_writer = create_writer(
@@ -769,7 +772,10 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     phone_registry.close_all().await.expect("close phone pools");
     let mut hub_stable = VersionVector::new();
     hub_stable.set(hub_space.writer.id(), 1);
-    stability.publish(VAULT_ID, hub_stable);
+    stability.publish(
+        ganbaru_sync_contracts::SpaceId::personal(VAULT_ID),
+        hub_stable,
+    );
     let hub_envelopes = count_rows(&hub_pool, "SELECT COUNT(*) FROM sync_auth_envelopes").await;
 
     let host = open_host();
@@ -829,7 +835,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         "the phone took no stable vector from the removed coordinator"
     );
     assert_eq!(
-        pass.status.last_error_code,
+        pass.status.last_error_code(),
         Some(SyncErrorCode::CoordinatorRemoved),
         "{:?}",
         pass.status
@@ -843,7 +849,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let answer = removed_hub
         .respond(ganbaru_handoff::protocol::ControlMessage::SyncHello {
             protocol_version: ganbaru_handoff::protocol::PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: PHONE_DEVICE.to_string(),
             manifest_version: engine.manifest().version,
             stored: Vec::new(),
@@ -890,7 +896,7 @@ async fn headless_pass_waits_for_the_pass_gate() {
         .expect("headless pass");
     assert!(!pass.delegated);
     assert_eq!(
-        pass.status.state,
+        pass.status.state(),
         SyncState::Error,
         "a device without an active vault reports why it cannot sync"
     );
@@ -1094,12 +1100,12 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         VAULT_ID,
         &device_reference,
     );
-    let lost_writer = seal_vault_key(
+    let lost_root = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
         "sync",
         VAULT_ID,
-        &format!("writer-key:{VAULT_ID}:0a1b"),
+        &format!("device-root:{VAULT_ID}"),
     );
     let lost_person = seal_vault_key(
         wrapper.as_ref(),
@@ -1144,7 +1150,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         host.pairing().unlink_reason().expect("reason"),
         Some(crate::vault::handoff::pairing::UnlinkReason::KeyProtectionLost)
     );
-    assert!(!lost_device.exists() && !lost_writer.exists() && !lost_person.exists());
+    assert!(!lost_device.exists() && !lost_root.exists() && !lost_person.exists());
     assert!(other_vault.exists(), "another vault keeps its keys");
     assert!(wrapper.has_key(&vault_keys_alias("vault-2")));
 }

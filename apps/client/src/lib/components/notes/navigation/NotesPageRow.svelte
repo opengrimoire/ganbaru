@@ -47,6 +47,8 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
+  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
@@ -72,6 +74,7 @@
     onToggleFavorite,
     onCreateChild,
     onDuplicate,
+    onShare = undefined,
     moveTargets,
     onRequestMoveTargets = undefined,
     onMove,
@@ -113,6 +116,8 @@
     onToggleFavorite: (favorited: boolean) => void;
     onCreateChild: () => void;
     onDuplicate: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     moveTargets: NotesPageMoveTarget[];
     onRequestMoveTargets?: () => void | Promise<void>;
     onMove: (parent: NotesParent) => void;
@@ -128,6 +133,7 @@
     onBlockDragOver?: (pageId: string, event: DragEvent) => void;
     onBlockDragLeave?: (pageId: string, event: DragEvent) => void;
     onBlockDrop?: (pageId: string, event: DragEvent) => void;
+    /** Read-only rows keep a menu with only Open in new tab and Share, when either is given. */
     readOnly?: boolean;
     showDisclosure?: boolean;
     highlightRequestId?: number;
@@ -149,12 +155,15 @@
   const maximumScrollObservationFrames = 90;
   let editing = $state(false);
   let menuOpen = $state(false);
+  const hasMenu = $derived(!readOnly || Boolean(onOpenInNewTab || onShare));
   let menuStyle = $state("");
   let moveMenuOpen = $state(false);
   let folderMoveMenuOpen = $state(false);
   let titleDraft = $state("");
   let renameHistory = $state(createInlineRenameHistory(""));
   let pendingTitle = $state<string | null>(null);
+  /** Names the latest rename; an earlier rename that settles later leaves the newer pending title and draft alone. */
+  let renameRequest: symbol | null = null;
   let highlightPulseActive = $state(false);
   let highlightRequestInitialized = false;
   let handledHighlightRequestId = 0;
@@ -380,7 +389,7 @@
   }
 
   function openContextMenu(event: MouseEvent): void {
-    if (readOnly || editing) return;
+    if (!hasMenu || editing) return;
     if (event.target instanceof Element && event.target.closest("[data-app-floating-surface]")) {
       return;
     }
@@ -403,15 +412,17 @@
     menuOpen = false;
     titleDraft = title;
     if (title === editableTitle) return;
+    const request = Symbol("page rename");
+    renameRequest = request;
     pendingTitle = title;
-    void Promise.resolve(onRename(title)).then((renamed) => {
-      if (renamed !== false) return;
+    const settle = (renamed: boolean): void => {
+      if (renameRequest !== request) return;
+      renameRequest = null;
+      if (renamed) return;
       pendingTitle = null;
-      titleDraft = previousTitle;
-    }).catch(() => {
-      pendingTitle = null;
-      titleDraft = previousTitle;
-    });
+      if (!editing) titleDraft = previousTitle;
+    };
+    void Promise.resolve(onRename(title)).then((renamed) => settle(renamed !== false), () => settle(false));
   }
 
   function beginRename(): void {
@@ -535,7 +546,7 @@
     </div>
   {:else}
     <div
-      class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md text-foreground ${readOnly ? "pr-1" : ""} ${showDisclosure ? "" : "pl-2"}`}
+      class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md text-foreground ${hasMenu ? "" : "pr-1"} ${showDisclosure ? "" : "pl-2"}`}
       class:explorer-selected={selected}
     >
       {#if showDisclosure}
@@ -582,6 +593,7 @@
           />
         {/if}
         <span class="min-w-0 flex-1 truncate" use:overflowTooltip={title}>{title}</span>
+        <SharedBadge scope={{ kind: "notes_page", rootKey: page.id }} />
         {#if parentStatus}
           <TriangleAlert
             class="size-3.5 shrink-0 text-destructive"
@@ -590,12 +602,12 @@
           />
         {/if}
       </button>
-      {#if favorited || !readOnly}
+      {#if favorited || hasMenu}
         <span class="explorer-row-trailing">
           {#if favorited}
             <ExplorerRowStar />
           {/if}
-          {#if !readOnly}
+          {#if hasMenu}
             <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("notes.pageActions")}: ${title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={menuOpen} onclick={openActionMenu}><EllipsisVertical size={14} /></button>
           {/if}
         </span>
@@ -631,6 +643,7 @@
             <span>{t("titleBar.tab.openInNewTab")}</span>
           </button>
         {/if}
+        {#if !readOnly}
         <button
           class="menu-item"
           type="button"
@@ -675,6 +688,17 @@
           <Copy />
           <span>{t("notes.duplicatePage")}</span>
         </button>
+        {/if}
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_page", rootKey: page.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
+        {#if !readOnly}
         <button
           class="menu-item"
           type="button"
@@ -782,6 +806,7 @@
           <Trash2 />
           <span>{t("notes.moveToTrash")}</span>
         </button>
+        {/if}
       </div>
     </div>
   {/if}

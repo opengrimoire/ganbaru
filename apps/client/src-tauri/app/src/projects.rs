@@ -6,6 +6,7 @@ pub(crate) mod conflicts;
 pub(crate) mod custom_fields;
 pub(crate) mod dependency_cascade;
 pub(crate) mod emojis;
+pub(crate) mod guard;
 pub(crate) mod icons;
 pub(crate) mod preferences;
 pub(crate) mod project_commands;
@@ -14,6 +15,7 @@ pub(crate) mod reorder;
 pub(crate) mod structure_commands;
 pub(crate) mod task_bulk;
 pub(crate) mod task_commands;
+pub(crate) mod task_copy;
 pub(crate) mod views;
 #[cfg(desktop)]
 pub(crate) mod working_folders;

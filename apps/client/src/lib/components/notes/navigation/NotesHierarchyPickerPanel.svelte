@@ -22,6 +22,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import {
     notesArchivedParentPageIds,
     notesHierarchyArchivedChildren,
@@ -121,7 +122,7 @@
   let search = $state("");
   let isCreatingFolder = $state(false);
   let folderDraft = $state("");
-  let folderCreationError = $state<string | null>(null);
+  let folderCreationError = $state<NotesFailure | null>(null);
   let folderInput = $state<HTMLInputElement | null>(null);
   let activeNodeKey = $state<string | null>(null);
   let activeNodeAnchor = $state<HTMLElement | null>(null);
@@ -134,8 +135,9 @@
   let scrollElement = $state<HTMLElement | undefined>();
   let views = $state<NotesDatabaseView[]>([]);
   let isLoadingViews = $state(false);
-  let viewError = $state<string | null>(null);
-  let navigationError = $state<string | null>(null);
+  let viewError = $state<NotesFailure | null>(null);
+  /** A failed open or restore, kept with the level it happened on so another level shows its own rows. */
+  let navigationError = $state.raw<{ parentKey: string; failure: NotesFailure } | null>(null);
   let viewRetryCount = $state(0);
   let childMeasuredItemCount = $state<number | null>(null);
   let mobileParent = $state<NotesHierarchyParent>(untrack(() => parent));
@@ -144,6 +146,13 @@
   const requestedPageIds = new Set<string>();
 
   const effectiveParent = $derived(mobileLayout ? mobileParent : parent);
+  const effectiveParentKey = $derived(parentKey(effectiveParent));
+  const shownNavigationError = $derived(navigationError?.parentKey === effectiveParentKey ? navigationError.failure : null);
+  $effect(() => {
+    const key = effectiveParentKey;
+    // Leaving a level dismisses its failure, so returning to it lists its rows again.
+    untrack(() => { if (navigationError && navigationError.parentKey !== key) navigationError = null; });
+  });
 
   const projectPages = $derived.by(() => notesPagesForProject(notes.allPages, projectId));
   const projectFolders = $derived.by(() => notesFoldersForProject(notes.folders, projectId));
@@ -273,12 +282,13 @@
 
   /** Archived notes cannot open as they are, so selecting one restores it and opens it. */
   async function restoreArchivedPage(pageId: string): Promise<void> {
+    const parentKeyAtStart = effectiveParentKey;
     navigationError = null;
     try {
       await notes.unarchivePage(pageId);
       await onPageSelected();
     } catch (error: unknown) {
-      navigationError = error instanceof Error ? error.message : String(error);
+      failNavigation(parentKeyAtStart, notesFailure(error, t("notes.archivedNoteRestoreFailed")));
     }
   }
 
@@ -312,6 +322,16 @@
     if (node.kind === "folder") return { kind: "folder", id: node.folder.id };
     if (node.kind === "page") return { kind: "page", id: node.page.id };
     return { kind: "database", id: node.database.id };
+  }
+
+  /** Identifies a hierarchy level, so a failure stays with the level it happened on. */
+  function parentKey(level: NotesHierarchyParent): string {
+    return level.kind === "root" ? "root" : `${level.kind}:${level.id}`;
+  }
+
+  /** Records a failure for the level the action started on. */
+  function failNavigation(levelKey: string, failure: NotesFailure): void {
+    navigationError = { parentKey: levelKey, failure };
   }
 
   function nodeTitle(node: NotesHierarchyPickerNode): string {
@@ -389,6 +409,7 @@
 
   /** Open a database shell or preselect a saved view without adding a view destination. */
   async function selectNode(node: NotesHierarchyPickerNode): Promise<void> {
+    const parentKeyAtStart = effectiveParentKey;
     navigationError = null;
     try {
       if (node.kind === "page") await selectPage(node.page.id);
@@ -398,10 +419,10 @@
           ...(node.kind === "view" ? { viewId: node.view.id } : {}),
         });
         if (opened) await onPageSelected();
-        else navigationError = t("notes.databaseUnavailable");
+        else failNavigation(parentKeyAtStart, { message: t("notes.databaseUnavailable"), detail: undefined });
       }
     } catch (error: unknown) {
-      navigationError = error instanceof Error ? error.message : String(error);
+      failNavigation(parentKeyAtStart, notesFailure(error, t("notes.pageOpenFailed")));
     }
   }
 
@@ -476,7 +497,7 @@
       isCreatingFolder = false;
       folderDraft = "";
     } catch (error) {
-      folderCreationError = error instanceof Error ? error.message : String(error);
+      folderCreationError = notesFailure(error, t("notes.folderActionFailed"));
     }
   }
 
@@ -498,7 +519,7 @@
     void untrack(() => notesDatabaseSession.load(resource, () => listNotesDatabaseViews(database.id))).then((loaded) => {
       if (!cancelled) views = loaded;
     }).catch((error: unknown) => {
-      if (!cancelled) viewError = error instanceof Error ? error.message : String(error);
+      if (!cancelled) viewError = notesFailure(error, t("notes.databaseViewsLoadFailed"));
     }).finally(() => { if (!cancelled) isLoadingViews = false; });
     return () => { cancelled = true; };
   });
@@ -644,12 +665,12 @@
   {/if}
   <div class="relative flex min-h-0 flex-auto flex-col">
     <div bind:this={scrollElement} use:scrollEdgeFadeAction class={cn("hide-scrollbar min-h-0 flex-auto overflow-y-auto", mobileLayout ? "overscroll-contain px-2 py-2" : "surface-floating-body")}>
-      {#if navigationError || viewError}
-        <Notice class="px-3 py-2" message={navigationError ?? viewError ?? ""} onRetry={viewError ? () => { viewRetryCount += 1; } : undefined} />
+      {#if shownNavigationError || viewError}
+        <Notice class="px-3 py-2" message={(shownNavigationError ?? viewError)?.message ?? ""} copy={(shownNavigationError ?? viewError)?.detail} onRetry={viewError ? () => { viewRetryCount += 1; } : undefined} />
       {:else if isLoadingViews || (notes.loading && projectPages.length === 0 && projectFolders.length === 0)}
         <Loading layout="rows" rows={3} label={t("notes.loading")} />
       {:else if notes.loadError}
-        <Notice class="px-3 py-2" message={t("notes.loadFailed", notes.loadError)} copy={notes.loadError} onRetry={() => notes.load()} />
+        <Notice class="px-3 py-2" message={t("notes.loadFailed")} copy={notes.loadError} onRetry={() => notes.load()} />
       {:else if rowCount === 0}
         {@render ArchiveErrorNotice()}
         <div class="px-3 py-2 text-popover-foreground/60">
@@ -816,7 +837,7 @@
       </div>
     {/if}
     {#if folderCreationError}
-      <Notice class="px-1 pt-1 text-panel-detail" message={t("notes.folderActionFailed", folderCreationError)} copy={folderCreationError} />
+      <Notice class="px-1 pt-1 text-panel-detail" message={folderCreationError.message} copy={folderCreationError.detail} />
     {/if}
   </div>
   {/if}
@@ -850,7 +871,7 @@
 
 {#snippet ArchiveErrorNotice()}
   {#if notes.showArchivedInPickers && notes.pickerArchiveError}
-    <Notice class="px-3 py-2" message={t("notes.archivedNotesLoadFailed", notes.pickerArchiveError)} copy={notes.pickerArchiveError} onRetry={() => notes.reloadPickerArchivedPages()} />
+    <Notice class="px-3 py-2" message={t("notes.archivedNotesLoadFailed")} copy={notes.pickerArchiveError} onRetry={() => notes.reloadPickerArchivedPages()} />
   {/if}
 {/snippet}
 

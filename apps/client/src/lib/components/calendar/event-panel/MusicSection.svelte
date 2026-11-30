@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { eventPanelSectionSlide } from "./section-motion";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import MusicPlaylistSelect from "$lib/components/music/MusicPlaylistSelect.svelte";
   import MusicSoundSelect from "$lib/components/music/soundscape/MusicSoundSelect.svelte";
@@ -51,6 +51,7 @@
     onExpand: () => void;
     onRetry: () => void;
   } = $props();
+  const sectionSlide = eventPanelSectionSlide();
 
   const { t } = getLocalization();
   const soundscape = getSoundscapeStore();
@@ -126,7 +127,7 @@
     <button onclick={toggle}
       aria-label={t("calendar.eventPanel.music")}
       aria-pressed={enabled}
-      class="flex w-10 shrink-0 items-center justify-center
+      class="section-toggle flex w-10 shrink-0 items-center justify-center
         {enabled ? 'bg-black/3 text-foreground dark:bg-black/30' : 'text-muted-foreground/50'}">
       <Music size={14} />
     </button>
@@ -138,10 +139,10 @@
     </button>
   </div>
   {#if expanded}
-    <div transition:slide={{ duration: 180, easing: cubicOut }} data-section="music" class="music-body py-2.5 pl-1" style="background-color: var(--panel-bg);">
+    <div transition:slide={sectionSlide()} data-section="music" class="music-body py-2.5 pl-1" style="background-color: var(--panel-bg);">
       <div class={phaseColumns ? "music-grid phase-columns" : "music-grid"}>
         {#if error}
-          <Notice class="col-span-full px-1 text-[0.65rem]" message={error} {onRetry} />
+          <Notice class="col-span-full px-1 text-[0.65rem]" message={t("calendar.eventPanel.musicLoadFailed")} copy={error} {onRetry} />
         {/if}
         {#each rows as row (row.phase)}
           <span class="music-label truncate text-[0.8rem] text-foreground">{row.label}</span>

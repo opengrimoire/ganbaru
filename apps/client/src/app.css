@@ -166,9 +166,13 @@
   --input: rgba(0, 0, 20, 0.08);
   --ring: #8C8C98;
   --selection-background: rgba(37, 99, 235, 0.28);
-  --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
-  --app-scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 36%, transparent);
-  --app-scrollbar-size: 8px;
+  /* Matches the Android selection handle drawables in src-tauri/gen/android/app/src/main/res/values/colors.xml. */
+  --selection-handle: #3B82F6;
+  /* Native and hand-drawn scrollbars share the theme-derived Calendar thumb; floating and dialog surfaces mix their own in ui-foundations.css. */
+  --app-scrollbar-thumb: var(--cal-scrollbar-thumb);
+  --app-scrollbar-thumb-hover: var(--cal-scrollbar-thumb-hover);
+  --app-scrollbar-native-size: 8px;
+  --app-scrollbar-size: var(--app-scrollbar-native-size);
 
   /* Frame / contour (titlebar) */
   --sidebar: #EEEEF1;
@@ -192,6 +196,7 @@
   /* Action semantics (light) */
   --action-confirm: #059669;
   --action-confirm-foreground: #FFFFFF;
+  --action-confirm-signal: #007E52;
   --action-danger-armed: #B91C1C;
   --action-danger-armed-foreground: #FFFFFF;
 
@@ -218,8 +223,11 @@
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
   --keyboard-inset: 0px;
+  --page-keyboard-inset: 0px;
+  --keyboard-surface-height: 100vh;
   --visual-viewport-width: 100vw;
   --visual-viewport-height: 100vh;
+  --visual-viewport-full-height: 100vh;
   --visual-viewport-offset-top: 0px;
   --visual-viewport-offset-left: 0px;
   --mobile-topbar-h: 48px;
@@ -232,6 +240,16 @@
   --mobile-chrome-inset: 0.25rem;
   /* Diameter of the round pressed and open highlight inside a chrome column. */
   --mobile-chrome-highlight: 2rem;
+}
+
+/* Touch layouts raise collection rows to the 44px target that their header menu triggers already use. These stay outside the layers so they win over the default above. */
+html[data-shell="mobile"] {
+  --collection-table-row-height: 2.75rem;
+}
+@media (any-pointer: coarse) and (any-hover: none) {
+  :root {
+    --collection-table-row-height: 2.75rem;
+  }
 }
 
 svg.lucide:not(.app-title-bar *, .explorer-sidebar *) {
@@ -291,6 +309,7 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   /* Action semantics (dark) */
   --action-confirm: #065F46;
   --action-confirm-foreground: #D1FAE5;
+  --action-confirm-signal: #12A57C;
   --action-danger-armed: #991B1B;
   --action-danger-armed-foreground: #FFFFFF;
 
@@ -362,6 +381,7 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   --color-form-indicator: var(--form-indicator);
   --color-action-confirm: var(--action-confirm);
   --color-action-confirm-foreground: var(--action-confirm-foreground);
+  --color-action-confirm-signal: var(--action-confirm-signal);
   --color-action-danger-armed: var(--action-danger-armed);
   --color-action-danger-armed-foreground: var(--action-danger-armed-foreground);
   --color-status-accepted: var(--status-accepted);
@@ -480,28 +500,22 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   html[data-shell="mobile"] body {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    background: var(--background);
+    background: var(--cal-bg);
   }
   html[data-shell="mobile"] {
     --titlebar-h: var(--mobile-topbar-h);
     --toolbar-h: 56px;
-    --collection-table-row-height: 2.75rem;
   }
   .mobile-viewport-height {
-    height: 100%;
+    height: calc(100% - var(--page-keyboard-inset));
   }
   @supports (height: 100dvh) {
     .mobile-viewport-height {
-      height: 100dvh;
-    }
-  }
-  @media (any-pointer: coarse) and (any-hover: none) {
-    :root {
-      --collection-table-row-height: 2.75rem;
+      height: calc(100dvh - var(--page-keyboard-inset));
     }
   }
   html[data-shell="mobile"] :where(button, a, input, select, textarea) {
-    scroll-margin-bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom));
+    scroll-margin-bottom: var(--safe-area-bottom);
   }
   ::selection {
     color: inherit;
@@ -517,6 +531,41 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   html[data-theme-switching="true"] *::after {
     transition: none !important;
   }
+}
+
+/*
+ * The modal surface holding focus follows the soft keyboard while the page and dialogs behind it keep their size. A
+ * surface that fills the screen lifts its bottom edge above the keyboard; any other surface keeps its size and moves
+ * up only when the keyboard would cover it.
+ * These rules stay outside the layers so they win over positioning utilities such as inset-0; inline styles still win.
+ */
+html[data-shell="mobile"] [data-keyboard-surface="lift"] {
+  --visual-viewport-height: var(--keyboard-surface-height);
+  bottom: var(--keyboard-inset);
+}
+html[data-shell="mobile"] [data-keyboard-surface="shift"] {
+  translate: 0 calc(-1 * var(--keyboard-shift, 0px));
+}
+
+/*
+ * The mobile shell shows no native scrollbars and reserves no space for them; the scroll edge fade signals vertical
+ * overflow instead (see installMobileScrollFades), with the bottom fade at twice the desktop size so it reads on a
+ * phone. The rules win over component stylesheets that style their own bars.
+ */
+html[data-shell="mobile"] {
+  --app-scrollbar-size: 0px;
+  --scroll-fade-bottom-size: 3rem;
+}
+html[data-shell="mobile"] .explorer-list {
+  --explorer-list-scrollbar-gap: 0px;
+}
+html[data-shell="mobile"] * {
+  scrollbar-width: none !important;
+}
+html[data-shell="mobile"] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 @layer utilities {
@@ -701,21 +750,41 @@ html[data-hover-suppressed] .content-panel * {
   display: none;
 }
 
-/* Scroll containers using the scroll edge fade action fade the edges that have more content beyond them. */
+/*
+ * Scroll containers using the scroll edge fade action fade the edges that have more content beyond them. Each fade is
+ * as long as the distance left to scroll toward its edge, up to its full size, so it eases in and out with the scroll
+ * position. The distances are registered as non-inherited so writing them on every scroll frame restyles only the
+ * container.
+ */
+@property --scroll-fade-top-distance {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-bottom-distance {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 :root {
   --scroll-fade-size: 1.5rem;
+  --scroll-fade-bottom-size: var(--scroll-fade-size);
 }
-[data-scroll-fade="top"] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black);
-  mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black);
-}
-[data-scroll-fade="bottom"] {
-  -webkit-mask-image: linear-gradient(to bottom, black, black calc(100% - var(--scroll-fade-size)), transparent);
-  mask-image: linear-gradient(to bottom, black, black calc(100% - var(--scroll-fade-size)), transparent);
-}
-[data-scroll-fade="both"] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black calc(100% - var(--scroll-fade-size)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black calc(100% - var(--scroll-fade-size)), transparent);
+[data-scroll-fade] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black min(var(--scroll-fade-size), var(--scroll-fade-top-distance, 0px)),
+    black calc(100% - min(var(--scroll-fade-bottom-size), var(--scroll-fade-bottom-distance, 0px))),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black min(var(--scroll-fade-size), var(--scroll-fade-top-distance, 0px)),
+    black calc(100% - min(var(--scroll-fade-bottom-size), var(--scroll-fade-bottom-distance, 0px))),
+    transparent
+  );
 }
 
 /*

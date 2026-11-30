@@ -3,7 +3,12 @@ import { mount, unmount } from "svelte";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "$lib/vault/config";
 import { listenSyncApplied } from "$lib/api/sync";
 import { startProfileImageFileSync } from "$lib/stores/profile-image-files.svelte";
-import { getActiveVaultInfo } from "$lib/vault/state";
+import {
+  formatVaultError,
+  getActiveVaultInfo,
+  isLostVaultDatabaseError,
+  type VaultInfo,
+} from "$lib/vault/state";
 import {
   getLocalization,
   initializeLocalizationFromConfig,
@@ -15,11 +20,15 @@ import {
 } from "$lib/i18n/pre-vault-language";
 import { applyPlatformProfileToDocument } from "$lib/platform";
 import { installModalKeyboardRouter } from "$lib/modal-focus";
+import { installMobileScrollFades } from "$lib/utils/mobile-scroll-fade";
 import { hydrateUserThemes } from "$lib/stores/theme.svelte";
 
 (globalThis as unknown as { Temporal: typeof Temporal }).Temporal = Temporal;
 applyPlatformProfileToDocument();
 installModalKeyboardRouter();
+installMobileScrollFades();
+/** Starts system bar inset tracking before any screen mounts; the store loads in the chunk the app shell shares. */
+const viewportTracking = import("$lib/stores/viewport.svelte").then((viewport) => viewport.initializeViewportTracking());
 
 type MountedRoot = ReturnType<typeof mount>;
 type MobileAppComponent = typeof import("./MobileApp.svelte").default;
@@ -46,14 +55,23 @@ async function applyPreVaultLanguagePreference(): Promise<void> {
   clearPreVaultLanguagePreference(storage);
 }
 
-async function mountMobileVaultError(message: string) {
+/**
+ * Mounts the startup error for a vault that could not open. Android keeps its one vault in private storage, so a
+ * vault whose database is gone recovers by restoring one of its rollback copies in place or a backup file, which
+ * replaces it as another vault and keeps its folder; nothing is removed.
+ */
+async function mountMobileVaultError(error: unknown) {
   const { default: MobileVaultErrorView } = await import(
     "$lib/components/mobile/MobileVaultErrorView.svelte"
   );
+  const lostDatabase = isLostVaultDatabaseError(error);
   return mount(MobileVaultErrorView, {
     target: document.getElementById("app")!,
     props: {
-      message,
+      message: lostDatabase
+        ? getLocalization().t("dataFolderError.lostDatabaseMobile")
+        : formatVaultError(error, "startup"),
+      offerRollbacks: lostDatabase,
       onRetry: () => window.location.reload(),
     },
   });
@@ -67,29 +85,29 @@ async function mountMobileVaultSetup(initialError: string | null) {
     target: document.getElementById("app")!,
     props: {
       initialError,
-      onReady: () => window.location.reload(),
+      onReady: (info: VaultInfo) => {
+        void import("$lib/vault/welcome-tour")
+          .then(({ markWelcomeTourPending }) => markWelcomeTourPending(safeStorage(), info.vaultId))
+          .catch((error: unknown) => console.warn("Could not schedule the welcome tour:", error))
+          .finally(() => window.location.reload());
+      },
     },
   });
 }
 
-async function mountMobileFocusOnboarding() {
-  const { default: MobileFocusOnboarding } = await import(
-    "$lib/components/mobile/MobileFocusOnboarding.svelte"
-  );
-  return mount(MobileFocusOnboarding, {
-    target: document.getElementById("app")!,
-    props: {
-      onComplete: () => window.location.reload(),
-    },
-  });
-}
-
-async function mountMobileVaultHandoffOnboarding(vaultId: string) {
+/**
+ * Mounts the onboarding that follows vault setup, the linking screen, the feature tour, and then the access review,
+ * whichever of them is still pending, and opens the app in place once it finishes.
+ */
+async function mountMobileSetupOnboarding(
+  vaultId: string,
+  pending: { tourPending: boolean; accessPending: boolean; linkingPending: boolean },
+) {
   const target = document.getElementById("app")!;
   const mobileAppModulePromise = import("./MobileApp.svelte");
   void mobileAppModulePromise.catch(() => undefined);
-  const { default: MobileVaultHandoffOnboarding } = await import(
-    "$lib/components/mobile/MobileVaultHandoffOnboarding.svelte"
+  const { default: MobileSetupOnboarding } = await import(
+    "$lib/components/mobile/MobileSetupOnboarding.svelte"
   );
   let onboardingView: MountedRoot;
   let transitionPromise: Promise<void> | null = null;
@@ -106,11 +124,11 @@ async function mountMobileVaultHandoffOnboarding(vaultId: string) {
       });
     return transitionPromise;
   };
-  onboardingView = mount(MobileVaultHandoffOnboarding, {
+  onboardingView = mount(MobileSetupOnboarding, {
     target,
     props: {
       vaultId,
-      bootstrapReplicaOnLink: true,
+      ...pending,
       onComplete: openApp,
     },
   });
@@ -118,6 +136,7 @@ async function mountMobileVaultHandoffOnboarding(vaultId: string) {
 }
 
 const appPromise = (async () => {
+  await viewportTracking;
   const preVaultPreference = readPreVaultLanguagePreference(safeStorage());
   await getLocalization().setLanguagePreference(
     preVaultPreference ?? DEFAULT_LANGUAGE_PREFERENCE,
@@ -136,18 +155,19 @@ const appPromise = (async () => {
     const { mobileFocusOnboardingCompleted } = await import(
       "$lib/scheduling/mobile-background-execution"
     );
-    if (!mobileFocusOnboardingCompleted(safeStorage())) {
-      return mountMobileFocusOnboarding();
-    }
     const { vaultHandoffOnboardingCompleted } = await import(
       "$lib/vault/handoff-onboarding"
     );
-    if (!vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId)) {
-      return mountMobileVaultHandoffOnboarding(activeVault.vaultId);
+    const { welcomeTourPending } = await import("$lib/vault/welcome-tour");
+    const tourPending = welcomeTourPending(safeStorage(), activeVault.vaultId);
+    const accessPending = !mobileFocusOnboardingCompleted(safeStorage());
+    const linkingPending = !vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId);
+    if (tourPending || accessPending || linkingPending) {
+      return mountMobileSetupOnboarding(activeVault.vaultId, { tourPending, accessPending, linkingPending });
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return mountMobileVaultError(message);
+    console.error("Could not load the active vault:", error);
+    return mountMobileVaultError(error);
   }
 
   const { default: MobileApp } = await import("./MobileApp.svelte");

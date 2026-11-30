@@ -10,6 +10,7 @@
   import ProfileImageCropDialog from "$lib/components/profile/ProfileImageCropDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
   import type { EventColor } from "$lib/calendar/types";
   import {
     PROFILE_IMAGE_DEFAULT_CROP,
@@ -68,7 +69,6 @@
   let saving = $state(false);
   let savingImage = $state(false);
   let saveError = $state<string | null>(null);
-  let saved = $state(false);
 
   const normalizedDisplayName = $derived(normalizeProfileDisplayName(draftDisplayName));
   const normalizedFullName = $derived(normalizeProfileFullName(draftFullName));
@@ -128,7 +128,6 @@
 
   async function saveIdentity(): Promise<void> {
     saveError = null;
-    saved = false;
     const displayName = normalizeProfileDisplayName(draftDisplayName);
     if (!displayName.ok) {
       saveError = displayName.reason === "too_long"
@@ -162,9 +161,9 @@
       draftDisplayName = displayName.value;
       draftFullName = fullName.value;
       if (pictureChanged) await savePicture();
-      saved = true;
     } catch (error) {
-      saveError = error instanceof Error ? error.message : String(error);
+      console.warn("Profile could not be saved:", error);
+      saveError = userErrorMessage(error, t("settings.profileIdentity.saveFailed"));
     } finally {
       saving = false;
     }
@@ -177,7 +176,7 @@
       ? preferences.setProfileImageCrop(draftImageCrop)
       : preferences.setProfileImage(draftImage, draftImageCrop);
     if (!imageSaved || !preferences.setProfileColor(draftColor)) {
-      throw new Error(t("settings.profileIdentity.invalidPicture"));
+      throw new LocalizedError(t("settings.profileIdentity.invalidPicture"));
     }
     preferences.setProfileUseImage(draftUseImage);
     draftImageCrop = { ...preferences.profileImageCrop };
@@ -190,8 +189,8 @@
   }
 
   function reportImageError(error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
-    saveError = t("settings.profileIdentity.pictureUpdateFailed", message);
+    console.warn("Profile picture could not be updated:", error);
+    saveError = userErrorMessage(error, t("settings.profileIdentity.pictureUpdateFailed"));
   }
 
   /** Delete a picked copy that the draft no longer references. */
@@ -205,7 +204,6 @@
 
   function markPictureEdited(): void {
     saveError = null;
-    saved = false;
   }
 
   /** Pick a picture, then crop it before it enters the draft. */
@@ -221,7 +219,7 @@
       const ownsFile = path !== preferences.profileImagePath && path !== pendingImagePath;
       if (!isProfileImage(image)) {
         if (ownsFile) await deleteProfileImageFile(path);
-        throw new Error(t("settings.profileIdentity.invalidPicture"));
+        throw new LocalizedError(t("settings.profileIdentity.invalidPicture"));
       }
       avatarPanelOpen = false;
       cropEditor = {
@@ -294,7 +292,6 @@
       draftDisplayName = preferences.profileDisplayName;
       draftFullName = preferences.profileFullName;
       saveError = null;
-      saved = false;
     }
   }
 </script>
@@ -325,7 +322,6 @@
           oninput={(event) => {
             draftDisplayName = event.currentTarget.value;
             saveError = null;
-            saved = false;
           }}
         />
       </div>
@@ -350,7 +346,6 @@
           oninput={(event) => {
             draftFullName = event.currentTarget.value;
             saveError = null;
-            saved = false;
           }}
         />
       </div>
@@ -431,7 +426,7 @@
     <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
       <div class="min-w-0 flex-1 px-1 text-[0.8rem] leading-5">
         {#if saveError}
-          <Notice message={t("settings.profileIdentity.saveFailed", saveError)} />
+          <Notice message={saveError} />
         {:else if validationMessage}
           <span role="alert" class="text-destructive">
             {validationMessage}
@@ -443,7 +438,7 @@
         onclick={() => void saveIdentity()}
         disabled={!hasSaveableChange || saving}
         class={cn(
-          "flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors disabled:pointer-events-none",
+          "flex h-8 min-h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors disabled:pointer-events-none",
           hasSaveableChange || saving ? "hover:bg-primary/90" : "opacity-55",
         )}
       >

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::signing::{Digest32, domain_digest};
 use ganbaru_sync_contracts::{
-    Cause, Change, ChangeAction, Field, GroupId, GroupValue, RowKey, TableId, Value,
+    Cause, Change, ChangeAction, Field, GroupId, GroupValue, RowKey, SpaceId, TableId, Value,
 };
 use sqlx::SqliteConnection;
 
@@ -59,20 +59,21 @@ fn locate(table: &TableSpec, columns: &[&str]) -> SyncResult<Vec<Location>> {
 }
 
 /// Domain of a class key digest.
-const CLASS_KEY_DOMAIN: &[u8] = b"ganbaru-sync/unique-class/v1";
+const CLASS_KEY_DOMAIN: &[u8] = b"ganbaru-sync/unique-class/v2";
 
 /// Domain of the duplicate rule fingerprint. Its version changes with the derivation of
 /// [`class_key`], so a changed derivation rebuilds every class index.
-const CLASS_RULES_DOMAIN: &[u8] = b"ganbaru-sync/unique-class-rules/v1";
+const CLASS_RULES_DOMAIN: &[u8] = b"ganbaru-sync/unique-class-rules/v2";
 
 /// Text whose fold under each collation enters the rule fingerprint, so a changed fold of
 /// ASCII or non-ASCII letters rebuilds the class index.
 const FOLD_PROBE: &str = "AzZa\u{c9}\u{e9}\u{df}\u{130}\u{3a3}\u{2126}";
 
-/// The class a row's unique fields fall in under a collation, as a digest of the folded values,
-/// so every class key has the same size whatever the values hold; `None` when a field is null,
-/// because null never collides.
-fn class_key(fields: &[Field], collation: Collation) -> Option<Vec<u8>> {
+/// The class a row's unique fields fall in under a collation, as a digest of the row's home
+/// space and the folded values, so every class key has the same size whatever the values hold
+/// and rows of different spaces never collide; `None` when a field is null, because null never
+/// collides.
+fn class_key(space: &SpaceId, fields: &[Field], collation: Collation) -> Option<Vec<u8>> {
     let folded = fields
         .iter()
         .map(|field| match field {
@@ -82,7 +83,13 @@ fn class_key(fields: &[Field], collation: Collation) -> Option<Vec<u8>> {
         })
         .collect::<Option<Vec<Field>>>()?;
     let value = Value::new(folded).ok()?;
-    Some(domain_digest(CLASS_KEY_DOMAIN, &[&value.encode()]).to_vec())
+    Some(
+        domain_digest(
+            CLASS_KEY_DOMAIN,
+            &[space.as_bytes().as_slice(), &value.encode()],
+        )
+        .to_vec(),
+    )
 }
 
 /// Appends a length-prefixed text to a fingerprint input.
@@ -114,10 +121,7 @@ fn rules(table: &TableSpec) -> impl Iterator<Item = (&'static [&'static str], Co
     table
         .resolutions
         .iter()
-        .filter_map(|resolution| match resolution {
-            Resolution::DuplicateRepair { columns, collation } => Some((*columns, *collation)),
-            Resolution::WithinGroup { .. } => None,
-        })
+        .filter_map(Resolution::duplicate_rule)
 }
 
 /// Unique fields of a live row from its winning versions.
@@ -154,7 +158,8 @@ async fn classes(
     let groups: BTreeSet<GroupId> = locations.iter().map(|location| location.group).collect();
     let placeholders = vec!["?"; groups.len()].join(", ");
     let sql = format!(
-        "SELECT v.row_key, v.group_id, v.writer_id, v.seq, v.clock, v.value_hash, v.value
+        "SELECT v.row_key, r.space_id, v.group_id, v.writer_id, v.seq, v.clock, v.value_hash,
+            v.value
          FROM sync_register_versions v JOIN sync_rows r
             ON r.table_id = v.table_id AND r.row_key = v.row_key
          WHERE v.table_id = ? AND r.state = 'live' AND v.group_id IN ({placeholders})
@@ -165,20 +170,23 @@ async fn classes(
         query = query.bind(i64::from(group.get()));
     }
     let rows = query.fetch_all(&mut *conn).await?;
-    let mut by_row: BTreeMap<String, Vec<Version>> = BTreeMap::new();
+    let mut by_row: BTreeMap<String, (SpaceId, Vec<Version>)> = BTreeMap::new();
     for row in &rows {
         let key: String = sqlx::Row::try_get(row, 0)?;
+        let space: Vec<u8> = sqlx::Row::try_get(row, 1)?;
+        let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored row space id"))?;
         by_row
             .entry(key)
-            .or_default()
-            .push(merge::version_from_row(row, 1)?);
+            .or_insert_with(|| (space, Vec::new()))
+            .1
+            .push(merge::version_from_row(row, 2)?);
     }
     let mut classes: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
-    for (key, versions) in by_row {
+    for (key, (space, versions)) in by_row {
         let Some(fields) = winning_fields(engine, table, locations, &versions)? else {
             continue;
         };
-        if let Some(class) = class_key(&fields, collation) {
+        if let Some(class) = class_key(&space, &fields, collation) {
             classes.entry(class).or_default().insert(key);
         }
     }
@@ -325,6 +333,9 @@ async fn winning_classes(
     if merge::row_state(conn, table.id, key).await? != Some(RowState::Live) {
         return Ok(found);
     }
+    let space = merge::row_home(conn, table.id, key)
+        .await?
+        .ok_or_else(|| corrupt("a live row has no recorded home"))?;
     let rules = rules(table)
         .map(|(columns, collation)| Ok((locate(table, columns)?, collation)))
         .collect::<SyncResult<Vec<_>>>()?;
@@ -353,7 +364,7 @@ async fn winning_classes(
         let Some(fields) = winning_fields(engine, table, locations, &versions)? else {
             continue;
         };
-        if let Some(class) = class_key(&fields, *collation) {
+        if let Some(class) = class_key(&space, &fields, *collation) {
             found.insert((rule, class));
         }
     }
@@ -433,21 +444,39 @@ async fn refresh_classes(
     Ok(())
 }
 
-/// The classes a row's materialized unique values fall in.
+/// The classes a row's materialized unique values fall in, in its recorded home. A row whose
+/// merge state is gone falls in them in every space, so the rows its local values held back in
+/// any space are asked again.
 async fn materialized_classes(
     conn: &mut SqliteConnection,
     table: &TableSpec,
     key: &str,
 ) -> SyncResult<RowClasses> {
     let mut found = RowClasses::new();
+    let spaces = match merge::row_home(conn, table.id, key).await? {
+        Some(space) => vec![space],
+        None => {
+            let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT space_id FROM sync_spaces")
+                .fetch_all(&mut *conn)
+                .await?;
+            stored
+                .iter()
+                .map(|bytes| SpaceId::from_slice(bytes).ok_or_else(|| corrupt("stored space id")))
+                .collect::<SyncResult<Vec<_>>>()?
+        }
+    };
     for (rule, (columns, collation)) in (0_i64..).zip(rules(table)) {
         let materialized =
             sql::read_columns(conn, table.name, table.key_column, key, columns).await?;
-        let class = materialized
-            .and_then(|fields| fields.into_iter().collect::<Option<Vec<Field>>>())
-            .and_then(|fields| class_key(&fields, collation));
-        if let Some(class) = class {
-            found.insert((rule, class));
+        let Some(fields) =
+            materialized.and_then(|fields| fields.into_iter().collect::<Option<Vec<Field>>>())
+        else {
+            continue;
+        };
+        for space in &spaces {
+            if let Some(class) = class_key(space, &fields, collation) {
+                found.insert((rule, class));
+            }
         }
     }
     Ok(found)
@@ -774,9 +803,10 @@ async fn detach_writes(
 
 /// Repairs for the merge state: null parents for detached tree rows, tombstones for hidden
 /// duplicates, redirecting to the kept row where the table allows it, and tombstones naming
-/// their cause for dirty live rows hidden by cascade from a deleted root, with referencing
-/// tables first. Derived-key rows and rows of never-deleted tables are never tombstoned; a hidden
-/// one stays live in sync state.
+/// their cause for dirty live rows hidden by cascade from a deleted root of their own space,
+/// with referencing tables first. Derived-key rows and rows of never-deleted tables are never
+/// tombstoned; a hidden one stays live in sync state. Homes are the ones recorded in sync
+/// state.
 pub(crate) async fn repair_changes(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -818,6 +848,15 @@ pub(crate) async fn repair_changes(
             let Some(root) = roots.cause() else {
                 continue;
             };
+            // A cascade already stops at a space boundary, but a root whose recorded home
+            // differs, such as one without sync state, is still not repaired against: a
+            // causeless tombstone would cover concurrent edits of the row and drop their
+            // recovery entry, and a cause would name a row the space's members may not hold.
+            if merge::row_home(conn, root.table, &root.key).await?
+                != merge::row_home(conn, table.id, key).await?
+            {
+                continue;
+            }
             changes.push(Change {
                 table: table.id,
                 row: stored_key(key)?,

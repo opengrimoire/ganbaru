@@ -17,7 +17,7 @@ use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::{
-    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, VersionVector, WriterId,
+    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +43,10 @@ pub trait SyncTransport {
 /// The ids every request presents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerIds {
+    /// The vault the device replicates, which names its device-local sync files.
     pub vault_id: String,
+    /// Hex of the space the requests name.
+    pub space_id: String,
     pub device_id: String,
 }
 
@@ -139,7 +142,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         if result.is_err()
             && let Some(link) = &self.records
         {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result
     }
@@ -154,7 +157,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         };
         let result = self.exchange_records(link).await;
         if result.is_err() {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result.map(Some)
     }
@@ -216,7 +219,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         let probe = self.probe(&local).await?;
         let hello = ControlMessage::SyncHello {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             manifest_version: self.engine.manifest().version,
             stored: vector_to_wire(&local),
@@ -328,7 +331,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             }
             let request = ControlMessage::SyncPush {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 ops: ops_to_wire(&page.ops),
             };
@@ -388,7 +391,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             known.merge(&skipped);
             let request = ControlMessage::SyncPull {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 known: vector_to_wire(&known),
                 max_bytes: u32::try_from(self.page_limit(moved)).unwrap_or(u32::MAX),
@@ -496,7 +499,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         while from <= hint {
             let request = ControlMessage::SyncHashes {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 writer: writer.to_hex(),
                 from_seq: from,
@@ -679,7 +682,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         }
         let request = ControlMessage::SyncWriterHead {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             writer: writer.to_hex(),
         };
@@ -735,7 +738,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
     ) -> Result<Vec<Vec<u8>>, String> {
         let request = ControlMessage::SyncForkEvidence {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             writer: writer.to_hex(),
             evidence: ops_to_wire(&evidence),
@@ -862,7 +865,7 @@ pub async fn wait<T: SyncTransport>(
 ) -> Result<VersionVector, String> {
     let request = ControlMessage::SyncWait {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         known: vector_to_wire(known),
     };
@@ -886,7 +889,7 @@ pub async fn propose<T: SyncTransport>(
 ) -> Result<Result<u64, ProposalRejection>, String> {
     let request = ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         proposal: encode_sync_proposal(proposal),
     };
@@ -902,6 +905,66 @@ pub async fn propose<T: SyncTransport>(
         },
     )?;
     proposed_from_wire(revision, rejection)
+}
+
+/// Asks the anchor of the parent space `parent_ids` names to enroll this device in the child
+/// space `proposal` names, and returns the revision that enrolls it, or why the anchor
+/// refused. `proposal` is a person device proposal for the child that this device's key signs.
+pub async fn child_enroll<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+    proposal: &SignedProposal,
+) -> Result<Result<u64, ProposalRejection>, String> {
+    let request = ControlMessage::SyncChildEnroll {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+        proposal: encode_sync_proposal(proposal),
+    };
+    let (revision, rejection) = answer(
+        transport.request(request).await?,
+        "SyncProposed",
+        |response| match response {
+            ControlMessage::SyncProposed {
+                revision,
+                rejection,
+            } => Some((revision, rejection)),
+            _ => None,
+        },
+    )?;
+    proposed_from_wire(revision, rejection)
+}
+
+/// Asks the anchor of the parent space `parent_ids` names which spaces were adopted into it,
+/// each with the charter digest a child enrollment names. The list was validated as it
+/// decoded: bounded, ascending, and well formed.
+pub async fn adopted_children<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+) -> Result<Vec<(SpaceId, Digest32)>, String> {
+    let request = ControlMessage::SyncAdoptedChildren {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+    };
+    let children = answer(
+        transport.request(request).await?,
+        "SyncAdoptedChildList",
+        |response| match response {
+            ControlMessage::SyncAdoptedChildList { children } => Some(children),
+            _ => None,
+        },
+    )?;
+    children
+        .into_iter()
+        .map(|child| {
+            let space = SpaceId::from_hex(&child.space_id)
+                .ok_or_else(|| "the adopted space id does not parse".to_string())?;
+            let digest = ganbaru_sync_contracts::ids::parse_hex::<32>(&child.charter_digest)
+                .ok_or_else(|| "the adopted charter digest does not parse".to_string())?;
+            Ok((space, digest))
+        })
+        .collect()
 }
 
 /// Sends every waiting proposal of the outbox to the hub and records each answer. A revision
@@ -969,7 +1032,7 @@ pub async fn forward<T: SyncTransport>(
 ) -> Result<Vec<SignedProposal>, String> {
     let request = ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         settled: settled
             .iter()

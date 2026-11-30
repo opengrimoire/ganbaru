@@ -35,8 +35,12 @@ fn mobile_runtime_registers_portable_core_commands() {
         "projects::workspace::projects_load_workspace",
         "projects::conflicts::projects_conflicts",
         "projects::conflicts::projects_resolve_conflict",
+        "projects::project_commands::projects_set_project_lifecycle",
+        "projects::structure_commands::projects_set_section_lifecycle",
         "notes::conflicts::notes_conflicts",
         "notes::conflicts::notes_resolve_conflict",
+        "notes::conflicts::notes_change_block_text",
+        "notes::conflicts::notes_record_set_aside_edit",
         "notes::conflicts::notes_preview_mismatched_value",
         "notes::conflicts::notes_settle_mismatched_value",
         "notes::notes_load_workspace_shell",
@@ -108,6 +112,11 @@ fn mobile_runtime_registers_portable_core_commands() {
         "vault::vault_pick_and_read_theme_json",
         "vault::vault_pick_and_write_theme_json",
         "vault::encrypted_backup::vault_backup_to_downloads",
+        "vault::automatic_backup::vault_automatic_backup_status",
+        "vault::automatic_backup::vault_automatic_backup_configure",
+        "vault::automatic_backup::vault_automatic_backup_choose_folder",
+        "vault::automatic_backup::vault_automatic_backup_reset_folder",
+        "vault::automatic_backup::vault_automatic_backup_run_now",
         "vault::encrypted_backup::vault_inspect_backup",
         "vault::encrypted_backup::vault_restore_backup",
         "vault::database_rollback::vault_database_rollbacks",
@@ -117,14 +126,38 @@ fn mobile_runtime_registers_portable_core_commands() {
         "vault::replaced_vaults::vault_export_replaced_backup",
         "vault::replaced_vaults::vault_delete_replaced_backup",
         "vault::encrypted_backup::vault_restore_replaced_backup",
+        "vault::kept_folders::vault_kept_folders",
+        "vault::kept_folders::vault_start_new_after_lost_database",
+        "vault::kept_folders::vault_put_back_kept_folder",
+        "crate::sync::server_join::sync_decode_server_qr",
+        "crate::sync::server_join::sync_join_through_server",
+        "crate::sync::server_join::sync_recover_through_server",
         "chat::channels::chat_list_navigation_channels",
         "chat::conflicts::chat_conflicts",
         "chat::conflicts::chat_resolve_conflict",
         "chat::provenance::chat_message_provenance",
         "chat::organization::chat_post_message",
+        "chat::organization::chat_read_project_primary_working_folder",
+        "chat::attachment_commands::chat_import_image",
+        "chat::attachment_commands::chat_import_text_snippet",
+        "chat::attachment_commands::chat_read_attachments",
+        "chat::attachment_commands::chat_attachment_data_url",
         "chat::organization::chat_read_channel_page",
+        "chat::organization::direct::chat_read_direct_conversation_page",
+        "chat::organization::direct::chat_post_direct_message",
+        "chat::organization::direct::chat_set_direct_conversation_read",
         "chat::organization::chat_read_reply_thread_page",
+        "chat::organization::chat_cancel_assignment",
+        "chat::organization::chat_list_assignment_inputs",
+        "chat::organization::chat_list_review_queue",
+        "chat::organization::chat_edit_assignment_input",
+        "chat::organization::chat_cancel_assignment_input",
+        "chat::organization::chat_set_assignment_input_held",
+        "chat::organization::chat_steer_assignment_input",
+        "chat::organization::chat_reorder_assignment_inputs",
         "chat::settings_commands::chat_read_settings",
+        "chat::live_execution::follow::chat_read_live_execution",
+        "chat::live_execution::answer::chat_resolve_remote_approval",
     ] {
         assert!(
             MOBILE_RUNTIME.contains(command),
@@ -142,9 +175,11 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "chat::workspace::commands::",
         "chat::interaction_commands::",
         "chat::preview::",
+        "chat::organization::chat_review_assignment",
+        "chat::organization::chat_remove_custom_agent",
+        "chat::organization::chat_restore_custom_agent",
         "distractions::commands::",
         "crate::sync::commands::sync_reset_state",
-        "crate::sync::anchor_server::sync_recover_through_server",
         "crate::sync::commands::sync_take_anchor",
         "crate::sync::commands::sync_promote_device",
         "crate::sync::commands::sync_regenerate_recovery_kit",
@@ -164,6 +199,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "distractions::catalog::",
         "distractions::android::distractions_mobile_sync_events",
         "distractions::android::distractions_mobile_list_usage_samples",
+        "notifications::desktop::show_chat_notification",
         "notifications::desktop::show_event_notification",
         "notifications::desktop::show_project_task_notification",
         "projects::task_commands::projects_list_upcoming_task_reminders",
@@ -202,6 +238,52 @@ fn mobile_runtime_excludes_desktop_only_commands() {
     }
 }
 
+#[test]
+fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
+    const ON_MOBILE: [&str; 13] = [
+        "crate::collaboration::commands::collaboration_mailbox",
+        "crate::collaboration::commands::collaboration_invitations",
+        "crate::collaboration::commands::collaboration_decline",
+        "crate::collaboration::hidden::collaboration_hide_invitations",
+        "crate::collaboration::scoped::collaboration_scope_access",
+        "crate::collaboration::scoped::collaboration_share_summary",
+        "crate::collaboration::private_chat::collaboration_private_conversations",
+        "crate::collaboration::agent_grants::collaboration_agent_access",
+        "crate::collaboration::agent_grants::collaboration_agent_grants",
+        "crate::collaboration::agent_grants::collaboration_publish_agent",
+        "crate::collaboration::agent_grants::collaboration_set_agent_grant",
+        "crate::collaboration::agent_grants::collaboration_revoke_agent_grant",
+        "crate::collaboration::shared::collaboration_shared_scopes",
+    ];
+    let desktop: Vec<&str> = DESKTOP_RUNTIME
+        .lines()
+        .map(|line| line.trim().trim_end_matches(','))
+        .filter(|line| line.starts_with("crate::collaboration::") && !line.contains('('))
+        .collect();
+    assert!(
+        desktop.len() > ON_MOBILE.len(),
+        "desktop registers collaboration"
+    );
+    for path in desktop {
+        let name = path.rsplit("::").next().expect("command name");
+        if ON_MOBILE.contains(&path) {
+            assert!(
+                MOBILE_RUNTIME.contains(&format!("{path},")),
+                "missing mobile command {path}"
+            );
+        } else {
+            assert!(
+                MOBILE_RUNTIME.contains(&format!("crate::collaboration::mobile::{name},")),
+                "mobile must refuse {name} as desktop only"
+            );
+            assert!(
+                !MOBILE_RUNTIME.contains(&format!("{path},")),
+                "mobile runtime must not run desktop command {path}"
+            );
+        }
+    }
+}
+
 const APP_COMMAND_PERMISSIONS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../permissions/app-commands.toml"
@@ -229,6 +311,7 @@ const RUST_ONLY_COMMANDS: &[&str] = &[
     "focus_idle_status",
     "show_distractions_desktop_block_notification",
     "show_distractions_desktop_limit_notification",
+    "update_music_tray",
 ];
 
 /// Permissions that would let a webview create windows or webviews outside Rust validation.
@@ -484,5 +567,21 @@ fn desktop_runtime_starts_the_chat_cleanup_service() {
     assert!(
         DESKTOP_RUNTIME.contains("chat::cleanup_service::start(app.handle());"),
         "permanently deleted Chat files are removed only while the cleanup service runs"
+    );
+}
+
+#[test]
+fn desktop_runtime_starts_the_chat_usage_summary_flush() {
+    assert!(
+        DESKTOP_RUNTIME.contains("chat::usage_summaries::start(app.handle());"),
+        "agent usage reaches other devices only while the flush loop runs"
+    );
+}
+
+#[test]
+fn desktop_runtime_starts_the_chat_provider_status_publisher() {
+    assert!(
+        DESKTOP_RUNTIME.contains("chat::provider_status::start(app.handle());"),
+        "linked phones see this desktop's providers only while the publish loop runs"
     );
 }

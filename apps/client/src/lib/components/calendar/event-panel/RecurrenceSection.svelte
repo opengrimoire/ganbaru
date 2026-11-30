@@ -3,9 +3,11 @@
   import { formatRecurrenceLabel } from "$lib/calendar/rrule";
   import { commitIntegerDraft, moveRovingIndex, panelInputKeydown } from "$lib/calendar/event-panel-utils";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
   import { tick } from "svelte";
   import { slide } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { eventPanelSectionSlide } from "./section-motion";
   import Repeat from "@lucide/svelte/icons/repeat";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
@@ -36,6 +38,7 @@
     onExpand: () => void;
     onChange: () => void;
   } = $props();
+  const sectionSlide = eventPanelSectionSlide();
 
   const localization = getLocalization();
   const { t } = localization;
@@ -376,7 +379,7 @@
 <div bind:this={sectionEl} class="flex flex-col rounded-none overflow-hidden" style="background-color: var(--panel-contrast);">
   <div class="section-header flex items-stretch">
     <button onclick={onToggle}
-      class="flex w-10 shrink-0 items-center justify-center
+      class="section-toggle flex w-10 shrink-0 items-center justify-center
         {recurrence ? 'bg-black/3 dark:bg-black/30 text-foreground' : 'text-muted-foreground/50'}">
       <Repeat size={14} />
     </button>
@@ -387,7 +390,7 @@
     </button>
   </div>
   {#if expanded && recurrence}
-    <div transition:slide={{ duration: 180, easing: cubicOut }} data-section="repeat" class="flex flex-col gap-2.5 p-2.5" style="background-color: var(--panel-bg);">
+    <div transition:slide={sectionSlide()} data-section="repeat" class="flex flex-col gap-2.5 p-2.5" style="background-color: var(--panel-bg);">
       <!-- Every N [frequency] -->
       <div class="flex flex-wrap items-center gap-2">
         <span class="shrink-0 text-[0.8rem] text-muted-foreground">{t("calendar.recurrence.every")}</span>
@@ -509,27 +512,34 @@
             <input bind:this={endDateInput}
               type="text"
               bind:value={dateText}
+              readonly={TOUCH_PICKERS}
               onclick={() => { if (recEndType !== "until") updateEndType("until"); pickerOpen = !pickerOpen; }}
               onblur={parseDateInput}
               onkeydown={handleDateInputKeydown}
               class="w-31 rounded bg-black/5 px-2.5 py-0.5 text-[0.8rem] outline-none dark:bg-black/15
                 {recEndType === 'until' ? 'text-event-panel-input-text' : 'text-muted-foreground'}
-                {pickerOpen ? 'ring-1 ring-primary/60' : 'hover:bg-black/5 dark:hover:bg-black/15'}" />
+                hover:bg-black/5 dark:hover:bg-black/15" />
 
-            {#if pickerOpen}
+            {#snippet untilCalendar()}
+              <MiniDatePicker
+                selectedDate={recEndDate || defaultUntilDate()}
+                small
+                highlightToday={false}
+                activeHighlight="primary"
+                onSelect={selectCalendarDay}
+                onCancel={cancelCalendarDay}
+              />
+            {/snippet}
+            {#if pickerOpen && TOUCH_PICKERS}
+              <PickerDialog label={t("common.datePicker.selectDate")} onClose={() => cancelCalendarDay()}>
+                {@render untilCalendar()}
+              </PickerDialog>
+            {:else if pickerOpen}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="fixed inset-0 z-60" onclick={() => { pickerOpen = false; }}></div>
-              <div class="fixed z-61 w-60 rounded-lg bg-popover p-2 shadow-lg ring-1 ring-border/60"
-                use:positionPicker>
-                <MiniDatePicker
-                  selectedDate={recEndDate || defaultUntilDate()}
-                  small
-                  highlightToday={false}
-                  activeHighlight="primary"
-                  onSelect={selectCalendarDay}
-                  onCancel={cancelCalendarDay}
-                />
+              <div class="fixed z-61 w-60 rounded-lg bg-popover p-2 shadow-lg ring-1 ring-border/60" use:positionPicker>
+                {@render untilCalendar()}
               </div>
             {/if}
           </div>

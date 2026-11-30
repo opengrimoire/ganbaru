@@ -10,9 +10,13 @@ use crate::native_dialogs::on_dialog_thread;
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::lifecycle::STALE_RUNNING_CLEANUP_SECONDS;
 use ganbaru_chat::repository::rebuild::rebuild_thread_projections;
+use ganbaru_chat::repository::state_writes::running_turn_states_sql;
 use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ChatThreadId, ProbeState, VersionedJson,
+};
+use ganbaru_chat_providers::process::inventory::{
+    self as process_inventory, ChatProcessListRead, ProcessStartTime,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +30,7 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const STOP_CONFIRMATION: &str = "STOP ALL CHAT PROCESSES";
 const REBUILD_CONFIRMATION: &str = "REBUILD CHAT PROJECTIONS";
+const STOP_PROCESS_CONFIRMATION: &str = "STOP CHAT PROCESS";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(8);
 const DIAGNOSTIC_SCHEMA_VERSION: u32 = 1;
 const MAX_PROTOCOL_LABEL_BYTES: usize = 128;
@@ -174,6 +179,31 @@ pub async fn chat_stop_all_processes(
     })
 }
 
+/// Request to stop one listed Chat process.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStopProcessRequest {
+    pub pid: u32,
+    /// Start time the list reported, which must still match the running process.
+    pub start_time: ProcessStartTime,
+    pub confirmation: String,
+}
+
+/// Lists the provider sessions, local servers, and terminals Chat started, with their
+/// descendants on Linux.
+#[tauri::command]
+pub fn chat_list_processes() -> ChatProcessListRead {
+    process_inventory::list_processes()
+}
+
+/// Stops one listed Chat process and its process group after confirming that its process ID
+/// still names the listed process.
+#[tauri::command]
+pub async fn chat_stop_process(request: ChatStopProcessRequest) -> ChatResult<()> {
+    require_confirmation(&request.confirmation, STOP_PROCESS_CONFIRMATION)?;
+    process_inventory::stop_process(request.pid, request.start_time).await
+}
+
 #[tauri::command]
 pub async fn chat_rebuild_projections(
     app: tauri::AppHandle,
@@ -187,13 +217,14 @@ pub async fn chat_rebuild_projections(
         return Err(active_turn_error());
     }
     let pool = connect_pool(app, db_url).await?;
-    let database_active_turns: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM chat_turns WHERE invalidated_at IS NULL
-         AND state IN ('dispatching', 'active', 'waiting_for_approval', 'waiting_for_user_input')",
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(persistence_error)?;
+    let statement = format!(
+        "SELECT COUNT(*) FROM chat_turns WHERE invalidated_at IS NULL AND state IN ({})",
+        running_turn_states_sql()
+    );
+    let database_active_turns: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(statement.as_str()))
+        .fetch_one(&pool)
+        .await
+        .map_err(persistence_error)?;
     if database_active_turns != 0 {
         return Err(active_turn_error());
     }

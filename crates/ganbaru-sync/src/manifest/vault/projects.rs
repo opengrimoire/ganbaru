@@ -2,11 +2,11 @@
 //!
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
-//! their options and values, task change events, views, view preferences, and custom emojis
-//! replicate. Priorities, tag links, values, and view preferences have a composite primary key
-//! and are keyed by `sync_key`; dependencies keep their derived key in `id`. Collapsed flags and
-//! revisions are `Local` columns, and the three command receipt tables stay on the device.
-//! Ids 115 to 159 are reserved.
+//! their options and values, task assignees, task change events, views, view preferences, and
+//! custom emojis replicate. Priorities, tag links, assignees, values, and view preferences have a
+//! composite primary key and are keyed by `sync_key`; dependencies keep their derived key in `id`.
+//! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
+//! the device. Ids 117 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -75,6 +75,10 @@ pub const VIEWS_TABLE: TableId = TableId(112);
 pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 /// `project_custom_emojis`.
 pub const EMOJIS_TABLE: TableId = TableId(114);
+/// `project_task_assignees`.
+pub const ASSIGNEES_TABLE: TableId = TableId(115);
+/// `collab_placements`.
+pub const PLACEMENTS_TABLE: TableId = TableId(116);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -82,10 +86,19 @@ pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
 pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 /// Prefix of task tag link keys, over the task and tag.
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
+/// Prefix of task assignee keys, over the task and person id.
+pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
 pub const VIEW_PREFERENCE_KEY_PREFIX: &str = "view-preference";
+
+/// Publication predicate of task activity: a row recording which Calendar event a task was
+/// scheduled on or unlinked from names a personal event, so it stays a draft on the device that
+/// wrote it and never enters any space, whichever device wrote it and whenever the project is
+/// shared.
+pub const CHANGE_EVENT_PUBLISHED: &str =
+    "NOT (event_type IN ('scheduled', 'event_unlinked') AND field_name IS 'event_id')";
 
 /// Owned selected options of a custom field value.
 pub const OPTION_VALUES_OWNED: &str = "project_custom_field_option_values";
@@ -104,10 +117,8 @@ pub mod group_group {
     pub const COLOR: GroupId = group_id(3);
     /// `order_key`.
     pub const ORDER: GroupId = group_id(4);
-    /// `hidden_at` and `archived_at`.
-    pub const LIFECYCLE: GroupId = group_id(5);
     /// `updated_at`.
-    pub const UPDATED: GroupId = group_id(6);
+    pub const UPDATED: GroupId = group_id(5);
 }
 
 /// Project field groups.
@@ -116,17 +127,13 @@ pub mod project_group {
 
     /// `created_at`.
     pub const CREATED: GroupId = group_id(0);
-    /// `group_id`.
-    pub const GROUP: GroupId = group_id(1);
     /// `name`.
     pub const NAME: GroupId = group_id(2);
     /// `icon` and `icon_byte_size`.
     pub const ICON: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
-    /// `order_key`, ordered within the project group.
-    pub const ORDER: GroupId = group_id(5);
-    /// `status`.
+    /// `status`, either active or archived.
     pub const STATUS: GroupId = group_id(6);
     /// Default Calendar event duration, name, and time mode.
     pub const EVENT_DEFAULTS: GroupId = group_id(7);
@@ -200,18 +207,16 @@ pub mod status_group {
     pub const CREATED: GroupId = group_id(0);
     /// `name`.
     pub const NAME: GroupId = group_id(1);
-    /// `category`.
-    pub const CATEGORY: GroupId = group_id(2);
-    /// `terminal`.
-    pub const TERMINAL: GroupId = group_id(3);
+    /// `category` and `terminal`, which is set exactly when the category is done.
+    pub const KIND: GroupId = group_id(2);
     /// `color`.
-    pub const COLOR: GroupId = group_id(4);
+    pub const COLOR: GroupId = group_id(3);
     /// `order_key`.
-    pub const ORDER: GroupId = group_id(5);
+    pub const ORDER: GroupId = group_id(4);
     /// `deleted_at`.
-    pub const DELETED: GroupId = group_id(6);
+    pub const DELETED: GroupId = group_id(5);
     /// `updated_at`.
-    pub const UPDATED: GroupId = group_id(7);
+    pub const UPDATED: GroupId = group_id(6);
 }
 
 /// Priority field groups.
@@ -369,11 +374,41 @@ pub mod value_group {
     pub const EXISTS: GroupId = group_id(3);
 }
 
+/// Task assignee field groups.
+pub mod assignee_group {
+    use super::{GroupId, group_id};
+
+    /// `task_id` and `person_id`, the primary key.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(1);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Personal placement field groups.
+pub mod placement_group {
+    use super::{GroupId, group_id};
+
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(0);
+    /// `group_id`.
+    pub const GROUP: GroupId = group_id(1);
+    /// `order_key`, ordered within the project group.
+    pub const ORDER: GroupId = group_id(2);
+    /// `hidden`.
+    pub const VISIBILITY: GroupId = group_id(3);
+    /// `pinned`.
+    pub const PIN: GroupId = group_id(4);
+    /// `updated_at`.
+    pub const UPDATED: GroupId = group_id(5);
+}
+
 /// Task change event field groups.
 pub mod change_event_group {
     use super::{GroupId, group_id};
 
-    /// Every column; events are append only.
+    /// Every column, the acting person included; events are append only.
     pub const CREATED: GroupId = group_id(0);
 }
 
@@ -677,6 +712,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `project_groups`.
@@ -705,15 +741,6 @@ pub const GROUPS: TableSpec = TableSpec {
         ),
         register(group_group::COLOR, "color", &[optional_color("color")]),
         order(group_group::ORDER),
-        group(
-            group_group::LIFECYCLE,
-            "lifecycle",
-            MergeKind::Coupled,
-            &[
-                optional_timestamp("hidden_at"),
-                optional_timestamp("archived_at"),
-            ],
-        ),
         updated(group_group::UPDATED),
     ],
     local_columns: &[COLLAPSED],
@@ -739,13 +766,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             MergeKind::Immutable,
             &[CREATED_AT],
         ),
-        reference(
-            project_group::GROUP,
-            "group",
-            &[row_key("group_id")],
-            GROUPS_TABLE,
-            OnDelete::Cascade,
-        ),
         surfaced(register(
             project_group::NAME,
             "name",
@@ -760,7 +780,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
         ),
         register(project_group::COLOR, "color", &[optional_color("color")]),
-        order(project_group::ORDER),
         register(
             project_group::STATUS,
             "status",
@@ -847,8 +866,6 @@ pub const PROJECTS: TableSpec = TableSpec {
     triggers: &[
         applier_visible("projects_icon_size_insert"),
         applier_visible("projects_icon_size_update"),
-        applier_visible("projects_order_key_insert"),
-        applier_visible("projects_order_key_update"),
     ],
     ..BASE
 };
@@ -977,6 +994,10 @@ pub const SECTIONS: TableSpec = TableSpec {
         updated(section_group::UPDATED),
     ],
     local_columns: &[COLLAPSED],
+    resolutions: &[within(
+        &["hidden_at", "archived_at"],
+        section_group::LIFECYCLE,
+    )],
     triggers: &[
         applier_visible("project_sections_order_key_insert"),
         applier_visible("project_sections_order_key_update"),
@@ -1000,12 +1021,13 @@ pub const STATUSES: TableSpec = TableSpec {
             "name",
             &[trimmed("name", MAX_NAME_CHARS)],
         ),
-        register(
-            status_group::CATEGORY,
-            "category",
-            &[text("category", MAX_ENUM_CHARS)],
+        // The terminal flag follows the category, so both merge as one value.
+        coupled(
+            status_group::KIND,
+            "kind",
+            &[text("category", MAX_ENUM_CHARS), flag("terminal")],
+            &[],
         ),
-        register(status_group::TERMINAL, "terminal", &[flag("terminal")]),
         register(status_group::COLOR, "color", &[color("color")]),
         order(status_group::ORDER),
         register(
@@ -1015,6 +1037,7 @@ pub const STATUSES: TableSpec = TableSpec {
         ),
         updated(status_group::UPDATED),
     ],
+    resolutions: &[within(&["terminal", "category"], status_group::KIND)],
     triggers: &[
         applier_visible("project_statuses_order_key_insert"),
         applier_visible("project_statuses_order_key_update"),
@@ -1302,6 +1325,66 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `collab_placements`: where each person arranges a project or shared root in their own
+/// sidebar. The key is the root's id and no reference ties it to the root, so the row of a root
+/// of any kind fits and a project's row is removed with the project by its command. A root with
+/// no row sits ungrouped, visible, and unpinned, last in order.
+pub const PLACEMENTS: TableSpec = TableSpec {
+    id: PLACEMENTS_TABLE,
+    name: "collab_placements",
+    groups: &[
+        group(
+            placement_group::CREATED,
+            "created",
+            MergeKind::Immutable,
+            &[CREATED_AT],
+        ),
+        reference(
+            placement_group::GROUP,
+            "group",
+            &[optional_row_key("group_id")],
+            GROUPS_TABLE,
+            OnDelete::SetNull,
+        ),
+        order(placement_group::ORDER),
+        register(placement_group::VISIBILITY, "visibility", &[flag("hidden")]),
+        register(placement_group::PIN, "pin", &[flag("pinned")]),
+        updated(placement_group::UPDATED),
+    ],
+    triggers: &[
+        applier_visible("collab_placements_order_key_insert"),
+        applier_visible("collab_placements_order_key_update"),
+    ],
+    ..BASE
+};
+
+/// `project_task_assignees`: one row per task and assigned person.
+pub const ASSIGNEES: TableSpec = TableSpec {
+    id: ASSIGNEES_TABLE,
+    name: "project_task_assignees",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        immutable(
+            assignee_group::IDENTITY,
+            "identity",
+            &[row_key("task_id"), row_key("person_id")],
+            &[cascade("task_id", TASKS_TABLE)],
+        ),
+        register(assignee_group::CREATED, "created", &[CREATED_AT]),
+        exists(assignee_group::EXISTS),
+    ],
+    triggers: &[
+        applier_visible("project_task_assignees_sync_key_insert"),
+        applier_visible("project_task_assignees_sync_key_update"),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: assignee_group::EXISTS,
+        prefix: Some(TASK_ASSIGNEE_KEY_PREFIX),
+        key_inputs: &["task_id", "person_id"],
+    }),
+    ..BASE
+};
+
 /// `project_custom_fields`. The type is fixed at creation.
 pub const FIELDS: TableSpec = TableSpec {
     id: FIELDS_TABLE,
@@ -1410,6 +1493,7 @@ pub const VALUES: TableSpec = TableSpec {
                     optional_integer("number_value", i64::MIN, i64::MAX),
                     optional_text("date_value", MAX_DATE_CHARS),
                     optional_integer("checkbox_value", 0, 1),
+                    optional_text("person_id", MAX_ID_CHARS),
                 ],
                 tables: &[OPTION_VALUES],
             },
@@ -1421,10 +1505,24 @@ pub const VALUES: TableSpec = TableSpec {
         updated(value_group::UPDATED),
         exists(value_group::EXISTS),
     ],
-    resolutions: &[within(
-        &["text_value", "number_value", "date_value", "checkbox_value"],
-        value_group::VALUE,
-    )],
+    // The original check spans four scalar columns; the person column added a second check
+    // over all five, and SQLite cannot widen the first.
+    resolutions: &[
+        within(
+            &["text_value", "number_value", "date_value", "checkbox_value"],
+            value_group::VALUE,
+        ),
+        within(
+            &[
+                "text_value",
+                "number_value",
+                "date_value",
+                "checkbox_value",
+                "person_id",
+            ],
+            value_group::VALUE,
+        ),
+    ],
     derived_key: Some(DerivedKey {
         exists_group: value_group::EXISTS,
         prefix: Some(CUSTOM_FIELD_VALUE_KEY_PREFIX),
@@ -1433,7 +1531,7 @@ pub const VALUES: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `project_task_change_events`, append only.
+/// `project_task_change_events`, append only. A key commits to the person who records the event.
 pub const CHANGE_EVENTS: TableSpec = TableSpec {
     id: CHANGE_EVENTS_TABLE,
     name: "project_task_change_events",
@@ -1447,10 +1545,13 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
             optional_text("old_value", MAX_LONG_TEXT_CHARS),
             optional_text("new_value", MAX_LONG_TEXT_CHARS),
             optional_text("reason", MAX_LONG_TEXT_CHARS),
+            optional_text("actor_person_id", MAX_ID_CHARS),
             timestamp("occurred_at"),
         ],
         &[cascade("task_id", TASKS_TABLE)],
     )],
+    publish_when: Some(CHANGE_EVENT_PUBLISHED),
+    creator_bound: true,
     ..BASE
 };
 
@@ -1594,12 +1695,15 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         VIEWS,
         VIEW_PREFERENCES,
         EMOJIS,
+        ASSIGNEES,
+        PLACEMENTS,
     ],
     derived: &[],
     local: &[
         device("project_dependency_cascade_receipts"),
         device("project_reorder_receipts"),
         device("project_task_bulk_receipts"),
+        device("collab_shells"),
     ],
     engine: &[],
     unconverted: &[],

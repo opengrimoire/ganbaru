@@ -11,10 +11,11 @@ pub(crate) use restore::{read_only_uri, repair_foreign_keys};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
     AdminPublicKey, Digest32, EncryptionPublicKey, Envelope, GroupId, RecoveryPublicKeys, Seq,
-    SpaceId, TableId, Value, VersionVector, WriterId, WriterPublicKey,
+    SignedCharter, SpaceId, SpaceMembership, TableId, Value, VersionVector, WriterId,
+    WriterPublicKey,
 };
 use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::hooks::Notices;
@@ -70,6 +71,324 @@ pub async fn space_context(
         space: SpaceId::personal(vault_id),
         person_key,
     }))
+}
+
+/// The space context of every space the vault takes part in: its personal space first, then each
+/// active shared space whose charter is installed, in space id order, signed by that charter's
+/// founder. Empty while the vault has no person identity and therefore does not sync.
+///
+/// A shared space without a charter yet has no founder to verify against, so it is left out
+/// until its charter arrives. A stored charter that does not decode, is not shared, or names
+/// another space is corruption.
+pub async fn space_contexts(
+    conn: &mut SqliteConnection,
+    vault_id: &str,
+) -> SyncResult<Vec<SpaceContext>> {
+    let Some(personal) = space_context(conn, vault_id).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = sqlx::query(
+        "SELECT space_id, charter FROM sync_spaces
+         WHERE vault_id = ? AND kind = 'shared' AND state = 'active' AND charter IS NOT NULL
+         ORDER BY space_id",
+    )
+    .bind(vault_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut contexts = Vec::with_capacity(rows.len() + 1);
+    contexts.push(personal);
+    for row in &rows {
+        let space = SpaceId::from_slice(&row.try_get::<Vec<u8>, _>(0)?)
+            .ok_or_else(|| corrupt("space id length"))?;
+        let charter = SignedCharter::decode(&row.try_get::<Vec<u8>, _>(1)?)
+            .map_err(|_| corrupt("stored shared space charter does not decode"))?;
+        if charter.charter.space != space || charter.charter.shared_space_id().is_none() {
+            return Err(corrupt("stored shared space charter names another space"));
+        }
+        contexts.push(SpaceContext {
+            space,
+            person_key: charter.charter.founder,
+        });
+    }
+    Ok(contexts)
+}
+
+/// A shared space as a staged snapshot copy stores it, before anything in it is trusted.
+#[derive(Debug, Clone)]
+pub struct StagedSharedSpace {
+    /// The shared space.
+    pub space: SpaceId,
+    /// The space the copy names as its parent.
+    pub parent: Option<SpaceId>,
+    /// Whether the space is active rather than closed by a dropped bind.
+    pub active: bool,
+    /// The charter the copy holds for the space, decoded but not verified.
+    pub charter: Option<SignedCharter>,
+    /// Whether the copy stores authorization records of the space.
+    pub has_records: bool,
+}
+
+/// Every shared space a staged snapshot copy holds, in space id order. A charter
+/// that does not decode is corruption, so the copy is refused.
+pub async fn staged_shared_spaces(
+    conn: &mut SqliteConnection,
+) -> SyncResult<Vec<StagedSharedSpace>> {
+    let rows = sqlx::query(
+        "SELECT s.space_id, s.parent_space_id, s.state = 'active', s.charter,
+                EXISTS (SELECT 1 FROM sync_auth_envelopes e WHERE e.space_id = s.space_id)
+         FROM sync_spaces s WHERE s.kind = 'shared' ORDER BY s.space_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut spaces = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let space = SpaceId::from_slice(&row.try_get::<Vec<u8>, _>(0)?)
+            .ok_or_else(|| corrupt("space id length"))?;
+        let parent = row
+            .try_get::<Option<Vec<u8>>, _>(1)?
+            .map(|parent| SpaceId::from_slice(&parent).ok_or_else(|| corrupt("parent id length")))
+            .transpose()?;
+        let charter = row
+            .try_get::<Option<Vec<u8>>, _>(3)?
+            .map(|bytes| {
+                SignedCharter::decode(&bytes)
+                    .map_err(|_| corrupt("stored shared space charter does not decode"))
+            })
+            .transpose()?;
+        spaces.push(StagedSharedSpace {
+            space,
+            parent,
+            active: row.try_get(2)?,
+            charter,
+            has_records: row.try_get(4)?,
+        });
+    }
+    Ok(spaces)
+}
+
+/// The spaces `conn` records under `space`, the space itself left out, each paired with the
+/// space it is recorded under and listed after every space above it, whatever their state or
+/// charter. The walk stops at the deepest nesting a bind records.
+pub async fn descendant_spaces(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Vec<(SpaceId, SpaceId)>> {
+    let mut found = Vec::new();
+    let mut level = vec![space];
+    for _ in 0..crate::bind::MAX_SPACE_DEPTH {
+        let mut next = Vec::new();
+        for parent in &level {
+            let children: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT space_id FROM sync_spaces WHERE parent_space_id = ? ORDER BY space_id",
+            )
+            .bind(parent.as_bytes().as_slice())
+            .fetch_all(&mut *conn)
+            .await?;
+            for child in children {
+                let child =
+                    SpaceId::from_slice(&child).ok_or_else(|| corrupt("child space id length"))?;
+                if child != space
+                    && !found.iter().any(|(seen, _)| *seen == child)
+                    && !next.iter().any(|(seen, _)| *seen == child)
+                {
+                    next.push((child, *parent));
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        found.extend(next.iter().copied());
+        level = next.into_iter().map(|(child, _)| child).collect();
+    }
+    Ok(found)
+}
+
+/// The charter digests the binds of `parent` name for `child`, as the derived bind rows hold
+/// them. Read after the parent's log is verified, these are the charters it vouches for.
+pub async fn bound_charter_digests(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+    child: SpaceId,
+) -> SyncResult<BTreeSet<Digest32>> {
+    let digests: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT charter_digest FROM sync_binds
+         WHERE space_id = ? AND child_space_id = ? AND charter_digest IS NOT NULL",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .bind(child.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    digests
+        .into_iter()
+        .map(|digest| {
+            Digest32::try_from(digest.as_slice()).map_err(|_| corrupt("bind charter digest length"))
+        })
+        .collect()
+}
+
+/// A child space the selected log of a parent binds, as this replica records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundChild {
+    /// The child space.
+    pub space: SpaceId,
+    /// Who belongs to the child, as its bind declared.
+    pub membership: SpaceMembership,
+    /// The charter digest the bind names.
+    pub charter_digest: Digest32,
+    /// Whether this replica installed the child's charter.
+    pub chartered: bool,
+}
+
+/// The child spaces `conn` records under `parent` that the parent's selected log binds, one per
+/// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with a membership this build does not know
+/// fails as corrupt.
+pub async fn bound_children(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+) -> SyncResult<Vec<BoundChild>> {
+    let rows: Vec<(Vec<u8>, String, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT space.space_id, space.membership, bind.charter_digest, space.charter IS NOT NULL
+         FROM sync_binds bind
+         JOIN sync_spaces space
+           ON space.space_id = bind.child_space_id AND space.parent_space_id = bind.space_id
+         WHERE bind.space_id = ? AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void'
+         ORDER BY bind.revision",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(space, membership, digest, chartered)| {
+            let membership = match membership.as_str() {
+                "inherit" => SpaceMembership::Inherit,
+                "explicit" => SpaceMembership::Explicit,
+                _ => return Err(corrupt("child space membership")),
+            };
+            Ok(BoundChild {
+                space: SpaceId::from_slice(&space)
+                    .ok_or_else(|| corrupt("child space id length"))?,
+                membership,
+                charter_digest: Digest32::try_from(digest.as_slice())
+                    .map_err(|_| corrupt("bind charter digest length"))?,
+                chartered,
+            })
+        })
+        .collect()
+}
+
+/// A shared space adopted into a parent: its selected log sequenced a space parent entry that
+/// names the parent and is not closed, as this replica holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptedChild {
+    /// The adopted space.
+    pub space: SpaceId,
+    /// Who belongs to it through the parent, as the space parent entry declared.
+    pub membership: SpaceMembership,
+    /// The digest of the charter this replica installed for it.
+    pub charter_digest: Digest32,
+    /// The device its selected log names as anchor.
+    pub anchor_device_id: String,
+}
+
+/// The shared spaces `conn` holds a charter and a selected log for whose sequenced space parent
+/// entry names `parent` and which are not closed, ascending by space id. Unlike a bound child, an
+/// adopted space keeps the parent its charter names, so only its own log links it to `parent`.
+pub async fn adopted_children(
+    conn: &mut SqliteConnection,
+    parent: SpaceId,
+) -> SyncResult<Vec<AdoptedChild>> {
+    Ok(adopted_by_parent(conn)
+        .await?
+        .remove(&parent)
+        .unwrap_or_default())
+}
+
+/// The spaces of [`adopted_children`] for every parent at once, keyed by the parent, each list
+/// ascending by space id. A pass over many shared spaces reads this once instead of resolving
+/// every log for each parent.
+pub async fn adopted_by_parent(
+    conn: &mut SqliteConnection,
+) -> SyncResult<BTreeMap<SpaceId, Vec<AdoptedChild>>> {
+    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces
+         WHERE kind = 'shared' AND charter IS NOT NULL
+         ORDER BY space_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut adopted: BTreeMap<SpaceId, Vec<AdoptedChild>> = BTreeMap::new();
+    for space in spaces {
+        let space = SpaceId::from_slice(&space).ok_or_else(|| corrupt("space id length"))?;
+        let Some(selection) = crate::authorization::select(conn, space).await? else {
+            continue;
+        };
+        let Some(link) = selection
+            .state
+            .parent_link()
+            .filter(|link| link.parent != space)
+            .cloned()
+        else {
+            continue;
+        };
+        if selection.state.closed().is_some() {
+            continue;
+        }
+        let Some(charter) = installed_charter(conn, space).await? else {
+            continue;
+        };
+        adopted.entry(link.parent).or_default().push(AdoptedChild {
+            space,
+            membership: link.membership,
+            charter_digest: charter.hash(),
+            anchor_device_id: selection.state.anchor_device_id().to_string(),
+        });
+    }
+    Ok(adopted)
+}
+
+/// The charter `conn` stores for `space`, or `None` when the space or its charter is absent.
+pub async fn installed_charter(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<SignedCharter>> {
+    let charter: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT charter FROM sync_spaces WHERE space_id = ?")
+            .bind(space.as_bytes().as_slice())
+            .fetch_optional(&mut *conn)
+            .await?;
+    charter
+        .flatten()
+        .map(|bytes| {
+            SignedCharter::decode(&bytes)
+                .map_err(|_| corrupt("stored space charter does not decode"))
+        })
+        .transpose()
+}
+
+/// Clears the device of the local writer in every space of a staged snapshot copy, because the
+/// copy names the sender's device there; the receiver records its own on its first seal.
+pub async fn forget_staged_local_devices(conn: &mut SqliteConnection) -> SyncResult<()> {
+    sqlx::query("UPDATE sync_spaces SET local_device_id = NULL")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Deletes the derived binds a staged snapshot copy holds for the log of `space` and their
+/// cutoffs. A space kept without a charter has no log to derive them from, so only the
+/// sender wrote them and they must not vouch for any child.
+pub async fn forget_staged_binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<()> {
+    for statement in [
+        "DELETE FROM sync_bind_cutoffs WHERE space_id = ?",
+        "DELETE FROM sync_binds WHERE space_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(space.as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Whether local captures wait to be sealed.
@@ -158,8 +477,12 @@ pub async fn reset_sync_state(conn: &mut SqliteConnection) -> SyncResult<()> {
 }
 
 /// Engine tables [`reset_sync_state`] keeps: the singleton whose flag domain triggers read,
-/// and the public keys of the recovery kit the user saved, which founds the next space too.
-pub const RESET_KEEPS: &[&str] = &["sync_apply_state", RECOVERY_KIT_TABLE];
+/// the public keys of the recovery kit the user saved, which founds the next space too, and the
+/// roots the device holds back, so republishing every row does not seal them into the new space.
+pub const RESET_KEEPS: &[&str] = &["sync_apply_state", RECOVERY_KIT_TABLE, HELD_ROOTS_TABLE];
+
+/// The engine table of roots the device holds back from every seal until a bind applies them.
+const HELD_ROOTS_TABLE: &str = "sync_held_roots";
 
 /// The singleton engine table holding the public keys of the vault's recovery kit.
 const RECOVERY_KIT_TABLE: &str = "sync_recovery_kit";
@@ -217,6 +540,30 @@ pub async fn store_recovery_kit_keys(
     Ok(())
 }
 
+/// Records `keys` as the public keys of the vault's recovery kit unless the vault already keeps
+/// a kit's, and returns the kit the vault keeps afterwards, which founds the charter.
+pub async fn store_recovery_kit_keys_if_absent(
+    conn: &mut SqliteConnection,
+    keys: &RecoveryPublicKeys,
+    now_ms: u64,
+) -> SyncResult<RecoveryPublicKeys> {
+    let created_at_ms = i64::try_from(now_ms)
+        .map_err(|_| SyncError::InvalidRequest("the clock is out of range"))?;
+    sqlx::query(
+        "INSERT INTO sync_recovery_kit (id, recovery_admin_key, recovery_encryption_key, created_at_ms)
+         VALUES (1, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(keys.admin.as_bytes().as_slice())
+    .bind(keys.encryption.as_bytes().as_slice())
+    .bind(created_at_ms)
+    .execute(&mut *conn)
+    .await?;
+    recovery_kit_keys(conn)
+        .await?
+        .ok_or_else(|| corrupt("the stored recovery kit vanished"))
+}
+
 /// Writes the rows readers of `Local` tables require, keeping any the device already has.
 pub(crate) async fn write_local_seeds(
     conn: &mut SqliteConnection,
@@ -235,14 +582,16 @@ pub(crate) async fn write_local_seeds(
 /// copy as a new row; captures belong to the installation that made them, so the copy drops any
 /// that could not be sealed; and the apply flag is clear.
 ///
-/// The resets run with the apply flag set, so gated domain triggers and capture stay quiet.
+/// The resets run with the apply flag set, so gated domain triggers and capture stay quiet, and
+/// foreign keys are checked at commit, because `Local` tables reference each other in an order
+/// the manifest does not follow.
 pub async fn prepare_snapshot_copy(
     conn: &mut SqliteConnection,
     manifest: &Manifest,
 ) -> SyncResult<()> {
     manifest.validate().map_err(SyncError::InvalidManifest)?;
     let mut tx = conn.begin().await?;
-    sql::set_applying(&mut tx, true).await?;
+    sql::begin_engine_write(&mut tx).await?;
     for table in manifest.local {
         sqlx::query(AssertSqlSafe(format!("DELETE FROM {}", sql::ident(table))))
             .execute(&mut *tx)

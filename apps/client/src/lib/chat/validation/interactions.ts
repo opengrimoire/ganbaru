@@ -13,6 +13,7 @@ import type {
 import { INTERACTION_MODES, PROVIDER_SESSION_STATES, SAFETY_MODES } from "../contracts";
 import { parseProviderCapabilities } from "./provider";
 import { parseAccountStatus, parseRateLimitStatus, parseThreadUsage } from "./events";
+import { parseChatRememberableApproval } from "./remembered-approvals";
 import {
   readArray,
   readBoolean,
@@ -91,6 +92,7 @@ function parsePendingRequest(value: unknown, label: string): ChatPendingRequestR
     safeDisplay: readVersionedJson(record.safeDisplay, `${label}.safeDisplay`),
     allowedDecisions: readVersionedJson(record.allowedDecisions, `${label}.allowedDecisions`),
     openedAt: readUtcTimestamp(record.openedAt, `${label}.openedAt`),
+    rememberable: readNullable(record.rememberable, `${label}.rememberable`, parseChatRememberableApproval),
   };
 }
 
@@ -118,7 +120,7 @@ export function parseChatInteractionState(value: unknown): ChatInteractionStateR
     sessionState: readEnum(record.sessionState, PROVIDER_SESSION_STATES, "Chat interaction state.sessionState"),
     activeTurnId: readNullable(record.activeTurnId, "Chat interaction state.activeTurnId", readIdentifier),
     capabilities: parseProviderCapabilities(record.capabilities, "Chat interaction state.capabilities"),
-    pendingRequest: readNullable(record.pendingRequest, "Chat interaction state.pendingRequest", parsePendingRequest),
+    pendingRequests: readArray(record.pendingRequests, "Chat interaction state.pendingRequests", parsePendingRequest),
     queuedFollowup: readNullable(record.queuedFollowup, "Chat interaction state.queuedFollowup", parseQueuedFollowup),
     usage: readNullable(record.usage, "Chat interaction state.usage", parseThreadUsage),
     accountStatus: readNullable(record.accountStatus, "Chat interaction state.accountStatus", parseAccountStatus),

@@ -33,7 +33,7 @@ fn normalize_optional_date_filter_rejects_malformed_dates() {
     );
 }
 
-fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
+pub(super) fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
     ProjectTaskViewRequest {
         project_id: "project-a".to_string(),
         view: ProjectViewId::List,
@@ -304,5 +304,51 @@ fn kanban_and_dashboard_return_counts_with_bounded_samples() {
         let dashboard_page = load_task_view(&pool, dashboard).await.unwrap();
         assert_eq!(dashboard_page.tasks.len(), 3);
         assert_eq!(dashboard_page.aggregates.unwrap().total, 3);
+    });
+}
+
+#[test]
+fn task_view_counts_a_person_only_value_as_filled() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = ganbaru_contacts::PersonKeyPair::from_seed(&[7; 32])
+            .unwrap()
+            .public_key()
+            .contact_id();
+        sqlx::raw_sql("INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key) VALUES ('owner', 'project-a', 'Owner', 'person', 'a1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO project_custom_field_values (task_id, field_id, sync_key, person_id) VALUES ('task-b', 'owner', 'value-b-owner', ?)")
+            .bind(&person)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (mode, expected) in [
+            ("filled", vec!["task-b"]),
+            ("empty", vec!["task-a", "task-c"]),
+        ] {
+            let mut request = list_task_view_request(10);
+            request.custom_field_filters = vec![ProjectTaskCustomFieldFilterRequest {
+                field_id: "owner".to_string(),
+                mode: mode.to_string(),
+                checked: None,
+                option_id: None,
+            }];
+            let result = load_task_view(&pool, request).await.unwrap();
+            let mut ids: Vec<&str> = result.tasks.iter().map(|task| task.id.as_str()).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, expected, "{mode}");
+        }
+        let all = load_task_view(&pool, list_task_view_request(10))
+            .await
+            .unwrap();
+        let owner = all
+            .column_calculations
+            .iter()
+            .find(|entry| entry.column == "custom:owner")
+            .unwrap();
+        assert_eq!(owner.filled, 1);
     });
 }

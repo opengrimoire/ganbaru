@@ -1,3 +1,4 @@
+import { notesErrorDetail } from "$lib/notes/failure";
 import {
   getNotesDatabaseReference,
   getNotesPageBreadcrumb,
@@ -6,6 +7,9 @@ import {
 } from "$lib/api/notes";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
+import { notesPageTitle } from "$lib/notes/pages/title";
+import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
 import { parseNotesLinkHash } from "$lib/notes/links/block-link";
 import { notesDatabaseSession } from "$lib/notes/database/session.svelte";
@@ -54,6 +58,11 @@ import { createNotesSidebarController } from "./sidebar.svelte";
 import { createNotesPageTemplatesController } from "./page-templates.svelte";
 import { createNotesFoldersController } from "./folders.svelte";
 import { createNotesPageActions } from "./page-actions";
+import {
+  offerNotesBlockSpaceMove,
+  offerNotesPageSpaceCopy,
+  type NotesSpaceCopyActions,
+} from "./space-copy.svelte";
 import { notesHeldEditNotice, notesRemovedHeldEditNotice } from "./held-edit-notice.svelte";
 import { notesBlockUpdateText } from "$lib/notes/conflicts/presentation";
 import { BLOCK_HYDRATION_LIMIT, createNotesHydrationController } from "./hydration";
@@ -86,6 +95,14 @@ import {
   type NotesBlockConflictChoice,
   type NotesBlockEditConflict,
 } from "./persistence";
+import {
+  NO_EDITOR_RECOVERY,
+  notesEditorBanner,
+  transitionEditorRecovery,
+  type NotesEditorBanner,
+  type NotesEditorRecovery,
+  type NotesEditorRecoveryEvent,
+} from "./block-save-state";
 import { NotesPageSessionController } from "./page-session.svelte";
 import { NotesTreeProjectionController } from "./tree-projection.svelte";
 import { createNotesPageCreationController } from "./page-creation.svelte";
@@ -156,7 +173,21 @@ const BLOCK_SAVE_DEBOUNCE_MS = 350;
 
 let pages = $state<NotesPage[]>([]);
 let allPages = $state<NotesPage[]>([]);
+
+/** Page titles by id over every page this device holds, so a page mention resolves its title when it renders. */
+const pageTitlesById = $derived.by(() => {
+  const titles = new Map<string, string>();
+  for (const page of [...allPages, ...pages]) titles.set(page.id, notesPageTitle(page));
+  return titles;
+});
+registerNotesMentionLabelSource("page", (pageId) => pageTitlesById.get(pageId));
 let navigationDatabases = $state<NotesNavigationDatabase[]>([]);
+/** Database titles by id over the navigation index, so a database mention resolves its title when it renders. */
+const databaseTitlesById = $derived(new Map(navigationDatabases.map((database) => [database.id, database.title])));
+registerNotesMentionLabelSource("database", (databaseId) => {
+  const title = databaseTitlesById.get(databaseId);
+  return title === undefined ? undefined : title.trim() || getLocalization().t("notes.untitled");
+});
 let pendingPageRemovals = $state<Record<string, string[]>>({});
 const pendingPageRemovalIds = $derived(new Set(Object.values(pendingPageRemovals).flat()));
 let trashActionError = $state<string | null>(null);
@@ -327,6 +358,11 @@ export function createNotesEditorStore(
 
   function clearPageTitleDraft(pageId: string): void {
     pageSession.clearTitleDraft(pageId);
+  }
+
+  /** Forgets a page title draft once its saved title lands, unless the draft changed meanwhile. */
+  function clearSavedPageTitleDraft(pageId: string, savedTitle: string): void {
+    pageSession.clearSavedTitleDraft(pageId, savedTitle);
   }
 
   function pageTitleDraftForPage(pageId: string): string | null {
@@ -604,13 +640,14 @@ export function createNotesEditorStore(
   async function loadPageTree(pageId: string, options: NotesLoadPageTreeOptions = {}): Promise<boolean> {
     const requestId = pageSession.invalidate();
     treeProjection.primaryContentReady = false;
-    editorConflict = false;
+    dispatchEditorRecovery({ type: "page-opened" });
     const loaded = await openNotesPage(pageId);
     if (!pageSession.isCurrent(requestId, pageId)) return false;
     if (options.focusOnLoad) {
       requestLoadedPageFocus(loaded, options.focusBlockId ?? null);
     }
     setLoadedPage(loaded);
+    workspaceController.dispatchPageLoad({ type: "loaded", pageId });
     replaceBlockOutlines(loaded.outlines, pageId);
     const bodyId = blockActions.ensurePageBody(pageId);
     if (options.focusOnLoad && OPENING_MAY_FOCUS_TEXT && loaded.outlines.length === 0) requestBlockFocus(bodyId, { start: 0, end: 0 });
@@ -621,10 +658,16 @@ export function createNotesEditorStore(
       if (pendingPageOutline?.promise === outlinePromise) pendingPageOutline = null;
     }, (error: unknown) => {
       if (pageSession.isCurrent(requestId, pageId)) {
-        workspaceController.setError(error instanceof Error ? error.message : String(error));
+        workspaceController.dispatchPageLoad({ type: "failed", pageId, error: notesErrorDetail(error) });
       }
     });
     return true;
+  }
+
+  /** Reports a failure of the selected page's history, hydration, or undo as that page's load failure. */
+  function reportSelectedPageFailure(message: string): void {
+    const pageId = pageSession.selectedPageId;
+    if (pageId) workspaceController.dispatchPageLoad({ type: "failed", pageId, error: message });
   }
 
   async function loadPageTreeForUndo(pageId: string): Promise<void> {
@@ -762,16 +805,14 @@ export function createNotesEditorStore(
     linksController.resetPageState();
     collaborationController.resetPageState();
     if (!pageId) {
-      workspaceController.setError(null);
-      workspaceController.setLoading(false);
+      workspaceController.dispatchPageLoad({ type: "cleared" });
       treeProjection.clearSelection();
       pageSession.breadcrumbs = [];
       linksController.resetAll();
       pageHistoryController.resetPageState();
       return;
     }
-    workspaceController.setLoading(true);
-    workspaceController.setError(null);
+    workspaceController.dispatchPageLoad({ type: "started", pageId });
     const preview = pageCreationController.previewForSelection(pageId);
     if (preview) {
       const currentPage = allPages.find((page) => page.id === pageId) ?? preview.loaded.page;
@@ -780,7 +821,7 @@ export function createNotesEditorStore(
       treeProjection.applyPostMutation({ loadedPage: loaded });
       pageSession.breadcrumbs = [];
       pageSession.recordRecentIfCurrent(pageSession.generation, pageId);
-      workspaceController.setLoading(false);
+      workspaceController.dispatchPageLoad({ type: "loaded", pageId });
       if (!preview.pending) {
         void reloadPageBreadcrumb(pageId).catch((error: unknown) => {
           console.error("load Notes page breadcrumb failed", error);
@@ -801,10 +842,10 @@ export function createNotesEditorStore(
     } catch (error) {
       if (!pageSession.isCurrent(loadGeneration, pageId) || pendingPageRemovalIds.has(pageId)) return;
       if (options.databaseBlockId) closeDatabase();
-      workspaceController.setError(error instanceof Error ? error.message : String(error));
+      workspaceController.dispatchPageLoad({ type: "failed", pageId, error: notesErrorDetail(error) });
       throw error;
     } finally {
-      if (pageSession.isCurrent(loadGeneration, pageId)) workspaceController.setLoading(false);
+      if (pageSession.isCurrent(loadGeneration, pageId)) workspaceController.dispatchPageLoad({ type: "settled", pageId });
     }
   }
 
@@ -1012,7 +1053,15 @@ export function createNotesEditorStore(
     requestPageOpenFocus(visibleBlockIds(), requestedBlockId);
   }
 
+  /** The write queue's failure while it is paused, as the persistence reports it. */
   let editorSaveError = $state<string | null>(null);
+  /** Notices about the open page that do not come from the write queue. */
+  let editorRecovery = $state<NotesEditorRecovery>(NO_EDITOR_RECOVERY);
+  const editorBanner = $derived<NotesEditorBanner>(notesEditorBanner(editorSaveError, editorRecovery));
+
+  function dispatchEditorRecovery(event: NotesEditorRecoveryEvent): void {
+    editorRecovery = transitionEditorRecovery(editorRecovery, event);
+  }
 
   const {
     readCanonicalRevision,
@@ -1040,8 +1089,8 @@ export function createNotesEditorStore(
     },
     onCommitted: publishSelectedPageChange,
     onConflict: () => {
-      editorConflict = true;
-      refreshAfterConflict();
+      dispatchEditorRecovery({ type: "write-refused" });
+      void refreshAfterConflict();
     },
     readCanonicalBlock,
     currentPageId: () => pageSession.selectedPageId,
@@ -1049,19 +1098,21 @@ export function createNotesEditorStore(
       const { [blockId]: _settled, ...others } = blockConflicts;
       blockConflicts = conflict ? { ...others, [blockId]: conflict } : others;
     },
-    onCanonicalChanged: refreshAfterConflict,
+    onCanonicalChanged: () => void refreshAfterConflict(),
     debounceMs: BLOCK_SAVE_DEBOUNCE_MS,
   });
 
-  let editorConflict = $state(false);
   /** Block edits held because another device changed or removed the same block, by block ID. */
   let blockConflicts = $state<Record<string, NotesBlockEditConflict>>({});
   /** Counts the times leaving the page was refused because an edit is held, so the conflict strip can call for a choice. */
   let heldEditRefusals = $state(0);
 
-  function refreshAfterConflict(): void {
-    void refreshCanonicalPage().catch((error: unknown) => {
-      editorSaveError = error instanceof Error ? error.message : String(error);
+  /** Reloads the open page after a refused write or a settled held edit; a failure stays on the banner until a reload succeeds. */
+  function refreshAfterConflict(): Promise<void> {
+    const generation = pageSession.generation;
+    return refreshCanonicalPage().catch((error: unknown) => {
+      if (pageSession.generation !== generation) return;
+      dispatchEditorRecovery({ type: "reload-failed", error: notesErrorDetail(error) });
     });
   }
 
@@ -1119,7 +1170,10 @@ export function createNotesEditorStore(
     })();
     canonicalRefresh = refresh;
     const clear = () => { if (canonicalRefresh === refresh) canonicalRefresh = null; };
-    void refresh.then(clear, clear);
+    void refresh.then(() => {
+      clear();
+      dispatchEditorRecovery({ type: "reloaded" });
+    }, clear);
     return refresh;
   }
 
@@ -1196,7 +1250,7 @@ export function createNotesEditorStore(
     requestPageLoadFocus,
     flushPendingBlockSaves,
     setLoadError: (message) => {
-      workspaceController.setError(message);
+      reportSelectedPageFailure(message);
     },
   });
 
@@ -1247,7 +1301,27 @@ export function createNotesEditorStore(
     requestPageLoadFocus: () => requestPageLoadFocus(),
   });
 
+  /** The session work a copy across spaces offered from this session runs through. */
+  const spaceCopyActions: NotesSpaceCopyActions = {
+    copy: (pageId, destination) => pageActions.copyPageTo(pageId, destination),
+    trash: (pageId) => pageActions.trashPage(pageId),
+    select: (pageId) => selectPage(pageId),
+    readProjectId: () => projects.selectedProjectId,
+  };
+
+  function spaceCopyPageTitle(pageId: string): string {
+    const page = allPages.find((candidate) => candidate.id === pageId)
+      ?? pages.find((candidate) => candidate.id === pageId);
+    return (page ? notesPageTitle(page) : "") || getLocalization().t("notes.untitled");
+  }
+
   const pageActions = createNotesPageActions({
+    offerSpaceCopy: (pageId, destination) => offerNotesPageSpaceCopy({
+      pageId,
+      title: spaceCopyPageTitle(pageId),
+      destination,
+      actions: spaceCopyActions,
+    }),
     readSelectedPageId: () => pageSession.selectedPageId,
     readPages: () => pages,
     readAllPages: () => allPages,
@@ -1261,6 +1335,7 @@ export function createNotesEditorStore(
     awaitPageReady: pageCreationController.awaitReady,
     awaitPageCreationAttempt: pageCreationController.awaitAttempt,
     discardFailedPageCreation: pageCreationController.discardFailed,
+    releaseRemovedPageCreation: pageCreationController.releaseRemoved,
     activateRestoredPage,
     applyPostMutation,
     selectPage: (pageId) => selectPage(pageId),
@@ -1298,6 +1373,12 @@ export function createNotesEditorStore(
   });
 
   const blockActions = createNotesBlockActions({
+    offerBlockSpaceMove: (block, pageId) => offerNotesBlockSpaceMove({
+      blockId: block.id,
+      pageId,
+      childPageTitle: block.type === "child_page" ? spaceCopyPageTitle(block.id) : null,
+      actions: spaceCopyActions,
+    }),
     readCanonicalRevision,
     reconcileCanonicalBlocks: undoController.reconcileCanonicalBlocks,
     reconcileCompoundUndo: undoController.reconcileCompoundUndo,
@@ -1405,7 +1486,7 @@ export function createNotesEditorStore(
   /** Preserve database source identities instead of turning their shells into unrelated blocks. */
   async function convertBlock(...args: Parameters<typeof blockActions.convertBlock>): Promise<void> {
     if (blockById(args[0])?.type === "child_database" && args[1] !== "child_database") {
-      throw new Error(getLocalization().t("notes.databaseCannotConvert"));
+      throw new LocalizedError(getLocalization().t("notes.databaseCannotConvert"));
     }
     await blockActions.convertBlock(...args);
   }
@@ -1469,7 +1550,7 @@ export function createNotesEditorStore(
       treeProjection.replaceHydratedBlocks(nextBlocksById, nextChildIdsByParentId);
     },
     setLoadError: (message) => {
-      workspaceController.setError(message);
+      reportSelectedPageFailure(message);
     },
   });
 
@@ -1552,7 +1633,7 @@ export function createNotesEditorStore(
       }
       return await undoController.undo();
     } catch (error) {
-      workspaceController.setError(error instanceof Error ? error.message : String(error));
+      reportSelectedPageFailure(notesErrorDetail(error));
       throw error;
     }
   }
@@ -1564,7 +1645,7 @@ export function createNotesEditorStore(
       }
       return await undoController.redo();
     } catch (error) {
-      workspaceController.setError(error instanceof Error ? error.message : String(error));
+      reportSelectedPageFailure(notesErrorDetail(error));
       throw error;
     }
   }
@@ -1772,10 +1853,10 @@ export function createNotesEditorStore(
     set explorerCollapsed(collapsed: boolean) {
       ui.explorerCollapsed = collapsed;
     },
-    get editorSaveError() { return editorSaveError; },
-    /** Whether a local edit was dropped because another window changed the same content first. */
-    get editorConflict(): boolean { return editorConflict; },
-    dismissEditorConflict: (): void => { editorConflict = false; },
+    /** The one notice above the open page: a paused write queue, a failed reload, or a write refused elsewhere. */
+    get editorBanner(): NotesEditorBanner { return editorBanner; },
+    /** Hides the changed-elsewhere notice; failures stay until Retry succeeds. */
+    dismissEditorBanner: (): void => dispatchEditorRecovery({ type: "dismissed" }),
     /** Block edits of the open page held for the user because another device changed or removed the block. */
     get blockConflicts(): readonly NotesBlockEditConflict[] { return Object.values(blockConflicts); },
     /** Grows each time leaving the page or closing the window was refused because a block edit is held. */
@@ -1792,9 +1873,11 @@ export function createNotesEditorStore(
       return refreshCanonicalPage();
     },
     get trashActionError(): string | null { return trashActionError; },
+    /** Retries the paused write queue, then reloads the open page if its last reload failed. */
     retryEditorMutations: async () => {
       await retryEditorMutations();
       await undoController.persist();
+      if (editorRecovery.kind === "reload-failed") await refreshAfterConflict();
     },
     get pages(): NotesPage[] {
       return pages;
@@ -1889,6 +1972,10 @@ export function createNotesEditorStore(
     },
     get pageCreationPending(): boolean {
       return pageCreationController.isPending(pageSession.selectedPageId);
+    },
+    /** Whether the selected new page was saved and only showing it failed. */
+    get pageCreationSaved(): boolean {
+      return pageCreationController.isSaved(pageSession.selectedPageId);
     },
     get pageCreationError(): string | null {
       return pageCreationController.errorFor(pageSession.selectedPageId);
@@ -2142,6 +2229,7 @@ export function createNotesEditorStore(
     showSelectedPageAs,
     createPage: pageActions.createPage,
     createSubpage: pageActions.createSubpage,
+    createPageInBackground: pageActions.createPageInBackground,
     retryPageCreation: () => {
       const pageId = pageSession.selectedPageId;
       if (pageId) pageCreationController.retry(pageId);
@@ -2177,6 +2265,7 @@ export function createNotesEditorStore(
     copyPageHistoryBlocks: pageHistoryController.copyBlocks,
     renamePage: pageActions.renamePage,
     duplicatePage: pageActions.duplicatePage,
+    copyPageTo: pageActions.copyPageTo,
     movePage: pageActions.movePage,
     movePageToFolder: pageActions.movePageToFolder,
     archivePage: pageActions.archivePage,
@@ -2255,6 +2344,7 @@ export function createNotesEditorStore(
     redoNotesEdit,
     setPageTitleDraft,
     clearPageTitleDraft,
+    clearSavedPageTitleDraft,
     reconcileDatabaseTitle,
     updateBlockText, updateBlockRichText,
     insertPageMention,

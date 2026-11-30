@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import { normalizeEventColor } from "$lib/calendar/utils";
 import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
-import { localTimezone } from "$lib/stores/calendar/event-payloads";
+import { getLocalTimezone } from "$lib/calendar/timezone-utils";
 import { toCalendarDate } from "$lib/calendar/db-rows";
 import {
   isNotesPageOpenMode,
@@ -40,6 +40,7 @@ import type {
   ProjectTag,
   ProjectTagCreate,
   ProjectTagUpdate,
+  ProjectLifecycleChange,
   ProjectLinkableEvent,
   ProjectMutation,
   ProjectMutationRemoval,
@@ -50,6 +51,7 @@ import type {
   ProjectSection,
   ProjectSectionCreate,
   ProjectSectionUpdate,
+  SectionLifecycleChange,
   ProjectStatus,
   ProjectStatusCreate,
   ProjectStatusUpdate,
@@ -65,6 +67,7 @@ import type {
   ProjectTaskEventLink,
   ProjectTaskEventLinkCreate,
   ProjectTaskTagLink,
+  ProjectTaskAssignee,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
   ProjectTaskViewRequest,
@@ -80,6 +83,7 @@ import type {
 import { isProjectViewType } from "$lib/projects/views";
 import { translate } from "$lib/i18n/translator.svelte";
 import { PROJECT_CUSTOM_FIELD_TYPES } from "$lib/projects/types";
+import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
 import {
   systemProjectGroupName,
   systemProjectName,
@@ -92,19 +96,18 @@ interface ProjectGroupRow {
   color: number | null;
   order_key: string;
   collapsed: number;
-  hidden_at: string | null;
-  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
 interface ProjectRow {
   id: string;
-  group_id: string;
+  group_id: string | null;
   name: string;
   icon: string;
   color: number | null;
   order_key: string;
+  placed: boolean;
   status: Project["status"];
   default_event_name: string | null;
   default_event_time_mode: Project["defaultEventTimeMode"];
@@ -224,6 +227,12 @@ interface ProjectTaskTagLinkRow {
   created_at: string;
 }
 
+interface ProjectTaskAssigneeRow {
+  task_id: string;
+  person_id: string;
+  created_at: string;
+}
+
 interface ProjectCustomFieldRow {
   revision: number;
   id: string;
@@ -253,6 +262,7 @@ interface ProjectCustomFieldValueRow {
   number_value: string | null;
   date_value: string | null;
   checkbox_value: number | null;
+  person_id: string | null;
   updated_at: string;
 }
 
@@ -285,6 +295,7 @@ interface ProjectTaskChangeEventRow {
   old_value: string | null;
   new_value: string | null;
   reason: string | null;
+  actor_person_id: string | null;
   occurred_at: string;
 }
 
@@ -345,6 +356,7 @@ interface ProjectsSnapshotRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
+  task_assignees: ProjectTaskAssigneeRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -384,6 +396,7 @@ interface ProjectTaskViewPageRows {
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
+  task_assignees: ProjectTaskAssigneeRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
   custom_field_option_values: ProjectCustomFieldOptionValueRow[];
   dependencies: ProjectTaskDependencyRow[];
@@ -399,6 +412,7 @@ interface ProjectTaskDetailDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
+  task_assignees: ProjectTaskAssigneeRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -414,6 +428,7 @@ interface ProjectsOptionalDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
+  task_assignees: ProjectTaskAssigneeRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -433,6 +448,7 @@ type ProjectMutationRemovalRow =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; task_id: string; tag_id: string }
+  | { kind: "task_assignee"; task_id: string; person_id: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; task_id: string; field_id: string }
@@ -481,8 +497,6 @@ function mapGroup(row: ProjectGroupRow): ProjectGroup {
     color: optionalNumber(row.color),
     orderKey: row.order_key,
     collapsed: row.collapsed !== 0,
-    hiddenAt: optionalText(row.hidden_at),
-    archivedAt: optionalText(row.archived_at),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -499,6 +513,7 @@ function mapProject(row: ProjectRow): Project {
     icon: row.icon,
     color: optionalNumber(row.color),
     orderKey: row.order_key,
+    placed: row.placed,
     status: row.status,
     defaultEventName: row.default_event_name,
     defaultEventTimeMode: row.default_event_time_mode,
@@ -645,6 +660,14 @@ function mapTaskTagLink(row: ProjectTaskTagLinkRow): ProjectTaskTagLink {
   };
 }
 
+function mapTaskAssignee(row: ProjectTaskAssigneeRow): ProjectTaskAssignee {
+  return {
+    taskId: row.task_id,
+    personId: row.person_id,
+    createdAt: row.created_at,
+  };
+}
+
 function mapCustomField(row: ProjectCustomFieldRow): ProjectCustomField {
   return {
     revision: row.revision,
@@ -679,6 +702,7 @@ function mapCustomFieldValue(row: ProjectCustomFieldValueRow): ProjectCustomFiel
     numberValue: optionalText(row.number_value),
     dateValue: optionalText(row.date_value),
     checkboxValue: row.checkbox_value === null ? undefined : row.checkbox_value !== 0,
+    personId: optionalText(row.person_id),
     updatedAt: row.updated_at,
   };
 }
@@ -719,6 +743,7 @@ function mapTaskChangeEvent(row: ProjectTaskChangeEventRow): ProjectTaskChangeEv
     oldValue: optionalText(row.old_value),
     newValue: optionalText(row.new_value),
     reason: optionalText(row.reason),
+    actorPersonId: optionalText(row.actor_person_id),
     occurredAt: row.occurred_at,
   };
 }
@@ -763,7 +788,7 @@ function mapCustomEmoji(row: ProjectCustomEmojiRow): ProjectCustomEmoji {
 }
 
 function mapLinkableEvent(row: ProjectLinkableEventRow): ProjectLinkableEvent {
-  const renderZone = localTimezone();
+  const renderZone = getLocalTimezone();
   const allDay = row.all_day !== 0;
   const color = normalizeEventColor(row.color);
   return {
@@ -796,6 +821,7 @@ function mapSnapshot(rows: ProjectsSnapshotRows): ProjectsSnapshot {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
+    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -847,6 +873,7 @@ function mapTaskViewPage(rows: ProjectTaskViewPageRows): ProjectTaskViewPage {
     } : undefined,
     matchedEventIds: rows.matched_event_ids,
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
+    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
     customFieldOptionValues: rows.custom_field_option_values.map(mapCustomFieldOptionValue),
     dependencies: rows.dependencies.map(mapDependency),
@@ -864,6 +891,7 @@ function mapTaskDetailData(rows: ProjectTaskDetailDataRows): ProjectTaskDetailDa
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
+    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -881,6 +909,7 @@ function mapOptionalData(rows: ProjectsOptionalDataRows): ProjectsOptionalData {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
+    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -897,6 +926,8 @@ function mapMutationRemoval(row: ProjectMutationRemovalRow): ProjectMutationRemo
   switch (row.kind) {
     case "task_tag_link":
       return { kind: row.kind, taskId: row.task_id, tagId: row.tag_id };
+    case "task_assignee":
+      return { kind: row.kind, taskId: row.task_id, personId: row.person_id };
     case "custom_field_value":
       return { kind: row.kind, taskId: row.task_id, fieldId: row.field_id };
     case "event_link":
@@ -976,7 +1007,7 @@ async function invokeProjectMutation(
   command: string,
   args: Record<string, unknown>,
 ): Promise<ProjectMutation> {
-  return mapMutation(await invoke<ProjectsMutationRows>(command, args));
+  return mapMutation(await withLocalizedProjectsRefusal(() => invoke<ProjectsMutationRows>(command, args)));
 }
 
 export async function createProjectGroup(group: ProjectGroupCreate): Promise<ProjectMutation> {
@@ -987,6 +1018,15 @@ export async function createProjectGroup(group: ProjectGroupCreate): Promise<Pro
 export async function updateProjectGroup(group: ProjectGroupUpdate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_update_group", { dbUrl, group });
+}
+
+/**
+ * Delete a project with its tasks, structure, working folders, and Chat history; its Notes pages and Calendar events
+ * stay without a project. Built-in Routine projects are refused.
+ */
+export async function deleteProject(projectId: string): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_delete_project", { dbUrl, projectId });
 }
 
 export async function deleteProjectGroup(groupId: string): Promise<ProjectMutation> {
@@ -1008,8 +1048,8 @@ export async function reorderProjectGroups(groupIds: readonly string[]): Promise
   return invokeProjectMutation("projects_reorder_groups", { dbUrl, reorder: { groupIds } });
 }
 
-/** Replace the custom sidebar order of a group's projects; `projectIds` must list each project of the group, including hidden and archived ones, exactly once. */
-export async function reorderGroupProjects(groupId: string, projectIds: readonly string[]): Promise<ProjectMutation> {
+/** Replace the custom sidebar order of a group's projects, or of the ungrouped projects when `groupId` is `null`; `projectIds` must list each of those projects, including hidden and archived ones, exactly once. */
+export async function reorderGroupProjects(groupId: string | null, projectIds: readonly string[]): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_reorder_group_projects", { dbUrl, reorder: { groupId, projectIds } });
 }
@@ -1022,6 +1062,12 @@ export async function createProject(project: ProjectCreate): Promise<ProjectMuta
 export async function updateProject(project: ProjectUpdate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_update_project", { dbUrl, project });
+}
+
+/** Moves a project between active, hidden, and archived; Rust refuses it when the project left `change.expected`. */
+export async function setProjectLifecycle(change: ProjectLifecycleChange): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_set_project_lifecycle", { dbUrl, change });
 }
 
 export async function updateProjectNotesSettings(
@@ -1046,6 +1092,12 @@ export async function createProjectSection(section: ProjectSectionCreate): Promi
 export async function updateProjectSection(section: ProjectSectionUpdate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_update_section", { dbUrl, section });
+}
+
+/** Hides, archives, or restores a section; Rust refuses the move when the section left `expected`. */
+export async function setProjectSectionLifecycle(change: SectionLifecycleChange): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_set_section_lifecycle", { dbUrl, change });
 }
 
 export async function createProjectStatus(status: ProjectStatusCreate): Promise<ProjectMutation> {
@@ -1123,6 +1175,21 @@ export async function unlinkProjectTaskTag(taskId: string, tagId: string): Promi
   return invokeProjectMutation("projects_unlink_task_tag", { dbUrl, taskId, tagId });
 }
 
+/**
+ * Assigns a person, named by person id, to a task. The native side refuses a person without
+ * access to the task's project.
+ */
+export async function assignProjectTaskPerson(taskId: string, personId: string): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_assign_task_person", { dbUrl, taskId, personId });
+}
+
+/** Takes a person off a task. */
+export async function unassignProjectTaskPerson(taskId: string, personId: string): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_unassign_task_person", { dbUrl, taskId, personId });
+}
+
 export async function createProjectCustomField(field: ProjectCustomFieldCreate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_create_custom_field", { dbUrl, field });
@@ -1167,6 +1234,18 @@ export function isProjectTaskConflict(error: unknown): boolean {
   return message.startsWith(PROJECT_TASK_CONFLICT_PREFIX);
 }
 
+/** Message prefix Rust uses when another project in the target group already has the name. */
+const PROJECT_NAME_TAKEN_PREFIX = "Project name taken:";
+
+/**
+ * Whether a project create, rename, or move was refused because the name is used in the target group. Forms check the
+ * snapshot first; this covers a project that another window or device added before the snapshot caught up.
+ */
+export function isProjectNameTakenError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return message.startsWith(PROJECT_NAME_TAKEN_PREFIX);
+}
+
 export async function updateProjectTask(task: ProjectTaskUpdate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_update_task", { dbUrl, task });
@@ -1188,7 +1267,7 @@ export interface ProjectTaskBulkRequest {
 /** Apply one bulk task change. Retrying with the same operation ID and payload recovers the committed result after a lost response. */
 export async function applyProjectTaskBulk(request: ProjectTaskBulkRequest): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  const response = await invoke<unknown>("projects_apply_task_bulk", { dbUrl, request });
+  const response = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_apply_task_bulk", { dbUrl, request }));
   return mapMutation(parseCompoundProjectRows(response, request.projectId, { kind: "task" }));
 }
 
@@ -1207,7 +1286,7 @@ export interface ProjectReorderRequest {
 /** Move one item among its siblings and return only the validated committed result. */
 export async function reorderProjectItem(request: ProjectReorderRequest): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  const response = await invoke<unknown>("projects_reorder_item", { dbUrl, request });
+  const response = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_reorder_item", { dbUrl, request }));
   return mapMutation(parseCompoundProjectRows(response, request.projectId, request.item));
 }
 
@@ -1295,6 +1374,7 @@ function parseCompoundProjectRows(
       id: readText(event, "id"), task_id: taskId, event_type: eventType,
       field_name: readOptionalText(event, "field_name"), old_value: readOptionalText(event, "old_value"),
       new_value: readOptionalText(event, "new_value"), reason: readOptionalText(event, "reason"),
+      actor_person_id: readOptionalText(event, "actor_person_id"),
       occurred_at: readText(event, "occurred_at"),
     };
   });
@@ -1330,7 +1410,7 @@ function parseCompoundProjectRows(
   }
   const emptyCollections: Omit<ProjectsMutationRows, "tasks" | "task_change_events" | "custom_fields" | "custom_field_options"> = {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
-    tags: [], task_tag_links: [], custom_field_values: [],
+    tags: [], task_tag_links: [], task_assignees: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [],
   };

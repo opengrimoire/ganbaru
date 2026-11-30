@@ -1,18 +1,24 @@
+use super::ContactsError;
+use super::collaboration;
 use super::identity::LocalIdentity;
+use super::mailbox::{self, MailboxRequestOutcome};
 use super::requests::{
     self, CARD_REVOKED_CODE, INVALID_REQUEST_CODE, MAX_PENDING_RECEIVED, PeerReply, StatusOutcome,
 };
-use super::store::{self, ContactState, RequestDirection, RequestState, TrustGrant};
+use super::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
 use crate::vault::handoff::protocol::{ContactRequestOutcome, ControlMessage};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ganbaru_collaboration::CollaborationError;
 use ganbaru_contacts::{
-    CARD_NONCE_BYTES, ContactCard, PersonKeyPair, SignedCard, TrustKind, encode_nonce,
-    random_bytes, request_signature_payload, sign_card, status_signature_payload,
+    CARD_NONCE_BYTES, ContactCard, PersonEncryptionKey, PersonKeyPair, SignedCard, TrustKind,
+    decode_card, encode_nonce, random_bytes, request_signature_payload, sign_card,
+    status_signature_payload,
 };
+use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxMessage, MailboxMessageKind};
 use sqlx::SqlitePool;
 
-pub(super) async fn migrated_memory_pool() -> SqlitePool {
+pub(crate) async fn migrated_memory_pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
@@ -66,6 +72,8 @@ impl Person {
                 nonce: self.nonce(),
                 endpoint_hint: "127.0.0.1:43821".to_string(),
                 coordinator_fingerprint: Some([9u8; 32]),
+                encryption_key: self.key.encryption_key_pair().public_key(),
+                mailbox: None,
                 issued_at_ms: 1_700_000_000_000,
             },
             &self.key,
@@ -121,6 +129,27 @@ async fn peer_ids(pool: &SqlitePool) -> Vec<String> {
 fn received(request_id: &str) -> PeerReply {
     PeerReply::Received {
         request_id: request_id.to_string(),
+    }
+}
+
+#[test]
+fn a_closure_names_its_direction_and_a_final_state() {
+    use requests::RequestClosure::{Cancel, Decline};
+    use store::{ClosedRequestState, RequestState};
+    assert_eq!(Decline.direction(), RequestDirection::Received);
+    assert_eq!(Decline.target(), ClosedRequestState::Declined);
+    assert_eq!(Cancel.direction(), RequestDirection::Sent);
+    assert_eq!(Cancel.target(), ClosedRequestState::Expired);
+    for closed in [
+        ClosedRequestState::Accepted,
+        ClosedRequestState::Declined,
+        ClosedRequestState::Expired,
+    ] {
+        assert_ne!(
+            closed.state(),
+            RequestState::Pending,
+            "a closed request never returns to pending"
+        );
     }
 }
 
@@ -425,9 +454,16 @@ async fn handled_requests_are_capped_with_the_oldest_deleted_first() {
                 .unwrap()
                 .unwrap();
         assert!(
-            store::set_request_state(&pool, &row.id, None, RequestState::Declined, None, now)
-                .await
-                .unwrap()
+            store::set_request_state(
+                &pool,
+                &row.id,
+                None,
+                store::ClosedRequestState::Declined,
+                None,
+                now
+            )
+            .await
+            .unwrap()
         );
     }
     deliver(&pool, &recipient, &Person::new("Last"), "contact-last").await;
@@ -633,8 +669,7 @@ async fn declining_answers_declined_and_cancel_only_touches_sent_rows() {
         &pool,
         &row.id,
         row.revision,
-        RequestDirection::Sent,
-        RequestState::Expired,
+        requests::RequestClosure::Cancel,
     )
     .await;
     assert!(matches!(
@@ -646,8 +681,7 @@ async fn declining_answers_declined_and_cancel_only_touches_sent_rows() {
         &pool,
         &row.id,
         row.revision,
-        RequestDirection::Received,
-        RequestState::Declined,
+        requests::RequestClosure::Decline,
     )
     .await
     .unwrap();
@@ -927,8 +961,7 @@ async fn an_accepted_poll_does_not_reopen_a_request_cancelled_while_in_flight() 
         &pool,
         "contact-one",
         in_flight.revision,
-        RequestDirection::Sent,
-        RequestState::Expired,
+        requests::RequestClosure::Cancel,
     )
     .await
     .unwrap();
@@ -946,6 +979,80 @@ async fn an_accepted_poll_does_not_reopen_a_request_cancelled_while_in_flight() 
     assert_eq!(row.state, "expired");
     let key = recipient.key.public_key().to_text();
     assert!(store::contact_by_key(&pool, &key).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_declined_poll_for_a_cancelled_request_leaves_a_newer_request_pending() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    insert_sent_request(&pool, &recipient, "contact-one").await;
+    let in_flight = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    requests::close_request(
+        &pool,
+        "contact-one",
+        in_flight.revision,
+        requests::RequestClosure::Cancel,
+    )
+    .await
+    .unwrap();
+    insert_sent_request(&pool, &recipient, "contact-two").await;
+    let declined = Ok(ControlMessage::ContactRequestState {
+        state: ContactRequestOutcome::Declined,
+        recipient_card: None,
+    });
+
+    let resolved = requests::apply_status_response(&pool, &in_flight, declined, store::now())
+        .await
+        .unwrap();
+
+    assert!(resolved);
+    let stale = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stale.state, "expired");
+    let newer = store::request_by_id(&pool, "contact-two")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(newer.state, "pending");
+}
+
+#[tokio::test]
+async fn a_late_attempt_leaves_a_closed_request_unchanged() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    insert_sent_request(&pool, &recipient, "contact-one").await;
+    let pending = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    requests::close_request(
+        &pool,
+        "contact-one",
+        pending.revision,
+        requests::RequestClosure::Cancel,
+    )
+    .await
+    .unwrap();
+    let closed = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+
+    store::touch_request_attempt(&pool, "contact-one", store::now(), Some("late-error"))
+        .await
+        .unwrap();
+
+    let row = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.last_attempt_at, closed.last_attempt_at);
+    assert_eq!(row.last_error_code, closed.last_error_code);
 }
 
 #[tokio::test]
@@ -1414,4 +1521,366 @@ async fn follower_leaves_clock_judged_rows_to_the_coordinator() {
         assert_eq!(state(id).await, "expired", "{id}");
     }
     assert_eq!(state("contact-honest").await, "pending");
+}
+
+/// A card of `person` signed by their own key but naming `encryption_key`. Ganbaru never signs
+/// one, so the test forges the bytes the way another signer could: the honest encoding with the
+/// encryption key swapped and the signature redone.
+fn card_with_encryption_key(person: &Person, encryption_key: PersonEncryptionKey) -> SignedCard {
+    let honest = person.card();
+    let own_key = honest.card.encryption_key.as_bytes();
+    let signature_len = person.key.sign(b"length").len();
+    let mut unsigned = honest.bytes[..honest.bytes.len() - signature_len].to_vec();
+    let at = unsigned
+        .windows(own_key.len())
+        .position(|window| window == own_key)
+        .unwrap();
+    unsigned[at..at + own_key.len()].copy_from_slice(encryption_key.as_bytes());
+    let signature = person.key.sign(&unsigned);
+    unsigned.extend_from_slice(&signature);
+    let forged = decode_card(&unsigned).unwrap();
+    assert!(
+        !forged
+            .card
+            .encryption_key
+            .same_point(&honest.card.encryption_key)
+    );
+    forged
+}
+
+/// A mailbox message from `sender` carrying a contact request of `requester` for the person
+/// whose card nonce is `recipient_nonce`.
+fn mailbox_request(
+    sender: &Person,
+    requester: &Person,
+    recipient_nonce: &[u8; CARD_NONCE_BYTES],
+    request_id: &str,
+) -> MailboxMessage {
+    let signature = requester
+        .key
+        .sign(&request_signature_payload(recipient_nonce, request_id));
+    let body = ContactRequestBody {
+        recipient_card_nonce: *recipient_nonce,
+        request_id: request_id.to_string(),
+        requester_card: requester.card().bytes,
+        signature,
+    };
+    MailboxMessage::new(
+        MailboxMessageKind::ContactRequest,
+        sender.key.public_key(),
+        store::now().timestamp_millis(),
+        body.encode().unwrap(),
+    )
+    .unwrap()
+}
+
+async fn receive_by_mailbox(
+    pool: &SqlitePool,
+    recipient: &Person,
+    message: &MailboxMessage,
+) -> MailboxRequestOutcome {
+    mailbox::receive_mailbox_request(pool, &recipient.identity, message, store::now())
+        .await
+        .unwrap()
+}
+
+/// Stores `person` as an active contact whose stored card is `card`.
+async fn insert_contact_with_card(pool: &SqlitePool, person: &Person, card: &str) {
+    let now = store::now();
+    store::upsert_active_contact(
+        pool,
+        NewContact {
+            public_key: &person.key.public_key().to_text(),
+            display_name: person.name,
+            color: 7,
+            card: Some(card),
+        },
+        &TrustGrant::new(TrustKind::NotAllowed, now),
+        &TrustGrant::new(TrustKind::NotAllowed, now),
+        now,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_mailbox_request_is_stored_as_pending_with_no_trust() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let message = mailbox_request(&requester, &requester, &recipient.nonce(), "mail-one");
+
+    assert_eq!(
+        receive_by_mailbox(&pool, &recipient, &message).await,
+        MailboxRequestOutcome::Admitted
+    );
+
+    let key = requester.key.public_key().to_text();
+    let row = store::received_request_by_peer(&pool, &key, "mail-one")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "pending");
+    assert_eq!(row.invite_trust, "not_allowed");
+    assert_eq!(row.message_trust, "not_allowed");
+    assert!(store::contact_by_key(&pool, &key).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_mailbox_request_from_a_blocked_person_is_dropped() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    deliver(&pool, &recipient, &requester, "contact-one").await;
+    requests::block_person(&pool, &requester.key.public_key().to_text(), store::now())
+        .await
+        .unwrap();
+    let before = store::list_requests(&pool).await.unwrap().len();
+
+    let message = mailbox_request(&requester, &requester, &recipient.nonce(), "mail-two");
+    assert_eq!(
+        receive_by_mailbox(&pool, &recipient, &message).await,
+        MailboxRequestOutcome::Admitted,
+        "a blocked requester sees the same outcome"
+    );
+
+    assert_eq!(store::list_requests(&pool).await.unwrap().len(), before);
+    assert!(!peer_ids(&pool).await.iter().any(|id| id == "mail-two"));
+}
+
+#[tokio::test]
+async fn a_mailbox_request_replaces_the_pending_lan_request_of_the_same_person() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    deliver(&pool, &recipient, &requester, "contact-one").await;
+
+    let message = mailbox_request(&requester, &requester, &recipient.nonce(), "mail-one");
+    receive_by_mailbox(&pool, &recipient, &message).await;
+    receive_by_mailbox(&pool, &recipient, &message).await;
+
+    assert_eq!(peer_ids(&pool).await, vec!["mail-one".to_string()]);
+}
+
+#[tokio::test]
+async fn mailbox_requests_share_the_pending_cap() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let cap = usize::try_from(MAX_PENDING_RECEIVED).unwrap();
+    let requesters: Vec<Person> = (0..=cap).map(|_| Person::new("Many")).collect();
+
+    for (index, requester) in requesters.iter().enumerate() {
+        let id = format!("mail-{index:03}");
+        let message = mailbox_request(requester, requester, &recipient.nonce(), &id);
+        receive_by_mailbox(&pool, &recipient, &message).await;
+    }
+
+    let ids = peer_ids(&pool).await;
+    assert_eq!(ids.len(), cap);
+    assert!(
+        ids.contains(&format!("mail-{cap:03}")),
+        "the newest is kept"
+    );
+    assert!(
+        !ids.iter().any(|id| id == "mail-000"),
+        "the oldest is deleted"
+    );
+}
+
+#[tokio::test]
+async fn a_mailbox_request_from_another_sender_or_for_an_old_card_stores_nothing() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let relay = Person::new("Relay");
+
+    let forwarded = mailbox_request(&relay, &requester, &recipient.nonce(), "mail-one");
+    assert_eq!(
+        receive_by_mailbox(&pool, &recipient, &forwarded).await,
+        MailboxRequestOutcome::Refused(CollaborationError::WrongSender)
+    );
+    let mut old_nonce = recipient.nonce();
+    old_nonce[0] ^= 1;
+    let stale = mailbox_request(&requester, &requester, &old_nonce, "mail-two");
+    assert_eq!(
+        receive_by_mailbox(&pool, &recipient, &stale).await,
+        MailboxRequestOutcome::Refused(CollaborationError::StaleCard)
+    );
+    let own = mailbox_request(&recipient, &recipient, &recipient.nonce(), "mail-three");
+    assert_eq!(
+        receive_by_mailbox(&pool, &recipient, &own).await,
+        MailboxRequestOutcome::Refused(CollaborationError::NamesOwner)
+    );
+
+    assert!(store::list_requests(&pool).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn accepting_keeps_the_verified_card_and_its_address_needs_a_mailbox() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let key = requester.key.public_key();
+    assert!(
+        mailbox::contact_address(&pool, &key).await.is_err(),
+        "a stranger has no address"
+    );
+    deliver(&pool, &recipient, &requester, "contact-one").await;
+    let row = store::received_request_by_peer(&pool, &key.to_text(), "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+
+    requests::accept_request(
+        &pool,
+        &row.id,
+        row.revision,
+        TrustKind::SevenDays,
+        TrustKind::SevenDays,
+        store::now(),
+    )
+    .await
+    .unwrap();
+
+    let stored = store::stored_contact_card(&pool, &key.to_text())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(requester.card().text()));
+    let pinned = requests::pinned_card(&pool, &key).await.unwrap().unwrap();
+    assert_eq!(pinned.digest, requester.card().digest);
+    let Err(ContactsError::Failed(reason)) = mailbox::contact_address(&pool, &key).await else {
+        panic!("a card without a mailbox gives no address");
+    };
+    assert!(reason.contains("cannot be reached"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_stored_card_that_names_someone_else_pins_nothing() {
+    let pool = migrated_memory_pool().await;
+    let person = Person::new("Person");
+    let other = Person::new("Other");
+    insert_contact_with_card(&pool, &person, &other.card().text()).await;
+
+    let pinned = requests::pinned_card(&pool, &person.key.public_key())
+        .await
+        .unwrap();
+
+    assert!(pinned.is_none());
+}
+
+#[tokio::test]
+async fn accepting_refuses_a_card_whose_encryption_key_differs_from_the_stored_one() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let stranger = Person::new("Stranger");
+    let key = requester.key.public_key().to_text();
+    let pinned =
+        card_with_encryption_key(&requester, stranger.key.encryption_key_pair().public_key())
+            .text();
+    insert_contact_with_card(&pool, &requester, &pinned).await;
+    deliver(&pool, &recipient, &requester, "contact-one").await;
+    let row = store::received_request_by_peer(&pool, &key, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let accepted = requests::accept_request(
+        &pool,
+        &row.id,
+        row.revision,
+        TrustKind::SevenDays,
+        TrustKind::SevenDays,
+        store::now(),
+    )
+    .await;
+
+    assert!(matches!(accepted, Err(ContactsError::Failed(_))));
+    let stored = store::stored_contact_card(&pool, &key).await.unwrap();
+    assert_eq!(stored, Some(pinned));
+}
+
+#[tokio::test]
+async fn an_accepted_poll_refuses_a_card_whose_encryption_key_differs_from_the_stored_one() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let stranger = Person::new("Stranger");
+    let key = recipient.key.public_key().to_text();
+    let pinned =
+        card_with_encryption_key(&recipient, stranger.key.encryption_key_pair().public_key())
+            .text();
+    insert_contact_with_card(&pool, &recipient, &pinned).await;
+    insert_sent_request(&pool, &recipient, "contact-one").await;
+    let in_flight = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let resolved =
+        requests::apply_status_response(&pool, &in_flight, accepted_by(&recipient), store::now())
+            .await
+            .unwrap();
+
+    assert!(!resolved);
+    let row = store::request_by_id(&pool, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "pending");
+    assert_eq!(row.last_error_code.as_deref(), Some(INVALID_REQUEST_CODE));
+    let stored = store::stored_contact_card(&pool, &key).await.unwrap();
+    assert_eq!(stored, Some(pinned));
+}
+
+fn join_record(status: ganbaru_collaboration::JoinStatus) -> ganbaru_collaboration::JoinRecord {
+    ganbaru_collaboration::JoinRecord {
+        invitation: ganbaru_collaboration::InvitationId::from_bytes([3; 16]),
+        device: "guest-desktop".to_string(),
+        space: ganbaru_sync_contracts::SpaceId::from_bytes([4; 16]),
+        charter: [5; 32],
+        scope: Some(ganbaru_sync_contracts::ScopeKind::NotesPage),
+        enroll_by_ms: 1_790_000_000_000,
+        status,
+    }
+}
+
+fn with_join(
+    record: ganbaru_collaboration::JoinRecord,
+) -> ganbaru_collaboration::CollaborationRecords {
+    let mut records = ganbaru_collaboration::CollaborationRecords::default();
+    records.joins.insert(record.invitation, record);
+    records
+}
+
+#[tokio::test]
+async fn collaboration_records_survive_a_reload_and_never_move_back() {
+    use ganbaru_collaboration::{JoinEnd, JoinStatus};
+    let pool = migrated_memory_pool().await;
+    let waiting = with_join(join_record(JoinStatus::Waiting));
+    let ended = with_join(join_record(JoinStatus::Ended(JoinEnd::Left)));
+    let key = collaboration::save(&pool, &waiting).await.unwrap();
+    assert_eq!(key.len(), 1);
+    assert_eq!(collaboration::load(&pool).await.unwrap(), waiting);
+    assert_eq!(collaboration::save(&pool, &ended).await.unwrap(), key);
+    assert_eq!(collaboration::load(&pool).await.unwrap(), ended);
+
+    let removed = with_join(join_record(JoinStatus::Ended(JoinEnd::Removed)));
+    assert!(
+        collaboration::save(&pool, &waiting)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing is written, so nothing may be sent"
+    );
+    assert!(
+        collaboration::save(&pool, &removed)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        collaboration::load(&pool).await.unwrap(),
+        ended,
+        "a stale copy keeps the later state"
+    );
 }

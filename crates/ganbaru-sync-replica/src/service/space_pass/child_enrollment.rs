@@ -1,0 +1,941 @@
+//! Enrollment of a parent member's device into the child spaces the parent binds or adopted.
+//!
+//! A device live in a shared parent space reads, from the parent's selected log, each child
+//! space that log binds whose charter this device has not installed. For each, it signs with
+//! its person key a certificate of its own device, proves it with its device and TLS keys, and
+//! sends the `PersonDevice` proposal for the child to the parent's anchor over the parent's
+//! channel. The anchor gates it on the parent's log and the child's members, see the hub's
+//! child enrollment gate, and sequences what passes. The device then fetches the child's
+//! checkpoint from that anchor, which needs no invitation since the child's log now enrolls
+//! the device, imports it against the charter digest the parent's bind names, and confirms
+//! the join once its record exchange with the child's anchor reaches a head that extends the
+//! imported one.
+//!
+//! A space shared earlier and later adopted into the parent is linked only by the space parent
+//! entry of its own log, which a device outside it cannot read. A device that reaches the
+//! parent's anchor on the LAN therefore asks it, at most once every [`LIST_INTERVAL`], which
+//! spaces it anchors that were adopted into the parent, and enrolls in each the same way,
+//! importing against the charter digest the anchor lists. A device that reaches the anchor only
+//! through the relay does not learn of adopted spaces.
+//!
+//! A device that does not reach the parent's anchor on the LAN asks through the relay
+//! instead, see [`crate::service::child_relay`]: it queues the same proposal for the mailbox of
+//! the person whose device anchors the parent, and once that person's grant arrives it fetches
+//! the checkpoint once through the relay the parent's log names and imports it against the same
+//! charter digest. The import stays joining until a LAN exchange with the child's anchor
+//! confirms it, as an invitation join through a relay grant does.
+//!
+//! Nothing here is stored: each pass reads the parent's binds and the child's join state
+//! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
+//! answered with the revision that already enrolls the device. A child the anchor cannot be
+//! asked for yet, or that failed, waits briefly, and a refusal waits longer, since the child's
+//! member list may still change; each wait doubles with every attempt in a row that does not
+//! succeed, up to a bound. A child whose join on this device ended is never asked for again.
+
+use super::{SpaceLink, shared_session};
+use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
+use crate::hub::SPACE_CLOSED;
+use crate::keys::SpaceKeys;
+use crate::now_ms;
+use crate::peers::admission::MemberRefusal;
+use crate::records::{RecordExchange, RecordSession, peer_class};
+use crate::relay::{RelayCheckpoint, RelayTarget, fetch_relay_checkpoint};
+use crate::service::child_relay::OutgoingChildEnroll;
+use crate::service::host::SyncHost;
+use crate::service::join::{anchor_of, purge_held_space, purge_refusal_message, reported_head};
+use crate::service::{RELAY_LOOPBACK, RuntimeState, Session, acquire, blocking};
+use ganbaru_collaboration::ChildEnrollRequest;
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_handoff::pairing::PairingManager;
+use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
+use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
+use ganbaru_sync::{
+    AuthorizationView, JoinConfirmation, Joiner, SpaceContext, SpaceKeyHolder, local,
+    local::BoundChild,
+};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, DeviceCertificate, DeviceKind, Digest32, Entry, PersonDevice, Proposal,
+    ProposalRejection, SignedProposal, SpaceId, SpaceKind, SpaceMembership,
+    sign_device_certificate, sign_device_proposal, tls_fingerprint,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+/// The first wait after a step that may succeed soon: the anchor is out of reach or catching
+/// up, or the step failed. Tests settle in passes run back to back, so they wait for none.
+const WAITING_BACKOFF: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(30)
+};
+/// The first wait after the anchor refused, the parent let this device go, or this device holds
+/// no person key, which only a change elsewhere can turn around.
+const REFUSED_BACKOFF: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(10 * 60)
+};
+/// How often a parent's anchor is asked which spaces were adopted into the parent. Tests settle
+/// in passes run back to back, so they ask on every pass.
+const LIST_INTERVAL: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(10 * 60)
+};
+/// The failure an imported child gives when neither its charter nor its own log links it to the
+/// parent it was enrolled through, so it was removed again.
+const NOT_LINKED: &str = "child_not_linked";
+/// The longest wait a child grows to; each further attempt that does not succeed doubles the
+/// wait up to it.
+const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Why a child is not enrolled on this pass, which sets how long it waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The anchor is out of reach, catching up, or not the anchor, or a step failed.
+    Waiting,
+    /// The anchor refused, the parent let this device go, or no person key is held here.
+    Refused,
+}
+
+impl Held {
+    /// How a rejection from the anchor waits.
+    fn of(rejection: ProposalRejection) -> Self {
+        match rejection {
+            ProposalRejection::CatchingUp | ProposalRejection::NotAnchor => Self::Waiting,
+            _ => Self::Refused,
+        }
+    }
+
+    /// How a failed step waits: a failure naming the error code that says the parent let this
+    /// device go, the space closed, or the imported space is not linked to the parent waits as a
+    /// refusal, any other failure as a wait.
+    fn of_failure(error: &str) -> Self {
+        if error.contains(MemberRefusal::Removed.code())
+            || error.contains(SPACE_CLOSED)
+            || error.contains(NOT_LINKED)
+        {
+            Self::Refused
+        } else {
+            Self::Waiting
+        }
+    }
+
+    fn first_wait(self) -> Duration {
+        match self {
+            Self::Waiting => WAITING_BACKOFF,
+            Self::Refused => REFUSED_BACKOFF,
+        }
+    }
+}
+
+/// When each child space may be asked for again and how many attempts in a row did not
+/// succeed, device-local and in memory only.
+pub(in crate::service) struct ChildBackoff {
+    until: BTreeMap<SpaceId, (Instant, u32)>,
+    /// When each parent's anchor was last asked for the spaces adopted into the parent.
+    asked: BTreeMap<SpaceId, Instant>,
+    /// The spaces each parent's anchor last listed as adopted, with their charter digests,
+    /// kept until the next answer replaces them.
+    listed: BTreeMap<SpaceId, Vec<(SpaceId, Digest32)>>,
+    /// How often a parent's anchor is asked, [`LIST_INTERVAL`] outside unit tests of the
+    /// schedule.
+    list_interval: Duration,
+}
+
+impl Default for ChildBackoff {
+    fn default() -> Self {
+        Self {
+            until: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            list_interval: LIST_INTERVAL,
+        }
+    }
+}
+
+impl ChildBackoff {
+    /// Whether the anchor of `parent` may be asked for its adopted spaces now, at most once
+    /// every list interval; asking records the time.
+    fn lists(&mut self, parent: SpaceId, now: Instant) -> bool {
+        if self
+            .asked
+            .get(&parent)
+            .is_some_and(|asked| now.saturating_duration_since(*asked) < self.list_interval)
+        {
+            return false;
+        }
+        self.asked.insert(parent, now);
+        true
+    }
+
+    /// Keeps `children`, the anchor's latest answer for `parent`, in place of the one before.
+    fn remember_list(&mut self, parent: SpaceId, children: Vec<(SpaceId, Digest32)>) {
+        self.listed.insert(parent, children);
+    }
+
+    /// The spaces the anchor of `parent` last listed as adopted, empty before any answer.
+    fn listed_children(&self, parent: SpaceId) -> &[(SpaceId, Digest32)] {
+        self.listed.get(&parent).map_or(&[], Vec::as_slice)
+    }
+
+    fn waits(&self, child: SpaceId, now: Instant) -> bool {
+        self.until
+            .get(&child)
+            .is_some_and(|(until, _)| *until > now)
+    }
+
+    /// Holds `child` back: the first wait `held` names, doubled for each earlier attempt in a
+    /// row that did not succeed, up to [`MAX_BACKOFF`].
+    fn hold(&mut self, child: SpaceId, now: Instant, held: Held) {
+        let attempts = self.until.get(&child).map_or(0, |(_, attempts)| *attempts);
+        let wait = grown(held.first_wait(), attempts);
+        self.until
+            .insert(child, (now + wait, attempts.saturating_add(1)));
+    }
+
+    /// Forgets the waits of `child` once a step succeeds.
+    fn clear(&mut self, child: SpaceId) {
+        self.until.remove(&child);
+    }
+}
+
+/// The wait after `attempts` earlier attempts in a row that did not succeed: `first` doubled
+/// once for each, up to [`MAX_BACKOFF`].
+fn grown(first: Duration, attempts: u32) -> Duration {
+    first
+        .saturating_mul(2u32.saturating_pow(attempts.min(16)))
+        .min(MAX_BACKOFF)
+}
+
+/// What this device enrolls with: its keys and the facts the parent's log holds for it.
+struct OwnDevice {
+    device_id: String,
+    keys: SpaceKeys,
+    fingerprint: [u8; 32],
+    /// The live devices the personal log of this device enrolls, this one included.
+    linked: BTreeSet<String>,
+}
+
+/// Runs one enrollment pass over the shared spaces `contexts` this device holds. `ended` names
+/// the spaces whose join on this device ended. Returns whether a child was imported or
+/// confirmed, so the caller runs another pass at once. A failure in one child is reported and
+/// leaves the others running. `runtime` carries the relay requests and grants, and keeps the
+/// people whose grants the next pass reads.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) async fn run<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    links: &[SpaceLink],
+    records: &RecordExchange,
+    runtime: &RuntimeState,
+    contexts: &[SpaceContext],
+    ended: &BTreeSet<SpaceId>,
+    backoff: &mut ChildBackoff,
+) -> Result<bool, String> {
+    let mut senders = BTreeSet::new();
+    let progressed = enroll_children(
+        personal,
+        manager,
+        links,
+        records,
+        runtime,
+        contexts,
+        ended,
+        backoff,
+        &mut senders,
+    )
+    .await;
+    runtime.set_child_grant_senders(senders);
+    progressed
+}
+
+/// The pass [`run`] describes, adding to `senders` the anchoring person of each parent whose
+/// child this device asks for over the relay.
+#[allow(clippy::too_many_arguments)]
+async fn enroll_children<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    links: &[SpaceLink],
+    records: &RecordExchange,
+    runtime: &RuntimeState,
+    contexts: &[SpaceContext],
+    ended: &BTreeSet<SpaceId>,
+    backoff: &mut ChildBackoff,
+    senders: &mut BTreeSet<PersonPublicKey>,
+) -> Result<bool, String> {
+    let held: BTreeMap<SpaceId, &SpaceContext> =
+        contexts.iter().map(|ctx| (ctx.space, ctx)).collect();
+    let linked = linked_devices(personal).await?;
+    let mut adopted_by_parent = {
+        let mut conn = acquire(&personal.pool).await?;
+        local::adopted_by_parent(&mut conn)
+            .await
+            .map_err(|error| format!("read the spaces adopted into shared spaces: {error}"))?
+    };
+    let mut wanted = Vec::new();
+    for ctx in contexts {
+        if ctx.space == personal.ctx.space {
+            continue;
+        }
+        let session = shared_session(personal, ctx.clone())?;
+        if session.joining().await? {
+            continue;
+        }
+        let mut conn = acquire(&session.pool).await?;
+        let Some(view) = session
+            .engine
+            .authorization(&mut conn, ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+        else {
+            continue;
+        };
+        let mut children = local::bound_children(&mut conn, ctx.space)
+            .await
+            .map_err(|error| format!("read the children of a shared space: {error}"))?;
+        drop(conn);
+        let adopted = adopted_by_parent.remove(&ctx.space).unwrap_or_default();
+        children.extend(adopted.into_iter().map(|adopted| BoundChild {
+            space: adopted.space,
+            membership: adopted.membership,
+            charter_digest: adopted.charter_digest,
+            chartered: true,
+        }));
+        let link = link_to(links, &view.anchor_device_id);
+        if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
+            && backoff.lists(ctx.space, Instant::now())
+        {
+            match adopted_children(&link.transport, &ids_in(link, ctx.space)).await {
+                Ok(listed) => backoff.remember_list(ctx.space, listed),
+                Err(error) => eprintln!(
+                    "sync: list the spaces adopted into {}: {error}",
+                    ctx.space.to_hex()
+                ),
+            }
+        }
+        // The last list stays between asks, so a child the anchor was not ready to admit
+        // retries on its own wait rather than on the list's.
+        children.extend(
+            backoff
+                .listed_children(ctx.space)
+                .iter()
+                .filter(|(space, _)| !held.contains_key(space))
+                .map(|(space, charter_digest)| BoundChild {
+                    space: *space,
+                    membership: SpaceMembership::Inherit,
+                    charter_digest: *charter_digest,
+                    chartered: false,
+                }),
+        );
+        let mut seen = BTreeSet::new();
+        for child in children {
+            if child.space != ctx.space && !ended.contains(&child.space) && seen.insert(child.space)
+            {
+                wanted.push((ctx.clone(), view.clone(), child));
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(false);
+    }
+    let own = {
+        let keys = personal.keys.clone();
+        let vault_id = personal.files.vault_id.clone();
+        OwnDevice {
+            device_id: manager.device_id()?,
+            keys: blocking(move || SpaceKeys::load(keys.as_ref(), &vault_id)).await?,
+            fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
+            linked,
+        }
+    };
+    let mut progressed = false;
+    for (parent, parent_view, child) in wanted {
+        let outcome = match held.get(&child.space) {
+            Some(child_ctx) if child.chartered => {
+                confirm(personal, links, records, &own, child_ctx).await
+            }
+            Some(_) => Ok(false),
+            None if child.chartered => Ok(false),
+            None => {
+                // The anchoring person is kept as a grant sender while the child waits, so a
+                // grant arriving during the wait is not dropped, and is read at once.
+                let relay_anchor = match relay_anchor(personal, &own, &parent, &parent_view).await {
+                    Ok(anchor) => anchor,
+                    Err(error) => {
+                        eprintln!(
+                            "sync: find the anchor of child space {}: {error}",
+                            child.space.to_hex()
+                        );
+                        None
+                    }
+                };
+                if let Some(anchor) = &relay_anchor {
+                    senders.insert(*anchor);
+                }
+                let now = Instant::now();
+                if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
+                    continue;
+                }
+                let enrolled = enroll(
+                    Enrolling {
+                        personal,
+                        manager,
+                        links,
+                        records,
+                        runtime,
+                        own: &own,
+                    },
+                    &parent,
+                    &parent_view,
+                    child.space,
+                    child.charter_digest,
+                    relay_anchor,
+                )
+                .await;
+                match enrolled {
+                    Ok(Ok(imported)) => {
+                        backoff.clear(child.space);
+                        Ok(imported)
+                    }
+                    Ok(Err(held)) => {
+                        backoff.hold(child.space, now, held);
+                        Ok(false)
+                    }
+                    Err(error) => {
+                        backoff.hold(child.space, now, Held::of_failure(&error));
+                        Err(error)
+                    }
+                }
+            }
+        };
+        match outcome {
+            Ok(done) => progressed |= done,
+            Err(error) => eprintln!(
+                "sync: enroll in child space {}: {error}",
+                child.space.to_hex()
+            ),
+        }
+    }
+    Ok(progressed)
+}
+
+/// The live devices the personal log of this device enrolls, this one included.
+async fn linked_devices<H: SyncHost>(
+    personal: &Session<'_, H>,
+) -> Result<BTreeSet<String>, String> {
+    let mut conn = acquire(&personal.pool).await?;
+    Ok(personal
+        .engine
+        .authorization(&mut conn, &personal.ctx)
+        .await
+        .map_err(|error| format!("read sync authorization: {error}"))?
+        .map(|view| {
+            view.devices
+                .into_iter()
+                .filter(|device| device.removed_revision.is_none())
+                .map(|device| device.device_id)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// The link to `device_id`, when this pass reaches it.
+fn link_to<'a>(links: &'a [SpaceLink], device_id: &str) -> Option<&'a SpaceLink> {
+    links.iter().find(|link| link.device_id == device_id)
+}
+
+/// The ids `link` presents in `space`.
+fn ids_in(link: &SpaceLink, space: SpaceId) -> PeerIds {
+    PeerIds {
+        space_id: space.to_hex(),
+        vault_id: link.ids.vault_id.clone(),
+        device_id: link.ids.device_id.clone(),
+    }
+}
+
+/// What one child enrollment runs with.
+struct Enrolling<'s, 'a, H: SyncHost> {
+    personal: &'s Session<'a, H>,
+    manager: &'s PairingManager,
+    links: &'s [SpaceLink],
+    records: &'s RecordExchange,
+    runtime: &'s RuntimeState,
+    own: &'s OwnDevice,
+}
+
+/// The person whose device anchors `parent`, when this device may ask for its children over
+/// the relay: the anchor is not linked to this device and the parent's log names a relay.
+async fn relay_anchor<H: SyncHost>(
+    personal: &Session<'_, H>,
+    own: &OwnDevice,
+    parent: &SpaceContext,
+    parent_view: &AuthorizationView,
+) -> Result<Option<PersonPublicKey>, String> {
+    let anchor = &parent_view.anchor_device_id;
+    if own.linked.contains(anchor) || RelayTarget::of(parent_view).is_none() {
+        return Ok(None);
+    }
+    let mut conn = acquire(&personal.pool).await?;
+    personal
+        .engine
+        .device_person(&mut conn, parent, anchor)
+        .await
+        .map_err(|error| format!("read sync authorization: {error}"))
+}
+
+/// Asks the parent's anchor to enroll this device in `child`, then fetches and imports the
+/// child's checkpoint and tries to confirm the join. Returns whether the child was imported,
+/// `Ok(Err(held))` when the anchor refused or the step cannot run yet, and `Err` on a failure.
+/// The person key is read only once the parent's anchor is in reach, so a device that cannot
+/// reach it, or holds no person key, does not read the keyring on every pass. When
+/// `relay_anchor` names the person to ask through the relay, a held grant, a missing LAN link
+/// to the anchor, or an enrollment request that fails in transit takes the relay path instead.
+async fn enroll<H: SyncHost>(
+    with: Enrolling<'_, '_, H>,
+    parent: &SpaceContext,
+    parent_view: &AuthorizationView,
+    child: SpaceId,
+    charter: Digest32,
+    relay_anchor: Option<PersonPublicKey>,
+) -> Result<Result<bool, Held>, String> {
+    let own = with.own;
+    // A child is founded by the parent's anchor, which enrolls every device its personal log
+    // holds, so a device linked to that anchor is in the child already and asks for nothing.
+    if own.linked.contains(&parent_view.anchor_device_id) {
+        return Ok(Ok(false));
+    }
+    let Some(enrolled) = parent_view
+        .devices
+        .iter()
+        .find(|device| device.device_id == own.device_id && device.removed_revision.is_none())
+    else {
+        return Ok(Ok(false));
+    };
+    let device_key = own.keys.device_key();
+    if enrolled.device_key != device_key.public_key() || enrolled.tls_fingerprint != own.fingerprint
+    {
+        return Ok(Ok(false));
+    }
+    let relay = async |anchor: PersonPublicKey| {
+        enroll_over_relay(
+            &with,
+            parent,
+            parent_view,
+            enrolled.kind,
+            child,
+            charter,
+            anchor,
+        )
+        .await
+    };
+    let link = link_to(with.links, &parent_view.anchor_device_id)
+        .filter(|_| relay_anchor.is_none() || !with.runtime.holds_child_grant(child));
+    let Some(link) = link else {
+        return match relay_anchor {
+            Some(anchor) => relay(anchor).await,
+            None => Ok(Err(Held::Waiting)),
+        };
+    };
+    let Some(proposal) = sign_enrollment(&with, enrolled.kind, child, charter).await? else {
+        return Ok(Err(Held::Refused));
+    };
+    match child_enroll(&link.transport, &ids_in(link, parent.space), &proposal).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(rejection)) => return Ok(Err(Held::of(rejection))),
+        Err(error) => {
+            let Some(anchor) = relay_anchor else {
+                return Err(error);
+            };
+            eprintln!("sync: enroll in child space {child} on the LAN: {error}");
+            return relay(anchor).await;
+        }
+    }
+    #[cfg(test)]
+    cut::at(&cut::AFTER_ENROLL, child)?;
+    #[cfg(test)]
+    let transport = &cut::Fetch {
+        inner: &link.transport,
+        child,
+    };
+    #[cfg(not(test))]
+    let transport = &link.transport;
+    let bytes = crate::checkpoint::fetch_checkpoint(transport, &ids_in(link, child))
+        .await
+        .map_err(|refusal| format!("fetch the child checkpoint: {refusal:?}"))?;
+    let imported = import(&with, parent, &bytes, &charter).await?;
+    #[cfg(test)]
+    cut::at(&cut::AFTER_IMPORT, child)?;
+    confirm(with.personal, with.links, with.records, own, &imported).await?;
+    Ok(Ok(true))
+}
+
+/// Enrolls this device in `child` through the relay: imports the checkpoint of a grant the
+/// person `anchor` sent for this device, spending it, or else queues a request for that
+/// person's mailbox and waits. The import stays joining until a LAN exchange with the child's
+/// anchor confirms it.
+async fn enroll_over_relay<H: SyncHost>(
+    with: &Enrolling<'_, '_, H>,
+    parent: &SpaceContext,
+    parent_view: &AuthorizationView,
+    kind: DeviceKind,
+    child: SpaceId,
+    charter: Digest32,
+    anchor: PersonPublicKey,
+) -> Result<Result<bool, Held>, String> {
+    let Some(target) = RelayTarget::of(parent_view) else {
+        return Ok(Err(Held::Waiting));
+    };
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let device_key = with.own.keys.device_key().public_key();
+    let grant = with
+        .runtime
+        .take_child_grant(&anchor, parent.space, child, &device_key, now);
+    if let Some(grant) = grant {
+        // A grant is single use, so it is spent whatever the fetch does, and a failure asks
+        // again after the wait.
+        let checkpoint = RelayCheckpoint {
+            locator: RelayCheckpointLocator::from_bytes(grant.locator),
+            secret: RelayCheckpointSecret::from_bytes(grant.secret),
+            digest: grant.digest,
+            size: grant.size,
+        };
+        let bytes = fetch_relay_checkpoint(&target, RELAY_LOOPBACK, &checkpoint)
+            .await
+            .map_err(|error| format!("fetch the child checkpoint through the relay: {error}"))?;
+        #[cfg(test)]
+        cut::at(&cut::AFTER_RELAY_FETCH, child)?;
+        import(with, parent, &bytes, &charter).await?;
+        return Ok(Ok(true));
+    }
+    let Some(proposal) = sign_enrollment(with, kind, child, charter).await? else {
+        return Ok(Err(Held::Refused));
+    };
+    with.runtime.queue_child_enroll(OutgoingChildEnroll {
+        anchor,
+        request: ChildEnrollRequest {
+            parent: parent.space,
+            proposal,
+        },
+    })?;
+    Ok(Err(Held::Waiting))
+}
+
+/// The `PersonDevice` proposal enrolling this device of kind `kind` in `child` under
+/// `charter`: a certificate its person key signs, proven with its device and TLS keys, and
+/// signed with its device key. `None` when this device holds no person key, since only a
+/// device holding it signs its own certificate; it waits for one of the person's devices that
+/// holds it.
+async fn sign_enrollment<H: SyncHost>(
+    with: &Enrolling<'_, '_, H>,
+    kind: DeviceKind,
+    child: SpaceId,
+    charter: Digest32,
+) -> Result<Option<SignedProposal>, String> {
+    let personal = with.personal;
+    let own = with.own;
+    let Some(person) = personal.host.person_key(&personal.ctx.person_key).await? else {
+        return Ok(None);
+    };
+    let device_key = own.keys.device_key();
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let certificate = DeviceCertificate {
+        person_key: person.public_key(),
+        device_id: own.device_id.clone(),
+        device_key: device_key.public_key(),
+        tls_fingerprint: own.fingerprint,
+        encryption_key: own.keys.public_key(),
+        device_kind: kind,
+        issued_at_ms: now,
+    };
+    let signed = sign_device_certificate(&certificate, &person)
+        .map_err(|error| format!("sign a device certificate: {error}"))?;
+    let tls = blocking({
+        let manager = with.manager.clone();
+        move || manager.identity().map(|(_, identity)| identity)
+    })
+    .await?;
+    let proven = PersonDevice::prove(
+        signed,
+        tls.certificate.to_vec(),
+        tls.private_key.secret_der(),
+    )
+    .map_err(|error| format!("prove the device certificate: {error}"))?;
+    sign_device_proposal(
+        &Proposal {
+            space: child,
+            charter,
+            author: AdminPublicKey::from_bytes(*device_key.public_key().as_bytes()),
+            created_at_ms: now,
+            entry: Entry::PersonDevice(proven),
+        },
+        device_key,
+    )
+    .map(Some)
+    .map_err(|error| format!("sign the person device proposal: {error}"))
+}
+
+/// Imports the child checkpoint `bytes` against the charter digest `charter` the parent's
+/// bind or the anchor's adopted list names, as the device the child's log enrolled, and returns
+/// the child's context. The imported child must be linked to `parent`, by a charter founded
+/// under it or by its own log's space parent entry. A digest from the adopted list is the
+/// anchor's word alone, so a child linked to neither is purged again and fails with
+/// [`NOT_LINKED`].
+async fn import<H: SyncHost>(
+    with: &Enrolling<'_, '_, H>,
+    parent: &SpaceContext,
+    bytes: &[u8],
+    charter: &Digest32,
+) -> Result<SpaceContext, String> {
+    let personal = with.personal;
+    let own = with.own;
+    let now = now_ms()?;
+    let mut conn = acquire(&personal.pool).await?;
+    // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
+    let ctx = Box::pin(personal.engine.import_checkpoint(
+        &mut conn,
+        bytes,
+        own.keys.encryption(),
+        charter,
+        Joiner {
+            device_id: &own.device_id,
+            device_key: &own.keys.device_key().public_key(),
+        },
+        now,
+    ))
+    .await
+    .map(|imported| imported.ctx)
+    .map_err(|error| format!("import the child checkpoint: {error}"))?;
+    let read = |error: ganbaru_sync::SyncError| format!("read the imported child: {error}");
+    let founded_under = personal
+        .engine
+        .charter(&mut conn, &ctx)
+        .await
+        .map_err(read)?
+        .is_some_and(|charter| {
+            matches!(charter.charter.kind, SpaceKind::Shared { parent: founded, .. } if founded == parent.space)
+        });
+    let adopted_into = personal
+        .engine
+        .space_parent(&mut conn, &ctx)
+        .await
+        .map_err(read)?
+        .is_some_and(|link| link.parent == parent.space);
+    drop(conn);
+    if founded_under || adopted_into {
+        return Ok(ctx);
+    }
+    purge_held_space(
+        &personal.pool,
+        &personal.engine,
+        &personal.files,
+        &own.device_id,
+        ctx.space,
+    )
+    .await?
+    .map_err(|refusal| {
+        format!(
+            "purge an unlinked child: {}",
+            purge_refusal_message(refusal)
+        )
+    })?;
+    Err(format!(
+        "{NOT_LINKED}: space {} is not linked to {}",
+        ctx.space.to_hex(),
+        parent.space.to_hex()
+    ))
+}
+
+/// Confirms the join of the imported child `ctx` while it is joining: exchanges records with
+/// the anchor its imported log names and confirms the head the anchor reports when it extends
+/// the imported one. Returns whether the join was confirmed.
+async fn confirm<H: SyncHost>(
+    personal: &Session<'_, H>,
+    links: &[SpaceLink],
+    records: &RecordExchange,
+    own: &OwnDevice,
+    ctx: &SpaceContext,
+) -> Result<bool, String> {
+    let session = shared_session(personal, ctx.clone())?;
+    if !session.joining().await? {
+        return Ok(false);
+    }
+    let view = {
+        let mut conn = acquire(&session.pool).await?;
+        session
+            .engine
+            .authorization(&mut conn, ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+    };
+    let Some(anchor) = view.as_ref().and_then(anchor_of) else {
+        return Ok(false);
+    };
+    let Some(link) = link_to(links, &anchor.device_id) else {
+        return Ok(false);
+    };
+    let ids = ids_in(link, ctx.space);
+    let class = {
+        let mut conn = acquire(&session.pool).await?;
+        peer_class(&session.engine, &mut conn, ctx, &anchor.device_id)
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    RecordSession {
+        transport: &link.transport,
+        ids: &ids,
+        engine: &session.engine,
+        pool: &session.pool,
+        ctx,
+        state: records,
+        peer: &anchor.device_id,
+        peer_class: class,
+    }
+    .exchange()
+    .await?;
+    let answer = link
+        .transport
+        .request(ControlMessage::SyncLogHead {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: ids.space_id.clone(),
+            device_id: own.device_id.clone(),
+        })
+        .await?;
+    let reported = reported_head(answer)?;
+    let mut tx = session
+        .pool
+        .begin()
+        .await
+        .map_err(|error| format!("start a join confirmation: {error}"))?;
+    let confirmation = session
+        .engine
+        .confirm_join(&mut tx, ctx.space, &reported)
+        .await
+        .map_err(|error| format!("confirm the join: {error}"))?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("commit the join confirmation: {error}"))?;
+    Ok(confirmation == JoinConfirmation::Confirmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChildBackoff, Held, MAX_BACKOFF, grown};
+    use ganbaru_sync_contracts::{ProposalRejection, SpaceId};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_listed_child_retries_on_its_own_wait_between_list_asks() {
+        let mut backoff = ChildBackoff {
+            list_interval: Duration::from_secs(600),
+            ..ChildBackoff::default()
+        };
+        let parent = SpaceId::from_bytes([1; 16]);
+        let child = SpaceId::from_bytes([2; 16]);
+        let digest = [3; 32];
+        let start = Instant::now();
+        assert!(backoff.lists(parent, start));
+        assert!(backoff.listed_children(parent).is_empty());
+        backoff.remember_list(parent, vec![(child, digest)]);
+        backoff.hold(child, start, Held::Waiting);
+        let first_wait = Held::Waiting.first_wait();
+        let retry = start + first_wait + Duration::from_secs(1);
+        assert!(!backoff.lists(parent, retry));
+        assert_eq!(backoff.listed_children(parent), &[(child, digest)]);
+        assert!(!backoff.waits(child, retry));
+        let next = start + Duration::from_secs(601);
+        assert!(backoff.lists(parent, next));
+        backoff.remember_list(parent, Vec::new());
+        assert!(backoff.listed_children(parent).is_empty());
+    }
+
+    #[test]
+    fn a_wait_doubles_with_each_attempt_up_to_the_bound() {
+        let first = Duration::from_secs(30);
+        assert_eq!(grown(first, 0), first);
+        assert_eq!(grown(first, 1), Duration::from_secs(60));
+        assert_eq!(grown(first, 3), Duration::from_secs(240));
+        assert_eq!(grown(first, 20), MAX_BACKOFF);
+        assert_eq!(grown(first, u32::MAX), MAX_BACKOFF);
+    }
+
+    #[test]
+    fn a_removal_or_closed_space_waits_as_a_refusal() {
+        assert_eq!(Held::of(ProposalRejection::CatchingUp), Held::Waiting);
+        assert_eq!(Held::of(ProposalRejection::NotAnchor), Held::Waiting);
+        assert_eq!(Held::of(ProposalRejection::NotListed), Held::Refused);
+        assert_eq!(Held::of_failure("member_removed"), Held::Refused);
+        assert_eq!(Held::of_failure("space_closed"), Held::Refused);
+        assert_eq!(
+            Held::of_failure("fetch the child checkpoint: Refused(\"member_removed\")"),
+            Held::Refused
+        );
+        assert_eq!(
+            Held::of_failure("child_not_linked: space 01 is not linked to 02"),
+            Held::Refused
+        );
+        assert_eq!(Held::of_failure("connection reset"), Held::Waiting);
+    }
+}
+
+/// Points where a test cuts a child enrollment short, as a failure or crash there would,
+/// named by the child space whose enrollment stops.
+#[cfg(test)]
+pub(in crate::service) mod cut {
+    use crate::client::SyncTransport;
+    use ganbaru_handoff::protocol::ControlMessage;
+    use ganbaru_sync_contracts::SpaceId;
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    /// Children whose enrollment stops after the anchor enrolled the device and before the
+    /// checkpoint is fetched.
+    pub(in crate::service) static AFTER_ENROLL: Mutex<BTreeSet<SpaceId>> =
+        Mutex::new(BTreeSet::new());
+    /// Children whose enrollment stops after the checkpoint imported and before the join is
+    /// confirmed.
+    pub(in crate::service) static AFTER_IMPORT: Mutex<BTreeSet<SpaceId>> =
+        Mutex::new(BTreeSet::new());
+    /// Children whose relay enrollment stops after the grant's checkpoint was fetched and
+    /// before it is imported, which spends the grant without enrolling.
+    pub(in crate::service) static AFTER_RELAY_FETCH: Mutex<BTreeSet<SpaceId>> =
+        Mutex::new(BTreeSet::new());
+
+    /// Fails when `point` names `child`.
+    pub(super) fn at(point: &Mutex<BTreeSet<SpaceId>>, child: SpaceId) -> Result<(), String> {
+        let cut = point
+            .lock()
+            .map_err(|_| "child enrollment cut lock poisoned".to_string())?
+            .contains(&child);
+        if cut {
+            return Err("the child enrollment was cut short".to_string());
+        }
+        Ok(())
+    }
+
+    /// Children whose next checkpoint fetch loses the hub's first answer once, as a dropped
+    /// connection would after the hub built the checkpoint.
+    pub(in crate::service) static DURING_FETCH: Mutex<BTreeSet<SpaceId>> =
+        Mutex::new(BTreeSet::new());
+
+    /// The transport a child checkpoint is fetched over, cut once when [`DURING_FETCH`] names
+    /// the child.
+    pub(super) struct Fetch<'a, T> {
+        pub(super) inner: &'a T,
+        pub(super) child: SpaceId,
+    }
+
+    impl<T: SyncTransport + Sync> SyncTransport for Fetch<'_, T> {
+        async fn request(&self, message: ControlMessage) -> Result<ControlMessage, String> {
+            let answer = self.inner.request(message).await?;
+            let cut = DURING_FETCH
+                .lock()
+                .map_err(|_| "child enrollment cut lock poisoned".to_string())?
+                .remove(&self.child);
+            if cut {
+                return Err("the checkpoint fetch was cut short".to_string());
+            }
+            Ok(answer)
+        }
+    }
+}

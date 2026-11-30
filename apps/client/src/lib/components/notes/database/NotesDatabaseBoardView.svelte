@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession, rememberDatabaseScroll } from "$lib/notes/database/session.svelte";
   import NotesDatabaseOptionBadge from "./NotesDatabaseOptionBadge.svelte";
@@ -102,12 +105,17 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
     return () => onSavingChange(false);
   });
-  let error = $state<string | null>(null);
+  let error = $state.raw<NotesFailure | null>(null);
+  /** The failure a load more reported, so a reload that lands after it clears only that failure. */
+  let loadMoreFailure: NotesFailure | null = null;
   let selectedPanelRowId = $state<string | null>(null);
   let lastLoadSignature = $state("");
   let lastReloadKey = untrack(() => reloadKey);
@@ -160,13 +168,15 @@
       const loaded = await notesDatabaseSession.load(resource, () => getNotesDataSourceBoardView(sourceId, scope), force);
       if (currentRequest !== requestId) return null;
       board = loaded;
+      if (error === loadMoreFailure) error = null;
+      loadMoreFailure = null;
       if (selectedPanelRowId && !hasBoardRow(selectedPanelRowId, loaded.groups)) {
         selectedPanelRowId = null;
       }
       return loaded;
     } catch (caught) {
       if (currentRequest !== requestId) return null;
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseBoardFailed"));
       return null;
     } finally {
       if (currentRequest === requestId) loading = false;
@@ -176,7 +186,7 @@
   /** Reloads a view that failed to load, rejecting while it is still unavailable. */
   async function retryBoard(): Promise<void> {
     await loadBoard();
-    if (error) throw new Error(error);
+    if (error) throw new LocalizedError(error.message);
   }
 
   async function loadMoreBoard(): Promise<void> {
@@ -193,7 +203,10 @@
       board = mergeNotesDatabaseBoardWindow(current, loaded);
       notesDatabaseSession.write(databaseResource("board", dataSourceId, viewScope()), board);
     } catch (caught) {
-      if (currentRequest === requestId) error = caught instanceof Error ? caught.message : String(caught);
+      if (currentRequest === requestId && board === current) {
+        error = notesFailure(caught, t("notes.databaseBoardFailed"));
+        loadMoreFailure = error;
+      }
     } finally {
       if (currentRequest === requestId) loadingMore = false;
     }
@@ -224,7 +237,7 @@
       );
       notesDatabaseSession.write(resource, board, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -241,6 +254,7 @@
   }
 
   async function createCard(group: NotesDataSourceBoardGroup, title: string): Promise<boolean> {
+    if (rowsReadOnly) return false;
     mutating = true;
     error = null;
     let created = false;
@@ -253,7 +267,7 @@
       await loadBoard();
     } catch (caught) {
       if (created) await loadBoard();
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseRowCreateFailed"));
     } finally {
       mutating = false;
     }
@@ -261,6 +275,7 @@
   }
 
   async function moveCardToGroup(row: NotesPage, group: NotesDataSourceBoardGroup): Promise<void> {
+    if (rowsReadOnly) return;
     if (!canMoveCards || mutating) return;
     const resource = databaseResource("board", dataSourceId, viewScope());
     const epoch = notesDatabaseSession.epoch;
@@ -270,13 +285,14 @@
       board = await moveNotesDataSourceBoardRow(dataSourceId, { page_id: row.id, group_id: group.id }, viewScope());
       notesDatabaseSession.write(resource, board, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function duplicateCard(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -284,13 +300,14 @@
       selectedPanelRowId = loaded.page.id;
       await loadBoard();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function trashCard(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -298,7 +315,7 @@
       if (selectedPanelRowId === row.id) selectedPanelRowId = null;
       await loadBoard();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -379,7 +396,7 @@
     {#if loading}
       {t("notes.databaseBoardLoading")}
     {:else if error}
-      {t("notes.databaseBoardFailed", error)}
+      {error.message}
     {:else}
       {t("notes.databaseBoardCardsCount", cardCount)}
     {/if}
@@ -424,7 +441,7 @@
 <section class="space-y-3 pt-2" aria-label={t("notes.databaseBoardTitle")}>
 
   <NotesDatabaseQueryBar properties={columns} {filters} {sorts} pending={mutating || editingLocked} onFiltersChange={saveFilters} onSortsChange={saveSorts} />
-  {#if error && board}<Notice class="text-[0.8rem]" message={error} />{/if}
+  {#if error && board}<Notice class="text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
   {#if settingsOpen}
     <CollectionSettings label={t("notes.databaseViewSettings")} anchor={settingsAnchor} preferredWidth={COLLECTION_VIEW_SETTINGS_PANEL_WIDTH} showHeader={false} onClose={onCloseSettings}>
       {@render settingsHeader?.()}
@@ -436,13 +453,13 @@
   {/if}
 
   {#if !board && error}
-    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("notes.databaseBoardFailed", error)} copy={error} onRetry={retryBoard} /></div>
+    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={error.message} copy={error.detail} onRetry={retryBoard} /></div>
   {:else if !board}<NotesLoadingSkeleton kind="board" />{/if}
   {#if board}
     <div use:rememberDatabaseScroll={databaseResource("board", dataSourceId, viewScope()).key} class="grid gap-2 @container">
       <CollectionBoard groups={visibleGroups} items={(group) => group.rows} label={(group) => group.name}
         emptyLabel={t("notes.databaseRowsEmpty")} dragLabel={(row) => t("notes.databaseBoardDragCard", rowTitle(row))}
-        canMove={() => canMoveCards} disabled={mutating} onMove={moveCardToGroup}>
+        canMove={() => canMoveCards} disabled={rowsReadOnly || mutating} onMove={moveCardToGroup}>
         {#snippet header(group)}
           <div class="min-w-0 flex-1"><NotesDatabaseOptionBadge label={group.name} color={group.color} /></div>
           <span class="text-[0.8rem] tabular-nums text-muted-foreground">{formatNumber(localization.locale, board?.group_counts[group.id] ?? group.rows.length)}</span>
@@ -459,11 +476,11 @@
                 <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" onclick={() => openCard(row)}><FileText class="size-4" />{t("notes.databaseRowsOpen", title)}</button>
                 {#if canMoveCards}
                   {#each visibleGroups.filter((entry) => entry.id !== group.id) as destination (destination.id)}
-                    <button type="button" class="min-h-9 w-full rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void moveCardToGroup(row, destination); }}>{t("notes.databaseBoardMoveCard", destination.name)}</button>
+                    <button type="button" class="min-h-9 w-full rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void moveCardToGroup(row, destination); }}>{t("notes.databaseBoardMoveCard", destination.name)}</button>
                   {/each}
                 {/if}
-                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void duplicateCard(row); }}><Copy class="size-4" />{t("notes.databaseRowsDuplicate", title)}</button>
-                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={mutating} onclick={() => { void trashCard(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", title)}</button>
+                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void duplicateCard(row); }}><Copy class="size-4" />{t("notes.databaseRowsDuplicate", title)}</button>
+                <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={rowsReadOnly || mutating} onclick={() => { void trashCard(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", title)}</button>
               </CollectionMenu>
             {/snippet}
             {#if visibleColumns.length > 0}
@@ -477,7 +494,7 @@
           </CollectionCard>
         {/snippet}
         {#snippet footer(group)}
-          <CollectionQuickAdd label={t("notes.databaseBoardAddCard")} disabled={loading || mutating} onSubmit={(title) => createCard(group, title)} />
+          <CollectionQuickAdd label={t("notes.databaseBoardAddCard")} disabled={rowsReadOnly || loading || mutating} onSubmit={(title) => createCard(group, title)} />
         {/snippet}
       </CollectionBoard>
 

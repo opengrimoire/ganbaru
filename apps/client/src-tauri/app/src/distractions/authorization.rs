@@ -1,5 +1,6 @@
 use super::catalog::{DesktopCatalogIndex, desktop_catalog_index};
 use super::*;
+use ganbaru_distractions::contracts::PhaseBlockingSettings;
 
 #[derive(Clone, Debug)]
 pub(super) struct DesktopCloseAuthorization {
@@ -58,31 +59,11 @@ fn configured_desktop_process_names(
         .ok_or_else(|| "configured desktop rule is not closeable".to_string())
 }
 
+/// Desktop closes follow the shared phase blocking rule over the `distractions.desktop` settings.
 fn desktop_runtime_authorizes_close(desktop: &Value, runtime: &DistractionsRuntimeState) -> bool {
-    if !runtime.active {
-        return false;
-    }
-    let strict_pause =
-        runtime.paused && matches!(runtime.pause_reason.as_deref(), Some("idle" | "suspend"));
-    if runtime.paused
-        && !strict_pause
-        && desktop
-            .get("pauseDuringFocusPause")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
-    {
-        return false;
-    }
-    let setting = match runtime.phase.as_str() {
-        "focus" => "blockDuringFocus",
-        "short_break" => "blockDuringShortBreaks",
-        "long_break" => "blockDuringLongBreaks",
-        _ => return false,
-    };
-    desktop
-        .get(setting)
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+    runtime
+        .authority
+        .enforces_blocking(PhaseBlockingSettings::from_rules(desktop))
 }
 
 pub(super) fn configured_close_authorization(
@@ -248,10 +229,7 @@ pub(super) fn load_close_authorization<R: Runtime>(
     if let Some(state) = &limit_state {
         let zone = ganbaru_civil_time::system_zone()?;
         let current_date =
-            ganbaru_civil_time::instant_to_local(checked_at.timestamp_millis(), &zone)?
-                .date()
-                .format("%Y-%m-%d")
-                .to_string();
+            ganbaru_civil_time::local_date_key(checked_at.timestamp_millis(), &zone)?;
         if state.local_date != current_date {
             return Err("usage limit snapshot belongs to an earlier local day".into());
         }

@@ -3,11 +3,14 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
+  import Lock from "@lucide/svelte/icons/lock";
   import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Menu from "@lucide/svelte/icons/menu";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import type { ChatChannelRead } from "$lib/chat/contracts";
-  import { summarizeChannelMembers } from "$lib/chat/teammates/channel-members";
+  import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
+  import { directConversationReach } from "$lib/chat/private-conversations";
   import {
     COMPACT_IDENTITY_EMOJI_SCALE,
     COMPACT_IDENTITY_ICON_SIZE,
@@ -15,6 +18,7 @@
   } from "$lib/icon-sizing";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { projectNavigatorPanelGeometry, type ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
@@ -34,6 +38,7 @@
   import ChatProjectNavigator from "$lib/components/chat/channels/ChatProjectNavigator.svelte";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import { CHAT_OPEN_MEMBERS_EVENT, readChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
+  import { CHAT_OPEN_CHANNEL_NOTES_EVENT, readChatOpenChannelNotesDetail } from "$lib/components/chat/channels/channel-notes-panel-events";
   import ChatTitleEditor from "./ChatTitleEditor.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
 
@@ -87,6 +92,10 @@
   let MembersPanel = $state<ChatChannelMembersPanelComponent | null>(null);
   let membersPanelLoad: Promise<void> | null = null;
   let membersTrigger = $state<HTMLButtonElement | null>(null);
+  type ChatChannelNotesPanelComponent =
+    typeof import("$lib/components/chat/channels/ChatChannelNotesPanel.svelte").default;
+  let notesChannelId = $state<string | null>(null);
+  let NotesPanel = $state<ChatChannelNotesPanelComponent | null>(null);
   let navigatorMode = $state<ChatNavigatorMode>("groups");
   let navigatorAnchorElement = $state<HTMLButtonElement | null>(null);
   let groupTriggerElement = $state<HTMLButtonElement | null>(null);
@@ -107,21 +116,48 @@
     if (!navigatorOpen) navigatorHover.cancel();
   });
   $effect(() => () => navigatorHover.cancel());
-  let actionError = $state<string | null>(null);
+  /** The last failed open folder action and the working folder it was for; shown only while that folder is selected. */
+  let actionError = $state.raw<{ folderId: string; message: string } | null>(null);
   const selectedProject = $derived(projects.selectedProject);
   const selectedGroup = $derived(projects.selectedGroup);
+  /**
+   * The project crumb lists its group's projects; a project outside every group has no group crumb, so its crumb lists
+   * the groups, which end with the projects outside every group.
+   */
+  const projectCrumbMode = $derived<ProjectNavigatorPanelMode>(selectedGroup ? "projects" : "groups");
   const selectedChannel = $derived(chat.selectedChannel);
+  /** The direct conversation the timeline shows in place of a channel. */
+  const directConversation = $derived(chat.directConversation);
+  /**
+   * Who reads the open place, named only when it is not the whole project: a private or held channel, or a direct
+   * conversation whose messages may not reach the other person yet.
+   */
+  const audience = $derived.by((): { kind: string; label: string } | null => {
+    if (selectedChannel?.audience === "private") return { kind: "private", label: t("collaboration.privateChat.state.active") };
+    if (selectedChannel?.audience === "held") return { kind: "held", label: t("collaboration.privateChat.onlyThisDevice") };
+    if (selectedChannel || !directConversation) return null;
+    const reach = directConversation.standing ? directConversationReach(directConversation.standing) : null;
+    switch (reach) {
+      case "only_this_device": return { kind: "held", label: t("collaboration.privateChat.onlyThisDevice") };
+      case "setting_up": return { kind: "pending", label: t("collaboration.privateChat.state.pending") };
+      case "not_added": return { kind: "not_added", label: t("collaboration.privateChat.notAddedYet") };
+      case null: return { kind: "private", label: t("collaboration.privateChat.state.active") };
+    }
+  });
   const selectedProjectChannels = $derived(
-    selectedProject ? chatSidebarOrder.sortChannels(selectedProject.id, chat.channelsForProject(selectedProject.id)) : [],
+    selectedProject ? chatSidebarOrder.sortChannels(selectedProject.id, chat.listedChannelsForProject(selectedProject.id)) : [],
   );
   const selectedFolder = $derived(chat.selectedWorkingFolder);
+  const visibleActionError = $derived(
+    actionError && actionError.folderId === selectedFolder?.workingFolder.id ? actionError.message : null,
+  );
   const memberSummary = $derived(summarizeChannelMembers(selectedChannel?.memberships ?? []));
-  const memberStackTeammates = $derived(chat.teammates
-    .filter((teammate) => memberSummary.teammateIds.has(teammate.participant.id))
+  const memberStackAgents = $derived(chat.agents
+    .filter((agent) => memberSummary.agentIds.has(agent.participant.id))
     .slice(0, MEMBER_STACK_LIMIT - 1));
 
   function triggerForMode(mode: ChatNavigatorMode): HTMLButtonElement | null {
-    if (mode === "groups") return groupTriggerElement;
+    if (mode === "groups") return selectedGroup ? groupTriggerElement : projectTriggerElement;
     if (mode === "projects") return projectTriggerElement;
     return channelTriggerElement;
   }
@@ -234,15 +270,42 @@
     return () => paneEvents.removeEventListener(CHAT_OPEN_MEMBERS_EVENT, openMembers);
   });
 
+  const notesOpen = $derived(notesChannelId !== null && notesChannelId === chat.selectedChannelId);
+
+  /** Opens the notes panel the members panel asked for, loading it on first use. */
+  $effect(() => {
+    const openNotes = (event: Event): void => {
+      const detail = readChatOpenChannelNotesDetail(event);
+      if (!detail || detail.channelId !== chat.selectedChannelId) return;
+      notesChannelId = detail.channelId;
+      if (NotesPanel) return;
+      import("$lib/components/chat/channels/ChatChannelNotesPanel.svelte")
+        .then((module) => { NotesPanel = module.default; })
+        .catch((error: unknown) => {
+          console.error("Load Chat channel notes panel failed", error);
+          notesChannelId = null;
+        });
+    };
+    paneEvents.addEventListener(CHAT_OPEN_CHANNEL_NOTES_EVENT, openNotes);
+    return () => paneEvents.removeEventListener(CHAT_OPEN_CHANNEL_NOTES_EVENT, openNotes);
+  });
+
   async function commitTitle(title: string): Promise<void> {
     if (!selectedChannel || selectedChannel.isDefault || !editingTitle) return;
     await chat.updateChannelDetails(selectedChannel, title, selectedChannel.topic);
     editingTitle = false;
   }
 
-  function run(action: () => Promise<unknown>): void {
+  /**
+   * Opens a working folder in the system file manager and records a failure against that folder.
+   *
+   * @param folderId The working folder to open.
+   */
+  function openFolder(folderId: string): void {
     actionError = null;
-    void action().catch((error: unknown) => { actionError = error instanceof Error ? error.message : String(error); });
+    void chat.openWorkingFolder(folderId).catch((error: unknown) => {
+      actionError = { folderId, message: chatErrorMessage(error, t("chatErrors.actions.channelAction")) };
+    });
   }
 
   $effect(() => {
@@ -255,6 +318,16 @@
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
+
+<!-- A private or held channel shows a lock; its label is read aloud always and shown once the header has room. -->
+{#snippet audienceBadge()}
+  {#if audience}
+    <span class="flex shrink-0 items-center gap-1 px-1 text-xs text-muted-foreground" data-chat-channel-audience={audience.kind}>
+      <Lock size={12} aria-hidden="true" class="shrink-0" />
+      <span class="sr-only @min-[520px]:not-sr-only @min-[520px]:truncate">{audience.label}</span>
+    </span>
+  {/if}
+{/snippet}
 
 <div bind:this={headerElement} class={cn("chat-workspace-header flex min-w-0 items-center", mobilePresentation ? "gap-0 overflow-hidden pl-(--mobile-chrome-inset)" : "gap-1 overflow-x-auto pl-3")} class:mobilePresentation style={`height:var(--toolbar-h);padding-right:${mobilePresentation ? "var(--mobile-chrome-inset)" : `var(--chat-header-action-inset, ${reserveGlobalActions ? "6.5rem" : "0.75rem"})`}`} onscroll={refreshNavigatorGeometry} data-chat-workspace-header>
   {#if showRailButton}<button bind:this={railButtonElement} type="button" class={toolbarIconButtonClass} aria-label={t("chat.openRail")} data-chat-rail-button onclick={onOpenRail}>{#if mobilePresentation}<PanelLeft size={16} strokeWidth={1.75} />{:else}<Menu size={14} />{/if}</button>{/if}
@@ -273,18 +346,24 @@
           {/if}
         {/snippet}
       </MobileContextSwitcher>
-      <!-- The switcher opens at the project's channels, so the action row names the channel only while renaming it. -->
       {#if selectedChannel && editingTitle && !selectedChannel.isDefault}
         <div class="flex h-12 min-w-0 items-center px-1 text-identity font-medium"><div class="min-w-0 flex-1"><ChatTitleEditor title={selectedChannel.name} onCommit={commitTitle} onCancel={() => { editingTitle = false; }} /></div></div>
-      {:else if projectViewSwitcher}
-        <div class="flex h-12 min-w-0 items-center">{@render projectViewSwitcher()}</div>
+      {:else if projectViewSwitcher || selectedChannel || directConversation}
+        <div class="flex h-12 min-w-0 items-center">
+          {#if projectViewSwitcher}{@render projectViewSwitcher()}{/if}
+          <!-- The top bar switcher names only the project, so the row names the open channel in the view switcher type. -->
+          {#if selectedChannel}<span class="min-w-0 flex-1 truncate px-1.5 text-xs font-medium text-foreground" data-mobile-channel-name>#{selectedChannel.name}</span>{@render audienceBadge()}
+          {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-xs font-medium text-foreground" data-mobile-direct-name><UserRound size={12} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{@render audienceBadge()}{/if}
+        </div>
       {/if}
     {:else}
     <div class="flex h-7 min-w-0 max-w-full items-center gap-0.5 overflow-hidden text-identity font-medium">
-      {#if selectedProject && selectedGroup}
-        <button bind:this={groupTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "groups" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "groups"} data-chat-group-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("groups")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("groups")}><ProjectIcon name={selectedGroup.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedGroup.name}</span></button>
-        <span class="chat-context-divider">/</span>
-        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "projects" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "projects"} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("projects")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("projects")}><ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
+      {#if selectedProject}
+        {#if selectedGroup}
+          <button bind:this={groupTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "groups" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "groups"} data-chat-group-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("groups")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("groups")}><ProjectIcon name={selectedGroup.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedGroup.name}</span></button>
+          <span class="chat-context-divider">/</span>
+        {/if}
+        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode)); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator(projectCrumbMode)}><ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel && !directConversation}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
         {#if selectedChannel}
           <span class="chat-context-divider">/</span>
           {#if editingTitle && !selectedChannel.isDefault}
@@ -292,7 +371,12 @@
           {:else}
             <button bind:this={channelTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "channels" && "bg-accent")} aria-label={t("chat.channels.navigatorLabel")} aria-expanded={navigatorOpen && navigatorMode === "channels"} data-chat-channel-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("channels")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("channels")}><Hash size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" /><span class="truncate">{selectedChannel.name}</span><WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" /></button>
           {/if}
+          {@render audienceBadge()}
           {#if selectedChannel.topic && !explorerExpanded}<span class="hidden max-w-80 truncate px-1 text-xs text-muted-foreground @min-[760px]:inline" data-chat-channel-topic>{selectedChannel.topic}</span>{/if}
+        {:else if directConversation}
+          <span class="chat-context-divider">/</span>
+          <span class="chat-context-segment" data-chat-direct-title><UserRound size={identityIconSize} strokeWidth={identityIconStrokeWidth} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>
+          {@render audienceBadge()}
         {/if}
         <button type="button" class="chat-inline-new-button" aria-label={t("chat.channels.createTitle")} data-chat-new-channel-button onclick={() => paneEvents.dispatchEvent(new Event("ganbaru:chat-new-channel"))}><WorkspaceBreadcrumbTerminalIcon kind="plus" /></button>
       {:else}
@@ -374,14 +458,14 @@
     {/if}
   </div>
   {#if !mobilePresentation}<div class="flex-1"></div>{/if}
-  {#if actionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={actionError} />{/if}
+  {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
-    {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => run(() => chat.openWorkingFolder(selectedFolder.workingFolder.id))}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
+    {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedChannel}
       <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
         <span class="chat-members-stack" aria-hidden="true">
           <LocalPersonAvatar size={MEMBER_STACK_AVATAR_SIZE} />
-          {#each memberStackTeammates as teammate (teammate.participant.id)}<ChatParticipantAvatar participant={teammate.participant} {teammate} size={MEMBER_STACK_AVATAR_SIZE} />{/each}
+          {#each memberStackAgents as agent (agent.participant.id)}<ChatParticipantAvatar participant={agent.participant} {agent} size={MEMBER_STACK_AVATAR_SIZE} />{/each}
         </span>
         <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
       </button>
@@ -394,6 +478,11 @@
 {#if membersOpen && selectedChannel && MembersPanel}
   {@const LoadedMembersPanel = MembersPanel}
   <LoadedMembersPanel anchor={membersTrigger} channel={selectedChannel} mobileLayout={mobilePresentation} initialPickerOpen={membersPickerOnOpen} onClose={closeChannelMembers} />
+{/if}
+
+{#if notesOpen && selectedChannel && NotesPanel}
+  {@const LoadedNotesPanel = NotesPanel}
+  <LoadedNotesPanel anchor={membersTrigger} channel={selectedChannel} mobileLayout={mobilePresentation} onClose={() => { notesChannelId = null; }} />
 {/if}
 
 <style>

@@ -3,11 +3,10 @@
   import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
-  import {
-    PROJECT_POMODORO_PRESET_ORDER,
-  } from "$lib/projects/default-pomodoro";
+  import { pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import {
     projectLifecycleLabel,
   } from "$lib/projects/display";
@@ -60,9 +59,12 @@
   import ProjectSettingsDefaultsSection from "./ProjectSettingsDefaultsSection.svelte";
   import ProjectSettingsDeleteDialogs from "./ProjectSettingsDeleteDialogs.svelte";
   import ProjectSettingsIdentitySection from "./ProjectSettingsIdentitySection.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectSettingsMembersSection from "./ProjectSettingsMembersSection.svelte";
   import ProjectSettingsWorkingFoldersSection from "$lib/components/projects/settings/ProjectSettingsWorkingFoldersSection.svelte";
   import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
+  import { projectListKey, UNGROUPED_PROJECT_LIST_KEY } from "$lib/projects/lists";
+  import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
   import ProjectSettingsStatusesSection from "./ProjectSettingsStatusesSection.svelte";
@@ -104,6 +106,7 @@
   const NEW_TAG_FIRST_COLOR = PROJECT_TAG_DEFAULT_COLOR;
   type SelectOption = { value: string; label: string };
 
+  const preferences = getPreferences();
   const session = createProjectSettingsSession({
     projects,
     onRevealInactive: () => onRevealInactive(),
@@ -131,6 +134,12 @@
 
   const selectedProject = $derived(projects.projectById(projectId));
   const selectedProjectId = $derived(selectedProject?.id ?? null);
+  const editAccessContext = getProjectEditAccessContext();
+  const settingsAccess = $derived(editAccessContext.of(selectedProjectId));
+  /** Experimental presets stay listed while the saved project uses one, so its choice remains selectable. */
+  const pomodoroOptions = $derived(
+    pomodoroPresetChoices(preferences.focusAdaptivePresetEnabled, selectedProject?.defaultPomodoroPresetKey),
+  );
   const selectedProjectIdentityLocked = $derived(
     selectedProject ? projectHasLockedSystemIdentity(selectedProject) : false,
   );
@@ -139,9 +148,11 @@
   const priorities = $derived(structure.priorities);
   const projectTags = $derived(structure.tags);
   const projectCustomFields = $derived(structure.customFields);
-  const projectGroupOptions = $derived<SelectOption[]>(
-    visibleProjectGroups.map((group) => ({ value: group.id, label: group.name })),
-  );
+  /** Every visible group, then the choice to keep the project outside every group. */
+  const projectGroupOptions = $derived<ProjectListOption[]>([
+    ...visibleProjectGroups.map((group) => ({ value: projectListKey(group.id), label: group.name })),
+    { value: UNGROUPED_PROJECT_LIST_KEY, label: t("projects.navigator.noGroup") },
+  ]);
   const lifecycleOptions = $derived<SelectOption[]>(
     PROJECT_LIFECYCLE_STATUSES.map((status) => ({
       value: status,
@@ -187,38 +198,43 @@
   const statusSortable = createProjectSettingsSortableController({
     getEntries: () => statuses,
     moveEntry: structure.moveStatus,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.statusReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.statusSaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.statusSaveFailed"),
   });
   const prioritySortable = createProjectSettingsSortableController({
     getEntries: () => priorities,
     moveEntry: structure.movePriority,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.priorityReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.prioritySaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.prioritySaveFailed"),
   });
   const tagSortable = createProjectSettingsSortableController({
     getEntries: () => projectTags,
     moveEntry: structure.moveTag,
+    canReorder: () => settingsAccess.tasks,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.tagReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.tagSaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.tagSaveFailed"),
   });
   const customFieldSortable = createProjectSettingsSortableController({
     getEntries: () => projectCustomFields,
     moveEntry: structure.moveCustomField,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.reorderFailed"),
-    saveFailedMessage: (message) => t("projects.customFields.saveFailed", message),
+    saveFailedMessage: () => t("projects.customFields.saveFailed"),
   });
   const customFieldOptionSortable = createProjectSettingsSortableController({
     getEntries: () => projectCustomFields.flatMap(customFieldOptions),
     getEntriesForEntry: (option) => structure.optionsForField(option.fieldId),
     moveEntry: structure.moveCustomFieldOption,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.optionReorderFailed"),
-    saveFailedMessage: (message) => t("projects.customFields.optionSaveFailed", message),
+    saveFailedMessage: () => t("projects.customFields.optionSaveFailed"),
   });
 
   $effect(() => {
@@ -535,10 +551,7 @@
       sessionState.statusCategoryDrafts = remainingCategories;
       sessionState.statusColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusDeleteFailed"));
     }
   }
 
@@ -602,10 +615,7 @@
       sessionState.priorityNameDrafts = remainingNames;
       sessionState.priorityColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.priorityDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.priorityDeleteFailed"));
     }
   }
 
@@ -627,10 +637,7 @@
       );
       await scrollToNewPriorityRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.prioritySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.prioritySaveFailed"));
     }
   }
 
@@ -653,10 +660,7 @@
       );
       await scrollToNewStatusRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusSaveFailed"));
     }
   }
 
@@ -694,10 +698,7 @@
       );
       await scrollToNewTagRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagSaveFailed"));
     }
   }
 
@@ -706,10 +707,7 @@
     try {
       await structure.moveTag(tag, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagSaveFailed"));
     }
   }
 
@@ -735,10 +733,7 @@
       sessionState.tagNameDrafts = remainingNames;
       sessionState.tagColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagDeleteFailed"));
     }
   }
 
@@ -753,10 +748,7 @@
     try {
       await structure.moveCustomField(field, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.customFields.saveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.customFields.saveFailed"));
     }
   }
 
@@ -770,10 +762,7 @@
     try {
       await structure.moveCustomFieldOption(option, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.customFields.optionSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.customFields.optionSaveFailed"));
     }
   }
 
@@ -786,10 +775,7 @@
     try {
       await structure.moveStatus(status, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusSaveFailed"));
     }
   }
 
@@ -798,10 +784,7 @@
     try {
       await structure.movePriority(priority, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.prioritySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.prioritySaveFailed"));
     }
   }
 
@@ -868,6 +851,7 @@
             {projectGroupOptions}
             {lifecycleOptions}
             identityLocked={selectedProjectIdentityLocked}
+            projectEditable={settingsAccess.structure}
             {setLifecycleStatus}
           />
 
@@ -891,7 +875,7 @@
 
           <ProjectSettingsDefaultsSection
             theme={theme.current}
-            pomodoroOptions={PROJECT_POMODORO_PRESET_ORDER}
+            {pomodoroOptions}
             {pomodoroPresetLabel}
             projectDefaultEventNamePlaceholder={selectedProjectIdentityLocked ? selectedProject.name : undefined}
             bind:projectColorDraft={sessionState.projectDraft.color}
@@ -915,11 +899,13 @@
             musicAssignmentsDisabled={sessionState.projectSettingsSaving || musicAssignmentsProjectId !== selectedProject.id}
             {musicAssignmentsAvailable}
             {idleDetectionAvailable}
+            projectEditable={settingsAccess.structure}
             onRetryMusicAssignments={() => (selectedProject ? loadMusicAssignments(selectedProject.id) : undefined)}
           />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <fieldset class="contents" disabled={!settingsAccess.tasks}>
           <ProjectSettingsTagsSection
             theme={theme.current}
             tags={projectTags}
@@ -941,9 +927,11 @@
             {setNewTagColor}
             {submitTag}
           />
+          </fieldset>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <fieldset class="contents" disabled={!settingsAccess.structure}>
           <ProjectSettingsCustomFieldsSection
             {projectCustomFields}
             {customFieldOptions}
@@ -1034,6 +1022,7 @@
             {setNewPriorityColor}
             {submitPriority}
           />
+          </fieldset>
 </ProjectSettingsPanelShell>
 {/if}
 

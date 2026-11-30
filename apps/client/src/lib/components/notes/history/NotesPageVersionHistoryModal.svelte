@@ -3,6 +3,7 @@
   import Copy from "@lucide/svelte/icons/copy";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { NotesFailure } from "$lib/notes/failure";
   import { notesLocalUserDisplayName } from "$lib/notes/collaboration/local-user";
   import { notesPageTitle } from "$lib/notes/pages/title";
   import type {
@@ -52,13 +53,13 @@
     }
     return historicalPageFromLoaded(notes.pageHistoryVersion);
   });
-  const error = $derived(
+  const error = $derived<NotesFailure | null>(
     notes.pageHistorySnapshotsError
-      ? t("notes.loadPageHistoryFailed", notes.pageHistorySnapshotsError)
+      ? { message: t("notes.loadPageHistoryFailed"), detail: notes.pageHistorySnapshotsError }
       : notes.pageHistoryVersionError
-        ? t("notes.loadPageHistoryVersionFailed", notes.pageHistoryVersionError)
+        ? { message: t("notes.loadPageHistoryVersionFailed"), detail: notes.pageHistoryVersionError }
         : notes.pageHistoryActionError
-          ? t("notes.pageHistoryActionFailed", notes.pageHistoryActionError)
+          ? { message: t("notes.pageHistoryActionFailed"), detail: notes.pageHistoryActionError }
           : null,
   );
 
@@ -98,10 +99,10 @@
   }
 
   function snapshotAuthorName(snapshot: NotesPageHistorySnapshot): string {
-    if (notes.localUser?.id === snapshot.created_by.id) {
-      return notesLocalUserDisplayName(notes.localUser.display_name);
+    if (notes.localUser?.id === snapshot.created_by.id || snapshot.author?.own) {
+      return notesLocalUserDisplayName(notes.localUser?.display_name ?? "");
     }
-    return snapshot.created_by.id;
+    return snapshot.author?.name ?? t("notes.pageHistoryUnknownAuthor");
   }
 
   async function openSnapshot(snapshotId: string): Promise<void> {
@@ -134,7 +135,8 @@
 
   async function confirmRestore(): Promise<void> {
     const snapshot = restoreSnapshot;
-    if (!snapshot || restoring) return;
+    // The page history runs one write at a time and ignores a second, which would close the modal unrestored.
+    if (!snapshot || restoring || copying) return;
     restoreSnapshotId = null;
     restoring = true;
     await notes.restorePageHistoryVersion(snapshot.id);
@@ -179,7 +181,7 @@
   {compactPreviewOpen}
   previewBusy={notes.pageHistoryVersionLoading}
   versionsBusy={initializing || notes.pageHistorySnapshotsLoading}
-  canRestore={selectedSnapshot !== null}
+  canRestore={selectedSnapshot !== null && !copying}
   {restoring}
   {error}
   dismissBlocked={restoreSnapshotId !== null}

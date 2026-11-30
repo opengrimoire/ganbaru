@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ChatMessageActionTarget } from "$lib/chat/timeline/message-action-target";
   import type { ChatMessageReaction } from "$lib/chat/timeline/organizational-message-model";
-  import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/teammates/participant-display";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -22,11 +22,11 @@
   }
 
   function isSelectedByLocalUser(reaction: ChatMessageReaction): boolean {
-    return reaction.participants.some(({ participantId }) => participantId === LOCAL_CHAT_PARTICIPANT_ID);
+    return reaction.participants.some(({ participantId }) => localChatParticipant.isLocal(participantId));
   }
 
   function reactionTooltip(reaction: ChatMessageReaction): string {
-    const names = reaction.participants.map((participant) => participant.participantId === LOCAL_CHAT_PARTICIPANT_ID
+    const names = reaction.participants.map((participant) => localChatParticipant.isLocal(participant.participantId)
       ? localDisplayName
       : participant.displayName);
     return t("chat.organization.reactedBy", formatList(localization.locale, names), names.length);

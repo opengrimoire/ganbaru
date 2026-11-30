@@ -146,9 +146,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('folder-project-a', 'folder-group', 'A', 'a0'),
-                    ('folder-project-b', 'folder-group', 'B', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('folder-project-a', 'A'), ('folder-project-b', 'B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('folder-project-a', 'folder-group', 'a0'), ('folder-project-b', 'folder-group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -227,8 +225,7 @@ fn schema_validates_project_notes_default_open_mode() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-notes-mode', 'group-notes-mode', 'Notes mode', 'lucide:folder', 'a0')",
+            "INSERT INTO projects (id, name, icon) VALUES ('project-notes-mode', 'Notes mode', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
         )
         .execute(&pool)
         .await
@@ -258,23 +255,23 @@ fn schema_validates_project_notes_default_open_mode() {
 }
 
 #[test]
-fn schema_creates_notes_local_user_identity() {
+fn schema_authors_notes_by_person_id_without_a_local_user_table() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let id: String = sqlx::query_scalar(
-            "SELECT id FROM notes_local_users ORDER BY created_time ASC, id ASC LIMIT 1",
+        let local_users: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes_local_users'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(local_users, None);
+        let dangling: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE sql LIKE '%notes_local_users%'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_ne!(id, "local-user");
-        let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM pragma_table_info('notes_local_users') ORDER BY cid",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(columns, ["id", "created_time"]);
+        assert_eq!(dangling, 0, "nothing may reference the retired table");
 
         let created_by_column: Option<i64> = sqlx::query_scalar(
             "SELECT 1
@@ -285,403 +282,6 @@ fn schema_creates_notes_local_user_identity() {
         .await
         .unwrap();
         assert_eq!(created_by_column, Some(1));
-    });
-}
-
-#[test]
-fn schema_creates_notes_comment_thread_read_state() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        for table in ["notes_comment_thread_reads", "notes_local_users"] {
-            let exists: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-                    .bind(table)
-                    .fetch_optional(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(exists, Some(1), "{table} should exist");
-        }
-
-        let user_id_fk: Option<i64> = sqlx::query_scalar(
-            "SELECT 1
-             FROM pragma_foreign_key_list('notes_comment_thread_reads')
-             WHERE \"table\" = 'notes_local_users'
-               AND \"from\" = 'user_id'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(user_id_fk, Some(1));
-    });
-}
-
-#[test]
-fn schema_creates_notes_comment_reactions_and_notification_preferences() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let user_id: String =
-            sqlx::query_scalar("SELECT id FROM notes_local_users ORDER BY id LIMIT 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        for statement in [
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-a', 'workspace', 'Inbox')",
-            "INSERT INTO notes_comment_threads (id, page_id, parent_type, parent_page_id)
-             VALUES ('thread-a', 'page-a', 'page_id', 'page-a')",
-            "INSERT INTO notes_comments (id, thread_id, rich_text, created_by)
-             VALUES ('comment-a', 'thread-a', '[]', 'person-a')",
-        ] {
-            sqlx::query(statement).execute(&pool).await.unwrap();
-        }
-
-        let insert_reaction = |emoji: &'static str, created_by: &'static str| {
-            sqlx::query(
-                "INSERT INTO notes_comment_reactions (comment_id, created_by, display_name, emoji, sync_key)
-                 VALUES ('comment-a', ?1, '{\"type\":\"user\",\"resolved_name\":\"You\"}', ?2, 'reaction:' || ?1 || ':' || ?2)",
-            )
-            .bind(created_by)
-            .bind(emoji)
-        };
-        insert_reaction("👍", "person-a")
-            .execute(&pool)
-            .await
-            .unwrap();
-        insert_reaction("🎉", "person-a")
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(
-            insert_reaction("👍", "person-a")
-                .execute(&pool)
-                .await
-                .is_err(),
-            "one person reacts once per emoji"
-        );
-        assert!(
-            insert_reaction(" ", "person-a")
-                .execute(&pool)
-                .await
-                .is_err()
-        );
-        assert!(
-            insert_reaction("12345678901234567", "person-a")
-                .execute(&pool)
-                .await
-                .is_err()
-        );
-
-        sqlx::query(
-            "INSERT INTO notes_comment_thread_mutes (thread_id, user_id) VALUES ('thread-a', ?)",
-        )
-        .bind(&user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-        assert!(
-            sqlx::query(
-                "INSERT INTO notes_comment_thread_mutes (thread_id, user_id)
-                 VALUES ('thread-a', 'missing-user')",
-            )
-            .execute(&pool)
-            .await
-            .is_err()
-        );
-
-        let insert_level = |level: &'static str| {
-            sqlx::query(
-                "INSERT OR REPLACE INTO notes_page_notification_settings (page_id, user_id, level)
-                 VALUES ('page-a', ?, ?)",
-            )
-            .bind(user_id.clone())
-            .bind(level)
-        };
-        for level in ["all", "mentions", "none"] {
-            insert_level(level).execute(&pool).await.unwrap();
-        }
-        assert!(insert_level("invite").execute(&pool).await.is_err());
-
-        sqlx::query("DELETE FROM notes_comments WHERE id = 'comment-a'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let reactions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_comment_reactions")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(reactions, 0, "reactions follow their comment");
-
-        sqlx::query("DELETE FROM notes_pages WHERE id = 'page-a'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        for table in [
-            "notes_comment_thread_mutes",
-            "notes_page_notification_settings",
-        ] {
-            let remaining: i64 =
-                sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(remaining, 0, "{table} follows its page");
-        }
-    });
-}
-
-#[test]
-fn schema_creates_notes_mention_notifications() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-                .bind("notes_mention_notifications")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(exists, Some(1));
-
-        let index_count: i64 = sqlx::query_scalar(
-            "SELECT count(*)
-             FROM sqlite_schema
-             WHERE type = 'index'
-               AND tbl_name = 'notes_mention_notifications'
-               AND name LIKE 'idx_notes_mention_notifications_%'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(index_count, 3);
-
-        let page_fk: Option<i64> = sqlx::query_scalar(
-            "SELECT 1
-             FROM pragma_foreign_key_list('notes_mention_notifications')
-             WHERE \"table\" = 'notes_pages'
-               AND \"from\" = 'page_id'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(page_fk, Some(1));
-
-        sqlx::query(
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-a', 'workspace', 'Inbox')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        assert!(
-            sqlx::query(
-                "INSERT INTO notes_mention_notifications (
-                id,
-                source_type,
-                source_id,
-                page_id,
-                kind,
-                target_type,
-                status,
-                fingerprint
-             )
-             VALUES (
-                'notification-a',
-                'block',
-                'block-a',
-                'page-a',
-                'reminder',
-                'date',
-                'stale',
-                'fingerprint-a'
-             )",
-            )
-            .execute(&pool)
-            .await
-            .is_err()
-        );
-        sqlx::query(
-            "INSERT INTO notes_blocks (
-                id, page_id, parent_type, parent_page_id, type, attrs, plain_text, order_key
-             )
-             VALUES (
-                'block-a', 'page-a', 'page_id', 'page-a', 'paragraph',
-                json_object('rich_text', json_array()), '', 'a0'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        for (offset, accepted) in [(0, true), (40_320, true), (-1, false), (40_321, false)] {
-            let inserted = sqlx::query(
-                "INSERT INTO notes_mention_notifications (
-                    id, source_type, source_id, page_id, kind, target_type, fingerprint, block_id, trigger_at,
-                    remind_minutes_before
-                 )
-                 VALUES (?, 'block', 'block-a', 'page-a', 'reminder', 'date', ?, 'block-a', '2026-07-05', ?)",
-            )
-            .bind(format!("offset-{offset}"))
-            .bind(format!("fingerprint-{offset}"))
-            .bind(offset)
-            .execute(&pool)
-            .await;
-            assert_eq!(inserted.is_ok(), accepted, "offset {offset}");
-        }
-
-        // Property reminders come from their page and name their property; they carry no block or comment.
-        for (id, source_id, block_id, kind, target_id, accepted) in [
-            ("property-a", "page-a", None, "reminder", Some("due"), true),
-            (
-                "property-other-page",
-                "page-b",
-                None,
-                "reminder",
-                Some("due"),
-                false,
-            ),
-            (
-                "property-block",
-                "page-a",
-                Some("block-a"),
-                "reminder",
-                Some("due"),
-                false,
-            ),
-            (
-                "property-mention",
-                "page-a",
-                None,
-                "user_mention",
-                Some("user"),
-                false,
-            ),
-            ("property-unnamed", "page-a", None, "reminder", None, false),
-        ] {
-            let inserted = sqlx::query(
-                "INSERT INTO notes_mention_notifications (
-                    id, source_type, source_id, page_id, block_id, kind, target_type, target_id, fingerprint,
-                    trigger_at
-                 )
-                 VALUES (?, 'page_property', ?, 'page-a', ?, ?, 'date', ?, ?, '2026-07-05')",
-            )
-            .bind(id)
-            .bind(source_id)
-            .bind(block_id)
-            .bind(kind)
-            .bind(target_id)
-            .bind(format!("fingerprint-{id}"))
-            .execute(&pool)
-            .await;
-            assert_eq!(inserted.is_ok(), accepted, "{id}");
-        }
-    });
-}
-
-#[test]
-fn schema_creates_notes_suggestions() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-                .bind("notes_suggestions")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(exists, Some(1));
-
-        for (column, action) in [
-            ("created_by", "CASCADE"),
-            ("accepted_by", "SET NULL"),
-            ("rejected_by", "SET NULL"),
-        ] {
-            let user_fk: Option<String> = sqlx::query_scalar(
-                "SELECT on_delete
-                 FROM pragma_foreign_key_list('notes_suggestions')
-                 WHERE \"table\" = 'notes_local_users'
-                   AND \"from\" = ?",
-            )
-            .bind(column)
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                user_fk.as_deref(),
-                Some(action),
-                "{column} should reference notes_local_users"
-            );
-        }
-
-        sqlx::query(
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-a', 'workspace', 'Inbox')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_blocks (
-                id,
-                page_id,
-                parent_type,
-                parent_page_id,
-                type,
-                attrs,
-                plain_text,
-                order_key
-             )
-             VALUES (
-                'block-a',
-                'page-a',
-                'page_id',
-                'page-a',
-                'paragraph',
-                json_object('rich_text', json_array()),
-                'Original',
-                'a0'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let user_id: String = sqlx::query_scalar(
-            "SELECT id FROM notes_local_users ORDER BY created_time ASC, id ASC LIMIT 1",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(
-            sqlx::query(
-                "INSERT INTO notes_suggestions (
-                id,
-                page_id,
-                block_id,
-                created_by,
-                display_name,
-                range_start,
-                range_end,
-                original_text,
-                proposed_text,
-                accepted_at,
-                accepted_by
-             )
-             VALUES (
-                'suggestion-a',
-                'page-a',
-                'block-a',
-                ?,
-                json_object('type', 'user', 'resolved_name', 'You'),
-                0,
-                8,
-                'Original',
-                'Changed',
-                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-                ?
-             )",
-            )
-            .bind(&user_id)
-            .bind(&user_id)
-            .execute(&pool)
-            .await
-            .is_err()
-        );
     });
 }
 
@@ -935,400 +535,6 @@ fn schema_creates_notes_assets_and_references() {
 }
 
 #[test]
-fn schema_creates_notes_search_fts_projection() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-
-        sqlx::query(
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-1', 'workspace', 'Searchable')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_search_index (
-                id,
-                source_type,
-                page_id,
-                title,
-                body,
-                metadata,
-                source_last_edited_time
-             )
-             VALUES (
-                'page:page-1',
-                'page',
-                'page-1',
-                'Searchable',
-                'Alpha project',
-                'local metadata',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_search_fts (index_id, title, body, metadata)
-             VALUES ('page:page-1', 'Searchable', 'Alpha project', 'local metadata')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_search_index_state (key, value)
-             VALUES ('source_fingerprint', 'test')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let matched: String = sqlx::query_scalar(
-            "SELECT index_id
-             FROM notes_search_fts
-             WHERE notes_search_fts MATCH 'alpha'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(matched, "page:page-1");
-
-        let state: String =
-            sqlx::query_scalar("SELECT value FROM notes_search_index_state WHERE key = ?")
-                .bind("source_fingerprint")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(state, "test");
-    });
-}
-
-#[test]
-fn schema_creates_notes_backlink_index() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-
-        sqlx::query(
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-1', 'workspace', 'Source')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_blocks (
-                id,
-                page_id,
-                parent_type,
-                parent_page_id,
-                type,
-                attrs,
-                plain_text,
-                order_key
-             )
-             VALUES (
-                'block-1',
-                'page-1',
-                'page_id',
-                'page-1',
-                'paragraph',
-                '{\"paragraph\":{\"rich_text\":[]}}',
-                'Mention target',
-                'a0'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_backlink_index (
-                id,
-                target_type,
-                target_id,
-                source_type,
-                source_page_id,
-                source_block_id,
-                reference_type,
-                snippet,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'block:block-1:page:target-page:page_mention',
-                'page',
-                'target-page',
-                'block',
-                'page-1',
-                'block-1',
-                'page_mention',
-                'Mention target',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_backlink_index (
-                id,
-                target_type,
-                target_id,
-                target_object_type,
-                source_type,
-                source_page_id,
-                source_block_id,
-                reference_type,
-                snippet,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'block:block-1:local_object:task-1:local_object_mention',
-                'local_object',
-                'task-1',
-                'project_task',
-                'block',
-                'page-1',
-                'block-1',
-                'local_object_mention',
-                'Mention target',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_backlink_index_state (key, value)
-             VALUES ('source_fingerprint', 'test')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let target_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*)
-             FROM notes_backlink_index
-             WHERE target_type = 'page' AND target_id = 'target-page'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(target_count, 1);
-
-        let invalid_local_object = sqlx::query(
-            "INSERT INTO notes_backlink_index (
-                id,
-                target_type,
-                target_id,
-                source_type,
-                source_page_id,
-                source_block_id,
-                reference_type,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'invalid-local-object',
-                'local_object',
-                'task-2',
-                'block',
-                'page-1',
-                'block-1',
-                'local_object_mention',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await;
-        assert!(invalid_local_object.is_err());
-    });
-}
-
-#[test]
-fn schema_creates_notes_link_facts() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-
-        sqlx::query(
-            "INSERT INTO notes_pages (id, parent_type, title)
-             VALUES ('page-1', 'workspace', 'Source')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_blocks (
-                id,
-                page_id,
-                parent_type,
-                parent_page_id,
-                type,
-                attrs,
-                plain_text,
-                order_key
-             )
-             VALUES (
-                'block-1',
-                'page-1',
-                'page_id',
-                'page-1',
-                'paragraph',
-                '{\"paragraph\":{\"rich_text\":[]}}',
-                'Task mention',
-                'a0'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_assets (
-                id,
-                asset_path,
-                kind,
-                source_type,
-                original_name,
-                content_type,
-                byte_size,
-                sha256
-             )
-             VALUES (
-                'notes/files:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-                'notes/files/asset-1.png',
-                'image',
-                'local_upload',
-                'asset-1.png',
-                'image/png',
-                42,
-                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_link_facts (
-                id,
-                source_object_type,
-                source_object_id,
-                source_page_id,
-                source_block_id,
-                target_object_type,
-                target_object_id,
-                link_type,
-                snippet,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'fact-local-object',
-                'block',
-                'block-1',
-                'page-1',
-                'block-1',
-                'project_task',
-                'task-1',
-                'local_object_mention',
-                'Task mention',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_link_facts (
-                id,
-                source_object_type,
-                source_object_id,
-                source_page_id,
-                source_block_id,
-                target_object_type,
-                target_object_id,
-                target_asset_id,
-                link_type,
-                snippet,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'fact-file',
-                'block',
-                'block-1',
-                'page-1',
-                'block-1',
-                'file',
-                'notes/files:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-                'notes/files:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-                'block_file',
-                'diagram.png',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO notes_link_facts_state (key, value)
-             VALUES ('source_fingerprint', 'test')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let task_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*)
-             FROM notes_link_facts
-             WHERE target_object_type = 'project_task'
-               AND target_object_id = 'task-1'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(task_count, 1);
-
-        let invalid_file = sqlx::query(
-            "INSERT INTO notes_link_facts (
-                id,
-                source_object_type,
-                source_object_id,
-                source_page_id,
-                source_block_id,
-                target_object_type,
-                target_object_id,
-                link_type,
-                snippet,
-                created_time,
-                last_edited_time
-             )
-             VALUES (
-                'invalid-file',
-                'block',
-                'block-1',
-                'page-1',
-                'block-1',
-                'file',
-                'notes/files:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-                'block_file',
-                'diagram.png',
-                '2026-07-02T12:00:00.000Z',
-                '2026-07-02T12:00:00.000Z'
-             )",
-        )
-        .execute(&pool)
-        .await;
-        assert!(invalid_file.is_err());
-    });
-}
-
-#[test]
 fn schema_creates_strict_project_notes_history_storage() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
@@ -1347,8 +553,7 @@ fn schema_creates_strict_project_notes_history_storage() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('project-1', 'group-1', 'Learning', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-1', 'Learning'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
         )
         .execute(&pool)
         .await
@@ -1614,7 +819,7 @@ fn fresh_vault_nested_pages_follow_their_child_page_block() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'G', 'a0');
-             INSERT INTO projects (id, group_id, name, order_key) VALUES ('project', 'group', 'P', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project', 'P'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a0');
              INSERT INTO notes_folders (id, project_id, name) VALUES ('folder', 'project', 'F');
              INSERT INTO notes_pages (id, parent_type, title) VALUES ('parent', 'workspace', 'P');",
         )
@@ -1740,7 +945,6 @@ fn replicated_notes_tables_capture_changes_and_keep_hook_maintained_placement_un
         .unwrap();
         assert_eq!(pending, 2);
         for table in [
-            "notes_local_users",
             "notes_folders",
             "notes_pages",
             "notes_page_aliases",
@@ -1813,5 +1017,68 @@ fn deleting_a_data_source_removes_its_row_pages_and_options() {
         .await
         .unwrap();
         assert_eq!(remaining, 0);
+    });
+}
+
+#[test]
+fn page_trash_columns_agree() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        let insert = |id: &'static str,
+                      in_trash: i64,
+                      archived: i64,
+                      trashed_time: Option<&'static str>,
+                      trash_owner: Option<&'static str>| {
+            sqlx::query(
+                "INSERT INTO notes_pages (id, in_trash, archived, trashed_time, trash_owner)
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(in_trash)
+            .bind(archived)
+            .bind(trashed_time)
+            .bind(trash_owner)
+        };
+        let since = Some("2026-11-21T00:00:00.000Z");
+        for (id, in_trash, archived, trashed_time, trash_owner) in [
+            ("live", 0, 0, None, None),
+            ("archived", 0, 1, None, None),
+            ("trashed", 1, 0, since, None),
+            ("trashed-owned", 1, 0, since, Some("token")),
+            ("trashed-from-archive", 1, 1, since, Some("token")),
+        ] {
+            insert(id, in_trash, archived, trashed_time, trash_owner)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{id} should be accepted: {e}"));
+        }
+        for (id, in_trash, trashed_time, trash_owner) in [
+            ("trashed-without-time", 1, None, None),
+            ("owned-without-time", 1, None, Some("token")),
+            ("live-with-time", 0, since, None),
+            ("live-with-owner", 0, None, Some("token")),
+        ] {
+            assert!(
+                insert(id, in_trash, 0, trashed_time, trash_owner)
+                    .execute(&pool)
+                    .await
+                    .is_err(),
+                "{id} should be refused"
+            );
+        }
+        assert!(
+            sqlx::query("UPDATE notes_pages SET in_trash = 0 WHERE id = 'trashed'")
+                .execute(&pool)
+                .await
+                .is_err(),
+            "a restore clears the trash time in the same write"
+        );
+        assert!(
+            sqlx::query("UPDATE notes_pages SET trashed_time = NULL WHERE id = 'trashed'")
+                .execute(&pool)
+                .await
+                .is_err(),
+            "a trashed page keeps its trash time"
+        );
     });
 }

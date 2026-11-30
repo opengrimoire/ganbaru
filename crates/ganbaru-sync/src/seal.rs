@@ -12,24 +12,46 @@ use ganbaru_sync_contracts::bounds::{
 use ganbaru_sync_contracts::op::ends_group;
 use ganbaru_sync_contracts::op::{ENVELOPE_OVERHEAD, GENESIS_PREVIOUS_HASH};
 use ganbaru_sync_contracts::{
-    AuthorizationRecord, Cause, Change, ChangeAction, Content, Digest32, Field, GroupId, GroupMask,
-    GroupValue, Header, Hlc, HlcClock, Operation, OperationKind, PENDING_KEY_PREFIX, RowKey, Seq,
-    SignedCertificate, TableId, Value, VersionVector, WriterId,
+    AuthorizationRecord, Change, ChangeAction, Content, Digest32, Field, GroupValue, Header, Hlc,
+    HlcClock, Operation, OperationKind, Seq, SignedCertificate, TableId, Value, VersionVector,
+    WriterId,
 };
-use sqlx::sqlite::SqliteRow;
-use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection};
+use sqlx::{Connection, SqliteConnection};
 
 use crate::apply::{Constrained, MAX_BYTES_PER_APPLY, MAX_CHANGES_PER_APPLY, finish_sealed};
 use crate::authorization::{self, Enrollment};
+use crate::enforce::{Judge, Seen, Siblings};
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::exclusion::{self, Excluding};
 use crate::hooks::ChangeNotice;
-use crate::log::{self, WriterState, clamp_ms, seq_i64};
-use crate::manifest::{GroupSpec, MergeKind, TableSpec};
+use crate::log::{self, clamp_ms, seq_i64};
+use crate::manifest::{GroupSpec, TableSpec};
 use crate::materialize::Materialized;
-use crate::merge::{self, Batch, RowState, mask_param, table_param};
-use crate::visibility::{RowRef, Visibility};
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, codec, sql, validate};
+use crate::merge::{self, Batch};
+use crate::visibility::RowRef;
+use crate::{
+    Engine, LocalWriter, SpaceContext, SyncError, codec, space_recovery, sql, validate, withheld,
+};
+
+pub(crate) mod baseline;
+
+pub use baseline::{MAX_SCOPE_CONTENTS_WALK, ScopeContents, UnrestatableRow};
+mod capture;
+mod firewall;
+
+pub(crate) use firewall::recorded_in;
+
+#[cfg(test)]
+pub(crate) use capture::sink_roots;
+use capture::{PlannedCaptures, delete_captures, pending_captures, plan_captures, plan_rows};
+pub(crate) use capture::{
+    capture_edit, captured, captured_in, delete_capture, existence_write, force_capture,
+    force_delete_capture,
+};
+use firewall::Firewall;
+
+/// Why a change the write rules allow is not sealed: it needs a create or deletion they deny.
+const DEPENDS_ON_DENIED: &str = "depends on a denied change";
 
 /// A captured local row that could not be sealed. Its capture is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +77,21 @@ pub struct SealReport {
     pub invalid_rows: Vec<InvalidRow>,
     /// Captures of rows another device owns, consumed without sealing.
     pub foreign_owned_rows: usize,
+    /// Captures of rows under a scope root that is not bound yet, kept until the bind.
+    pub pending_scope_rows: usize,
+    /// Captures of rows that live in another space, or that name a row whose capture is kept,
+    /// kept for a seal of that space.
+    pub other_space_rows: usize,
+    /// Captures of rows that live in a space whose selected chain removed the local device or
+    /// closed the space, consumed without sealing: no seal of that space can carry them any more.
+    pub removed_space_rows: usize,
+    /// Planned changes the write rules deny the local writer at its revision, consumed without
+    /// sealing and listed by [`Engine::space_recoveries`].
+    pub denied_changes: usize,
+    /// Captured changes kept back until the baseline of the shared space they need applies:
+    /// the Creates that restate, in the space's own log, the rows a bind moved into it. They
+    /// stay captured, and their domain rows keep the local edits.
+    pub baseline_rows: usize,
     /// Domain tables the call changed while materializing merges and repairs.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported while materializing.
@@ -62,6 +99,12 @@ pub struct SealReport {
     /// Captures, or stale rows a chain deferred, remain beyond the transaction budget, so the
     /// caller seals again; each seal takes a bounded number of stale rows back.
     pub more: bool,
+    /// The space is closed by its log or by an applied bind a later chain selection dropped,
+    /// so nothing sealed, see [`Engine::space_recoveries`] and [`Engine::space_suspended`].
+    pub suspended: bool,
+    /// The space was imported from a checkpoint and its anchor has not confirmed the join, so
+    /// nothing sealed and every capture stays, see [`Engine::joining_head`].
+    pub joining: bool,
 }
 
 impl SealReport {
@@ -75,11 +118,18 @@ impl SealReport {
 
     pub(crate) fn absorb(&mut self, other: Self) {
         self.more |= other.more;
+        self.suspended |= other.suspended;
+        self.joining |= other.joining;
         self.sealed_ops += other.sealed_ops;
         self.changes += other.changes;
         self.last_seq = other.last_seq.or(self.last_seq);
         self.invalid_rows.extend(other.invalid_rows);
         self.foreign_owned_rows += other.foreign_owned_rows;
+        self.pending_scope_rows += other.pending_scope_rows;
+        self.other_space_rows += other.other_space_rows;
+        self.removed_space_rows += other.removed_space_rows;
+        self.denied_changes += other.denied_changes;
+        self.baseline_rows += other.baseline_rows;
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);
@@ -150,8 +200,9 @@ pub(crate) async fn insert_applied_op(
     sqlx::query(
         "INSERT INTO sync_ops
             (space_id, writer_id, seq, kind, hash, clock, authorization_revision, context,
-             envelope, state, hold_reason, stored_at_ms, stored_order, group_continues)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', NULL, ?, ?, ?)",
+             envelope, state, hold_reason, stored_at_ms, stored_order, group_continues,
+             follows_deletion)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', NULL, ?, ?, ?, ?)",
     )
     .bind(ctx.space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())
@@ -165,6 +216,7 @@ pub(crate) async fn insert_applied_op(
     .bind(clamp_ms(now_ms))
     .bind(order)
     .bind(continues)
+    .bind(log::follows_deletion_in(bytes))
     .execute(&mut *conn)
     .await?;
     if kind == OperationKind::Genesis.as_u8() || kind == OperationKind::Authorization.as_u8() {
@@ -266,7 +318,7 @@ impl Sealer {
         let Some(row) = existing else {
             return Self::genesis(engine, conn, ctx, batch, writer, clock, revision, now_ms).await;
         };
-        if row.state != WriterState::Active {
+        if !row.state.is_active() {
             return Err(SyncError::WriterInactive(id));
         }
         if row.stored != row.applied {
@@ -619,6 +671,88 @@ impl Sealer {
         .await
     }
 
+    /// The changes the write rules let the local writer seal at its revision, and how many of
+    /// the leading `whole` remain, every withheld column emptied in a shared space, see
+    /// [`crate::withheld`]. A denied change would hold the writer's chain on every
+    /// receiver, so it is dropped, counted, and recorded as a recovery entry; its domain row
+    /// keeps the local edit, as a capture of a row another device owns does. A kept change
+    /// that names a row whose dropped create or tombstone it needs is dropped with it, and
+    /// the rest is judged again against what remains, as a cascade may have followed a
+    /// dropped deletion, until nothing more drops.
+    #[allow(clippy::too_many_arguments)]
+    async fn permitted(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        certificate: &SignedCertificate,
+        changes: Vec<Change>,
+        whole: usize,
+        report: &mut SealReport,
+    ) -> SyncResult<(Vec<Change>, usize)> {
+        let device = certificate.certificate.device_id.as_str();
+        let judge = Judge::load(conn, ctx.space, device, self.revision).await?;
+        let mut positions: Vec<usize> = (0..changes.len()).collect();
+        let mut kept = if crate::scope::personal_space(conn).await? == Some(ctx.space) {
+            changes
+        } else {
+            changes
+                .into_iter()
+                .map(|change| withheld::withhold(engine, change))
+                .collect::<SyncResult<Vec<_>>>()?
+        };
+        loop {
+            let mut dropped: BTreeMap<usize, &str> = BTreeMap::new();
+            for (index, change) in kept.iter().enumerate() {
+                if let Some(reason) = judge
+                    .denies(engine, conn, change, Siblings::of(&kept), Seen::Local, true)
+                    .await?
+                {
+                    dropped.insert(index, reason);
+                }
+            }
+            if dropped.is_empty() {
+                break;
+            }
+            loop {
+                let gone: BTreeSet<RowRef> = dropped
+                    .keys()
+                    .map(|index| &kept[*index])
+                    .filter(|change| change.action != ChangeAction::Write)
+                    .map(|change| (change.table, change.row.as_str().to_string()))
+                    .collect();
+                let dependents: Vec<usize> = kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, change)| {
+                        !dropped.contains_key(index)
+                            && change_dependencies(engine, change)
+                                .iter()
+                                .any(|row| gone.contains(row))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                if dependents.is_empty() {
+                    break;
+                }
+                for index in dependents {
+                    dropped.insert(index, DEPENDS_ON_DENIED);
+                }
+            }
+            for (index, reason) in dropped.iter().rev() {
+                let change = kept.remove(*index);
+                positions.remove(*index);
+                report.denied_changes += 1;
+                space_recovery::record_denied(conn, ctx.space, &change, reason).await?;
+            }
+        }
+        let kept_whole = positions
+            .iter()
+            .filter(|position| **position < whole)
+            .count();
+        Ok((kept, kept_whole))
+    }
+
     /// Seals changes into as few operations as their exact sizes allow and applies them. The
     /// first `whole` changes fill operations up to the wire limits and form one apply group, so
     /// a receiver applies them in one transaction within the bounds of [`ends_group`]; an
@@ -639,6 +773,24 @@ impl Sealer {
         now_ms: u64,
         report: &mut SealReport,
     ) -> SyncResult<()> {
+        let (changes, whole) = self
+            .permitted(
+                engine,
+                conn,
+                ctx,
+                writer.certificate,
+                changes,
+                whole,
+                report,
+            )
+            .await?;
+        // Containment holds for what is sealed, after the write rules dropped what they deny.
+        Firewall::load(engine, conn, ctx)
+            .await?
+            .verify(engine, conn, &changes)
+            .await?;
+        // A bind may roll the local operations back past its cutoff, see [`crate::bind`].
+        let retain = exclusion::retains_local(conn, ctx.space).await?;
         let mut whole = whole.min(changes.len());
         let mut pending = changes.into_iter().peekable();
         while pending.peek().is_some() {
@@ -704,7 +856,7 @@ impl Sealer {
                     .table(change.table)
                     .ok_or_else(|| corrupt("sealed change of an unknown table"))?;
                 merge::apply_change(
-                    engine, conn, batch, self.id, seq, op_clock, &context, table, change, false,
+                    engine, conn, batch, self.id, seq, op_clock, &context, table, change, retain,
                 )
                 .await?;
             }
@@ -775,7 +927,19 @@ impl Sealer {
         let mut report = SealReport::default();
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
-        let planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &BTreeSet::new(),
+            &mut report,
+        )
+        .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -806,6 +970,18 @@ impl Sealer {
         let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
+        let mut restating = BTreeSet::new();
+        if baseline::emits(conn, ctx.space, device).await? {
+            let mut changes = baseline::restatements(engine, conn, ctx.space).await?;
+            restating.extend(
+                changes
+                    .iter()
+                    .map(|change| (change.table, change.row.as_str().to_string())),
+            );
+            changes.append(&mut planned.changes);
+            planned.changes = changes;
+        }
         let (selected, rest) = select_batch(engine, std::mem::take(&mut planned.changes));
         if !rest.is_empty() {
             let left: BTreeSet<(i64, &str)> = rest
@@ -818,6 +994,17 @@ impl Sealer {
             report.more = true;
         }
         planned.changes = selected;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &restating,
+            &mut report,
+        )
+        .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(
             engine,
             conn,
@@ -847,7 +1034,19 @@ impl Sealer {
         report: &mut SealReport,
     ) -> SyncResult<()> {
         let device = writer.certificate.certificate.device_id.as_str();
-        let planned = plan_rows(engine, conn, rows, Some(device), report).await?;
+        let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
+        route(engine, conn, ctx, batch, &mut planned, report).await?;
+        baseline::gate(
+            engine,
+            conn,
+            (ctx.space, device),
+            batch,
+            &mut planned,
+            &BTreeSet::new(),
+            report,
+        )
+        .await?;
+        hold_covered(&mut planned, batch);
         self.seal_planned(engine, conn, ctx, batch, writer, planned, now_ms, report)
             .await
     }
@@ -873,6 +1072,56 @@ impl Sealer {
         )
         .await?;
         delete_captures(conn, &planned.consumed).await
+    }
+}
+
+/// Keeps the planned changes whose rows live in `ctx.space`, see [`firewall`]. A row whose
+/// deletion waits for another seal joins [`Batch::held_local`], so materializing this call
+/// leaves it deleted for that seal: a cascade that crosses a space boundary deletes rows of
+/// both spaces, and the space sealed second must still find its deletions.
+async fn route(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    batch: &mut Batch,
+    planned: &mut PlannedCaptures,
+    report: &mut SealReport,
+) -> SyncResult<()> {
+    let changes = std::mem::take(&mut planned.changes);
+    planned.changes = Firewall::load(engine, conn, ctx)
+        .await?
+        .route(
+            engine,
+            conn,
+            changes,
+            &mut planned.consumed,
+            &mut batch.held_local,
+            report,
+        )
+        .await?;
+    Ok(())
+}
+
+/// Keeps each derived-key row deleted by cascade, which plans no change of its own, with its
+/// cause: when the cause's deletion waits in [`Batch::held_local`], the row's capture stays
+/// and it joins the same set, so materializing does not write it back under a cause that
+/// stays deleted. Runs after the firewall and the baseline gate, which both hold deletions.
+fn hold_covered(planned: &mut PlannedCaptures, batch: &mut Batch) {
+    let mut covered = std::mem::take(&mut planned.covered);
+    loop {
+        let (waiting, rest): (Vec<_>, Vec<_>) = covered
+            .into_iter()
+            .partition(|(_, cause)| batch.held_local.contains(cause));
+        covered = rest;
+        if waiting.is_empty() {
+            return;
+        }
+        for (row, _) in waiting {
+            planned.consumed.retain(|(table, key)| {
+                (*table, key.as_str()) != (i64::from(row.0.0), row.1.as_str())
+            });
+            batch.held_local.insert(row);
+        }
     }
 }
 
@@ -952,7 +1201,7 @@ impl<'a, 'k> SealSlot<'a, 'k> {
         let cert = &writer.certificate.certificate;
         Ok(
             match log::writer(conn, ctx.space, cert.writer_id()).await? {
-                Some(row) => row.state == WriterState::Active,
+                Some(row) => row.state.is_active(),
                 None => matches!(
                     authorization::enrollment(conn, ctx.space, &cert.device_id, &cert.device_key)
                         .await?,
@@ -1128,31 +1377,6 @@ pub(crate) async fn read_group_value(
         .then_some(value))
 }
 
-/// One row of `sync_capture`.
-struct Capture {
-    table: i64,
-    key: String,
-    mask: GroupMask,
-    /// Groups written even when their value equals the retained winner.
-    forced: GroupMask,
-    /// Whether the row was inserted locally since the last seal.
-    created: bool,
-    deleted: bool,
-    /// Whether the capture is held for Undo, expired or not.
-    held: bool,
-    replaced_by: Option<String>,
-    /// Sync state of the row when planning started.
-    state: Option<RowState>,
-}
-
-/// Changes planned from captures and the captures they consume.
-struct PlannedCaptures {
-    changes: Vec<Change>,
-    consumed: Vec<(i64, String)>,
-    /// Whether a held capture is among the captures.
-    held: bool,
-}
-
 /// Most operations one seal transaction commits. A receiver applies them over several
 /// transactions of at most [`crate::MAX_OPS_PER_APPLY`] operations each.
 ///
@@ -1209,109 +1433,6 @@ impl SealBudget {
         self.changes = count;
         true
     }
-}
-
-/// Columns of a capture and the sync state of its row.
-const CAPTURE_SELECT: &str = "SELECT c.table_id, c.row_key, c.mask, c.forced_mask, c.deleted, c.replaced_by, r.state, c.created, c.held_until_ms
-     FROM sync_capture c
-     LEFT JOIN sync_rows r ON r.table_id = c.table_id AND r.row_key = c.row_key";
-
-fn capture_from_row(row: &SqliteRow) -> SyncResult<Capture> {
-    let mask: i64 = row.try_get(2)?;
-    let forced: i64 = row.try_get(3)?;
-    Ok(Capture {
-        table: row.try_get(0)?,
-        key: row.try_get(1)?,
-        mask: GroupMask((mask | forced) as u64),
-        forced: GroupMask(forced as u64),
-        created: row.try_get::<i64, _>(7)? != 0,
-        deleted: row.try_get::<i64, _>(4)? != 0,
-        held: row.try_get::<Option<i64>, _>(8)?.is_some(),
-        replaced_by: row.try_get(5)?,
-        state: merge::parse_row_state(row.try_get::<Option<&str>, _>(6)?)?,
-    })
-}
-
-/// Every capture except those still held at `now_ms`, in table and key order.
-async fn pending_captures(conn: &mut SqliteConnection, now_ms: u64) -> SyncResult<Vec<Capture>> {
-    let sql = format!(
-        "{CAPTURE_SELECT}
-         WHERE c.held_until_ms IS NULL OR c.held_until_ms <= ?
-         ORDER BY c.table_id, c.row_key"
-    );
-    let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-        .bind(clamp_ms(now_ms))
-        .fetch_all(&mut *conn)
-        .await?;
-    rows.iter().map(capture_from_row).collect()
-}
-
-/// The captures of `rows`, held ones included.
-async fn row_captures(
-    conn: &mut SqliteConnection,
-    rows: &BTreeSet<RowRef>,
-) -> SyncResult<Vec<Capture>> {
-    let sql = format!("{CAPTURE_SELECT} WHERE c.table_id = ? AND c.row_key = ?");
-    let mut captures = Vec::new();
-    for (table, key) in rows {
-        let row = sqlx::query(AssertSqlSafe(sql.as_str()))
-            .bind(table_param(*table))
-            .bind(key.as_str())
-            .fetch_optional(&mut *conn)
-            .await?;
-        if let Some(row) = row {
-            captures.push(capture_from_row(&row)?);
-        }
-    }
-    Ok(captures)
-}
-
-/// Captured rows among `rows`.
-pub(crate) async fn captured(
-    conn: &mut SqliteConnection,
-    rows: impl IntoIterator<Item = RowRef>,
-) -> SyncResult<BTreeSet<RowRef>> {
-    let any: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_capture)")
-        .fetch_one(&mut *conn)
-        .await?;
-    let mut found = BTreeSet::new();
-    if !any {
-        return Ok(found);
-    }
-    for (table, key) in rows {
-        let hit: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sync_capture WHERE table_id = ? AND row_key = ?")
-                .bind(table_param(table))
-                .bind(key.as_str())
-                .fetch_optional(&mut *conn)
-                .await?;
-        if hit.is_some() {
-            found.insert((table, key));
-        }
-    }
-    Ok(found)
-}
-
-/// Captured rows of `tables` without a held delete. A row with a held delete stays live in
-/// merge state, so repairs already account for it, and it seals early only when a change or
-/// plan names it. A held insert is returned: merge state does not know the row, so it seals
-/// early when a constraint over its table must read it.
-pub(crate) async fn captured_in(
-    conn: &mut SqliteConnection,
-    tables: &BTreeSet<TableId>,
-) -> SyncResult<BTreeSet<RowRef>> {
-    let mut found = BTreeSet::new();
-    for table in tables {
-        let keys: Vec<String> = sqlx::query_scalar(
-            "SELECT row_key FROM sync_capture
-             WHERE table_id = ? AND (held_until_ms IS NULL OR deleted = 0)",
-        )
-        .bind(table_param(*table))
-        .fetch_all(&mut *conn)
-        .await?;
-        found.extend(keys.into_iter().map(|key| (*table, key)));
-    }
-    Ok(found)
 }
 
 /// Rows a change depends on: its key parent, the rows its reference columns and owned rows
@@ -1568,643 +1689,21 @@ fn select_batch(engine: &Engine, changes: Vec<Change>) -> (Vec<Change>, Vec<Chan
     (selected, rest)
 }
 
-fn tombstone(table: &TableSpec, key: &RowKey, replaced_by: Option<&str>) -> Change {
-    let target = replaced_by
-        .filter(|_| table.redirects)
-        .and_then(|target| RowKey::new(target).ok())
-        .filter(|target| target < key);
-    Change {
-        table: table.id,
-        row: key.clone(),
-        action: ChangeAction::Tombstone,
-        groups: Vec::new(),
-        replaced_by: target,
-        cause: None,
-    }
-}
-
-/// A write of a derived-key row's existence register, which stands in for its tombstone.
-pub(crate) fn existence_write(
-    table: &TableSpec,
-    key: &RowKey,
-    exists: GroupId,
-    present: bool,
-) -> Change {
-    Change {
-        table: table.id,
-        row: key.clone(),
-        action: ChangeAction::Write,
-        groups: vec![GroupValue::new(
-            table.id,
-            exists,
-            Value::new(vec![Field::Integer(i64::from(present))])
-                .expect("an existence value fits the bounds"),
-        )],
-        replaced_by: None,
-        cause: None,
-    }
-}
-
-/// The cause of each local deletion that a cascade from another deletion of the same seal
-/// explains. Deleted rows are linked by their cascading references to other deleted rows; the
-/// lowest row of each strongly connected component that links to no other component is a
-/// root, so a reference cycle deleted together has one. Every other deleted row names the
-/// lowest root it reaches.
-async fn local_causes(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    deletions: &BTreeMap<RowRef, (usize, Change)>,
-) -> SyncResult<BTreeMap<RowRef, RowRef>> {
-    let mut visibility = Visibility::default();
-    let rows: Vec<&RowRef> = deletions.keys().collect();
-    let position: BTreeMap<&RowRef, usize> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| (*row, index))
-        .collect();
-    let mut adjacency = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let table = engine
-            .manifest()
-            .table(row.0)
-            .ok_or_else(|| corrupt("capture of an unknown table"))?;
-        let targets: BTreeSet<usize> = visibility
-            .cascade_targets(engine, conn, table, &row.1)
-            .await?
-            .into_iter()
-            .filter_map(|target| position.get(&target.row).copied())
-            .collect();
-        adjacency.push(targets.into_iter().collect::<Vec<_>>());
-    }
-    Ok(sink_roots(&adjacency)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, root)| root.map(|root| (rows[index].clone(), rows[root].clone())))
-        .collect())
-}
-
-/// For each node of a directed graph, the lowest node of a sink strongly connected component
-/// that it reaches, a sink component being one with no edge to another component. The lowest
-/// node of a sink component itself has none.
-pub(crate) fn sink_roots(adjacency: &[Vec<usize>]) -> Vec<Option<usize>> {
-    let count = adjacency.len();
-    let unvisited = usize::MAX;
-    let mut index = vec![unvisited; count];
-    let mut low = vec![0; count];
-    let mut on_stack = vec![false; count];
-    let mut stack = Vec::new();
-    let mut component = vec![0; count];
-    // Components in the order Tarjan's algorithm completes them, which lists every component
-    // after the components it reaches.
-    let mut components: Vec<Vec<usize>> = Vec::new();
-    let mut next = 0;
-    for start in 0..count {
-        if index[start] != unvisited {
-            continue;
-        }
-        index[start] = next;
-        low[start] = next;
-        next += 1;
-        stack.push(start);
-        on_stack[start] = true;
-        let mut frames = vec![(start, 0usize)];
-        while let Some(frame) = frames.last_mut() {
-            let (node, edge) = *frame;
-            frame.1 += 1;
-            if let Some(&target) = adjacency[node].get(edge) {
-                if index[target] == unvisited {
-                    index[target] = next;
-                    low[target] = next;
-                    next += 1;
-                    stack.push(target);
-                    on_stack[target] = true;
-                    frames.push((target, 0));
-                } else if on_stack[target] {
-                    low[node] = low[node].min(index[target]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                let mut members = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component[member] = components.len();
-                    members.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                components.push(members);
-            }
-        }
-    }
-    let mut best: Vec<Option<usize>> = Vec::with_capacity(components.len());
-    for (id, members) in components.iter().enumerate() {
-        let reached = members
-            .iter()
-            .flat_map(|member| adjacency[*member].iter())
-            .map(|target| component[*target])
-            .filter(|target| *target != id)
-            .filter_map(|target| best[target])
-            .min();
-        let sink = members
-            .iter()
-            .flat_map(|member| adjacency[*member].iter())
-            .all(|target| component[*target] == id);
-        best.push(if sink {
-            members.iter().min().copied()
-        } else {
-            reached
-        });
-    }
-    (0..count)
-        .map(|node| best[component[node]].filter(|root| *root != node))
-        .collect()
-}
-
-/// Captured groups of a live row whose value hashes to their uncontested winner, so writing
-/// them again changes nothing. A group in `forced` is never among them, so resolving a conflict
-/// still writes.
-async fn unchanged_groups(
-    conn: &mut SqliteConnection,
-    table: &TableSpec,
-    key: &RowKey,
-    forced: GroupMask,
-    groups: &[GroupValue],
-) -> SyncResult<BTreeSet<GroupId>> {
-    if groups.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT group_id, value_hash FROM sync_register_versions
-         WHERE table_id = ? AND row_key = ?",
-    )
-    .bind(table_param(table.id))
-    .bind(key.as_str())
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut retained: BTreeMap<GroupId, BTreeSet<Digest32>> = BTreeMap::new();
-    for (group, hash) in rows {
-        retained
-            .entry(merge::group_id(group)?)
-            .or_default()
-            .insert(log::digest(&hash)?);
-    }
-    Ok(groups
-        .iter()
-        .filter(|value| {
-            !forced.contains(value.group)
-                && retained
-                    .get(&value.group)
-                    .is_some_and(|hashes| hashes.len() == 1 && hashes.contains(&value.hash))
-        })
-        .map(|value| value.group)
-        .collect())
-}
-
-/// `groups` without those in `unchanged`. The existence group stays while another group is
-/// written, and the change is dropped when nothing else remains and it is unchanged too.
-fn without_unchanged(
-    table: &TableSpec,
-    groups: Vec<GroupValue>,
-    unchanged: &BTreeSet<GroupId>,
-) -> Vec<GroupValue> {
-    let kept: Vec<GroupValue> = groups
-        .into_iter()
-        .filter(|value| table.is_exists_group(value.group) || !unchanged.contains(&value.group))
-        .collect();
-    if kept.iter().all(|value| unchanged.contains(&value.group)) {
-        return Vec::new();
-    }
-    kept
-}
-
-/// Plans the changes of `captures`. A capture of a row `local_device` does not own is consumed
-/// without a change, since no replica would accept it.
-async fn plan_captures(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    captures: Vec<Capture>,
-    local_device: Option<&str>,
-    report: &mut SealReport,
-) -> SyncResult<PlannedCaptures> {
-    let invalid_from = report.invalid_rows.len();
-    let held = captures.iter().any(|capture| capture.held);
-    let order: BTreeMap<TableId, usize> = engine
-        .manifest()
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(index, table)| (table.id, index))
-        .collect();
-    let mut creates = Vec::new();
-    let mut writes = Vec::new();
-    let mut tombstones = Vec::new();
-    let mut consumed = Vec::new();
-    // Local deletions of published rows, held back until their causes are known.
-    let mut deletions: BTreeMap<RowRef, (usize, Change)> = BTreeMap::new();
-    let mut visibility = Visibility::default();
-    for capture in captures {
-        let invalid = |reason: &'static str| InvalidRow {
-            table: TableId(u16::try_from(capture.table).unwrap_or(0)),
-            row_key: capture.key.clone(),
-            reason,
-        };
-        let Some(table) = u16::try_from(capture.table)
-            .ok()
-            .and_then(|id| engine.manifest().table(TableId(id)))
-        else {
-            report.invalid_rows.push(invalid("unknown table"));
-            continue;
-        };
-        if local_device
-            .is_some_and(|device| !validate::device_owns_row(table, &capture.key, device))
-        {
-            consumed.push((capture.table, capture.key.clone()));
-            report.foreign_owned_rows += 1;
-            continue;
-        }
-        let Ok(key) = RowKey::new(capture.key.as_str()) else {
-            report.invalid_rows.push(invalid("row key"));
-            continue;
-        };
-        let domain = read_domain(engine, conn, table, key.as_str()).await?;
-        let deletion = capture.deleted
-            && capture.state == Some(RowState::Live)
-            && matches!(domain, DomainRow::Absent);
-        // A retained row stays in the domain under its tombstone and keeps publishing edits.
-        let state = match (capture.state, &domain) {
-            (Some(RowState::Tombstoned), DomainRow::Present(_))
-                if visibility
-                    .retained(engine, conn, table.id, key.as_str())
-                    .await? =>
-            {
-                Some(RowState::Live)
-            }
-            (state, _) => state,
-        };
-        let change = match (state, domain) {
-            (_, DomainRow::Invalid(reason)) => {
-                report.invalid_rows.push(invalid(reason));
-                continue;
-            }
-            (Some(RowState::Tombstoned), DomainRow::Present(_)) => {
-                report
-                    .invalid_rows
-                    .push(invalid("tombstoned row is present"));
-                continue;
-            }
-            // A placeholder key is never published; the row stays captured until it is rekeyed.
-            (_, DomainRow::Present(_)) if key.as_str().starts_with(PENDING_KEY_PREFIX) => {
-                report.invalid_rows.push(invalid("pending key"));
-                continue;
-            }
-            (None | Some(RowState::Tombstoned), DomainRow::Absent) => None,
-            (None, DomainRow::Present(groups)) => Some(Change {
-                table: table.id,
-                row: key.clone(),
-                action: ChangeAction::Create,
-                groups,
-                replaced_by: None,
-                cause: None,
-            }),
-            // An absent live row without a local delete is hidden by the merge; its repair is
-            // sealed by the engine, not from the capture.
-            (Some(RowState::Live), DomainRow::Absent) => {
-                capture.deleted.then(|| match table.exists_group() {
-                    Some(exists) => existence_write(table, &key, exists.id, false),
-                    None => tombstone(table, &key, capture.replaced_by.as_deref()),
-                })
-            }
-            // A derived-key row inserted again rewrites every group, unless every group equals
-            // its uncontested winner.
-            (Some(RowState::Live), DomainRow::Present(groups))
-                if capture.created && table.derived_key.is_some() =>
-            {
-                let unchanged =
-                    unchanged_groups(conn, table, &key, capture.forced, &groups).await?;
-                (unchanged.len() < groups.len()).then(|| Change {
-                    table: table.id,
-                    row: key.clone(),
-                    action: ChangeAction::Write,
-                    groups,
-                    replaced_by: None,
-                    cause: None,
-                })
-            }
-            (Some(RowState::Live), DomainRow::Present(groups)) => {
-                let groups: Vec<GroupValue> = groups
-                    .into_iter()
-                    .filter(|value| {
-                        (capture.mask.contains(value.group) || table.is_exists_group(value.group))
-                            && table
-                                .group(value.group)
-                                .is_some_and(|group| group.kind != MergeKind::Immutable)
-                    })
-                    .collect();
-                let unchanged =
-                    unchanged_groups(conn, table, &key, capture.forced, &groups).await?;
-                let groups = without_unchanged(table, groups, &unchanged);
-                (!groups.is_empty()).then(|| Change {
-                    table: table.id,
-                    row: key.clone(),
-                    action: ChangeAction::Write,
-                    groups,
-                    replaced_by: None,
-                    cause: None,
-                })
-            }
-        };
-        if let Some(change) = &change {
-            if let Err(reason) = validate::change(engine, change) {
-                report.invalid_rows.push(invalid(reason));
-                continue;
-            }
-            if !fits_alone(change) {
-                report.invalid_rows.push(invalid("operation size"));
-                continue;
-            }
-        }
-        consumed.push((capture.table, capture.key.clone()));
-        let position = order.get(&table.id).copied().unwrap_or(usize::MAX);
-        match change {
-            Some(change) if deletion => {
-                deletions.insert((table.id, capture.key.clone()), (position, change));
-            }
-            Some(change) if change.action == ChangeAction::Create => {
-                creates.push((position, change));
-            }
-            Some(change) if change.action == ChangeAction::Write => writes.push((position, change)),
-            Some(change) => tombstones.push((usize::MAX - position, change)),
-            None => {}
-        }
-    }
-    let causes = local_causes(engine, conn, &deletions).await?;
-    for (row, (position, mut change)) in deletions {
-        match (causes.get(&row), change.action) {
-            // A derived-key row deleted by cascade stays live in sync state, hidden by its
-            // cause, so restoring the cause shows it again.
-            (Some(_), ChangeAction::Write) => {}
-            (Some(cause), ChangeAction::Tombstone) if change.replaced_by.is_none() => {
-                change.cause = Some(Cause {
-                    table: cause.0,
-                    row: RowKey::new(cause.1.as_str()).map_err(|_| corrupt("stored row key"))?,
-                });
-                tombstones.push((usize::MAX - position, change));
-            }
-            (_, ChangeAction::Write) => writes.push((position, change)),
-            _ => tombstones.push((usize::MAX - position, change)),
-        }
-    }
-    creates.sort_by_key(|(position, _)| *position);
-    writes.sort_by_key(|(position, _)| *position);
-    tombstones.sort_by_key(|(position, _)| *position);
-    let mut changes = creates
-        .into_iter()
-        .chain(writes)
-        .chain(tombstones)
-        .map(|(_, change)| change)
-        .collect();
-    hold_invalid_dependents(
-        engine,
-        conn,
-        &mut changes,
-        &mut consumed,
-        report,
-        invalid_from,
-    )
-    .await?;
-    Ok(PlannedCaptures {
-        changes,
-        consumed,
-        held,
-    })
-}
-
-/// Holds back every planned change that depends on a row with no sync state whose capture was
-/// found invalid from `report.invalid_rows[invalid_from..]`, and the changes depending on those
-/// in turn. Sealing such a change would publish a reference to a row no device can receive.
-/// A held change keeps its capture and is reported as invalid, so it seals once its dependency
-/// is fixed.
-async fn hold_invalid_dependents(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    changes: &mut Vec<Change>,
-    consumed: &mut Vec<(i64, String)>,
-    report: &mut SealReport,
-    invalid_from: usize,
-) -> SyncResult<()> {
-    let mut invalid: BTreeSet<RowRef> = report.invalid_rows[invalid_from..]
-        .iter()
-        .map(|row| (row.table, row.row_key.clone()))
-        .collect();
-    if invalid.is_empty() {
-        return Ok(());
-    }
-    loop {
-        let mut held = Vec::new();
-        for (index, change) in changes.iter().enumerate() {
-            for row in change_dependencies(engine, change) {
-                if invalid.contains(&row) && merge::row_state(conn, row.0, &row.1).await?.is_none()
-                {
-                    held.push(index);
-                    break;
-                }
-            }
-        }
-        if held.is_empty() {
-            return Ok(());
-        }
-        for index in held.into_iter().rev() {
-            let change = changes.remove(index);
-            let key = change.row.as_str().to_string();
-            consumed.retain(|(table, row)| !(*table == i64::from(change.table.0) && *row == key));
-            report.invalid_rows.push(InvalidRow {
-                table: change.table,
-                row_key: key.clone(),
-                reason: "invalid dependency",
-            });
-            invalid.insert((change.table, key));
-        }
-    }
-}
-
-/// Plans the captures of `rows` together with the captured creates their changes depend on,
-/// which have no sync state yet.
-async fn plan_rows(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    rows: &BTreeSet<RowRef>,
-    local_device: Option<&str>,
-    report: &mut SealReport,
-) -> SyncResult<PlannedCaptures> {
-    let mut rows = rows.clone();
-    rows.extend(cascaded_deletions(engine, conn, &rows).await?);
-    loop {
-        let mut attempt = SealReport::default();
-        let captures = row_captures(conn, &rows).await?;
-        let planned = plan_captures(engine, conn, captures, local_device, &mut attempt).await?;
-        let mut missing = BTreeSet::new();
-        for change in &planned.changes {
-            for row in change_dependencies(engine, change) {
-                if !rows.contains(&row) && merge::row_state(conn, row.0, &row.1).await?.is_none() {
-                    missing.insert(row);
-                }
-            }
-        }
-        let missing = captured(conn, missing).await?;
-        if missing.is_empty() {
-            report.invalid_rows.extend(attempt.invalid_rows);
-            report.foreign_owned_rows += attempt.foreign_owned_rows;
-            return Ok(planned);
-        }
-        rows.extend(missing);
-    }
-}
-
-/// Captured deletions linked to a captured deletion among `rows` through cascading references,
-/// in either direction, so a cascade seals whole and its tombstones keep their cause.
-async fn cascaded_deletions(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    rows: &BTreeSet<RowRef>,
-) -> SyncResult<BTreeSet<RowRef>> {
-    let deleted: Vec<(i64, String)> =
-        sqlx::query_as("SELECT table_id, row_key FROM sync_capture WHERE deleted = 1")
-            .fetch_all(&mut *conn)
-            .await?;
-    let deleted: BTreeSet<RowRef> = deleted
-        .into_iter()
-        .map(|(table, key)| {
-            u16::try_from(table)
-                .map(|table| (TableId(table), key))
-                .map_err(|_| corrupt("table id out of range"))
-        })
-        .collect::<SyncResult<_>>()?;
-    let mut found: BTreeSet<RowRef> = rows.intersection(&deleted).cloned().collect();
-    if found.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let mut visibility = Visibility::default();
-    let mut edges: BTreeMap<RowRef, BTreeSet<RowRef>> = BTreeMap::new();
-    for row in &deleted {
-        let Some(table) = engine.manifest().table(row.0) else {
-            continue;
-        };
-        if merge::row_state(conn, row.0, &row.1).await?.is_none() {
-            continue;
-        }
-        for target in visibility
-            .cascade_targets(engine, conn, table, &row.1)
-            .await?
-        {
-            if deleted.contains(&target.row) {
-                edges
-                    .entry(row.clone())
-                    .or_default()
-                    .insert(target.row.clone());
-                edges.entry(target.row).or_default().insert(row.clone());
-            }
-        }
-    }
-    let mut pending: Vec<RowRef> = found.iter().cloned().collect();
-    while let Some(row) = pending.pop() {
-        for next in edges.get(&row).into_iter().flatten() {
-            if found.insert(next.clone()) {
-                pending.push(next.clone());
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// Records captures for a local row with `mask` added to its forced groups.
-pub(crate) async fn force_capture(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-    mask: GroupMask,
-    now_ms: u64,
-) -> SyncResult<()> {
-    sqlx::query(
-        "INSERT INTO sync_capture
-            (table_id, row_key, mask, forced_mask, created, deleted, replaced_by, captured_at_ms)
-         VALUES (?, ?, ?, ?, 0, 0, NULL, ?)
-         ON CONFLICT (table_id, row_key) DO UPDATE SET
-            mask = mask | excluded.mask, forced_mask = forced_mask | excluded.forced_mask",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .bind(mask_param(mask))
-    .bind(mask_param(mask))
-    .bind(clamp_ms(now_ms))
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
-/// Records a capture of `mask` on a local row without forcing it, as a capture trigger does for
-/// a local edit: the next seal leaves out a group whose value equals its uncontested winner.
-pub(crate) async fn capture_edit(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-    mask: GroupMask,
-    now_ms: u64,
-) -> SyncResult<()> {
-    sqlx::query(
-        "INSERT INTO sync_capture
-            (table_id, row_key, mask, forced_mask, created, deleted, replaced_by, captured_at_ms)
-         VALUES (?, ?, ?, 0, 0, 0, NULL, ?)
-         ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .bind(mask_param(mask))
-    .bind(clamp_ms(now_ms))
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
-/// Records a delete capture for a live row of a derived-key table that its domain table does
-/// not hold, so the next seal writes its existence register as absent again.
-pub(crate) async fn force_delete_capture(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-    exists: GroupMask,
-    now_ms: u64,
-) -> SyncResult<()> {
-    sqlx::query(
-        "INSERT INTO sync_capture
-            (table_id, row_key, mask, forced_mask, created, deleted, replaced_by, captured_at_ms)
-         VALUES (?, ?, ?, ?, 0, 1, NULL, ?)
-         ON CONFLICT (table_id, row_key) DO UPDATE SET
-            mask = mask | excluded.mask, forced_mask = forced_mask | excluded.forced_mask,
-            deleted = 1",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .bind(mask_param(exists))
-    .bind(mask_param(exists))
-    .bind(clamp_ms(now_ms))
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
 impl Engine {
     /// Seals local captures with the local writer, sealing its genesis first when needed.
+    ///
+    /// Only captures of rows whose home is `ctx.space` seal; the others stay captured for a
+    /// seal of their own space, or until their scope root is bound, and a capture whose home
+    /// does not resolve or that moves its row across spaces is refused into
+    /// [`SealReport::invalid_rows`]. A change that reaches the seal outside `ctx.space` aborts
+    /// it with [`SyncError::SealFirewall`].
     ///
     /// One call commits at most [`MAX_OPS_PER_SEAL`] operations, [`MAX_CHANGES_PER_SEAL`]
     /// changes, and [`MAX_BYTES_PER_SEAL`] change bytes; [`SealReport::more`] asks the caller
     /// to seal again at once. Captures held past `now_ms` stay captured;
-    /// [`crate::hold::next_hold_expiry`] says when to seal them.
+    /// [`crate::hold::next_hold_expiry`] says when to seal them. A space a dropped bind closed
+    /// seals nothing and reports [`SealReport::suspended`], and a space still joining seals
+    /// nothing and reports [`SealReport::joining`].
     pub async fn seal(
         &self,
         conn: &mut SqliteConnection,
@@ -2213,9 +1712,24 @@ impl Engine {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut tx = conn.begin().await?;
+        if crate::bind::suspended(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                suspended: true,
+                ..SealReport::default()
+            });
+        }
+        if crate::joining::joining(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                joining: true,
+                ..SealReport::default()
+            });
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;
+        // A bind the replica can apply moves its rows before anything seals, see
+        // [`crate::bind`].
+        crate::bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
         let mut slot = SealSlot::new(Some(writer));
         let mut report = SealReport::default();
         if let Some((sealer, writer)) = slot.open(self, &mut tx, ctx, &mut batch, now_ms).await? {
@@ -2240,25 +1754,4 @@ impl Engine {
         tx.commit().await?;
         Ok(report)
     }
-}
-
-/// Captures deleted per statement after a seal.
-const CAPTURE_DELETE_CHUNK: usize = 64;
-
-/// Deletes consumed captures in chunks, keeping the full-chunk statement cached.
-async fn delete_captures(
-    conn: &mut SqliteConnection,
-    consumed: &[(i64, String)],
-) -> SyncResult<()> {
-    for chunk in consumed.chunks(CAPTURE_DELETE_CHUNK) {
-        let rows = vec!["(?, ?)"; chunk.len()].join(", ");
-        let sql = format!("DELETE FROM sync_capture WHERE (table_id, row_key) IN (VALUES {rows})");
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-            .persistent(chunk.len() == CAPTURE_DELETE_CHUNK);
-        for (table, key) in chunk {
-            query = query.bind(*table).bind(key.as_str());
-        }
-        query.execute(&mut *conn).await?;
-    }
-    Ok(())
 }

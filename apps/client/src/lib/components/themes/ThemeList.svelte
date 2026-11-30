@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import Upload from "@lucide/svelte/icons/upload";
+  import ClipboardPaste from "@lucide/svelte/icons/clipboard-paste";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import X from "@lucide/svelte/icons/x";
   import Sun from "@lucide/svelte/icons/sun";
   import Moon from "@lucide/svelte/icons/moon";
   import { themeDisplayName } from "$lib/i18n/theme-labels";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getThemeEditor } from "$lib/stores/theme-editor.svelte";
   import type { ThemeId } from "$lib/themes";
@@ -159,7 +161,7 @@
     } catch (err) {
       console.error("import from file failed", err);
       importErrors = [
-        err instanceof Error ? err.message : t("settings.theme.fileReadFailed"),
+        userErrorMessage(err, t("settings.theme.fileReadFailed")),
       ];
     }
   }
@@ -338,25 +340,27 @@
                 {/each}
               </ul>
             {/if}
-            <div class="flex items-center justify-between gap-2 max-[520px]:flex-col max-[520px]:items-stretch">
-              <div class="flex items-center gap-1.5 max-[520px]:flex-wrap">
+            <!-- Wraps only when the three actions do not fit, so Import stays on the same line whenever there is room. -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onclick={handlePasteFromClipboard}
                   class={desktopShell
-                    ? "rounded-md border border-border bg-card px-2.5 py-1 text-[0.733333rem] text-foreground transition-colors hover:bg-accent dark:bg-transparent"
-                    : "min-h-12 rounded-xl border border-border bg-card px-3 text-sm text-foreground active:bg-accent dark:bg-transparent"}
+                    ? "flex h-(--control-height) items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[0.8rem] text-foreground transition-colors hover:bg-accent dark:bg-transparent"
+                    : "flex h-(--control-height) items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-sm text-foreground active:bg-accent dark:bg-transparent"}
                 >
-                  {t("settings.theme.pasteClipboard")}
+                  <ClipboardPaste size={13} strokeWidth={2} class="shrink-0" />
+                  <span>{desktopShell ? t("settings.theme.pasteClipboard") : t("settings.theme.paste")}</span>
                 </button>
                 <button
                   type="button"
                   onclick={handleImportFromFile}
                   class={desktopShell
-                    ? "flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-[0.733333rem] text-foreground transition-colors hover:bg-accent dark:bg-transparent"
-                    : "flex min-h-12 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-sm text-foreground active:bg-accent dark:bg-transparent"}
+                    ? "flex h-(--control-height) items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[0.8rem] text-foreground transition-colors hover:bg-accent dark:bg-transparent"
+                    : "flex h-(--control-height) items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-sm text-foreground active:bg-accent dark:bg-transparent"}
                 >
-                  <FolderOpen size={11} strokeWidth={2.25} />
+                  <FolderOpen size={13} strokeWidth={2} class="shrink-0" />
                   <span>{t("settings.theme.openFile")}</span>
                 </button>
               </div>
@@ -364,8 +368,8 @@
                 type="button"
                 onclick={handleImport}
                 class={desktopShell
-                  ? "rounded-md border border-border bg-primary px-3 py-1 text-[0.8rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90 max-[520px]:self-end"
-                  : "min-h-12 rounded-xl border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground active:bg-primary/90 max-[520px]:self-end"}
+                  ? "ml-auto h-(--control-height) rounded-md border border-border bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                  : "ml-auto h-(--control-height) rounded-xl border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground active:bg-primary/90"}
               >
                 {t("settings.theme.import")}
               </button>
@@ -373,12 +377,13 @@
           </div>
         </div>
       {:else}
+        <!-- Matches a theme row's padding and content height (its action buttons, and on desktop the 1.875rem mini preview) so the icon lines up with the theme icons and the list spacing stays even. -->
         <button
           type="button"
           onclick={handleImportToggle}
           class={desktopShell
-            ? "flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-[0.866667rem] text-foreground transition-colors hover:bg-accent/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            : "flex min-h-12 w-full min-w-0 items-center gap-2 rounded-xl px-3 text-sm text-foreground active:bg-accent/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"}
+            ? "flex min-h-[calc(max(var(--control-height),1.875rem)+0.5rem)] w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-[0.866667rem] text-foreground transition-colors hover:bg-accent/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            : "flex min-h-[calc(var(--control-height)+1rem)] w-full min-w-0 items-center gap-2 rounded-xl px-1 py-2 text-[0.866667rem] text-foreground active:bg-accent/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"}
         >
           <Upload
             size={13}

@@ -55,6 +55,8 @@ fn config(mode: &str, working_directory: &Path) -> ProviderProcessConfig {
         working_directory: working_directory.to_path_buf(),
         environment,
         stderr_limit_bytes: 128,
+        purpose: ganbaru_chat_providers::process::ProviderProcessPurpose::Session,
+        provider_instance_label: None,
     }
 }
 
@@ -232,7 +234,7 @@ fn process_is_running(process_id: u32) -> bool {
     } else if status == WAIT_FAILED {
         panic!(
             "query provider process state: {}",
-            windows::core::Error::from_win32()
+            windows::core::Error::from_thread()
         );
     } else {
         panic!("unexpected provider process wait status: {}", status.0);

@@ -87,6 +87,26 @@ impl RequestState {
     }
 }
 
+/// A final state a pending request moves to. A closed request never returns to pending, so the
+/// writers that close requests take only these targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClosedRequestState {
+    Accepted,
+    Declined,
+    Expired,
+}
+
+impl ClosedRequestState {
+    /// The stored state this closure writes.
+    pub(crate) const fn state(self) -> RequestState {
+        match self {
+            Self::Accepted => RequestState::Accepted,
+            Self::Declined => RequestState::Declined,
+            Self::Expired => RequestState::Expired,
+        }
+    }
+}
+
 pub(crate) fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
 }
@@ -310,10 +330,13 @@ pub(crate) struct NewContact<'a> {
     pub public_key: &'a str,
     pub display_name: &'a str,
     pub color: u8,
+    /// The person's verified signed card in text form, when one is known.
+    pub card: Option<&'a str>,
 }
 
 /// Creates or updates an active contact with the given trust grants. A blocked contact is left
-/// unchanged, because only an explicit unblock may clear a block. Returns whether a row was written.
+/// unchanged, because only an explicit unblock may clear a block. A known card replaces the
+/// stored one; callers check it against the pinned card first. Returns whether a row was written.
 pub(crate) async fn upsert_active_contact<'e, E>(
     executor: E,
     contact: NewContact<'_>,
@@ -328,12 +351,14 @@ where
     let id = contact_id(contact.public_key);
     let result = sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
          ON CONFLICT(public_key) DO UPDATE SET
             display_name = excluded.display_name,
             color = excluded.color,
+            card = coalesce(excluded.card, contacts.card),
             state = 'active',
             invite_trust = excluded.invite_trust,
             invite_trust_expires_at = excluded.invite_trust_expires_at,
@@ -347,6 +372,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(invite.kind.as_str())
     .bind(&invite.expires_at)
     .bind(message.kind.as_str())
@@ -373,9 +399,12 @@ where
     let id = contact_id(contact.public_key);
     sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (
+            ?, ?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?
+         )
          ON CONFLICT(public_key) DO UPDATE SET
             state = 'blocked',
             invite_trust = 'not_allowed',
@@ -389,6 +418,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(&time)
     .bind(&time)
     .bind(&time)
@@ -396,6 +426,24 @@ where
     .await
     .map_err(|error| db_error("block contact", error))?;
     Ok(())
+}
+
+/// The card text stored for a person, whatever their standing. Removing a contact keeps the
+/// card, so a later re-add is still checked against the key it pinned.
+pub(crate) async fn stored_contact_card<'e, E>(
+    executor: E,
+    public_key: &str,
+) -> Result<Option<String>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let card: Option<Option<String>> =
+        sqlx::query_scalar("SELECT card FROM contacts WHERE public_key = ?")
+            .bind(public_key)
+            .fetch_optional(executor)
+            .await
+            .map_err(|error| db_error("load contact card", error))?;
+    Ok(card.flatten())
 }
 
 /// Updates both trust scopes of an active contact. Returns false on a revision mismatch.
@@ -701,7 +749,7 @@ pub(crate) async fn close_pending_from<'e, E>(
     executor: E,
     direction: RequestDirection,
     public_key: &str,
-    state: RequestState,
+    state: ClosedRequestState,
     now: DateTime<Utc>,
 ) -> Result<(), String>
 where
@@ -712,7 +760,7 @@ where
          SET state = ?, updated_at = ?
          WHERE direction = ? AND public_key = ? AND state = 'pending'",
     )
-    .bind(state.as_str())
+    .bind(state.state().as_str())
     .bind(format_time(now))
     .bind(direction.as_str())
     .bind(public_key)
@@ -727,7 +775,7 @@ pub(crate) async fn set_request_state<'e, E>(
     executor: E,
     id: &str,
     expected_revision: Option<i64>,
-    state: RequestState,
+    state: ClosedRequestState,
     error_code: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<bool, String>
@@ -739,7 +787,7 @@ where
          SET state = ?, last_error_code = ?, updated_at = ?
          WHERE id = ? AND state = 'pending' AND (? IS NULL OR revision = ?)",
     )
-    .bind(state.as_str())
+    .bind(state.state().as_str())
     .bind(error_code)
     .bind(format_time(now))
     .bind(id)
@@ -823,7 +871,9 @@ where
 }
 
 /// Records a delivery or polling attempt on a sent request. Attempts are device-local and
-/// leave the replicated columns untouched, so polling publishes nothing to linked devices.
+/// leave the replicated columns untouched, so polling publishes nothing to linked devices. Only
+/// a pending request records attempts: a late attempt result after a local close leaves the
+/// closed row as it was.
 pub(crate) async fn touch_request_attempt<'e, E>(
     executor: E,
     id: &str,
@@ -836,7 +886,7 @@ where
     sqlx::query(
         "UPDATE contact_requests
          SET last_attempt_at = ?, last_error_code = ?
-         WHERE id = ?",
+         WHERE id = ? AND state = 'pending'",
     )
     .bind(format_time(now))
     .bind(error_code)

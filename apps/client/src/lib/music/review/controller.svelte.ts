@@ -13,6 +13,8 @@ import type {
   MusicPlaylistSummary,
   MusicReviewState,
 } from "$lib/music/library/contracts";
+import { localizedMusicError, musicErrorMessage } from "$lib/music/user-errors";
+import { translate } from "$lib/i18n/translator.svelte";
 
 /** Order key of an optimistic membership: the native write appends it and assigns the real key. */
 const OPTIMISTIC_ORDER_KEY = "";
@@ -22,7 +24,8 @@ export class MusicReviewController {
   creatingPlaylist = $state(false);
   createError = $state<string | null>(null);
   membershipBusy = $state<Set<string>>(new Set());
-  membershipErrors = $state<Record<string, string>>({});
+  /** Membership save errors by playlist, kept with the item they belong to so they never show on another item. */
+  private membershipErrorState = $state.raw<{ itemId: string | null; errors: Record<string, string> }>({ itemId: null, errors: {} });
   /** Native membership keys for optimistic rows, which keep their client key until the inspector reloads. */
   private readonly persistedMembershipIds = new Map<string, string>();
 
@@ -37,6 +40,12 @@ export class MusicReviewController {
     return this.persistedMembershipIds.get(id) ?? id;
   }
 
+  /** Membership save errors by playlist for the inspected item. */
+  get membershipErrors(): Record<string, string> {
+    const state = this.membershipErrorState;
+    return state.itemId !== null && state.itemId === this.inspector.detail?.item.id ? state.errors : {};
+  }
+
   membershipFor(playlistId: string): MusicPlaylistMembership | null {
     return this.inspector.detail?.memberships.find((membership) => membership.playlistId === playlistId) ?? null;
   }
@@ -46,7 +55,7 @@ export class MusicReviewController {
     if (!detail) return;
     const existing = this.membershipFor(playlist.id);
     this.setMembershipBusy(playlist.id, true);
-    this.membershipErrors = { ...this.membershipErrors, [playlist.id]: "" };
+    this.setMembershipError(detail.item.id, playlist.id, "");
     try {
       if (existing) {
         const write = { ...existing, expectedVersion: null as number | null };
@@ -101,7 +110,7 @@ export class MusicReviewController {
         if (receipt && entry) entry.version = receipt.version;
       }
     } catch (error) {
-      this.recordMembershipError(playlist.id, error);
+      this.recordMembershipError(detail.item.id, playlist.id, error);
     } finally {
       this.setMembershipBusy(playlist.id, false);
     }
@@ -131,7 +140,7 @@ export class MusicReviewController {
       });
       membership.version = receipts[0]?.version ?? membership.version;
     } catch (error) {
-      this.recordMembershipError(membership.playlistId, error);
+      this.recordMembershipError(membership.itemId, membership.playlistId, error);
     } finally {
       this.setMembershipBusy(membership.playlistId, false);
     }
@@ -161,7 +170,7 @@ export class MusicReviewController {
         },
       });
     } catch (error) {
-      this.library.error = error instanceof Error ? error : new Error(String(error));
+      this.library.error = localizedMusicError(error, "music.errors.membershipSaveFailed");
     }
   }
 
@@ -183,7 +192,7 @@ export class MusicReviewController {
       await this.toggleMembership(playlist);
       return playlistId;
     } catch (error) {
-      this.createError = error instanceof Error ? error.message : String(error);
+      this.createError = musicErrorMessage(error, translate("music.errors.playlistCreateFailed"));
       return null;
     } finally {
       this.creatingPlaylist = false;
@@ -251,7 +260,7 @@ export class MusicReviewController {
       this.inspector.itemId = detail.item.id;
       this.inspector.detail = detail;
       this.library.selectItem(previousSelectedItemId);
-      this.library.error = error instanceof Error ? error : new Error(String(error));
+      this.library.error = localizedMusicError(error, "music.errors.reviewSaveFailed");
       return false;
     } finally {
       this.actionBusy = false;
@@ -275,10 +284,18 @@ export class MusicReviewController {
     this.membershipBusy = next;
   }
 
-  private recordMembershipError(playlistId: string, error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
-    this.library.error = error instanceof Error ? error : new Error(message);
-    this.membershipErrors = { ...this.membershipErrors, [playlistId]: message };
+  private recordMembershipError(itemId: string, playlistId: string, error: unknown): void {
+    const failure = localizedMusicError(error, "music.errors.membershipSaveFailed");
+    this.library.error = failure;
+    // A failure that lands after another item was opened leaves that item's errors alone.
+    if (itemId === this.inspector.detail?.item.id) this.setMembershipError(itemId, playlistId, failure.message);
+  }
+
+  /** Sets one playlist's membership error for `itemId`, dropping errors that belong to another item. */
+  private setMembershipError(itemId: string, playlistId: string, message: string): void {
+    const current = this.membershipErrorState;
+    const errors = current.itemId === itemId ? current.errors : {};
+    this.membershipErrorState = { itemId, errors: { ...errors, [playlistId]: message } };
   }
 }
 

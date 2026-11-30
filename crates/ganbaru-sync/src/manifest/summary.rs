@@ -33,6 +33,9 @@ impl Manifest {
                     Deletion::Never => " never_deleted",
                 }
             );
+            if table.creator_bound {
+                let _ = writeln!(text, "  creator bound key");
+            }
             if let Some(derived) = table.derived_key {
                 let _ = writeln!(
                     text,
@@ -133,11 +136,18 @@ impl Manifest {
                         columns.join(","),
                         collation.sql_name().to_ascii_lowercase()
                     ),
+                    Resolution::SpaceUnique { columns, collation } => writeln!(
+                        text,
+                        "  unique per space {} {}",
+                        columns.join(","),
+                        collation.sql_name().to_ascii_lowercase()
+                    ),
                     Resolution::WithinGroup { columns, group } => {
                         writeln!(text, "  check {} within {}", columns.join(","), group.get())
                     }
                 };
             }
+            text.push_str(&self.scope_summary(table.id));
         }
         text
     }

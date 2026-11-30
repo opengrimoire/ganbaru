@@ -15,7 +15,8 @@ import {
 } from "$lib/projects/snapshot/optional-data";
 import { mergeProjectSnapshot } from "$lib/projects/snapshot/queries";
 import { projectOrderRanks } from "$lib/projects/order";
-import { PROJECTS_SYNC_CHANGE_KEY, listenForProjectChanges, projectsStillLoaded, publishProjectChanges } from "$lib/projects/window-sync";
+import { buildProjectLists, type ProjectList } from "$lib/projects/lists";
+import { PROJECTS_SYNC_CHANGE_KEY, listenForProjectChanges, projectsStillLoaded, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
 import { onProjectsSyncChanged } from "$lib/projects/sync-events";
 import { projectConflicts } from "./project-conflicts.svelte";
 import { invalidateProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
@@ -53,6 +54,7 @@ import { getPreferences } from "$lib/stores/preferences.svelte";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { sortSidebarItems, starredFirst, withStarredId } from "$lib/utils/sidebar-order";
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import type {
   Project,
   ProjectChecklistItem,
@@ -92,6 +94,7 @@ let snapshot = $state<ProjectsSnapshot>({
   checklistItems: [],
   tags: [],
   taskTagLinks: [],
+  taskAssignees: [],
   customFields: [],
   customFieldOptions: [],
   customFieldValues: [],
@@ -119,6 +122,8 @@ onConfigChangedElsewhere((keys) => {
 let loadedProjectIds = $state<string[]>([]);
 let loadRequestId = 0;
 let initialLoadPromise: Promise<void> | null = null;
+/** The newest workspace load a person asked for, which {@link reloadUntilApplied} waits for before loading. */
+let visibleReload: Promise<void> | null = null;
 const optionalDataLoadedKeys = new Set<string>();
 const optionalDataRequests = new Map<string, Promise<void>>();
 let optionalDataVersion = $state(0);
@@ -195,14 +200,6 @@ function setSelectedProjectId(pane: ProjectsPane, projectId: string | null): voi
   if (pane.owner) saveActiveProjectId(projectId);
 }
 
-function deselectProjectsOfGroup(groupId: string): void {
-  for (const pane of allPanes()) {
-    if (pane.selectedProjectId && selectors.projectById(pane.selectedProjectId)?.groupId === groupId) {
-      setSelectedProjectId(pane, null);
-    }
-  }
-}
-
 function isProjectDataLoaded(projectId: string | null | undefined): boolean {
   return Boolean(projectId && loadedProjectIds.includes(projectId));
 }
@@ -240,18 +237,31 @@ function sidebarGroups(): ProjectGroup[] {
   return sortedForSidebar(selectors.visibleGroups());
 }
 
-function sidebarProjectsForGroup(groupId: string): Project[] {
+/** Active projects of a group, or of no group when `groupId` is `null`, in sidebar order. */
+function sidebarProjectsForGroup(groupId: string | null): Project[] {
   return sortedForSidebar(selectors.projectsForGroup(groupId), isProjectStarred);
 }
 
-function sidebarProjectsForGroupIncludingInactive(groupId: string): Project[] {
+/** Every project of a group, or of no group when `groupId` is `null`, in sidebar order. */
+function sidebarProjectsForGroupIncludingInactive(groupId: string | null): Project[] {
   return sortedForSidebar(selectors.projectsForGroupIncludingInactive(groupId), isProjectStarred);
 }
 
-/** The first active project in sidebar order, used when no remembered project exists. */
+/**
+ * Every visible group with its projects in sidebar order, followed by the projects outside every group when there are
+ * any. Navigators list projects through this so none of them leaves out the ungrouped ones.
+ */
+function sidebarProjectLists(includeInactive = false): ProjectList<Project>[] {
+  return buildProjectLists(
+    sidebarGroups(),
+    includeInactive ? sidebarProjectsForGroupIncludingInactive : sidebarProjectsForGroup,
+  );
+}
+
+/** The first active project in sidebar order, where groups come before the projects outside every group, used when no remembered project exists. */
 function firstSidebarProjectId(): string | null {
-  for (const group of sidebarGroups()) {
-    const project = sidebarProjectsForGroup(group.id)[0];
+  for (const list of sidebarProjectLists()) {
+    const project = list.projects[0];
     if (project) return project.id;
   }
   return selectors.firstProjectId();
@@ -310,11 +320,29 @@ function applyLoadedSnapshot(incoming: ProjectsSnapshot, projectId: string | nul
  * an open detail panel never falls back to a summary. When a pane asks, the project the workspace resolves becomes
  * that pane's selection and its pending task view request is dropped.
  */
-async function reload(
+function reload(
   projectId: string | null = primaryPane.selectedProjectId,
   quiet = false,
   pane: ProjectsPane | null = null,
 ): Promise<void> {
+  const request = loadWorkspace(projectId, quiet, pane);
+  if (!quiet) {
+    visibleReload = request;
+    void request.catch(() => undefined).finally(() => {
+      if (visibleReload === request) visibleReload = null;
+    });
+  }
+  return request;
+}
+
+/**
+ * Loads the workspace for {@link reload}; a newer load supersedes this one, so only the newest load applies.
+ *
+ * @param projectId - The project to resolve.
+ * @param quiet - Whether the load leaves the loading state and errors alone and refreshes open task details.
+ * @param pane - The pane whose selection becomes the resolved project.
+ */
+async function loadWorkspace(projectId: string | null, quiet: boolean, pane: ProjectsPane | null): Promise<void> {
   listenForOtherWindows();
   if (pane && !quiet) cancelTaskView(pane);
   const requestId = ++loadRequestId;
@@ -345,6 +373,7 @@ async function reload(
       }
     }
     applyLoadedSnapshot(response.snapshot, resolvedProjectId);
+    loadError = null;
     if (quiet) {
       restoreTaskDetails(details, resolvedProjectId);
       taskMutationRevision += 1;
@@ -409,14 +438,36 @@ async function ensureProjectData(projectId: string | null | undefined): Promise<
 
 async function selectProject(pane: ProjectsPane, projectId: string | null): Promise<void> {
   const requestId = ++pane.selectProjectRequestId;
+  const isCurrent = () => requestId === pane.selectProjectRequestId;
   if (!projectId || isProjectDataLoaded(projectId)) {
     setSelectedProjectId(pane, projectId);
     return;
   }
-  await ensureProjectData(projectId);
-  if (requestId !== pane.selectProjectRequestId) return;
-  if (!isProjectDataLoaded(projectId)) return;
+  if (!loaded) await ensureLoaded();
+  await reloadUntilApplied(projectId, false, () => isCurrent() && !isProjectDataLoaded(projectId));
+  if (!isCurrent() || !isProjectDataLoaded(projectId)) return;
   setSelectedProjectId(pane, projectId);
+}
+
+/**
+ * Loads the workspace for a project until a load applies, since a newer workspace load supersedes the one in flight.
+ * A load after a superseded one, and every quiet load, first waits for the visible load in flight, so a quiet load
+ * never supersedes a load a person asked for and two loads never keep superseding each other.
+ *
+ * @param projectId - The project to resolve.
+ * @param quiet - Whether the loads are quiet.
+ * @param wanted - Whether the load is still needed; it stops loading once false.
+ */
+async function reloadUntilApplied(projectId: string | null, quiet: boolean, wanted: () => boolean): Promise<void> {
+  for (let attempt = 0; wanted(); attempt += 1) {
+    if (quiet || attempt > 0) {
+      while (visibleReload) await visibleReload.catch(() => undefined);
+      if (!wanted()) return;
+    }
+    const requestId = loadRequestId + 1;
+    await reload(projectId, quiet);
+    if (requestId === loadRequestId) return;
+  }
 }
 
 async function ensureOptionalData(
@@ -513,6 +564,8 @@ function mergeTaskViewPage(
     tasks: [...snapshot.tasks.filter((task) => task.projectId !== page.projectId), ...deduplicated],
     taskTagLinks: replaceTaskScopedRows(snapshot.taskTagLinks, page.taskTagLinks, affectedTaskIds,
       (row, ids) => ids.has(row.taskId)),
+    taskAssignees: replaceTaskScopedRows(snapshot.taskAssignees, page.taskAssignees, affectedTaskIds,
+      (row, ids) => ids.has(row.taskId)),
     customFieldValues: replaceTaskScopedRows(snapshot.customFieldValues, page.customFieldValues,
       affectedTaskIds, (row, ids) => ids.has(row.taskId)),
     customFieldOptionValues: replaceTaskScopedRows(
@@ -584,6 +637,8 @@ function mergeTaskDetail(detail: ProjectTaskDetailData): void {
     checklistItems: replaceTaskScopedRows(snapshot.checklistItems, detail.checklistItems,
       new Set([taskId]), (row, ids) => ids.has(row.taskId)),
     taskTagLinks: replaceTaskScopedRows(snapshot.taskTagLinks, detail.taskTagLinks,
+      new Set([taskId]), (row, ids) => ids.has(row.taskId)),
+    taskAssignees: replaceTaskScopedRows(snapshot.taskAssignees, detail.taskAssignees,
       new Set([taskId]), (row, ids) => ids.has(row.taskId)),
     customFieldValues: replaceTaskScopedRows(snapshot.customFieldValues, detail.customFieldValues,
       new Set([taskId]), (row, ids) => ids.has(row.taskId)),
@@ -729,7 +784,7 @@ async function reloadQuietlyBetweenCommands(): Promise<void> {
     const committed = actions.readMutationActivity().committed;
     const shown = shownProjectIds().filter((projectId): projectId is string => Boolean(projectId));
     // One at a time, since a newer workspace load supersedes the one in flight.
-    for (const projectId of shown.length > 0 ? shown : [null]) await reload(projectId, true);
+    for (const projectId of shown.length > 0 ? shown : [null]) await reloadUntilApplied(projectId, true, () => loaded);
     if (actions.readMutationActivity().committed === committed) return;
   }
 }
@@ -763,7 +818,6 @@ const actions = createProjectStoreActions({
       console.error("Failed to apply committed calendar event project assignments", error);
     }
   },
-  deselectProjectsOfGroup,
   reload,
   ensureProjectData,
   ensureTaskDetailData,
@@ -808,6 +862,7 @@ function createProjectsStore(pane: ProjectsPane) {
     tagById,
     taskTagLinksForTask,
     tagsForTask,
+    taskAssigneesForTask,
     unlinkedTagsForTask,
     customFieldsForProject,
     customFieldById,
@@ -1041,6 +1096,8 @@ function createProjectsStore(pane: ProjectsPane) {
     projectsForGroup: sidebarProjectsForGroup,
     projectsForGroupIncludingInactive: sidebarProjectsForGroupIncludingInactive,
     visibleGroups: sidebarGroups,
+    projectLists: sidebarProjectLists,
+    firstSidebarProjectId,
     sectionsForProject,
     sectionsForProjectIncludingInactive,
     statusesForProject,
@@ -1068,6 +1125,7 @@ function createProjectsStore(pane: ProjectsPane) {
     tagById,
     taskTagLinksForTask,
     tagsForTask,
+    taskAssigneesForTask,
     unlinkedTagsForTask,
     customFieldsForProject,
     customFieldById,
@@ -1082,6 +1140,13 @@ function createProjectsStore(pane: ProjectsPane) {
       const projectId = await actions.addProject(...args);
       if (projectId) setSelectedProjectId(pane, projectId);
       return projectId;
+    },
+    /** Create a project and leave the pane on what it shows, for creators that open the project elsewhere. */
+    addProjectWithoutSelecting: actions.addProject,
+    /** Reload projects a native command changed outside this store, such as a task copy, here and in other windows. */
+    async reloadChangedProjects(projectIds: readonly string[]): Promise<void> {
+      publishProjectIdChanges(projectIds);
+      await refreshFromOtherWindow(new Set(projectIds));
     },
   };
 }
@@ -1100,6 +1165,9 @@ export function getProjectsStore(scope: WorkspacePaneScope): ProjectsStore {
 export function getProjects(): ProjectsStore {
   return getProjectsStore("primary");
 }
+
+registerNotesMentionLabelSource("project", (projectId) => getProjects().projectById(projectId)?.name);
+registerNotesMentionLabelSource("project_task", (taskId) => getProjects().taskById(taskId)?.title);
 
 /** The Projects store of the calling view's split pane. Call during component initialization. */
 export function useProjects(): ProjectsStore {

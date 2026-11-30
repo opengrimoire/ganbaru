@@ -52,8 +52,11 @@
     type NotesNavigationReorderPlacement,
     type NotesNavigationReorderRow,
   } from "$lib/notes/navigation/reorder";
+  import ShareDialogHost from "$lib/components/sharing/ShareDialogHost.svelte";
+  import type { ScopeRef } from "$lib/api/collaboration";
   import { notesPageMoveTargets } from "$lib/notes/pages/move";
   import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
+  import type { NotesPageMoveOutcome } from "$lib/stores/notes/page-actions";
   import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
   import { notesPageContainingFolderId } from "$lib/notes/navigation/hierarchy-menu";
   import { notesPageTitle } from "$lib/notes/pages/title";
@@ -61,6 +64,7 @@
   import type {
     NotesFolder,
     NotesPage,
+    NotesMovePageRequest,
     NotesPageIcon,
     NotesWorkingMarkdownFileRef,
     NotesWorkingMarkdownTreeRead,
@@ -74,8 +78,11 @@
   import NotesFolderRow from "$lib/components/notes/navigation/NotesFolderRow.svelte";
   import NotesNavigationDragCard from "$lib/components/notes/navigation/NotesNavigationDragCard.svelte";
   import NotesPageRow from "$lib/components/notes/navigation/NotesPageRow.svelte";
+  import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
+  import { listsSharedShells } from "$lib/components/sharing/shared-scopes-model";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { TouchHoldArbiter } from "$lib/utils/touch-hold";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import {
@@ -89,6 +96,7 @@
     panel = false,
     onClosePanel = undefined,
     projectId = null,
+    sharedShellsProjectId = null,
     explorerCollapsed = $bindable(false),
     creationFolderId = null,
     onCreationFolderChange,
@@ -102,13 +110,27 @@
     /** Closes the panel presentation. */
     onClosePanel?: () => void;
     projectId?: string | null;
+    /** The one project whose home lists shared pages held without their project, or `null` when there are no projects. */
+    sharedShellsProjectId?: string | null;
     explorerCollapsed?: boolean;
     creationFolderId?: string | null;
     onCreationFolderChange: (folderId: string | null) => void;
     selectedWorkingMarkdownFile?: NotesWorkingMarkdownFileRef | null;
     onSelectWorkingMarkdownFile: (file: NotesWorkingMarkdownFileRef) => void;
-    onBeforeDocumentNavigation: () => boolean;
+    /** Confirms leaving the open document; resolves false to stay. */
+    onBeforeDocumentNavigation: () => Promise<boolean>;
   } = $props();
+
+  /** A failure tagged with the project whose action produced it. */
+  type ProjectNotesFailure = { projectId: string | null; failure: NotesFailure };
+
+  /** Returns the failure only while the explorer still shows the project it came from. */
+  function projectFailure(
+    entry: ProjectNotesFailure | null,
+    currentProjectId: string | null,
+  ): NotesFailure | null {
+    return entry && entry.projectId === currentProjectId ? entry.failure : null;
+  }
 
   const notes = useNotesWorkspace();
   const preferences = getPreferences();
@@ -417,10 +439,17 @@
   ): Promise<void> {
     const cardId = navigationDragCard?.id ?? null;
     const previousTops = navigationRowTops();
+    const requestedProjectId = projectId;
     try {
-      await moveNavigationItem(source, target);
+      if (await moveNavigationItem(source, target) === "offeredCopy") {
+        returnNavigationDragCard();
+        return;
+      }
     } catch (error: unknown) {
-      navigationDragError = error instanceof Error ? error.message : String(error);
+      navigationDragFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.navigationMoveFailed")),
+      };
       returnNavigationDragCard();
       return;
     }
@@ -509,7 +538,7 @@
 
   function beginNavigationPointerDrag(pending: PendingNavigationPointerDrag): void {
     draggingNavigationItem = pending.item;
-    navigationDragError = null;
+    navigationDragFailure = null;
     sortMenuOpen = false;
     liftNavigationDragCard(pending);
   }
@@ -644,29 +673,48 @@
     returnNavigationDragCard();
   }
 
+  /** Moves a page from its Move to menu; a destination in another space turns into the copy offer. */
+  async function movePageFromMenu(pageId: string, destination: NotesMovePageRequest): Promise<void> {
+    const requestedProjectId = projectId;
+    navigationDragFailure = null;
+    try {
+      if (destination.parent.type === "workspace") {
+        await notes.movePageToFolder(pageId, destination.folder_id);
+      } else {
+        await notes.movePage(pageId, destination.parent);
+      }
+    } catch (error: unknown) {
+      navigationDragFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.navigationMoveFailed")),
+      };
+    }
+  }
+
+  /** Moves a dragged row; a page dropped into another space resolves "offeredCopy" so its card returns. */
   async function moveNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
-  ): Promise<void> {
+  ): Promise<NotesPageMoveOutcome> {
     if (source.kind === "folder") {
       await notes.moveFolder(source.id, target.kind === "folder" ? target.id : null);
       if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
-      return;
+      return "moved";
     }
     if (target.kind === "page") {
-      await notes.movePage(
+      return notes.movePage(
         source.id,
         { type: "page_id", page_id: target.id },
         { preserveSelection: true },
       );
-      return;
     }
-    await notes.movePageToFolder(
+    const outcome = await notes.movePageToFolder(
       source.id,
       target.kind === "folder" ? target.id : null,
       { preserveSelection: true },
     );
-    if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    if (outcome === "moved" && target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    return outcome;
   }
 
   let search = $state("");
@@ -684,8 +732,15 @@
   let pendingDeleteFolder = $state<NotesFolder | null>(null);
   let folderRenameTargetId = $state<string | null>(null);
   let folderRenameRequestId = $state(0);
-  let folderActionError = $state<string | null>(null);
-  let navigationDragError = $state<string | null>(null);
+  let folderActionFailure = $state.raw<ProjectNotesFailure | null>(null);
+  let navigationDragFailure = $state.raw<ProjectNotesFailure | null>(null);
+  /** The Share dialog opened from a row menu, beside the row it was opened from. */
+  let rowShare = $state.raw<{ scope: ScopeRef; title: string; anchor: HTMLElement | null } | null>(null);
+  const folderActionError = $derived(projectFailure(folderActionFailure, projectId));
+  const navigationDragError = $derived(projectFailure(navigationDragFailure, projectId));
+  /** A page opened from this home that failed to open, kept with the project it was opened in so Retry reopens it. */
+  let pageOpenFailure = $state.raw<(ProjectNotesFailure & { pageId: string }) | null>(null);
+  const pageOpenError = $derived(pageOpenFailure && pageOpenFailure.projectId === projectId ? pageOpenFailure : null);
   let draggingNavigationItem = $state<NotesNavigationDragItem | null>(null);
   let navigationDropTarget = $state.raw<NotesNavigationDropTarget | null>(null);
   let navigationDropResolution = $state<NotesNavigationDropResolution | null>(null);
@@ -710,7 +765,7 @@
     unavailableWorkingFolderIds: [],
   });
   let workingMarkdownLoading = $state(false);
-  let workingMarkdownError = $state<string | null>(null);
+  let workingMarkdownError = $state<NotesFailure | null>(null);
   let workingMarkdownGeneration = 0;
   let workingMarkdownTreeProjectId: string | null = null;
 
@@ -890,11 +945,13 @@
   }
 
   $effect(() => {
-    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) requestConfirmDialog();
+    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) {
+      requestConfirmDialog();
+    }
   });
 
-  function createPage(folderId: string | null = creationFolderId): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function createPage(folderId: string | null = creationFolderId): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     if (folderId) notes.setFolderCollapsed(folderId, false);
     if (notes.viewMode === "archive") notes.closeArchive();
     if (notes.viewMode === "trash") notes.closeTrash();
@@ -902,8 +959,8 @@
     closePanel();
   }
 
-  function createSubpage(parentPageId: string): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function createSubpage(parentPageId: string): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     void notes.createSubpage(parentPageId, "", { openMode: "full" });
     closePanel();
   }
@@ -923,12 +980,18 @@
     }
   }
 
-  function selectPrimaryPage(pageId: string): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function selectPrimaryPage(pageId: string): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     if (notes.viewMode === "archive") notes.closeArchive();
     if (notes.viewMode === "trash") notes.closeTrash();
-    void notes.selectPage(pageId, { openMode: "full" }).catch((error) => {
-      console.error("open Notes page failed", error);
+    const requestedProjectId = projectId;
+    pageOpenFailure = null;
+    void notes.selectPage(pageId, { openMode: "full" }).catch((error: unknown) => {
+      pageOpenFailure = {
+        projectId: requestedProjectId,
+        pageId,
+        failure: notesFailure(error, t("notes.pageOpenFailed")),
+      };
     });
     closePanel();
   }
@@ -966,7 +1029,7 @@
     } catch (error) {
       if (generation !== workingMarkdownGeneration || projectId !== requestedProjectId) return;
       workingMarkdownTree = { roots: [], unavailableWorkingFolderIds: [] };
-      workingMarkdownError = error instanceof Error ? error.message : String(error);
+      workingMarkdownError = notesFailure(error, t("notes.workingMarkdown.treeLoadFailed"));
     } finally {
       if (generation === workingMarkdownGeneration) workingMarkdownLoading = false;
     }
@@ -1061,7 +1124,8 @@
     parentFolderId: string | null = creationFolderId,
   ): Promise<void> {
     if (!projectId) return;
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       const folder = await notes.createFolder(
         projectId,
@@ -1073,28 +1137,39 @@
       folderRenameTargetId = folder.id;
       folderRenameRequestId += 1;
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 
   async function renameFolder(folderId: string, name: string): Promise<boolean> {
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.renameFolder(folderId, name);
       return true;
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
       return false;
     }
   }
 
   async function moveFolder(folderId: string, parentFolderId: string | null): Promise<void> {
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.moveFolder(folderId, parentFolderId);
       if (parentFolderId) notes.setFolderCollapsed(parentFolderId, false);
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 
@@ -1146,11 +1221,15 @@
     const folder = pendingDeleteFolder;
     pendingDeleteFolder = null;
     if (!folder) return;
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.deleteFolder(folder.id);
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 </script>
@@ -1307,13 +1386,23 @@
   {/if}
 
   {#if folderActionError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.folderActionFailed", folderActionError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={folderActionError.message} copy={folderActionError.detail} />
   {/if}
   {#if notes.trashActionError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.trashFailed", notes.trashActionError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.trashFailed")} copy={notes.trashActionError} />
   {/if}
   {#if navigationDragError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.navigationMoveFailed", navigationDragError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={navigationDragError.message} copy={navigationDragError.detail} />
+  {/if}
+  {#if pageOpenError}
+    {@const failedPageId = pageOpenError.pageId}
+    <Notice
+      class="shrink-0 px-3 py-2 text-[0.8rem]"
+      message={pageOpenError.failure.message}
+      copy={pageOpenError.failure.detail}
+      onRetry={() => selectPrimaryPage(failedPageId)}
+      onDismiss={() => { pageOpenFailure = null; }}
+    />
   {/if}
 
   <div
@@ -1334,7 +1423,7 @@
     use:resetCreationLocationOnBlankPointer
   >
     {#if notes.loadError}
-      <Notice class="px-1 py-2 text-[0.8rem]" message={t("notes.loadFailed", notes.loadError)} />
+      <Notice class="px-1 py-2 text-[0.8rem]" message={t("notes.loadFailed")} copy={notes.loadError} />
     {/if}
     {#if notes.loaded && treeItems.length === 0 && (mobileLayout || !workingMarkdownHasMatches) && search.trim()}
       <div class="px-1 py-2 text-[0.8rem] text-muted-foreground">
@@ -1406,6 +1495,9 @@
             onDelete={() => {
               pendingDeleteFolder = item.folder;
             }}
+            onShare={(anchor) => {
+              rowShare = { scope: { kind: "notes_folder", rootKey: item.folder.id }, title: item.folder.name, anchor };
+            }}
             onReorder={customOrderActive ? (step) => moveNavigationRow(item.key, step) : undefined}
             canMoveUp={canMoveNavigationRow(item.key, -1)}
             canMoveDown={canMoveNavigationRow(item.key, 1)}
@@ -1425,7 +1517,7 @@
             navigationDragging={draggingNavigationItem?.kind === "page" && draggingNavigationItem.id === item.page.id}
             onSelect={() => {
               onCreationFolderChange(notesPageContainingFolderId(item.page.id, projectPages));
-              selectPrimaryPage(item.page.id);
+              void selectPrimaryPage(item.page.id);
             }}
             onOpenInNewTab={canOpenPageTabs ? (intent) => openPageInNewTab(item.page.id, intent) : undefined}
             onRename={(title) => {
@@ -1435,19 +1527,26 @@
               notes.setPageFavorited(item.page.id, favorited);
             }}
             onCreateChild={() => {
-              createSubpage(item.page.id);
+              void createSubpage(item.page.id);
             }}
             onDuplicate={() => {
               duplicatePage(item.page);
             }}
+            onShare={(anchor) => {
+              rowShare = {
+                scope: { kind: "notes_page", rootKey: item.page.id },
+                title: notesPageTitle(item.page, t("notes.untitled")),
+                anchor,
+              };
+            }}
             moveTargets={pageMoveTargets(item.page)}
             onRequestMoveTargets={() => notes.ensureOptionalSubsystem("destinations")}
             onMove={(parent) => {
-              void notes.movePage(item.page.id, parent);
+              void movePageFromMenu(item.page.id, { parent, folder_id: null });
             }}
             folderMoveTargets={pageFolderMoveTargets(item.page)}
             onMoveToFolder={(folderId) => {
-              void notes.movePageToFolder(item.page.id, folderId);
+              void movePageFromMenu(item.page.id, { parent: { type: "workspace", workspace: true }, folder_id: folderId });
             }}
             onArchive={() => {
               pendingArchivePage = item.page;
@@ -1463,13 +1562,30 @@
         </div>
       {/each}
     {/if}
+    {#if !search.trim()}
+      <SharedWithMeSection
+        kinds={["notes_folder", "notes_page"]}
+        listsHeldWithoutParent={listsSharedShells(projectId, sharedShellsProjectId)}
+        isHere={(row) => row.kind === "notes_page"
+          ? row.heldWithoutParent || projectPages.some((page) => page.id === row.rootKey)
+          : projectFolders.some((folder) => folder.id === row.rootKey)}
+        onOpen={(row) => {
+          if (row.kind === "notes_page") {
+            void selectPrimaryPage(row.rootKey);
+            return;
+          }
+          notes.setFolderCollapsed(row.rootKey, false);
+          onCreationFolderChange(row.rootKey);
+        }}
+      />
+    {/if}
     {#if !mobileLayout}
       <NotesWorkingMarkdownTree
         tree={workingMarkdownTree}
         query={search}
         selectedFile={selectedWorkingMarkdownFile}
         loading={workingMarkdownLoading}
-        error={workingMarkdownError}
+        error={workingMarkdownError?.message ?? null}
         onSelect={onSelectWorkingMarkdownFile}
         onRefresh={() => { void refreshWorkingMarkdown(); }}
       />
@@ -1505,6 +1621,20 @@
     hint={navigationDragHint}
     durationMs={navigationDragSettleMs}
   />
+{/if}
+
+{#if rowShare}
+  {#key `${rowShare.scope.kind}:${rowShare.scope.rootKey}`}
+    <ShareDialogHost
+      scope={rowShare.scope}
+      title={rowShare.title}
+      anchor={rowShare.anchor}
+      {mobileLayout}
+      onClose={() => {
+        rowShare = null;
+      }}
+    />
+  {/key}
 {/if}
 
 {#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder}

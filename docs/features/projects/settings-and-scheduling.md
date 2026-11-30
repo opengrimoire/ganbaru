@@ -12,7 +12,7 @@ Project settings can define:
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
-Creating a project or group asks only for its name and icon; Enter creates it. Icons keep the automatic color at creation, and icon color is chosen later in project settings. A project created from the event panel's picker takes the event's color as its event color when that event is saved, unless the event uses the default color. New projects default to no event name, the adaptive Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities. New groups default to the layers icon and new projects to the briefcase icon.
+Creating a project or group asks only for its name and icon; Enter creates it. Icons keep the automatic color at creation, and icon color is chosen later in project settings. A project created from the event panel's picker takes the event's color as its event color when that event is saved, unless the event uses the default color. New projects default to no event name, the balanced Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities. New groups default to the layers icon and new projects to the briefcase icon.
 
 Playlist selectors list real Music playlists. Choosing a playlist plays it automatically during that phase; choosing None means silence. On platforms with soundscapes, each phase also chooses None (the default) or a soundscape, independently of its playlist. A missing or deleted playlist or soundscape remains an explicit unavailable assignment with a repair path. Track-level settings stay in Music playlist membership data; see [Music automation](../music/automation.md).
 
@@ -44,6 +44,8 @@ Scheduling creates a Calendar event from the task title and the project's color,
 
 The duration chosen in the scheduling form overrides the project default. Timed events in a batch run consecutively, and the task start and target end dates follow the scheduled day. Due dates, completion, status, and unrelated fields stay intact.
 
+In a shared project, scheduling is the person's own planning: the event and its link to the task stay personal, and the task's dates and activity do not change, so other members never see the event or its details. Linking or unlinking an event leaves no activity entry there either, and a dependency cascade does not treat a personally scheduled task as protected. This applies to a project that was ever shared, even after sharing stops, because a later share would admit people to the space history.
+
 A batch is one native transaction: it rejects entirely if any task is archived, missing, from another project, or changed since review, and a changed project default requires a new review. An uncertain response can be retried without creating duplicate events.
 
 Existing project events can also be linked from task detail; a link is valid only when task and event belong to the same project. Unlinking preserves both records, and archiving either side preserves the relationship as history.
@@ -52,7 +54,7 @@ Existing project events can also be linked from task detail; a link is valid onl
 
 When dated tasks conflict with finish-to-start dependencies, the native service reads the complete canonical project graph and proposes downstream shifts. Gantt filters, collapsed sections, and paging do not limit the proposal. The preview lists every affected task with original and proposed dates and the dependencies that require each change. Durations and the set of populated date fields are preserved, and a milestone remains a single date.
 
-Completed tasks, archived tasks, and tasks with scheduled Calendar links are protected. Cycles, missing or foreign endpoints, undated dependencies, and invalid dates produce explicit conflicts, and a proposal with a conflict cannot be partially applied.
+Completed tasks, archived tasks, and, in a personal project, tasks with scheduled Calendar links are protected. Cycles, missing or foreign endpoints, undated dependencies, and invalid dates produce explicit conflicts, and a proposal with a conflict cannot be partially applied.
 
 Applying is explicit and transactional. If any task, dependency, completion state, or scheduling commitment changed after review, the apply is rejected and a new preview is required; an accepted cascade never silently expands. Only task date fields change, together with their history, and retrying after an uncertain response returns the original result.
 
@@ -60,7 +62,7 @@ Planned: explicit date locks and per-proposal protection overrides. The task sch
 
 ## Working folders
 
-A project can own a managed working folder (created inside the vault) and device-local bindings to external folders where supported. Organizational Chat runs resolve their execution target through the authorized binding; see [Chat execution and workspace](../chat/execution-and-workspace.md).
+A project can own a managed working folder (created inside the vault) and device-local bindings to external folders where supported. The managed folder is `projects/<name>` in the vault, named after the project when it is created and kept when the project is renamed, because Git worktrees, provider sessions, and tool environments store its absolute path. Organizational Chat runs resolve their execution target through the authorized binding; see [Chat execution and workspace](../chat/execution-and-workspace.md).
 
 Each folder shows whether this device trusts its repository programs, hooks, and provider settings, and its menu grants or revokes that trust immediately. Binding a folder through the picker asks once; see [Chat security](../../data/security/chat.md#git-and-hosted-clis).
 

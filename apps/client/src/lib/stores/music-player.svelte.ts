@@ -2,7 +2,7 @@ import { tick } from "svelte";
 import type { MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music/library/contracts";
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason, type MusicSavedQueueEntry } from "$lib/music/playlists/playback";
-import { probeLocalMedia, type LocalBackendKind } from "$lib/api/media-player";
+import { probeLocalMedia } from "$lib/api/media-player";
 import { confirmLocalMusicSources, pickMediaFolder, registerEmbeddedArtwork, registerMediaFile, registerMusicArtworkAsset } from "$lib/api/music";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { clampRate, clampVolume, formatVolumePercent, MAX_VOLUME, type PlaybackSnapshot } from "$lib/music/playback";
@@ -12,6 +12,8 @@ import type { NativeMusicEffect, NativeMusicIntent, NativeMusicQueueEntry, Nativ
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { focusMusicWindow } from "$lib/music/session/platform-controls";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { nativeMusicSnapshotMessage } from "$lib/music/playback-errors";
+import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { MusicSurfaceClaims } from "$lib/stores/music-player/surface-claims";
 import { initialMusicSnapshot, loadMusicPlayerSettings, persistMusicPlayerSettings } from "$lib/stores/music-player/settings";
 import { MusicLoadRuntime } from "$lib/stores/music-player/load-runtime";
@@ -21,6 +23,14 @@ import { createMusicExternalControls } from "$lib/stores/music-player/external-c
 import { createMusicYouTubeAdapter } from "$lib/stores/music-player/youtube-adapter";
 import type { NativeYouTubeHost } from "$lib/music/youtube-native-host";
 import { createMusicWebviewLocalAdapter } from "$lib/stores/music-player/webview-local-adapter";
+import {
+  localMediaHasVideo,
+  localMediaSrc,
+  localVideoReady,
+  NO_WEBVIEW_LOCAL_MEDIA,
+  transitionWebviewLocalMedia,
+  type WebviewLocalMedia,
+} from "$lib/stores/music-player/local-media-state";
 import { MusicObservationSender } from "$lib/stores/music-player/observation-sender";
 
 export type { MusicStaleVisual } from "$lib/stores/music-player/hosted-media-controller";
@@ -95,14 +105,10 @@ class MusicPlayerStore {
   youtubeHostUrl = $state<string | null>(null);
   youtubeFrame = $state<HTMLIFrameElement | null>(null);
   youtubeHostToken = $state<string | null>(null);
-  youtubeHostReady = $state(false);
   youtubePlaybackStarting = $state(false);
   youtubeKnownDurations = $state<Record<string, number>>({});
   localMediaElement = $state<HTMLMediaElement | null>(null);
-  localMediaSrc = $state<string | null>(null);
-  localHasVideo = $state(false);
-  localBackendKind = $state<LocalBackendKind>("none");
-  localVideoReady = $state(false);
+  localMedia = $state.raw<WebviewLocalMedia>(NO_WEBVIEW_LOCAL_MEDIA);
   currentArtworkUrl = $state<string | null>(null);
   staleVisual = $state<MusicStaleVisual | null>(null);
   surfaceElement = $state<HTMLElement | null>(null);
@@ -241,6 +247,21 @@ class MusicPlayerStore {
     return this.native?.canNext ?? false;
   }
 
+  /** The media URL the WebView element plays, or `null` when no local file is loaded there. */
+  get localMediaSrc(): string | null {
+    return localMediaSrc(this.localMedia);
+  }
+
+  /** Whether the WebView local file shows video rather than artwork. */
+  get localHasVideo(): boolean {
+    return localMediaHasVideo(this.localMedia);
+  }
+
+  /** Whether the WebView local video has decoded its first frame. */
+  get localVideoReady(): boolean {
+    return localVideoReady(this.localMedia);
+  }
+
   get isLocalVideoActive(): boolean {
     return this.currentSource?.kind === "local-file" && this.localHasVideo;
   }
@@ -338,8 +359,8 @@ class MusicPlayerStore {
     finally { this.isHeartbeatRunning = false; }
   }
   private reportError(error: unknown): void {
-    this.playerError = error instanceof Error ? error.message
-      : typeof error === "object" && error !== null && "message" in error ? String(error.message) : String(error);
+    console.error("Music player command failed.", error);
+    this.playerError = musicErrorMessage(error, getLocalization().t("music.errors.playerFailed"));
   }
 
   private clearNativePresentation(): void {
@@ -375,9 +396,7 @@ class MusicPlayerStore {
     this.currentSource = value.currentSource;
     this.snapshot = { status: value.status, positionMs: value.positionMs, durationMs: value.durationMs, volume: value.volume, rate: value.rate, error: value.error };
     const { t } = getLocalization();
-    this.playerError = value.error ?? (value.issue === "browser-host-unavailable"
-      ? t(this.decodesBrowserMedia ? "music.nativeSession.browserUnavailable" : "music.nativeSession.browserUnavailableOtherWindow")
-      : value.issue === "interrupted" ? t("music.nativeSession.interrupted") : null);
+    this.playerError = nativeMusicSnapshotMessage(value.error, value.issue, this.decodesBrowserMedia);
     this.muted = value.muted; this.shuffleEnabled = value.order !== "in-order"; this.mixEnabled = value.order === "mix";
     this.pinSessionVolume(value.volume);
     this.activePlaylistId = value.playlistId; this.activePlaylistName = value.queueName || null; this.activePlaylistRepeatMode = value.repeatMode;
@@ -419,13 +438,13 @@ class MusicPlayerStore {
       if (artwork) await this.hostedMediaController.unregisterGeneration([artwork], hostedGeneration);
       return;
     }
-    this.currentArtworkUrl = artwork; this.localHasVideo = false;
+    this.currentArtworkUrl = artwork; this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "artworkShown" });
     await this.hostedMediaController.retainCurrent(hostedGeneration);
   }
 
   private stopBrowser(): void {
     this.loadRuntime.begin(); this.youtubeAdapter.destroy(); this.webviewLocalAdapter.reset();
-    this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostReady = false; this.youtubeHostToken = null;
+    this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostToken = null;
     this.externalControls.updateBrowser();
   }
 
@@ -445,7 +464,7 @@ class MusicPlayerStore {
         const probe = await probeLocalMedia(source.path);
         const media = await registerMediaFile(source.path, hostedGeneration);
         if (!this.loadRuntime.isCurrent(load)) { await this.hostedMediaController.unregisterGeneration([media], hostedGeneration); return; }
-        this.localMediaSrc = media; this.localHasVideo = true; this.localBackendKind = "webview";
+        this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "loaded", src: media });
         this.webviewLocalAdapter.prepare(effect.positionMs, probe.playableStartMs ?? 0);
         await this.hostedMediaController.retainCurrent(hostedGeneration); await tick();
         if (!this.loadRuntime.isCurrent(load)) return;
@@ -494,7 +513,7 @@ class MusicPlayerStore {
   }
 
   async loadFromInput(): Promise<void> {
-    const parsed = parseMusicSourceInput(this.sourceInput); this.parseError = parsed.error;
+    const parsed = parseMusicSourceInput(this.sourceInput); this.parseError = parsed.error ? musicSourceInputErrorMessage(parsed.error) : null;
     if (parsed.source) await this.loadSource(parsed.source, { autoplay: true });
   }
   async loadFolder(): Promise<void> {

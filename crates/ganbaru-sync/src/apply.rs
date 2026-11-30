@@ -9,26 +9,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
 use ganbaru_sync_contracts::{
-    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, TableId,
-    VersionVector, WriterId, ends_group, hlc,
+    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, SpaceId,
+    TableId, VersionVector, WriterId, ends_group, hlc,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::enforce::{self, Judge, Seen};
 use crate::error::{SyncError, SyncResult, corrupt, failpoint};
 use crate::exclusion::{Excluding, Retention};
 use crate::hooks::ChangeNotice;
-use crate::log::{self, WriterState, seq_i64, stored_u64};
+use crate::log::{self, seq_i64, stored_u64};
 use crate::materialize::{Execution, Materialized};
 use crate::merge::{self, Batch};
+use crate::op_state::{self, OpMove, OpState};
 use crate::refused::Refusals;
-use crate::seal::{self, SealReport, SealSlot};
+use crate::seal::{self, SealReport, SealSlot, baseline};
 use crate::store::HoldReason;
 use crate::visibility::{DeriveScope, RowRef, Visibility};
 use crate::{
-    Engine, LocalWriter, SpaceContext, authorization, exclusion, fork, hydrate, materialize,
+    Engine, LocalWriter, SpaceContext, authorization, bind, exclusion, fork, hydrate, materialize,
     repair, sql, store,
 };
+
+mod containment;
+
+pub(crate) use containment::saw_collision;
 
 /// Most operations one apply transaction takes, so a batch of single-change operations stays
 /// within the 50 ms desktop apply budget.
@@ -111,6 +117,8 @@ struct Candidate {
     envelope: Option<Vec<u8>>,
     /// Whether its header says the writer's next operation joins its apply group.
     continues: bool,
+    /// Whether it carries row changes, which a bind that has not applied yet keeps waiting.
+    changes: bool,
 }
 
 /// What applying one operation did.
@@ -123,6 +131,8 @@ enum Outcome {
     Held,
     /// It touches rows with local captures and no writer can seal them first.
     PendingCaptures,
+    /// Its write rules read later operations of its writer that are not stored yet.
+    Waiting,
 }
 
 /// What [`apply_one`] needs to seal local captures before a remote operation changes them.
@@ -188,7 +198,7 @@ async fn candidates(
 ) -> SyncResult<Vec<Candidate>> {
     let rows = sqlx::query(
         "SELECT o.writer_id, o.seq, o.clock, o.context, o.state, length(o.envelope), NULL,
-            o.group_continues
+            o.group_continues, o.kind
          FROM sync_writers w JOIN sync_ops o
             ON o.space_id = w.space_id AND o.writer_id = w.writer_id AND o.seq = w.applied_seq + 1
          WHERE w.space_id = ? AND o.state <> 'held' AND o.authorization_revision <= ?
@@ -221,7 +231,7 @@ async fn writer_candidate(
 ) -> SyncResult<Option<Candidate>> {
     let row = sqlx::query(
         "SELECT writer_id, seq, clock, context, state, length(envelope),
-            CASE WHEN length(envelope) <= ? THEN envelope END, group_continues
+            CASE WHEN length(envelope) <= ? THEN envelope END, group_continues, kind
          FROM sync_ops o
          WHERE space_id = ? AND writer_id = ? AND seq = ? AND state <> 'held'
             AND authorization_revision <= ?
@@ -248,7 +258,7 @@ async fn writer_candidate(
 }
 
 /// A candidate from the columns `writer_id, seq, clock, context, state, length(envelope)`, the
-/// envelope or null, and `group_continues`.
+/// envelope or null, `group_continues`, and `kind`.
 fn candidate_from_row(row: &SqliteRow) -> SyncResult<Candidate> {
     let state: String = row.try_get(4)?;
     if state != "waiting" {
@@ -269,6 +279,7 @@ fn candidate_from_row(row: &SqliteRow) -> SyncResult<Candidate> {
         bytes: usize::try_from(row.try_get::<i64, _>(5)?).unwrap_or(usize::MAX),
         envelope: row.try_get(6)?,
         continues: row.try_get(7)?,
+        changes: row.try_get::<i64, _>(8)? == i64::from(OperationKind::Changes.as_u8()),
     })
 }
 
@@ -321,7 +332,7 @@ async fn chain_position(
 }
 
 /// Up to `limit` stored operations of `writer` after `after`, in sequence order, with the
-/// columns `seq, kind, state, hold_reason, excluded_revision IS NOT NULL, group_continues,
+/// columns `seq, kind, state, hold_reason, excluded_revision, group_continues,
 /// length(envelope), clock, context, authorization_revision, stored_order`.
 async fn chain_rows(
     conn: &mut SqliteConnection,
@@ -331,7 +342,7 @@ async fn chain_rows(
     limit: usize,
 ) -> SyncResult<Vec<SqliteRow>> {
     Ok(sqlx::query(
-        "SELECT seq, kind, state, hold_reason, excluded_revision IS NOT NULL, group_continues,
+        "SELECT seq, kind, state, hold_reason, excluded_revision, group_continues,
             length(envelope), clock, context, authorization_revision, stored_order
          FROM sync_ops
          WHERE space_id = ? AND writer_id = ? AND seq > ?
@@ -371,11 +382,15 @@ fn chain_extent(
             return Ok(None);
         }
         let state: String = row.try_get(2)?;
-        if state == "held" {
-            let excluded: bool = row.try_get(4)?;
-            let reason: Option<String> = row.try_get(3)?;
-            let invalid = reason.as_deref() == Some(HoldReason::Invalid.as_str());
-            return Ok((excluded || invalid).then_some(count));
+        let reason: Option<String> = row.try_get(3)?;
+        match OpState::from_columns(&state, reason.as_deref(), row.try_get(4)?)? {
+            OpState::Excluded { .. } | OpState::Held(HoldReason::Invalid) => {
+                return Ok(Some(count));
+            }
+            OpState::Held(HoldReason::NewerFormat | HoldReason::NewerManifest) => {
+                return Ok(None);
+            }
+            OpState::Waiting | OpState::Applied => {}
         }
         if !row.try_get::<bool, _>(5)? {
             return Ok(Some(count + 1));
@@ -412,7 +427,8 @@ async fn scan_group(
     let cutoff = log::writer(conn, ctx.space, first.writer)
         .await?
         .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?
-        .cutoff;
+        .state
+        .cutoff();
     let rows = chain_rows(conn, ctx, first.writer, first.seq, room).await?;
     let Some(extent) = chain_extent(&rows, first.seq, room, cutoff)? else {
         return Ok(GroupScan::Waiting { on_others: false });
@@ -467,6 +483,7 @@ async fn scan_group(
             bytes: length,
             envelope: None,
             continues,
+            changes: kind == Some(OperationKind::Changes),
         };
         rest.push((member, context));
         operations += 1;
@@ -505,22 +522,123 @@ async fn envelope_bytes(
     Ok(bytes)
 }
 
+/// Operations past a judged one that its deletions may follow: a cascade the seal splits over
+/// several chains may delete a parent this many operations after its child.
+pub(crate) const MAX_CASCADE_LOOKAHEAD: usize = 2 * MAX_OPERATIONS_PER_CHAIN;
+
+/// How many operations of `writer` after `seq` continue the one before, the first that does not
+/// included, at most [`MAX_CASCADE_LOOKAHEAD`] and none past the writer's cutoff; `None` while
+/// one of them is not stored yet. It reads the stored flags only, so a run that waits costs one
+/// index read per pass and decodes nothing.
+async fn stored_run(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Option<usize>> {
+    let cutoff = log::writer(conn, ctx.space, writer)
+        .await?
+        .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?
+        .state
+        .cutoff();
+    let flags = sqlx::query(
+        "SELECT seq, group_continues FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .bind(i64::try_from(MAX_CASCADE_LOOKAHEAD).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut expected = seq;
+    for (count, row) in flags.iter().enumerate() {
+        expected += 1;
+        if cutoff.is_some_and(|cutoff| expected > cutoff) {
+            return Ok(Some(count));
+        }
+        if stored_u64(row.try_get(0)?, "sequence")? != expected {
+            return Ok(None);
+        }
+        if !row.try_get::<bool, _>(1)? {
+            return Ok(Some(count + 1));
+        }
+    }
+    if flags.len() >= MAX_CASCADE_LOOKAHEAD {
+        return Ok(Some(flags.len()));
+    }
+    Ok(cutoff
+        .is_some_and(|cutoff| expected + 1 > cutoff)
+        .then_some(flags.len()))
+}
+
+/// The tombstones of the operations of `writer` after `seq` while each continues the one
+/// before, over chain bounds too, see [`stored_run`]. `None` while one of those operations is
+/// not stored yet, so the judgment waits for it. A cut never falls within reach of a deletion of such a
+/// run that follows another row's deletion, see [`log::run_aligned`], the only change the list
+/// decides, so the cutoff ends the list of one only for a writer whose fork froze it, and an
+/// operation that applies is judged with the same later operations on every replica. A body
+/// that does not decode ends the list, as apply holds that operation anyway.
+async fn later_tombstones(
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<Option<Vec<Change>>> {
+    let Some(run) = stored_run(conn, ctx, writer, seq).await? else {
+        return Ok(None);
+    };
+    let bodies: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+        "SELECT envelope FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    )
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .bind(i64::try_from(run).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tombstones = Vec::new();
+    for bytes in bodies {
+        let Some(operation) = bytes
+            .as_deref()
+            .and_then(|bytes| Envelope::decode(bytes).ok())
+            .and_then(|envelope| envelope.operation().ok())
+        else {
+            break;
+        };
+        if let Content::Changes(changes) = operation.content {
+            tombstones.extend(
+                changes
+                    .into_iter()
+                    .filter(|change| change.action == ChangeAction::Tombstone),
+            );
+        }
+    }
+    Ok(Some(tombstones))
+}
+
 async fn hold_invalid(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     writer: WriterId,
     seq: Seq,
 ) -> SyncResult<()> {
-    sqlx::query(
-        "UPDATE sync_ops SET state = 'held', hold_reason = 'invalid'
-         WHERE space_id = ? AND writer_id = ? AND seq = ?",
-    )
+    let (state, hold_reason) = op_state::target(OpState::Waiting, OpMove::HoldInvalid)?.columns();
+    let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE sync_ops SET state = ?, hold_reason = ?
+         WHERE space_id = ? AND writer_id = ? AND seq = ? AND {}",
+        OpMove::HoldInvalid.source()
+    )))
+    .bind(state)
+    .bind(hold_reason)
     .bind(ctx.space.as_bytes().as_slice())
     .bind(writer.as_bytes().as_slice())
     .bind(seq_i64(seq)?)
     .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected();
+    op_state::expect_one(affected, OpMove::HoldInvalid)
 }
 
 /// Derives and stores the context of a candidate whose context was unknown when it was stored.
@@ -712,26 +830,68 @@ struct Unknown<'a> {
     /// Rows only a forked branch created, whose changes apply to a row that waits for a
     /// creation.
     deferred: BTreeSet<(TableId, &'a str)>,
+    /// Rows a bind moves out of the space, changed through their writer's bind cutoff, which
+    /// apply as base changes without resolving into the space, see [`crate::bind`].
+    based: BTreeSet<(TableId, &'a str)>,
+    /// Rows a key collision skips, see [`containment::contained`]: their creations are recorded
+    /// in `sync_key_collisions` and every change of them is skipped.
+    collided: BTreeSet<(TableId, &'a str)>,
+}
+
+impl<'a> Unknown<'a> {
+    /// Skips every change of `row` as a key collision.
+    fn collide(&mut self, row: (TableId, &'a str)) {
+        self.collided.insert(row);
+        self.skipped.insert(row);
+    }
 }
 
 /// The rows of `changes` that are written or tombstoned without being known, or `None` when the
-/// operation must be held: a change names an unknown table, or writes an unknown row although
-/// its context reaches no operation that other replicas drop. A row is known when it is
-/// published, created earlier in the operation, or created by a late operation of a removed
-/// device.
+/// operation must be held: a change names an unknown table, writes an unknown row although its
+/// context reaches no operation that other replicas drop, or changes a row outside the
+/// operation's space (see [`containment`]). A change to a row the space collided on, which the
+/// operation covers, is skipped instead, see [`containment::covers_collision`]. A row is known
+/// when it is published, created earlier in the operation, or created by a late operation of a
+/// removed device.
+/// Changes a bind of the space moves are sorted first, see [`bind::classify`].
 async fn admitted_rows<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    changes: &'a [Change],
+    op: &containment::Operation<'a>,
+    (seq, revision): (Seq, u64),
     reach: Reach,
 ) -> SyncResult<Option<Unknown<'a>>> {
+    let changes = op.changes;
+    if changes
+        .iter()
+        .any(|change| engine.manifest().table(change.table).is_none())
+    {
+        return Ok(None);
+    }
+    let bound = bind::Operation {
+        space: op.space,
+        writer: op.writer,
+        seq,
+        revision,
+        context: op.context,
+        changes,
+    };
+    let Some(classes) =
+        bind::classify(engine, conn, &bound, reach.beyond || reach.past_fork).await?
+    else {
+        return Ok(None);
+    };
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
-    let mut unknown = Unknown::default();
+    let mut unknown = Unknown {
+        skipped: classes.skipped,
+        based: classes.based,
+        ..Unknown::default()
+    };
     for change in changes {
-        if engine.manifest().table(change.table).is_none() {
-            return Ok(None);
-        }
         let key = (change.table, change.row.as_str());
+        if unknown.skipped.contains(&key) {
+            continue;
+        }
         match change.action {
             ChangeAction::Create => {
                 created.insert(key);
@@ -743,7 +903,15 @@ async fn admitted_rows<'a>(
                         .is_none()
                     && !exclusion::created_late(conn, change.table, change.row.as_str()).await?
                 {
-                    if reach.beyond {
+                    if containment::covers_collision(conn, op, &unknown, key.0, key.1).await? {
+                        unknown.collide(key);
+                    } else if change.action == ChangeAction::Tombstone
+                        && baseline::founder_writes(conn, op.space, op.writer).await?
+                    {
+                        // A deletion of a row the baseline never restated, see
+                        // [`baseline`]: a replica that never held the row has nothing to delete.
+                        unknown.skipped.insert(key);
+                    } else if reach.beyond {
                         unknown.skipped.insert(key);
                     } else if reach.past_fork {
                         unknown.deferred.insert(key);
@@ -754,7 +922,32 @@ async fn admitted_rows<'a>(
             }
         }
     }
+    if !containment::contained(engine, conn, op, &mut unknown, reach).await? {
+        return Ok(None);
+    }
     Ok(Some(unknown))
+}
+
+/// Records that operation `(writer, seq)` of `space` created a row its space collided on.
+async fn record_collision(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    change: &Change,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_key_collisions (table_id, row_key, space_id, writer_id, seq)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(merge::table_param(change.table))
+    .bind(change.row.as_str())
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Excludes fork branches and records the entries of excluded operations, either of which may
@@ -794,9 +987,80 @@ async fn apply_one(
     match &operation.content {
         Content::Genesis(_) | Content::Acknowledgement => Ok(Outcome::Applied),
         Content::Changes(changes) => {
-            let Some(unknown) = admitted_rows(engine, conn, changes, reach).await? else {
+            let op = containment::Operation {
+                space: ctx.space,
+                writer: candidate.writer,
+                context,
+                changes,
+            };
+            let position = (candidate.seq, operation.header.authorization_revision);
+            let Some(mut unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
                 return Ok(Outcome::Held);
             };
+            // The write rules are judged once readiness holds, so the selected chain has reached
+            // the operation's revision and every version its context covers is applied here.
+            let writer = log::writer(conn, ctx.space, candidate.writer)
+                .await?
+                .ok_or_else(|| corrupt("operation of an unknown writer reached apply"))?;
+            // A writer never applies changes under a revision older than its floor: the
+            // capabilities held there may be ones a narrowing since took away. Storing such an
+            // operation cuts the writer before it, so this holds only what slipped past that.
+            let floor =
+                crate::authorization::writer_floor(conn, ctx.space, &writer.device_id, writer.id)
+                    .await?;
+            if floor.is_some_and(|floor| operation.header.authorization_revision < floor) {
+                return Ok(Outcome::Held);
+            }
+            // Rows a bind moved into the space that its baseline has not restated yet.
+            let Some(collided) = baseline::admit(
+                engine,
+                conn,
+                (ctx.space, &writer.device_id),
+                changes,
+                &unknown.skipped,
+            )
+            .await?
+            else {
+                return Ok(Outcome::Waiting);
+            };
+            for index in collided {
+                let change = &changes[index];
+                unknown.collide((change.table, change.row.as_str()));
+            }
+            let judge = Judge::load(
+                conn,
+                ctx.space,
+                &writer.device_id,
+                operation.header.authorization_revision,
+            )
+            .await?;
+            let seen = Seen::Operation {
+                writer: candidate.writer,
+                seq: candidate.seq,
+                context,
+            };
+            let bound = |change: &Change| {
+                !unknown
+                    .skipped
+                    .contains(&(change.table, change.row.as_str()))
+            };
+            let mut denial =
+                enforce::first_denial(engine, conn, &judge, changes, &[], &bound, seen).await?;
+            // A cascade the seal split over several operations, and several chains, may
+            // delete a parent in a later one. The judgment waits until every operation it may
+            // read is stored, so it reads the same ones on every replica.
+            if denial.is_some() && candidate.continues {
+                let Some(later) =
+                    later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?
+                else {
+                    return Ok(Outcome::Waiting);
+                };
+                denial = enforce::first_denial(engine, conn, &judge, changes, &later, &bound, seen)
+                    .await?;
+            }
+            if denial.is_some() {
+                return Ok(Outcome::Held);
+            }
             // The rows it changes and the rows it names, so a reference never materializes to
             // a row whose local delete is still held.
             let touched = changes
@@ -811,11 +1075,16 @@ async fn apply_one(
             }
             for change in changes {
                 let key = (change.table, change.row.as_str());
+                if change.action == ChangeAction::Create && unknown.collided.contains(&key) {
+                    record_collision(conn, ctx.space, change, candidate.writer, candidate.seq)
+                        .await?;
+                }
                 if unknown.skipped.contains(&key) {
                     continue;
                 }
                 if unknown.deferred.contains(&key) {
-                    merge::defer_creation(conn, change.table, change.row.as_str()).await?;
+                    merge::defer_creation(conn, batch.space, change.table, change.row.as_str())
+                        .await?;
                 }
                 let table = engine
                     .manifest()
@@ -905,7 +1174,7 @@ async fn apply_authorization(
     if let Some(local) = slot.local_id() {
         let inactive = log::writer(conn, ctx.space, local)
             .await?
-            .is_some_and(|writer| writer.state != WriterState::Active);
+            .is_some_and(|writer| !writer.state.is_active());
         if inactive {
             slot.freeze();
             report.local_writer_frozen = true;
@@ -948,16 +1217,21 @@ async fn mark_applied(
     context: VersionVector,
     retention: &mut Retention,
 ) -> SyncResult<()> {
-    sqlx::query(
-        "UPDATE sync_ops SET state = 'applied', context = ?
-         WHERE space_id = ? AND writer_id = ? AND seq = ?",
-    )
+    let (state, _) = op_state::target(OpState::Waiting, OpMove::Apply)?.columns();
+    let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE sync_ops SET state = ?, context = ?
+         WHERE space_id = ? AND writer_id = ? AND seq = ? AND {}",
+        OpMove::Apply.source()
+    )))
+    .bind(state)
     .bind(context.encode())
     .bind(ctx.space.as_bytes().as_slice())
     .bind(candidate.writer.as_bytes().as_slice())
     .bind(seq_i64(candidate.seq)?)
     .execute(&mut *conn)
-    .await?;
+    .await?
+    .rows_affected();
+    op_state::expect_one(affected, OpMove::Apply)?;
     batch.applied.set(candidate.writer, candidate.seq);
     retention.confirm(candidate.writer, &context);
     retention.release(candidate.writer, candidate.seq);
@@ -1126,6 +1400,7 @@ pub(crate) async fn finish(
     now_ms: u64,
     report: &mut SealReport,
 ) -> SyncResult<Option<Materialized>> {
+    engine.ensure_asset_index(conn).await?;
     fork::capture_released(engine, conn, batch, now_ms).await?;
     let resuming = repairs_wait(conn, ctx, slot).await?;
     let mut stale_left = !resuming
@@ -1138,9 +1413,9 @@ pub(crate) async fn finish(
         }));
     }
     let mut refusals = Refusals::load(conn).await?;
-    // Captured rows already sealed once. A capture that stays is an invalid row, which the
-    // merge overwrites as it would without the capture. Captures only shrink inside the
-    // transaction, so the loop ends.
+    // Captured rows already sealed once. A capture that stays is either a deletion owed to
+    // another seal, which [`Batch::held_local`] keeps, or a row the merge overwrites as it would
+    // without the capture. Captures only shrink inside the transaction, so the loop ends.
     let mut attempted = BTreeSet::new();
     loop {
         if constrained != Constrained::Skip {
@@ -1163,6 +1438,7 @@ pub(crate) async fn finish(
             repair::expand_references(engine, conn, batch, &mut visibility).await?;
             let repairs =
                 repair::repair_changes(engine, conn, &mut visibility, &batch.dirty).await?;
+            let repairs = seal::recorded_in(conn, ctx.space, repairs).await?;
             // Between two groups of one chain the state is part of one edit, which the rest of
             // the chain completes. Every row it touched stays stale until it has applied, so
             // its repairs are planned only against the state the whole chain leaves.
@@ -1211,20 +1487,23 @@ pub(crate) async fn finish(
         if captured.is_empty() {
             // Rows whose capture stays keep their values: the capture may still be sealed.
             let mut elisions = plan.elisions(engine, &pending);
+            // A row whose local edits are owed to a later seal keeps them, see
+            // [`Batch::held_local`].
+            let mut kept = refusals.kept().clone();
+            kept.extend(
+                batch
+                    .held_local
+                    .iter()
+                    .filter(|row| pending.contains(*row))
+                    .cloned(),
+            );
             // A settle is a local edit, so it needs a slot that could seal it, and it waits
             // with the repairs for the state the whole chain leaves.
             let settles = !resuming && slot.may_seal(conn, ctx).await?;
             let planned: Vec<RowRef> = plan.rows(engine).collect();
-            let execution = materialize::execute(
-                engine,
-                conn,
-                &mut visibility,
-                plan,
-                refusals.kept(),
-                settles,
-                now_ms,
-            )
-            .await?;
+            let execution =
+                materialize::execute(engine, conn, &mut visibility, plan, &kept, settles, now_ms)
+                    .await?;
             let mut changed = match execution {
                 Execution::Done(changed) => changed,
                 Execution::Refused(refused) => {
@@ -1250,12 +1529,13 @@ pub(crate) async fn finish(
             // delete was refused holds what it held.
             elisions.retain(|(table, key, _, _)| {
                 let row = (*table, key.clone());
-                !changed.settled.contains(&row) && !refusals.kept().contains(&row)
+                !changed.settled.contains(&row) && !kept.contains(&row)
             });
             hydrate::elide(conn, &elisions).await?;
             failpoint!("elide.before_commit");
             batch.dirty.clear();
             batch.orphaned.clear();
+            batch.held_local.clear();
             fork::republish(engine, conn, batch, now_ms).await?;
             return Ok(Some(changed));
         }
@@ -1314,6 +1594,10 @@ impl Engine {
     ) -> SyncResult<ApplyReport> {
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
+        // A bound space applies nothing until its bind has, see [`bind::waits`].
+        if bind::waits(&mut tx, ctx.space).await? {
+            return Ok(ApplyReport::default());
+        }
         sql::begin_engine_write(&mut tx).await?;
         let mut batch = Batch::load(&mut tx, ctx.space).await?;
         if let Some(writer) = &writer {
@@ -1326,6 +1610,12 @@ impl Engine {
             )
             .await?;
         }
+        // A space a dropped bind closed seals nothing, so it applies as if without a writer.
+        let writer = if bind::suspended(&mut tx, ctx.space).await? {
+            None
+        } else {
+            writer
+        };
         let mut slot = SealSlot::bounded(writer);
         let mut sealed = SealReport::default();
         // Writers whose applied sequence moved past `sync_writers`, written before anything
@@ -1373,13 +1663,16 @@ impl Engine {
         } else {
             reselect(self, &mut tx, ctx, &mut batch).await?;
         }
+        // A bind applies before anything past its cutoffs, see [`bind::settle`].
+        bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await?;
+        let mut gate = bind::Gate::load(&mut tx, ctx.space).await?;
         let mut retention = Retention::load(&mut tx, ctx.space).await?;
         let mut report = ApplyReport::default();
         // Fork evidence stored since the last call forks the local writer without an entry.
         if let Some(local) = slot.local_id()
             && log::writer(&mut tx, ctx.space, local)
                 .await?
-                .is_some_and(|writer| writer.state == WriterState::Forked)
+                .is_some_and(|writer| writer.state.is_forked())
         {
             slot.freeze();
             report.local_writer_frozen = true;
@@ -1408,6 +1701,10 @@ impl Engine {
             .take_ready(self, &mut tx, ctx, &batch, &blocked, &mut report)
             .await?
         {
+            if gate.holds(candidate.writer, candidate.seq, candidate.changes) {
+                blocked.insert(candidate.writer);
+                continue;
+            }
             if taken >= MAX_OPS_PER_APPLY
                 || report.changes >= MAX_CHANGES_PER_APPLY
                 || (taken > 0 && bytes.saturating_add(candidate.bytes) > MAX_BYTES_PER_APPLY)
@@ -1426,6 +1723,13 @@ impl Engine {
             .await?;
             let rest = match scan {
                 GroupScan::Complete { rest, opens } => {
+                    if rest
+                        .iter()
+                        .any(|(member, _)| gate.holds(member.writer, member.seq, member.changes))
+                    {
+                        blocked.insert(candidate.writer);
+                        continue;
+                    }
                     if let Some(closed_at) = opens {
                         let waits = if chain_open || stale_waiting || opened {
                             true
@@ -1530,12 +1834,8 @@ impl Engine {
                         Outcome::Authorized | Outcome::Excluded => {
                             return Err(corrupt("an authorization entry applied inside a group"));
                         }
-                        Outcome::Held => {
-                            failure = Some(Some(member.seq));
-                            break;
-                        }
-                        Outcome::PendingCaptures => {
-                            failure = Some(None);
+                        stop @ (Outcome::Held | Outcome::PendingCaptures | Outcome::Waiting) => {
+                            failure = Some((stop, member.seq));
                             break;
                         }
                     }
@@ -1545,16 +1845,17 @@ impl Engine {
                         savepoint.commit().await?;
                         heads.advance(&mut tx, ctx, writer, last).await?;
                     }
-                    Some(held) => {
+                    Some((stop, seq)) => {
                         savepoint.rollback().await?;
                         (batch, retention, report, sealed, advanced, taken, bytes) = saved;
                         slot.rewind(budget);
-                        match held {
-                            Some(seq) => {
+                        match stop {
+                            Outcome::Held => {
                                 hold_invalid(&mut tx, ctx, writer, seq).await?;
                                 report.held += 1;
                             }
-                            None => report.pending_captures = true,
+                            Outcome::PendingCaptures => report.pending_captures = true,
+                            _ => {}
                         }
                         blocked.insert(writer);
                     }
@@ -1604,6 +1905,7 @@ impl Engine {
                         retention.flush(&mut tx, ctx.space).await?;
                         retention = Retention::load(&mut tx, ctx.space).await?;
                         heads = Heads::load(&mut tx, ctx).await?;
+                        gate = bind::Gate::load(&mut tx, ctx.space).await?;
                         winner = None;
                         for writer in std::mem::take(&mut waiting) {
                             blocked.remove(&writer);
@@ -1619,6 +1921,7 @@ impl Engine {
                     retention.flush(&mut tx, ctx.space).await?;
                     retention = Retention::load(&mut tx, ctx.space).await?;
                     heads = Heads::load(&mut tx, ctx).await?;
+                    gate = bind::Gate::load(&mut tx, ctx.space).await?;
                     winner = None;
                     for writer in std::mem::take(&mut waiting) {
                         blocked.remove(&writer);
@@ -1630,6 +1933,9 @@ impl Engine {
                 }
                 Outcome::PendingCaptures => {
                     report.pending_captures = true;
+                    blocked.insert(candidate.writer);
+                }
+                Outcome::Waiting => {
                     blocked.insert(candidate.writer);
                 }
             }
@@ -1644,6 +1950,10 @@ impl Engine {
         }
         flush_applied(&mut tx, ctx, &batch, &mut advanced).await?;
         retention.flush(&mut tx, ctx.space).await?;
+        // Operations a bind kept waiting apply in the next call.
+        if bind::settle(self, &mut tx, ctx, &mut batch, now_ms).await? {
+            report.more = true;
+        }
         let Some(changed) = finish(
             self,
             &mut tx,

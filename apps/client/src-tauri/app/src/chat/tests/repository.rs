@@ -1,4 +1,6 @@
-use crate::chat::ingestion::{ChatChangeEmitter, ChatEventIngestor};
+use crate::chat::ingestion::{
+    ChatChangeEmitter, ChatEventIngestor, RegisteredSecret, SecretRedactor,
+};
 use crate::chat::workspace::CreateProjectWorkingFolderRequest;
 #[cfg(unix)]
 use ganbaru_chat::repository::attachments::read_managed_attachment_bytes;
@@ -15,12 +17,15 @@ use ganbaru_chat::repository::lifecycle::{
     permanently_delete_thread, resolve_project_deletion, set_thread_archived, set_thread_read,
 };
 use ganbaru_chat::repository::reads::{
-    parse_timeline_cursor, read_project_shells, read_thread_shell, read_thread_shell_window,
-    read_thread_shells, read_timeline_page, read_timeline_turn, search_thread_titles,
+    ACTIVITY_DETAIL_PREVIEW_BYTES, parse_timeline_cursor, prune_timeline_removals,
+    read_activity_detail, read_project_shells, read_thread_shell, read_thread_shell_window,
+    read_thread_shells, read_timeline_page, read_timeline_since, read_timeline_turn,
+    search_thread_titles,
 };
 use ganbaru_chat::repository::rebuild::rebuild_thread_projections;
 use ganbaru_chat::repository::receipts::{
     CommandReceiptClaim, CommandReceiptState, claim_command_receipt, complete_command_receipt,
+    prune_command_receipts,
 };
 use ganbaru_chat::repository::recovery::recover_orphaned_turns;
 use ganbaru_chat::repository::resources::{
@@ -35,9 +40,9 @@ use ganbaru_chat_contracts::events::{
     UserInputRequestedEvent,
 };
 use ganbaru_chat_contracts::models::{
-    ActivityStatus, CanonicalItemKind, CanonicalRequestKind, ChatAttachmentId, ChatCheckpointId,
-    ChatCommandId, ChatErrorCode, ChatEventId, ChatThreadId, ChatTurnId, ChatTurnState,
-    ContentStreamKind, InteractionMode, ProjectWorkingFolderId, ProviderFamilyId,
+    ActivityStatus, CanonicalItemKind, CanonicalRequestKind, ChatActivityId, ChatAttachmentId,
+    ChatCheckpointId, ChatCommandId, ChatErrorCode, ChatEventId, ChatThreadId, ChatTurnId,
+    ChatTurnState, ContentStreamKind, InteractionMode, ProjectWorkingFolderId, ProviderFamilyId,
     ProviderInstanceId, ProviderRequestId, ProviderSessionId, SafetyMode, TurnModeSnapshot,
     UtcTimestamp, VersionedJson,
 };
@@ -85,6 +90,9 @@ pub(crate) async fn pool_with_thread() -> sqlx::SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-chat', 'Chat', 'a1')",
     )
@@ -92,7 +100,7 @@ pub(crate) async fn pool_with_thread() -> sqlx::SqlitePool {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES ('project-chat', 'group-chat', 'Chat', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project-chat', 'Chat'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-chat', 'group-chat', 'a1')",
     )
     .execute(&pool)
     .await
@@ -188,4 +196,36 @@ pub(crate) fn canonical_request(
         ingested_at: UtcTimestamp::new(NOW).unwrap(),
         diagnostic_expires_at: None,
     }
+}
+
+/// Every text value stored in any table, so a test can prove a value reached none of them.
+pub(crate) async fn stored_text(pool: &sqlx::SqlitePool) -> String {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut text = String::new();
+    for table in tables {
+        let columns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT name FROM pragma_table_info('{table}')"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        for column in columns {
+            let values: Vec<Option<Vec<u8>>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT CAST(\"{column}\" AS BLOB) FROM \"{table}\""
+            )))
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            for value in values.into_iter().flatten() {
+                text.push_str(&String::from_utf8_lossy(&value));
+                text.push('\n');
+            }
+        }
+    }
+    text
 }

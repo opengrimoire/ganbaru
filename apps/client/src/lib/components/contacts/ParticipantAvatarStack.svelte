@@ -1,16 +1,16 @@
 <script lang="ts">
-  import type { ChatAiTeammateRead, ChatParticipantRead } from "$lib/chat/contracts";
-  import { LOCAL_CHAT_PARTICIPANT_ID } from "$lib/chat/teammates/participant-display";
+  import type { ChatAiAgentRead, ChatParticipantRead } from "$lib/chat/contracts";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
-  /** A member shown in the stack; teammates pass their read so the model avatar resolves. */
+  /** A member shown in the stack; agents pass their read so the model avatar resolves. */
   export interface ParticipantAvatarStackItem {
     participant: ChatParticipantRead;
-    teammate?: ChatAiTeammateRead | null;
+    agent?: ChatAiAgentRead | null;
   }
 
   let {
@@ -27,7 +27,7 @@
   const preferences = getPreferences();
   const localization = getLocalization();
   const { t } = localization;
-  const others = $derived(items.filter((item) => item.participant.id !== LOCAL_CHAT_PARTICIPANT_ID));
+  const others = $derived(items.filter((item) => !localChatParticipant.isLocal(item.participant.id)));
   const visible = $derived(others.slice(0, max));
   const overflow = $derived(others.length - visible.length);
   const overlap = $derived(Math.round(size * 0.3));
@@ -45,7 +45,7 @@
   </span>
   {#each visible as item (item.participant.id)}
     <span class="avatar-slot">
-      <ChatParticipantAvatar participant={item.participant} teammate={item.teammate ?? null} {size} />
+      <ChatParticipantAvatar participant={item.participant} agent={item.agent ?? null} {size} />
     </span>
   {/each}
   {#if overflow > 0}

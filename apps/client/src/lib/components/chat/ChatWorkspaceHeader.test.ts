@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createRawSnippet, mount, tick, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getChat } from "$lib/stores/chat.svelte";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
@@ -42,7 +42,7 @@ const projectState = vi.hoisted(() => {
   const store = {
     selectedProjectId: project.id as string | null,
     selectedProject: project,
-    selectedGroup: group,
+    selectedGroup: group as typeof group | null,
     projects: [project, secondProject],
     groups: [group],
     customEmojis: [],
@@ -56,13 +56,14 @@ const projectState = vi.hoisted(() => {
     visibleGroups: () => [group],
     projectsForGroup: (groupId: string) => groupId === group.id ? [project, secondProject] : [],
     projectsForGroupIncludingInactive: (groupId: string) => groupId === group.id ? [project, secondProject] : [],
+    projectLists: () => [{ key: `group:${group.id}`, group, projects: [project, secondProject] }],
     selectProject: vi.fn(async (_id: string) => undefined),
     addGroup: vi.fn(async () => group),
     addProject: vi.fn(async () => project),
     ensureLoaded: vi.fn(async () => undefined),
     isProjectStarred: () => false,
   };
-  return { store };
+  return { store, group };
 });
 
 vi.mock("$lib/stores/projects.svelte", () => ({
@@ -81,6 +82,11 @@ class ResizeObserverMock implements ResizeObserver {
 
 describe("ChatWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
+
+  // The header loads the members panel lazily; warming the module keeps the cold transform out of the interaction waits.
+  beforeAll(async () => {
+    await import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte");
+  }, 30_000);
 
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
@@ -118,6 +124,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -135,6 +144,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -152,6 +164,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -218,6 +233,23 @@ describe("ChatWorkspaceHeader", () => {
     expect(document.querySelector(".project-picker-panel")?.textContent).toContain("Ganbaru");
   });
 
+  it("drops the group crumb for a project outside every group and opens the groups panel from the project crumb", async () => {
+    projectState.store.selectedGroup = null;
+    try {
+      const target = setup(true);
+      expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
+      const projectTrigger = target.querySelector<HTMLButtonElement>("[data-chat-project-trigger]");
+      expect(projectTrigger?.textContent).toContain("Ganbaru");
+
+      projectTrigger?.click();
+      await tick();
+      expect(projectTrigger?.getAttribute("aria-expanded")).toBe("true");
+      expect(document.querySelector(".project-picker-panel")?.textContent).toContain("Work");
+    } finally {
+      projectState.store.selectedGroup = projectState.group;
+    }
+  });
+
   it("leaves Chat synchronization to the workspace project observer", async () => {
     const chat = getChat();
     const syncProjectSelection = vi.spyOn(chat, "syncProjectSelection");
@@ -250,6 +282,41 @@ describe("ChatWorkspaceHeader", () => {
     expect(collapsed.querySelector("[data-chat-context-chevron]")?.closest("button")).toBe(collapsed.querySelector("[data-chat-channel-trigger]"));
     expect(collapsed.querySelectorAll("[data-chat-context-chevron]")).toHaveLength(1);
     expect(collapsed.querySelector("[data-chat-new-channel-button]")).not.toBeNull();
+  });
+
+  it("marks a private or held channel with a lock and a readable label, and a project channel with neither", () => {
+    const project = setup(true);
+    expect(project.querySelector("[data-chat-channel-audience]")).toBeNull();
+
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "private" } : entry);
+    const privateHeader = setup(true);
+    expect(privateHeader.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "held" } : entry);
+    const held = setup(true);
+    expect(held.querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+  });
+
+  it("titles a direct conversation with the other person's name and leaves out the channel controls", () => {
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    const desktop = setup(true);
+    expect(desktop.querySelector("[data-chat-direct-title]")?.textContent).toBe("Bob");
+    expect(desktop.querySelector("[data-chat-channel-trigger]")).toBeNull();
+    expect(desktop.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+
+    const mobile = setup(true, false, false, true);
+    expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
+    expect(mobile.querySelector("[data-mobile-channel-name]")).toBeNull();
+  });
+
+  it("says when a direct conversation's messages do not reach the other person yet", () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true } });
+    expect(setup(true).querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+
+    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true });
+    expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
   });
 
   it("opens the selected channel's members panel from the avatar stack", async () => {
@@ -299,6 +366,18 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     expect(channelPicker?.querySelectorAll("[data-chat-channel-option]")).toHaveLength(1);
     expect(channelPicker?.querySelector("[data-chat-channel-option]")?.textContent).toContain("design");
+  });
+
+  it("leaves a private channel out of the project's channel navigator", async () => {
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-design" ? { ...entry, audience: "private" } : entry);
+    const target = setup(false);
+    (target.querySelector("[data-chat-channel-trigger]") as HTMLButtonElement | null)?.click();
+    await tick();
+
+    const options = [...document.querySelectorAll("[data-chat-channel-picker] [data-chat-channel-option]")];
+    expect(options).toHaveLength(1);
+    expect(options[0]?.textContent).toContain("general");
   });
 
   it("cascades from a hovered project to that project's channels", async () => {
@@ -366,6 +445,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(switchers).toHaveLength(1);
     expect(switchers[0].textContent).toContain("Ganbaru");
     expect(switchers[0].textContent).not.toContain("general");
+    expect(target.querySelector("[data-mobile-channel-name]")?.textContent).toBe("#general");
     expect(target.querySelector("[data-chat-channel-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-project-trigger]")).toBeNull();
@@ -381,6 +461,7 @@ describe("ChatWorkspaceHeader", () => {
     const target = setup(true, false, false, true);
 
     expect(target.querySelector("[data-mobile-context-switcher]")?.textContent).toContain("Ganbaru");
+    expect(target.querySelector("[data-mobile-channel-name]")).toBeNull();
   });
 
   it("opens the mobile channel list from the channel action row", () => {
@@ -426,6 +507,22 @@ describe("ChatWorkspaceHeader", () => {
     const header = target.querySelector("[data-chat-workspace-header]");
     expect(header?.querySelector("[data-chat-rail-button]")).not.toBeNull();
     expect(header?.querySelector("[data-test-view-switcher]")).not.toBeNull();
+  });
+
+  it("leaves a failed folder open behind when another working folder is selected", async () => {
+    const chat = getChat();
+    const [managed] = chat.workingFolders;
+    if (!managed) throw new Error("The managed working folder fixture is missing");
+    chat.workingFolders = [managed, { ...managed, workingFolder: { ...managed.workingFolder, id: "other" } }];
+    vi.spyOn(chat, "openWorkingFolder").mockRejectedValue(new Error("No file manager"));
+    const target = setup(true);
+
+    target.querySelector<HTMLButtonElement>("button[aria-label='Open working folder']")?.click();
+    await vi.waitFor(() => expect(target.querySelector(".header-action-error")).not.toBeNull());
+    chat.selectedWorkingFolderId = "other";
+    await tick();
+
+    expect(target.querySelector(".header-action-error")).toBeNull();
   });
 
 });

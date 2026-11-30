@@ -1,5 +1,5 @@
 import type { ChatChannelRead } from "../contracts";
-import { CHAT_WORK_ASSIGNMENT_STATES } from "../contracts";
+import { CHAT_CHANNEL_AUDIENCES, CHAT_WORK_ASSIGNMENT_STATES } from "../contracts";
 import { parseChatConversationMembership } from "./organizational";
 import {
   readArray,
@@ -25,6 +25,8 @@ export function parseChatChannel(value: unknown, label = "Chat channel"): ChatCh
     memberships: readArray(record.memberships, `${label}.memberships`, parseChatConversationMembership),
     messageCount: readNonNegativeSafeInteger(record.messageCount, `${label}.messageCount`),
     unreadCount: readNonNegativeSafeInteger(record.unreadCount, `${label}.unreadCount`),
+    unreadReplyCount: readNonNegativeSafeInteger(record.unreadReplyCount, `${label}.unreadReplyCount`),
+    unseenFailure: readBoolean(record.unseenFailure, `${label}.unseenFailure`),
     latestPreview: readNullable(record.latestPreview, `${label}.latestPreview`, readString),
     lastActivityAt: readUtcTimestamp(record.lastActivityAt, `${label}.lastActivityAt`),
     attentionState: readNullable(
@@ -36,6 +38,7 @@ export function parseChatChannel(value: unknown, label = "Chat channel"): ChatCh
     archivedAt: readNullable(record.archivedAt, `${label}.archivedAt`, readUtcTimestamp),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     updatedAt: readUtcTimestamp(record.updatedAt, `${label}.updatedAt`),
+    audience: readEnum(record.audience, CHAT_CHANNEL_AUDIENCES, `${label}.audience`),
   };
 }
 

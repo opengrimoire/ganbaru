@@ -2,13 +2,15 @@
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Monitor from "@lucide/svelte/icons/monitor";
-  import ScanLine from "@lucide/svelte/icons/scan-line";
+  import Server from "@lucide/svelte/icons/server";
   import Settings from "@lucide/svelte/icons/settings";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import { onMount, untrack } from "svelte";
+  import { getSyncServerStatus, type SyncServerView } from "$lib/api/sync";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { cn } from "$lib/utils";
   import {
     cancelDesktopBundleReceive,
     createPairingInvitation,
@@ -32,6 +34,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import SyncRecoveryKitSetup from "$lib/components/sync/SyncRecoveryKitSetup.svelte";
+  import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
     formatHandoffError,
@@ -39,10 +42,21 @@
     hasNewLinkedDevice,
   } from "$lib/vault/handoff-workflow";
   import EnrollmentApproval from "./EnrollmentApproval.svelte";
-  import EnrollmentCodeWaiting from "./EnrollmentCodeWaiting.svelte";
-  import MobilePairingScanner from "./MobilePairingScanner.svelte";
+  import LinkedDeviceSuccess from "./LinkedDeviceSuccess.svelte";
+  import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
+  import NumberedStep, { stepCenteredBlockClass } from "$lib/components/ui/NumberedStep.svelte";
+  import ConnectSteps, { type ConnectSource } from "./ConnectSteps.svelte";
+  import SettingsPath from "$lib/components/settings/SettingsPath.svelte";
+  import {
+    handoffBusy,
+    handoffInviting,
+    initialHandoffActivity,
+    transitionHandoffActivity,
+    type HandoffAction,
+    type HandoffActivity,
+    type HandoffConfirmation,
+  } from "./handoff-flow";
 
-  type BusyAction = "status" | "invite" | "network" | "pair" | "approval" | "bootstrap" | "unlink" | "recover" | "linkFolder";
 
   /** How long onboarding waits for an approved device to appear before it shows a new code. */
   const APPROVED_ENROLLMENT_SETTLE_ATTEMPTS = 20;
@@ -70,19 +84,35 @@
 
   const { t } = getLocalization();
   const desktopQrAvailable = __GANBARU_BUILD_PLATFORM__ !== "android";
-  const developmentLinuxBuild = import.meta.env.DEV && __GANBARU_BUILD_PLATFORM__ === "linux";
+  /** The QR code view, loaded with the onboarding so the code arrives with its panel instead of after it. */
+  let PairingQrCode = $state<typeof import("./PairingQrCode.svelte").default | null>(null);
+  /** Whether the onboarding still waits for the QR code view, so the phone steps appear with their code. */
+  let qrViewLoading = $state(untrack(() => presentation === "onboarding" && platform === "desktop" && desktopQrAvailable));
   let status = $state<PairingStatus | null>(
     untrack(() => initialStatus ?? getCachedPairingStatus() ?? null),
   );
+  /** The vault's server, listed with the devices in the sync control. */
+  let server = $state<SyncServerView | null>(null);
   let invitation = $state<PairingInvitation | null>(untrack(() => initialInvitation));
   let deviceIdsAtInvitation = new Set(
     untrack(() => status?.devices.map((device) => device.deviceId) ?? []),
   );
-  let scanning = $state(false);
   let codeDialogVisible = $state(false);
+  /** Whether the phone steps show the pairing QR code or its text code to paste on the phone. */
+  let phoneCodeView = $state<"qr" | "code">("qr");
+  /**
+   * Where this device gets a vault: on desktop a phone can scan this computer's code, while a phone
+   * always joins another computer or a server, since two phones cannot link directly.
+   */
+  let onboardingSource = $state<"phone" | ConnectSource>(untrack(() => platform === "android" ? "computer" : "phone"));
+  let onboardingServerBusy = $state(false);
+  let onboardingSteps = $state<{ focusField: () => Promise<void> } | null>(null);
   let qrDialogVisible = $state(false);
-  let scannerVersion = $state(0);
-  let busy = $state<BusyAction | null>(untrack(() => status ? null : "status"));
+  let activity = $state<HandoffActivity>(untrack(() => initialHandoffActivity(status !== null)));
+  let activityRequest = 0;
+  const busy = $derived(handoffBusy(activity));
+  /** Whether a pairing invitation is being created, even while another action runs beside it. */
+  const inviting = $derived(handoffInviting(activity));
   let statusRefreshing = false;
   let notice = $state<string | null>(null);
   let error = $state<string | null>(null);
@@ -90,8 +120,7 @@
   let networkError = $state<string | null>(null);
   let approvalError = $state<string | null>(null);
   let enrollmentCode = $state<string | null>(null);
-  let confirmation = $state<"network" | "networkRevoke" | "unlink" | "recover" | "firstCopy" | null>(null);
-  let unlinkDeviceId = $state<string | null>(null);
+  let confirmation = $state<HandoffConfirmation | null>(null);
   /** The folder chosen for the first copy of the linked vault on this computer; null uses the default. */
   let linkFolder = $state<string | null>(null);
   let networkAccess = $state<DesktopNetworkAccess | null>(
@@ -107,11 +136,25 @@
   );
 
   const buttonClass =
-    "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-border px-3 text-[0.8rem] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-55";
+    "inline-flex min-h-[max(2rem,var(--control-height))] items-center justify-center gap-1.5 rounded-md border border-border px-3 text-[0.8rem] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-55";
   const primaryButtonClass = `${buttonClass} border-primary bg-primary text-primary-foreground hover:bg-primary/90`;
   const controlButtonClass = $derived(
     `flex min-w-0 w-full items-center justify-between gap-4 overflow-hidden px-3 text-left text-sm transition-colors ${platform === "android" ? "min-h-12 active:bg-accent" : "py-1.5 hover:bg-accent"} disabled:cursor-not-allowed disabled:text-muted-foreground/50`,
   );
+  const onboardingSources = $derived<{ id: "phone" | ConnectSource; label: string; lead?: string }[]>(
+    platform === "android"
+      ? [
+          { id: "computer", label: t("vaultHandoff.connectTabs.phoneComputer") },
+          { id: "server", label: t("vaultHandoff.connectTabs.phoneServer"), lead: t("vaultHandoff.connectTabs.phoneServerLead") },
+        ]
+      : [
+          { id: "phone", label: t("vaultHandoff.connectTabs.phone") },
+          { id: "computer", label: t("vaultHandoff.connectTabs.computer") },
+          { id: "server", label: t("vaultHandoff.connectTabs.server") },
+        ],
+  );
+  /** Whether a connection is running, which keeps the onboarding on its current source. */
+  const onboardingConnectBusy = $derived(busy === "status" || busy === "pair" || onboardingServerBusy);
   const desktopNetworkAccessSetting = $derived(
     presentation === "settings"
       && platform === "desktop"
@@ -126,6 +169,13 @@
       || networkAccess?.state === "granted"
       || networkAccess?.state === "notRequired",
   );
+  /** Whether this desktop must allow phone connections through the firewall before another device can link. */
+  const networkAccessBlocksLinking = $derived(
+    desktopNetworkAccessSetting
+      && (networkAccess?.state === "authorizationRequired" || networkAccess?.state === "networkConfirmationRequired"),
+  );
+  /** Bumped to replay the flash on the Local network access setting, which re-creates the row. */
+  let networkFlash = $state(0);
   const networkAccessDescription = $derived(
     networkAccess?.state === "notRequired"
       ? t("vaultHandoff.networkAccessNotRequired")
@@ -142,15 +192,42 @@
   );
   /** A linked device whose copy is ready can keep it as a vault of its own. */
   const recoverAvailable = $derived(status?.replicaReady === true && isCoordinatorClient);
+  /** Whether the phone steps still show their loader instead of the steps or an error. */
+  const phoneStepsLoading = $derived(
+    !status?.pendingEnrollment && !(invitation && !qrViewLoading) && error === null,
+  );
   /** Failures that replace the content they block render in that place instead of the trailing error line. */
   const errorShownInPlace = $derived(
     error !== null
       && (!status
-        || (!status.linked && platform === "desktop" && presentation === "onboarding" && !invitation)),
+        || (!status.linked && platform === "desktop" && presentation === "onboarding" && !invitation)
+        || (status.linked && presentation === "onboarding" && bootstrapReplicaOnLink && !status.replicaReady)),
   );
 
   function fail(cause: unknown): void {
     error = formatHandoffError(cause, t);
+  }
+
+  /** Marks `kind` as running and returns the request its end must name. */
+  function startHandoffAction(kind: HandoffAction): number {
+    const request = ++activityRequest;
+    activity = transitionHandoffActivity(activity, { type: "actionStarted", kind, request });
+    return request;
+  }
+
+  function finishHandoffAction(request: number): void {
+    activity = transitionHandoffActivity(activity, { type: "actionFinished", request });
+  }
+
+  /** Marks a pairing invitation as being created and returns the request its end must name. */
+  function startHandoffInvite(): number {
+    const request = ++activityRequest;
+    activity = transitionHandoffActivity(activity, { type: "inviteStarted", request });
+    return request;
+  }
+
+  function finishHandoffInvite(request: number): void {
+    activity = transitionHandoffActivity(activity, { type: "inviteFinished", request });
   }
 
   function applyNetworkAccess(next: DesktopNetworkAccess): void {
@@ -171,7 +248,7 @@
     if (presentation === "settings" && platform === "desktop") {
       if (next.pendingEnrollment) {
         qrDialogVisible = true;
-      } else if (qrDialogVisible && !invitation && busy !== "invite" && !error) {
+      } else if (qrDialogVisible && !invitation && !inviting && !error) {
         // A dialog opened only for a request that ended without an answer has nothing left to show.
         qrDialogVisible = false;
       }
@@ -184,7 +261,7 @@
   async function respondToPendingEnrollment(approve: boolean): Promise<void> {
     const pending = status?.pendingEnrollment;
     if (!pending || busy !== null) return;
-    busy = "approval";
+    const started = startHandoffAction("approval");
     error = null;
     approvalError = null;
     notice = null;
@@ -195,7 +272,7 @@
     } catch (cause) {
       approvalError = formatHandoffError(cause, t);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
     if (answered && !approve) {
       invitation = null;
@@ -245,7 +322,7 @@
     if (statusRefreshing) return;
     statusRefreshing = true;
     const showLoadingState = status === null;
-    if (showLoadingState) busy = "status";
+    const started = showLoadingState ? startHandoffAction("status") : null;
     error = null;
     try {
       await loadStatus();
@@ -253,12 +330,12 @@
       fail(cause);
     } finally {
       statusRefreshing = false;
-      if (showLoadingState) busy = null;
+      if (started !== null) finishHandoffAction(started);
     }
   }
 
   async function showInvitation(): Promise<void> {
-    busy = "invite";
+    const started = startHandoffInvite();
     error = null;
     notice = null;
     approvalError = null;
@@ -272,20 +349,28 @@
     } catch (cause) {
       fail(cause);
     } finally {
-      busy = null;
+      finishHandoffInvite(started);
     }
   }
 
+  /**
+   * Opens the pairing QR code, or flashes the Local network access setting when the firewall would keep the other
+   * device out, since the code cannot work until that is allowed.
+   */
   function openInvitationDialog(): void {
+    if (networkAccessBlocksLinking) {
+      networkFlash += 1;
+      return;
+    }
     qrDialogVisible = true;
-    if (busy === "invite") return;
+    if (inviting) return;
     invitation = null;
     error = null;
     void showInvitation();
   }
 
   async function updateNetworkAccess(grant: boolean): Promise<void> {
-    busy = "network";
+    const started = startHandoffAction("network");
     error = null;
     networkError = null;
     notice = null;
@@ -299,7 +384,7 @@
     } catch (cause) {
       networkError = formatHandoffError(cause, t);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
@@ -314,54 +399,70 @@
   }
 
   function setNetworkAccess(enabled: boolean): void {
-    if (enabled) confirmation = "network";
-    else confirmation = "networkRevoke";
+    if (enabled) confirmation = { kind: "network" };
+    else confirmation = { kind: "networkRevoke" };
+  }
+
+  /** Shows `next` below the onboarding title, focusing its code field unless the keyboard chose it from the tabs. */
+  function chooseOnboardingSource(next: "phone" | ConnectSource, fromKeyboard: boolean): void {
+    if (onboardingConnectBusy) return;
+    onboardingSource = next;
+    codeError = null;
+    if (!fromKeyboard && next !== "phone") void onboardingSteps?.focusField();
   }
 
   async function acceptInvitation(encoded: string): Promise<void> {
-    const fromCodeDialog = platform === "desktop" && codeDialogVisible;
-    busy = "pair";
+    const started = startHandoffAction("pair");
     error = null;
     codeError = null;
     notice = null;
+    let linked: PairingStatus | null = null;
     try {
       const deviceLabel = await readSuggestedDeviceLabel();
       enrollmentCode = await readEnrollmentCode(encoded);
       await enrollWithDesktop(encoded, deviceLabel);
-      scanning = false;
-      const next = await loadStatus();
-      if (
-        platform === "android"
-        && presentation === "onboarding"
-        && bootstrapReplicaOnLink
-        && !next.replicaReady
-      ) {
-        const outcome = await requestVaultBootstrap();
-        if (outcome.inProgress) throw new Error("initial linked vault activation is already running");
-        await loadStatus();
-      }
+      linked = await loadStatus();
       codeDialogVisible = false;
       codeError = null;
     } catch (cause) {
-      if (fromCodeDialog) {
-        codeError = formatPairingCodeError(cause, t);
-      } else {
-        fail(cause);
-        if (platform === "android") {
-          scannerVersion += 1;
-          scanning = true;
-        }
-      }
+      codeError = formatPairingCodeError(cause, t);
     } finally {
       enrollmentCode = null;
-      busy = null;
+      finishHandoffAction(started);
+    }
+    if (linked && needsLinkedVaultCopy(linked)) await copyLinkedVault();
+  }
+
+  /** Whether this phone is linked during onboarding but still waits for its first copy of the vault. */
+  function needsLinkedVaultCopy(current: PairingStatus): boolean {
+    return platform === "android"
+      && presentation === "onboarding"
+      && bootstrapReplicaOnLink
+      && current.linked
+      && !current.replicaReady;
+  }
+
+  /**
+   * Copies the linked vault onto this phone during onboarding. A failure shows in place of the loader with a retry, and a
+   * copy that is already running is left to the status poll.
+   */
+  async function copyLinkedVault(): Promise<void> {
+    const started = startHandoffAction("bootstrap");
+    error = null;
+    try {
+      const outcome = await requestVaultBootstrap();
+      if (!outcome.inProgress) await loadStatus();
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      finishHandoffAction(started);
     }
   }
 
   /** Copies the linked vault to this device for the first time. */
   async function copyFirst(): Promise<void> {
     confirmation = null;
-    busy = "bootstrap";
+    const started = startHandoffAction("bootstrap");
     error = null;
     notice = null;
     try {
@@ -376,31 +477,29 @@
     } catch (cause) {
       fail(cause);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
-  async function unlink(): Promise<void> {
+  async function unlink(deviceId: string): Promise<void> {
     confirmation = null;
-    busy = "unlink";
+    const started = startHandoffAction("unlink");
     error = null;
     try {
-      if (!unlinkDeviceId) throw new Error("Linked device identity is unavailable");
-      await unlinkVaultDevice(unlinkDeviceId);
+      await unlinkVaultDevice(deviceId);
       await loadStatus();
       invitation = null;
       notice = t("vaultHandoff.unlinked");
     } catch (cause) {
       fail(cause);
     } finally {
-      unlinkDeviceId = null;
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
   async function recover(): Promise<void> {
     confirmation = null;
-    busy = "recover";
+    const started = startHandoffAction("recover");
     error = null;
     try {
       await recoverLocalVaultCopy();
@@ -410,7 +509,7 @@
     } catch (cause) {
       fail(cause);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
@@ -428,12 +527,12 @@
       void cancelReceive();
       return;
     }
-    confirmation = "firstCopy";
+    confirmation = { kind: "firstCopy" };
   }
 
   /** Lets the user choose an empty folder for the first copy of the linked vault on this computer. */
   async function chooseLinkFolder(): Promise<void> {
-    busy = "linkFolder";
+    const started = startHandoffAction("linkFolder");
     error = null;
     try {
       const chosen = await pickLinkFolder();
@@ -441,12 +540,12 @@
     } catch (cause) {
       fail(cause);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
   async function useDefaultLinkFolder(): Promise<void> {
-    busy = "linkFolder";
+    const started = startHandoffAction("linkFolder");
     error = null;
     try {
       await resetLinkFolder();
@@ -454,7 +553,7 @@
     } catch (cause) {
       fail(cause);
     } finally {
-      busy = null;
+      finishHandoffAction(started);
     }
   }
 
@@ -466,14 +565,35 @@
     if (outcome.activated) onActivated?.();
   }
 
+  /** Reads the vault's server for the sync control; without it the control lists devices only. */
+  async function loadServer(): Promise<void> {
+    try {
+      server = await getSyncServerStatus();
+    } catch (cause: unknown) {
+      console.warn("sync server status could not be loaded", cause);
+    }
+  }
+
+  async function loadQrCode(): Promise<void> {
+    try {
+      PairingQrCode = (await import("./PairingQrCode.svelte")).default;
+    } catch (cause: unknown) {
+      console.warn("the pairing QR code view could not be loaded", cause);
+    } finally {
+      qrViewLoading = false;
+    }
+  }
+
   onMount(() => {
+    if (presentation === "control") void loadServer();
+    if (presentation === "onboarding" && platform === "desktop" && desktopQrAvailable) void loadQrCode();
     const prepareOnboarding = (): void => {
-      if (presentation !== "onboarding" || status?.linked) return;
-      if (platform === "desktop") {
-        if (!invitation) void showInvitation();
-      } else {
-        scanning = true;
+      if (status && needsLinkedVaultCopy(status) && busy === null) {
+        void copyLinkedVault();
+        return;
       }
+      if (presentation !== "onboarding" || status?.linked || platform !== "desktop") return;
+      if (!invitation) void showInvitation();
     };
     if (status) {
       onStatusChange?.(status);
@@ -509,34 +629,145 @@
   </div>
 {/snippet}
 
-<section class={presentation === "control" ? "" : "flex flex-col gap-4"}>
-  {#if presentation === "onboarding" && platform === "desktop"}
-    <div class="space-y-2 text-center">
-      <h1 class="text-2xl font-semibold leading-tight text-foreground min-[560px]:text-3xl">
-        {t("vaultHandoff.desktopOnboardingTitle")}
-      </h1>
-      {#if status?.linked !== true}
-        <button
-          type="button"
-          class="text-sm text-muted-foreground hover:text-foreground disabled:opacity-55"
-          disabled={busy !== null}
-          onclick={() => { codeDialogVisible = true; error = null; codeError = null; }}
-        >
-          {t("vaultHandoff.linkThisComputer")}
-        </button>
+{#snippet phonePanel(current: PairingStatus)}
+  {#if desktopQrAvailable && (current.pendingEnrollment || (invitation && !qrViewLoading))}
+    <!-- The same numbered steps as the other sources, with the firewall step first when this computer needs it. -->
+    <div class="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-4">
+      {#if current.pendingEnrollment}
+        <EnrollmentApproval
+          pending={current.pendingEnrollment}
+          busy={busy === "approval"}
+          onRespond={(approve) => void respondToPendingEnrollment(approve)}
+        />
+      {:else if invitation}
+        {@const offset = networkStepsVisible ? 1 : 0}
+        {@const total = 3 + offset}
+        <ol class="flex w-full flex-col">
+          {#if networkStepsVisible}
+            <NumberedStep number={1} {total}>
+              <div class="flex min-w-0 flex-1 flex-col items-start gap-2 pt-0.5 pb-4">
+                <p class="text-sm leading-5 text-foreground">{t("vaultHandoff.networkAccessDescription")}</p>
+                {#if networkAccess?.state === "authorizationRequired" || networkAccess?.state === "networkConfirmationRequired"}
+                  <button
+                    type="button"
+                    class={`${buttonClass} bg-background`}
+                    disabled={busy !== null}
+                    onclick={() => { confirmation = { kind: "network" }; }}
+                  >
+                    {#if busy === "network"}<LoaderCircle size={14} class="animate-spin" />{/if}
+                    {t("vaultHandoff.allowNetworkAccess")}
+                  </button>
+                {:else if networkAccess?.state === "granted" || networkAccess?.state === "notRequired"}
+                  <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("vaultHandoff.networkAccessGranted")}</p>
+                {:else if networkAccess?.state === "manualActionRequired"}
+                  <Notice class="text-[0.8rem] leading-5" tone="warning" copy={false} message={t("vaultHandoff.networkAccessManual")} />
+                {/if}
+                {#if networkError}
+                  <Notice class="text-[0.8rem] leading-5" message={networkError} />
+                {/if}
+              </div>
+            </NumberedStep>
+          {/if}
+          <NumberedStep number={1 + offset} {total}>
+            <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">{t("vaultHandoff.phoneSteps.install")}</p>
+          </NumberedStep>
+          <NumberedStep number={2 + offset} {total}>
+            <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
+              {t("vaultHandoff.computerSteps.goTo")}
+              <SettingsPath trail={[t("settings.section.data"), t("vaultHandoff.heading")]} />
+            </p>
+          </NumberedStep>
+          <NumberedStep number={3 + offset} {total}>
+            <div class="min-w-0 flex-1 pt-0.5">
+              <!-- The phone scans the QR code or pastes the text code, so the step names both as tabs, as the phone's own last step does. -->
+              <p class="text-sm leading-5 text-foreground">
+                <ConnectSourceTabs
+                  sources={[
+                    { id: "qr", label: t("vaultHandoff.codeMode.scan") },
+                    { id: "code", label: t("vaultHandoff.codeMode.paste") },
+                  ]}
+                  active={phoneCodeView}
+                  idPrefix="phone-code-mode"
+                  panelId="phone-code-view"
+                  onChoose={(view) => { phoneCodeView = view; }}
+                />
+                {t("vaultHandoff.codeMode.pairingCode")}
+              </p>
+              {#if PairingQrCode}
+                <div
+                  id="phone-code-view"
+                  role="tabpanel"
+                  aria-labelledby={`phone-code-mode-${phoneCodeView}`}
+                  class={cn("mt-4", stepCenteredBlockClass)}
+                >
+                  <div class="w-full max-w-72">
+                    <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
+                  </div>
+                </div>
+              {/if}
+            </div>
+          </NumberedStep>
+        </ol>
+      {/if}
+      {#if approvalError}
+        <Notice class="w-full max-w-88 justify-center text-[0.8rem] leading-5" message={approvalError} />
       {/if}
     </div>
+  {:else if error}
+    <div class="flex min-h-56">
+      <Notice
+        layout="fill"
+        class="text-sm"
+        message={error}
+        retryLabel={t("vaultHandoff.retry")}
+        onRetry={() => (busy !== null ? undefined : showInvitation())}
+      />
+    </div>
+  {:else}
+    {@render onboardingLoader()}
+  {/if}
+{/snippet}
+
+<section class={presentation === "control" ? "" : "flex flex-col gap-4"}>
+  {#snippet connectSourceTabs()}
+    <ConnectSourceTabs
+      sources={onboardingSources}
+      active={onboardingSource}
+      disabled={onboardingConnectBusy}
+      idPrefix="onboarding-connect-tab"
+      panelId="onboarding-connect-panel"
+      onChoose={chooseOnboardingSource}
+    />
+  {/snippet}
+  {#if presentation === "onboarding" && status?.linked !== true}
+    <!-- A narrower, balanced title wraps into two even lines instead of one line twice as wide as the panel below it. -->
+    <h1 class="mx-auto mb-2 max-w-2xl text-center text-2xl leading-snug font-semibold text-balance text-foreground min-[560px]:text-3xl">
+      {#if platform === "android"}
+        <!-- The phone title ends its first line on the possessive, so both sources share the second line. -->
+        <span class="block">{t("vaultHandoff.connectTitleYour")}</span>
+      {:else}
+        {t("vaultHandoff.connectTitle")}
+      {/if}
+      {@render connectSourceTabs()}
+    </h1>
   {/if}
   {#if presentation === "settings"}
     <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("vaultHandoff.heading")}</h2>
     {#if desktopNetworkAccessSetting}
-      <SwitchField
-        label={t("vaultHandoff.networkAccessHeading")}
-        description={networkAccessDescription}
-        checked={networkAccessEnabled}
-        disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
-        onChange={setNetworkAccess}
-      />
+      {#key networkFlash}
+        <div class={cn("rounded-md", networkFlash > 0 && "attention-flash")}>
+          <SwitchField
+            label={t("vaultHandoff.networkAccessHeading")}
+            description={networkAccessDescription}
+            checked={networkAccessEnabled}
+            disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
+            onChange={setNetworkAccess}
+          />
+        </div>
+      {/key}
+      {#if networkError}
+        <Notice class="px-1 text-[0.8rem] leading-5" message={networkError} />
+      {/if}
     {/if}
   {/if}
 
@@ -561,13 +792,36 @@
     {/if}
     {#if presentation === "onboarding" && status.linked}
       {#if bootstrapReplicaOnLink && !status.replicaReady}
-        {@render onboardingLoader()}
+        {#if error && busy === null}
+          <div class="flex min-h-56">
+            <Notice
+              layout="fill"
+              class="text-sm"
+              message={error}
+              retryLabel={t("vaultHandoff.retry")}
+              onRetry={() => (busy !== null ? undefined : copyLinkedVault())}
+            />
+          </div>
+        {:else}
+          {@render onboardingLoader()}
+        {/if}
       {:else}
-        <p class="text-center text-base font-medium leading-6 text-foreground">
-          {t("vaultHandoff.linkedSuccessfully", status.peerLabel ?? t("vaultHandoff.desktopDevice"))}
-        </p>
+        <LinkedDeviceSuccess
+          device={status.peerLabel ?? t(platform === "android" ? "vaultHandoff.desktopDevice" : "vaultHandoff.androidDevice")}
+        />
       {/if}
     {:else}
+      {#if presentation === "control" && server}
+        <div class={`flex w-full min-w-0 items-center gap-2 px-3 ${platform === "android" ? "min-h-12" : "py-1.5"}`}>
+          <Server size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
+          <div class="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden whitespace-nowrap">
+            <div class="min-w-0 truncate text-sm text-foreground">
+              {server.mode === "anchor" ? t("vaultHandoff.anchorServer") : t("vaultHandoff.relayServer")}
+            </div>
+            <span class="shrink-0 text-sm text-foreground">{t("vaultHandoff.linkedLabel")}</span>
+          </div>
+        </div>
+      {/if}
       {#if status.devices.length > 0 && presentation !== "onboarding"}
         {#each status.devices as device (device.deviceId)}
           <div class={presentation === "control"
@@ -589,7 +843,7 @@
                 type="button"
                 class={buttonClass}
                 disabled={controlsBusy}
-                onclick={() => { unlinkDeviceId = device.deviceId; confirmation = "unlink"; }}
+                onclick={() => { confirmation = { kind: "unlink", deviceId: device.deviceId }; }}
               >
                 {t("vaultHandoff.unlink")}
               </button>
@@ -598,17 +852,11 @@
         {/each}
       {:else}
         {#if presentation === "control"}
-          <div class={`flex w-full min-w-0 items-center justify-between gap-3 px-3 text-sm text-muted-foreground ${platform === "android" ? "min-h-12" : "h-8"}`}>
-            <span class="min-w-0 truncate">{t("vaultHandoff.notLinked")}</span>
-            <button
-              type="button"
-              class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              aria-label={t("settings.section.data")}
-              onclick={() => onOpenDataSettings?.()}
-            >
-              <Settings size={14} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          </div>
+          {#if !server}
+            <div class={`flex w-full min-w-0 items-center px-3 text-sm text-muted-foreground ${platform === "android" ? "min-h-12" : "h-8"}`}>
+              <span class="min-w-0 truncate">{t("vaultHandoff.notLinked")}</span>
+            </div>
+          {/if}
         {:else if presentation !== "onboarding"}
           <p class="px-1 py-1 text-[0.866667rem] text-muted-foreground">{t("vaultHandoff.notLinked")}</p>
         {/if}
@@ -626,106 +874,47 @@
           </button>
         {/if}
       </div>
-    {:else if !status.linked && platform === "desktop" && presentation === "onboarding" && !invitation && !status.pendingEnrollment}
-      {#if error}
-        <div class="flex min-h-56">
-          <Notice
-            layout="fill"
-            class="text-sm"
-            message={error}
-            retryLabel={t("vaultHandoff.retry")}
-            onRetry={() => (busy !== null ? undefined : showInvitation())}
-          />
-        </div>
-      {:else}
-        {@render onboardingLoader()}
+    {:else if !status.linked && platform === "desktop" && presentation === "onboarding"}
+      <ConnectSteps
+        bind:this={onboardingSteps}
+        bind:serverBusy={onboardingServerBusy}
+        source={onboardingSource === "phone" ? null : onboardingSource}
+        busy={busy === "pair"}
+        {enrollmentCode}
+        error={codeError}
+        loading={onboardingSource === "phone" && phoneStepsLoading}
+        startOnEmptyServer
+        panelId="onboarding-connect-panel"
+        labelledBy={`onboarding-connect-tab-${onboardingSource}`}
+        onSubmit={(code) => void acceptInvitation(code)}
+        onEdit={() => { codeError = null; }}
+        onServerActivated={() => onActivated?.()}
+      >
+        {@render phonePanel(status)}
+      </ConnectSteps>
+    {:else if !status.linked && platform === "android" && presentation !== "control"}
+      <!-- A phone links only to a computer or a server, so it has no QR code of its own to show. -->
+      {#if presentation === "settings"}
+        <p class="px-1 text-[0.866667rem] leading-6 text-foreground">
+          {t("vaultHandoff.connectTitleYour")}
+          {@render connectSourceTabs()}
+        </p>
       {/if}
-    {:else if !status.linked && platform === "android"}
-      {#if enrollmentCode}
-        <EnrollmentCodeWaiting code={enrollmentCode} />
-      {:else if scanning}
-        {#key scannerVersion}
-          <MobilePairingScanner
-            disabled={busy !== null}
-            onInvitation={acceptInvitation}
-            onError={(cause) => { fail(cause); scanning = false; }}
-          />
-        {/key}
-      {:else}
-        <button type="button" class={primaryButtonClass} disabled={busy !== null} onclick={() => { scanning = true; error = null; }}>
-          <ScanLine size={14} strokeWidth={2} aria-hidden="true" />
-          {t("vaultHandoff.linkToDesktop")}
-        </button>
-      {/if}
-    {/if}
-
-    {#if desktopQrAvailable && platform === "desktop" && (invitation || status.pendingEnrollment) && presentation === "onboarding"}
-      <div class={networkStepsVisible
-        ? "grid items-start gap-7 min-[800px]:grid-cols-2 min-[800px]:gap-10"
-        : "flex flex-col items-center gap-4"}>
-        {#if networkStepsVisible}
-          <div class="flex flex-col items-center gap-3 px-1 text-center">
-            <div class="space-y-1">
-              <p class="text-base font-semibold text-foreground">
-                {t("vaultHandoff.stepOne")}
-              </p>
-              <p class="mx-auto max-w-88 text-sm leading-6 text-muted-foreground">
-                {t("vaultHandoff.networkAccessDescription")}
-              </p>
-            </div>
-            {#if networkAccess?.state === "authorizationRequired" || networkAccess?.state === "networkConfirmationRequired" || (developmentLinuxBuild && networkAccess?.state === "manualActionRequired")}
-              <button
-                type="button"
-                class={`${buttonClass} bg-background ${developmentLinuxBuild ? "cursor-not-allowed opacity-55" : ""}`}
-                data-app-tooltip={developmentLinuxBuild ? t("vaultHandoff.networkAccessDevelopmentUnavailable") : undefined}
-                aria-disabled={developmentLinuxBuild}
-                disabled={busy !== null}
-                onclick={() => { if (!developmentLinuxBuild) confirmation = "network"; }}
-              >
-                {#if busy === "network"}<LoaderCircle size={14} class="animate-spin" />{/if}
-                {t("vaultHandoff.allowNetworkAccess")}
-              </button>
-            {:else if networkAccess?.state === "granted" || networkAccess?.state === "notRequired"}
-              <p class="text-[0.8rem] leading-5 text-muted-foreground">
-                {t("vaultHandoff.networkAccessGranted")}
-              </p>
-            {:else if networkAccess?.state === "manualActionRequired"}
-              <Notice class="text-[0.8rem] leading-5" tone="warning" copy={false} message={t("vaultHandoff.networkAccessManual")} />
-            {/if}
-            {#if networkError}
-              <Notice class="w-full max-w-88 justify-center text-[0.8rem] leading-5" message={networkError} />
-            {/if}
-          </div>
-        {/if}
-
-        <div class="flex min-w-0 flex-col items-center gap-4">
-          {#if status.pendingEnrollment}
-            <EnrollmentApproval
-              pending={status.pendingEnrollment}
-              busy={busy === "approval"}
-              onRespond={(approve) => void respondToPendingEnrollment(approve)}
-            />
-          {:else if invitation}
-            <div class="space-y-1 px-1 text-center">
-              {#if networkStepsVisible}
-                <p class="text-base font-semibold text-foreground">
-                  {t("vaultHandoff.stepTwo")}
-                </p>
-              {/if}
-              <p class="mx-auto max-w-sm text-sm leading-6 text-muted-foreground">
-                {t("vaultHandoff.desktopOnboardingDescription")}
-              </p>
-            </div>
-            {#await import("./PairingQrCode.svelte") then module}
-              {@const PairingQrCode = module.default}
-              <PairingQrCode {invitation} onExpired={() => void showInvitation()} />
-            {/await}
-          {/if}
-          {#if approvalError}
-            <Notice class="w-full max-w-88 justify-center text-[0.8rem] leading-5" message={approvalError} />
-          {/if}
-        </div>
-      </div>
+      <ConnectSteps
+        bind:this={onboardingSteps}
+        bind:serverBusy={onboardingServerBusy}
+        platform="android"
+        autoScan={presentation === "onboarding"}
+        source={onboardingSource === "phone" ? "computer" : onboardingSource}
+        busy={busy === "pair"}
+        {enrollmentCode}
+        error={codeError}
+        panelId="onboarding-connect-panel"
+        labelledBy={`onboarding-connect-tab-${onboardingSource}`}
+        onSubmit={acceptInvitation}
+        onEdit={() => { codeError = null; }}
+        onServerActivated={() => onActivated?.()}
+      />
     {/if}
 
     {#if presentation === "control" || (status.linked && presentation !== "onboarding")}
@@ -776,7 +965,7 @@
           </button>
         {/if}
         {#if presentation === "settings" && recoverAvailable}
-          <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { confirmation = "recover"; }}>
+          <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { confirmation = { kind: "recover" }; }}>
             {t("vaultHandoff.recover")}
           </button>
         {/if}
@@ -790,19 +979,24 @@
     {/if}
 
     </fieldset>
-    {#if presentation === "settings" && !status.linked}
-      <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
+    {#if presentation === "control" && onOpenDataSettings}
+      <div class="mx-3 my-1.5 border-t border-border"></div>
+      <button type="button" class={`${controlButtonClass} text-muted-foreground hover:text-foreground`} onclick={onOpenDataSettings}>
+        <span class="min-w-0 truncate">{t("vaultHandoff.syncSettings")}</span>
+        <Settings size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
+      </button>
     {/if}
-    {#if presentation === "settings" && status.linked}
+    {#if presentation === "settings" && !status.linked && !status.serverSync}
+      <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
+      {#if platform === "desktop"}
+        <SyncServer {buttonClass} canManage onAdded={() => void refreshStatus()} />
+      {/if}
+    {/if}
+    {#if presentation === "settings" && (status.linked || status.serverSync)}
       <SyncSection
         {buttonClass}
         mobileLayout={platform === "android"}
-        onAllowNetworkAccess={desktopNetworkAccessSetting
-          && !controlsBusy
-          && (networkAccess?.state === "authorizationRequired" || networkAccess?.state === "networkConfirmationRequired")
-          ? () => setNetworkAccess(true)
-          : undefined}
-        onRecoverLocalCopy={recoverAvailable && busy === null ? () => { confirmation = "recover"; } : undefined}
+        onRecoverLocalCopy={recoverAvailable && busy === null ? () => { confirmation = { kind: "recover" }; } : undefined}
         onFreshCopy={isCoordinatorClient && status.replicaReady ? getFreshCopy : undefined}
       />
     {/if}
@@ -889,14 +1083,10 @@
     {@const PairingQrDialog = module.default}
     <PairingQrDialog
       {invitation}
-      {networkAccess}
-      networkBusy={busy === "network"}
-      {networkError}
-      invitationError={busy === "invite" ? null : error}
+      invitationError={inviting ? null : error}
       pendingEnrollment={status?.pendingEnrollment ?? null}
       approvalBusy={busy === "approval"}
       {approvalError}
-      onGrantNetworkAccess={() => { confirmation = "network"; }}
       onRefresh={() => void showInvitation()}
       onRetry={() => showInvitation()}
       onRespondEnrollment={(approve) => void respondToPendingEnrollment(approve)}
@@ -906,20 +1096,21 @@
 {/if}
 
 {#if desktopQrAvailable && platform === "desktop" && codeDialogVisible}
-  {#await import("./PairingCodeDialog.svelte") then module}
-    {@const PairingCodeDialog = module.default}
-    <PairingCodeDialog
+  {#await import("./ConnectDialog.svelte") then module}
+    {@const ConnectDialog = module.default}
+    <ConnectDialog
       busy={busy === "pair"}
       {enrollmentCode}
       error={codeError}
       onSubmit={(code) => void acceptInvitation(code)}
       onEdit={() => { codeError = null; }}
       onClose={() => { if (busy !== "pair") { codeDialogVisible = false; codeError = null; } }}
+      onServerActivated={() => { codeDialogVisible = false; onActivated?.(); }}
     />
   {/await}
 {/if}
 
-{#if confirmation === "network"}
+{#if confirmation?.kind === "network"}
   <ConfirmDialog
     title={t("vaultHandoff.networkAccessConfirmTitle")}
     message={networkAccess?.state === "networkConfirmationRequired"
@@ -931,7 +1122,7 @@
     onConfirm={() => void grantNetworkAccess()}
     onCancel={() => { confirmation = null; }}
   />
-{:else if confirmation === "networkRevoke"}
+{:else if confirmation?.kind === "networkRevoke"}
   <ConfirmDialog
     title={t("vaultHandoff.networkAccessRevokeTitle")}
     message={t("vaultHandoff.networkAccessRevokeMessage")}
@@ -941,16 +1132,17 @@
     onConfirm={() => void revokeNetworkAccess()}
     onCancel={() => { confirmation = null; }}
   />
-{:else if confirmation === "unlink"}
+{:else if confirmation?.kind === "unlink"}
+  {@const deviceId = confirmation.deviceId}
   <ConfirmDialog
     title={t("vaultHandoff.unlinkTitle")}
     message={t("vaultHandoff.unlinkMessage")}
     confirmLabel={t("vaultHandoff.unlink")}
     cancelLabel={t("common.cancel")}
-    onConfirm={() => void unlink()}
-    onCancel={() => { confirmation = null; unlinkDeviceId = null; }}
+    onConfirm={() => void unlink(deviceId)}
+    onCancel={() => { confirmation = null; }}
   />
-{:else if confirmation === "recover"}
+{:else if confirmation?.kind === "recover"}
   <ConfirmDialog
     title={t("vaultHandoff.recoverTitle")}
     message={t("vaultHandoff.recoverMessage")}
@@ -959,7 +1151,7 @@
     onConfirm={() => void recover()}
     onCancel={() => { confirmation = null; }}
   />
-{:else if confirmation === "firstCopy"}
+{:else if confirmation?.kind === "firstCopy"}
   <ConfirmDialog
     title={t("vaultHandoff.firstCopyTitle")}
     message={platform === "android"

@@ -7,7 +7,7 @@ use super::bundles::{
 use super::limits::{ConnectionLimits, PendingPermit};
 use super::{
     COORDINATOR_BUSY_CODE, CoordinatorListener, LanAdmission, MEMBERSHIP_REVOKED_CODE,
-    MemberAdmissionSource, Peer, Routes, TLS_HANDSHAKE_TIMEOUT, accept_connections,
+    MemberAdmissionSource, Peer, Routes, TLS_HANDSHAKE_TIMEOUT, accept_connections, accept_tls,
     admitted_local_address, load_tls_identity, send_error, timeout_control,
 };
 use crate::hub::SyncHub;
@@ -157,13 +157,11 @@ async fn handle_connection<R: Routes>(
         limits,
     } = services;
     let config = configs.current(&manager).await?;
-    let mut stream = tokio::time::timeout(
-        TLS_HANDSHAKE_TIMEOUT,
-        TlsAcceptor::from(config).accept(socket),
-    )
-    .await
-    .map_err(|_| "TLS handshake timed out".to_string())?
-    .map_err(|error| format!("accept TLS connection: {error}"))?;
+    let Some(mut stream) =
+        accept_tls(TlsAcceptor::from(config), socket, TLS_HANDSHAKE_TIMEOUT).await?
+    else {
+        return Ok(());
+    };
     let peer_certificate = stream
         .get_ref()
         .1
@@ -228,8 +226,11 @@ async fn handle_connection<R: Routes>(
         .await;
     }
 
-    if let Some((vault_id, device_id)) = request.sync_peer() {
-        manager.verify_authenticated_peer(device_id, peer_certificate.as_ref(), vault_id)?;
+    if let Some(device_id) = request.sync_device() {
+        let linked = manager.authenticated_peer(peer_certificate.as_ref())?;
+        if linked.device_id != device_id {
+            return Err("authenticated device identity does not match the request".to_string());
+        }
         let Some(hub) = hub.as_ref() else {
             return send_error(
                 &mut stream,
@@ -239,7 +240,7 @@ async fn handle_connection<R: Routes>(
             )
             .await;
         };
-        let response = hub.respond(request).await;
+        let response = hub.respond_paired(&linked.vault_id, request).await;
         return timeout_control(write_control(&mut stream, &response)).await;
     }
 
@@ -287,7 +288,8 @@ fn server_config(
 /// A device a frozen anchor handover contest holds gets no copy and no person key until the
 /// contest resolves, and keeps sync, since record exchange is how the contest reaches it.
 /// Record exchange is served to every paired device, so an authorization branch the local log
-/// does not select still reaches it. A request from a certificate
+/// does not select still reaches it, and so is the space handshake, which the hub answers such
+/// a device with the spaces that take record exchange only. A request from a certificate
 /// the log does not know, such as a device linked before its enrollment was sequenced, keeps
 /// every other service. Without a log pairing alone decides, and a log that cannot be read
 /// refuses every request until it can be, since it may hold the removal.
@@ -310,11 +312,14 @@ pub fn log_refusal(
     }
     match admission.certificate(&fingerprint) {
         Ok(_) | Err(MemberRefusal::Quarantined) => None,
-        Err(MemberRefusal::Removed | MemberRefusal::Unknown) if request.is_record_exchange() => {
+        Err(MemberRefusal::Removed | MemberRefusal::Unknown)
+            if request.is_record_exchange()
+                || matches!(request, ControlMessage::SyncSpaces { .. }) =>
+        {
             None
         }
         Err(MemberRefusal::Removed) => Some(MemberRefusal::Removed),
-        Err(refusal) if request.sync_peer().is_some() => Some(refusal),
+        Err(refusal) if request.sync_device().is_some() => Some(refusal),
         Err(_) => None,
     }
 }

@@ -1,0 +1,635 @@
+//! The collaboration mailbox pass: polls the person mailbox this device created, routes what
+//! arrives, and resends acceptances that wait for their join.
+//!
+//! The pass runs on its own loop next to the sync service, on an interval and whenever a
+//! command wakes it. It does nothing while the vault, the person key, or the mailbox is missing,
+//! so a device without a relay keeps the LAN path alone and logs nothing.
+//!
+//! Everything the relay returns is hostile. A message reaches routing only through
+//! [`MailboxInbox::admit`], and every route checks the body against the stores again: contact
+//! requests under the LAN rules, invitations against the sender's standing, acceptances against
+//! the ledger, and checkpoint grants against the open joins in the sync service. Child
+//! enrollment requests pass the sync service's child enrollment gate on the anchor, and child
+//! checkpoint grants are checked against the children the device asked for.
+
+use super::mailbox::{self as mailbox_store, PersonMailbox};
+use crate::contacts::collaboration as records_store;
+use crate::contacts::identity::LocalIdentity;
+use crate::contacts::mailbox::{MailboxRequestOutcome, contact_address, receive_mailbox_request};
+use crate::contacts::store::{self, ContactState, TrustGrant};
+use chrono::{DateTime, Utc};
+#[cfg(desktop)]
+use ganbaru_collaboration::child_checkpoint_grant_message;
+use ganbaru_collaboration::{
+    CollaborationRecords, JoinStatus, Receipt, SenderStanding, ShareableScopes, SignedAcceptance,
+    acceptance_message, checkpoint_grant_message, child_enroll_request_message, read_acceptance,
+    read_child_enroll_request,
+};
+use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
+use ganbaru_sync_contracts::DeviceCertificate;
+use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
+use ganbaru_sync_replica::relay::RelayTarget;
+use ganbaru_sync_replica::relay::mailbox::{
+    InboxRefusal, MailboxConnection, MailboxInbox, deposit_message, person_inbox_key,
+    person_owner_key, seal_for_contact,
+};
+#[cfg(desktop)]
+use ganbaru_sync_replica::service::anchors_parent_member;
+use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
+use sqlx::SqlitePool;
+use std::collections::HashSet;
+
+/// Most pages one pass polls, so a relay that always reports more cannot hold the pass.
+const MAX_POLL_PAGES: usize = 16;
+
+/// How long the pass waits for the sync service to upload a joining device's checkpoint. A
+/// pass of the space answers the request; a pass stuck longer leaves the grant to a later
+/// acceptance resend.
+const CHECKPOINT_UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// What one pass needs from the app beyond the vault database.
+pub(crate) struct PassContext<'a> {
+    pub pool: &'a SqlitePool,
+    pub identity: &'a LocalIdentity,
+    pub key: &'a PersonKeyPair,
+    pub runtime: &'a SyncRuntime,
+    /// This installation's device id, which must have issued an invitation to answer it.
+    pub device_id: &'a str,
+    /// The code refusals the pass admitted, applied to the waiting ledger after it.
+    pub code_refusals: &'a super::codes::refusal::CodeRefusals,
+    /// The scope kinds this build lets an invitation offer.
+    pub scopes: &'a ShareableScopes,
+    pub now: DateTime<Utc>,
+}
+
+/// The replay memory of the mailbox the loop polls, kept across passes, restored from the ids
+/// stored with the last acknowledged page, and dropped when the mailbox changes or a pass fails
+/// before acknowledging what it admitted.
+#[derive(Default)]
+pub(crate) struct InboxMemory {
+    inbox: Option<MailboxInbox>,
+    mailbox: Option<MailboxId>,
+}
+
+impl InboxMemory {
+    fn for_mailbox(&mut self, mailbox: &PersonMailbox, now_ms: i64) -> &mut MailboxInbox {
+        if self.mailbox != Some(mailbox.id) {
+            self.mailbox = Some(mailbox.id);
+            self.inbox = None;
+        }
+        self.inbox
+            .get_or_insert_with(|| MailboxInbox::restore(mailbox.id, &mailbox.seen, now_ms))
+    }
+
+    fn forget(&mut self) {
+        self.inbox = None;
+        self.mailbox = None;
+    }
+}
+
+/// Runs one pass and returns whether collaboration or contact state changed.
+pub(crate) async fn run(
+    context: &PassContext<'_>,
+    memory: &mut InboxMemory,
+) -> Result<bool, String> {
+    let mut changed = false;
+    let mut child_requests = ChildRequests::default();
+    if let Some(mailbox) = mailbox_store::load(context.pool).await? {
+        match poll(context, &mailbox, memory, &mut child_requests).await {
+            Ok(polled) => changed |= polled,
+            Err(error) => {
+                // Admitted ids that were never acknowledged must open again on the next poll.
+                memory.forget();
+                eprintln!("collaboration: poll the person mailbox: {error}");
+            }
+        }
+    }
+    send_child_enroll_requests(context).await;
+    changed |= resend_acceptances(context).await?;
+    changed |= super::codes::redeliver_invitations(context).await?;
+    changed |= super::transfer::carry_out_transfers(context).await?;
+    // Served last and after the mailbox connection closed, since each step waits for a pass of
+    // the sync service.
+    serve_child_requests(context, child_requests).await;
+    // Sent after the mailbox connection closed and capped per pass, since each one dials the
+    // relay a redeemer's card names.
+    super::codes::refusal::send_queued_refusals(context).await;
+    Ok(changed)
+}
+
+/// The most child enrollment requests one pass serves, one per sender.
+const MAX_CHILD_REQUESTS_PER_PASS: usize = 8;
+
+/// The child enrollment requests a poll opened, kept for the end of the pass so that serving
+/// them never holds the mailbox connection.
+#[derive(Default)]
+pub(super) struct ChildRequests {
+    /// Each sender's newest request, in the order the senders first appeared.
+    requests: Vec<(PersonPublicKey, ganbaru_collaboration::ChildEnrollRequest)>,
+}
+
+impl ChildRequests {
+    /// Keeps `request` from `sender`, replacing an older one the sender sent in this pass. A
+    /// sender beyond [`MAX_CHILD_REQUESTS_PER_PASS`] is dropped; an honest requester asks again
+    /// on a later pass of its sync service.
+    fn keep(
+        &mut self,
+        sender: PersonPublicKey,
+        request: ganbaru_collaboration::ChildEnrollRequest,
+    ) {
+        let created_at_ms = request.proposal.proposal.created_at_ms;
+        if let Some((_, kept)) = self.requests.iter_mut().find(|(kept, _)| *kept == sender) {
+            if created_at_ms > kept.proposal.proposal.created_at_ms {
+                *kept = request;
+            }
+        } else if self.requests.len() < MAX_CHILD_REQUESTS_PER_PASS {
+            self.requests.push((sender, request));
+        } else {
+            eprintln!("collaboration: child enrollment request dropped: too many in one pass");
+        }
+    }
+
+    /// How many requests are kept.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.requests.len()
+    }
+}
+
+/// The relay target a card mailbox names.
+pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]) -> RelayTarget {
+    RelayTarget {
+        endpoints: vec![relay.as_str().to_string()],
+        certificate_fingerprint: pin,
+    }
+}
+
+/// Polls `mailbox` page by page, routes each admitted message, and acknowledges each page
+/// through the last entry it handled, refused entries included, so a hostile entry is never
+/// served again. An entry refused because the inbox is saturated ends the poll unacknowledged,
+/// with every entry after it. Child enrollment requests are kept in `child_requests` for the
+/// end of the pass instead of being served while the connection waits.
+async fn poll(
+    context: &PassContext<'_>,
+    mailbox: &PersonMailbox,
+    memory: &mut InboxMemory,
+    child_requests: &mut ChildRequests,
+) -> Result<bool, String> {
+    let owner = person_owner_key(context.key, &mailbox.id)
+        .map_err(|error| format!("derive the mailbox owner key: {error}"))?;
+    let pair = person_inbox_key(context.key)
+        .map_err(|error| format!("derive the mailbox key: {error}"))?;
+    let target = relay_target(&mailbox.relay, mailbox.relay_pin);
+    let mut connection = MailboxConnection::open(&target, mailbox.id, RELAY_LOOPBACK)
+        .await
+        .map_err(|error| format!("open the mailbox: {error}"))?;
+    connection
+        .authenticate(&owner)
+        .await
+        .map_err(|error| format!("authenticate to the mailbox: {error}"))?;
+    let known = active_contacts(context.pool).await?;
+    let now_ms = context.now.timestamp_millis();
+    let mut after = mailbox.read_through;
+    let mut changed = false;
+    for _ in 0..MAX_POLL_PAGES {
+        let page = connection
+            .poll(after)
+            .await
+            .map_err(|error| format!("poll the mailbox: {error}"))?;
+        let mut handled = None;
+        let mut saturated = false;
+        for polled in &page.entries {
+            if let Ok(sealed) = &polled.sealed {
+                let inbox = memory.for_mailbox(mailbox, now_ms);
+                match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
+                    Ok(message) => changed |= handle(context, &message, child_requests).await?,
+                    Err(InboxRefusal::Saturated) => {
+                        // The entry and those after it stay on the relay until tracked ids
+                        // lapse, so a full inbox delays mail but never drops it. Each sender
+                        // holds a bounded share of the ids, so no one contact fills it.
+                        saturated = true;
+                        break;
+                    }
+                    Err(refusal) => eprintln!("collaboration: mailbox message refused: {refusal}"),
+                }
+            }
+            handled = Some(polled.seq);
+        }
+        let Some(last) = handled else {
+            break;
+        };
+        connection
+            .acknowledge(last)
+            .await
+            .map_err(|error| format!("acknowledge the mailbox: {error}"))?;
+        let seen = memory.for_mailbox(mailbox, now_ms).seen_bytes();
+        mailbox_store::acknowledged(context.pool, &mailbox.id, last, &seen).await?;
+        after = last;
+        if saturated || !page.more {
+            break;
+        }
+    }
+    Ok(changed)
+}
+
+/// The person keys of active contacts, the senders the inbox does not cap.
+async fn active_contacts(pool: &SqlitePool) -> Result<HashSet<PersonPublicKey>, String> {
+    Ok(store::list_contacts(pool)
+        .await?
+        .into_iter()
+        .filter(|contact| ContactState::parse(&contact.state) == Some(ContactState::Active))
+        .filter_map(|contact| PersonPublicKey::from_text(&contact.public_key).ok())
+        .collect())
+}
+
+/// Handles one admitted message: a child enrollment request that opens is kept in
+/// `child_requests`, and every other message is routed at once.
+pub(super) async fn handle(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+    child_requests: &mut ChildRequests,
+) -> Result<bool, String> {
+    if message.kind != MailboxMessageKind::ChildEnrollRequest {
+        return route(context, message).await;
+    }
+    match read_child_enroll_request(message, context.now.timestamp_millis()) {
+        Ok(request) => child_requests.keep(message.sender, request),
+        Err(error) => eprintln!("collaboration: child enrollment request refused: {error}"),
+    }
+    Ok(false)
+}
+
+/// Routes one admitted message by its kind. A message that does not verify for its route is
+/// logged and dropped; only store failures end the pass.
+pub(super) async fn route(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+) -> Result<bool, String> {
+    match message.kind {
+        MailboxMessageKind::ContactRequest => {
+            match receive_mailbox_request(context.pool, context.identity, message, context.now)
+                .await?
+            {
+                MailboxRequestOutcome::Admitted => Ok(true),
+                MailboxRequestOutcome::Refused(error) => {
+                    eprintln!("collaboration: contact request refused: {error}");
+                    Ok(false)
+                }
+            }
+        }
+        MailboxMessageKind::Invitation => receive_invitation(context, message).await,
+        MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
+        MailboxMessageKind::CodeRedemption => {
+            super::codes::receive_redemption(context, message).await
+        }
+        MailboxMessageKind::CodeRefusal => {
+            super::codes::refusal::receive_code_refusal(context, message)
+        }
+        MailboxMessageKind::TransferOffer => super::transfer::receive_offer(context, message).await,
+        MailboxMessageKind::TransferAnswer => {
+            super::transfer::receive_answer(context, message).await
+        }
+        MailboxMessageKind::CheckpointGrant => {
+            context.runtime.deliver_checkpoint_grant(message.clone())?;
+            context.runtime.sync_now();
+            Ok(false)
+        }
+        MailboxMessageKind::ContactResponse => {
+            eprintln!(
+                "collaboration: contact response refused: this build does not read contact responses yet"
+            );
+            Ok(false)
+        }
+        // A poll keeps these for the end of the pass through [`handle`].
+        MailboxMessageKind::ChildEnrollRequest => Ok(false),
+        MailboxMessageKind::ChildCheckpointGrant => {
+            context
+                .runtime
+                .deliver_child_checkpoint_grant(message.clone())?;
+            context.runtime.sync_now();
+            Ok(false)
+        }
+        MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
+    }
+}
+
+/// Seals each child enrollment request the sync service queued into the mailbox of the person
+/// who anchors its parent space. A request that cannot be sent is logged and asked again by a
+/// later pass of the service.
+async fn send_child_enroll_requests(context: &PassContext<'_>) {
+    let now_ms = context.now.timestamp_millis();
+    for outgoing in context.runtime.take_child_enroll_requests() {
+        let sent = match child_enroll_request_message(&outgoing.request, now_ms) {
+            Ok(message) => {
+                deposit_for_contact(context.pool, context.key, &outgoing.anchor, &message).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = sent {
+            eprintln!("collaboration: send a child enrollment request: {error}");
+        }
+    }
+}
+
+/// Answers the child enrollment requests a poll kept. A request whose sender's device is not a
+/// live member device of the parent it names, in a parent this device anchors, is dropped
+/// before it reaches the sync service. The rest are served as one batch, so one pass of the
+/// sync service answers each step for all of them, and only a request that passes the gate a
+/// request over the LAN meets gets a grant back. A refusal answers nothing, as a refused LAN
+/// request reveals nothing more than its rejection.
+#[cfg(desktop)]
+pub(super) async fn serve_child_requests(context: &PassContext<'_>, kept: ChildRequests) {
+    let mut senders = Vec::with_capacity(kept.requests.len());
+    let mut requests = Vec::with_capacity(kept.requests.len());
+    for (sender, request) in kept.requests {
+        match anchors_parent_member(context.pool, context.device_id, &request).await {
+            Ok(true) => {
+                senders.push(sender);
+                requests.push(request);
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("collaboration: check a child enrollment request: {error}"),
+        }
+    }
+    if requests.is_empty() {
+        return;
+    }
+    let served = context
+        .runtime
+        .serve_child_enrollments(requests, CHECKPOINT_UPLOAD_WAIT)
+        .await;
+    for (sender, served) in senders.iter().zip(served) {
+        let grant = match served {
+            Ok(Some(grant)) => grant,
+            Ok(None) => continue,
+            Err(error) => {
+                eprintln!("collaboration: serve a child enrollment: {error}");
+                continue;
+            }
+        };
+        let now_ms = Utc::now().timestamp_millis();
+        let sent = match child_checkpoint_grant_message(&grant, context.key.public_key(), now_ms) {
+            Ok(answer) => deposit_for_contact(context.pool, context.key, sender, &answer).await,
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = sent {
+            eprintln!("collaboration: send a child checkpoint grant: {error}");
+        }
+    }
+}
+
+/// A phone anchors no shared space, so it serves no child enrollment.
+#[cfg(mobile)]
+pub(super) async fn serve_child_requests(_context: &PassContext<'_>, _kept: ChildRequests) {}
+
+/// The sender's standing in the contacts store at `now`. A row whose trust does not decode
+/// counts as no contact, which holds the invitation instead of presenting it.
+pub(crate) async fn sender_standing(
+    pool: &SqlitePool,
+    sender: &PersonPublicKey,
+) -> Result<SenderStanding, String> {
+    let Some(contact) = store::contact_by_key(pool, &sender.to_text()).await? else {
+        return Ok(SenderStanding::Unknown);
+    };
+    Ok(match ContactState::parse(&contact.state) {
+        Some(ContactState::Blocked) => SenderStanding::Blocked,
+        Some(ContactState::Active) => {
+            let kind = TrustKind::parse(&contact.invite_trust);
+            let expires = contact
+                .invite_trust_expires_at
+                .as_deref()
+                .map(|text| DateTime::parse_from_rfc3339(text).map(|time| time.to_utc()));
+            match (kind, expires.transpose()) {
+                (Some(invite_trust), Ok(trust_expires_at)) => SenderStanding::Contact {
+                    invite_trust,
+                    trust_expires_at,
+                },
+                _ => SenderStanding::Unknown,
+            }
+        }
+        _ => SenderStanding::Unknown,
+    })
+}
+
+/// Files an invitation in the received inbox under the sender's standing. A one-time trust
+/// grant the invitation uses up is spent before the invitation is saved, so a failed save can
+/// lose the invitation but never leave the grant usable twice.
+async fn receive_invitation(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+) -> Result<bool, String> {
+    let standing = sender_standing(context.pool, &message.sender).await?;
+    let mut records = records_store::load(context.pool).await?;
+    let receipt = match records.inbox.receive(
+        message,
+        &context.identity.public_key,
+        standing,
+        context.scopes,
+        context.now.timestamp_millis(),
+    ) {
+        Ok(receipt) => receipt,
+        Err(error) => {
+            eprintln!("collaboration: invitation refused: {error}");
+            return Ok(false);
+        }
+    };
+    match receipt {
+        Receipt::Dropped => return Ok(false),
+        Receipt::Presented {
+            consumes_once: true,
+        } => spend_once_trust(context, &message.sender).await?,
+        Receipt::Presented { .. } | Receipt::Held => {}
+    }
+    records_store::save(context.pool, &records).await?;
+    Ok(true)
+}
+
+/// Sets the invitation trust of `sender` to not allowed after a one-time grant was used.
+async fn spend_once_trust(
+    context: &PassContext<'_>,
+    sender: &PersonPublicKey,
+) -> Result<(), String> {
+    let contact = store::contact_by_key(context.pool, &sender.to_text())
+        .await?
+        .ok_or_else(|| "the inviting contact disappeared".to_string())?;
+    let message_trust = TrustKind::parse(&contact.message_trust)
+        .ok_or_else(|| format!("unknown trust kind {:?}", contact.message_trust))?;
+    let spent = store::update_contact_trust(
+        context.pool,
+        &contact.id,
+        contact.revision,
+        TrustGrant::new(TrustKind::NotAllowed, context.now),
+        TrustGrant {
+            kind: message_trust,
+            expires_at: contact.message_trust_expires_at,
+        },
+        context.now,
+    )
+    .await?;
+    if spent {
+        Ok(())
+    } else {
+        Err("the inviting contact changed while its one-time trust was spent".to_string())
+    }
+}
+
+/// Honors an acceptance of an invitation this person issued and forwards the enrollment it
+/// carries to the anchor pass. A repeated acceptance forwards the same enrollment again.
+async fn answer_acceptance(
+    context: &PassContext<'_>,
+    message: &MailboxMessage,
+) -> Result<bool, String> {
+    let now_ms = context.now.timestamp_millis();
+    let acceptance = match read_acceptance(message, now_ms) {
+        Ok(acceptance) if acceptance.acceptance.inviter == context.identity.public_key => {
+            acceptance
+        }
+        Ok(_) => {
+            eprintln!("collaboration: acceptance names another inviter");
+            return Ok(false);
+        }
+        Err(error) => {
+            eprintln!("collaboration: acceptance refused: {error}");
+            return Ok(false);
+        }
+    };
+    let mut records = records_store::load(context.pool).await?;
+    if !records.issued_invitation_here(&acceptance.acceptance.invitation_id, context.device_id) {
+        // Only the issuing device holds the regrant budget and answers; the person mailbox is
+        // polled by one device, so invitations sent through it are issued there.
+        eprintln!("collaboration: the accepted invitation was not issued on this device");
+        return Ok(false);
+    }
+    let answer =
+        match resends::answer_acceptance(context.pool, &mut records, &acceptance, now_ms).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                eprintln!("collaboration: {error}");
+                return Ok(false);
+            }
+        };
+    records_store::save(context.pool, &records).await?;
+    if let resends::AcceptanceAnswer::Grant { device } = &answer {
+        if let Err(error) = send_checkpoint_grant(context, &records, &acceptance, device).await {
+            eprintln!("collaboration: send a checkpoint grant: {error}");
+        }
+        return Ok(false);
+    }
+    let Some(enrollment) = answer.enrollment() else {
+        return Ok(false);
+    };
+    let outcome = context.runtime.request_proposal(enrollment.clone())?;
+    tauri::async_runtime::spawn(async move {
+        match outcome.await {
+            Ok(Ok(Ok(_))) => {}
+            Ok(Ok(Err(rejection))) => {
+                eprintln!("collaboration: the enrollment was rejected: {rejection:?}");
+            }
+            Ok(Err(error)) => eprintln!("collaboration: forward the enrollment: {error}"),
+            Err(_) => eprintln!("collaboration: the enrollment got no answer"),
+        }
+    });
+    Ok(true)
+}
+
+/// Sends each acceptance whose resend is due to its inviter's mailbox, and forgets those whose
+/// join was confirmed or ended. A failed send waits for the next resend like a sent one.
+pub(super) async fn resend_acceptances(context: &PassContext<'_>) -> Result<bool, String> {
+    let now_ms = context.now.timestamp_millis();
+    let due = resends::due_acceptances(context.pool, now_ms).await?;
+    if due.is_empty() {
+        return Ok(false);
+    }
+    let records = records_store::load(context.pool).await?;
+    let mut changed = false;
+    for pending in due {
+        let id = pending.acceptance.acceptance.invitation_id;
+        if matches!(
+            records.joins.get(&id).map(|join| &join.status),
+            Some(JoinStatus::Joined { .. } | JoinStatus::Ended(_))
+        ) {
+            resends::drop_acceptance(context.pool, &id).await?;
+            changed = true;
+            continue;
+        }
+        if let Err(error) = send_acceptance(context, &pending, now_ms).await {
+            eprintln!("collaboration: send the acceptance: {error}");
+        }
+        resends::acceptance_sent(context.pool, &pending, now_ms).await?;
+    }
+    Ok(changed)
+}
+
+/// Seals the kept acceptance in a fresh message and leaves it in the inviter's mailbox.
+async fn send_acceptance(
+    context: &PassContext<'_>,
+    pending: &resends::PendingAcceptance,
+    now_ms: i64,
+) -> Result<(), String> {
+    let message =
+        acceptance_message(&pending.acceptance, now_ms).map_err(|error| error.to_string())?;
+    deposit_for_contact(context.pool, context.key, &pending.inviter, &message).await
+}
+
+/// Has the sync service upload the checkpoint of the enrolled `device` that accepted through
+/// `acceptance` to the relay of the invitation's space, then sends the grant that opens it to
+/// the invitee's mailbox and counts it against the regrant budget. The attempt is recorded
+/// before the upload, so a failure waits the regrant spacing before a later resend tries
+/// again, while only a delivered grant spends the budget.
+async fn send_checkpoint_grant(
+    context: &PassContext<'_>,
+    records: &CollaborationRecords,
+    acceptance: &SignedAcceptance,
+    device: &DeviceCertificate,
+) -> Result<(), String> {
+    let id = acceptance.acceptance.invitation_id;
+    let issued = records
+        .ledger
+        .get(&id)
+        .ok_or("the accepted invitation is unknown")?;
+    let invitation = &issued.invitation.invitation;
+    let space = invitation.space();
+    resends::record_grant_attempt(context.pool, &id, Utc::now().timestamp_millis()).await?;
+    let upload = context
+        .runtime
+        .request_checkpoint_upload(space, device.device_id.clone())?;
+    let checkpoint = tokio::time::timeout(CHECKPOINT_UPLOAD_WAIT, upload)
+        .await
+        .map_err(|_| "the checkpoint upload did not finish in time".to_string())?
+        .map_err(|_| "the checkpoint upload got no answer".to_string())??;
+    let grant = checkpoint.grant(id, space, device.device_key);
+    let now_ms = Utc::now().timestamp_millis();
+    let message =
+        checkpoint_grant_message(&grant, invitation, now_ms).map_err(|error| error.to_string())?;
+    deposit_for_contact(context.pool, context.key, &invitation.invitee, &message).await?;
+    resends::record_grant(context.pool, &id, now_ms).await
+}
+
+/// Seals `message` for the contact `person` and leaves it in the mailbox their card names.
+pub(super) async fn deposit_for_contact(
+    pool: &SqlitePool,
+    key: &PersonKeyPair,
+    person: &PersonPublicKey,
+    message: &MailboxMessage,
+) -> Result<(), String> {
+    let address = contact_address(pool, person)
+        .await
+        .map_err(|error| error.into_message())?;
+    deposit_to_address(key, &address, message).await
+}
+
+/// Seals `message` for the person at `address` and leaves it in the mailbox it names.
+pub(super) async fn deposit_to_address(
+    key: &PersonKeyPair,
+    address: &ganbaru_collaboration::ContactAddress,
+    message: &MailboxMessage,
+) -> Result<(), String> {
+    let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
+    let sealed = seal_for_contact(message, key, &mailbox, &address.encryption_key)
+        .map_err(|error| format!("seal the message: {error}"))?;
+    let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
+    deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed)
+        .await
+        .map_err(|error| format!("deposit the message: {error}"))?;
+    Ok(())
+}

@@ -11,12 +11,14 @@ import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
 import ProjectSidebarSection from "./ProjectSidebarSection.svelte";
 
 const store = vi.hoisted(() => ({
+  projects: [] as Pick<Project, "id" | "groupId" | "name">[],
   views: [] as ProjectView[],
   hostableViewTypes: [] as ProjectHostedViewType[],
   addView: vi.fn(),
   renameView: vi.fn(),
   reorderViews: vi.fn(),
   removeView: vi.fn(),
+  removeProject: vi.fn(),
   starredProjectIds: [] as string[],
   starredViewIds: [] as string[],
   setProjectStarred: vi.fn(),
@@ -25,6 +27,7 @@ const store = vi.hoisted(() => ({
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
+    get projects() { return store.projects; },
     get views() { return store.views; },
     get hostableViewTypes() { return store.hostableViewTypes; },
     viewsForProject: (projectId: string) => sidebarViews(projectId),
@@ -32,6 +35,7 @@ vi.mock("$lib/stores/projects.svelte", () => {
     renameView: store.renameView,
     reorderViews: store.reorderViews,
     removeView: store.removeView,
+    removeProject: store.removeProject,
     isProjectStarred: (projectId: string) => store.starredProjectIds.includes(projectId),
     isViewStarred: (viewId: string) => store.starredViewIds.includes(viewId),
     setProjectStarred: store.setProjectStarred,
@@ -64,7 +68,9 @@ const actions: ProjectSidebarActions = {
   identityLocked: false,
   canRename: true,
   canMoveToGroup: false,
+  canMoveOutOfGroup: false,
   moveGroupIds: [],
+  canDelete: true,
   visibility: { label: "hide", status: "hidden" },
   archive: { label: "archive", status: "archived" },
 };
@@ -86,13 +92,15 @@ function render(overrides: {
   onSelectView?: (view: ProjectView) => void;
   onOpenViewInNewTab?: (view: ProjectView, intent: OpenInNewTabIntent) => void;
   onCollapsedChange?: (value: boolean) => void;
+  onRename?: (name: string) => Promise<void>;
+  actions?: ProjectSidebarActions;
 } = {}) {
   component = mount(ProjectSidebarSection, {
     target,
     props: {
       project,
       selected: true,
-      actions,
+      actions: overrides.actions ?? actions,
       moveGroups: [],
       views: sidebarViews(project.id),
       activeViewId: "overview",
@@ -100,7 +108,7 @@ function render(overrides: {
       onCollapsedChange: overrides.onCollapsedChange ?? (() => undefined),
       onSelectView: overrides.onSelectView ?? (() => undefined),
       onOpenViewInNewTab: overrides.onOpenViewInNewTab,
-      onRename: () => Promise.resolve(),
+      onRename: overrides.onRename ?? (() => Promise.resolve()),
       onMoveToGroup: () => Promise.resolve(),
       onSetStatus: () => Promise.resolve(),
     },
@@ -154,10 +162,12 @@ beforeEach(() => {
   document.body.append(target);
   store.views = [view("overview", "dashboard", "1000"), view("list", "list", "2000", "Backlog"), view("notes", "notes", "3000")];
   store.hostableViewTypes = ["notes", "chat"];
+  store.projects = [project];
   store.addView.mockReset();
   store.renameView.mockReset().mockResolvedValue(undefined);
   store.reorderViews.mockReset().mockResolvedValue(undefined);
   store.removeView.mockReset().mockResolvedValue(undefined);
+  store.removeProject.mockReset().mockResolvedValue(undefined);
   store.starredProjectIds = [];
   store.starredViewIds = [];
   store.setProjectStarred.mockReset();
@@ -185,6 +195,79 @@ describe("ProjectSidebarSection", () => {
     expect(viewRowLabels()).toEqual([]);
     button("Expand Launch").click();
     expect(onCollapsedChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps a rename open with an error while another project of the group has the name", async () => {
+    store.projects = [project, { id: "project-b", groupId: "group-a", name: "Roadmap" }, { id: "project-c", groupId: "group-b", name: "Archive" }];
+    const onRename = vi.fn((_name: string) => Promise.resolve());
+    render({ onRename });
+    button("Project actions: Launch").click();
+    flushSync();
+    button("Rename").click();
+    await tick();
+    const input = target.querySelector<HTMLInputElement>('input[aria-label="Project name"]');
+    if (!input) throw new Error("Rename input missing");
+
+    input.value = " roadmap ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    flushSync();
+    expect(onRename).not.toHaveBeenCalled();
+    expect(input.isConnected).toBe(true);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(target.querySelector('[role="alert"]')?.textContent).toBe("Another project in this group already has this name");
+
+    input.value = "Archive";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    expect(target.querySelector('[role="alert"]')).toBeNull();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    flushSync();
+    expect(onRename).toHaveBeenCalledWith("Archive");
+  });
+
+  it("keeps showing a later rename while an earlier rename settles", async () => {
+    const settles: Array<(error?: Error) => void> = [];
+    const onRename = vi.fn((_name: string) => new Promise<void>((resolve, reject) => {
+      settles.push((error) => (error ? reject(error) : resolve()));
+    }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render({ onRename });
+
+    async function rename(name: string): Promise<void> {
+      button(`Project actions: ${headingName()}`).click();
+      flushSync();
+      button("Rename").click();
+      await tick();
+      const input = target.querySelector<HTMLInputElement>('input[aria-label="Project name"]');
+      if (!input) throw new Error("Rename input missing");
+      input.value = name;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      flushSync();
+    }
+
+    function headingName(): string {
+      return target.querySelector(".section-name")?.textContent?.trim() ?? "";
+    }
+
+    await rename("Alpha");
+    expect(headingName()).toBe("Alpha");
+    await rename("Beta");
+    expect(headingName()).toBe("Beta");
+
+    settles[0]?.(new Error("rename refused"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick();
+    expect(headingName()).toBe("Beta");
+
+    settles[1]?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick();
+    expect(headingName()).toBe("Launch");
+    expect(onRename.mock.calls.map(([name]) => name)).toEqual(["Alpha", "Beta"]);
   });
 
   it("marks hosted views the project already has as unavailable and opens a newly added view", async () => {
@@ -221,6 +304,64 @@ describe("ProjectSidebarSection", () => {
     confirm?.click();
     await tick();
     expect(store.removeView).toHaveBeenCalledWith("list");
+  });
+
+  it("deletes the project only after the confirmation, and keeps it when the confirmation is cancelled", async () => {
+    render();
+    button("Project actions: Launch").click();
+    flushSync();
+    button("Delete project").click();
+    flushSync();
+    expect(store.removeProject).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Delete Launch?");
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+      .find((candidate) => candidate.textContent?.trim().startsWith("Cancel"))
+      ?.click();
+    flushSync();
+    expect(document.body.textContent).not.toContain("Delete Launch?");
+    expect(store.removeProject).not.toHaveBeenCalled();
+
+    button("Project actions: Launch").click();
+    flushSync();
+    button("Delete project").click();
+    flushSync();
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+      .find((candidate) => candidate.textContent?.includes("Delete project (Enter)"));
+    confirm?.click();
+    await tick();
+    expect(store.removeProject).toHaveBeenCalledExactlyOnceWith("project-a");
+  });
+
+  it("keeps one project menu open at a time and reopens the actions menu with the group list folded", () => {
+    render({ actions: { ...actions, canMoveToGroup: true } });
+    const menus = () => [...document.body.querySelectorAll<HTMLElement>('[role="menu"]')].map((menu) => menu.getAttribute("aria-label"));
+
+    button("Project actions: Launch").click();
+    flushSync();
+    expect(menus()).toEqual(["Project actions: Launch"]);
+    button("Move to group").click();
+    flushSync();
+    expect(button("Move to group").getAttribute("aria-expanded")).toBe("true");
+
+    button("Add a view to Launch").click();
+    flushSync();
+    expect(menus()).toEqual(["Add a view to Launch"]);
+
+    button("Project actions: Launch").click();
+    flushSync();
+    expect(menus()).toEqual(["Project actions: Launch"]);
+    expect(button("Move to group").getAttribute("aria-expanded")).toBe("false");
+
+    button("Project actions: Launch").click();
+    flushSync();
+    expect(menus()).toEqual([]);
+  });
+
+  it("leaves delete out of the menu for a project that cannot be deleted", () => {
+    render({ actions: { ...actions, identityLocked: true, canRename: false, canDelete: false } });
+    button("Project actions: Launch").click();
+    flushSync();
+    expect(() => button("Delete project")).toThrow();
   });
 
   it("moves a view down with every view of the project in the new order", () => {
@@ -326,6 +467,44 @@ describe("ProjectSidebarSection", () => {
     renamed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     flushSync();
     expect(store.renameView).toHaveBeenCalledWith("overview", "Status");
+  });
+
+  it("keeps showing a later view rename while an earlier view rename settles", async () => {
+    const settles: Array<(error?: Error) => void> = [];
+    store.renameView.mockImplementation(() => new Promise<void>((resolve, reject) => {
+      settles.push((error) => (error ? reject(error) : resolve()));
+    }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render();
+
+    async function renameBacklog(from: string, to: string): Promise<void> {
+      button(`View actions: ${from}`).click();
+      flushSync();
+      button("Rename view").click();
+      await tick();
+      const input = target.querySelector<HTMLInputElement>('input[aria-label="View name"]');
+      if (!input) throw new Error("Rename input missing");
+      input.value = to;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      flushSync();
+    }
+
+    await renameBacklog("Backlog", "Alpha");
+    await renameBacklog("Alpha", "Beta");
+    expect(viewRowLabels()).toEqual(["Overview", "Beta", "Notes"]);
+
+    settles[0]?.(new Error("rename refused"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick();
+    expect(viewRowLabels()).toEqual(["Overview", "Beta", "Notes"]);
+
+    settles[1]?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick();
+    expect(viewRowLabels()).toEqual(["Overview", "Backlog", "Notes"]);
   });
 
   it("reorders a view by dragging it past other rows and keeps the release from opening it", () => {

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_handoff::protocol::{ControlMessage, MemberEndpoint, PROTOCOL_VERSION};
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, SpaceId};
 
 use super::TestDirectory;
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};
@@ -56,13 +56,15 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_encryption_key: None,
         pending_removal: None,
         server: None,
+        closed_revision: None,
+        owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
     }
 }
 
 fn sync_hello(vault_id: &str, device_id: &str) -> ControlMessage {
     ControlMessage::SyncHello {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: vault_id.to_string(),
+        space_id: SpaceId::personal(vault_id).to_hex(),
         device_id: device_id.to_string(),
         manifest_version: 1,
         stored: Vec::new(),
@@ -282,6 +284,64 @@ fn coordinator_refuses_held_device_vault_material() {
     }
 }
 
+#[test]
+fn coordinator_passes_the_space_handshake_of_removed_and_unsequenced_devices() {
+    use crate::serve::coordinator::log_refusal;
+
+    // The personal log removed device 2 and has not sequenced device 3 yet; both stay paired.
+    let (_, live) = certified_device(1, false);
+    let (removed_certificate, removed) = certified_device(2, false);
+    let removed = EnrolledDevice {
+        removed_revision: Some(20),
+        ..removed
+    };
+    let (unknown_certificate, _) = certified_device(3, false);
+    let admission = MemberAdmission::new(VAULT, &view(vec![live, removed]), &BTreeSet::new());
+    let handshake = |device_id: &str| ControlMessage::SyncSpaces {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: device_id.to_string(),
+        spaces: vec![ganbaru_handoff::protocol::SyncSpaceHead {
+            space_id: SpaceId::personal(VAULT).to_hex(),
+            digest: None,
+        }],
+    };
+
+    for (certificate, device_id, refusal) in [
+        (&removed_certificate, "device-2", MemberRefusal::Removed),
+        (&unknown_certificate, "device-3", MemberRefusal::Unknown),
+    ] {
+        // The handshake reaches the hub, which names the spaces that take record exchange.
+        assert_eq!(
+            log_refusal(
+                Ok(Some(admission.clone())),
+                certificate,
+                &handshake(device_id)
+            ),
+            None,
+            "{device_id}"
+        );
+        // Every other sync request of the same device is still turned away.
+        assert_eq!(
+            log_refusal(
+                Ok(Some(admission.clone())),
+                certificate,
+                &sync_hello(VAULT, device_id)
+            ),
+            Some(refusal),
+            "{device_id}"
+        );
+    }
+    // A log that cannot be read refuses the handshake like any other request.
+    assert_eq!(
+        log_refusal(
+            Err("database is locked".to_string()),
+            &removed_certificate,
+            &handshake("device-2")
+        ),
+        Some(MemberRefusal::Unavailable)
+    );
+}
+
 #[tokio::test]
 async fn recheck_turns_a_removed_member_into_a_refusal() {
     use crate::serve::MemberAdmissionSource;
@@ -365,7 +425,7 @@ fn member_refusals_are_retryable_only_when_they_clear_on_their_own() {
 fn record_get(vault_id: &str, device_id: &str) -> ControlMessage {
     ControlMessage::SyncRecordGet {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: vault_id.to_string(),
+        space_id: SpaceId::personal(vault_id).to_hex(),
         device_id: device_id.to_string(),
         hashes: Vec::new(),
         writers: Vec::new(),
@@ -420,7 +480,7 @@ fn member_admission_refuses_requests_that_are_not_sync_or_name_another_device() 
     );
     assert_eq!(
         admission.request(&fingerprint, &sync_hello("vault-other", "device-1")),
-        Err(MemberRefusal::VaultMismatch)
+        Err(MemberRefusal::Unknown)
     );
     assert_eq!(
         admission.request(&fingerprint_hex(&[6; 32]), &sync_hello(VAULT, "device-1")),
@@ -454,13 +514,13 @@ fn member_admission_refuses_requests_that_are_not_sync_or_name_another_device() 
 fn only_the_anchor_listener_takes_proposals_and_no_member_listener_forwards() {
     let propose = ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: SpaceId::personal(VAULT).to_hex(),
         device_id: "device-2".to_string(),
         proposal: "proposal".to_string(),
     };
     let forward = ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: VAULT.to_string(),
+        space_id: SpaceId::personal(VAULT).to_hex(),
         device_id: "device-2".to_string(),
         settled: Vec::new(),
     };
@@ -508,7 +568,7 @@ fn endpoint(last: u8) -> String {
 #[test]
 fn peer_book_round_trips_and_keeps_the_newest_observation() {
     let directory = TestDirectory::new("peer-book");
-    let path = directory.files().peers_path();
+    let path = directory.vault_files().peers_path();
     let mut book = PeerBook::load(&path).expect("missing file is empty");
     assert!(book.endpoints().is_empty());
 
@@ -683,7 +743,7 @@ fn peer_book_bounds_endpoints_per_member_and_in_total() {
 #[test]
 fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
     let directory = TestDirectory::new("peer-book-corrupt");
-    let path = directory.files().peers_path();
+    let path = directory.vault_files().peers_path();
     std::fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
 
     std::fs::write(&path, b"{not json").expect("write corrupt");
@@ -991,3 +1051,5 @@ fn discovery_keys_refuse_damaged_files_and_follow_starts_over() {
     assert_eq!(rebuilt.current, stored.current);
     assert_eq!(rebuilt.seen_at_ms, 3_000);
 }
+
+mod spaces;

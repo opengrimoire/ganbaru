@@ -273,6 +273,12 @@ async fn rekey_memberships(transaction: &mut Transaction<'_, Sqlite>) -> MusicLi
                 SELECT * FROM music_playlist_memberships WHERE 0",
             "CREATE TEMP TABLE music_membership_rekey_skips AS
                 SELECT * FROM music_membership_skip_ranges WHERE 0",
+            // Each moved row updates its staged copy by key, so the staging tables are indexed
+            // to keep a large library's conversion linear.
+            "CREATE INDEX temp.music_membership_rekey_rows_id
+                ON music_membership_rekey_rows (id)",
+            "CREATE INDEX temp.music_membership_rekey_skips_membership
+                ON music_membership_rekey_skips (membership_id)",
         ],
         &[],
     )
@@ -527,7 +533,15 @@ mod tests {
             );
             for key in [base.clone(), format!("{base}-2")] {
                 sqlx::query(
-                    "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'tombstoned')",
+                    "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+                     VALUES (zeroblob(16), 'vault', 0)",
+                )
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'tombstoned')",
                 )
                 .bind(i64::from(
                     ganbaru_sync::manifest::vault::music::COLLECTIONS_TABLE.0,

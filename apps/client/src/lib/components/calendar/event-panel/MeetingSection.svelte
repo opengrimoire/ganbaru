@@ -4,7 +4,7 @@
   import { createSmoothScroll } from "$lib/calendar/utils";
   import DescriptionEditor from "./DescriptionEditor.svelte";
   import { slide } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { eventPanelSectionSlide } from "./section-motion";
   import Users from "@lucide/svelte/icons/users";
   import MapPin from "@lucide/svelte/icons/map-pin";
   import Video from "@lucide/svelte/icons/video";
@@ -33,7 +33,6 @@
     guestCanSeeOtherGuests = $bindable(true),
     organizer,
     selfEmail,
-    eventTitle = "",
     description,
     readOnly = false,
     locationReadOnly = false,
@@ -56,8 +55,6 @@
     guestCanSeeOtherGuests: boolean;
     organizer?: EventOrganizer;
     selfEmail?: string;
-    /** Names the event when guests are picked from contacts or invited. */
-    eventTitle?: string;
     description: string;
     readOnly?: boolean;
     /** Keeps the location unchanged while it may be a shortened window value. */
@@ -70,6 +67,7 @@
     onSurfaceStatusChange?: (status: EventSurfaceStatus | undefined) => void;
     onToggle: () => void;
   } = $props();
+  const sectionSlide = eventPanelSectionSlide();
 
   const localization = getLocalization();
   const { t } = localization;
@@ -102,7 +100,6 @@
   const canEditGuests = $derived(!readOnly && !organizer);
   let attendeePickerButton = $state<HTMLButtonElement | null>(null);
   let attendeePickerOpen = $state(false);
-  const attendeePickerSpace = $derived({ kind: "event" as const, name: eventTitle.trim() || t("calendar.event.noTitle") });
   const surfaceStatus = $derived.by<EventSurfaceStatus | undefined>(() => {
     if (!enabled) return undefined;
     if (selfAttendee) return selfAttendee.status;
@@ -235,7 +232,7 @@
   <div class="section-header flex items-stretch">
     <button onclick={onToggle}
       disabled={readOnly}
-      class="flex w-10 shrink-0 items-center justify-center
+      class="section-toggle flex w-10 shrink-0 items-center justify-center
         {enabled ? 'bg-black/3 dark:bg-black/30 text-foreground' : 'text-muted-foreground/50'}">
       <Users size={14} />
     </button>
@@ -249,7 +246,7 @@
     </button>
   </div>
   {#if expanded}
-    <div transition:slide={{ duration: 180, easing: cubicOut }} data-section="meeting" class="flex flex-col gap-2.5 px-3.5 pb-3 pt-3" style="background-color: var(--panel-bg);">
+    <div transition:slide={sectionSlide()} data-section="meeting" class="flex flex-col gap-2.5 px-3.5 pb-3 pt-3" style="background-color: var(--panel-bg);">
       <!-- URL -->
       <div class="meeting-detail-row flex items-center gap-3 text-[0.8rem] leading-none">
         <Video size={14} class="shrink-0 text-foreground" />
@@ -472,8 +469,7 @@
     anchor={attendeePickerButton}
     title={t("calendar.meeting.pickAttendees")}
     includeContacts
-    includeTeammates={false}
-    space={attendeePickerSpace}
+    includeAgents={false}
     onClose={() => { attendeePickerOpen = false; }}
   />
 {/if}

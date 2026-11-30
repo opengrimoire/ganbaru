@@ -26,6 +26,7 @@ use ganbaru_handoff::protocol::{
 };
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::{AssetClass, AssetRef};
+use ganbaru_sync_contracts::SpaceId;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -39,6 +40,8 @@ use std::time::{Duration, Instant, SystemTime};
 pub const ASSET_UNAVAILABLE: &str = "asset_unavailable";
 /// Error code of uploaded bytes that do not match their reference.
 pub const INVALID_ASSET: &str = "invalid_sync_asset";
+/// Error code of an upload from a device that may not write the space it names.
+pub const ASSET_REFUSED: &str = "sync_asset_refused";
 /// Bound on asset bytes moved in one direction of one pass; the service runs the next pass
 /// right away to continue.
 pub const MAX_ASSET_PASS_BYTES: usize = 64 * 1024 * 1024;
@@ -640,15 +643,19 @@ impl<T: SyncTransport> AssetSession<'_, T> {
         Ok(())
     }
 
-    /// Every asset the vault references.
+    /// Every asset the session's space reaches, see [`Engine::space_assets`]. Assets of other
+    /// spaces never move through this peer, so a device uploads to a space only what its
+    /// members may read.
     async fn referenced(&self) -> Result<Vec<AssetRef>, String> {
+        let space = SpaceId::from_hex(&self.ids.space_id)
+            .ok_or_else(|| "the asset session names a malformed space id".to_string())?;
         let mut conn = self
             .pool
             .acquire()
             .await
             .map_err(|error| format!("open asset references: {error}"))?;
         self.engine
-            .referenced_assets(&mut conn)
+            .space_assets(&mut conn, space)
             .await
             .map_err(|error| format!("load asset references: {error}"))
     }
@@ -657,7 +664,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
     async fn query(&self, batch: &[AssetRef]) -> Result<Option<HashSet<SyncAssetKey>>, String> {
         let request = ControlMessage::SyncAssetQuery {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             assets: batch.iter().map(asset_to_wire).collect(),
         };
@@ -691,7 +698,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
             };
             let request = ControlMessage::SyncAssetPut {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 asset: asset_to_wire(asset),
                 offset,
@@ -699,7 +706,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
             };
             let response = self.transport.request(request).await?;
             if let ControlMessage::Error { code, message, .. } = &response
-                && code == INVALID_ASSET
+                && (code == INVALID_ASSET || code == ASSET_REFUSED)
             {
                 return Ok(Upload::Refused(message.clone()));
             }
@@ -741,7 +748,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
         while !staged.is_complete() {
             let request = ControlMessage::SyncAssetGet {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 asset: asset_to_wire(asset),
                 offset: staged.received(),

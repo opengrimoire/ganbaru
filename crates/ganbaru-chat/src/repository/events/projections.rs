@@ -1,18 +1,23 @@
 use super::codec::*;
 use super::*;
+use crate::models::{ChatThreadState, ChatTurnState};
+use crate::repository::state_writes::{
+    StateWrite, StateWriteColumns, StateWriteValue, guarded_thread_state_assignment,
+    persist_thread_state, persist_turn_transition,
+};
 
 pub(in crate::repository) async fn apply_projection(
     transaction: &mut Transaction<'_, Sqlite>,
     sequence: u64,
     runtime: &CanonicalRuntimeEvent,
-) -> ChatResult<Vec<String>> {
+) -> ChatResult<Vec<ChatProjectionKey>> {
     let sequence = i64_value(sequence)?;
     let thread_id = runtime.thread_id.as_str();
     let mut changed = Vec::new();
     match &runtime.event {
         CanonicalEvent::SessionExited(_) => {
             if expire_open_requests_for_thread(transaction, runtime, "interrupted").await? {
-                changed.push("pending_requests".to_string());
+                changed.push(ChatProjectionKey::PendingRequests);
             }
         }
         CanonicalEvent::ThreadStarted(event) => {
@@ -29,16 +34,18 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("thread".to_string());
+            changed.push(ChatProjectionKey::Thread);
         }
         CanonicalEvent::ThreadStateChanged(event) => {
-            sqlx::query("UPDATE chat_threads SET state = ? WHERE id = ?")
-                .bind(wire_literal(&event.state)?)
-                .bind(thread_id)
-                .execute(&mut **transaction)
-                .await
-                .map_err(persistence_error)?;
-            changed.push("thread".to_string());
+            // Providers report thread activity independently of Ganbaru's own lifecycle, so a
+            // report that the table rejects (a closed thread, or the never persisted archived
+            // state) or that repeats the current state leaves the row as it is.
+            if persist_thread_state(transaction, thread_id, event.state)
+                .await?
+                .is_applied()
+            {
+                changed.push(ChatProjectionKey::Thread);
+            }
         }
         CanonicalEvent::ThreadMetadataUpdated(event) => {
             let resume = versioned_parts(event.resume_cursor.as_ref())?;
@@ -65,7 +72,7 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("thread".to_string());
+            changed.push(ChatProjectionKey::Thread);
         }
         CanonicalEvent::TurnStarted(event) => {
             let turn_id = required_turn_id(runtime)?;
@@ -81,44 +88,65 @@ pub(in crate::repository) async fn apply_projection(
                 "options": event.model_options,
             }))
             .map_err(serialization_error)?;
-            sqlx::query(
+            let provider_turn_id = event.provider_turn_id.as_ref().map(|value| value.as_str());
+            let safety_mode = wire_literal(&event.modes.safety_mode)?;
+            let interaction_mode = wire_literal(&event.modes.interaction_mode)?;
+            let inserted = sqlx::query(
                 "INSERT INTO chat_turns
                     (id, thread_id, ordinal, provider_turn_id, state, started_at,
                      model_selection_data, safety_mode, interaction_mode, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(id) DO UPDATE SET
-                    provider_turn_id = excluded.provider_turn_id,
-                    state = excluded.state,
-                    started_at = excluded.started_at,
-                    model_selection_data = excluded.model_selection_data,
-                    safety_mode = excluded.safety_mode,
-                    interaction_mode = excluded.interaction_mode,
-                    updated_at = excluded.updated_at
-                 WHERE chat_turns.thread_id = excluded.thread_id",
+                 ON CONFLICT(id) DO NOTHING",
             )
             .bind(turn_id)
             .bind(thread_id)
             .bind(ordinal)
-            .bind(event.provider_turn_id.as_ref().map(|value| value.as_str()))
-            .bind(wire_literal(&event.state)?)
+            .bind(provider_turn_id)
+            .bind(event.state.as_str())
             .bind(runtime.created_at.as_str())
-            .bind(model_selection)
-            .bind(wire_literal(&event.modes.safety_mode)?)
-            .bind(wire_literal(&event.modes.interaction_mode)?)
+            .bind(&model_selection)
+            .bind(&safety_mode)
+            .bind(&interaction_mode)
             .bind(runtime.created_at.as_str())
             .bind(runtime.created_at.as_str())
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            sqlx::query(
-                "UPDATE chat_threads SET latest_turn_state = ?, state = 'active' WHERE id = ?",
-            )
-            .bind(wire_literal(&event.state)?)
-            .bind(thread_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
-            changed.extend(["turns".to_string(), "thread".to_string()]);
+            // A start for a turn the send already stored moves it through the transition
+            // table, so a replayed or late start never revives a settled turn. A start whose
+            // ID belongs to another thread is ignored, as the insert conflict did before.
+            let started = inserted.rows_affected() == 1
+                || persist_turn_transition(
+                    transaction,
+                    thread_id,
+                    turn_id,
+                    event.state,
+                    StateWriteColumns {
+                        assignments: "provider_turn_id = ?, started_at = ?,
+                                      model_selection_data = ?, safety_mode = ?,
+                                      interaction_mode = ?, updated_at = ?",
+                        values: &[
+                            StateWriteValue::OptionalText(provider_turn_id),
+                            StateWriteValue::Text(runtime.created_at.as_str()),
+                            StateWriteValue::Text(&model_selection),
+                            StateWriteValue::Text(&safety_mode),
+                            StateWriteValue::Text(&interaction_mode),
+                            StateWriteValue::Text(runtime.created_at.as_str()),
+                        ],
+                    },
+                )
+                .await?
+                .is_applied();
+            if started {
+                settle_thread_after_turn(
+                    transaction,
+                    thread_id,
+                    event.state,
+                    ChatThreadState::Active,
+                )
+                .await?;
+                changed.extend([ChatProjectionKey::Turns, ChatProjectionKey::Thread]);
+            }
         }
         CanonicalEvent::TurnCompleted(event) => {
             let turn_id = required_turn_id(runtime)?;
@@ -145,77 +173,82 @@ pub(in crate::repository) async fn apply_projection(
                 .unwrap_or_default();
             merge_changed_file_summaries(&mut files, &event.changed_files);
             let files = serde_json::to_string(&files).map_err(serialization_error)?;
-            let updated = sqlx::query(
-                "UPDATE chat_turns
-                 SET state = ?, completed_at = ?, stop_reason = ?,
-                     usage_schema_version = CASE WHEN ? IS NULL THEN NULL ELSE 1 END,
-                     usage_data = ?, changed_file_summary_schema_version = 1,
-                     changed_file_summary_data = ?, updated_at = ?
-                 WHERE id = ? AND thread_id = ?",
+            let outcome = persist_turn_transition(
+                transaction,
+                thread_id,
+                turn_id,
+                event.state,
+                StateWriteColumns {
+                    assignments: "completed_at = ?, stop_reason = ?,
+                                  usage_schema_version = CASE WHEN ? IS NULL THEN NULL ELSE 1 END,
+                                  usage_data = ?, changed_file_summary_schema_version = 1,
+                                  changed_file_summary_data = ?, updated_at = ?",
+                    values: &[
+                        StateWriteValue::Text(runtime.created_at.as_str()),
+                        StateWriteValue::OptionalText(event.stop_reason.as_deref()),
+                        StateWriteValue::OptionalText(usage.as_deref()),
+                        StateWriteValue::OptionalText(usage.as_deref()),
+                        StateWriteValue::Text(&files),
+                        StateWriteValue::Text(runtime.created_at.as_str()),
+                    ],
+                },
             )
-            .bind(wire_literal(&event.state)?)
-            .bind(runtime.created_at.as_str())
-            .bind(event.stop_reason.as_deref())
-            .bind(usage.as_deref())
-            .bind(usage.as_deref())
-            .bind(files)
-            .bind(runtime.created_at.as_str())
-            .bind(turn_id)
-            .bind(thread_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
-            if updated.rows_affected() != 1 {
+            .await?;
+            if outcome == StateWrite::Missing {
                 return Err(ChatError::validation(
                     "event.turnId",
                     "Canonical turn completion references an unknown turn",
                 ));
             }
-            sqlx::query(
-                "UPDATE chat_threads SET latest_turn_state = ?, state = 'idle' WHERE id = ?",
-            )
-            .bind(wire_literal(&event.state)?)
-            .bind(thread_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
-            changed.extend(["turns".to_string(), "thread".to_string()]);
+            if outcome.is_applied() {
+                settle_thread_after_turn(
+                    transaction,
+                    thread_id,
+                    event.state,
+                    ChatThreadState::Idle,
+                )
+                .await?;
+                changed.extend([ChatProjectionKey::Turns, ChatProjectionKey::Thread]);
+            }
             if expire_open_requests_for_turn(transaction, runtime, "stale").await? {
-                changed.push("pending_requests".to_string());
+                changed.push(ChatProjectionKey::PendingRequests);
             }
         }
         CanonicalEvent::TurnAborted(event) => {
             let turn_id = required_turn_id(runtime)?;
-            let updated = sqlx::query(
-                "UPDATE chat_turns SET state = ?, completed_at = ?, stop_reason = ?, updated_at = ?
-                 WHERE id = ? AND thread_id = ?",
+            let outcome = persist_turn_transition(
+                transaction,
+                thread_id,
+                turn_id,
+                event.state,
+                StateWriteColumns {
+                    assignments: "completed_at = ?, stop_reason = ?, updated_at = ?",
+                    values: &[
+                        StateWriteValue::Text(runtime.created_at.as_str()),
+                        StateWriteValue::Text(&event.reason),
+                        StateWriteValue::Text(runtime.created_at.as_str()),
+                    ],
+                },
             )
-            .bind(wire_literal(&event.state)?)
-            .bind(runtime.created_at.as_str())
-            .bind(&event.reason)
-            .bind(runtime.created_at.as_str())
-            .bind(turn_id)
-            .bind(thread_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
-            if updated.rows_affected() != 1 {
+            .await?;
+            if outcome == StateWrite::Missing {
                 return Err(ChatError::validation(
                     "event.turnId",
                     "Canonical turn abort references an unknown turn",
                 ));
             }
-            sqlx::query(
-                "UPDATE chat_threads SET latest_turn_state = ?, state = 'idle' WHERE id = ?",
-            )
-            .bind(wire_literal(&event.state)?)
-            .bind(thread_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
-            changed.extend(["turns".to_string(), "thread".to_string()]);
+            if outcome.is_applied() {
+                settle_thread_after_turn(
+                    transaction,
+                    thread_id,
+                    event.state,
+                    ChatThreadState::Idle,
+                )
+                .await?;
+                changed.extend([ChatProjectionKey::Turns, ChatProjectionKey::Thread]);
+            }
             if expire_open_requests_for_turn(transaction, runtime, "interrupted").await? {
-                changed.push("pending_requests".to_string());
+                changed.push(ChatProjectionKey::PendingRequests);
             }
         }
         CanonicalEvent::DiffUpdated(event) => {
@@ -249,20 +282,24 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("turns".to_string());
+            changed.push(ChatProjectionKey::Turns);
         }
         CanonicalEvent::ContentDelta(event) => {
             let item_id = &event.item_id;
             let stream_kind = wire_literal(&event.stream_kind)?;
             if stream_kind == "assistant_text" {
+                // Stamping the row here lets the change clock triggers skip a second write of a
+                // large streaming message.
+                let change = next_timeline_change(transaction, thread_id).await?;
                 sqlx::query(
                     "INSERT INTO chat_messages
                         (id, thread_id, turn_id, sequence_anchor, role, normalized_markdown,
-                         streaming_state, provider_item_id, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, 'assistant', ?, 'streaming', ?, ?, ?)
+                         streaming_state, provider_item_id, created_at, updated_at, change_sequence)
+                     VALUES (?, ?, ?, ?, 'assistant', ?, 'streaming', ?, ?, ?, ?)
                      ON CONFLICT(id) DO UPDATE SET
                         normalized_markdown = chat_messages.normalized_markdown || excluded.normalized_markdown,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        change_sequence = excluded.change_sequence
                      WHERE chat_messages.thread_id = excluded.thread_id",
                 )
                 .bind(item_id)
@@ -273,6 +310,7 @@ pub(in crate::repository) async fn apply_projection(
                 .bind(item_id)
                 .bind(runtime.created_at.as_str())
                 .bind(runtime.created_at.as_str())
+                .bind(change)
                 .execute(&mut **transaction)
                 .await
                 .map_err(persistence_error)?;
@@ -298,7 +336,7 @@ pub(in crate::repository) async fn apply_projection(
                 .execute(&mut **transaction)
                 .await
                 .map_err(persistence_error)?;
-                changed.extend(["messages".to_string(), "thread".to_string()]);
+                changed.extend([ChatProjectionKey::Messages, ChatProjectionKey::Thread]);
             } else {
                 upsert_activity_detail(
                     transaction,
@@ -309,7 +347,7 @@ pub(in crate::repository) async fn apply_projection(
                     &event.delta,
                 )
                 .await?;
-                changed.push("activities".to_string());
+                changed.push(ChatProjectionKey::Activities);
             }
         }
         CanonicalEvent::ItemStarted(event)
@@ -359,7 +397,7 @@ pub(in crate::repository) async fn apply_projection(
                     .execute(&mut **transaction)
                     .await
                     .map_err(persistence_error)?;
-                changed.push("messages".to_string());
+                changed.push(ChatProjectionKey::Messages);
             } else if item_kind != "user_message" {
                 sqlx::query(
                     "INSERT INTO chat_activities
@@ -368,9 +406,12 @@ pub(in crate::repository) async fn apply_projection(
                      source_event_type, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET status = excluded.status,
-                    title = excluded.title,
+                    title = COALESCE(NULLIF(excluded.title, ''), chat_activities.title),
                     detail = COALESCE(NULLIF(excluded.detail, ''), chat_activities.detail),
-                    safe_metadata_data = excluded.safe_metadata_data,
+                    safe_metadata_data = CASE
+                        WHEN excluded.safe_metadata_data = '{}' THEN chat_activities.safe_metadata_data
+                        ELSE excluded.safe_metadata_data
+                    END,
                     updated_at = excluded.updated_at
                  WHERE chat_activities.thread_id = excluded.thread_id",
                 )
@@ -391,7 +432,7 @@ pub(in crate::repository) async fn apply_projection(
                 .execute(&mut **transaction)
                 .await
                 .map_err(persistence_error)?;
-                changed.push("activities".to_string());
+                changed.push(ChatProjectionKey::Activities);
             }
         }
         CanonicalEvent::RequestOpened(event) => {
@@ -425,7 +466,7 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("pending_requests".to_string());
+            changed.push(ChatProjectionKey::PendingRequests);
         }
         CanonicalEvent::UserInputRequested(event) => {
             sqlx::query(
@@ -444,7 +485,7 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("pending_requests".to_string());
+            changed.push(ChatProjectionKey::PendingRequests);
         }
         CanonicalEvent::RequestResolved(event) => {
             resolve_request(
@@ -455,7 +496,7 @@ pub(in crate::repository) async fn apply_projection(
                 &event.decision,
             )
             .await?;
-            changed.push("pending_requests".to_string());
+            changed.push(ChatProjectionKey::PendingRequests);
         }
         CanonicalEvent::UserInputResolved(event) => {
             resolve_request(
@@ -466,7 +507,7 @@ pub(in crate::repository) async fn apply_projection(
                 &event.answers,
             )
             .await?;
-            changed.push("pending_requests".to_string());
+            changed.push(ChatProjectionKey::PendingRequests);
         }
         CanonicalEvent::ProposedPlanDelta(event) => {
             sqlx::query(
@@ -488,7 +529,7 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("plans".to_string());
+            changed.push(ChatProjectionKey::Plans);
         }
         CanonicalEvent::ProposedPlanCompleted(event) => {
             sqlx::query(
@@ -502,7 +543,7 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.push("plans".to_string());
+            changed.push(ChatProjectionKey::Plans);
         }
         CanonicalEvent::ThreadReverted(event) => {
             if event.provider_history_action == "fork_required" {
@@ -545,11 +586,57 @@ pub(in crate::repository) async fn apply_projection(
             .execute(&mut **transaction)
             .await
             .map_err(persistence_error)?;
-            changed.extend(["thread".to_string(), "activities".to_string()]);
+            changed.extend([ChatProjectionKey::Thread, ChatProjectionKey::Activities]);
+        }
+        CanonicalEvent::RuntimeWarning(notice)
+        | CanonicalEvent::ConfigurationWarning(notice)
+        | CanonicalEvent::DeprecationNotice(notice) => {
+            insert_notice_activity(transaction, sequence, runtime, notice).await?;
+            changed.push(ChatProjectionKey::Activities);
         }
         _ => {}
     }
     Ok(changed)
+}
+
+/// Longest provider title a notice row keeps, matching the `chat_activities.title` bound.
+const NOTICE_TITLE_LIMIT: usize = 2000;
+
+/// Records one provider warning or notice as a completed `notice` activity keyed by its event.
+///
+/// The row keeps the provider code in its safe metadata so the timeline can localize known codes,
+/// and the provider title as the fallback for codes without a catalog entry. The turn link is kept
+/// only when the turn row exists, because a notice can arrive outside or after a turn.
+async fn insert_notice_activity(
+    transaction: &mut Transaction<'_, Sqlite>,
+    sequence: i64,
+    runtime: &CanonicalRuntimeEvent,
+    notice: &ganbaru_chat_contracts::events::NotificationEvent,
+) -> ChatResult<()> {
+    let title: String = notice.title.chars().take(NOTICE_TITLE_LIMIT).collect();
+    sqlx::query(
+        "INSERT INTO chat_activities
+            (id, thread_id, turn_id, sequence_anchor, item_kind, status, title, detail,
+             safe_metadata_data, source_event_type, completed_at, created_at, updated_at)
+         VALUES (?, ?, (SELECT id FROM chat_turns WHERE id = ?), ?, 'notice', 'completed', ?, ?,
+                 ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO NOTHING",
+    )
+    .bind(format!("activity:{}", runtime.event_id.as_str()))
+    .bind(runtime.thread_id.as_str())
+    .bind(runtime.turn_id.as_ref().map(|value| value.as_str()))
+    .bind(sequence)
+    .bind(title)
+    .bind(notice.detail.as_deref())
+    .bind(serde_json::to_string(&json!({ "code": notice.code })).map_err(serialization_error)?)
+    .bind(event_type(&runtime.event)?)
+    .bind(runtime.created_at.as_str())
+    .bind(runtime.created_at.as_str())
+    .bind(runtime.created_at.as_str())
+    .execute(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
 }
 
 async fn upsert_activity_detail(
@@ -655,6 +742,27 @@ async fn resolve_request<T: Serialize>(
     Ok(())
 }
 
+/// Records the state of a turn that just moved and moves the thread to `thread_state` when the
+/// thread table allows it, so turn events never reopen a closed thread.
+async fn settle_thread_after_turn(
+    transaction: &mut Transaction<'_, Sqlite>,
+    thread_id: &str,
+    turn_state: ChatTurnState,
+    thread_state: ChatThreadState,
+) -> ChatResult<()> {
+    let statement = format!(
+        "UPDATE chat_threads SET latest_turn_state = ?, {} WHERE id = ?",
+        guarded_thread_state_assignment(thread_state)
+    );
+    sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+        .bind(turn_state.as_str())
+        .bind(thread_id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
+    Ok(())
+}
+
 async fn expire_open_requests_for_turn(
     transaction: &mut Transaction<'_, Sqlite>,
     runtime: &CanonicalRuntimeEvent,
@@ -695,4 +803,21 @@ async fn expire_open_requests_for_thread(
     .await
     .map_err(persistence_error)?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Advances the thread's timeline change clock and returns the new value, for a writer that stamps
+/// its row itself.
+async fn next_timeline_change(
+    transaction: &mut Transaction<'_, Sqlite>,
+    thread_id: &str,
+) -> ChatResult<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO chat_timeline_change_clocks (thread_id, last_change) VALUES (?, 1)
+         ON CONFLICT(thread_id) DO UPDATE SET last_change = last_change + 1
+         RETURNING last_change",
+    )
+    .bind(thread_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(persistence_error)
 }

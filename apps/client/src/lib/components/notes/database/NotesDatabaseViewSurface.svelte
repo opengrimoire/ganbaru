@@ -31,6 +31,8 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import {
     deleteNotesDatabaseView,
     duplicateNotesDatabaseView,
@@ -91,6 +93,7 @@
     onCopyViewLink,
     onOpenFullPage,
     editingLocked = false,
+    lockEditable = true,
     onEditingLockChange = () => {},
     onSavingChange = () => {},
     onReady = () => {},
@@ -113,6 +116,8 @@
     /** Opens this database alone in the note pane, keeping the selected view. */
     onOpenFullPage?: () => void;
     editingLocked?: boolean;
+    /** False on a page the person may not edit: the lock switch and new row controls are hidden. */
+    lockEditable?: boolean;
     onEditingLockChange?: (locked: boolean) => void;
     onSavingChange?: (saving: boolean) => void;
     onReady?: () => void;
@@ -133,7 +138,7 @@
   let views = $state<NotesDatabaseView[]>(untrack(() => notesDatabaseSession.read(databaseResource("views", dataSourceId, { databaseId })) ?? []));
   let selectedViewId = $state<string | null>(untrack(() => notesDatabaseSession.recall(databaseId ?? dataSourceId)?.viewId ?? initialViewId));
   let selectionKey = untrack(() => databaseId ?? dataSourceId);
-  let viewError = $state<string | null>(null);
+  let viewError = $state<NotesFailure | null>(null);
   let busy = $state(false);
   let layoutSavingState = $state<{ reporter: (saving: boolean) => void; saving: boolean } | null>(null);
 
@@ -165,14 +170,14 @@
   let newRowRequestState = $state<{ reporter: (saving: boolean) => void; count: number } | null>(null);
   let templates = $state<NotesDataSourceTemplate[]>(untrack(() => notesDatabaseSession.read(databaseResource("templates", dataSourceId)) ?? []));
   let templateSourceId = $state(untrack(() => dataSourceId));
-  let templateError = $state<string | null>(null);
+  let templateError = $state<NotesFailure | null>(null);
   let pendingDeleteView = $state<NotesDatabaseView | null>(null);
   let lastViewsLoadSignature = $state<string | null>(null);
   let metadataRequest = 0;
   let dataSources = $state<NotesDataSourceListItem[]>([]);
   let sourcesLoading = $state(false);
   let sourceName = $state("");
-  let sourceError = $state<string | null>(null);
+  let sourceError = $state<NotesFailure | null>(null);
   let sourceRequest = 0;
   let viewLoadState = $state<LazyComponentLoadState<NotesDatabaseViewKind, LoadedNotesDatabaseView> | null>(untrack(() => {
     const kind = (views.find((view) => view.id === selectedViewId) ?? views[0])?.type ?? "table";
@@ -290,7 +295,7 @@
       dataSources = loaded;
       sourceError = null;
     } catch (caught: unknown) {
-      if (request === sourceRequest) sourceError = caught instanceof Error ? caught.message : String(caught);
+      if (request === sourceRequest) sourceError = notesFailure(caught, t("notes.databaseSourcesLoadFailed"));
     } finally { if (request === sourceRequest) sourcesLoading = false; }
   }
 
@@ -326,18 +331,18 @@
       await reloadViews(result.view.id);
       sourceName = "";
       await loadSources();
-    } catch (caught: unknown) { sourceError = caught instanceof Error ? caught.message : String(caught); }
+    } catch (caught: unknown) { sourceError = notesFailure(caught, t("notes.databaseSourceChangeFailed")); }
     finally { busy = false; }
   }
 
   async function toggleEditingLock(): Promise<void> {
-    if (!databaseId || selectionDisabled) return;
+    if (!databaseId || selectionDisabled || !lockEditable) return;
     busy = true;
     viewError = null;
     try {
       const reference = await setNotesDatabaseEditingLock(databaseId, !editingLocked);
       onEditingLockChange(reference.editing_locked);
-    } catch (caught: unknown) { viewError = caught instanceof Error ? caught.message : String(caught); }
+    } catch (caught: unknown) { viewError = notesFailure(caught, t("notes.databaseEditingLockFailed")); }
     finally { busy = false; }
   }
 
@@ -354,7 +359,7 @@
       templateError = null;
     } catch (caught) {
       if (sourceId !== activeSourceId) return;
-      templateError = caught instanceof Error ? caught.message : String(caught);
+      templateError = notesFailure(caught, t("notes.databaseTemplatesLoadFailed"));
     }
   }
 
@@ -378,7 +383,7 @@
       viewError = null;
     } catch (caught) {
       if (request !== metadataRequest) return;
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseViewsLoadFailed"));
     }
   }
 
@@ -409,7 +414,7 @@
   /** Reloads the view list after it failed, rejecting while the list is still unavailable. */
   async function retryViews(): Promise<void> {
     await reloadViews(initialViewId);
-    if (viewError) throw new Error(viewError);
+    if (viewError) throw new LocalizedError(viewError.message);
   }
 
   function viewLabel(view: NotesDatabaseViewKind): string {
@@ -442,7 +447,7 @@
         : await seedView(kind);
       await reloadViews(created.id);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseViewChangeFailed"));
     } finally {
       busy = false;
     }
@@ -460,7 +465,7 @@
       });
       await reloadViews(duplicate.id);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseViewChangeFailed"));
     } finally {
       busy = false;
     }
@@ -481,7 +486,7 @@
       await renameNotesDatabaseView(databaseId, current.id, name);
       await reloadViews(current.id);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseViewChangeFailed"));
     } finally {
       busy = false;
     }
@@ -498,7 +503,7 @@
       notesDatabaseViewTabDisplays.set(current.id, null);
       await reloadViews(null);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseViewChangeFailed"));
     } finally {
       busy = false;
     }
@@ -588,11 +593,11 @@
     viewError = null;
     const save = viewOrderSave.then(() => reorderNotesDatabaseViews(shellId, viewIds));
     viewOrderSave = save.then(() => undefined, () => undefined);
-    let failure: string | null = null;
+    let failure: NotesFailure | null = null;
     try {
       await save;
     } catch (caught) {
-      failure = caught instanceof Error ? caught.message : String(caught);
+      failure = notesFailure(caught, t("notes.databaseViewChangeFailed"));
     }
     if (pendingViewOrder !== viewIds) return;
     pendingViewOrder = null;
@@ -658,10 +663,12 @@
     return view.type !== "table" || supportedViews.filter((candidate) => candidate.data_source_id === view.data_source_id && candidate.type === "table").length >= 2;
   }
 
+  /** Copy a link to a saved view, replacing any earlier view failure with the outcome of this attempt. */
   async function copyViewLink(viewId: string): Promise<void> {
+    viewError = null;
     try {
       await onCopyViewLink?.(viewId);
-    } catch (caught: unknown) { viewError = caught instanceof Error ? caught.message : String(caught); }
+    } catch (caught: unknown) { viewError = notesFailure(caught, t("notes.databaseViewLinkCopyFailed")); }
   }
 
   function tabDisplayLabel(display: NotesDatabaseViewTabDisplay): string {
@@ -694,7 +701,7 @@
       });
       onSelectPage(created.page.id);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseRowCreateFailed"));
     } finally {
       busy = false;
     }
@@ -708,7 +715,7 @@
       const created = await applyNotesDataSourceTemplate(activeSourceId, templateId, { title: t("notes.untitled") });
       onSelectPage(created.page.id);
     } catch (caught) {
-      viewError = caught instanceof Error ? caught.message : String(caught);
+      viewError = notesFailure(caught, t("notes.databaseRowCreateFailed"));
     } finally {
       busy = false;
     }
@@ -743,12 +750,14 @@
     </div>
   {/if}
   {@render sourcePage()}
+  {#if lockEditable}
   <label class="flex min-h-(--panel-row-height) w-full min-w-0 cursor-pointer items-center gap-2 px-2" aria-busy={selectionDisabled} use:settingsRowSwitch>
     {#if editingLocked}<Lock class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />{:else}<LockOpen class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />{/if}
     <span class="min-w-0 flex-1 truncate">{t("notes.databaseLockLayout")}</span>
     <Switch size="compact" checked={editingLocked} ariaLabel={t("notes.databaseEditingLock")} onChange={() => { void toggleEditingLock(); }} />
   </label>
-  {#if editingLocked}<p class="px-2 py-1 text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
+  {/if}
+  {#if editingLocked && lockEditable}<p class="px-2 py-1 text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
   <CollectionMenuSeparator />
 {/snippet}
 
@@ -791,7 +800,7 @@
   <CollectionMenu bind:this={sourceSettingsRow} fullWidth label={t("notes.databaseViewSource")} summary={activeSource ? sourceTitle(activeSource) : ""} icon={Database} disabled={selectionDisabled}>
     <input class="field mb-1 w-full min-w-0" aria-label={t("notes.databaseSourceSearch")} placeholder={t("notes.databaseSourceSearch")}
       bind:value={sourceName} disabled={selectionDisabled} onkeydown={(event) => event.stopPropagation()} />
-    {#if sourceError}<Notice class="px-2 py-1" message={sourceError} />{/if}
+    {#if sourceError}<Notice class="px-2 py-1" message={sourceError.message} copy={sourceError.detail} />{/if}
     {#if sourcesLoading && dataSources.length === 0}<Loading layout="rows" rows={3} label={t("notes.databaseSourcesLoading")} />{/if}
     {#if matchingAttachedSources.length > 0}
       <p class="menu-label">{t("notes.databaseSourcesAttached")}</p>
@@ -844,7 +853,7 @@
         {#if viewDropTarget?.id === view.id}
           <span class={cn("pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary", viewDropTarget.placement === "before" ? "left-0" : "right-0")} aria-hidden="true"></span>
         {/if}
-        <CollectionMenu label={view.name} kind="actions" showHeader={false} contextMenu pressed={active} iconOnly={display === "icon"} rootClass="shrink-0"
+        <CollectionMenu label={view.name} kind="actions" showHeader={false} compact contextMenu pressed={active} iconOnly={display === "icon"} rootClass="shrink-0"
           triggerClass="max-w-44 rounded-md text-[0.866667rem] font-medium" disabled={selectionDisabled}
           beforeOpen={(source) => openViewMenu(view.id, source)} onOpenChange={viewMenuOpenChanged}>
           {#snippet leading()}
@@ -855,7 +864,7 @@
       </div>
     {/each}
     {#if overflowCount > 0}
-      <CollectionMenu label={t("notes.databaseMoreViews", overflowCount)} kind="actions" showHeader={false} dismissOnAction rootClass="shrink-0"
+      <CollectionMenu label={t("notes.databaseMoreViews", overflowCount)} kind="actions" showHeader={false} compact dismissOnAction rootClass="shrink-0"
         triggerClass="rounded-md text-[0.866667rem] font-medium" disabled={selectionDisabled} onOpenChange={overflowMenuOpenChanged}>
         <!-- An empty leading snippet keeps the trigger text only. -->
         {#snippet leading()}{/snippet}
@@ -898,7 +907,7 @@
         <CollectionMenuItem icon={Database} label={t("notes.databaseNewDataSource")} disabled={selectionDisabled || editingLocked} onclick={() => { pendingSettings = "source"; }} />
       </CollectionMenu>
     {/if}
-    <CollectionMenu label={t("notes.databaseAddView")} kind="new" iconOnly showHeader={false} dismissOnAction disabled={selectionDisabled || editingLocked}>
+    <CollectionMenu label={t("notes.databaseAddView")} kind="new" iconOnly compact showHeader={false} dismissOnAction disabled={selectionDisabled || editingLocked}>
       <p class="menu-label">{t("notes.databaseAddView")}</p>
       <div class="grid gap-0">
         {#each NOTES_DATABASE_VIEW_KINDS as kind}
@@ -915,12 +924,13 @@
     </CollectionMenu>
   </div>
   <button bind:this={settingsAnchor} type="button" class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" class:bg-accent={viewSettingsOpen} aria-label={t("notes.databaseViewSettings")} aria-haspopup="dialog" aria-expanded={viewSettingsOpen} title={t("notes.databaseViewSettings")} onclick={() => { viewSettingsOpen = !viewSettingsOpen; }}><SlidersHorizontal class="size-4" aria-hidden="true" /></button>
+  {#if lockEditable}
   <div class="inline-flex shrink-0 items-center rounded-md bg-primary">
     <button type="button" class="min-h-8 rounded-l-md px-3 text-[0.866667rem] font-medium text-primary-foreground hover:bg-primary/90" disabled={busy} onclick={() => { void createNewRow(); }}>{t("notes.databaseNew")}</button>
     <span class="h-5 w-px bg-primary-foreground/25" aria-hidden="true"></span>
-    <CollectionMenu label={t("notes.databaseNewOptions")} kind="new-options" iconOnly primary showHeader={false} dismissOnAction>
+    <CollectionMenu label={t("notes.databaseNewOptions")} kind="new-options" iconOnly primary compact showHeader={false} dismissOnAction>
       <p class="menu-label">{t("notes.databaseTemplatesTitle")}</p>
-      {#if templateError}<Notice class="mb-2 px-2 text-panel-detail" message={templateError} />{/if}
+      {#if templateError}<Notice class="mb-2 px-2 text-panel-detail" message={templateError.message} copy={templateError.detail} />{/if}
       {#if templates.length === 0}
         <p class="mb-2 px-2 text-panel-detail text-muted-foreground">{t("notes.databaseTemplatesEmpty")}</p>
       {:else}
@@ -936,6 +946,7 @@
       </div>
     </CollectionMenu>
   </div>
+  {/if}
 </div>
 
 {#if pendingDeleteView}
@@ -949,7 +960,7 @@
 {/if}
 
 {#if viewError && selectedView}
-  <Notice class="my-2 text-[0.8rem]" message={viewError} />
+  <Notice class="my-2 text-[0.8rem]" message={viewError.message} copy={viewError.detail} />
 {/if}
 
 {#key layoutInstance.identity}
@@ -973,10 +984,11 @@
   {@const NotesDatabaseTimelineView = viewLoadState.component.component}
   <NotesDatabaseTimelineView settingsOpen={viewSettingsOpen} {settingsAnchor} {settingsHeader} onCloseSettings={() => { viewSettingsOpen = false; }} onEditProperties={editProperties} {onReady} onSavingChange={reportLayoutSaving} dataSourceId={activeSourceId} {databaseId} {editingLocked} viewId={activeViewId} {onSelectPage} reloadKey={reloadKeys.timeline} />
 {:else if viewError && !selectedView}
-  <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={viewError} onRetry={retryViews} /></div>
+  <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={viewError.message} copy={viewError.detail} onRetry={retryViews} /></div>
 {:else if viewLoadState?.status === "failed" && viewLoadState.key === activeViewKind}
   <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("common.viewLoadFailed", viewLabel(activeViewKind))} copy={false} onRetry={() => requestActiveView(true)} /></div>
 {:else}
-  <NotesLoadingSkeleton kind={activeViewKind} />
+  <!-- The top padding matches the view sections, which start with `pt-2`. -->
+  <div class="pt-2"><NotesLoadingSkeleton kind={activeViewKind} /></div>
 {/if}
 {/key}

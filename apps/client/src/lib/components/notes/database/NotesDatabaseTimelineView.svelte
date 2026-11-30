@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import { COLLECTION_VIEW_SETTINGS_PANEL_WIDTH } from "$lib/components/collections/collection-panel-width";
@@ -24,7 +27,7 @@
     updateNotesDataSourceTimelineView,
     updateNotesDataSourceRowProperty,
   } from "$lib/api/notes";
-  import { formatDateTime, formatList, formatNumber } from "$lib/i18n/formatters";
+  import { formatDateLabel, formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     notesDatabaseTimelineColumns,
@@ -109,12 +112,17 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
     return () => onSavingChange(false);
   });
-  let error = $state<string | null>(null);
+  let error = $state.raw<NotesFailure | null>(null);
+  /** The failure a load more reported, so a reload that lands after it clears only that failure. */
+  let loadMoreFailure: NotesFailure | null = null;
   let selectedPanelRowId = $state<string | null>(null);
   let lastLoadSignature = $state("");
   let lastReloadKey = untrack(() => reloadKey);
@@ -174,13 +182,15 @@
       const loaded = await notesDatabaseSession.load(resource, () => getNotesDataSourceTimelineView(sourceId, scope), force);
       if (currentRequest !== requestId) return null;
       timeline = loaded;
+      if (error === loadMoreFailure) error = null;
+      loadMoreFailure = null;
       if (selectedPanelRowId && !loaded.rows.some((row) => row.id === selectedPanelRowId)) {
         selectedPanelRowId = null;
       }
       return loaded;
     } catch (caught) {
       if (currentRequest !== requestId) return null;
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseTimelineFailed"));
       return null;
     } finally {
       if (currentRequest === requestId) loading = false;
@@ -190,7 +200,7 @@
   /** Reloads a view that failed to load, rejecting while it is still unavailable. */
   async function retryTimeline(): Promise<void> {
     await loadTimeline();
-    if (error) throw new Error(error);
+    if (error) throw new LocalizedError(error.message);
   }
 
   async function loadMoreTimeline(): Promise<void> {
@@ -209,7 +219,10 @@
       timeline = { ...loaded, rows: mergeNotesDatabaseRows(current.rows, loaded.rows) };
       notesDatabaseSession.write(databaseResource("timeline", dataSourceId, viewScope()), timeline);
     } catch (caught) {
-      if (currentRequest === requestId) error = caught instanceof Error ? caught.message : String(caught);
+      if (currentRequest === requestId && timeline === current) {
+        error = notesFailure(caught, t("notes.databaseTimelineFailed"));
+        loadMoreFailure = error;
+      }
     } finally {
       if (currentRequest === requestId) loadingMore = false;
     }
@@ -234,7 +247,7 @@
       );
       notesDatabaseSession.write(resource, timeline, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -251,6 +264,7 @@
   }
 
   async function createRow(date: string): Promise<void> {
+    if (rowsReadOnly) return;
     if (!timeline || !configuration.date_property_id) return;
     const title = t("notes.untitled");
     mutating = true;
@@ -269,13 +283,14 @@
       selectedPanelRowId = loaded.page.id;
       await loadTimeline();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseRowCreateFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function resizeRow(row: NotesPage, start: string, end: string): Promise<void> {
+    if (rowsReadOnly) return;
     if (!configuration.date_property_id) return;
     mutating = true;
     error = null;
@@ -286,13 +301,14 @@
       });
       await loadTimeline();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -300,13 +316,14 @@
       selectedPanelRowId = loaded.page.id;
       await loadTimeline();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -314,7 +331,7 @@
       if (selectedPanelRowId === row.id) selectedPanelRowId = null;
       await loadTimeline();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -399,7 +416,7 @@
   }
 
   function monthLabel(): string {
-    return formatDateTime(
+    return formatDateLabel(
       localization.locale,
       new Date(`${configuration.range_start}T00:00:00Z`),
       { month: "long", year: "numeric", timeZone: "UTC" },
@@ -407,7 +424,7 @@
   }
 
   function dateLabel(date: string): string {
-    return formatDateTime(
+    return formatDateLabel(
       localization.locale,
       new Date(`${date}T00:00:00Z`),
       { day: "numeric", weekday: "short", timeZone: "UTC" },
@@ -434,7 +451,7 @@
 <section class="space-y-3 pt-2" aria-label={t("notes.databaseTimelineTitle")}>
 
   <NotesDatabaseQueryBar properties={columns} {filters} {sorts} pending={mutating || editingLocked} onFiltersChange={saveFilters} onSortsChange={saveSorts} />
-  {#if error && timeline}<Notice class="text-[0.8rem]" message={error} />{/if}
+  {#if error && timeline}<Notice class="text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
   {#if settingsOpen}
     <CollectionSettings label={t("notes.databaseViewSettings")} anchor={settingsAnchor} preferredWidth={COLLECTION_VIEW_SETTINGS_PANEL_WIDTH} showHeader={false} onClose={onCloseSettings}>
       {@render settingsHeader?.()}
@@ -518,7 +535,7 @@
   </div>
 
   {#if !timeline && error}
-    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("notes.databaseTimelineFailed", error)} copy={error} onRetry={retryTimeline} /></div>
+    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={error.message} copy={error.detail} onRetry={retryTimeline} /></div>
   {:else if !timeline}<NotesLoadingSkeleton kind="timeline" />{/if}
   {#if timeline}
     {#if dateColumns.length === 0}
@@ -537,7 +554,7 @@
                     <button
                       type="button"
                       class="inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent disabled:pointer-events-none"
-                      disabled={loading || mutating}
+                      disabled={rowsReadOnly || loading || mutating}
                       aria-label={t("notes.databaseTimelineCreateOnDate", date)}
                       title={t("notes.databaseTimelineCreateOnDate", date)}
                       onclick={() => createRow(date)}
@@ -587,7 +604,7 @@
                             type="date"
                             class="field h-7 min-h-0 min-w-0 px-1 text-foreground"
                             value={item.start}
-                            disabled={mutating}
+                            disabled={rowsReadOnly || mutating}
                             onchange={(event) => {
                               void resizeRow(item.row, event.currentTarget.value, item.end);
                             }}
@@ -600,7 +617,7 @@
                             type="date"
                             class="field h-7 min-h-0 min-w-0 px-1 text-foreground"
                             value={item.end}
-                            disabled={mutating}
+                            disabled={rowsReadOnly || mutating}
                             onchange={(event) => {
                               void resizeRow(item.row, item.start, event.currentTarget.value);
                             }}
@@ -621,7 +638,7 @@
                         <button
                           type="button"
                           class="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent disabled:pointer-events-none"
-                          disabled={mutating}
+                          disabled={rowsReadOnly || mutating}
                           aria-label={t("notes.databaseRowsDuplicate", rowTitle(item.row))}
                           title={t("notes.databaseRowsDuplicate", rowTitle(item.row))}
                           onclick={() => duplicateRow(item.row)}
@@ -631,7 +648,7 @@
                         <button
                           type="button"
                           class="inline-flex size-6 items-center justify-center rounded-md text-destructive hover:bg-destructive/10 disabled:pointer-events-none"
-                          disabled={mutating}
+                          disabled={rowsReadOnly || mutating}
                           aria-label={t("notes.databaseRowsTrash", rowTitle(item.row))}
                           title={t("notes.databaseRowsTrash", rowTitle(item.row))}
                           onclick={() => trashRow(item.row)}

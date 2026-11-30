@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+
+import { flushSync, mount, tick, unmount } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrivateConversations, PrivateSettled, ScopeMember } from "$lib/api/collaboration";
+import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
+
+const api = vi.hoisted(() => ({
+  listPrivateConversations: vi.fn<(projectId: string) => Promise<PrivateConversations>>(),
+  openDirectConversation: vi.fn<(projectId: string, personKey: string) => Promise<PrivateSettled>>(),
+  discardPrivateConversation: vi.fn<(projectId: string, conversationId: string) => Promise<void>>(),
+}));
+vi.mock("$lib/api/collaboration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
+  listPrivateConversations: api.listPrivateConversations,
+  openDirectConversation: api.openDirectConversation,
+  discardPrivateConversation: api.discardPrivateConversation,
+  onCollaborationChanged: () => Promise.resolve(() => undefined),
+}));
+vi.mock("$lib/api/sync", () => ({ listenSyncApplied: () => Promise.resolve(() => undefined) }));
+
+const carol: ScopeMember = {
+  personKey: "carol",
+  personId: "person:carol",
+  name: "Carol",
+  hue: 0,
+  nameSource: "member",
+  status: "active",
+  source: "direct",
+  parentTitle: null,
+  level: "can_comment",
+  capabilities: ["comment"],
+  accessEndsAt: null,
+  isSelf: false,
+};
+vi.mock("$lib/stores/project-people.svelte", () => ({
+  getProjectPeople: () => ({
+    read: () => ({ phase: "loaded", access: { members: [carol] } }),
+    ensure: () => undefined,
+    reload: () => undefined,
+  }),
+}));
+
+const view: PrivateConversations = {
+  projectShared: true,
+  block: null,
+  conversations: [{
+    kind: "direct",
+    conversationId: "conversation:bob",
+    channelId: null,
+    name: null,
+    state: "active",
+    createdBySelf: true,
+    people: [{ personKey: "bob", name: "Bob", admitted: true }],
+    unreadCount: 0,
+  }],
+};
+
+describe("ChatPrivateConversationsSection", () => {
+  let target: HTMLDivElement;
+  let component: ReturnType<typeof mount> | undefined;
+  const onOpenDirect = vi.fn<(target: ChatDirectConversationTarget) => void>();
+
+  beforeEach(() => {
+    api.listPrivateConversations.mockReset().mockResolvedValue(view);
+    api.openDirectConversation.mockReset();
+    onOpenDirect.mockReset();
+    target = document.createElement("div");
+    document.body.append(target);
+  });
+
+  afterEach(async () => {
+    if (component) await unmount(component);
+    component = undefined;
+    target.remove();
+  });
+
+  async function mountSection(selectedDirectConversationId: string | null = null): Promise<void> {
+    component = mount(ChatPrivateConversationsSection, {
+      target,
+      props: {
+        projectId: "project:alpha",
+        selectedChannelId: null,
+        selectedDirectConversationId,
+        onOpenChannel: () => undefined,
+        onOpenDirect,
+        onDiscarded: () => undefined,
+      },
+    });
+    await tick();
+    await Promise.resolve();
+    flushSync();
+  }
+
+  it("opens a direct conversation from its row and marks the one the timeline shows", async () => {
+    await mountSection("conversation:bob");
+    const row = target.querySelector<HTMLButtonElement>('[data-private-conversation-id="conversation:bob"] button.private-row');
+    if (!row) throw new Error("The direct conversation row is a button");
+    expect(row.getAttribute("aria-current")).toBe("page");
+
+    row.click();
+    expect(onOpenDirect).toHaveBeenCalledWith({
+      conversationId: "conversation:bob",
+      projectId: "project:alpha",
+      title: "Bob",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+    });
+  });
+
+  it("counts unread messages on a direct conversation the timeline does not show", async () => {
+    api.listPrivateConversations.mockResolvedValue({
+      ...view,
+      conversations: view.conversations.map((conversation) => ({ ...conversation, unreadCount: 3 })),
+    });
+    await mountSection();
+    const badge = target.querySelector("[data-direct-unread]");
+    expect(badge?.textContent?.trim()).toBe("3");
+    expect(badge?.getAttribute("aria-label")).toContain("3");
+
+    if (component) await unmount(component);
+    await mountSection("conversation:bob");
+    expect(target.querySelector("[data-direct-unread]")).toBeNull();
+  });
+
+  it("opens the conversation that messaging a project member creates or finds", async () => {
+    api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [], stopped: null });
+    await mountSection();
+    target.querySelector<HTMLButtonElement>(".private-heading .explorer-icon")?.click();
+    flushSync();
+    const person = [...target.querySelectorAll<HTMLButtonElement>(".private-picker .menu-item")].find((button) => button.textContent?.includes("Carol"));
+    if (!person) throw new Error("The picker lists Carol");
+    person.click();
+    await tick();
+    await Promise.resolve();
+
+    expect(api.openDirectConversation).toHaveBeenCalledWith("project:alpha", "carol");
+    expect(onOpenDirect).toHaveBeenCalledWith({
+      conversationId: "conversation:carol",
+      projectId: "project:alpha",
+      title: "Carol",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+    });
+  });
+
+  it("names who the setup left out and why, and takes the report once so a later mount never shows it again", async () => {
+    api.listPrivateConversations.mockResolvedValue({
+      ...view,
+      conversations: [{
+        kind: "channel",
+        conversationId: "conversation:design",
+        channelId: "channel:design",
+        name: "design",
+        state: "held",
+        createdBySelf: true,
+        people: [{ personKey: "bob", name: "Bob", admitted: false }],
+        unreadCount: 0,
+      }],
+    });
+    const onSetupReportUsed = vi.fn<() => void>();
+    component = mount(ChatPrivateConversationsSection, {
+      target,
+      props: {
+        projectId: "project:alpha",
+        selectedChannelId: null,
+        setupReport: { conversationId: "conversation:design", notAdded: [{ personKey: "bob", reason: "held" }], stopped: "relay_unavailable" },
+        onSetupReportUsed,
+        onOpenChannel: () => undefined,
+        onOpenDirect,
+        onDiscarded: () => undefined,
+      },
+    });
+    await tick();
+    await Promise.resolve();
+    flushSync();
+
+    expect(onSetupReportUsed).toHaveBeenCalledTimes(1);
+    const details = [...target.querySelectorAll(".private-detail")].map((detail) => detail.textContent ?? "");
+    expect(details.some((detail) => detail.startsWith("Bob: "))).toBe(true);
+    expect(target.textContent).toContain("Couldn't reach your sync server");
+  });
+});

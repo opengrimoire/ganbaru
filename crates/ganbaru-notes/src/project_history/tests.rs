@@ -24,6 +24,7 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    crate::local_user::seed_person_identity(&pool).await;
     pool
 }
 
@@ -32,13 +33,11 @@ async fn seed_project(pool: &SqlitePool) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group-history', 'Learning', 'a1')",
-    )
-    .bind(PROJECT_ID)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'Learning')")
+        .bind(PROJECT_ID)
+        .execute(pool)
+        .await
+        .unwrap();
     insert_project_page(pool, PAGE_ID, BLOCK_ID, "First version").await;
 }
 
@@ -47,13 +46,11 @@ async fn seed_empty_project(pool: &SqlitePool) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group-history', 'Learning', 'a1')",
-    )
-    .bind(PROJECT_ID)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'Learning')")
+        .bind(PROJECT_ID)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn insert_project_page(pool: &SqlitePool, page_id: &str, block_id: &str, text: &str) {

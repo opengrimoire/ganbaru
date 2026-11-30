@@ -20,6 +20,7 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskAssignee,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -144,13 +145,15 @@ export function subtasksForTaskIncludingArchived(
   return parentTaskId ? copy(projectLoadedDataIndex(source).tasksByParent.get(parentTaskId)) : [];
 }
 
-export function projectsForGroup(source: ProjectLoadedDataIndexSource, groupId: string): Project[] {
+/** Active projects of a group, or of no group when `groupId` is `null`, in sidebar order. */
+export function projectsForGroup(source: ProjectLoadedDataIndexSource, groupId: string | null): Project[] {
   return copy(projectLoadedDataIndex(source).activeProjectsByGroup.get(groupId));
 }
 
+/** Every project of a group, or of no group when `groupId` is `null`, including hidden and archived ones. */
 export function projectsForGroupIncludingInactive(
   source: ProjectLoadedDataIndexSource,
-  groupId: string,
+  groupId: string | null,
 ): Project[] {
   return copy(projectLoadedDataIndex(source).projectsByGroup.get(groupId));
 }
@@ -257,6 +260,14 @@ export function taskTagLinksForTask(
   taskId: string | null | undefined,
 ): ProjectTaskTagLink[] {
   return taskId ? copy(projectLoadedDataIndex(source).taskTagLinksByTask.get(taskId)) : [];
+}
+
+/** The people assigned to `taskId`, in the order they were assigned. */
+export function taskAssigneesForTask(
+  source: ProjectLoadedDataIndexSource,
+  taskId: string | null | undefined,
+): ProjectTaskAssignee[] {
+  return taskId ? copy(projectLoadedDataIndex(source).taskAssigneesByTask.get(taskId)) : [];
 }
 
 export function tagsForTask(
@@ -377,6 +388,7 @@ function snapshotWithoutProjectData(source: ProjectsSnapshot, projectId: string)
     checklistItems: source.checklistItems.filter((item) => !taskIds.has(item.taskId)),
     tags: source.tags.filter((tag) => tag.projectId !== projectId),
     taskTagLinks: source.taskTagLinks.filter((link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId)),
+    taskAssignees: source.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
     customFields: source.customFields.filter((field) => field.projectId !== projectId),
     customFieldOptions: source.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: source.customFieldValues.filter((value) =>
@@ -413,6 +425,7 @@ export function mergeProjectSnapshot(
     checklistItems: [...base.checklistItems, ...incoming.checklistItems],
     tags: [...base.tags, ...incoming.tags],
     taskTagLinks: [...base.taskTagLinks, ...incoming.taskTagLinks],
+    taskAssignees: [...base.taskAssignees, ...incoming.taskAssignees],
     customFields: [...base.customFields, ...incoming.customFields],
     customFieldOptions: [...base.customFieldOptions, ...incoming.customFieldOptions],
     customFieldValues: [...base.customFieldValues, ...incoming.customFieldValues],

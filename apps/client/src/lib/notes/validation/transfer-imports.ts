@@ -348,7 +348,7 @@ function parseNotesMarkdownExportDiagnostic(
       record.block_id,
       `markdown export result.diagnostics[${index}].block_id`,
     ),
-    comment_id: readNullableUuidString(
+    comment_id: readNullableString(
       record.comment_id,
       `markdown export result.diagnostics[${index}].comment_id`,
     ),

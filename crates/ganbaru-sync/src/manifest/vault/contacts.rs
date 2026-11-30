@@ -40,7 +40,7 @@ pub mod contact_group {
 
     /// `created_at`.
     pub const CREATED: GroupId = group_id(0);
-    /// `display_name` and `color`.
+    /// `display_name`, `color`, and `card`, all taken from the person's verified card.
     pub const PROFILE: GroupId = group_id(1);
     /// The standing, acceptance and block times, and both trust scopes.
     pub const STANDING: GroupId = group_id(2);
@@ -125,6 +125,14 @@ const COLOR: ColumnSpec = ColumnSpec {
     ty: ColumnType::Integer { min: 0, max: 31 },
 };
 
+/// The contact's signed card in text form, absent for a person blocked before any card arrived.
+const CONTACT_CARD: ColumnSpec = ColumnSpec {
+    name: "card",
+    ty: ColumnType::OptionalText {
+        max_chars: MAX_CARD_CHARS,
+    },
+};
+
 const REVISION: LocalColumn = LocalColumn {
     name: "revision",
     materialize: "1",
@@ -142,7 +150,7 @@ const CONTACT_GROUPS: [GroupSpec; 5] = [
         contact_group::PROFILE,
         "profile",
         MergeKind::Register,
-        &[DISPLAY_NAME, COLOR],
+        &[DISPLAY_NAME, COLOR, CONTACT_CARD],
         true,
     ),
     group(
@@ -215,6 +223,7 @@ pub const CONTACTS: TableSpec = TableSpec {
     key_rule: RowKeyRule::ExactChars(PUBLIC_KEY_CHARS),
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 const REQUEST_GROUPS: [GroupSpec; 3] = [
@@ -303,6 +312,7 @@ pub const REQUESTS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 const CARD_GROUPS: [GroupSpec; 2] = [
@@ -362,6 +372,7 @@ pub const CARD: TableSpec = TableSpec {
     key_rule: RowKeyRule::Fixed(CARD_KEY),
     deletion: Deletion::Never,
     retained: None,
+    creator_bound: false,
 };
 
 /// The contacts domain, table ids 32 to 47.

@@ -1,13 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import Plus from "@lucide/svelte/icons/plus";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import FileText from "@lucide/svelte/icons/file-text";
-  import Plus from "@lucide/svelte/icons/plus";
   import Search from "@lucide/svelte/icons/search";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectLifecycleIcon from "$lib/components/projects/ProjectLifecycleIcon.svelte";
@@ -44,6 +45,15 @@
   import { notesPagesForProject } from "$lib/notes/project-membership";
   import type { NotesPage } from "$lib/notes/types";
   import type { ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
+  import {
+    buildProjectLists,
+    projectListGroupId,
+    projectListKey,
+    UNGROUPED_PROJECT_LIST_KEY,
+    type ProjectListKey,
+  } from "$lib/projects/lists";
+  import { isProjectNameTaken, projectNameKey } from "$lib/projects/text";
+  import { isProjectNameTakenError } from "$lib/api/projects";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { createNotesSearchController } from "$lib/stores/notes/search.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
@@ -59,6 +69,9 @@
   import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
   import NotesHierarchyPickerPanel from "./NotesHierarchyPickerPanel.svelte";
 
+  /** The groups footer's create buttons, styled like the Notes picker's New folder and New note. */
+  const FOOTER_CREATE_BUTTON_CLASS =
+    "flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-floating-item px-1 text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground";
 
   let {
     selectedProjectId = null,
@@ -81,6 +94,12 @@
     onPageSelected: () => MaybePromise<void>;
     onClose?: () => void;
   } = $props();
+
+  /** A group's projects, or the projects outside every group when `group` is `null`. */
+  interface NotesPickerProjectList {
+    key: ProjectListKey;
+    group: ProjectGroup | null;
+  }
 
   const projects = useProjects();
   const tabs = getWorkspaceTabs();
@@ -108,9 +127,11 @@
   let groupDraft = $state("");
   let groupIconDraft = $state(DEFAULT_PROJECT_GROUP_ICON);
   let isCreateGroupOpen = $state(false);
-  let createProjectGroupId = $state<string | null>(null);
-  let projectDraftByGroup = $state<Record<string, string>>({});
-  let projectIconDraftByGroup = $state<Record<string, string>>({});
+  let createProjectListKey = $state<ProjectListKey | null>(null);
+  let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
+  let projectIconDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
+  /** Name key the backend refused per list, for a project the snapshot has not caught up with yet. */
+  let refusedProjectNameByList = $state<Partial<Record<ProjectListKey, string>>>({});
   let activeGroupId = $state<string | null>(null);
   let activeGroupAnchorElement = $state<HTMLElement | null>(null);
   let activeProjectId = $state<string | null>(null);
@@ -149,10 +170,16 @@
   });
 
   const selectedProject = $derived(projects.projectById(selectedProjectId));
-  const selectedGroup = $derived(projects.groupById(selectedProject?.groupId ?? selectedGroupId));
+  /** The list of the selected project, or of `selectedGroupId` when no project is selected. */
+  const selectedListKey = $derived.by((): ProjectListKey | null => {
+    if (selectedProject) return projectListKey(selectedProject.groupId);
+    return selectedGroupId ? projectListKey(selectedGroupId) : null;
+  });
   const trimmedSearch = $derived(projectSearch.trim());
   const isSearchActive = $derived(trimmedSearch.length > 0);
   const visibleGroups = $derived.by(() => projects.visibleGroups());
+  /** Projects outside every group, listed as rows of their own after the groups. */
+  const ungroupedProjects = $derived.by(() => projectsInGroup(null));
   /** The search finds notes by title through the Notes index, grouped by the listed projects in sidebar order. */
   const pageSearch = createNotesSearchController();
   const pageSearchQueryIsSearchable = $derived(notesPageSearchQueryIsSearchable(trimmedSearch));
@@ -161,14 +188,23 @@
   );
   const pageSearchGroups = $derived(notesPageSearchGroups(
     pageSearch.results,
-    visibleGroups.flatMap((group) => projectsInGroup(group)),
+    buildProjectLists(visibleGroups, projectsInGroup).flatMap((list) => list.projects),
   ));
   const pageSearchRowCount = $derived(
     pageSearchGroups.reduce((count, group) => count + group.pages.length + 1, 0),
   );
   const activeGroup = $derived.by(() => visibleGroups.find((group) => group.id === activeGroupId));
-  const directProjectGroup = $derived.by(() => selectedGroup);
-  const directProjects = $derived.by(() => directProjectGroup ? projectsInGroup(directProjectGroup) : []);
+  const activeGroupList = $derived.by((): NotesPickerProjectList | undefined =>
+    activeGroup ? { key: projectListKey(activeGroup.id), group: activeGroup } : undefined,
+  );
+  const directProjectList = $derived.by((): NotesPickerProjectList | undefined => {
+    if (selectedListKey === null) return undefined;
+    const groupId = projectListGroupId(selectedListKey);
+    if (groupId === null) return { key: selectedListKey, group: null };
+    const group = projects.groupById(groupId);
+    return group ? { key: selectedListKey, group } : undefined;
+  });
+  const directProjects = $derived.by(() => directProjectList ? projectsOfList(directProjectList) : []);
   const activeProjectPages = $derived.by(() => notesPagesForProject(notes.allPages, activeProjectId));
   const activeProjectFolders = $derived.by(() => notesFoldersForProject(notes.folders, activeProjectId));
   const activeProjectRootItems = $derived(notesHierarchyChildren(
@@ -180,7 +216,7 @@
   ));
 
   const customOrder = $derived(preferences.projectsSidebarOrder === "custom");
-  const projectDragGroup = $derived(panelMode === "groups" ? activeGroup : directProjectGroup);
+  const projectDragList = $derived(panelMode === "groups" ? activeGroupList : directProjectList);
   /** Groups drag by their row in the custom order. */
   const groupDrag = createSidebarOrderDrag({
     getIds: () => visibleGroups.map((group) => group.id),
@@ -190,20 +226,29 @@
   });
   /** Projects drag by their row in the custom order, in the main panel or the open group subpanel. */
   const projectDrag = createSidebarOrderDrag({
-    getIds: () => projectDragGroup ? projectsInGroup(projectDragGroup).map((project) => project.id) : [],
-    enabled: () => customOrder && !isSearchActive && projectDragGroup !== undefined,
+    getIds: () => projectDragList ? projectsOfList(projectDragList).map((project) => project.id) : [],
+    enabled: () => customOrder && !isSearchActive && projectDragList !== undefined,
     isStarred: (projectId) => projects.isProjectStarred(projectId),
     save: async (orderedIds) => {
-      if (projectDragGroup) await projects.reorderProjectsInGroup(projectDragGroup.id, orderedIds);
+      if (projectDragList) await projects.reorderProjectsInGroup(projectDragList.group?.id ?? null, orderedIds);
     },
     description: "projects from the Notes project navigator",
   });
+  /** Projects outside every group drag by their root row in the groups panel, after the groups. */
+  const rootProjectDrag = createSidebarOrderDrag({
+    getIds: () => ungroupedProjects.map((project) => project.id),
+    enabled: () => customOrder && !isSearchActive && panelMode === "groups",
+    isStarred: (projectId) => projects.isProjectStarred(projectId),
+    save: (orderedIds) => projects.reorderProjectsInGroup(null, orderedIds),
+    description: "projects without a group from the Notes project navigator",
+  });
   $effect(() => groupDrag.reset);
   $effect(() => projectDrag.reset);
+  $effect(() => rootProjectDrag.reset);
 
   /** A lifted group or project closes the panels it would otherwise open while passing over rows. */
   $effect(() => {
-    const groupLifted = groupDrag.draggedId !== null;
+    const groupLifted = groupDrag.draggedId !== null || rootProjectDrag.draggedId !== null;
     const projectLifted = projectDrag.draggedId !== null;
     if (!groupLifted && !projectLifted) return;
     untrack(() => {
@@ -213,13 +258,27 @@
   });
 
   function rowDragActive(): boolean {
-    return groupDrag.draggedId !== null || projectDrag.draggedId !== null;
+    return groupDrag.draggedId !== null
+      || projectDrag.draggedId !== null
+      || rootProjectDrag.draggedId !== null;
   }
 
-  function projectsInGroup(group: ProjectGroup): Project[] {
+  /** Projects of a group, or of no group when `groupId` is `null`. */
+  function projectsInGroup(groupId: string | null): Project[] {
     return showInactiveProjects
-      ? projects.projectsForGroupIncludingInactive(group.id)
-      : projects.projectsForGroup(group.id);
+      ? projects.projectsForGroupIncludingInactive(groupId)
+      : projects.projectsForGroup(groupId);
+  }
+
+  function projectsOfList(list: NotesPickerProjectList): Project[] {
+    return projectsInGroup(list.group?.id ?? null);
+  }
+
+  /** Accessible name of a project row, naming its group when it has one. */
+  function selectProjectLabel(project: Project, group: ProjectGroup | null): string {
+    return group
+      ? t("projects.actions.selectProject", project.name, group.name)
+      : t("projects.actions.selectUngroupedProject", project.name);
   }
 
   function rowHeight(): number {
@@ -243,9 +302,9 @@
   function mainListEstimatedHeight(): number {
     const itemCount = isSearchActive
       ? Math.max(1, pageSearchRowCount)
-      : panelMode === "projects" && directProjectGroup
-        ? projectsInGroup(directProjectGroup).length
-        : visibleGroups.length;
+      : panelMode === "projects" && directProjectList
+        ? directProjects.length
+        : visibleGroups.length + ungroupedProjects.length;
     return projectPickerPanelEstimatedListHeight({
       itemCount,
       visibleRows: null,
@@ -334,7 +393,7 @@
     const bounds = currentPanelBounds();
     const footerHeight = verticalBorderWidth(projectSubpanelElement)
       + (projectSubpanelFooterElement?.offsetHeight ?? subpanelFallbackFooterHeightPx);
-    const projectCount = activeGroup ? projectsInGroup(activeGroup).length : 0;
+    const projectCount = activeGroup ? projectsInGroup(activeGroup.id).length : 0;
     const measuredListHeight = projectScrollContentElement
       ? projectScrollContentElement.scrollHeight + scrollAreaVerticalPadding(
         projectScrollElement,
@@ -441,7 +500,8 @@
     projectSubpanelDelay.cancel();
     activeGroupId = null;
     activeGroupAnchorElement = null;
-    createProjectGroupId = null;
+    // The creator for projects outside every group lives in the main panel footer, so it outlives the subpanel.
+    if (untrack(() => createProjectListKey) !== UNGROUPED_PROJECT_LIST_KEY) createProjectListKey = null;
     projectSubpanelFooterElement = undefined;
     projectSubpanelStyle = "";
     projectSubpanelBridgeStyle = "";
@@ -454,7 +514,7 @@
   ): void {
     projectSubpanelDelay.cancel();
     if (activeGroupId !== group.id) {
-      createProjectGroupId = null;
+      if (createProjectListKey !== UNGROUPED_PROJECT_LIST_KEY) createProjectListKey = null;
       closeNoteSubpanel();
     }
     activeGroupId = group.id;
@@ -540,6 +600,36 @@
   ): void {
     if (rowDragActive() || activeProjectId === project.id) return;
     hoverProject(project, event, sourcePanelElement);
+  }
+
+  /** Closes the open group subpanel, then shows a root project's note subpanel in its place. */
+  function leaveGroupSubpanelFor(project: Project, target: EventTarget | null): void {
+    closeProjectSubpanel();
+    showNoteSubpanel(project, target, panelRootElement);
+  }
+
+  /**
+   * Hovers a project outside every group in the groups panel. An open group subpanel closes now, or after the grace
+   * delay while the pointer is heading into it.
+   */
+  function handleRootProjectPointer(project: Project, event: PointerEvent): void {
+    if (rowDragActive()) return;
+    if (activeGroupId === null) {
+      if (event.type === "pointerenter") handleProjectPointerEnter(project, event, panelRootElement);
+      else handleProjectPointerMove(project, event, panelRootElement);
+      return;
+    }
+    const target = event.currentTarget;
+    if (isPointerAimingAtProjectSubpanel(projectPickerPointerPoint(event))) {
+      projectSubpanelDelay.schedule(() => leaveGroupSubpanelFor(project, target));
+      return;
+    }
+    leaveGroupSubpanelFor(project, target);
+  }
+
+  function handleRootProjectFocus(project: Project, target: EventTarget | null): void {
+    if (activeGroupId === null) showNoteSubpanel(project, target, panelRootElement);
+    else leaveGroupSubpanelFor(project, target);
   }
 
   function isProjectSubpanelBoundaryTarget(target: EventTarget | null): boolean {
@@ -644,13 +734,64 @@
     isCreateGroupOpen = false;
   }
 
-  async function submitProject(groupId: string): Promise<void> {
-    const name = (projectDraftByGroup[groupId] ?? "").trim();
-    if (!name) return;
-    await projects.addProject(groupId, name, projectIconDraftByGroup[groupId] ?? DEFAULT_PROJECT_ICON);
-    projectDraftByGroup = { ...projectDraftByGroup, [groupId]: "" };
-    projectIconDraftByGroup = { ...projectIconDraftByGroup, [groupId]: DEFAULT_PROJECT_ICON };
-    createProjectGroupId = null;
+  /** Opens the creator for a group or for projects outside every group, closing the group creator. */
+  function openProjectCreator(listKey: ProjectListKey): void {
+    isCreateGroupOpen = false;
+    createProjectListKey = listKey;
+  }
+
+  function openGroupCreator(): void {
+    if (createProjectListKey === UNGROUPED_PROJECT_LIST_KEY) createProjectListKey = null;
+    isCreateGroupOpen = true;
+  }
+
+  /**
+   * Runs the new item shortcut on the groups level: it clears a search, which hides the footer, and opens the creator
+   * for a project outside every group. The key stays inside the picker so the Notes view does not also make a note.
+   */
+  function handlePanelKeydown(event: KeyboardEvent): void {
+    if (panelMode !== "groups" || !isNewItemShortcut(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (createProjectListKey === UNGROUPED_PROJECT_LIST_KEY) return;
+    projectSearch = "";
+    openProjectCreator(UNGROUPED_PROJECT_LIST_KEY);
+  }
+
+  /** Closes the group creator or the ungrouped project creator in the groups footer. */
+  function closeGroupsFooterCreator(): void {
+    isCreateGroupOpen = false;
+    if (createProjectListKey === UNGROUPED_PROJECT_LIST_KEY) createProjectListKey = null;
+  }
+
+  function projectDraftError(listKey: ProjectListKey): string | null {
+    const draft = projectDraftByList[listKey] ?? "";
+    const groupId = projectListGroupId(listKey);
+    const taken = isProjectNameTaken(projects.projects, groupId, draft)
+      || (projectNameKey(draft) !== "" && refusedProjectNameByList[listKey] === projectNameKey(draft));
+    if (!taken) return null;
+    return groupId === null
+      ? t("projects.navigator.ungroupedProjectNameTaken")
+      : t("projects.navigator.projectNameTaken");
+  }
+
+  async function submitProject(listKey: ProjectListKey): Promise<void> {
+    const name = (projectDraftByList[listKey] ?? "").trim();
+    if (!name || projectDraftError(listKey)) return;
+    try {
+      await projects.addProject(
+        projectListGroupId(listKey),
+        name,
+        projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON,
+      );
+    } catch (error: unknown) {
+      if (!isProjectNameTakenError(error)) throw error;
+      refusedProjectNameByList = { ...refusedProjectNameByList, [listKey]: projectNameKey(name) };
+      return;
+    }
+    projectDraftByList = { ...projectDraftByList, [listKey]: "" };
+    projectIconDraftByList = { ...projectIconDraftByList, [listKey]: DEFAULT_PROJECT_ICON };
+    createProjectListKey = null;
     await onProjectSelected();
   }
 
@@ -665,7 +806,8 @@
       return;
     }
     if (!activeGroupId) {
-      closeNoteSubpanel();
+      // A root project row outside every group opens its notes from the main panel without a group subpanel.
+      if (activeProjectPanelElement !== panelRootElement) closeNoteSubpanel();
       return;
     }
     if (activeProjectPanelElement === panelRootElement) {
@@ -681,22 +823,24 @@
     const hasActiveSearch = isSearchActive;
     const mode = panelMode;
     const groupCount = visibleGroups.length;
+    const ungroupedCount = ungroupedProjects.length;
     const resultCount = pageSearchRowCount;
     const searchPending = pageSearchPending;
-    const directProjectCount = directProjectGroup ? projectsInGroup(directProjectGroup).length : 0;
+    const directProjectCount = directProjects.length;
     const noteCount = activeProjectRootItems.length;
     const isCreatingGroup = isCreateGroupOpen;
-    const creatingProjectGroupId = createProjectGroupId;
+    const creatingProjectListKey = createProjectListKey;
     void maxHeight;
     void hasActiveSearch;
     void mode;
     void groupCount;
+    void ungroupedCount;
     void resultCount;
     void searchPending;
     void directProjectCount;
     void noteCount;
     void isCreatingGroup;
-    void creatingProjectGroupId;
+    void creatingProjectListKey;
     requestAnimationFrame(() => {
       updatePanelStyle();
       requestGroupScrollStateRefresh();
@@ -751,7 +895,20 @@
   });
 </script>
 
-{#snippet projectRow(project: Project, group: ProjectGroup, sourcePanelElement: HTMLDivElement | null | undefined)}
+{#snippet projectCreator(listKey: ProjectListKey, onCancel: (() => void) | undefined)}
+  <ProjectNameDraftForm
+    bind:name={() => projectDraftByList[listKey] ?? "", (value) => { projectDraftByList = { ...projectDraftByList, [listKey]: value }; }}
+    bind:icon={() => projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON, (value) => { projectIconDraftByList = { ...projectIconDraftByList, [listKey]: value }; }}
+    placeholder={t("projects.navigator.projectNamePlaceholder")}
+    error={projectDraftError(listKey)}
+    {iconStrokeWidth}
+    onSubmit={() => void submitProject(listKey)}
+    {onCancel}
+  />
+{/snippet}
+
+{#snippet projectRow(project: Project, group: ProjectGroup | null, sourcePanelElement: HTMLDivElement | null | undefined)}
+  {@const rootRow = group === null && panelMode === "groups"}
   <button
     type="button"
     class={cn(
@@ -759,12 +916,21 @@
       project.status === "active" ? "text-popover-foreground" : "text-popover-foreground/60",
     )}
     aria-expanded={activeProjectId === project.id}
-    aria-label={t("projects.actions.selectProject", project.name, group.name)}
-    onpointerdown={(event) => projectDrag.pointerDown(event, project.id)}
-    onpointerenter={(event) => handleProjectPointerEnter(project, event, sourcePanelElement)}
-    onpointermove={(event) => handleProjectPointerMove(project, event, sourcePanelElement)}
+    aria-label={selectProjectLabel(project, group)}
+    onpointerdown={(event) => (rootRow ? rootProjectDrag : projectDrag).pointerDown(event, project.id)}
+    onpointerenter={(event) => {
+      if (rootRow) handleRootProjectPointer(project, event);
+      else handleProjectPointerEnter(project, event, sourcePanelElement);
+    }}
+    onpointermove={(event) => {
+      if (rootRow) handleRootProjectPointer(project, event);
+      else handleProjectPointerMove(project, event, sourcePanelElement);
+    }}
     onpointerleave={handleNoteSubpanelBoundaryLeave}
-    onfocus={(event) => showNoteSubpanel(project, event.currentTarget, sourcePanelElement)}
+    onfocus={(event) => {
+      if (rootRow) handleRootProjectFocus(project, event.currentTarget);
+      else showNoteSubpanel(project, event.currentTarget, sourcePanelElement);
+    }}
     onmousedown={preventMiddleClickAutoscroll}
     onclick={(event) => handleProjectRowClick(event, project)}
     onauxclick={(event) => handleProjectRowClick(event, project)}
@@ -780,9 +946,12 @@
   </button>
 {/snippet}
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   bind:this={panelRootElement}
   data-floating-root
+  data-app-shortcuts="ignore"
+  onkeydown={handlePanelKeydown}
   class="project-picker-panel surface-floating flex min-h-0 w-full flex-col overflow-hidden"
   style={panelStyle}
 >
@@ -842,9 +1011,9 @@
         {#if projects.loading && !projects.loaded}
           <Loading layout="rows" rows={3} label={t("projects.loading")} />
         {:else if projects.loadError}
-          <Notice class="px-3 py-2" message={t("projects.loadFailed", projects.loadError)} copy={projects.loadError} onRetry={() => projects.load()} />
+          <Notice class="px-3 py-2" message={t("projects.loadFailed")} copy={projects.loadError} onRetry={() => projects.load()} />
         {:else if isSearchActive && pageSearch.error}
-          <Notice class="px-3 py-2" message={t("notes.searchFailed", pageSearch.error)} copy={pageSearch.error} />
+          <Notice class="px-3 py-2" message={t("notes.searchFailed")} copy={pageSearch.error} />
         {:else if isSearchActive && pageSearchGroups.length > 0}
           <div class="grid px-1">
             {#each pageSearchGroups as resultGroup (resultGroup.project?.id ?? "")}
@@ -892,7 +1061,7 @@
             {t("notes.noSearchResults")}
           </div>
         {:else if panelMode === "groups"}
-          {#if visibleGroups.length === 0}
+          {#if visibleGroups.length === 0 && ungroupedProjects.length === 0}
             <div class="px-3 py-2 text-popover-foreground/60">
               {t("calendar.eventPanel.noProjectsFound")}
             </div>
@@ -917,9 +1086,14 @@
                   </button>
                 </div>
               {/each}
+              {#each ungroupedProjects as project (project.id)}
+                <div class="pl-1 pr-1" {@attach rootProjectDrag.item(project.id)}>
+                  {@render projectRow(project, null, panelRootElement)}
+                </div>
+              {/each}
             </div>
           {/if}
-        {:else if !directProjectGroup}
+        {:else if !directProjectList}
           <div class="px-3 py-2 text-popover-foreground/60">
             {t("projects.navigator.empty")}
           </div>
@@ -931,7 +1105,7 @@
           <div class="grid px-1">
             {#each directProjects as project (project.id)}
               <div class="px-1" {@attach projectDrag.item(project.id)}>
-                {@render projectRow(project, directProjectGroup, panelRootElement)}
+                {@render projectRow(project, directProjectList.group, panelRootElement)}
               </div>
             {/each}
           </div>
@@ -957,36 +1131,39 @@
             placeholder={t("projects.navigator.groupNamePlaceholder")}
             {iconStrokeWidth}
             onSubmit={() => void submitGroup()}
+            onCancel={closeGroupsFooterCreator}
           />
+        {:else if createProjectListKey === UNGROUPED_PROJECT_LIST_KEY}
+          {@render projectCreator(UNGROUPED_PROJECT_LIST_KEY, closeGroupsFooterCreator)}
         {:else}
-          <button
-            type="button"
-            class="menu-item justify-center text-popover-foreground"
-            onclick={() => { isCreateGroupOpen = true; }}
-          >
-            <Plus size={13} strokeWidth={iconStrokeWidth} />
-            <span>{t("calendar.eventPanel.createGroup")}</span>
-          </button>
+          <div class="flex min-h-8 items-center">
+            <button type="button" class={FOOTER_CREATE_BUTTON_CLASS} onclick={openGroupCreator}>
+              <Plus size={13} strokeWidth={iconStrokeWidth} class="shrink-0" aria-hidden="true" />
+              <span class="truncate">{t("calendar.eventPanel.newGroup")}</span>
+            </button>
+            <div class="mx-1 h-5 border-l border-border/70" aria-hidden="true"></div>
+            <button
+              type="button"
+              class={FOOTER_CREATE_BUTTON_CLASS}
+              aria-keyshortcuts="Control+N Meta+N"
+              onclick={() => openProjectCreator(UNGROUPED_PROJECT_LIST_KEY)}
+            >
+              <Plus size={13} strokeWidth={iconStrokeWidth} class="shrink-0" aria-hidden="true" />
+              <span class="truncate">{t("calendar.eventPanel.newProject")}</span>
+            </button>
+          </div>
         {/if}
-      {:else if directProjectGroup}
-        {#if createProjectGroupId === directProjectGroup.id}
-          <ProjectNameDraftForm
-            bind:name={() => projectDraftByGroup[directProjectGroup.id] ?? "", (value) => { projectDraftByGroup = { ...projectDraftByGroup, [directProjectGroup.id]: value }; }}
-            bind:icon={() => projectIconDraftByGroup[directProjectGroup.id] ?? DEFAULT_PROJECT_ICON, (value) => { projectIconDraftByGroup = { ...projectIconDraftByGroup, [directProjectGroup.id]: value }; }}
-            placeholder={t("projects.navigator.projectNamePlaceholder")}
-            {iconStrokeWidth}
-            onSubmit={() => void submitProject(directProjectGroup.id)}
-          />
+      {:else if directProjectList}
+        {#if createProjectListKey === directProjectList.key}
+          {@render projectCreator(directProjectList.key, undefined)}
         {:else}
           <button
             type="button"
             class="menu-item justify-center text-popover-foreground"
-            onclick={() => {
-              createProjectGroupId = directProjectGroup.id;
-            }}
+            onclick={() => openProjectCreator(directProjectList.key)}
           >
-            <Plus size={13} strokeWidth={iconStrokeWidth} />
-            <span>{t("calendar.eventPanel.createProject")}</span>
+            <Plus size={13} strokeWidth={iconStrokeWidth} class="shrink-0" aria-hidden="true" />
+            <span class="truncate">{t("calendar.eventPanel.newProject")}</span>
           </button>
         {/if}
       {/if}
@@ -995,7 +1172,8 @@
 </div>
 
 {#if panelMode === "groups" && !isSearchActive && activeGroup && activeGroupAnchorElement}
-  {@const activeGroupProjects = projectsInGroup(activeGroup)}
+  {@const activeGroupProjects = projectsInGroup(activeGroup.id)}
+  {@const activeGroupListKey = projectListKey(activeGroup.id)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={projectSubpanelBridgeElement}
@@ -1052,25 +1230,19 @@
 
     <div bind:this={projectSubpanelFooterElement} class="relative z-10 shrink-0 bg-popover p-1.5">
       <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
-      {#if createProjectGroupId === activeGroup.id}
-        <ProjectNameDraftForm
-          bind:name={() => projectDraftByGroup[activeGroup.id] ?? "", (value) => { projectDraftByGroup = { ...projectDraftByGroup, [activeGroup.id]: value }; }}
-          bind:icon={() => projectIconDraftByGroup[activeGroup.id] ?? DEFAULT_PROJECT_ICON, (value) => { projectIconDraftByGroup = { ...projectIconDraftByGroup, [activeGroup.id]: value }; }}
-          placeholder={t("projects.navigator.projectNamePlaceholder")}
-          {iconStrokeWidth}
-          onSubmit={() => void submitProject(activeGroup.id)}
-        />
+      {#if createProjectListKey === activeGroupListKey}
+        {@render projectCreator(activeGroupListKey, undefined)}
       {:else}
         <button
           type="button"
           class="menu-item justify-center text-popover-foreground"
           onclick={() => {
-            createProjectGroupId = activeGroup.id;
+            openProjectCreator(activeGroupListKey);
             void tick().then(updateProjectSubpanelGeometry);
           }}
         >
-          <Plus size={13} strokeWidth={iconStrokeWidth} />
-          <span>{t("calendar.eventPanel.createProject")}</span>
+          <Plus size={13} strokeWidth={iconStrokeWidth} class="shrink-0" aria-hidden="true" />
+          <span class="truncate">{t("calendar.eventPanel.newProject")}</span>
         </button>
       {/if}
     </div>

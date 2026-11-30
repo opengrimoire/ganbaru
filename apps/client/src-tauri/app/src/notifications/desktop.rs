@@ -1,9 +1,9 @@
-//! Desktop native notifications for Calendar, Notes, Projects tasks, benchmarks, Focus, and the distraction blocker.
+//! Desktop native notifications for Calendar, Notes, Projects tasks, Chat, benchmarks, Focus, and the distraction blocker.
 
 #[cfg(target_os = "linux")]
 use notify_rust::Hint;
 use notify_rust::Notification;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
 use crate::sound_effects::{AppSound, AppSoundState};
@@ -49,7 +49,7 @@ fn apply_linux_notification_hints(
 }
 
 /// Notifications that may listen for an action at once; further ones show without action buttons.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 const MAX_NOTIFICATION_ACTION_WAITS: usize = 16;
 /// How long a shown notification keeps listening for its action.
 #[cfg(any(target_os = "linux", test))]
@@ -58,7 +58,7 @@ const MAX_NOTIFICATION_SUMMARY_CHARS: usize = 160;
 const MAX_NOTIFICATION_BODY_CHARS: usize = 1_000;
 const NOTIFICATION_TRUNCATION_MARK: char = '\u{2026}';
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 static NOTIFICATION_ACTION_WAITS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| {
         std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_NOTIFICATION_ACTION_WAITS))
@@ -66,7 +66,7 @@ static NOTIFICATION_ACTION_WAITS: std::sync::LazyLock<std::sync::Arc<tokio::sync
 
 /// Takes one action wait slot, or strips the action buttons when every slot is taken so the
 /// notification never offers an action nothing listens for.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 fn reserve_action_wait(
     slots: &std::sync::Arc<tokio::sync::Semaphore>,
     notification: &mut Notification,
@@ -92,9 +92,10 @@ async fn listen_for_action(
 
 /// Shows a notification off the calling thread and runs `on_action` for the action the user picks.
 ///
-/// On Linux each listening notification holds one of `MAX_NOTIFICATION_ACTION_WAITS` slots for at
-/// most `NOTIFICATION_ACTION_WAIT`, so repeated requests cannot pin threads or connections; once the
-/// slots are taken, notifications still show but without action buttons.
+/// Each listening notification holds one of `MAX_NOTIFICATION_ACTION_WAITS` slots, so repeated
+/// requests cannot pin threads or connections; once the slots are taken, notifications still show
+/// but without action buttons. On Linux a slot is held for at most `NOTIFICATION_ACTION_WAIT`; a
+/// Windows toast holds its slot until it is activated or leaves the screen.
 fn spawn_notification<F>(notification: Notification, error_context: &'static str, on_action: F)
 where
     F: FnOnce(&str) + Send + 'static,
@@ -114,14 +115,38 @@ where
             return;
         };
         let wait = handle.wait_for_action_async(|response| {
-            if let notify_rust::ActionResponse::Custom(action) = response {
+            if let Some(action) = response_action(response) {
                 on_action(action);
             }
         });
         listen_for_action(action_slot, wait).await;
     });
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut notification = notification;
+        let action_slot = reserve_action_wait(&NOTIFICATION_ACTION_WAITS, &mut notification);
+        let handle = match notification.show() {
+            Ok(handle) => handle,
+            Err(error) => {
+                eprintln!("{error_context}: {error}");
+                return;
+            }
+        };
+        let Some(_action_slot) = action_slot else {
+            return;
+        };
+        let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+            if let Some(action) = response_action(response) {
+                on_action(action);
+            }
+        });
+        if let Err(error) = waited {
+            eprintln!("{error_context}: {error}");
+        }
+    });
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = on_action;
         tauri::async_runtime::spawn_blocking(move || {
@@ -129,6 +154,18 @@ where
                 eprintln!("{error_context}: {error}");
             }
         });
+    }
+}
+
+/// Returns the action key a notification response invoked, reporting a body click as the D-Bus
+/// `"default"` key, or `None` when the notification closed or received a reply.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn response_action(response: &notify_rust::NotificationResponse) -> Option<&str> {
+    match response {
+        notify_rust::NotificationResponse::Default => Some("default"),
+        notify_rust::NotificationResponse::Action(action) => Some(action),
+        notify_rust::NotificationResponse::Reply(_)
+        | notify_rust::NotificationResponse::Closed(_) => None,
     }
 }
 
@@ -303,6 +340,171 @@ pub fn show_notes_notification(
     );
 }
 
+/// Longest identifier a Chat notification target may carry back to the frontend.
+const MAX_CHAT_NOTIFICATION_ID_BYTES: usize = 256;
+/// Longest action label a Chat notification shows.
+const MAX_CHAT_NOTIFICATION_ACTION_CHARS: usize = 64;
+
+/// Where a Chat notification leads when it is opened: the reply thread of one assignment, the
+/// review queue when the notification summarizes several, or a message that mentions or writes to
+/// the reader.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ChatNotificationTarget {
+    #[serde(rename_all = "camelCase")]
+    Assignment {
+        project_id: String,
+        channel_id: String,
+        reply_thread_id: String,
+        assignment_id: String,
+    },
+    ReviewQueue,
+    /// A message in a channel or its reply thread, or in a direct conversation when
+    /// `channel_id` is `None`. `title` names a direct conversation until its pane reads it.
+    #[serde(rename_all = "camelCase")]
+    Message {
+        project_id: String,
+        conversation_id: String,
+        channel_id: Option<String>,
+        reply_thread_id: Option<String>,
+        item_id: String,
+        title: Option<String>,
+    },
+}
+
+impl ChatNotificationTarget {
+    /// Whether every identifier is present and bounded, so the open event carries only ids the
+    /// frontend could have sent.
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Assignment {
+                project_id,
+                channel_id,
+                reply_thread_id,
+                assignment_id,
+            } => [project_id, channel_id, reply_thread_id, assignment_id]
+                .iter()
+                .all(|id| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES),
+            Self::ReviewQueue => true,
+            Self::Message {
+                project_id,
+                conversation_id,
+                channel_id,
+                reply_thread_id,
+                item_id,
+                title,
+            } => {
+                let bounded =
+                    |id: &String| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES;
+                [project_id, conversation_id, item_id].into_iter().all(bounded)
+                    && channel_id.iter().chain(reply_thread_id).all(bounded)
+                    // A reply thread lives in a channel.
+                    && (reply_thread_id.is_none() || channel_id.is_some())
+                    && title
+                        .as_ref()
+                        .is_none_or(|title| title.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES)
+            }
+        }
+    }
+}
+
+/// Shows a Chat attention notification. Labels come from the frontend catalog; opening it emits
+/// `chat-notification-open` with the target and raises the main window.
+#[tauri::command]
+pub fn show_chat_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    open_label: String,
+    target: ChatNotificationTarget,
+    play_sound: bool,
+    app_sounds: State<'_, AppSoundState>,
+) -> Result<(), String> {
+    if !target.is_valid() {
+        return Err("Chat notification target has an empty or oversized identifier".to_owned());
+    }
+    if play_sound {
+        app_sounds.play(AppSound::EventNotification);
+    }
+    let open_label =
+        bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
+    let mut notification = notification_with_text(&title, "Chat", Some(&body));
+    notification.appname("Ganbaru").timeout(15_000);
+    if !open_label.is_empty() {
+        notification.action("open", &open_label);
+    }
+    apply_linux_notification_hints(&mut notification, Some("im"), true, true);
+    spawn_notification(
+        notification,
+        "Failed to show Chat notification",
+        move |action| {
+            if action == "open" || action == "default" {
+                let _ = app.emit("chat-notification-open", target);
+                focus_main_window(app);
+            }
+        },
+    );
+    Ok(())
+}
+
+/// Payload of `collaboration-notification-open`: the received invitation to show.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollaborationNotificationOpenPayload {
+    invitation_id: String,
+}
+
+/// Whether `id` is a received invitation id: 32 lowercase hex digits.
+fn is_invitation_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Shows a notice of one received invitation, claimed with
+/// `collaboration_claim_invitation_notices`. Labels come from the frontend catalog; opening it
+/// emits `collaboration-notification-open` with the invitation id and raises the main window.
+#[tauri::command]
+pub fn show_collaboration_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    open_label: String,
+    invitation_id: String,
+    play_sound: bool,
+    app_sounds: State<'_, AppSoundState>,
+) -> Result<(), String> {
+    if !is_invitation_id(&invitation_id) {
+        return Err("Collaboration notification names no invitation id".to_owned());
+    }
+    if play_sound {
+        app_sounds.play(AppSound::EventNotification);
+    }
+    let open_label =
+        bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
+    let mut notification = notification_with_text(&title, "Invitation", Some(&body));
+    notification.appname("Ganbaru").timeout(15_000);
+    if !open_label.is_empty() {
+        notification.action("open", &open_label);
+    }
+    apply_linux_notification_hints(&mut notification, Some("im.received"), true, true);
+    spawn_notification(
+        notification,
+        "Failed to show collaboration notification",
+        move |action| {
+            if action == "open" || action == "default" {
+                let _ = app.emit(
+                    "collaboration-notification-open",
+                    CollaborationNotificationOpenPayload { invitation_id },
+                );
+                focus_main_window(app);
+            }
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_project_task_notification(
     app: tauri::AppHandle,
@@ -453,21 +655,22 @@ pub(crate) enum NativeFocusAlert {
     },
 }
 
-#[cfg(target_os = "linux")]
+/// Focus alerts that may listen for an action at once; further ones show without action buttons.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 static FOCUS_ALERT_ACTIONS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)));
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 const FOCUS_EXTENSION_SECONDS: i64 = 180;
 const PAUSED_ALERT_TIMEOUT_MS: i64 = 15_000;
 
 #[derive(Clone, Copy)]
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 enum NativeFocusAlertActions {
     Ending { allow_extension: bool },
     Paused,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 impl NativeFocusAlertActions {
     fn intent(self, action: &str) -> Option<ganbaru_pomodoro::FocusIntent> {
         match (self, action) {
@@ -488,7 +691,39 @@ impl NativeFocusAlertActions {
     }
 }
 
+/// Applies the Focus control a notification response picked, after raising the main window for a
+/// body click, only while the presentation that showed the alert is current.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn answer_native_focus_alert(
+    app: &tauri::AppHandle,
+    context: &crate::pomodoro::native_runtime::FocusNativeContext,
+    actions: NativeFocusAlertActions,
+    response: &notify_rust::NotificationResponse,
+) {
+    let Some(action) = response_action(response) else {
+        return;
+    };
+    if action == "default"
+        && crate::pomodoro::native_runtime::presentation_is_current(
+            app,
+            context.vault_generation,
+            context.revision,
+        )
+    {
+        focus_main_window(app.clone());
+    }
+    if let Some(intent) = actions.intent(action)
+        && let Err(error) =
+            crate::pomodoro::native_runtime::native_control_in_context(app, intent, context.clone())
+    {
+        eprintln!("Native Focus notification action: {error}");
+    }
+}
+
 /// Show localized text and bind supported actions to the displayed native run and phase.
+///
+/// Linux and Windows offer the action buttons while a Focus alert slot is free; otherwise the
+/// alert still shows, without buttons.
 pub(crate) fn show_native_focus_alert(
     app: tauri::AppHandle,
     context: crate::pomodoro::native_runtime::FocusNativeContext,
@@ -501,12 +736,7 @@ pub(crate) fn show_native_focus_alert(
     ) {
         return Err("Native Focus alert was superseded or expired".into());
     }
-    #[cfg(target_os = "linux")]
-    let action_slot = FOCUS_ALERT_ACTIONS
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| "Native Focus notification actions are still occupied".to_string())?;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let actions = match &alert {
         NativeFocusAlert::Ending { extend_label, .. } => NativeFocusAlertActions::Ending {
             allow_extension: extend_label.is_some(),
@@ -523,11 +753,11 @@ pub(crate) fn show_native_focus_alert(
         } => {
             set_notification_text(&mut notification, &title, "Focus", None);
             notification.id(9001);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if let Some(label) = extend_label {
                 notification.action("add_time", &label);
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let _ = extend_label;
             remaining_ms.clamp(1, i32::MAX as i64)
         }
@@ -539,11 +769,11 @@ pub(crate) fn show_native_focus_alert(
         } => {
             set_notification_text(&mut notification, &title, "Focus", Some(&body));
             notification.id(9003);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             notification
                 .action("resume", &resume_label)
                 .action("stop_asking", &dismiss_label);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let _ = (resume_label, dismiss_label);
             PAUSED_ALERT_TIMEOUT_MS
         }
@@ -557,48 +787,41 @@ pub(crate) fn show_native_focus_alert(
     ) {
         return Err("Native Focus alert context changed before publication".into());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let action_slot = reserve_action_wait(&FOCUS_ALERT_ACTIONS, &mut notification);
     let handle = notification
         .show()
         .map_err(|error| format!("Show native Focus alert: {error}"))?;
-    #[cfg(not(target_os = "linux"))]
-    notification
-        .show()
-        .map_err(|error| format!("Show native Focus alert: {error}"))?;
     #[cfg(target_os = "linux")]
-    tauri::async_runtime::spawn(async move {
-        let _slot = action_slot;
-        let wait = handle.wait_for_action_async(|response| {
-            let notify_rust::ActionResponse::Custom(action) = response else {
-                return;
-            };
-            if *action == "default" {
-                if crate::pomodoro::native_runtime::presentation_is_current(
-                    &app,
-                    context.vault_generation,
-                    context.revision,
-                ) {
-                    focus_main_window(app.clone());
-                }
-            }
-            let intent = actions.intent(action);
-            if let Some(intent) = intent
-                && let Err(error) = crate::pomodoro::native_runtime::native_control_in_context(
-                    &app,
-                    intent,
-                    context.clone(),
-                )
+    if let Some(action_slot) = action_slot {
+        tauri::async_runtime::spawn(async move {
+            let _slot = action_slot;
+            let wait = handle.wait_for_action_async(|response| {
+                answer_native_focus_alert(&app, &context, actions, response);
+            });
+            if tokio::time::timeout(std::time::Duration::from_millis(timeout_ms as u64), wait)
+                .await
+                .is_err()
             {
+                handle.close_async().await;
+            }
+        });
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(action_slot) = action_slot {
+        tauri::async_runtime::spawn_blocking(move || {
+            let _slot = action_slot;
+            let waited =
+                handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                    answer_native_focus_alert(&app, &context, actions, response);
+                });
+            if let Err(error) = waited {
                 eprintln!("Native Focus notification action: {error}");
             }
         });
-        if tokio::time::timeout(std::time::Duration::from_millis(timeout_ms as u64), wait)
-            .await
-            .is_err()
-        {
-            handle.close_async().await;
-        }
-    });
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let _ = (handle, timeout_ms);
     Ok(())
 }
 
@@ -685,6 +908,83 @@ mod notification_bounds_tests {
     }
 
     #[test]
+    fn chat_notification_targets_use_the_frontend_wire_shape() {
+        let assignment: ChatNotificationTarget = serde_json::from_value(serde_json::json!({
+            "kind": "assignment",
+            "projectId": "project-1",
+            "channelId": "channel-1",
+            "replyThreadId": "thread-1",
+            "assignmentId": "assignment-1",
+        }))
+        .unwrap();
+        assert_eq!(
+            assignment,
+            ChatNotificationTarget::Assignment {
+                project_id: "project-1".to_owned(),
+                channel_id: "channel-1".to_owned(),
+                reply_thread_id: "thread-1".to_owned(),
+                assignment_id: "assignment-1".to_owned(),
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&assignment).unwrap()["replyThreadId"],
+            "thread-1"
+        );
+        let queue: ChatNotificationTarget =
+            serde_json::from_value(serde_json::json!({ "kind": "reviewQueue" })).unwrap();
+        assert_eq!(queue, ChatNotificationTarget::ReviewQueue);
+        assert!(
+            serde_json::from_value::<ChatNotificationTarget>(
+                serde_json::json!({ "kind": "thread" })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn chat_notification_targets_refuse_empty_or_oversized_ids() {
+        let target = |assignment_id: String| ChatNotificationTarget::Assignment {
+            project_id: "project-1".to_owned(),
+            channel_id: "channel-1".to_owned(),
+            reply_thread_id: "thread-1".to_owned(),
+            assignment_id,
+        };
+        assert!(target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES)).is_valid());
+        assert!(!target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES + 1)).is_valid());
+        assert!(!target(String::new()).is_valid());
+        assert!(ChatNotificationTarget::ReviewQueue.is_valid());
+    }
+
+    #[test]
+    fn a_message_target_reads_the_wire_shape_and_needs_a_channel_for_a_reply_thread() {
+        let direct: ChatNotificationTarget = serde_json::from_value(serde_json::json!({
+            "kind": "message",
+            "projectId": "project-1",
+            "conversationId": "conversation-1",
+            "channelId": null,
+            "replyThreadId": null,
+            "itemId": "item-1",
+            "title": "Bob",
+        }))
+        .unwrap();
+        assert!(direct.is_valid());
+        let message = |channel_id: Option<&str>, reply_thread_id: Option<&str>, item_id: &str| {
+            ChatNotificationTarget::Message {
+                project_id: "project-1".to_owned(),
+                conversation_id: "conversation-1".to_owned(),
+                channel_id: channel_id.map(str::to_owned),
+                reply_thread_id: reply_thread_id.map(str::to_owned),
+                item_id: item_id.to_owned(),
+                title: None,
+            }
+        };
+        assert!(message(Some("channel-1"), Some("thread-1"), "item-1").is_valid());
+        assert!(!message(None, Some("thread-1"), "item-1").is_valid());
+        assert!(!message(Some(""), None, "item-1").is_valid());
+        assert!(!message(Some("channel-1"), None, "").is_valid());
+    }
+
+    #[test]
     fn notifications_beyond_the_wait_limit_show_without_actions() {
         let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_NOTIFICATION_ACTION_WAITS));
         let mut held = Vec::new();
@@ -766,5 +1066,28 @@ mod focus_alert_tests {
             assert!(NativeFocusAlertActions::Paused.intent(action).is_none());
             assert!(warning.intent(action).is_none());
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn notification_responses_map_to_action_keys() {
+        use notify_rust::{CloseReason, NotificationResponse};
+
+        assert_eq!(
+            response_action(&NotificationResponse::Default),
+            Some("default")
+        );
+        assert_eq!(
+            response_action(&NotificationResponse::Action("resume".into())),
+            Some("resume")
+        );
+        assert_eq!(
+            response_action(&NotificationResponse::Reply("text".into())),
+            None
+        );
+        assert_eq!(
+            response_action(&NotificationResponse::Closed(CloseReason::Dismissed)),
+            None
+        );
     }
 }

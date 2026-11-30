@@ -11,6 +11,7 @@ import {
   DEFAULT_MUSIC_PAUSE_ON_POMODORO_PAUSE,
   DEFAULT_MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC,
   DEFAULT_CALENDAR_TIME_FORMAT,
+  DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED,
   DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
   DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS,
@@ -20,6 +21,8 @@ import {
   DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
   DEFAULT_NOTES_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED,
@@ -93,6 +96,7 @@ const CALENDAR_VIEW_MODE_CONFIG_KEY = "preferences.calendarViewMode";
 const CALENDAR_DIM_PAST_EVENTS_CONFIG_KEY = "preferences.calendarDimPastEvents";
 const FOCUS_IDLE_THRESHOLD_MINUTES_CONFIG_KEY = "preferences.focusIdleThresholdMinutes";
 const FOCUS_IDLE_PAUSE_ON_EVENT_CREATE_CONFIG_KEY = "preferences.focusIdlePauseOnEventCreate";
+const FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY = "preferences.focusAdaptivePresetEnabled";
 const FOCUS_BREAK_FINISHED_REPEAT_SECONDS_CONFIG_KEY =
   "preferences.focusBreakFinishedRepeatSeconds";
 const FOCUS_BREAK_END_WARNING_SECONDS_CONFIG_KEY =
@@ -120,6 +124,10 @@ const NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.notesTaskMentionNotificationsEnabled";
 const NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
   "preferences.notesNotificationIncludeContent";
+const COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
+  "preferences.collaborationInvitationNotificationsEnabled";
+const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
+  "preferences.collaborationNotificationIncludeContent";
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
@@ -213,6 +221,12 @@ function loadSavedFocusIdlePauseOnEventCreate(): boolean {
   const saved = getConfigKey<unknown>(FOCUS_IDLE_PAUSE_ON_EVENT_CREATE_CONFIG_KEY, undefined);
   if (typeof saved === "boolean") return saved;
   return DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE;
+}
+
+function loadSavedFocusAdaptivePresetEnabled(): boolean {
+  const saved = getConfigKey<unknown>(FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY, undefined);
+  if (typeof saved === "boolean") return saved;
+  return DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED;
 }
 
 function loadSavedFocusBreakFinishedRepeatSeconds(): FocusBreakSoundIntervalSeconds {
@@ -311,6 +325,7 @@ let calendarViewMode = $state<CalendarViewMode>(loadSavedCalendarViewMode());
 let calendarDimPastEvents = $state<boolean>(loadSavedCalendarDimPastEvents());
 let focusIdleThresholdMinutes = $state<number>(loadSavedFocusIdleThresholdMinutes());
 let focusIdlePauseOnEventCreate = $state<boolean>(loadSavedFocusIdlePauseOnEventCreate());
+let focusAdaptivePresetEnabled = $state<boolean>(loadSavedFocusAdaptivePresetEnabled());
 let focusBreakFinishedRepeatSeconds = $state<FocusBreakSoundIntervalSeconds>(
   loadSavedFocusBreakFinishedRepeatSeconds(),
 );
@@ -363,6 +378,18 @@ let notesNotificationIncludeContent = $state<boolean>(
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   ),
 );
+let collaborationInvitationNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  ),
+);
+let collaborationNotificationIncludeContent = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
+  ),
+);
 let notesShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS),
 );
@@ -410,6 +437,7 @@ function reloadSavedPreferences(): void {
   calendarDimPastEvents = loadSavedCalendarDimPastEvents();
   focusIdleThresholdMinutes = loadSavedFocusIdleThresholdMinutes();
   focusIdlePauseOnEventCreate = loadSavedFocusIdlePauseOnEventCreate();
+  focusAdaptivePresetEnabled = loadSavedFocusAdaptivePresetEnabled();
   focusBreakFinishedRepeatSeconds = loadSavedFocusBreakFinishedRepeatSeconds();
   focusBreakEndWarningSeconds = loadSavedFocusBreakEndWarningSeconds();
   focusBreakEndEscPresses = loadSavedFocusBreakEndEscPresses();
@@ -441,6 +469,14 @@ function reloadSavedPreferences(): void {
   notesNotificationIncludeContent = loadSavedBooleanPreference(
     NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  );
+  collaborationInvitationNotificationsEnabled = loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  );
+  collaborationNotificationIncludeContent = loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   );
   notesShowPropertyIcons = loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS);
   projectsShowPropertyIcons = loadSavedBooleanPreference(
@@ -571,6 +607,11 @@ function setFocusIdlePauseOnEventCreate(value: boolean): void {
   setConfigKey(FOCUS_IDLE_PAUSE_ON_EVENT_CREATE_CONFIG_KEY, value);
 }
 
+function setFocusAdaptivePresetEnabled(value: boolean): void {
+  focusAdaptivePresetEnabled = value;
+  setConfigKey(FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY, value);
+}
+
 function setFocusBreakFinishedRepeatSeconds(value: number): void {
   const parsed = parseFocusBreakSoundIntervalSeconds(
     value,
@@ -681,6 +722,16 @@ function setNotesNotificationIncludeContent(value: boolean): void {
   setConfigKey(NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
 }
 
+function setCollaborationInvitationNotificationsEnabled(value: boolean): void {
+  collaborationInvitationNotificationsEnabled = value;
+  setConfigKey(COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
+function setCollaborationNotificationIncludeContent(value: boolean): void {
+  collaborationNotificationIncludeContent = value;
+  setConfigKey(COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
+}
+
 function setNotesShowPropertyIcons(value: boolean): void {
   notesShowPropertyIcons = value;
   setConfigKey(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, value);
@@ -774,6 +825,10 @@ export function getPreferences() {
     get focusIdlePauseOnEventCreate(): boolean {
       return focusIdlePauseOnEventCreate;
     },
+    /** Whether pickers offer the experimental Adaptive preset. */
+    get focusAdaptivePresetEnabled(): boolean {
+      return focusAdaptivePresetEnabled;
+    },
     get focusBreakFinishedRepeatSeconds(): FocusBreakSoundIntervalSeconds {
       return focusBreakFinishedRepeatSeconds;
     },
@@ -829,6 +884,14 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
+    /** Whether a received invitation shows a desktop notification; shared by every linked device. */
+    get collaborationInvitationNotificationsEnabled(): boolean {
+      return collaborationInvitationNotificationsEnabled;
+    },
+    /** Whether invitation notifications on this device name the sender and the shared item. */
+    get collaborationNotificationIncludeContent(): boolean {
+      return collaborationNotificationIncludeContent;
+    },
     /** Whether Notes database column headers show their property type icon. */
     get notesShowPropertyIcons(): boolean {
       return notesShowPropertyIcons;
@@ -863,6 +926,7 @@ export function getPreferences() {
     setCalendarDimPastEvents,
     setFocusIdleThresholdMinutes,
     setFocusIdlePauseOnEventCreate,
+    setFocusAdaptivePresetEnabled,
     setFocusBreakFinishedRepeatSeconds,
     setFocusBreakEndWarningSeconds,
     setFocusBreakEndEscPresses,
@@ -880,6 +944,8 @@ export function getPreferences() {
     setNotesUserMentionNotificationsEnabled,
     setNotesTaskMentionNotificationsEnabled,
     setNotesNotificationIncludeContent,
+    setCollaborationInvitationNotificationsEnabled,
+    setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
     setProjectsShowPropertyIcons,
     setTitleBarControlVisible,
@@ -909,6 +975,9 @@ export function getPreferences() {
     },
     resetFocusIdlePauseOnEventCreate() {
       setFocusIdlePauseOnEventCreate(DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE);
+    },
+    resetFocusAdaptivePresetEnabled() {
+      setFocusAdaptivePresetEnabled(DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED);
     },
     resetFocusBreakFinishedRepeatSeconds() {
       setFocusBreakFinishedRepeatSeconds(DEFAULT_FOCUS_BREAK_FINISHED_REPEAT_SECONDS);
@@ -959,6 +1028,12 @@ export function getPreferences() {
     },
     resetNotesNotificationIncludeContent() {
       setNotesNotificationIncludeContent(DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT);
+    },
+    resetCollaborationInvitationNotificationsEnabled() {
+      setCollaborationInvitationNotificationsEnabled(DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED);
+    },
+    resetCollaborationNotificationIncludeContent() {
+      setCollaborationNotificationIncludeContent(DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT);
     },
     resetNotesShowPropertyIcons() {
       setNotesShowPropertyIcons(DEFAULT_NOTES_SHOW_PROPERTY_ICONS);

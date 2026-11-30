@@ -72,6 +72,7 @@
     musicAssignmentsDisabled = false,
     musicAssignmentsAvailable = true,
     idleDetectionAvailable = true,
+    projectEditable = true,
   }: {
     theme: Theme;
     pomodoroOptions: readonly PomodoroPresetKey[];
@@ -99,6 +100,8 @@
     musicAssignmentsDisabled?: boolean;
     musicAssignmentsAvailable?: boolean;
     idleDetectionAvailable?: boolean;
+    /** Whether the viewer may change the project's own defaults; music assignments stay personal. */
+    projectEditable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -463,6 +466,7 @@
 <section class="flex flex-col gap-1.5">
   <ProjectSettingsSectionHeading label={t("projects.settings.defaults")} />
   <div class="flex flex-col gap-1.5">
+    <fieldset class="contents" disabled={!projectEditable}>
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
@@ -477,6 +481,7 @@
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
       <div class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.color")}</div>
       <EventColorPicker
+        closeOnPick
         color={projectColorDraft}
         {theme}
         ariaLabel={t("projects.settings.selectColor")}
@@ -535,7 +540,7 @@
 
     {#if projectPomodoroModeDraft === "custom"}
       <div class="flex justify-end px-1 py-1">
-        <div class="project-pomodoro-rhythm flex h-7 w-56 min-w-0 items-center justify-end gap-1.5 text-[0.733333rem] text-muted-foreground max-[480px]:w-full max-[480px]:justify-start">
+        <div class="project-pomodoro-rhythm flex h-(--control-height) w-56 min-w-0 items-center justify-end gap-1.5 text-[0.733333rem] text-muted-foreground max-[480px]:w-full max-[480px]:justify-start">
           {#each pomodoroCustomFields as field, fieldIndex}
             <span>{field.compactLabel}</span>
             <label class="contents">
@@ -584,11 +589,12 @@
       />
     {/if}
     {/if}
+    </fieldset>
 
     {#if musicAssignmentsAvailable}
       <div class="flex min-w-0 flex-col gap-1.5">
         {#if musicAssignmentsError}
-          <Notice class="px-1 py-1 text-xs" message={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
+          <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
         {/if}
         <ProjectSettingsPlaylistRows
           assignments={musicAssignments}

@@ -1,6 +1,6 @@
 //! Restoring Projects rows offered for sync recovery.
 //!
-//! A deleted group, project, section, status, or task comes back as a new row with a key of its
+//! A deleted project, section, status, or task comes back as a new row with a key of its
 //! own and its retained values, together with copies of its deleted descendants, all inserted as
 //! ordinary local writes so the restore seals like any edit. Every restored row gets a new id,
 //! since a deleted key cannot be inserted again, and derived keys are computed from the new ids.
@@ -8,11 +8,13 @@
 //! `updated_at` is the restore time. The root goes to the end of its ordered group; descendants
 //! keep their retained order unless they land among existing siblings.
 //!
+//! A deleted group is never offered, since its projects stay and move outside every group.
+//!
 //! Where the root goes:
 //!
-//! - A group is appended to the group list.
-//! - A project returns into its group when that group exists, and otherwise into the first group
-//!   in list order. It gets a new managed working folder as its primary folder.
+//! - A project returns into its group when that group exists, and otherwise outside every group.
+//!   It gets a new managed working folder as its primary folder, which takes back
+//!   the folder left under its name when no other project claimed it.
 //! - A section, status, or task needs its project; when the project is gone the restore is
 //!   refused, which leaves the offer to be discarded or restored through the project's own offer.
 //! - A task whose parent is gone, or is now itself a subtask, becomes top-level, and a task whose
@@ -32,21 +34,22 @@ use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::calendar::TASK_EVENT_LINKS;
 use ganbaru_sync::manifest::vault::projects::{
-    DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, GROUPS_TABLE, PRIORITIES_TABLE, PROJECTS_TABLE,
-    SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE,
-    VIEW_PREFERENCES_TABLE,
+    ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE,
+    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+    VALUES_TABLE, VIEW_PREFERENCES_TABLE,
 };
-use ganbaru_sync::manifest::{OwnedOrder, OwnedTable, TableSpec};
+use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
-use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 
 use crate::keys;
+use crate::managed_folders::insert_managed_working_folder;
 use crate::mutations::{
     can_parent_subtasks, dependency_would_cycle, task_section_order, task_status_order,
 };
 use crate::order::{OrderGroup, OrderPlacement};
-use crate::project_commands::insert_managed_working_folder;
+use crate::person::local_person_id;
+use crate::task_completion::TaskCompletion;
 
 /// SQL expression of the current time in the stored timestamp form.
 const NOW_SQL: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -219,25 +222,6 @@ impl RestoredIds {
     }
 }
 
-/// A random version 4 UUID, the form the frontend gives new Projects rows.
-fn new_id() -> Result<String, String> {
-    let mut bytes = [0_u8; 16];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "secure random generator is unavailable".to_string())?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
-}
-
 /// Restores a deleted Projects row and its deleted descendants on a connection inside the
 /// caller's transaction, and returns the id of the new root row.
 pub async fn restore_recovered_row(
@@ -247,15 +231,7 @@ pub async fn restore_recovered_row(
     values: &[(GroupId, Value)],
     descendants: &[RecoveryDescendant],
 ) -> Result<String, String> {
-    if ![
-        GROUPS_TABLE,
-        PROJECTS_TABLE,
-        SECTIONS_TABLE,
-        STATUSES_TABLE,
-        TASKS_TABLE,
-    ]
-    .contains(&table)
-    {
+    if ![PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TASKS_TABLE].contains(&table) {
         return Err(format!(
             "table {} cannot root a Projects recovery offer",
             table.0
@@ -361,6 +337,14 @@ async fn restore_row(
     if table == FOLDERS_TABLE && row.text("kind") == Some("managed") {
         return Ok(None);
     }
+    // A history row restored here is recorded by this vault's person under that person's key,
+    // so another person's row is left out: no shared space would accept it from this writer.
+    if table == CHANGE_EVENTS_TABLE
+        && let Some(actor) = row.text("actor_person_id")
+        && local_person_id(conn).await?.as_deref() != Some(actor)
+    {
+        return Ok(None);
+    }
     let tree_parent = row
         .spec
         .tree
@@ -379,7 +363,10 @@ async fn restore_row(
                 row.set_text(reference.column, &id);
             }
             Resolved::Null => {}
-            Resolved::Missing if Some(reference.column) == tree_parent => {
+            Resolved::Missing
+                if Some(reference.column) == tree_parent
+                    || reference.on_delete == OnDelete::SetNull =>
+            {
                 row.set(reference.column, Field::Null);
             }
             Resolved::Missing => {
@@ -421,28 +408,53 @@ async fn restore_row(
     }
     if table == PROJECTS_TABLE {
         let name = row.required_text("name")?;
-        insert_managed_working_folder(conn, &key, name.trim()).await?;
+        insert_managed_working_folder(conn, None, &key, name.trim()).await?;
+        let old_key = row.old_key.clone();
+        restore_placement(conn, &old_key, &key).await?;
     }
     ids.0.insert((table, row.old_key.clone()), key.clone());
     Ok(Some(key))
 }
 
-/// The row a missing required reference moves to: a project's first group, or a task's first
-/// section or first status that is not deleted. Other references have no fallback.
+/// Gives a restored project a placement of its own: the group of the placement the deleted project left behind
+/// while that group is still live (outside every group otherwise), after the existing siblings. The old
+/// placement row is removed once its group is copied.
+async fn restore_placement(
+    conn: &mut SqliteConnection,
+    old_key: &str,
+    key: &str,
+) -> Result<(), String> {
+    let group_id: Option<String> = sqlx::query_scalar(
+        "SELECT pl.group_id FROM collab_placements pl
+         JOIN project_groups g ON g.id = pl.group_id
+         WHERE pl.id = ?",
+    )
+    .bind(old_key)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("load the placement of a deleted project: {e}"))?;
+    let order_key = crate::placement::project_order(group_id.as_deref())
+        .place(conn, key, &OrderPlacement::End)
+        .await?;
+    crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await?;
+    if old_key != key {
+        sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+            .bind(old_key)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| format!("remove the placement of a deleted project: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The row a missing required reference moves to: a task's first section or first status that is
+/// not deleted. Other references have no fallback.
 async fn fallback_reference(
     conn: &mut SqliteConnection,
     row: &RestoredRow,
     column: &str,
 ) -> Result<Option<String>, String> {
     let query = match (row.spec.id, column) {
-        (PROJECTS_TABLE, "group_id") => {
-            return sqlx::query_scalar(
-                "SELECT id FROM project_groups ORDER BY order_key, id LIMIT 1",
-            )
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(|error| format!("find a group for a restored project: {error}"));
-        }
         (TASKS_TABLE, "section_id") => {
             "SELECT id FROM project_sections WHERE project_id = ?
              ORDER BY archived_at IS NOT NULL, order_key, id LIMIT 1"
@@ -463,9 +475,11 @@ async fn fallback_reference(
         .map_err(|error| format!("find a {column} for a restored task: {error}"))
 }
 
-/// Sets the key of a restored row: its derived key, or a new id.
+/// Sets the key of a restored row: its derived key, a history key that commits to its actor, or
+/// a new id.
 fn new_key(row: &mut RestoredRow) -> Result<String, String> {
     let derived = match row.spec.id {
+        CHANGE_EVENTS_TABLE => Some(keys::change_event_key(row.text("actor_person_id"))?),
         PRIORITIES_TABLE => Some(keys::priority_key(
             &row.required_text("project_id")?,
             &row.required_text("id")?,
@@ -477,6 +491,10 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
         TAG_LINKS_TABLE => Some(keys::task_tag_key(
             &row.required_text("task_id")?,
             &row.required_text("tag_id")?,
+        )?),
+        ASSIGNEES_TABLE => Some(keys::task_assignee_key(
+            &row.required_text("task_id")?,
+            &row.required_text("person_id")?,
         )?),
         VALUES_TABLE => Some(keys::custom_field_value_key(
             &row.required_text("task_id")?,
@@ -493,7 +511,7 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
     };
     let key = match derived {
         Some(key) => key,
-        None => new_id()?,
+        None => crate::keys::new_row_id()?,
     };
     row.set_text(row.spec.key_column, &key);
     for column in row.spec.key_derived_columns {
@@ -524,6 +542,23 @@ async fn place(
                 None => restored("section_id"),
             };
             let status_fresh = restored("status_id") || restored("parent_task_id");
+            // A task restored into a fallback status takes that status's completion.
+            let terminal: i64 =
+                sqlx::query_scalar("SELECT terminal FROM project_statuses WHERE id = ?")
+                    .bind(&status_id)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .map_err(|error| format!("read a restored task status: {error}"))?;
+            let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(|error| format!("read the restore time: {error}"))?;
+            let completion = TaskCompletion::of(terminal != 0, row.text("completed_at"))
+                .transition(terminal != 0, &now);
+            row.set(
+                "completed_at",
+                completion.completed_at.map_or(Field::Null, Field::Text),
+            );
             if is_root || !section_fresh {
                 let order_key = task_section_order(&project_id, &section_id, parent.as_deref())
                     .place(conn, key, &end)
@@ -537,17 +572,13 @@ async fn place(
                 row.set_text("status_order_key", order_key.as_str());
             }
         }
+        PROJECTS_TABLE => {}
         _ if is_root => {
-            let scope = match row.spec.id {
-                GROUPS_TABLE => None,
-                PROJECTS_TABLE => Some(("group_id", row.required_text("group_id")?)),
-                _ => Some(("project_id", row.required_text("project_id")?)),
-            };
-            let mut group = OrderGroup::new(row.spec.name, "order_key");
-            if let Some((column, value)) = &scope {
-                group = group.filter(column, Some(value.as_str()));
-            }
-            let order_key = group.place(conn, key, &end).await?;
+            let (column, value) = ("project_id", Some(row.required_text("project_id")?));
+            let order_key = OrderGroup::new(row.spec.name, "order_key")
+                .filter(column, value.as_deref())
+                .place(conn, key, &end)
+                .await?;
             row.set_text("order_key", order_key.as_str());
         }
         _ => {}

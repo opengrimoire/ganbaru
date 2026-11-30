@@ -9,6 +9,42 @@ export function formatDateTime(
   return new Intl.DateTimeFormat(locale, options).format(value);
 }
 
+/**
+ * Starts a label with a capital letter in the given locale. Some locales, such as Spanish, write day and month names
+ * in lowercase; the app capitalizes them when they open a label, so "domingo 7" shows as "Domingo 7".
+ */
+export function capitalizeLabel(text: string, locale?: string | readonly string[]): string {
+  const [first = ""] = text;
+  const language = typeof locale === "string" ? locale : locale?.[0];
+  return first.toLocaleUpperCase(language) + text.slice(first.length);
+}
+
+/** Formats a date or time as a label that starts with a capital letter, whatever the locale's own casing. */
+export function formatDateLabel(
+  locale: AppLocale,
+  value: Date | number,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  return capitalizeLabel(formatDateTime(locale, value, options), locale);
+}
+
+/** Locales whose full dates join the weekday to the date without a comma, as in "Viernes 6 de noviembre de 2026". */
+const WEEKDAY_WITHOUT_COMMA_LOCALES: ReadonlySet<AppLocale> = new Set<AppLocale>(["es"]);
+
+/** Formats the full date with its weekday, as a label that starts with a capital letter. */
+export function formatFullDateLabel(
+  locale: AppLocale,
+  value: Date | number,
+  options: Pick<Intl.DateTimeFormatOptions, "timeZone"> = {},
+): string {
+  const parts = new Intl.DateTimeFormat(locale, { ...options, dateStyle: "full" }).formatToParts(value);
+  const dropComma = WEEKDAY_WITHOUT_COMMA_LOCALES.has(locale);
+  const text = parts
+    .map((part, index) => (dropComma && part.type === "literal" && parts[index - 1]?.type === "weekday" ? part.value.replace(",", "") : part.value))
+    .join("");
+  return capitalizeLabel(text, locale);
+}
+
 export function formatNumber(
   locale: AppLocale,
   value: number,
@@ -23,6 +59,24 @@ export function formatList(
   options: Intl.ListFormatOptions = {},
 ): string {
   return new Intl.ListFormat(locale, options).format(values);
+}
+
+/** One piece of a localized list: a value by its index in the input, or the separator text between values. */
+export type ListPart = { type: "value"; index: number } | { type: "separator"; text: string };
+
+/**
+ * Splits a localized list into its values and separators, so each value can render as its own element, such as a
+ * button, while the locale still decides the commas and conjunction around them.
+ */
+export function formatListParts(
+  locale: AppLocale,
+  values: readonly string[],
+  options: Intl.ListFormatOptions = {},
+): ListPart[] {
+  let index = 0;
+  return new Intl.ListFormat(locale, options).formatToParts(values).map((part): ListPart =>
+    part.type === "element" ? { type: "value", index: index++ } : { type: "separator", text: part.value },
+  );
 }
 
 export function pluralCategory(

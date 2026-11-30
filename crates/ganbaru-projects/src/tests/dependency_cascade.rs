@@ -136,7 +136,7 @@ fn dependency_cascade_reports_undated_invalid_and_foreign_endpoints() {
             ),
             (
                 // Local writes cannot move a task between projects, so the fixture writes as the applier.
-                "INSERT INTO projects(id, group_id, name, order_key) VALUES ('project-b', 'group-a', 'Other', 'a2');
+                "INSERT INTO projects(id, name) VALUES ('project-b', 'Other'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2');
                  UPDATE sync_apply_state SET applying = 1;
                  UPDATE project_tasks SET project_id = 'project-b' WHERE id = 'task-c';
                  UPDATE sync_apply_state SET applying = 0",
@@ -182,11 +182,11 @@ fn dependency_cascade_protects_archived_completed_and_scheduled_work() {
                 "archived",
             ),
             (
-                "UPDATE project_tasks SET completed_at = '2026-10-02T00:00:00.000Z' WHERE id = 'task-b'",
+                "INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal) VALUES ('status-done', 'project-a', 'Done', 'done', 'a9', 1); UPDATE project_tasks SET status_id = 'status-done', completed_at = '2026-10-02T00:00:00.000Z' WHERE id = 'task-b'",
                 "completed",
             ),
             (
-                "UPDATE project_statuses SET terminal = 1 WHERE id = 'status-a'",
+                "UPDATE project_statuses SET category = 'done', terminal = 1 WHERE id = 'status-a'",
                 "completed",
             ),
             (
@@ -216,6 +216,40 @@ fn dependency_cascade_protects_archived_completed_and_scheduled_work() {
                     .is_err()
             );
             assert_eq!(dates(&pool).await, before);
+        }
+    });
+}
+
+#[test]
+fn dependency_cascade_shifts_a_shared_task_a_member_scheduled_personally() {
+    block_on(async {
+        for state in ["pending", "active"] {
+            let pool = migrated_memory_pool().await;
+            dated_graph(&pool).await;
+            share_project_fixture(&pool, "project-a", state).await;
+            sqlx::raw_sql(
+                "INSERT INTO calendar_events(id, title, start_time, end_time, project_id)
+                 VALUES ('event-a', 'Scheduled', '2026-06-11T09:00:00Z', '2026-06-11T10:00:00Z', 'project-a');
+                 INSERT INTO project_task_event_links(task_id, event_id, sync_key)
+                 VALUES ('task-b', 'event-a', 'link-b')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let preview = preview_dependency_cascade(&pool, "project-a")
+                .await
+                .unwrap();
+            assert!(preview.conflicts.is_empty(), "{state}");
+            assert_eq!(preview.items[0].task_id, "task-b", "{state}");
+            apply_dependency_cascade(&pool, &request(&pool).await)
+                .await
+                .unwrap();
+            let shifted: Option<String> =
+                sqlx::query_scalar("SELECT start_date FROM project_tasks WHERE id = 'task-b'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(shifted.as_deref(), Some("2026-06-13"), "{state}");
         }
     });
 }

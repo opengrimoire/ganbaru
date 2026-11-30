@@ -1,21 +1,21 @@
 use super::fixtures::{
-    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, authorization_operation, device_key,
-    enroll_entry, golden_authorization_log, golden_charter, other_writer_id, person, proposal,
-    space, writer_id, writer_key,
+    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, authorization_operation, enroll_entry,
+    golden_authorization_log, golden_charter, other_writer_id, proposal, space, writer_id,
+    writer_id_for_index, writer_key,
 };
 use super::golden::assert_vector;
 use crate::authorization::entry_hash;
+use crate::bounds::MAX_WRITERS_PER_SPACE;
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
 use crate::op::{AUTHORIZATION_FORMAT_VERSION, FORMAT_VERSION, OPERATION_MAGIC};
-use crate::signing::{CHARTER_HASH_DOMAIN, PROPOSAL_DOMAIN, domain_digest};
+use crate::signing::PROPOSAL_DOMAIN;
 use crate::{
-    AdminKeyPair, AuthorizationError, AuthorizationRecord, CharterError, Content, DeviceRole,
-    Enroll, Entry, Envelope, Handover, LateResolution, LateRow, OperationError, OperationKind,
-    PayloadError, Proposal, ProposalRejection, Remove, ResolveLate, Sequencing, SignedCharter,
-    SignedProposal, TableId, Yield, sign_proposal,
+    AdminKeyPair, AuthorizationError, AuthorizationRecord, ChildSpace, Content, DeviceRole, Enroll,
+    Entry, Envelope, Handover, LateResolution, LateRow, OperationError, OperationKind,
+    PayloadError, Proposal, ProposalRejection, Remove, ResolveLate, RowKey, ScopeBind, ScopeKind,
+    ScopeRoot, Sequencing, SignedProposal, SpaceId, SpaceMembership, TableId, Yield, sign_proposal,
 };
-use ganbaru_contacts::PersonKeyPair;
 use std::collections::BTreeSet;
 
 fn record(entry: Entry, sequencing: Sequencing, revision: u64) -> AuthorizationRecord {
@@ -359,7 +359,7 @@ fn unknown_entry_kinds_round_trip_byte_for_byte() {
     assert_eq!(decoded.seal(&writer_key()).unwrap().bytes(), sealed.bytes());
     assert_eq!(future.hash(), entry_hash(envelope.body));
 
-    for kind in 0..=9 {
+    for kind in 0..=18 {
         let entry = Entry::Unknown {
             kind,
             bytes: Vec::new(),
@@ -532,26 +532,244 @@ fn rejection_reasons_are_a_closed_stable_set() {
     );
 }
 
+/// The bind entries the golden vectors freeze, with their record sequencing.
+pub(super) fn bind_entries() -> Vec<(&'static str, Entry, Sequencing)> {
+    let root = ScopeRoot {
+        kind: ScopeKind::NotesPage,
+        key: RowKey::new("page-shared").unwrap(),
+    };
+    let cutoffs = vec![(writer_id_for_index(1), 4), (writer_id_for_index(2), 9)];
+    vec![
+        (
+            "authorization-child-space",
+            Entry::ChildSpace(ChildSpace {
+                charter_digest: [0x6c; 32],
+                space: SpaceId::from_bytes([0x5c; 16]),
+                root: root.clone(),
+                membership: SpaceMembership::Inherit,
+            }),
+            Sequencing::Bind {
+                cutoffs: cutoffs.clone(),
+            },
+        ),
+        (
+            "authorization-scope-bind",
+            Entry::ScopeBind(ScopeBind {
+                space: SpaceId::from_bytes([0x5d; 16]),
+                root: ScopeRoot {
+                    kind: ScopeKind::Project,
+                    key: RowKey::new("project-shared").unwrap(),
+                },
+            }),
+            Sequencing::Bind { cutoffs },
+        ),
+    ]
+}
+
+/// A proposal of entry `kind` with entry bytes `entry`, signed by the golden admin key.
+fn resigned(kind: u8, entry: &[u8]) -> Result<SignedProposal, AuthorizationError> {
+    let mut writer = Writer::default();
+    writer.u8(2);
+    writer.raw(space().as_bytes());
+    writer.raw(&golden_charter().hash());
+    writer.raw(admin_key().public_key().as_bytes());
+    writer.i64(GOLDEN_CREATED_AT_MS);
+    writer.u8(kind);
+    writer.bytes_u32(entry);
+    let signature = admin_key().sign(PROPOSAL_DOMAIN, writer.as_bytes());
+    writer.raw(&signature);
+    SignedProposal::decode(writer.as_bytes())
+}
+
+/// The encoding of a bind record with its sequencing bytes replaced by `sequencing`.
+fn with_sequencing(record: &AuthorizationRecord, sequencing: &[u8]) -> Vec<u8> {
+    let bytes = record.encode();
+    let own = record_sequencing_len(record);
+    let mut writer = Writer::default();
+    writer.raw(&bytes[..bytes.len() - own - 4]);
+    writer.bytes_u32(sequencing);
+    writer.into_bytes()
+}
+
+fn record_sequencing_len(record: &AuthorizationRecord) -> usize {
+    let Sequencing::Bind { cutoffs } = &record.sequencing else {
+        panic!("not a bind record");
+    };
+    2 + cutoffs.len() * 24
+}
+
 #[test]
-fn charters_decode_before_the_person_key_and_verify_against_it() {
-    let charter = golden_charter();
-    let decoded = SignedCharter::decode(&charter.encode()).unwrap();
-    assert_eq!(decoded, charter);
-    assert_eq!(decoded.verify(&person().public_key()), Ok(()));
-    let (_, stranger) = PersonKeyPair::generate().unwrap();
+fn bind_authorization_entries_encode_to_frozen_bytes_and_round_trip() {
+    for (name, entry, sequencing) in bind_entries() {
+        let record = record(entry, sequencing, 3);
+        let bytes = record.encode();
+        assert_vector(name, &hex(&bytes));
+        let decoded = AuthorizationRecord::decode(&bytes).unwrap();
+        assert_eq!(decoded, record, "{name}");
+        assert_eq!(decoded.encode(), bytes, "{name}");
+        assert!(record.proposal.proposal.entry.binding().is_some(), "{name}");
+    }
+    let kinds: Vec<u8> = bind_entries()
+        .iter()
+        .map(|(_, entry, _)| entry.kind())
+        .collect();
+    assert_eq!(kinds, vec![10, 11]);
+    assert_eq!(enroll_entry().binding(), None);
+}
+
+#[test]
+fn bind_authorization_entries_refuse_trailing_bytes_and_unknown_fields() {
+    for (name, entry, _) in bind_entries() {
+        let kind = entry.kind();
+        let bytes = proposal(entry, 0).encode();
+        let entry_bytes = bytes[94..bytes.len() - 64].to_vec();
+        assert!(resigned(kind, &entry_bytes).is_ok(), "{name}");
+
+        let mut trailing = entry_bytes.clone();
+        trailing.push(0);
+        assert_eq!(
+            resigned(kind, &trailing),
+            Err(AuthorizationError::Codec(CodecError::Trailing)),
+            "{name}"
+        );
+        let truncated = &entry_bytes[..entry_bytes.len() - 1];
+        assert!(
+            matches!(resigned(kind, truncated), Err(AuthorizationError::Codec(_))),
+            "{name}"
+        );
+        // The scope kind follows the charter hash and space id of a child space, and the space
+        // id of a bind.
+        let scope_at = if kind == 10 { 48 } else { 16 };
+        for code in [0, 6, 0xff] {
+            let mut unknown = entry_bytes.clone();
+            unknown[scope_at] = code;
+            assert_eq!(
+                resigned(kind, &unknown),
+                Err(AuthorizationError::Codec(CodecError::Malformed(
+                    "scope kind"
+                ))),
+                "{name}"
+            );
+        }
+        let mut empty_key = entry_bytes[..scope_at + 1].to_vec();
+        empty_key.push(0);
+        if kind == 10 {
+            empty_key.push(0);
+        }
+        assert_eq!(
+            resigned(kind, &empty_key),
+            Err(AuthorizationError::Codec(CodecError::Malformed(
+                "scope root key"
+            ))),
+            "{name}"
+        );
+    }
+    let (_, child, _) = bind_entries().remove(0);
+    let bytes = proposal(child, 0).encode();
+    let mut entry_bytes = bytes[94..bytes.len() - 64].to_vec();
+    *entry_bytes.last_mut().unwrap() = 2;
     assert_eq!(
-        decoded.verify(&stranger.public_key()),
-        Err(CharterError::Signature)
+        resigned(10, &entry_bytes),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "space membership"
+        )))
     );
+}
+
+#[test]
+fn bind_authorization_cutoffs_are_ascending_nonzero_and_bounded() {
+    let (_, entry, _) = bind_entries().remove(1);
+    let bind = |cutoffs: Vec<(crate::WriterId, u64)>| {
+        record(entry.clone(), Sequencing::Bind { cutoffs }, 3)
+    };
+    let low = writer_id_for_index(1);
+    let high = writer_id_for_index(2);
+    assert!(bind(Vec::new()).validate().is_ok());
+    assert!(bind(vec![(low, 1), (high, 1)]).validate().is_ok());
+    for cutoffs in [
+        vec![(high, 1), (low, 1)],
+        vec![(low, 1), (low, 2)],
+        vec![(low, 0)],
+    ] {
+        let record = bind(cutoffs);
+        assert_eq!(
+            record.validate(),
+            Err(AuthorizationError::Codec(CodecError::Malformed(
+                "bind cutoffs"
+            )))
+        );
+        assert!(AuthorizationRecord::decode(&record.encode()).is_err());
+    }
+    let many: Vec<(crate::WriterId, u64)> = (0..=MAX_WRITERS_PER_SPACE as u16)
+        .map(|index| (writer_id_for_index(index), 1))
+        .collect();
     assert_eq!(
-        charter.hash(),
-        domain_digest(CHARTER_HASH_DOMAIN, &[&charter.encode()])
+        bind(many.clone()).validate(),
+        Err(AuthorizationError::Codec(CodecError::Bounds(
+            "bind cutoffs"
+        )))
     );
-    assert_eq!(charter.charter.anchor_device_key, device_key().public_key());
-    let mut version = charter.encode();
-    version[0] = 2;
-    assert_eq!(SignedCharter::decode(&version), Err(CharterError::Version));
-    let mut trailing = charter.encode();
-    trailing.push(0);
-    assert!(SignedCharter::decode(&trailing).is_err());
+    // The count is refused before any cutoff is read.
+    let base = bind(Vec::new());
+    let mut over = Writer::default();
+    over.u16(MAX_WRITERS_PER_SPACE as u16 + 1);
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing(&base, over.as_bytes())),
+        Err(AuthorizationError::Codec(CodecError::Bounds(
+            "bind cutoffs"
+        )))
+    );
+    let mut trailing = Writer::default();
+    trailing.u16(0);
+    trailing.u8(0);
+    assert_eq!(
+        AuthorizationRecord::decode(&with_sequencing(&base, trailing.as_bytes())),
+        Err(AuthorizationError::Codec(CodecError::Trailing))
+    );
+    let mut short = Writer::default();
+    short.u16(1);
+    short.raw(low.as_bytes());
+    assert!(matches!(
+        AuthorizationRecord::decode(&with_sequencing(&base, short.as_bytes())),
+        Err(AuthorizationError::Codec(_))
+    ));
+}
+
+#[test]
+fn bind_authorization_entries_take_bind_sequencing_only() {
+    for (name, entry, sequencing) in bind_entries() {
+        for wrong in [
+            Sequencing::Empty,
+            remove_record(Vec::new()).sequencing,
+            Sequencing::Opaque(vec![0, 0]),
+        ] {
+            assert_eq!(
+                record(entry.clone(), wrong, 3).validate(),
+                Err(AuthorizationError::Codec(CodecError::Malformed(
+                    "sequencing"
+                ))),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            record(enroll_entry(), sequencing, 3).validate(),
+            Err(AuthorizationError::Codec(CodecError::Malformed(
+                "sequencing"
+            ))),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn authorization_kinds_above_space_close_decode_as_unknown() {
+    let signed = resigned(19, b"later").unwrap();
+    assert_eq!(
+        signed.proposal.entry,
+        Entry::Unknown {
+            kind: 19,
+            bytes: b"later".to_vec(),
+        }
+    );
+    assert_eq!(signed.proposal.entry.binding(), None);
 }

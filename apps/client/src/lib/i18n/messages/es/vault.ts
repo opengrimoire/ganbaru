@@ -7,23 +7,181 @@ import type {
 import type { MessageShape } from "../types";
 
 export const vaultSetup = {
-  welcomeTitle: "Gratis y de código abierto",
+  welcomeHeadline: "Pomodoro guiado por tu calendario",
+  welcomeBody: "Planea tu día como siempre y el Pomodoro correrá solo.",
+  film: {
+    description:
+      "Una breve animación de un día en la app: se dibuja en el calendario una sesión larga justo antes de otra ya planeada con el Pomodoro Creativo, y el panel del evento se abre sobre ella. Al elegir el proyecto Tesis del grupo Universidad, la sesión toma el color del proyecto y su Pomodoro Extendido, así que solo se escribe el título antes de guardar. Las dos sesiones comparten un riel de enfoque que lleva un solo ritmo por ambas, así que los descansos de la segunda sesión se mueven cuando la primera se une a ella y toma el ritmo de su proyecto. La primera sesión pasa por un descanso hasta su final, la segunda continúa hasta completar el día, y luego ambas aparecen junto a los demás eventos de la semana, donde unos íconos marcan las comidas que se repiten, las sesiones con música y las reuniones.",
+    writeChapter: "Escribir capítulo 3",
+    reviewNotes: "Revisar notas",
+    lunch: "Comida",
+    draftOutline: "Escribir esquema",
+    readSources: "Leer fuentes",
+    teamMeeting: "Reunión de equipo",
+    problemSet: "Hoja de ejercicios",
+    gym: "Gimnasio",
+    universityGroup: "Universidad",
+    healthGroup: "Salud",
+    personalGroup: "Personal",
+    thesisProject: "Tesis",
+    assignmentsProject: "Tareas",
+  },
+  language: {
+    headline: "Elige tu idioma",
+    body: "Puedes cambiarlo después en Ajustes > Apariencia.",
+  },
+  blocker: {
+    mailTab: "Recibidos",
+    newTab: "Nueva pestaña",
+    yTab: (name: string) => `Inicio / ${name}`,
+  },
+  blocking: {
+    headline: "Sin distracciones mientras trabajas",
+    body: "Los sitios y apps que elijas se bloquean durante el Pomodoro y se desbloquean al terminar.",
+    sceneDescription:
+      "Una breve animación de un evento del Calendario con Pomodoro, sobre el navegador de una laptop y un teléfono. Bluedit está abierto en el navegador hasta que empieza el evento; entonces la página de bloqueo de Ganbaru lo reemplaza, y Y escrito en la barra de direcciones recibe la misma página. Egogram abierto en el teléfono vuelve a la pantalla de inicio con una notificación, y lo mismo pasa en cada intento. Cuando termina el evento, Y abre en el navegador y Egogram abre como siempre.",
+  },
+  limits: {
+    headline: "Límites compartidos en cada dispositivo",
+    body: "Pon un límite diario o semanal a los sitios y apps que elijas, compartido entre todos tus dispositivos.",
+    sceneDescription:
+      "Una breve animación de un límite diario de una hora para redes sociales que incluye los sitios de Y y Egogram y la app de Egogram. El tiempo en Y en el navegador de una laptop llena parte de una barra; luego se cierra la pestaña de Y y Egogram en un teléfono llena el resto, cada uno con su color. Al agotarse la hora, Egogram vuelve a la pantalla de inicio con una notificación, y cada vez que se abre de nuevo vuelve ahí al instante. De vuelta en la laptop, Y escrito en una pestaña nueva abre la página de bloqueo de Ganbaru, y lo mismo pasa con el sitio de Egogram.",
+    limitName: "Redes sociales",
+  },
+  music: {
+    headline: "Tus playlists empiezan automáticamente",
+    body: "Mezcla música local y de YouTube en tus playlists, y se reproducirán en cuanto empieces una sesión de trabajo o de descanso.",
+    sceneDescription:
+      "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
+    playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
+  },
+  projects: {
+    headline: "Configúralo una vez, úsalo a diario",
+    body: "Define el Pomodoro y las playlists predeterminados de un proyecto, y sus eventos los usarán automáticamente.",
+    sceneDescription:
+      "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, el color en uno nuevo, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el nombre Sesión de escritura, el color nuevo, 2 horas, el Pomodoro Creativo y las tres playlists.",
+    project: "Novela",
+    eventName: "Sesión de escritura",
+    task: {
+      outlinePlot: "Esbozar la trama",
+      writeOpening: "Escribir la escena inicial",
+      buildCharacters: "Crear los perfiles de personajes",
+      researchSetting: "Investigar la ambientación",
+      draftChapter: "Escribir el capítulo 2",
+      outlineScenes: "Esbozar las escenas",
+      firstDraft: "Escribir el primer borrador",
+    },
+    status: {
+      backlog: "Pendiente",
+      todo: "Por hacer",
+      inProgress: "En progreso",
+      inReview: "En revisión",
+      blocked: "Bloqueado",
+      done: "Hecho",
+    },
+  },
+  tasks: {
+    headline: "Organiza tu trabajo en proyectos",
+    body: "Divide una meta grande en tareas pequeñas y sigue cada una de principio a fin.",
+    sceneDescription:
+      "Una breve animación de la vista de lista del proyecto Novela. La tarea Escribir el capítulo 2 se escribe al final de la lista y se agrega, luego se expande para agregarle las subtareas Esbozar las escenas y Escribir el primer borrador. Después, su estado y el de su primera subtarea se cambian a En progreso y su prioridad a Alta desde sus celdas en la tabla.",
+  },
+  notes: {
+    headline: "Notas para cada proyecto",
+    body: "Dale formato a tus páginas con Markdown o comandos (/).",
+    sceneDescription:
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Mateo, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Mateo en la estación. Más abajo, una fila llamada Mateo se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene.",
+    sceneDescriptionTouch:
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Mateo, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Mateo en la estación. Más abajo, una fila llamada Mateo se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, mantener presionada una palabra de la primera línea la selecciona y abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego, tocar Personajes en la barra superior lista las notas y carpetas del proyecto, y tocar la carpeta Ambientación muestra la carpeta y las notas que contiene.",
+    page: "Personajes",
+    quote: "En este libro, todos esconden algo.",
+    quoteWord: "esconden",
+    threads: "Hilos abiertos",
+    bullet: "La carta de Clara desaparece",
+    heading: "El secreto de Mateo",
+    paragraph: "Clara y Tomás crecieron en la misma calle, y solo Mateo sabe por qué dejaron de hablarse.",
+    slashQuery: "avi",
+    callout: "Decidir qué vio Mateo en la estación.",
+    database: "Reparto",
+    name: "Nombre",
+    role: "Rol",
+    roles: { lead: "Principal", rival: "Rival", ally: "Aliado" },
+    characters: { clara: "Clara", tomas: "Tomás", mateo: "Mateo" },
+    navigation: {
+      chapters: "Capítulos",
+      research: "Investigación",
+      worldbuilding: "Ambientación",
+      plot: "Esquema de la trama",
+      style: "Guía de estilo",
+      timeline: "Cronología",
+      maps: "Mapas",
+      glossary: "Glosario",
+      oldTown: "Casco antiguo",
+      station: "La estación",
+    },
+  },
+  quickNotes: {
+    headline: "Anótalo antes de que se te escape",
+    body: "Toma notas rápidas en segundos y ordénalas con etiquetas para filtrarlas.",
+    sceneDescription:
+      "Una breve animación de las notas rápidas, donde las notas tienen etiquetas como Ideas, Hogar y Salud. Las notas Pasaporte y vuelos y Hotel en Lisboa reciben la etiqueta Viaje, que ya existe, desde sus selectores de etiquetas, lo que les da su color, y al seleccionar el chip Viaje las notas se filtran a las que tienen la etiqueta Viaje. Luego se escribe una nota nueva, Entradas del museo, en el editor, y recibe la etiqueta Viaje.",
+    sceneDescriptionTouch:
+      "Una breve animación de las notas rápidas, donde las notas tienen etiquetas como Ideas, Hogar y Salud y varias comparten la etiqueta Viaje, y al tocar el chip Viaje las notas se filtran a ellas. Luego se escribe una nota nueva, Entradas del museo, en el editor, y recibe la etiqueta Viaje.",
+    tags: { trip: "Viaje", ideas: "Ideas", home: "Hogar", health: "Salud" },
+    notes: {
+      gift: { title: "Regalo para Ana", body: "Mencionó una clase de cerámica." },
+      passport: { title: "Pasaporte y vuelos", body: "Renovar el pasaporte antes de mayo." },
+      pitch: { title: "Idea de pódcast", body: "Entrevistas cortas a personas que cambiaron de carrera." },
+      packing: { title: "Qué llevar", body: "Adaptador, protector solar y zapatos cómodos." },
+      dentist: { title: "Llamar al dentista", body: "Preguntar por un jueves en la mañana." },
+      hotel: { title: "Hotel en Lisboa", body: "Cerca del río, con desayuno incluido." },
+      plants: { title: "Idea de app", body: "Un recordatorio de riego que revisa el clima." },
+      sintra: { title: "Excursión a Sintra", body: "Tomar el primer tren desde Rossio." },
+      groceries: { title: "Despensa", body: "Leche de avena, limones, arroz y café." },
+      recipe: { title: "Sopa de lentejas", body: "Comino, limón y un poco de pimentón ahumado." },
+      museum: { title: "Entradas del museo", body: "Reservar el museo del azulejo para el sábado." },
+    },
+  },
+  chat: {
+    headline: "Suma la IA solo cuando la quieras",
+    body: "Conversa con agentes de IA como Claude, Codex o Cursor que trabajan dentro de la carpeta de tu proyecto.",
+    sceneDescription:
+      "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Mateo sabe de Clara y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Mateo.",
+    channel: "general",
+    roles: { claude: "Comentarios de la historia", codex: "Versiones del libro electrónico" },
+    prompt: "lee el capítulo 2 y dime qué sabe Mateo de Clara.",
+    chapterPath: "capitulos/02.md",
+    reply:
+      "En el capítulo 2, Mateo ve a Clara salir de la estación con la carta, pero nunca se lo cuenta a Tomás. Ese silencio podría preparar su discusión en el capítulo 3.",
+  },
+  agents: {
+    headline: "Usa los agentes de IA que ya tienes",
+    body: "Ganbaru trabaja con los agentes de IA de esta computadora, con tus propias cuentas.",
+    listLabel: "Agentes de IA en esta computadora",
+    checkFailed: "Ganbaru no pudo revisar los agentes de IA de esta computadora.",
+    setupFailed: "Ganbaru no pudo abrir el formulario de configuración.",
+  },
+  about: {
+    headline: "Gratis y de código abierto",
+    body: "Tus datos se quedan en tus dispositivos y se sincronizan directamente entre ellos, sin cuentas, anuncios ni telemetría. App y código son tuyos para siempre.",
+    sceneDescription:
+      "Una breve animación del repositorio público del código fuente de Ganbaru en un navegador, con sus archivos y su licencia AGPL 3.0 a la vista. Un clic en Star le da una estrella al repositorio.",
+  },
+  stepProgress: (current: number, total: number) => `Paso ${current} de ${total}`,
   licenseButton: "Licencia (AGPL 3.0)",
   sourceCode: "Código fuente",
   sourceOpenError: "No se pudo abrir el código fuente. Visita github.com/opengrimoire/ganbaru en tu navegador.",
   continue: "Continuar",
   title: "Elige dónde guardar tus datos",
-  intro:
-    "Si vienes de una instalación anterior, importa tu carpeta de Ganbaru existente.",
-  developmentBuildWarning: (folderName: string) =>
-    `Compilación de desarrollo: usa la carpeta ${folderName} predeterminada, o elige una copia de tu carpeta de producción. No apuntes dev a tus datos reales de producción.`,
   defaultLocation: "Carpeta predeterminada",
-  useDefaultFolder: "Usar la carpeta predeterminada",
-  changeFolder: "Cambiar carpeta",
-  importFolder: "Importar carpeta",
-  languageSelectorLabel: "Elegir idioma",
-  languageSearchPlaceholder: "Buscar idiomas...",
-  noLanguagesFound: "No se encontraron idiomas.",
+  useDefaultFolder: "Continuar con la carpeta predeterminada",
+  changeFolder: "Elegir otra carpeta",
+  importFolder: "Importar una carpeta existente",
+  data: {
+    illustrationDescription:
+      "Una ilustración de la carpeta de Ganbaru en un explorador de archivos, con carpetas para imágenes y archivos de proyectos, la base de datos que guarda tu calendario, tareas y notas, y el archivo que nombra la carpeta.",
+    home: "Inicio",
+  },
 } as const satisfies MessageShape<typeof enVaultSetup>;
 
 export const dataFolderError = {
@@ -59,10 +217,16 @@ export const dataFolderError = {
     "No se encontró la carpeta. Elige otra o importa una existente.",
   openElsewhere:
     "Esta carpeta está abierta en otra app de Ganbaru. Cierra esa app o elige otra carpeta.",
+  linkedAndroidNewVault:
+    "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego empieza una bóveda nueva.",
   linkedAndroid:
     "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego restaura.",
   anchorRollback:
     "Esta computadora es el ancla de tus dispositivos vinculados y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
+  lostDatabase:
+    "Faltan los datos de esta carpeta, así que no se abrió para no empezar de cero. Elige otra carpeta o importa una copia.",
+  lostDatabaseMobile:
+    "Faltan los datos de Ganbaru en este teléfono, así que no se abrieron para no empezar de cero; restaura un archivo de copia o una copia anterior de abajo, o empieza una bóveda nueva.",
 } as const satisfies MessageShape<typeof enDataFolderError>;
 
 export const language = {
@@ -76,14 +240,7 @@ export const language = {
 export const vaultHandoff = {
   heading: "Dispositivos vinculados",
   description: "Administra tus dispositivos conectados",
-  desktopOnboardingTitle: "Conecta tu teléfono",
-  desktopOnboardingDescription:
-    "Instala Ganbaru en tu teléfono y escanea este código QR en la aplicación para vincular tus dispositivos.",
-  androidOnboardingTitle: "Conecta con tu computadora",
-  androidOnboardingDescription:
-    "Usa Ganbaru en este teléfono para escanear el código QR mostrado en tu computadora.",
-  stepOne: "Paso 1",
-  stepTwo: "Paso 2",
+  androidOnboardingTitle: "Conecta este teléfono",
   networkAccessDescription:
     "Permite que Ganbaru reciba conexiones de tu teléfono en esta red.",
   allowNetworkAccess: "Permitir conexión del teléfono",
@@ -104,34 +261,43 @@ export const vaultHandoff = {
   networkAccessRevoked: "Se quitó el acceso para conectar el teléfono.",
   networkAccessManual:
     "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux.",
-  networkAccessDevelopmentUnavailable:
-    "Esta versión de desarrollo para Linux no puede usar el asistente de firewall empaquetado. Usa una versión empaquetada o configura el firewall manualmente para vincular un teléfono.",
   notLinked: "No hay dispositivos vinculados",
+  anchorServer: "Servidor ancla",
+  relayServer: "Servidor relé",
+  syncSettings: "Ajustes de sincronización",
   devicesHeading: "Dispositivos",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
-  linkToDesktop: "Vincular con computadora",
   createQr: "Mostrar código QR de vinculación",
   linkAnotherDevice: "Vincular otro dispositivo",
-  enterCode: "Introducir código de vinculación",
-  linkThisComputer: "o vincula esta computadora con otra",
-  codeDialogTitle: "Vincular esta computadora",
-  codeInstructions: "En la otra computadora, abre Ajustes > Datos y copia su código de vinculación. Pégalo aquí.",
+  enterCode: "Conectar con una computadora o servidor",
+  connectTitle: "Conectar con",
+  connectTitleYour: "Conectar con tu",
+  computerSteps: {
+    open: "En tu otra computadora, abre",
+    copy: "Copia su código de vinculación",
+    install: "Instala Ganbaru en tu computadora",
+    goTo: "Ve a",
+  },
+  phoneSteps: {
+    install: "Instala Ganbaru en tu teléfono",
+  },
   codePlaceholder: "Código de vinculación",
   codeInvalid: "Ese código de vinculación no es válido. Copia uno nuevo de la otra computadora e inténtalo de nuevo.",
   codeExpired: "Ese código de vinculación venció. Obtén uno nuevo de la otra computadora e inténtalo de nuevo.",
-  linkDevice: "Vincular dispositivo",
+  connectAction: "Conectar",
+  connectingAction: "Conectando…",
   copyCode: "Copiar código de vinculación",
   codeCopied: "Código de vinculación copiado",
   copyCodeFailed: "No se pudo copiar el código de vinculación.",
   enrollmentApprovalTitle: "¿Aprobar este dispositivo?",
   enrollmentApprovalInstructions:
-    "Apruébalo solo si el dispositivo muestra este mismo código. Si no, recházalo: alguien más podría tener tu código de vinculación.",
+    "Apruébalo solo si el otro dispositivo muestra este mismo código",
   enrollmentCode: "Código de confirmación",
   enrollmentApprove: "Aprobar",
   enrollmentDecline: "Rechazar",
-  enrollmentWaitingTitle: "Confirma en la otra computadora",
-  enrollmentWaiting: "La otra computadora muestra un código. Aprueba este dispositivo cuando su código coincide con este.",
+  enrollmentWaitingTitle: "Confirma en tu otro dispositivo",
+  enrollmentWaiting: "Apruébalo ahí si muestra este mismo código",
   enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código de vinculación nuevo e inténtalo de nuevo.",
   enrollmentUnanswered:
     "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código de vinculación e inténtalo de nuevo.",
@@ -146,23 +312,53 @@ export const vaultHandoff = {
   refreshingCode: "Renovando código...",
   scanQr: "Escanear código QR de la computadora",
   cameraStarting: "Iniciando cámara",
-  notNow: "Ahora no",
+  cameraFailed: "No se pudo iniciar la cámara.",
+  codeMode: {
+    scan: "Escanea",
+    paste: "pega",
+    pairingCode: "el código de vinculación",
+    serverCode: "el código que muestra",
+  },
+  continueWithoutLinking: "Continuar sin vincular",
+  unlinkedNotice: "Tus datos no tendrán una copia en ningún otro lugar hasta que configures la sincronización o un respaldo en Ajustes > Datos.",
+  unlinkedNoticeAcknowledge: "Entendido",
   continue: "Continuar",
-  serverRecovery: {
-    open: "Recuperar desde un servidor ancla",
-    description: "Si perdiste todos tus dispositivos, ingresa el código de configuración que imprimió tu servidor ancla y tu kit de recuperación. Esta computadora se convierte en administradora y copia la bóveda a una carpeta nueva.",
+  connectTabs: {
+    phone: "tu teléfono",
+    phoneComputer: "computadora",
+    phoneServer: "servidor",
+    phoneServerLead: "un",
+    computer: "otra computadora",
+    server: "un servidor",
+  },
+  serverConnect: {
+    installPrefix: "Usa",
+    installLink: "esta guía",
+    installSuffix: "para instalar ganbaru-server en una computadora que siempre esté encendida, como un servidor doméstico o un NAS",
+    run: "En ese servidor, ejecuta",
+    outcome: "Esta computadora se une a la bóveda del servidor en una carpeta nueva.",
+    startOutcome: "Si el servidor es nuevo, recibe una copia de esta bóveda. Si ya tiene una, esta computadora se une a esa bóveda en una carpeta nueva.",
+    scan: "Escanear el código QR del servidor",
     codeLabel: "Código de configuración del servidor",
+    useKit: "Usar el kit de recuperación",
+    kitPrompt: "¿El servidor rechazó este dispositivo?",
     kitLabel: "Código del kit de recuperación",
-    action: "Recuperar bóveda",
-    recovering: "Recuperando bóveda…",
+    kitDialogTitle: "Usar el kit de recuperación",
+    kitDialogMessage: "Escribe el código del kit de recuperación que guardaste. Permite que este teléfono se una aunque el servidor lo haya rechazado.",
+    kitAdded: "Kit de recuperación agregado.",
+    removeKit: "Quitar",
     errors: {
       code: "El servidor rechazó este código de configuración. Imprime uno nuevo en el servidor e inténtalo de nuevo.",
       kit: "Este código del kit de recuperación está mal escrito. Revisa cada grupo.",
       rejected: "El servidor rechazó este kit de recuperación. Puede pertenecer a otra bóveda.",
-      noVault: "Este servidor aún no ejecuta ninguna bóveda.",
+      joinRejected: "El servidor se negó a agregar este dispositivo. Inténtalo de nuevo con tu kit de recuperación.",
+      waiting: "El servidor agrega este dispositivo cuando el ancla de la bóveda esté en línea. Abre Ganbaru en tus otros dispositivos e inténtalo de nuevo con el mismo código.",
+      notEnrolled: "La bóveda de este servidor aún no agregó este dispositivo. Inténtalo de nuevo en un momento.",
+      noVault: "Este servidor aún no ejecuta ninguna bóveda. Agrégalo primero desde una computadora que tenga la bóveda.",
       alreadyOpen: "Esta bóveda ya está abierta en este dispositivo.",
       wrongKit: "Este kit de recuperación no pertenece a la bóveda de este servidor. Revisa el kit y el código de configuración.",
-      failed: "No se pudo recuperar la bóveda. Comprueba que el servidor esté en marcha e inténtalo de nuevo con un código de configuración nuevo y el mismo kit.",
+      unreachable: "Este dispositivo no pudo llegar al servidor. Comprueba que esté en marcha y, si tiene un cortafuegos, permite su puerto (43823 por defecto) desde esta red.",
+      failed: "Este dispositivo no pudo conectarse al servidor. Comprueba que el servidor esté en marcha e inténtalo de nuevo con un código de configuración nuevo.",
     },
   },
   copyHere: "Copiar la bóveda a este dispositivo",
@@ -190,7 +386,8 @@ export const vaultHandoff = {
   recoverMessage:
     "Usa esto solo si la computadora coordinadora ya no volverá a estar disponible. Este dispositivo olvida a su coordinador y a sus dispositivos vinculados, y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
   workingCopy: "Copiando la bóveda vinculada a este dispositivo...",
-  linkedSuccessfully: (device: string) => `${device} se vinculó correctamente.`,
+  linkedTitle: (device: string) => `${device} está vinculado`,
+  linkedDescription: "Tus dispositivos ya se sincronizan entre sí",
   linkedLabel: "vinculado",
   unlinked: "Dispositivo desvinculado.",
   revokedByCoordinator:
@@ -198,7 +395,7 @@ export const vaultHandoff = {
   recovered: "Esta copia ahora es una bóveda propia en este dispositivo.",
   localBackup:
     "Cuando la bóveda vinculada reemplaza la bóveda de este teléfono, Ganbaru guarda una copia de la reemplazada en Ajustes > Datos.",
-  failed: (details: string) => `Falló la acción del dispositivo vinculado: ${details}`,
+  failed: "Falló la acción del dispositivo vinculado.",
   blockerChat: "Termina o detén el trabajo activo de Chat antes de mover la bóveda.",
   blockerTerminal: "Cierra las terminales de Chat en ejecución antes de mover la bóveda.",
   blockerFocus: "Termina o detén la sesión activa de Pomodoro antes de mover la bóveda.",
@@ -228,5 +425,5 @@ export const vaultHandoff = {
     "La computadora coordinadora está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
   unreachable:
     "Este dispositivo no pudo comunicarse con la computadora coordinadora. Mantén ambas aplicaciones abiertas en la misma red local y reintenta.",
-  unknownError: "Error desconocido",
+  unknownError: "No se pudo abrir la vinculación de dispositivos.",
 } as const satisfies MessageShape<typeof enVaultHandoff>;

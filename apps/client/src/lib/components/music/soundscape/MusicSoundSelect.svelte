@@ -15,6 +15,7 @@
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { pickSelectPopoverGeometry, type SelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
   import AudioLinesXIcon from "./AudioLinesXIcon.svelte";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
 
@@ -97,14 +98,7 @@
     if (!trigger) return;
     geometry = pickSelectPopoverGeometry({
       triggerRect: trigger.getBoundingClientRect(),
-      boundaryRect: {
-        top: 8,
-        left: 8,
-        right: window.innerWidth - 8,
-        bottom: window.innerHeight - 8,
-        width: window.innerWidth - 16,
-        height: window.innerHeight - 16,
-      },
+      boundaryRect: safeViewportRect(),
       contentHeight: Math.min(popover?.scrollHeight ?? POPOVER_MAX_HEIGHT_PX, POPOVER_MAX_HEIGHT_PX),
       contentWidth: POPOVER_WIDTH_PX,
       horizontalAlign: "end",
@@ -188,7 +182,7 @@
     aria-controls={open ? id : undefined}
     aria-label={label}
     class={cn(
-      "flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
+      "flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
       triggerClass,
       missing && "text-warning-foreground ring-1 ring-warning/55",
     )}

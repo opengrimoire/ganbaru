@@ -3,6 +3,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { NotesExternalMentionRichText } from "$lib/notes/rich-text/core";
   import type { NotesDateMentionValue } from "$lib/notes/types";
+  import { notesMentionItemLabel } from "$lib/notes/rich-text/mention-labels";
   import { notesCalendarEventPreviewWhen, notesDateMentionPreviewWhen } from "$lib/notes/rich-text/mention-preview";
   import { formatNotificationOffset } from "$lib/calendar/event-notifications";
   import { notesDateMentionReminderMinutes } from "$lib/notes/rich-text/date-mention-edit";
@@ -42,7 +43,7 @@
   const PROJECT_ICON_SIZE_PX = 14;
   const PREVIEW_ICON_SIZE_PX = 20;
 
-  let { mention, text, showIcon = true, attributes = {}, onEdit }: {
+  let { mention, text: itemText, showIcon = true, attributes = {}, onEdit }: {
     mention: NotesExternalMentionRichText;
     text: string;
     showIcon?: boolean;
@@ -51,6 +52,8 @@
     onEdit?: (anchor: HTMLElement) => void;
   } = $props();
 
+  /** The text as this device resolves it now, so a rename shows without reloading the block. */
+  const text = $derived(notesMentionItemLabel(mention) ?? itemText);
   const localization = getLocalization();
   const { t } = localization;
   const componentId = $props.id();
@@ -290,7 +293,7 @@
   onpointerleave={() => preview.scheduleClose()}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}{@render icon()}{/if}{text}</span>{:else}<span
+>{#if showIcon}{@render icon()}{/if}{itemText}</span>{:else}<span
   {...attributes}
   bind:this={element}
   use:mentionEvents
@@ -303,7 +306,7 @@
   onpointerleave={() => preview.scheduleClose()}
   onpointercancel={() => { pointerStart = null; preview.close(); }}
   onpointermove={(event) => { if (event.buttons) preview.close(); }}
->{#if showIcon}{@render icon()}{/if}{text}</span>{/if}{#if preview.open && element}<NotesMentionPreviewCard
+>{#if showIcon}{@render icon()}{/if}{itemText}</span>{/if}{#if preview.open && element}<NotesMentionPreviewCard
   anchor={element}
   id={previewId}
   route={previewHeading.route}

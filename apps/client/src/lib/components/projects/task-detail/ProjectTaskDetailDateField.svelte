@@ -7,6 +7,7 @@
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { portal } from "$lib/utils/portal";
   import { pickSelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
   import CalendarDays from "@lucide/svelte/icons/calendar-days";
   import Bell from "@lucide/svelte/icons/bell";
   import Clock from "@lucide/svelte/icons/clock";
@@ -15,6 +16,10 @@
   import DateReminderOptions from "$lib/components/ui/DateReminderOptions.svelte";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import TimePicker from "$lib/components/ui/TimePicker.svelte";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import ClockTimePickerDialog from "$lib/components/ui/ClockTimePickerDialog.svelte";
+  import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
+  import type { ClockTimeSubject } from "$lib/utils/clock-dial";
   import { cn } from "$lib/utils";
 
   type MiniDatePickerHighlightMode = "day" | "week" | "workweek" | "none";
@@ -32,9 +37,11 @@
     highlightToday = undefined,
     highlightMode = undefined,
     time = "",
+    timeSubject = undefined,
     onTimeChange = undefined,
     reminderMinutes = null,
     onReminderChange = undefined,
+    reminderUnavailableLabel = undefined,
     onToggle,
     onClear,
     onSelect,
@@ -52,11 +59,15 @@
     reminderMinutes?: number | null;
     /** Offers a reminder below the calendar once a date is set; null removes the reminder. */
     onReminderChange?: ((minutes: number | null) => void) | undefined;
+    /** Explains, in place of the reminder options, why this date cannot carry a reminder. */
+    reminderUnavailableLabel?: string | undefined;
     rangeEndDate?: string | undefined;
     highlightToday?: boolean | undefined;
     highlightMode?: MiniDatePickerHighlightMode | undefined;
     /** The `HH:MM` time of the date, or empty for a whole day. */
     time?: string;
+    /** What the time is for, named in the touch time picker's title. */
+    timeSubject?: ClockTimeSubject | undefined;
     /** Offers a time below the calendar once a date is set; null removes the time. */
     onTimeChange?: ((time: string | null) => void) | undefined;
     onToggle: () => void;
@@ -105,15 +116,10 @@
   /** Place the calendar beside its field, bounded by the visible viewport. */
   function positionPicker(): void {
     if (!trigger || !popup) return;
-    const viewport = window.visualViewport;
-    const left = viewport?.offsetLeft ?? 0;
-    const top = viewport?.offsetTop ?? 0;
-    const width = viewport?.width ?? window.innerWidth;
-    const height = viewport?.height ?? window.innerHeight;
     const rect = popup.getBoundingClientRect();
     const geometry = pickSelectPopoverGeometry({
       triggerRect: trigger.getBoundingClientRect(),
-      boundaryRect: { left, top, right: left + width, bottom: top + height, width, height },
+      boundaryRect: safeViewportRect(),
       contentHeight: popup.scrollHeight,
       contentWidth: rect.width,
       horizontalAlign: "end",
@@ -161,7 +167,7 @@
     <button bind:this={trigger} type="button"
       class={cn("flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent/60", !value && "text-muted-foreground")}
       aria-label={label ? `${label}: ${displayValue}` : displayValue}
-      aria-haspopup="dialog" aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined}
+      aria-haspopup="dialog" aria-expanded={pickerOpen} aria-controls={pickerOpen && !TOUCH_PICKERS ? pickerId : undefined}
       onclick={onToggle}>
       <CalendarDays size={14} strokeWidth={1.75} class="shrink-0 text-muted-foreground" />
       <span class="truncate">{displayValue}</span>
@@ -177,18 +183,7 @@
     {/if}
   </div>
 </div>
-{#if pickerOpen}
-  <div bind:this={popup} use:portal={trigger?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
-    id={pickerId} role="dialog" aria-label={label ?? clearLabel} tabindex="-1" data-app-floating-surface
-    class="task-date-popover surface-floating fixed z-90 w-floating overflow-auto p-3"
-    style={popupStyle}
-    onkeydowncapture={(event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancelPicker();
-      }
-    }}>
+{#snippet pickerContent()}
     <MiniDatePicker {selectedDate} {rangeStartDate} {rangeEndDate} small {highlightToday} {highlightMode}
       activeHighlight="primary"
       onSelect={(date) => { onSelect(date); trigger?.focus({ preventScroll: true }); }}
@@ -218,10 +213,34 @@
           remindAtTime: t("projects.detail.remindAtTime"),
         }} />
       </div>
+    {:else if value && reminderUnavailableLabel}
+      <p class="mt-2 border-t border-border/70 pt-2 text-[0.733333rem] text-muted-foreground" data-reminder-unavailable>{reminderUnavailableLabel}</p>
     {/if}
+{/snippet}
+{#if pickerOpen && TOUCH_PICKERS}
+  <PickerDialog label={label ?? clearLabel} onClose={cancelPicker}>
+    {@render pickerContent()}
+  </PickerDialog>
+{:else if pickerOpen}
+  <div bind:this={popup} use:portal={trigger?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
+    id={pickerId} role="dialog" aria-label={label ?? clearLabel} tabindex="-1" data-app-floating-surface
+    class="task-date-popover surface-floating fixed z-90 w-floating overflow-auto p-3"
+    style={popupStyle}
+    onkeydowncapture={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelPicker();
+      }
+    }}>
+    {@render pickerContent()}
   </div>
 {/if}
-{#if timeOpen && pickerOpen && value}
+{#if timeOpen && pickerOpen && value && TOUCH_PICKERS}
+  <ClockTimePickerDialog value={time} fallback={DEFAULT_TIME_ANCHOR} subject={timeSubject}
+    label={timeSubject ? undefined : `${label ?? clearLabel} ${t("projects.columns.selectHour")}`}
+    onSelect={pickTime} onCancel={closeTime} />
+{:else if timeOpen && pickerOpen && value}
   <div bind:this={timePanel} use:portal={trigger?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
     role="dialog" aria-label={`${label ?? clearLabel} ${t("projects.columns.selectHour")}`} data-app-floating-surface
     use:anchoredPopover={{ anchor: timeTrigger, onOutside: () => { timeOpen = false; } }}

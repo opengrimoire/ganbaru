@@ -135,7 +135,7 @@ fn link_facts_rebuild_payload_and_file_references() {
         assert_fact(
             &pool,
             "comment",
-            COMMENT_A,
+            &comment_key(&pool, COMMENT_A).await,
             "file",
             &crate::assets::managed_asset_id(comment_asset_path, &"b".repeat(64)).unwrap(),
             "comment_attachment",

@@ -7,6 +7,7 @@ mod app_windows;
 mod benchmark;
 mod calendar;
 mod chat;
+mod collaboration;
 mod contacts;
 mod db;
 mod distractions;

@@ -13,11 +13,12 @@ The repository has a substantial local desktop and Android foundation:
 - Projects with planning views, tasks, dependencies, custom fields, templates, scheduling links, and history.
 - Notes with pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows.
 - Quick notes, English and Spanish localization, profiles, and customizable themes.
-- Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and explicit access profiles.
+- Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and per-channel agent access.
 - Local Music libraries and playlists with desktop and Android playback, plus YouTube integration.
 - Chromium website blocking, desktop application blocking, and consented Android application enforcement.
 - An adaptive Android shell covering the main features, portable backup and restore, and notifications.
 - Private-LAN device linking with snapshot bootstrap between one person's desktop and Android devices, plus concurrent sync, editable on every linked device, of Quick notes, portable preferences, user themes, contacts, the Music library, Projects, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organization, and Notes, with no vault owner, through the coordinator desktop and directly between members on the LAN, with anchored device authority (removal, quarantine, late changes, anchor handover, and a recovery kit), acknowledgements, operation body compaction, managed asset collection, and a cross-process vault lock, including Android background passes, coordinator address refresh, DNS-SD discovery, and overlay networks such as Tailscale (physical multi-device acceptance pending).
+- Contacts with trust scopes, and in source, sharing Notes pages, projects, Chat channels, and Chat conversations with contacts through shared spaces (physical two-person acceptance pending).
 
 Implemented does not mean release-complete on every platform. The [feature index](features/README.md) and [Android platform document](platforms/android/README.md) identify partial areas and platform limits.
 
@@ -33,7 +34,11 @@ See [Calendar](features/calendar/README.md) and [Pomodoro](features/pomodoro/REA
 
 ### Concurrent device synchronization
 
-The sync engine, signed operation log, installation writers, anchored authorization log, and LAN hub and member exchange exist, with Quick notes, portable preferences with the profile picture, user themes, contacts, the Music library, Projects, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organization, and Notes synced concurrently and editable on every linked device. Remaining work: physical multi-device acceptance, anchoring Chat history granted from a point to a converged position before release (see [Chat security](data/security/chat.md#revocation)), collaborative text, and physical acceptance of the optional user-hosted relay and always-on anchor. See [Device linking and synchronization](data/sync.md).
+The sync engine, signed operation log, installation writers, anchored authorization log, and LAN hub and member exchange exist, with Quick notes, portable preferences with the profile picture, user themes, contacts, the Music library, Projects, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organization, and Notes synced concurrently and editable on every linked device. Remaining work: physical multi-device acceptance, anchoring Chat history granted from a point to a converged position before release (see [Chat security](data/security/chat.md#revocation)), and physical acceptance of the optional user-hosted relay and always-on anchor. Collaborative text merging is deferred: a concurrent edit to one paragraph stays a conflict card. See [Device linking and synchronization](data/sync.md).
+
+### Human collaboration
+
+Contacts, shared spaces for Notes pages, projects, Chat channels, and Chat conversations, invitations and invitation codes, access levels, removal, stopping sharing, and ownership transfer exist in source, separate from linking one person's devices. Remaining work: a control that creates the person mailbox invitations need, server delivery of shared spaces between people, groups, direct conversations outside a shared project, the history boundary at acceptance, and physical two-person acceptance. See [Contacts and invitations](features/collaboration/README.md), its [user guide](features/collaboration/guide.md), and [Collaboration security](data/security/collaboration.md#known-limits).
 
 ### Android release readiness
 
@@ -81,13 +86,9 @@ Saved desktop environments that prepare applications, browser resources, Music, 
 
 ### Structured project delegation
 
-Reviewable planning proposals, task-linked agent runs, assignment and review workflows, budgets, and sustainable work-in-progress limits on top of Projects and Chat. A person approves commitments before Projects or Calendar change. See [Guided planning and review](features/projects/guided-planning.md) and [Agents and coordination](features/chat/agents-and-coordination.md).
+Reviewable planning proposals, task-linked agent runs, assignment and review workflows, and sustainable work-in-progress limits on top of Projects and Chat. A person approves commitments before Projects or Calendar change. See [Guided planning and review](features/projects/guided-planning.md) and [Agents and coordination](features/chat/agents-and-coordination.md).
 
 ## Later outcomes
-
-### Human collaboration
-
-Multi-person collaboration with resource-scoped authorization, invitations, revocation, and permission-safe derived data. This is separate from linking one person's devices. The experience is specified in [Contacts and invitations](features/collaboration/README.md); delivery belongs to [Device linking and synchronization](data/sync.md).
 
 ### General BYOK assistants and external access
 
@@ -98,6 +99,7 @@ Hosted and local BYOK assistants through the same agent, permission, and provena
 - macOS and iOS after Apple hardware and release infrastructure are available.
 - Firefox after shared browser-rule semantics and native-host packaging are stable.
 - Broader iCalendar conformance backed by fixtures and evidence.
+- A command line for everyday use of a vault, as subcommands of the desktop `ganbaru` binary. `ganbaru-server` stays the separate self-hosted server program.
 
 See [Platforms](platforms/README.md) and [iCalendar compatibility](interop/icalendar/README.md).
 
@@ -110,6 +112,5 @@ Gamification remains deliberately deferred. It must reflect genuine progress, pr
 - Diary and sleep build on the existing vault, notification, Calendar, Pomodoro, and Android foundations.
 - Work environments depend on stable Calendar activation, Music, and anti-distraction adapters.
 - Structured delegation depends on Projects, Notes, Chat, and access control.
-- Human collaboration depends on domain-specific sync operations and permission-safe derived data.
 - BYOK assistants and external MCP depend on the same identity, authorization, and provenance rules as local coordination.
 - Apple platform releases depend on build and signing capability, not on unrelated feature completion.

@@ -3,20 +3,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AuthorizationRecord, Content, DeviceKeyPair, DeviceKind, DeviceRole, Digest32,
-    Enroll, Entry, Envelope, Handover, Header, Hlc, HlcClock, Operation, ProposalRejection, Remove,
-    Sequencing, SetRole, SignedProposal, WriterKeyPair, Yield,
+    AccessLevel, AdminKeyPair, AdminPublicKey, AuthorizationRecord, Capabilities, Content,
+    DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
+    Entry, Envelope, Handover, PersonAccess, PersonAdmit, PersonDeviceRemove, PersonRemoval,
+    PersonRemove, Proposal, ProposalRejection, Remove, Sequencing, SetRole, SignedProposal,
+    SpaceId, SpaceMembership, SpaceParent, WriterKeyPair, Yield, sign_device_proposal,
 };
 
 use super::block_on;
 use super::exclusion::{edit, note};
+use super::people::{proven_device, tls_identity};
 use super::replica::{
-    ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, device_admin, device_id, device_key,
-    enroll_entry, person, proposal, recovery_admin, tls_fingerprint,
+    ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_id,
+    device_key, enroll_entry, person, proposal, recovery_admin, test_charter, tls_fingerprint,
 };
 use crate::authorization::tour_spans;
 use crate::store::MAX_UNSELECTED_WRITERS_PER_SPACE;
+pub(super) use crate::test_support::{seal_after, seal_at};
 use crate::{
     AuthorizationView, HoldReason, LateChange, MAX_EXCLUDED_PER_WRITER, StoreOutcome, StoreRefusal,
 };
@@ -69,8 +74,10 @@ pub(super) async fn view(replica: &mut Replica) -> AuthorizationView {
 pub(super) async fn head(replica: &mut Replica) -> (u32, u64, Digest32) {
     let view = view(replica).await;
     let hash: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT entry_hash FROM sync_auth_selected ORDER BY revision DESC LIMIT 1",
+        "SELECT entry_hash FROM sync_auth_selected WHERE space_id = ?
+         ORDER BY revision DESC LIMIT 1",
     )
+    .bind(replica.ctx.space.as_bytes().as_slice())
     .fetch_optional(&mut replica.conn)
     .await
     .unwrap();
@@ -106,51 +113,6 @@ pub(super) async fn forge(
         authorization_revision,
         replica.now_ms,
     )
-}
-
-/// The operation `key` seals with `content` right after `previous`, under the same writer and
-/// space, outside the engine.
-pub(super) fn seal_after(
-    previous: &[u8],
-    key: &WriterKeyPair,
-    content: Content,
-    authorization_revision: u64,
-    now_ms: u64,
-) -> Vec<u8> {
-    let last = Envelope::decode(previous).unwrap().operation().unwrap();
-    let clock = HlcClock::new(last.header.clock).tick(now_ms);
-    seal_at(previous, key, content, authorization_revision, clock)
-}
-
-/// The operation `key` seals with `content` right after `previous` at `clock`, which the engine
-/// would only choose past the writer's last clock.
-pub(super) fn seal_at(
-    previous: &[u8],
-    key: &WriterKeyPair,
-    content: Content,
-    authorization_revision: u64,
-    clock: Hlc,
-) -> Vec<u8> {
-    let envelope = Envelope::decode(previous).unwrap();
-    let previous = envelope.operation().unwrap();
-    Operation {
-        space: previous.space,
-        writer: previous.writer,
-        seq: previous.seq + 1,
-        previous_hash: envelope.hash(),
-        header: Header {
-            clock,
-            manifest_version: previous.header.manifest_version,
-            authorization_revision,
-            key_epoch: 0,
-            group_continues: false,
-            dependencies: Vec::new(),
-        },
-        content,
-    }
-    .seal(key)
-    .unwrap()
-    .into_bytes()
 }
 
 /// `genesis` sealed again as the genesis of `identity`, which the engine would refuse to seal
@@ -2299,4 +2261,244 @@ fn tour_spans_cover_a_chain_too_deep_to_recurse() {
             .windows(2)
             .all(|pair| pair[0].0 < pair[1].0 && pair[1].1 < pair[0].1)
     );
+}
+
+/// Person and space entries the fresh test log refuses, each signed by the anchor device as a
+/// proposing device signs it, with the sequencing a forged record of it carries and why the
+/// anchor refuses it.
+fn refused_person_and_space_entries(
+    anchor: &Replica,
+) -> Vec<(SignedProposal, Sequencing, ProposalRejection)> {
+    let guest = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+    let device = proven_device(
+        DeviceCertificate {
+            person_key: guest.public_key(),
+            device_id: "guest.desktop".to_owned(),
+            device_key: device_key(&guest, 1).public_key(),
+            tls_fingerprint: [0; 32],
+            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+            device_kind: DeviceKind::Desktop,
+            issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+        },
+        &guest,
+        &tls_identity(),
+    );
+    let direct = Sequencing::Person {
+        inherited: false,
+        removal: None,
+        narrowing: None,
+    };
+    let removal = Sequencing::Person {
+        inherited: false,
+        removal: Some(PersonRemoval {
+            cutoffs: Vec::new(),
+            discovery_key: [5; 32],
+        }),
+        narrowing: None,
+    };
+    let entries = [
+        (
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: person().public_key(),
+                capabilities: AccessLevel::CanEdit.capabilities(),
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::NamesOwner,
+        ),
+        (
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: guest.public_key(),
+                capabilities: Capabilities::MANAGE_SPACE,
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::Malformed,
+        ),
+        (
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest.public_key(),
+                capabilities: Capabilities::ALL,
+                expires_at_ms: None,
+            }),
+            direct.clone(),
+            ProposalRejection::UnknownPerson,
+        ),
+        (
+            Entry::PersonRemove(PersonRemove {
+                person_key: guest.public_key(),
+            }),
+            direct,
+            ProposalRejection::UnknownPerson,
+        ),
+        (
+            Entry::PersonDevice(device),
+            Sequencing::Empty,
+            ProposalRejection::NotPermitted,
+        ),
+        (
+            Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: guest.public_key(),
+                device_id: "guest.desktop".to_owned(),
+            }),
+            removal,
+            ProposalRejection::UnknownDevice,
+        ),
+        (
+            Entry::SpaceParent(SpaceParent {
+                parent: SpaceId::from_bytes([0x9b; 16]),
+                membership: SpaceMembership::Explicit,
+            }),
+            Sequencing::Empty,
+            ProposalRejection::NotPermitted,
+        ),
+        (
+            Entry::SpaceClose,
+            Sequencing::Empty,
+            ProposalRejection::NotPermitted,
+        ),
+    ];
+    let signer = anchor_device_key(&person());
+    entries
+        .into_iter()
+        .map(|(entry, sequencing, rejection)| {
+            let proposal = Proposal {
+                space: anchor.ctx.space,
+                charter: test_charter(&person(), anchor.ctx.space).hash(),
+                author: AdminPublicKey::from_bytes(*signer.public_key().as_bytes()),
+                created_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+                entry,
+            };
+            let signed = sign_device_proposal(&proposal, &signer).unwrap();
+            (signed, sequencing, rejection)
+        })
+        .collect()
+}
+
+#[test]
+fn the_anchor_refuses_person_entries_the_log_does_not_admit_and_every_space_entry() {
+    block_on(async {
+        let mut anchor = Replica::anchor(0, 44).await;
+        let before = view(&mut anchor).await.revision;
+        for (signed, _, rejection) in refused_person_and_space_entries(&anchor) {
+            assert_eq!(
+                anchor.sequence_signed(&signed).await.unwrap(),
+                Err(rejection),
+                "entry kind {}",
+                signed.proposal.entry.kind()
+            );
+        }
+        assert_eq!(view(&mut anchor).await.revision, before);
+    });
+}
+
+#[test]
+fn a_follower_refuses_anchor_sealed_person_and_space_entries_the_log_does_not_admit() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 46).await;
+        let mut observer = Replica::new(2, 46).await;
+        observer.pull(&mut hub).await;
+        let hub_before = view(&mut hub).await;
+        let observer_before = view(&mut observer).await;
+        let next = i64::try_from(hub_before.revision + 1).unwrap();
+        for (signed, sequencing, _) in refused_person_and_space_entries(&hub) {
+            let kind = signed.proposal.entry.kind();
+            let record = next_record(&mut hub, ANCHOR_DEVICE_ID, signed, sequencing).await;
+            let carried = forge(
+                &mut hub,
+                Content::Authorization(Box::new(record)),
+                hub_before.revision,
+            )
+            .await;
+            assert_eq!(hub.receive(&[carried]).await, vec![STORED], "kind {kind}");
+            hub.apply_all().await.unwrap();
+            observer.pull(&mut hub).await;
+            assert_eq!(view(&mut hub).await, hub_before, "kind {kind}");
+            assert_eq!(view(&mut observer).await, observer_before, "kind {kind}");
+            for replica in [&mut hub, &mut observer] {
+                let selected: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM sync_auth_selected WHERE revision = ?",
+                )
+                .bind(next)
+                .fetch_one(&mut replica.conn)
+                .await
+                .unwrap();
+                assert_eq!(selected, 0, "kind {kind}");
+            }
+        }
+
+        // The chain goes on past the refused records.
+        let revision = hub
+            .sequence(enroll_entry(&person(), 20, DeviceRole::Member))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(revision, hub_before.revision + 1);
+        observer.pull(&mut hub).await;
+        assert_eq!(view(&mut observer).await.revision, revision);
+    });
+}
+
+const DELETE_RECORDS: &str = "DELETE FROM sync_auth_envelopes
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+const UNVERIFY_RECORDS: &str = "UPDATE sync_auth_envelopes SET verified = 0
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+const REWRITE_RECORDS: &str = "UPDATE sync_auth_envelopes SET envelope = X'00'
+     WHERE space_id = ?1 AND role = 'record' AND entry_hash = ?2";
+
+/// Runs `sql`, which edits the record envelopes of the space `?1` and the entry `?2`.
+async fn edit_records(replica: &mut Replica, sql: &'static str, hash: &Digest32) {
+    sqlx::query(sql)
+        .bind(replica.ctx.space.as_bytes().as_slice())
+        .bind(hash.as_slice())
+        .execute(&mut replica.conn)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn the_selected_chain_follows_every_change_to_the_stored_records_it_was_read_from() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 654).await;
+        let before = view(&mut hub).await;
+        assert_eq!(
+            view(&mut hub).await,
+            before,
+            "unchanged records select the same chain"
+        );
+        let enrolled = hub
+            .sequence(enroll_entry(&person(), 20, DeviceRole::Member))
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, _, entry) = head(&mut hub).await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        // A write inside a transaction is read at once, and its rollback is read again.
+        hub.exec("BEGIN").await;
+        edit_records(&mut hub, DELETE_RECORDS, &entry).await;
+        assert_eq!(view(&mut hub).await, before);
+        hub.exec("ROLLBACK").await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        hub.exec("BEGIN").await;
+        edit_records(&mut hub, UNVERIFY_RECORDS, &entry).await;
+        assert_eq!(
+            view(&mut hub).await,
+            before,
+            "an unverified record is not selected"
+        );
+        hub.exec("ROLLBACK").await;
+        assert_eq!(view(&mut hub).await.revision, enrolled);
+
+        // Envelope bytes rewritten under the same hash are decoded again, not answered from
+        // the selection of the bytes they replaced.
+        edit_records(&mut hub, REWRITE_RECORDS, &entry).await;
+        assert!(
+            hub.engine
+                .authorization(&mut hub.conn, &hub.ctx)
+                .await
+                .is_err()
+        );
+    });
 }

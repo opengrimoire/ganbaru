@@ -27,8 +27,9 @@ export const pageActions = {
   deleteFolderConfirmMessage:
     "Las notas y subcarpetas que contiene se moverán al nivel actual de esta carpeta. No se eliminará ninguna nota.",
   deleteFolderConfirm: "Eliminar carpeta",
-  folderActionFailed: (message: string) => `No se pudo actualizar la carpeta: ${message}`,
-  pageCreationFailed: (message: string) => `No se pudo guardar esta nota nueva: ${message}`,
+  folderActionFailed: "No se pudo actualizar la carpeta.",
+  pageCreationFailed: "No se pudo guardar esta nota nueva.",
+  pageCreationShowFailed: "Esta nota nueva se guardó, pero no se pudo mostrar.",
   archivePage: "Archivar",
   archiveConfirmTitle: (title: string) => `¿Archivar ${title}?`,
   archiveConfirmMessage:
@@ -41,7 +42,38 @@ export const pageActions = {
   trashConfirmMessage:
     "Esto quita la nota sin eliminarla. Se eliminará permanentemente después de 7 días, pero puedes restaurarla desde la papelera antes de eso.",
   trashConfirm: "Mover a la papelera",
-  trashFailed: (message: string) => `No se pudo mover la nota a la papelera: ${message}`,
+  trashFailed: "No se pudo mover la nota a la papelera.",
+  spaceCopyTitle: (title: string) => `¿Copiar ${title} a otro espacio?`,
+  spaceCopyEnteringShared: (space: string, count: number) =>
+    count === 0
+      ? `La copia va a ${space}, donde nadie más tiene acceso todavía`
+      : `La copia va a ${space}, donde ${count === 1 ? "otra persona puede" : `otras ${count} personas pueden`} verla`,
+  spaceCopyEnteringPersonal: "La copia solo es tuya",
+  spaceCopyLeaving: (space: string, count: number) =>
+    `${count} ${count === 1 ? "persona" : "personas"} con acceso a ${space} ${count === 1 ? "lo pierde" : "lo pierden"} cuando el original pase a la papelera`,
+  spaceCopyMessage: (entering: string, leaving: string | null) =>
+    leaving
+      ? `${entering}, ${leaving}, y los comentarios de otras personas y el historial se quedan con el original.`
+      : `${entering}, y los comentarios de otras personas y el historial se quedan con el original.`,
+  spaceCopyUnnamedSpace: "un espacio compartido",
+  spaceCopyConfirm: "Copiar y mover el original a la papelera",
+  spaceCopyCopying: (title: string) => `Copiando ${title} al otro espacio`,
+  spaceCopyTrashing: (title: string) => `Moviendo el original de ${title} a la papelera`,
+  spaceCopyCopied: (title: string, space: string) => `${title} ahora está en ${space}, y el original está en la papelera.`,
+  spaceCopyCopiedPersonal: (title: string) => `${title} ahora solo es tuya, y el original está en la papelera.`,
+  spaceCopyBusy: "Espera a que termine la copia en curso antes de mover otra nota a un espacio distinto.",
+  spaceCopyRefusedNotPermitted: (title: string) => `Tu acceso no permite copiar ${title} a ese espacio.`,
+  spaceCopyRefusedSharedSubpages: (title: string, subpages: string, count: number) =>
+    `${title} no se puede copiar a otro espacio porque ${subpages} dentro ${count === 1 ? "se comparte por separado" : "se comparten por separado"}.`,
+  spaceCopyRefusedBlock: "Mover este bloque cambiaría quién puede verlo, así que se queda en su página.",
+  spaceCopyCheckFailed: "El bloque se queda en su página porque no se pudo comprobar su espacio.",
+  spaceCopyFailed: "No se pudo copiar la nota.",
+  spaceCopyTrashFailed: "La copia está lista, pero el original no se pudo mover a la papelera.",
+  refusedNotPermitted: "Tu acceso a este espacio compartido no permite este cambio.",
+  refusedUnresolved: "No se pudo confirmar el espacio al que pertenece, así que nada cambió.",
+  refusedNoIdentity: "Tu identidad de persona todavía no está lista, así que las notas compartidas no pueden cambiar.",
+  refusedAcrossSpaces: "Moverlo cambiaría quién puede verlo, así que se queda donde está.",
+  refusedSharedSubpages: "Una página dentro se comparte por separado, así que esto no puede ir a otro espacio.",
   restorePage: (title: string) => `Restaurar ${title}`,
   restoreMovesToWorkspace:
     "Se restaurará en el espacio porque su nota principal está en la papelera.",

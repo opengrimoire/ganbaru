@@ -22,6 +22,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicMembershipMatrixEntry, MusicPlaylistSummary, MusicSnooze, MusicWeight } from "$lib/music/library/contracts";
   import { notifyMusicLibraryChanged } from "$lib/music/library/events";
   import { musicSnoozeEndsAt, musicSnoozePreset, type MusicSnoozePreset } from "$lib/music/session/snooze";
@@ -191,7 +192,7 @@
       scopePlaylistId = !activeGlobalSnooze && nextMemberships.some((entry) => entry.playlistId === player.activePlaylistId)
         ? player.activePlaylistId : null;
     } catch (cause) {
-      if (open && itemId === targetItemId && generation === loadGeneration) error = cause instanceof Error ? cause.message : String(cause);
+      if (open && itemId === targetItemId && generation === loadGeneration) error = musicErrorMessage(cause, localization.t("music.errors.trackSettingsLoadFailed"));
     } finally {
       if (generation === loadGeneration) loading = false;
     }
@@ -221,7 +222,7 @@
     } catch (cause) {
       if (generation === loadGeneration && itemId === targetItemId) {
         memberships = previousMemberships;
-        error = cause instanceof Error ? cause.message : String(cause);
+        error = musicErrorMessage(cause, localization.t("music.errors.trackSettingsSaveFailed"));
       } else console.error("Could not save Mix frequency for the previous track", cause);
     } finally {
       busy = false;
@@ -238,11 +239,14 @@
     const endsAtMs = musicSnoozeEndsAt(duration, now, Intl.DateTimeFormat().resolvedOptions().timeZone);
     const previousSnoozes = scopeSnoozes;
     const isTurningOff = selectedSnooze === duration;
+    const generation = loadGeneration;
+    // A track change or close during the writes moves the panel on, so their outcome stays off the new panel.
+    const panelIsCurrent = () => generation === loadGeneration && itemId === targetItemId;
     busy = true;
     error = null;
     try {
       await Promise.all(previousSnoozes.map((entry) => removeMusicSnooze(entry.id)));
-      snoozes = snoozes.filter((entry) => !previousSnoozes.some((previous) => previous.id === entry.id));
+      if (panelIsCurrent()) snoozes = snoozes.filter((entry) => !previousSnoozes.some((previous) => previous.id === entry.id));
       if (isTurningOff) {
         refreshCurrentQueueSnooze(targetItemId);
         notifyMusicLibraryChanged();
@@ -263,11 +267,18 @@
         player.applyCurrentQueueSnooze(endsAtMs);
       }
       notifyMusicLibraryChanged();
-      close(false);
+      if (panelIsCurrent()) close(false);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
-      try { snoozes = (await getMusicInspectorDetail(targetItemId)).snoozes; }
-      catch (refreshCause) { error += ` ${refreshCause instanceof Error ? refreshCause.message : String(refreshCause)}`; }
+      if (!panelIsCurrent()) {
+        console.error("Could not snooze the previous track", cause);
+        return;
+      }
+      error = musicErrorMessage(cause, localization.t("music.errors.snoozeFailed"));
+      try {
+        const refreshed = (await getMusicInspectorDetail(targetItemId)).snoozes;
+        if (panelIsCurrent()) snoozes = refreshed;
+      }
+      catch (refreshCause) { console.error("Could not refresh snoozes after a failed snooze", refreshCause); }
     } finally {
       busy = false;
     }

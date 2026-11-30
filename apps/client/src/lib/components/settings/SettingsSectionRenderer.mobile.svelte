@@ -26,7 +26,7 @@
 {:else if activeSection === "profile"}
   <ProfileSection {onDraftStateChange} />
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection initialTab={initialContactsTab} notificationsAvailable={false} />
 {:else if activeSection === "calendars"}
   <CalendarsSection fileTransfersAvailable={__GANBARU_BUILD_PLATFORM__ === "android"} />
 {:else if activeSection === "projects"}

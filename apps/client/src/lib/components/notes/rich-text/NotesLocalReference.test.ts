@@ -3,6 +3,7 @@ import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotesLinkOpener } from "$lib/notes/links/navigation";
 import { createDatabaseMentionRichText, createPageMentionRichText } from "$lib/notes/rich-text/core";
+import { clearNotesMentionLabels, registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import type { NotesDatabaseMentionRichText, NotesDatabaseReference, NotesPageMentionRichText } from "$lib/notes/types";
 import NotesLocalReference from "./NotesLocalReference.svelte";
 
@@ -39,6 +40,8 @@ const notesOpener = expect.toSatisfy((notes: NotesLinkOpener) => typeof notes.op
 let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
+  clearNotesMentionLabels();
+  registerNotesMentionLabelSource("page", (id) => (id === PAGE_ID ? "Project" : undefined));
   vi.useFakeTimers();
   getDatabase.mockReset().mockResolvedValue(DATABASE_METADATA);
   getLocation.mockReset().mockResolvedValue(PAGE_LOCATION);

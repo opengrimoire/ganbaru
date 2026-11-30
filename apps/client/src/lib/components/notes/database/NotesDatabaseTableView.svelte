@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import Loading from "$lib/components/ui/Loading.svelte";
   import { NOTES_TEXT_COLORS, notesBlockColorStyle } from "$lib/notes/blocks/color";
   import CollectionRow from "$lib/components/collections/CollectionRow.svelte";
@@ -35,7 +38,8 @@
   import CollectionExpandToggle from "$lib/components/collections/CollectionExpandToggle.svelte";
   import CollectionSelectionBar from "$lib/components/collections/CollectionSelectionBar.svelte";
   import CollectionSelectionAction from "$lib/components/collections/CollectionSelectionAction.svelte";
-  import { COLLECTION_ROW_INSET, COLLECTION_ROW_INSET_REM, collectionRowExpanded, collectionRowIndent, toggledCollectionRowExpansion, type CollectionRowExpansion } from "$lib/components/collections/row-expansion";
+  import { COLLECTION_ROW_INSET, collectionRowExpanded, collectionRowIndent, toggledCollectionRowExpansion, type CollectionRowExpansion } from "$lib/components/collections/row-expansion";
+  import { NOTES_TABLE_ROW_CONTENT_START as ROW_CONTENT_START, NOTES_TABLE_ROW_CONTENT_START_REM as ROW_CONTENT_START_REM, NOTES_TABLE_ROW_GUTTER as ROW_GUTTER, NOTES_TABLE_SELECTION_TRACK as SELECTION_TRACK, notesTableGutterMargin, notesTableRowTemplate } from "./table-layout";
   import { collectionGutterRoom } from "$lib/components/collections/gutter-room";
   import { NOTES_DATABASE_MAX_COLLAPSED_ROWS, NOTES_DATABASE_ROW_MAX_DEPTH, notesDatabaseCollapsedRows, notesDatabaseHierarchyItems, notesDatabaseTopmostRows } from "$lib/notes/database/row-hierarchy";
   import { NOTES_DATABASE_QUERY_MAX_SORTS, notesDatabaseFilterCount, notesDatabaseFilterConditions, notesDatabaseNewFilter, notesDatabaseRowMatchesFilters, notesDatabaseSortsWithColumn } from "$lib/notes/database/query-controls";
@@ -65,8 +69,10 @@
     updateNotesDataSourceRowParent,
     updateNotesDataSourceTableView,
   } from "$lib/api/notes";
+  import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { createCollectionTextMeasurer, type CollectionTextMeasurer } from "$lib/components/collections/text-measure";
   import { formatList, formatNumber } from "$lib/i18n/formatters";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import {
@@ -76,6 +82,7 @@
     notesDatabaseTableCellText,
     notesDatabaseTableColumnCanEdit,
     notesDatabaseTableColumns,
+    notesDatabaseTableHeaderFitWidth,
     notesDatabaseTableColumnWidth,
     notesDatabaseTableConfigurationFromView,
     notesDatabaseTableFiltersFromView,
@@ -184,6 +191,8 @@
   const localization = getLocalization();
   const preferences = getPreferences();
   const { t } = localization;
+  /** The row Open button shows only its label on the mobile shell, where it has no room for the side panel icon. */
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const fileExportAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
     "notes.file-export",
@@ -230,6 +239,9 @@
   let loadMoreSentinel: HTMLDivElement | null = $state(null);
   let tableRequestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
   let isEditingCell = $state(false);
 
   let isViewOpen = true;
@@ -243,7 +255,9 @@
     onSavingChange(mutating || rowCreation.isSaving(dataSourceId));
     return () => onSavingChange(false);
   });
-  let error = $state<string | null>(null);
+  let error = $state.raw<NotesFailure | null>(null);
+  /** The failure a load more reported, so a reload that lands after it clears only that failure. */
+  let loadMoreFailure: NotesFailure | null = null;
   /** Where the draft property header is shown; a null column is the add control after the last column. */
   let propertyDraft = $state.raw<{ anchor: HTMLElement; trigger: HTMLElement | null; placement: CollectionPropertyDraftPlacement; columnId: string | null; side: "left" | "right" } | null>(null);
   let columnMenuTriggers = $state<Record<string, HTMLButtonElement | undefined>>({});
@@ -353,10 +367,32 @@
     return kind ? requestCsvPanel(kind, true) : Promise.resolve();
   }
 
+  /** Measures header text in the rendered font; replaced when the font family, scale, or loaded fonts change. */
+  let measureHeaderText = $state<CollectionTextMeasurer | undefined>(undefined);
+  $effect(() => {
+    const host = tableRoot;
+    void preferences.fontFamilyId;
+    void preferences.fontScale;
+    if (!host) return;
+    const refresh = () => {
+      measureHeaderText = createCollectionTextMeasurer(host);
+    };
+    refresh();
+    const fonts = "fonts" in document ? document.fonts : undefined;
+    fonts?.addEventListener("loadingdone", refresh);
+    return () => fonts?.removeEventListener("loadingdone", refresh);
+  });
+
+  function headerFitWidth(column: NotesDatabaseTableColumn): number {
+    if (!measureHeaderText || remPixels === undefined) return column.width;
+    return notesDatabaseTableHeaderFitWidth(column, measureHeaderText(column.name, "cell"), remPixels, preferences.notesShowPropertyIcons);
+  }
+
   const visibleRows = $derived(rowCreation.rowsFor(dataSourceId, table?.rows ?? []));
   const templateSourceRows = $derived(visibleRows.filter((row) => !rowCreation.blocked(row.id)));
   const tableConfiguration = $derived(table ? { ...notesDatabaseTableConfigurationFromView(table.view), ...notesTableViewSettings(table.view) } : null);
   const savedColumns = $derived(table ? notesDatabaseTableColumns(table.data_source, table.view).map((column) => ({ ...column,
+    width: tableConfiguration?.column_widths[column.id] === undefined ? headerFitWidth(column) : column.width,
     displayFormat: notesTableColumnPresentation(tableConfiguration?.presentation, column.id),
   })) : []);
   const columns = $derived(pendingColumnOrder ? collectionOrderById(savedColumns, pendingColumnOrder) : savedColumns);
@@ -366,20 +402,6 @@
   const renderedColumns = $derived(visibleColumns.map((column) => ({ ...column,
     width: columnResize?.id === column.id ? columnResize.width : pendingColumnWidth?.id === column.id ? pendingColumnWidth.width : column.width,
   })));
-  /** Minimum width of the trailing track, which only holds the add property button (`size-9`). */
-  const ADD_PROPERTY_TRACK_MIN = "2.25rem";
-  /** Leading tracks for the selection checkbox and the expand chevron (`size-7`), in rem. */
-  const SELECTION_TRACK_REM = 1.5;
-  const EXPAND_TRACK_REM = 1.75;
-  const SELECTION_TRACK = `${SELECTION_TRACK_REM}rem`;
-  const EXPAND_TRACK = `${EXPAND_TRACK_REM}rem`;
-  /**
-   * The selection and expand tracks sit outside the table: row fills and dividers start after them, and the table hangs
-   * them into the margin so its content lines up with the database title and toolbar.
-   */
-  const ROW_GUTTER = `calc(${SELECTION_TRACK} + ${EXPAND_TRACK})`;
-  const ROW_CONTENT_START_REM = COLLECTION_ROW_INSET_REM + SELECTION_TRACK_REM + EXPAND_TRACK_REM;
-  const ROW_CONTENT_START = `${ROW_CONTENT_START_REM}rem`;
   /** Draws row dividers above sticky frozen cells (`z-20`) and frozen headers (`z-30`). */
   const ROW_DIVIDER_LAYER = 31;
   /** Pixels of one rem, so frozen columns can budget the viewport left after the gutter. */
@@ -408,7 +430,7 @@
       ? `left: ${COLLECTION_ROW_INSET}; box-shadow: calc(-1 * ${COLLECTION_ROW_INSET}) 0 0 var(--background);`
       : `left: calc(${COLLECTION_ROW_INSET} + ${SELECTION_TRACK});`;
   }
-  const gridTemplate = $derived(`${SELECTION_TRACK} ${EXPAND_TRACK} ${renderedColumns.map((column) => `${column.width}px`).join(" ")} minmax(${ADD_PROPERTY_TRACK_MIN}, 1fr)`);
+  const gridTemplate = $derived(notesTableRowTemplate(renderedColumns.map((column) => column.width)));
   const filters = $derived(table ? notesDatabaseTableFiltersFromView(table.view) : []);
   const sorts = $derived(table ? notesDatabaseTableSortsFromView(table.view) : []);
   const rowOpenMode = $derived(
@@ -445,7 +467,7 @@
   );
   $effect(() => {
     if (newRowRequest <= handledNewRowRequest) return;
-    if (loading || mutating || !table) return;
+    if (rowsReadOnly || loading || mutating || !table) return;
     while (handledNewRowRequest < newRowRequest) {
       handledNewRowRequest += 1;
       createRow();
@@ -476,8 +498,8 @@
    */
   async function createDraftProperty(type: NotesDataSourcePropertyType, name: string, icon: string | null): Promise<boolean> {
     const target = propertyDraft;
-    if (!target || mutating || editingLocked) throw new Error(t("notes.databaseSaving"));
-    if (target.columnId !== null && !onPropertyAction) throw new Error(t("notes.databaseSaving"));
+    if (!target || mutating || editingLocked) throw new LocalizedError(t("notes.databaseSaving"));
+    if (target.columnId !== null && !onPropertyAction) throw new LocalizedError(t("notes.databaseSaving"));
     mutating = true;
     error = null;
     try {
@@ -501,7 +523,7 @@
       await onPropertyAction(request);
       await loadTable(false);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -509,7 +531,7 @@
 
   /** Rename a property from its column menu; rejections reach the name field, which keeps the draft and shows them. */
   async function renameProperty(propertyId: string, name: string): Promise<void> {
-    if (mutating || editingLocked || !onPropertyAction) throw new Error(t("notes.databaseSaving"));
+    if (mutating || editingLocked || !onPropertyAction) throw new LocalizedError(t("notes.databaseSaving"));
     mutating = true;
     try {
       await onPropertyAction({ type: "rename", propertyId, name });
@@ -521,7 +543,7 @@
 
   /** Change a property icon from its column menu; rejections reach the name field, which shows them. */
   async function changePropertyIcon(propertyId: string, icon: string | null): Promise<void> {
-    if (mutating || editingLocked || !onPropertyAction) throw new Error(t("notes.databaseSaving"));
+    if (mutating || editingLocked || !onPropertyAction) throw new LocalizedError(t("notes.databaseSaving"));
     mutating = true;
     try {
       await onPropertyAction({ type: "icon", propertyId, icon });
@@ -572,6 +594,8 @@
       const focusedId = document.activeElement?.closest<HTMLElement>("[data-database-row-id]")?.dataset.databaseRowId ?? null;
       rowCreation.acceptWindow(dataSourceId, focusedId, settledIds);
       table = loaded;
+      if (error === loadMoreFailure) error = null;
+      loadMoreFailure = null;
       if (selectedPanelRowId && !visibleRows.some((row) => row.id === selectedPanelRowId)) {
         selectedPanelRowId = null;
       }
@@ -593,7 +617,7 @@
       return loaded;
     } catch (caught) {
       if (requestId !== tableRequestId) return null;
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseTableFailed"));
       return null;
     } finally {
       if (requestId === tableRequestId) loading = false;
@@ -603,7 +627,7 @@
   /** Reloads a table that failed to load, rejecting while it is still unavailable. */
   async function retryTable(): Promise<void> {
     await loadTable();
-    if (error) throw new Error(error);
+    if (error) throw new LocalizedError(error.message);
   }
 
   async function loadMoreTableRows(): Promise<void> {
@@ -622,7 +646,10 @@
       table = { ...loaded, rows: [...rows.values()], row_hierarchy: { ...current.row_hierarchy, ...loaded.row_hierarchy } };
       notesDatabaseSession.write(databaseResource("table", dataSourceId, viewScope()), table);
     } catch (caught) {
-      if (requestId === tableRequestId) error = caught instanceof Error ? caught.message : String(caught);
+      if (requestId === tableRequestId && table === current) {
+        error = notesFailure(caught, t("notes.databaseTableFailed"));
+        loadMoreFailure = error;
+      }
     } finally {
       if (requestId === tableRequestId) loadingMore = false;
     }
@@ -672,7 +699,7 @@
       table = loaded;
       notesDatabaseSession.write(resource, loaded, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -689,7 +716,7 @@
   }
 
   async function createRow(groupId?: string): Promise<void> {
-    if (mutating || loading || !table) return;
+    if (rowsReadOnly || mutating || loading || !table) return;
     if (groupId && tableConfiguration?.collapsed_group_ids?.includes(groupId)) {
       if (editingLocked) temporarilyExpandedGroupIds = [...temporarilyExpandedGroupIds, groupId];
       else {
@@ -770,7 +797,7 @@
   }
 
   async function createSubitem(parent: NotesPage): Promise<void> {
-    if (mutating || loading || !table || rowCreation.blocked(parent.id)) return;
+    if (rowsReadOnly || mutating || loading || !table || rowCreation.blocked(parent.id)) return;
     if ((rowHierarchy[parent.id]?.depth ?? 0) >= NOTES_DATABASE_ROW_MAX_DEPTH) return;
     if (collapsedRowIds.includes(parent.id) && editingLocked) {
       temporarilyExpandedRowIds = [...temporarilyExpandedRowIds, parent.id];
@@ -795,7 +822,7 @@
 
   async function moveSubitems(rows: readonly NotesPage[], parentRowId: string | null): Promise<void> {
     const movable = rows.filter((row) => !rowCreation.blocked(row.id));
-    if (mutating || movable.length === 0) return;
+    if (rowsReadOnly || mutating || movable.length === 0) return;
     mutating = true;
     error = null;
     try {
@@ -806,11 +833,12 @@
       pendingFocusRowId = movable[0].id;
       await loadTable(false);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally { mutating = false; }
   }
 
   async function createTemplateFromRow(): Promise<void> {
+    if (rowsReadOnly) return;
     const sourceRowId = templateSourceRowId || templateSourceRows[0]?.id || "";
     const name = templateName.trim();
     if (!sourceRowId || !name) return;
@@ -829,13 +857,14 @@
       selectedTemplateId = template.id;
       templates = await listNotesDataSourceTemplates(dataSourceId);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function deleteSelectedTemplate(): Promise<void> {
+    if (rowsReadOnly) return;
     const templateId = selectedTemplateId;
     if (!templateId) return;
     mutating = true;
@@ -845,18 +874,24 @@
       selectedTemplateId = "";
       templates = await listNotesDataSourceTemplates(dataSourceId);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function runButton(row: NotesPage, column: NotesDatabaseTableColumn): Promise<void> {
+    if (rowsReadOnly) return;
     const title = rowTitle(row);
+    const sourceId = dataSourceId;
     const confirmed = column.buttonRequiresConfirmation
-      ? window.confirm(t("notes.databaseButtonConfirm", column.name, title))
+      ? await requestConfirmation({
+        message: t("notes.databaseButtonConfirm", column.name, title),
+        confirmLabel: t("notes.databaseButtonConfirmAction"),
+      })
       : false;
     if (column.buttonRequiresConfirmation && !confirmed) return;
+    if (sourceId !== dataSourceId) return;
     mutating = true;
     error = null;
     try {
@@ -867,7 +902,7 @@
       });
       await loadTable();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -876,7 +911,7 @@
   /** Duplicates each selected subtree once; a row's copy includes its sub-items, so a selected descendant is skipped. */
   async function duplicateRows(rows: readonly NotesPage[]): Promise<void> {
     const sources = notesDatabaseTopmostRows(rows, rowHierarchy);
-    if (mutating || sources.length === 0) return;
+    if (rowsReadOnly || mutating || sources.length === 0) return;
     mutating = true;
     error = null;
     try {
@@ -886,7 +921,7 @@
       }
       await loadTable();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -895,7 +930,7 @@
   /** Trashes the given rows; sub-items that are not given stay and move to the top level. */
   async function trashRows(rows: readonly NotesPage[]): Promise<void> {
     const targets = rows.filter((row) => !rowCreation.blocked(row.id));
-    if (mutating || targets.length === 0) return;
+    if (rowsReadOnly || mutating || targets.length === 0) return;
     mutating = true;
     error = null;
     try {
@@ -906,7 +941,7 @@
       }
       await loadTable();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -915,7 +950,7 @@
   /** Set one property on every selected row in one save, so the rows change together or not at all. */
   async function saveRowsProperty(rows: readonly NotesPage[], column: NotesDatabaseTableColumn, value: NotesDatabaseTableEditValue): Promise<boolean> {
     const targets = rows.filter((row) => !rowCreation.blocked(row.id));
-    if (targets.length === 0) return false;
+    if (rowsReadOnly || targets.length === 0) return false;
     mutating = true;
     error = null;
     try {
@@ -923,7 +958,7 @@
       await loadTable();
       return true;
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
       return false;
     } finally {
       mutating = false;
@@ -937,7 +972,7 @@
    * or a menu owns the key.
    */
   function trashSelectionKey(event: KeyboardEvent): void {
-    if (event.key !== "Delete" || event.defaultPrevented || selectedRows.length === 0 || isEditingCell || mutating || !paneFocused()) return;
+    if (event.key !== "Delete" || event.defaultPrevented || selectedRows.length === 0 || isEditingCell || rowsReadOnly || mutating || !paneFocused()) return;
     const target = event.target;
     if (!(target instanceof Element) || !(target === document.body || tableSection?.contains(target)) || target.closest("[data-app-floating-surface]")
       || target.matches("textarea, select, [contenteditable]:not([contenteditable='false']), input:not([type='checkbox']):not([type='radio']):not([type='button'])")) return;
@@ -950,6 +985,7 @@
     column: NotesDatabaseTableColumn,
     value: NotesDatabaseTableEditValue,
   ): Promise<boolean> {
+    if (rowsReadOnly) return false;
     if (rowCreation.submit(row.id, column, value)) return true;
     const current = notesDatabaseTableCellEditValue(row, column);
     if (notesDatabaseTableEditValuesEqual(current, value)) return true;
@@ -964,7 +1000,7 @@
       await loadTable();
       return true;
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
       return false;
     } finally {
       mutating = false;
@@ -1194,10 +1230,10 @@
   <NotesDatabaseQueryBar properties={columns} {filters} {sorts} pending={mutating || editingLocked} onFiltersChange={saveFilters} onSortsChange={saveSorts} />
   {#if table}<span class="sr-only" role="status">{t("notes.databaseRowsCount", visibleRows.length)}</span>{/if}
 
-  {#if error && table}<Notice class="text-[0.8rem]" message={error} />{/if}
+  {#if error && table}<Notice class="text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
 
   {#if !table && error}
-    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("notes.databaseTableFailed", error)} copy={error} onRetry={retryTable} /></div>
+    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={error.message} copy={error.detail} onRetry={retryTable} /></div>
   {:else if !table}<NotesLoadingSkeleton kind="table" />{/if}
   {#if table}
     <div class="grid gap-2 @container">
@@ -1266,17 +1302,17 @@
                 options={[{ value: "", label: t("notes.databaseTemplatesNone") },
                   ...templates.map((template) => ({ value: String(template.id), label: template.is_default ? t("notes.databaseTemplatesDefaultOption", template.name) : template.name }))]}
                 onChange={(nextValue) => { selectedTemplateId = nextValue; }} />
-              <CollectionMenuItem icon={Trash2} label={t("notes.databaseTemplatesDelete")} destructive disabled={mutating || !selectedTemplateId} onclick={() => { void deleteSelectedTemplate(); }} />
+              <CollectionMenuItem icon={Trash2} label={t("notes.databaseTemplatesDelete")} destructive disabled={rowsReadOnly || mutating || !selectedTemplateId} onclick={() => { void deleteSelectedTemplate(); }} />
               <CollectionMenuSeparator />
               <input class="field mb-1 w-full min-w-0" aria-label={t("notes.databaseTemplatesName")}
-                value={templateName} placeholder={t("notes.databaseTemplatesNamePlaceholder")} disabled={mutating}
+                value={templateName} placeholder={t("notes.databaseTemplatesNamePlaceholder")} disabled={rowsReadOnly || mutating}
                 oninput={(event) => { templateName = event.currentTarget.value; }}
                 onkeydown={(event) => event.stopPropagation()} />
-              <CollectionMenuSelect label={t("notes.databaseTemplatesSourceRow")} icon={Rows3} value={templateSourceRowId} disabled={mutating || templateSourceRows.length === 0}
+              <CollectionMenuSelect label={t("notes.databaseTemplatesSourceRow")} icon={Rows3} value={templateSourceRowId} disabled={rowsReadOnly || mutating || templateSourceRows.length === 0}
                 options={[{ value: "", label: t("notes.databaseTemplatesFirstRow") }, ...templateSourceRows.map((row) => ({ value: String(row.id), label: rowTitle(row) }))]}
                 onChange={(nextValue) => { templateSourceRowId = nextValue; }} />
-              <CollectionMenuItem icon={Star} label={t("notes.databaseTemplatesMakeDefault")} checked={createTemplateAsDefault} disabled={mutating} onclick={() => { createTemplateAsDefault = !createTemplateAsDefault; }} />
-              <CollectionMenuItem icon={Plus} label={t("notes.databaseTemplatesCreate")} disabled={mutating || !templateName.trim() || templateSourceRows.length === 0} onclick={() => { void createTemplateFromRow(); }} />
+              <CollectionMenuItem icon={Star} label={t("notes.databaseTemplatesMakeDefault")} checked={createTemplateAsDefault} disabled={rowsReadOnly || mutating} onclick={() => { createTemplateAsDefault = !createTemplateAsDefault; }} />
+              <CollectionMenuItem icon={Plus} label={t("notes.databaseTemplatesCreate")} disabled={rowsReadOnly || mutating || !templateName.trim() || templateSourceRows.length === 0} onclick={() => { void createTemplateFromRow(); }} />
             </CollectionMenu>
           {/if}
           <NotesDatabaseSettingsFooter reloadLabel={t("notes.databaseTableReload")} {editingLocked} reloadDisabled={loading || mutating}
@@ -1314,7 +1350,7 @@
         <Notice class="text-[0.8rem]" message={t("common.viewLoadFailed", t(openCsvPanelKind === "database-csv-import" ? "notes.databaseCsvImportTitle" : "notes.databaseCsvExportTitle"))} copy={false} onRetry={retryCsvPanel} />
       {/if}
 
-      {#if selectedRows.length > 0}
+      {#if selectedRows.length > 0 && !rowsReadOnly}
         {@const single = selectedRows.length === 1 ? selectedRows[0] : null}
         <!-- A zero-height sticky anchor floats the toolbar over the controls above the header without moving the rows, and keeps it in view while the table scrolls under the page top. -->
         <div class="sticky top-11 z-30 -mb-2 h-0">
@@ -1349,11 +1385,11 @@
 
       <!-- The bottom padding keeps the last row border inside the scroll clip when zoom gives rows fractional heights. -->
       <div bind:this={tableRoot} use:rememberDatabaseScroll={databaseResource("table", dataSourceId, viewScope()).key} class="min-w-0 overflow-x-auto overflow-y-hidden pb-px"
-        style={`margin-left: calc(-1 * min(${gutterRoom}px, ${ROW_CONTENT_START}));`}>
+        style={`margin-left: ${notesTableGutterMargin(gutterRoom)};`}>
         <div role="table" aria-label={t("notes.databaseViewTable")} class="isolate min-w-max" style={`--collection-divider-layer: ${ROW_DIVIDER_LAYER};`}>
           <CollectionRow template={gridTemplate} gutter={ROW_GUTTER} header dividerTop role="row">
             <div role="columnheader" class={`flex justify-center self-stretch items-center ${gutterCellClass(true)}`} style={gutterCellStyle("selection")}>
-              <CollectionSelectionCheckbox checked={allRowsSelected} indeterminate={!allRowsSelected && selectedRows.length > 0} disabled={selectableRows.length === 0}
+              <CollectionSelectionCheckbox checked={allRowsSelected} indeterminate={!allRowsSelected && selectedRows.length > 0} disabled={rowsReadOnly || selectableRows.length === 0}
                 label={t(allRowsSelected ? "collections.selection.unselectAll" : "collections.selection.selectAll")} onToggle={toggleAllRowsSelected} />
             </div>
             <div role="columnheader" class={`self-stretch ${gutterCellClass(true)}`} style={gutterCellStyle("expand")}></div>
@@ -1458,18 +1494,20 @@
                 <div role="row" data-table-group-id={item.group.id} class="flex min-h-(--collection-table-row-height) items-center gap-2 px-2 text-[0.8rem]"
                   style={`margin-left: ${ROW_CONTENT_START}; box-shadow: inset 0 -1px 0 var(--cal-gridline);`}>
                   <button type="button" class="flex min-h-8 min-w-0 items-center gap-2 rounded px-1 text-left hover:bg-accent" disabled={mutating || editingLocked} aria-expanded={!item.group.collapsed} onclick={() => toggleGroup(item.group.id)}><ChevronRight class={`size-3.5 shrink-0 ${item.group.collapsed ? "" : "rotate-90"}`} /><span>{groupName(item.group)}</span><span class="text-muted-foreground">{formatNumber(localization.locale, item.group.count)}</span></button>
-                  {#if ["select", "multi_select", "status", "checkbox", "date"].includes(columns.find((column) => column.id === tableConfiguration?.group_property_id)?.type ?? "")}
+                  {#if !rowsReadOnly && ["select", "multi_select", "status", "checkbox", "date"].includes(columns.find((column) => column.id === tableConfiguration?.group_property_id)?.type ?? "")}
                     <button type="button" class="ml-auto flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent" aria-label={t("notes.databaseNewPage")} disabled={mutating || loading} onclick={() => createRow(item.group.id)}><Plus class="size-3.5" /></button>
                   {/if}
                 </div>
               {:else if item.type === "calculation"}
                 {@render calculationRow(item.groupId)}
               {:else if item.type === "addSubitem"}
+                {#if !rowsReadOnly}
                 <CollectionRow template={gridTemplate} gutter={ROW_GUTTER} role="row" data-database-subitem-add-row={item.parent.id}>
                   <CollectionQuickAdd label={t("notes.databaseSubitemCreate")} contentColumn={3}
                     indent={titleIndent((rowHierarchy[item.parent.id]?.depth ?? 0) + 1)}
                     disabled={mutating || loading || rowCreation.blocked(item.parent.id)} onCreate={() => { void createSubitem(item.parent); }} />
                 </CollectionRow>
+                {/if}
               {:else}
               {@const row = item.row}
               {@const rowIndex = item.rowIndex}
@@ -1479,7 +1517,7 @@
               {@const expanded = rowExpanded(row)}
               <CollectionRow template={gridTemplate} gutter={ROW_GUTTER} role="row" {selected} data-database-row-id={row.id} data-database-row-depth={hierarchy?.depth ?? 0} style={conditionalColorStyle(row, null)}>
                 <div role="cell" class={`flex items-center justify-center self-stretch ${gutterCellClass(false)}`} style={gutterCellStyle("selection")}>
-                  <CollectionSelectionCheckbox checked={selected} disabled={rowCreation.blocked(row.id)}
+                  <CollectionSelectionCheckbox checked={selected} disabled={rowsReadOnly || rowCreation.blocked(row.id)}
                     label={t(selected ? "collections.selection.unselect" : "collections.selection.select", title)} onToggle={() => toggleRowSelected(row)} />
                 </div>
                 <div role="cell" class={`flex items-center justify-center self-stretch ${gutterCellClass(false)}`} style={gutterCellStyle("expand")}>
@@ -1492,14 +1530,14 @@
                   {@const cell = notesDatabasePropertyCell(row, column)}
                   <CollectionCell role="cell" class={`${frozenOffset(column.id) !== null ? "sticky z-20 bg-background" : ""} ${notesTableColumnPresentation(tableConfiguration?.presentation, column.id).wrap ? "notes-table-wrap" : ""}`}
                     style={`${frozenStyle(column.id) ?? ""} ${conditionalColorStyle(row, column.id)}`}>
-                    <div class={column.type === "title" ? "flex w-full min-w-0 items-start gap-0.5" : "contents"}
+                    <div class={column.type === "title" ? "peer flex w-full min-w-0 items-start gap-0.5" : "contents"}
                       style={column.type === "title" ? `padding-left: ${titleIndent(hierarchy?.depth ?? 0)};` : ""}>
                     {#if cell.kind === "mismatch"}
                     <NotesDatabaseMismatchCell pageId={row.id} propertyId={column.id} storedType={cell.storedType}
-                      disabled={mutating} onSettled={() => loadTable(false)} />
+                      disabled={rowsReadOnly || mutating} onSettled={() => loadTable(false)} />
                     {:else}
                     <NotesDatabasePropertyEditor {row} {column} {rowIndex} {columnIndex} value={editValue}
-                      disabled={mutating || (column.type !== "title" && rowCreation.blocked(row.id))}
+                      disabled={rowsReadOnly || mutating || (column.type !== "title" && rowCreation.blocked(row.id))}
                       onSave={(value) => saveCell(row, column, value)}
                       onNavigate={handleCellKeydown}
                       onEditingChange={(editing) => { isEditingCell = editing; }}
@@ -1508,27 +1546,29 @@
                     {/if}
                     </div>
                     {#if column.type === "title"}
-                      <button type="button" data-collection-hover-reveal="" class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground opacity-100 hover:bg-accent hover:text-accent-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-has-focus-visible/row:opacity-100"
+                      <button type="button" data-collection-hover-reveal="" class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground opacity-100 hover:bg-accent hover:text-accent-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-has-focus-visible/row:opacity-100 peer-focus-within:hidden [@media(hover:none)]:static [@media(hover:none)]:ml-1 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0"
                         aria-label={t("notes.databaseRowsOpen", title)} disabled={mutating || rowCreation.blocked(row.id)} onclick={() => openRow(row)}>
-                        <PanelRight class="size-3.5" aria-hidden="true" /><span>{t("collections.property.open")}</span>
+                        {#if !mobileShell}<PanelRight class="size-3.5" aria-hidden="true" />{/if}<span>{t("collections.property.open")}</span>
                       </button>
                     {/if}
                   </CollectionCell>
                 {/each}
                 <div role="cell"></div>
                 {#if rowCreation.errorFor(row.id)}
-                  <Notice class="col-span-full px-2 py-1 text-[0.8rem]" message={rowCreation.errorFor(row.id) ?? ""} onRetry={() => rowCreation.retry(row.id)} />
+                  <Notice class="col-span-full px-2 py-1 text-[0.8rem]" message={t("notes.databaseRowSaveFailed")} copy={rowCreation.errorFor(row.id) ?? false} onRetry={() => rowCreation.retry(row.id)} />
                 {/if}
               </CollectionRow>
               {/if}
             {/each}
             {@render calculationRow(null)}
 
+          {#if !rowsReadOnly}
           {#key addRowKey}
             <CollectionRow template={gridTemplate} gutter={ROW_GUTTER} data-database-new-row>
               <CollectionQuickAdd label={t("notes.databaseNewPage")} contentColumn={3} disabled={mutating || loading} onCreate={() => { void createRow(); }} />
             </CollectionRow>
           {/key}
+          {/if}
         </div>
       </div>
 

@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession, rememberDatabaseScroll } from "$lib/notes/database/session.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
@@ -25,7 +28,7 @@
     trashNotesPage,
     updateNotesDataSourceCalendarView,
   } from "$lib/api/notes";
-  import { formatDateTime, formatList, formatNumber } from "$lib/i18n/formatters";
+  import { formatDateLabel, formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     notesDatabaseCalendarColumns,
@@ -103,12 +106,17 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
     return () => onSavingChange(false);
   });
-  let error = $state<string | null>(null);
+  let error = $state.raw<NotesFailure | null>(null);
+  /** The failure a load more reported, so a reload that lands after it clears only that failure. */
+  let loadMoreFailure: NotesFailure | null = null;
   let selectedPanelRowId = $state<string | null>(null);
   let lastLoadSignature = $state("");
   let lastReloadKey = untrack(() => reloadKey);
@@ -158,13 +166,15 @@
       const loaded = await notesDatabaseSession.load(resource, () => getNotesDataSourceCalendarView(sourceId, scope), force);
       if (currentRequest !== requestId) return null;
       calendar = loaded;
+      if (error === loadMoreFailure) error = null;
+      loadMoreFailure = null;
       if (selectedPanelRowId && !loaded.rows.some((row) => row.id === selectedPanelRowId)) {
         selectedPanelRowId = null;
       }
       return loaded;
     } catch (caught) {
       if (currentRequest !== requestId) return null;
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseCalendarFailed"));
       return null;
     } finally {
       if (currentRequest === requestId) loading = false;
@@ -174,7 +184,7 @@
   /** Reloads a view that failed to load, rejecting while it is still unavailable. */
   async function retryCalendar(): Promise<void> {
     await loadCalendar();
-    if (error) throw new Error(error);
+    if (error) throw new LocalizedError(error.message);
   }
 
   async function loadMoreCalendar(): Promise<void> {
@@ -193,7 +203,10 @@
       calendar = { ...loaded, rows: mergeNotesDatabaseRows(current.rows, loaded.rows) };
       notesDatabaseSession.write(databaseResource("calendar", dataSourceId, viewScope()), calendar);
     } catch (caught) {
-      if (currentRequest === requestId) error = caught instanceof Error ? caught.message : String(caught);
+      if (currentRequest === requestId && calendar === current) {
+        error = notesFailure(caught, t("notes.databaseCalendarFailed"));
+        loadMoreFailure = error;
+      }
     } finally {
       if (currentRequest === requestId) loadingMore = false;
     }
@@ -218,7 +231,7 @@
       );
       notesDatabaseSession.write(resource, calendar, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -235,6 +248,7 @@
   }
 
   async function createRow(date: string, title: string): Promise<boolean> {
+    if (rowsReadOnly) return false;
     if (!calendar || !configuration.date_property_id || mutating) return false;
     mutating = true;
     error = null;
@@ -253,7 +267,7 @@
       await loadCalendar();
       return true;
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseRowCreateFailed"));
       return false;
     } finally {
       mutating = false;
@@ -261,6 +275,7 @@
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -268,13 +283,14 @@
       selectedPanelRowId = loaded.page.id;
       await loadCalendar();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -282,7 +298,7 @@
       if (selectedPanelRowId === row.id) selectedPanelRowId = null;
       await loadCalendar();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -340,7 +356,7 @@
   }
 
   function monthLabel(): string {
-    return formatDateTime(
+    return formatDateLabel(
       localization.locale,
       new Date(`${configuration.range_start}T00:00:00Z`),
       { month: "long", year: "numeric", timeZone: "UTC" },
@@ -353,7 +369,7 @@
 
   function weekdayLabels(): string[] {
     return ["2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05", "2026-06-06", "2026-06-07"]
-      .map((date) => formatDateTime(
+      .map((date) => formatDateLabel(
         localization.locale,
         new Date(`${date}T00:00:00Z`),
         { weekday: "short", timeZone: "UTC" },
@@ -374,7 +390,7 @@
     {#if loading}
       {t("notes.databaseCalendarLoading")}
     {:else if error}
-      {t("notes.databaseCalendarFailed", error)}
+      {error.message}
     {:else}
       {t("notes.databaseCalendarRowsCount", calendar?.rows.length ?? 0)}
     {/if}
@@ -408,7 +424,7 @@
 <section class="space-y-3 pt-2" aria-label={t("notes.databaseCalendarTitle")}>
 
   <NotesDatabaseQueryBar properties={columns} {filters} {sorts} pending={mutating || editingLocked} onFiltersChange={saveFilters} onSortsChange={saveSorts} />
-  {#if error && calendar}<Notice class="text-[0.8rem]" message={error} />{/if}
+  {#if error && calendar}<Notice class="text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
   {#if settingsOpen}
     <CollectionSettings label={t("notes.databaseViewSettings")} anchor={settingsAnchor} preferredWidth={COLLECTION_VIEW_SETTINGS_PANEL_WIDTH} showHeader={false} onClose={onCloseSettings}>
       {@render settingsHeader?.()}
@@ -452,7 +468,7 @@
   </div>
 
   {#if !calendar && error}
-    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("notes.databaseCalendarFailed", error)} copy={error} onRetry={retryCalendar} /></div>
+    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={error.message} copy={error.detail} onRetry={retryCalendar} /></div>
   {:else if !calendar}<NotesLoadingSkeleton kind="calendar" />{/if}
   {#if calendar}
     {#if dateColumns.length === 0}
@@ -473,7 +489,7 @@
                 <span class="flex size-7 items-center justify-center rounded-full text-[0.8rem] font-medium" class:bg-primary={day.date === Temporal.Now.plainDateISO().toString()} class:text-primary-foreground={day.date === Temporal.Now.plainDateISO().toString()}>{dayNumber(day.date)}</span>
                 {#if day.in_month && configuration.date_property_id}
                   <CollectionMenu kind="new" iconOnly label={t("notes.databaseCalendarCreateOnDate", day.date)}>
-                    <CollectionQuickAdd active label={t("notes.databaseRowsNewPlaceholder")} disabled={loading || mutating} onSubmit={(title) => createRow(day.date, title)} />
+                    <CollectionQuickAdd active label={t("notes.databaseRowsNewPlaceholder")} disabled={rowsReadOnly || loading || mutating} onSubmit={(title) => createRow(day.date, title)} />
                   </CollectionMenu>
                 {/if}
               </div>
@@ -483,8 +499,8 @@
                     {#snippet actions()}
                       <CollectionMenu kind="actions" iconOnly showHeader={false} label={t("notes.databaseTableRowActions")}>
                         <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" onclick={() => onSelectPage(row.id)}><ExternalLink class="size-4" />{t("notes.databaseRowsOpen", rowTitle(row))}</button>
-                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={mutating} onclick={() => { void duplicateRow(row); }}><Copy class="size-4" />{t("notes.duplicatePage")}</button>
-                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={mutating} onclick={() => { void trashRow(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", rowTitle(row))}</button>
+                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent" disabled={rowsReadOnly || mutating} onclick={() => { void duplicateRow(row); }}><Copy class="size-4" />{t("notes.duplicatePage")}</button>
+                        <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-destructive hover:bg-destructive/10" disabled={rowsReadOnly || mutating} onclick={() => { void trashRow(row); }}><Trash2 class="size-4" />{t("notes.databaseRowsTrash", rowTitle(row))}</button>
                       </CollectionMenu>
                     {/snippet}
                     {#each visibleColumns as column (column.id)}

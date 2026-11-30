@@ -6,6 +6,7 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Upload from "@lucide/svelte/icons/upload";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { getNotesHistoryRetentionImpact } from "$lib/api/notes/project-history";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -48,6 +49,9 @@
   let pendingVersionCount = $state(0);
   let pendingStoredBytes = $state(0);
   let retentionError = $state<string | null>(null);
+  let retentionErrorDetail = $state<string | null>(null);
+  /** Counts retention choices so a pending impact read can tell whether a newer choice replaced it. */
+  let retentionRequest = 0;
   const historyRetention = $derived(
     notes.pageHistorySettings?.retention_days ?? DEFAULT_NOTES_HISTORY_RETENTION_DAYS,
   );
@@ -134,16 +138,19 @@
     retentionError = null;
     await notes.updatePageHistoryRetention(value);
     if (notes.pageHistorySettingsError) {
-      retentionError = t(
-        "settings.notesGeneral.historyRetentionUpdateFailed",
-        notes.pageHistorySettingsError,
-      );
+      retentionError = t("settings.notesGeneral.historyRetentionUpdateFailed");
+      retentionErrorDetail = notes.pageHistorySettingsError;
     }
   }
 
+  /**
+   * Applies a chosen retention, first asking to confirm when a shorter one would prune versions. A newer choice
+   * supersedes a pending impact read, so a slow read never applies or asks about an older choice.
+   */
   async function selectHistoryRetention(value: string): Promise<void> {
     const parsed = Number.parseInt(value, 10);
     if (!isNotesHistoryRetentionDays(parsed)) return;
+    const request = ++retentionRequest;
     const current = notes.pageHistorySettings?.retention_days
       ?? DEFAULT_NOTES_HISTORY_RETENTION_DAYS;
     if (parsed >= current) {
@@ -153,6 +160,7 @@
     retentionError = null;
     try {
       const impact = await getNotesHistoryRetentionImpact(parsed);
+      if (request !== retentionRequest) return;
       if (impact.versionCount === 0) {
         await applyHistoryRetention(parsed);
         return;
@@ -161,8 +169,9 @@
       pendingVersionCount = impact.versionCount;
       pendingStoredBytes = impact.storedBytes;
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      retentionError = t("settings.notesGeneral.historyRetentionUpdateFailed", message);
+      if (request !== retentionRequest) return;
+      retentionError = userErrorMessage(cause, t("settings.notesGeneral.historyRetentionUpdateFailed"));
+      retentionErrorDetail = technicalErrorDetail(cause);
     }
   }
 
@@ -211,7 +220,7 @@
         </div>
       {/if}
       {#if retentionError}
-        <Notice class="px-1 text-[0.8rem]" message={retentionError} />
+        <Notice class="px-1 text-[0.8rem]" message={retentionError} copy={retentionErrorDetail ?? undefined} />
       {/if}
       <SwitchField
         label={t("settings.notesGeneral.showPropertyIcons")}
@@ -223,7 +232,7 @@
   </section>
 
   {#if notificationsAvailable}
-    <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.notesNotifications.heading")}</h2>
@@ -268,7 +277,7 @@
   {/if}
 
   {#if transfersAvailable}
-    <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
     <section class="flex flex-col gap-4">
       <div class="min-w-0 px-1">
@@ -285,7 +294,7 @@
             </div>
             <button
               type="button"
-              class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent dark:bg-transparent max-[520px]:w-fit"
+              class="flex h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent dark:bg-transparent max-[520px]:w-fit"
               onclick={() => onOpenTransferPanel(action.id)}
             >
               <Icon size={13} strokeWidth={2.25} />
@@ -296,7 +305,7 @@
       </div>
     </section>
 
-    <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
     <section class="flex flex-col gap-4">
       <div class="min-w-0 px-1">
@@ -313,7 +322,7 @@
             </div>
             <button
               type="button"
-              class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent dark:bg-transparent max-[520px]:w-fit"
+              class="flex h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent dark:bg-transparent max-[520px]:w-fit"
               onclick={() => onOpenTransferPanel(action.id)}
             >
               <Icon size={13} strokeWidth={2.25} />

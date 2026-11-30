@@ -2,9 +2,10 @@
 //! slot checks, epochs, bounds, and chunk set reassembly.
 
 use super::fixtures::{
-    certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,
+    XorShift, certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,
 };
 use super::golden::assert_vector;
+use super::mutation::mutate;
 use crate::bounds::{
     MAX_RELAY_ASSET_BYTES, MAX_RELAY_ASSET_CHUNKS, MAX_RELAY_RECORD_PLAINTEXT_BYTES,
     RELAY_ASSET_CHUNK_BYTES,
@@ -258,6 +259,38 @@ fn a_relay_record_opens_only_with_the_key_of_its_epoch() {
         RelayRecord::seal_plaintext(&second, header, b"", RECORD_NONCE).unwrap_err(),
         RelayError::WrongEpoch { stated: 1, key: 2 }
     );
+}
+
+/// Whether `bytes` decode as a relay record that is its own canonical encoding and opens.
+fn record_decodes_canonically_and_opens(bytes: &[u8], key: &SpaceKey) -> bool {
+    let Ok(record) = RelayRecord::decode(bytes) else {
+        return false;
+    };
+    assert_eq!(record.encode(), bytes, "accepted a non-canonical encoding");
+    record.open(key).is_ok()
+}
+
+#[test]
+fn every_prefix_and_seeded_mutation_of_a_relay_record_fails_to_open() {
+    let key = space_key(1, 0x41);
+    let bytes = record(&key).encode();
+    assert!(record_decodes_canonically_and_opens(&bytes, &key));
+    for length in 0..bytes.len() {
+        assert!(
+            !record_decodes_canonically_and_opens(&bytes[..length], &key),
+            "{length}"
+        );
+    }
+    let mut random = XorShift::new(0x7265_0001);
+    for _ in 0..1_500 {
+        let mutated = mutate(&bytes, &mut random);
+        if mutated != bytes {
+            assert!(
+                !record_decodes_canonically_and_opens(&mutated, &key),
+                "{mutated:?}"
+            );
+        }
+    }
 }
 
 #[test]

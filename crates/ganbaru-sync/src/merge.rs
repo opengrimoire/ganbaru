@@ -93,6 +93,15 @@ pub(crate) struct Batch {
     /// it applied as anchor, which released what they displaced. They are captured before the
     /// call materializes, while the domain rows still hold the values those operations wrote.
     pub(crate) released: BTreeMap<(TableId, String), GroupMask>,
+    /// Rows whose local edits stay captured for a later seal: rows a bind moved while they held
+    /// local edits past its cutoffs, captured again for the bound space (see
+    /// [`crate::bind::settle`]), and rows whose local deletion the call's seal routing left for
+    /// another space, a bind, or a row they name. The call leaves their domain rows unwritten,
+    /// so the edits survive until they seal.
+    pub(crate) held_local: BTreeSet<(TableId, String)>,
+    /// Writers known to write in `space`. Writers are never removed from a space, so only
+    /// membership is remembered.
+    members: BTreeSet<WriterId>,
 }
 
 impl Batch {
@@ -105,8 +114,51 @@ impl Batch {
             orphaned: BTreeSet::new(),
             republish: BTreeMap::new(),
             released: BTreeMap::new(),
+            held_local: BTreeSet::new(),
+            members: BTreeSet::new(),
         })
     }
+
+    /// Whether `writer` writes in the batch's space. A retained version of any other writer is
+    /// a base version: it came with the row from another space, and every version of the row's
+    /// home space covers it, since no context of the home space can name it.
+    pub(crate) async fn writes_space(
+        &mut self,
+        conn: &mut SqliteConnection,
+        writer: WriterId,
+    ) -> SyncResult<bool> {
+        if self.members.contains(&writer) {
+            return Ok(true);
+        }
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sync_writers WHERE space_id = ? AND writer_id = ?)",
+        )
+        .bind(self.space.as_bytes().as_slice())
+        .bind(writer.as_bytes().as_slice())
+        .fetch_one(&mut *conn)
+        .await?;
+        if member {
+            self.members.insert(writer);
+        }
+        Ok(member)
+    }
+}
+
+/// The recorded home of a row with sync state, `None` for a row without.
+pub(crate) async fn row_home(
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+) -> SyncResult<Option<SpaceId>> {
+    let space: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT space_id FROM sync_rows WHERE table_id = ? AND row_key = ?")
+            .bind(table_param(table))
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await?;
+    space
+        .map(|bytes| SpaceId::from_slice(&bytes).ok_or_else(|| corrupt("stored row space id")))
+        .transpose()
 }
 
 pub(crate) fn table_param(table: TableId) -> i64 {
@@ -185,18 +237,21 @@ async fn record_creation(
 
 /// Adds merge state for a row no operation this replica applied created, so changes from an
 /// operation that saw it created on an excluded forked branch apply and stay hidden until an
-/// operation creates the row.
+/// operation creates the row. The row's home is `space`, the space of that operation.
 pub(crate) async fn defer_creation(
     conn: &mut SqliteConnection,
+    space: SpaceId,
     table: TableId,
     key: &str,
 ) -> SyncResult<()> {
     sqlx::query(
-        "INSERT INTO sync_rows (table_id, row_key, state, creation_pending) VALUES (?, ?, 'live', 1)
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state, creation_pending)
+         VALUES (?, ?, ?, 'live', 1)
          ON CONFLICT DO NOTHING",
     )
     .bind(table_param(table))
     .bind(key)
+    .bind(space.as_bytes().as_slice())
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -525,6 +580,44 @@ async fn forget(
     Ok(())
 }
 
+/// What [`keep_create`] settles a Create with, besides the Create itself.
+#[derive(Clone, Copy)]
+struct Settle<'a> {
+    /// What the Create's operation saw.
+    context: &'a VersionVector,
+    /// Whether the base versions it supersedes are kept as displaced, as [`apply_change`]
+    /// keeps superseded versions.
+    retain: bool,
+    /// Whether the Create restates the row's base versions, see [`restates_base`].
+    restates: bool,
+}
+
+/// Whether `change`, a Create of a row this replica holds, restates the versions the row
+/// brought from another space exactly: it carries the winner among those versions of every
+/// group they hold, withheld columns emptied, and nothing else. Only such a Create supersedes
+/// them. A Create with other
+/// content, such as one of a member who learned the key of a row the baseline has not yet
+/// restated, leaves the base in place, so no writer takes over a row whose content it did not
+/// restate. The base froze at the bind's cutoffs on every replica that holds it, so all agree.
+/// The caller also requires that the baseline judged the row restatable and that the writer
+/// writes for a device of the space's founder, so no writer restates a row it may not.
+async fn restates_base(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    batch: &mut Batch,
+    table: &TableSpec,
+    change: &Change,
+) -> SyncResult<bool> {
+    let versions = versions(engine, conn, table.id, change.row.as_str()).await?;
+    let mut base = Vec::with_capacity(versions.len());
+    for version in versions {
+        if !batch.writes_space(conn, version.writer).await? {
+            base.push(version);
+        }
+    }
+    crate::seal::baseline::restates_winners(engine, table, &base, change)
+}
+
 /// Settles a Create of a group [`keeps_immutable`] leaves as it is against the Creates the
 /// group keeps, and returns whether its version enters. Of each writer the group keeps only the
 /// earliest Create. The Create enters unless it saw a kept Create, and is held back otherwise; a
@@ -538,8 +631,13 @@ async fn keep_create(
     table: &TableSpec,
     key: &str,
     create: &Stored,
-    context: &VersionVector,
+    settle: Settle<'_>,
 ) -> SyncResult<bool> {
+    let Settle {
+        context,
+        retain,
+        restates,
+    } = settle;
     let mut kept = kept_creates(conn, table.id, key, create.group).await?;
     if let Some(own) = kept
         .iter()
@@ -551,10 +649,44 @@ async fn keep_create(
         let own = kept.swap_remove(own);
         forget(conn, table.id, key, &own).await?;
     }
-    if kept
-        .iter()
-        .any(|other| context.covers(&other.stored.writer, other.stored.seq))
-    {
+    // A base version came with the row from another space, and a Create of the home space that
+    // restates the row there, see [`crate::seal::baseline`], supersedes it as any version of
+    // the home space does, so a replica that received the row only through its home space
+    // keeps the same versions as one that also held the base. Any other Create sees the base
+    // version as covered and is held back.
+    let mut home = Vec::with_capacity(kept.len());
+    let mut covered = false;
+    for other in kept {
+        if batch.writes_space(conn, other.stored.writer).await? {
+            home.push(other);
+            continue;
+        }
+        if !restates {
+            covered = true;
+            continue;
+        }
+        if retain && !other.held {
+            displace(
+                engine,
+                conn,
+                table,
+                key,
+                other.stored.clone(),
+                create.writer,
+                create.seq,
+            )
+            .await?;
+        }
+        forget(conn, table.id, key, &other).await?;
+    }
+    let kept = home;
+    for other in &kept {
+        if context.covers(&other.stored.writer, other.stored.seq) {
+            covered = true;
+            break;
+        }
+    }
+    if covered {
         hold(engine, conn, table, key, create).await?;
         return Ok(false);
     }
@@ -607,15 +739,25 @@ pub(crate) async fn settle_kept(
             .table(table)
             .ok_or_else(|| corrupt("held Create of an unknown table"))?;
         let kept = kept_creates(conn, table, &key, group).await?;
-        let mut enters = Vec::with_capacity(kept.len());
+        let mut base = Vec::with_capacity(kept.len());
         for entry in &kept {
+            base.push(!batch.writes_space(conn, entry.stored.writer).await?);
+        }
+        let mut enters = Vec::with_capacity(kept.len());
+        for (entry, is_base) in kept.iter().zip(&base) {
+            // A base version has no context in this space and keeps what it is; a version of
+            // the home space saw every base version.
+            if *is_base {
+                enters.push(!entry.held);
+                continue;
+            }
             let context = batch
                 .contexts
                 .get(conn, batch.space, entry.stored.writer, entry.stored.seq)
                 .await?;
-            enters.push(!kept.iter().any(|other| {
+            enters.push(!kept.iter().zip(&base).any(|(other, other_base)| {
                 other.stored.writer != entry.stored.writer
-                    && context.covers(&other.stored.writer, other.stored.seq)
+                    && (*other_base || context.covers(&other.stored.writer, other.stored.seq))
             }));
         }
         for (entry, enters) in kept.iter().zip(enters) {
@@ -626,7 +768,7 @@ pub(crate) async fn settle_kept(
                     .clone()
                     .ok_or_else(|| corrupt("a held Create has no value"))?;
                 forget(conn, table, &key, entry).await?;
-                restore_version(conn, spec, &key, &entry.stored, value).await?;
+                restore_version(engine, conn, spec, &key, &entry.stored, value).await?;
             } else if !enters && !entry.held {
                 hold(engine, conn, spec, &key, &entry.stored).await?;
                 forget(conn, table, &key, entry).await?;
@@ -664,6 +806,7 @@ pub(crate) async fn forget_held_past(
 
 /// Puts back a version a removal exclusion restored, with its reference targets.
 pub(crate) async fn restore_version(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     table: &TableSpec,
     key: &str,
@@ -696,7 +839,17 @@ pub(crate) async fn restore_version(
         hash: stored.hash,
         value,
     };
-    replace_version_refs(conn, table.id, key, stored.writer, &[(&group, spec)], false).await
+    replace_version_refs(conn, table.id, key, stored.writer, &[(&group, spec)], false).await?;
+    engine
+        .index_version_assets(
+            conn,
+            table,
+            key,
+            stored.writer,
+            &[(group.group, &group.value)],
+            false,
+        )
+        .await
 }
 
 /// Whether a Create leaves the group `spec` as it is when the row holds a version the Create saw
@@ -727,11 +880,12 @@ pub(crate) async fn apply_change(
     // Register versions reference their row, so a row created here has none to supersede.
     let created = if change.action == ChangeAction::Create {
         sqlx::query(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')
              ON CONFLICT DO NOTHING",
         )
         .bind(table_param(change.table))
         .bind(key)
+        .bind(batch.space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?
         .rows_affected()
@@ -741,11 +895,14 @@ pub(crate) async fn apply_change(
     } else if exclusion::created_late(conn, change.table, key).await? {
         // An honest operation that saw a late create of a removed device writes the row, which
         // stays hidden as a late change until an admin restores it.
-        sqlx::query("INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')")
-            .bind(table_param(change.table))
-            .bind(key)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')",
+        )
+        .bind(table_param(change.table))
+        .bind(key)
+        .bind(batch.space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
         false
     } else {
         return Err(corrupt("change for an unpublished row reached apply"));
@@ -777,6 +934,12 @@ pub(crate) async fn apply_change(
         .execute(&mut *conn)
         .await?;
     }
+    let restates = change.action == ChangeAction::Create
+        && !created
+        && table.groups.iter().any(|spec| keeps_immutable(table, spec))
+        && crate::seal::baseline::founder_restates(conn, batch.space, table.id, key, writer)
+            .await?
+        && restates_base(engine, conn, batch, table, change).await?;
     let mut upserts = Vec::with_capacity(change.groups.len());
     for group in &change.groups {
         let spec = table
@@ -791,7 +954,12 @@ pub(crate) async fn apply_change(
                 hash: group.hash,
                 value: Some(group.value.clone()),
             };
-            if keep_create(engine, conn, batch, table, key, &create, context).await? {
+            let settled = Settle {
+                context,
+                retain,
+                restates,
+            };
+            if keep_create(engine, conn, batch, table, key, &create, settled).await? {
                 upserts.push((group, spec));
             }
             continue;
@@ -818,7 +986,8 @@ pub(crate) async fn apply_change(
             .collect::<SyncResult<Vec<_>>>()?;
         let mut superseded = false;
         for other in versions {
-            if context.covers(&other.writer, other.seq) {
+            let base = !batch.writes_space(conn, other.writer).await?;
+            if base || context.covers(&other.writer, other.seq) {
                 if retain {
                     displace(engine, conn, table, key, other.clone(), writer, seq).await?;
                 }
@@ -849,15 +1018,21 @@ pub(crate) async fn apply_change(
             upserts.push((group, spec));
         }
     }
-    upsert_versions(conn, change, writer, seq, clock, &upserts, created).await?;
+    upsert_versions(
+        engine, conn, table, change, writer, seq, clock, &upserts, created,
+    )
+    .await?;
     batch.dirty.insert((change.table, key.to_string()));
     Ok(())
 }
 
 /// Records the versions a change writes in one statement, then replaces their reference
-/// targets. A `fresh` row got its merge state from this change.
+/// targets and indexed assets. A `fresh` row got its merge state from this change.
+#[allow(clippy::too_many_arguments)]
 async fn upsert_versions(
+    engine: &Engine,
     conn: &mut SqliteConnection,
+    table: &TableSpec,
     change: &Change,
     writer: WriterId,
     seq: Seq,
@@ -902,7 +1077,14 @@ async fn upsert_versions(
         upserts,
         fresh,
     )
-    .await
+    .await?;
+    let values: Vec<(GroupId, &Value)> = upserts
+        .iter()
+        .map(|(group, _)| (group.group, &group.value))
+        .collect();
+    engine
+        .index_version_assets(conn, table, change.row.as_str(), writer, &values, fresh)
+        .await
 }
 
 /// Replaces the reference targets of the versions a change wrote: one row per reference column

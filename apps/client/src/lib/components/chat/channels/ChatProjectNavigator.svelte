@@ -88,14 +88,12 @@
   let previousPanelMode = $state<ProjectNavigatorPanelMode | null>(null);
 
   const activeProjectChannels = $derived(
-    activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.channelsForProject(activeProjectId)) : [],
+    activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.listedChannelsForProject(activeProjectId)) : [],
   );
   /** The main panel search finds channels across the listed projects, in sidebar order. */
   const channelSearchGroups = $derived(chatChannelSearchGroups(
-    projects.visibleGroups().flatMap((group) => showInactiveProjects
-      ? projects.projectsForGroupIncludingInactive(group.id)
-      : projects.projectsForGroup(group.id)),
-    (projectId) => chatSidebarOrder.sortChannels(projectId, chat.channelsForProject(projectId)),
+    projects.projectLists(showInactiveProjects).flatMap((list) => list.projects),
+    (projectId) => chatSidebarOrder.sortChannels(projectId, chat.listedChannelsForProject(projectId)),
     projectSearch,
   ));
   const channelSearchRowCount = $derived(

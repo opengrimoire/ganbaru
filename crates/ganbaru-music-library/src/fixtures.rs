@@ -78,6 +78,7 @@ async fn clear_previous_fixture(
     for statement in [
         "DELETE FROM calendar_events WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM projects WHERE id LIKE 'benchmark-music-%'",
+        "DELETE FROM collab_placements WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM project_groups WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM music_playlists WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM music_library_items WHERE id LIKE 'benchmark-music-%'",
@@ -618,12 +619,18 @@ async fn seed_assignment_references(
     .map_err(fixture_database_error)?;
     sqlx::query(
         "INSERT INTO projects
-            (id, group_id, name, icon, order_key, focus_playlist_id, break_playlist_id)
-         VALUES ('benchmark-music-project', 'benchmark-music-group',
-                 'Dense music workflow', 'music', 'a1', ?, ?)",
+            (id, name, icon, focus_playlist_id, break_playlist_id)
+         VALUES ('benchmark-music-project', 'Dense music workflow', 'music', ?, ?)",
     )
     .bind(playlist_id(0))
     .bind(playlist_id(8))
+    .execute(&mut **transaction)
+    .await
+    .map_err(fixture_database_error)?;
+    sqlx::query(
+        "INSERT INTO collab_placements (id, group_id, order_key)
+         VALUES ('benchmark-music-project', 'benchmark-music-group', 'a1')",
+    )
     .execute(&mut **transaction)
     .await
     .map_err(fixture_database_error)?;

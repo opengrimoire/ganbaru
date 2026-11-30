@@ -30,6 +30,8 @@ interface DocumentSelectionOptions {
   clearBlockSelection: () => void;
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
+  /** Whether the page may be edited; a read-only page leaves the context menu to block menus that offer comments. */
+  canEdit?: () => boolean;
 }
 
 /** Own text ranges across block editing hosts before individual editors handle input. */
@@ -187,6 +189,8 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
     const ids = options.readIds();
     if (!ids.includes(next.anchor.blockId) || !ids.includes(next.focus.blockId)) return;
     selectionRequestId += 1;
+    // Text typed for an earlier selection belongs to the replacement this new selection cancels.
+    replacementText = null;
     if (!keepKeyboardAnchor) resetVerticalNavigation();
     options.clearBlockSelection();
     if (next.anchor.blockId === next.focus.blockId && next.anchor.offset === next.focus.offset) {
@@ -726,7 +730,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
   }
 
   function contextMenu(event: MouseEvent): void {
-    if (!selection) return;
+    if (!selection || options.canEdit?.() === false) return;
     event.preventDefault(); event.stopPropagation();
     menu = { x: event.clientX, y: event.clientY };
   }

@@ -25,28 +25,19 @@
   import ClipboardPaste from "@lucide/svelte/icons/clipboard-paste";
   import Code from "@lucide/svelte/icons/code";
   import Copy from "@lucide/svelte/icons/copy";
-  import Heading1 from "@lucide/svelte/icons/heading-1";
-  import Heading2 from "@lucide/svelte/icons/heading-2";
-  import Heading3 from "@lucide/svelte/icons/heading-3";
-  import Heading4 from "@lucide/svelte/icons/heading-4";
-  import Heading5 from "@lucide/svelte/icons/heading-5";
-  import Heading6 from "@lucide/svelte/icons/heading-6";
   import Italic from "@lucide/svelte/icons/italic";
   import LinkIcon from "@lucide/svelte/icons/link";
   import List from "@lucide/svelte/icons/list";
-  import ListOrdered from "@lucide/svelte/icons/list-ordered";
   import MessageSquare from "@lucide/svelte/icons/message-square";
-  import Minus from "@lucide/svelte/icons/minus";
   import Palette from "@lucide/svelte/icons/palette";
   import PencilLine from "@lucide/svelte/icons/pencil-line";
   import Pilcrow from "@lucide/svelte/icons/pilcrow";
-  import Quote from "@lucide/svelte/icons/quote";
   import Scissors from "@lucide/svelte/icons/scissors";
   import Sigma from "@lucide/svelte/icons/sigma";
-  import SquareCheck from "@lucide/svelte/icons/square-check";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
   import { onDestroy, tick } from "svelte";
   import NotesTextColorPalette from "./NotesTextColorPalette.svelte";
+  import { NOTES_TEXT_CONTEXT_INSERT_ITEMS, NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS } from "./text-context-menu-items";
 
   type Submenu = "format" | "paragraph" | "insert";
 
@@ -60,6 +51,7 @@
     canSetCalloutBackground = false,
     calloutBackgroundColor,
     canOpenLink,
+    editable = true,
     onToggleAnnotation,
     onColorSelect,
     onCreateEquation,
@@ -84,6 +76,8 @@
     canSetCalloutBackground?: boolean;
     calloutBackgroundColor?: NotesColor;
     canOpenLink: boolean;
+    /** False on a page the person may only comment on: the menu offers copying, comments, and suggestions only. */
+    editable?: boolean;
     onToggleAnnotation: (name: NotesRichTextAnnotationName) => void;
     onColorSelect: (color: NotesColor) => void;
     onCreateEquation: () => void;
@@ -102,28 +96,8 @@
 
   const { t } = getLocalization();
   const itemClass = "menu-item";
-  const paragraphItems = [
-    { type: "paragraph", labelKey: "notes.blockType.paragraph", icon: Pilcrow },
-    { type: "heading_1", labelKey: "notes.blockType.heading1", icon: Heading1 },
-    { type: "heading_2", labelKey: "notes.blockType.heading2", icon: Heading2 },
-    { type: "heading_3", labelKey: "notes.blockType.heading3", icon: Heading3 },
-    { type: "heading_4", labelKey: "notes.blockType.heading4", icon: Heading4 },
-    { type: "heading_5", labelKey: "notes.blockType.heading5", icon: Heading5 },
-    { type: "heading_6", labelKey: "notes.blockType.heading6", icon: Heading6 },
-    { type: "bulleted_list_item", labelKey: "notes.blockType.bullet", icon: List },
-    { type: "numbered_list_item", labelKey: "notes.blockType.numbered", icon: ListOrdered },
-    { type: "to_do", labelKey: "notes.blockType.todo", icon: SquareCheck },
-    { type: "quote", labelKey: "notes.blockType.quote", icon: Quote },
-    { type: "code", labelKey: "notes.blockType.code", icon: Code },
-  ] as const;
-  const insertItems = [
-    { type: "paragraph", labelKey: "notes.blockType.paragraph", icon: Pilcrow },
-    { type: "bulleted_list_item", labelKey: "notes.blockType.bullet", icon: List },
-    { type: "numbered_list_item", labelKey: "notes.blockType.numbered", icon: ListOrdered },
-    { type: "to_do", labelKey: "notes.blockType.todo", icon: SquareCheck },
-    { type: "code", labelKey: "notes.blockType.code", icon: Code },
-    { type: "divider", labelKey: "notes.blockType.divider", icon: Minus },
-  ] as const;
+  const paragraphItems = NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS;
+  const insertItems = NOTES_TEXT_CONTEXT_INSERT_ITEMS;
 
   let viewport = $state({
     width: typeof window === "undefined" ? 0 : window.innerWidth,
@@ -138,6 +112,8 @@
   let paletteAnchor = $state<NotesTextMenuRect | null>(null);
   let palettePosition = $state<NotesTextMenuPoint | null>(null);
   let actionError = $state<string | null>(null);
+  /** Names the action whose result may still settle the menu; cleared when the menu moves or closes. */
+  let currentAction: symbol | null = null;
   const rootPosition = $derived(notesTextContextMenuPosition(
     position,
     viewport,
@@ -195,16 +171,24 @@
     }
   }
 
+  /**
+   * Runs a menu action and closes the menu when it finishes. Only the latest action of this menu at its current
+   * position settles it, so a slow action cannot close or report into a menu opened after it.
+   */
   function runAction(action: () => void | Promise<void>): void {
+    const token = Symbol("context menu action");
+    currentAction = token;
     actionError = null;
-    try {
-      void Promise.resolve(action()).then(() => onClose()).catch((error: unknown) => {
-        console.error("Notes text context menu action failed", error);
-        actionError = t("notes.contextMenuActionFailed");
-      });
-    } catch (error) {
+    const fail = (error: unknown): void => {
       console.error("Notes text context menu action failed", error);
-      actionError = t("notes.contextMenuActionFailed");
+      if (currentAction === token) actionError = t("notes.contextMenuActionFailed");
+    };
+    try {
+      void Promise.resolve(action()).then(() => {
+        if (currentAction === token) onClose();
+      }).catch(fail);
+    } catch (error) {
+      fail(error);
     }
   }
 
@@ -217,7 +201,16 @@
   let pointer: MenuAimPoint | null = null;
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
-  onDestroy(cancelHover);
+  onDestroy(() => {
+    cancelHover();
+    currentAction = null;
+  });
+
+  $effect(() => {
+    void position;
+    currentAction = null;
+    actionError = null;
+  });
 
   function trackPointer(event: PointerEvent): void {
     pointer = { x: event.clientX, y: event.clientY };
@@ -325,15 +318,18 @@
   onmousedown={(event) => event.preventDefault()}
 >
   <div class="surface-floating-body min-h-0 flex-1 overflow-y-auto" use:scrollEdgeFadeAction>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" disabled={!canOpenLink} onmouseenter={hoverPlainRow} onclick={() => runAction(onOpenLink)}>
     <LinkIcon class="size-4 shrink-0" aria-hidden="true" />
     <span class="flex-1">{t("notes.openLinkEditor")}</span>
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" onmouseenter={hoverPlainRow} onclick={() => runAction(onCopyBlockLink)}>
     <LinkIcon class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.copyBlockLink")}</span>
   </button>
   <div class="menu-separator" role="separator"></div>
+  {#if editable}
   <button
     class={itemClass}
     type="button"
@@ -374,6 +370,7 @@
     <span class="flex-1">{t("notes.contextMenuInsert")}</span>
     <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" disabled={!canFormatSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCreateComment)}>
     <MessageSquare class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.inlineComment")}</span>
@@ -383,14 +380,17 @@
     <span>{t("notes.inlineSuggestion")}</span>
   </button>
   <div class="menu-separator" role="separator"></div>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" disabled={!hasSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCut)}>
     <Scissors class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.cutSelection")}</span>
   </button>
+  {/if}
   <button class={itemClass} type="button" role="menuitem" disabled={!hasSelection} onmouseenter={hoverPlainRow} onclick={() => runAction(onCopy)}>
     <Copy class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.copySelection")}</span>
   </button>
+  {#if editable}
   <button class={itemClass} type="button" role="menuitem" onmouseenter={hoverPlainRow} onclick={() => runAction(onPaste)}>
     <ClipboardPaste class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.pasteSelection")}</span>
@@ -399,6 +399,7 @@
     <ClipboardPaste class="size-4 shrink-0" aria-hidden="true" />
     <span>{t("notes.contextMenuPastePlainText")}</span>
   </button>
+  {/if}
   {#if actionError}
     <div class="px-2 py-1 text-panel-detail text-destructive" role="alert">{actionError}</div>
   {/if}

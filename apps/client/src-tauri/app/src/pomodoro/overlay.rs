@@ -1,10 +1,7 @@
 //! Native Focus overlay windows: break, idle, and completion surfaces with focus enforcement.
 
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Mutex;
 use tauri::{Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, window::Color};
 
 #[cfg(target_os = "linux")]
@@ -239,19 +236,54 @@ impl OverlayVisualState {
 }
 
 pub(crate) struct PomodoroOverlayState {
-    active: AtomicBool,
-    shutting_down: AtomicBool,
+    /// Serializes opening, closing, and repairing the overlay, including main-thread window work.
     lifecycle: Mutex<()>,
-    session: Mutex<Option<OverlaySession>>,
+    state: Mutex<OverlayLifecycle>,
 }
 
 impl Default for PomodoroOverlayState {
     fn default() -> Self {
         Self {
-            active: AtomicBool::new(false),
-            shutting_down: AtomicBool::new(false),
             lifecycle: Mutex::new(()),
-            session: Mutex::new(None),
+            state: Mutex::new(OverlayLifecycle::Closed),
+        }
+    }
+}
+
+/// Overlay lifecycle: `Closed` and `Open` alternate until `ShutDown`, which is terminal and
+/// refuses every later overlay.
+enum OverlayLifecycle {
+    Closed,
+    Open(Box<OverlaySession>),
+    ShutDown,
+}
+
+impl OverlayLifecycle {
+    fn session(&self) -> Option<&OverlaySession> {
+        match self {
+            Self::Open(session) => Some(session),
+            Self::Closed | Self::ShutDown => None,
+        }
+    }
+
+    fn session_mut(&mut self) -> Option<&mut OverlaySession> {
+        match self {
+            Self::Open(session) => Some(session),
+            Self::Closed | Self::ShutDown => None,
+        }
+    }
+
+    /// Takes the open session and leaves `Closed`, or `ShutDown` when `shut_down` is set or the
+    /// lifecycle already ended.
+    fn close(&mut self, shut_down: bool) -> Option<OverlaySession> {
+        let next = if shut_down || matches!(self, Self::ShutDown) {
+            Self::ShutDown
+        } else {
+            Self::Closed
+        };
+        match std::mem::replace(self, next) {
+            Self::Open(session) => Some(*session),
+            Self::Closed | Self::ShutDown => None,
         }
     }
 }
@@ -276,8 +308,18 @@ struct OverlaySessionSnapshot {
 }
 
 impl PomodoroOverlayState {
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, OverlayLifecycle> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub(crate) fn is_active(&self) -> bool {
-        self.active.load(Ordering::SeqCst)
+        matches!(*self.lock_state(), OverlayLifecycle::Open(_))
+    }
+
+    fn is_shut_down(&self) -> bool {
+        matches!(*self.lock_state(), OverlayLifecycle::ShutDown)
     }
 
     pub(crate) fn focus<R: Runtime, M: Manager<R>>(&self, manager: &M) {
@@ -296,7 +338,7 @@ impl PomodoroOverlayState {
         visual_state: OverlayVisualState,
         context: crate::pomodoro::FocusNativeContext,
     ) -> Result<(), String> {
-        if self.shutting_down.load(Ordering::SeqCst) {
+        if self.is_shut_down() {
             return Err("the application is shutting down".to_string());
         }
         self.close_locked(app);
@@ -332,11 +374,13 @@ impl PomodoroOverlayState {
             enforcement,
             reconcile_guard: None,
         };
-        *self
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session);
-        self.active.store(true, Ordering::SeqCst);
+        let mut state = self.lock_state();
+        if matches!(*state, OverlayLifecycle::ShutDown) {
+            drop(state);
+            stop_session_enforcement(session);
+            return Err("the application is shutting down".to_string());
+        }
+        *state = OverlayLifecycle::Open(Box::new(session));
         Ok(())
     }
 
@@ -346,14 +390,8 @@ impl PomodoroOverlayState {
         labels: Vec<String>,
         monitor_signature: MonitorSignature,
     ) {
-        let mut session = self
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !self.active.load(Ordering::SeqCst) {
-            return;
-        }
-        if let Some(session) = session.as_mut() {
+        let mut state = self.lock_state();
+        if let Some(session) = state.session_mut() {
             session
                 .enforcement
                 .set_window_labels(labels.clone(), POMODORO_OVERLAY_MAIN_LABEL);
@@ -379,19 +417,15 @@ impl PomodoroOverlayState {
     }
 
     fn labels(&self) -> Vec<String> {
-        self.session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
+        self.lock_state()
+            .session()
             .map(|session| session.labels.clone())
             .unwrap_or_default()
     }
 
     fn snapshot(&self) -> Option<OverlaySessionSnapshot> {
-        self.session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
+        self.lock_state()
+            .session()
             .map(|session| OverlaySessionSnapshot {
                 labels: session.labels.clone(),
                 kind: session.kind,
@@ -402,12 +436,7 @@ impl PomodoroOverlayState {
     }
 
     fn set_visual_state(&self, visual_state: OverlayVisualState) {
-        if let Some(session) = self
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_mut()
-        {
+        if let Some(session) = self.lock_state().session_mut() {
             session.visual_state = visual_state;
         }
     }
@@ -494,37 +523,32 @@ impl PomodoroOverlayState {
         self.close_locked(app);
     }
 
+    /// Closes the overlay and ends the lifecycle. An overlay that already holds the lifecycle
+    /// lock finishes opening first and is closed here; later overlays are refused.
     pub(crate) fn shutdown(&self, app: &tauri::AppHandle) {
-        self.shutting_down.store(true, Ordering::SeqCst);
         let _lifecycle = self
             .lifecycle
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.close_locked(app);
+        self.end_session(app, true);
     }
 
     fn close_locked(&self, app: &tauri::AppHandle) {
-        self.active.store(false, Ordering::SeqCst);
-        let reconcile_guard = self
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_mut()
-            .and_then(|session| session.reconcile_guard.take());
-        if let Some(mut reconcile_guard) = reconcile_guard {
+        self.end_session(app, false);
+    }
+
+    /// Takes the whole session before stopping its reconciler, so the reconciler observes the
+    /// closed state and the state lock is never held while it is joined.
+    fn end_session(&self, app: &tauri::AppHandle, shut_down: bool) {
+        let session = self.lock_state().close(shut_down);
+        let Some(mut session) = session else {
+            return;
+        };
+        if let Some(mut reconcile_guard) = session.reconcile_guard.take() {
             if let Err(err) = reconcile_guard.stop() {
                 eprintln!("failed to stop Pomodoro overlay monitor reconciler: {err}");
             }
         }
-        let session = self
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        let Some(session) = session else {
-            return;
-        };
-
         destroy_overlay_windows(app, &session.labels);
         stop_session_enforcement(session);
     }
@@ -1122,10 +1146,10 @@ pub(crate) fn dismiss_pomodoro_completion(
         .lock()
         .map_err(|error| format!("Lock native completion lifecycle: {error}"))?;
     let allowed = overlays
-        .session
+        .state
         .lock()
         .map_err(|error| format!("Read native completion surface: {error}"))?
-        .as_ref()
+        .session()
         .is_some_and(|session| {
             matches!(session.kind, OverlayKind::Completion { .. })
                 && scope.matches_retained(
@@ -1151,7 +1175,7 @@ pub(crate) fn set_pomodoro_overlay_state(
         .lifecycle
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if overlays.shutting_down.load(Ordering::SeqCst) {
+    if overlays.is_shut_down() {
         return Err("the application is shutting down".to_string());
     }
     let visual_state = OverlayVisualState::from_id(&state)?;
@@ -1265,309 +1289,4 @@ pub(crate) fn show_pomodoro_completion_overlay(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::shortcuts::{
-        SHORTCUT_RESTORE_VALUE_MAX_BYTES, SavedShortcuts, is_allowed_gsettings_restore_target,
-        load_pending_restore, merge_pending_originals, unusable_restore_path,
-        validate_saved_shortcuts,
-    };
-    use super::*;
-    use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
-
-    #[test]
-    fn native_completion_dismissal_requires_the_retained_generation_run_and_segment() {
-        let mut scope = PomodoroCompletionScope {
-            vault_generation: 3,
-            run_id: "run".into(),
-            segment_id: "segment".into(),
-        };
-        assert!(scope.matches_retained(3, Some("run"), Some("segment")));
-        assert!(!scope.matches_retained(4, Some("run"), Some("segment")));
-        assert!(!scope.matches_retained(3, Some("other-run"), Some("segment")));
-        assert!(!scope.matches_retained(3, Some("run"), Some("other-segment")));
-        assert!(!scope.matches_retained(3, None, Some("segment")));
-        assert!(!scope.matches_retained(3, Some("run"), None));
-        scope.vault_generation = 0;
-        assert!(!scope.matches_retained(0, Some("run"), Some("segment")));
-        scope.vault_generation = 3;
-        scope.segment_id.clear();
-        assert!(!scope.matches_retained(3, Some("run"), Some("")));
-        scope.segment_id = "x".repeat(129);
-        assert!(!scope.matches_retained(3, Some("run"), Some(&scope.segment_id)));
-    }
-
-    fn known_keys() -> HashMap<String, HashSet<String>> {
-        HashMap::from([(
-            "org.gnome.desktop.wm.keybindings".to_string(),
-            HashSet::from(["close".to_string(), "switch-applications".to_string()]),
-        )])
-    }
-
-    fn valid_saved_shortcuts() -> SavedShortcuts {
-        SavedShortcuts {
-            overlay_key: "'Super_L'".to_string(),
-            dock_hotkeys: "true".to_string(),
-            disabled: vec![(
-                "org.gnome.desktop.wm.keybindings".to_string(),
-                "close".to_string(),
-                "['<Alt>F4']".to_string(),
-            )],
-        }
-    }
-
-    #[test]
-    fn pomodoro_overlay_visual_states_have_expected_backgrounds() {
-        assert_eq!(
-            OverlayVisualState::from_id("idle")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0xA3,
-                green: 0x37,
-                blue: 0x28,
-            }
-        );
-        assert_eq!(
-            OverlayVisualState::from_id("break_countdown")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0x03,
-                green: 0x5B,
-                blue: 0x33,
-            }
-        );
-        assert_eq!(
-            OverlayVisualState::from_id("break_finished")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0xEE,
-                green: 0xBA,
-                blue: 0x04,
-            }
-        );
-        assert_eq!(
-            OverlayVisualState::from_id("event_finished")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0x0E,
-                green: 0x74,
-                blue: 0x90,
-            }
-        );
-        assert_eq!(
-            OverlayVisualState::from_id("day_complete")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0xEE,
-                green: 0xBA,
-                blue: 0x04,
-            }
-        );
-        assert_eq!(
-            OverlayVisualState::from_id("workweek_complete")
-                .unwrap()
-                .background_color(),
-            OverlayColor {
-                red: 0x1D,
-                green: 0x4E,
-                blue: 0xD8,
-            }
-        );
-    }
-
-    #[test]
-    fn pomodoro_completion_kinds_map_to_visual_states() {
-        assert_eq!(
-            completion_visual_state_from_kind("event").unwrap(),
-            OverlayVisualState::EventFinished
-        );
-        assert_eq!(
-            completion_visual_state_from_kind("day").unwrap(),
-            OverlayVisualState::DayComplete
-        );
-        assert_eq!(
-            completion_visual_state_from_kind("workweek").unwrap(),
-            OverlayVisualState::WorkweekComplete
-        );
-        assert!(completion_visual_state_from_kind("unknown").is_err());
-    }
-
-    #[test]
-    fn break_end_esc_presses_accepts_supported_values_and_disabled() {
-        assert_eq!(normalize_break_end_esc_presses(None), None);
-        assert_eq!(normalize_break_end_esc_presses(Some(1)), Some(1));
-        assert_eq!(normalize_break_end_esc_presses(Some(3)), Some(3));
-        assert_eq!(normalize_break_end_esc_presses(Some(10)), Some(10));
-        assert_eq!(normalize_break_end_esc_presses(Some(20)), Some(20));
-        assert_eq!(normalize_break_end_esc_presses(Some(50)), Some(50));
-        assert_eq!(normalize_break_end_esc_presses(Some(2)), Some(10));
-    }
-
-    #[test]
-    fn break_extension_limit_accepts_supported_values_and_disabled() {
-        assert_eq!(normalize_break_extension_limit(None), None);
-        assert_eq!(normalize_break_extension_limit(Some(1)), Some(1));
-        assert_eq!(normalize_break_extension_limit(Some(3)), Some(3));
-        assert_eq!(normalize_break_extension_limit(Some(5)), Some(5));
-        assert_eq!(normalize_break_extension_limit(Some(10)), Some(10));
-        assert_eq!(normalize_break_extension_limit(Some(15)), Some(15));
-        assert_eq!(normalize_break_extension_limit(Some(2)), Some(3));
-    }
-
-    fn unique_restore_file(name: &str) -> PathBuf {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock is before Unix epoch")
-            .as_nanos();
-        std::env::temp_dir().join(format!("ganbaru-{name}-{}-{now}.json", std::process::id()))
-    }
-
-    #[test]
-    fn restore_validation_accepts_known_schema_and_key() {
-        assert!(validate_saved_shortcuts(&valid_saved_shortcuts(), &known_keys()).is_ok());
-    }
-
-    #[test]
-    fn restore_validation_rejects_unknown_schema() {
-        let mut saved = valid_saved_shortcuts();
-        saved.disabled[0].0 = "org.gnome.unknown.keybindings".to_string();
-
-        assert!(validate_saved_shortcuts(&saved, &known_keys()).is_err());
-    }
-
-    #[test]
-    fn restore_validation_rejects_unknown_key() {
-        let mut saved = valid_saved_shortcuts();
-        saved.disabled[0].1 = "launch-terminal".to_string();
-
-        assert!(validate_saved_shortcuts(&saved, &known_keys()).is_err());
-    }
-
-    #[test]
-    fn restore_validation_rejects_oversized_values() {
-        let mut saved = valid_saved_shortcuts();
-        saved.disabled[0].2 = "x".repeat(SHORTCUT_RESTORE_VALUE_MAX_BYTES + 1);
-
-        assert!(validate_saved_shortcuts(&saved, &known_keys()).is_err());
-    }
-
-    #[test]
-    fn restore_validation_rejects_unsafe_command_targets() {
-        assert!(is_allowed_gsettings_restore_target(
-            "org.gnome.desktop.wm.keybindings",
-            "close"
-        ));
-        assert!(!is_allowed_gsettings_restore_target(
-            "org.gnome.desktop.wm.keybindings",
-            "Close"
-        ));
-        assert!(!is_allowed_gsettings_restore_target(
-            "org.gnome.unknown.keybindings",
-            "close"
-        ));
-    }
-
-    fn restore_fixture_dir(name: &str) -> PathBuf {
-        let dir = unique_restore_file(name).with_extension("");
-        std::fs::create_dir_all(&dir).expect("restore fixture directory should be creatable");
-        dir.join("gnome-shortcuts-restore.json")
-    }
-
-    #[test]
-    fn malformed_restore_file_is_kept_aside_instead_of_deleted() {
-        let path = restore_fixture_dir("malformed-shortcuts");
-        std::fs::write(&path, "{not valid json").expect("restore fixture should be writable");
-
-        assert!(load_pending_restore(&path, &known_keys()).is_err());
-        assert!(!path.exists());
-        assert_eq!(
-            std::fs::read_to_string(unusable_restore_path(&path))
-                .expect("unusable restore file should be kept"),
-            "{not valid json"
-        );
-    }
-
-    #[test]
-    fn invalid_restore_file_is_kept_aside_before_apply() {
-        let path = restore_fixture_dir("invalid-shortcuts");
-        let mut saved = valid_saved_shortcuts();
-        saved.disabled[0].1 = "unknown-key".to_string();
-        std::fs::write(
-            &path,
-            serde_json::to_string(&saved).expect("restore fixture should serialize"),
-        )
-        .expect("restore fixture should be writable");
-
-        assert!(load_pending_restore(&path, &known_keys()).is_err());
-        assert!(!path.exists());
-        assert!(unusable_restore_path(&path).exists());
-    }
-
-    #[test]
-    fn pending_restore_file_returns_recorded_originals() {
-        let path = restore_fixture_dir("pending-shortcuts");
-        assert!(matches!(
-            load_pending_restore(&path, &known_keys()),
-            Ok(None)
-        ));
-        std::fs::write(
-            &path,
-            serde_json::to_string(&valid_saved_shortcuts())
-                .expect("restore fixture should serialize"),
-        )
-        .expect("restore fixture should be writable");
-
-        let pending = load_pending_restore(&path, &known_keys())
-            .expect("pending restore should load")
-            .expect("pending restore should exist");
-        assert_eq!(pending.overlay_key, "'Super_L'");
-        assert_eq!(pending.disabled[0].2, "['<Alt>F4']");
-        assert!(path.exists());
-    }
-
-    #[test]
-    fn disabling_again_keeps_recorded_originals_over_disabled_values() {
-        let pending = valid_saved_shortcuts();
-        let captured = SavedShortcuts {
-            overlay_key: "''".to_string(),
-            dock_hotkeys: "false".to_string(),
-            disabled: vec![
-                (
-                    "org.gnome.desktop.wm.keybindings".to_string(),
-                    "close".to_string(),
-                    "['<Super>q']".to_string(),
-                ),
-                (
-                    "org.gnome.desktop.wm.keybindings".to_string(),
-                    "switch-applications".to_string(),
-                    "['<Alt>Tab']".to_string(),
-                ),
-            ],
-        };
-
-        let merged = merge_pending_originals(pending, captured);
-
-        assert_eq!(merged.overlay_key, "'Super_L'");
-        assert_eq!(merged.dock_hotkeys, "true");
-        assert_eq!(
-            merged.disabled,
-            vec![
-                (
-                    "org.gnome.desktop.wm.keybindings".to_string(),
-                    "close".to_string(),
-                    "['<Alt>F4']".to_string(),
-                ),
-                (
-                    "org.gnome.desktop.wm.keybindings".to_string(),
-                    "switch-applications".to_string(),
-                    "['<Alt>Tab']".to_string(),
-                ),
-            ]
-        );
-    }
-}
+mod tests;

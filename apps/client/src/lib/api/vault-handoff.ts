@@ -27,6 +27,8 @@ export interface DesktopNetworkAccess {
 export interface PairingStatus {
   deviceId: string;
   linked: boolean;
+  /** Whether the vault syncs through a server without a LAN link. */
+  serverSync: boolean;
   devices: LinkedDevice[];
   peerDeviceId: string | null;
   peerLabel: string | null;
@@ -174,6 +176,7 @@ function parseStatus(value: unknown): PairingStatus {
     !isRecord(value) ||
     typeof value.deviceId !== "string" ||
     typeof value.linked !== "boolean" ||
+    typeof value.serverSync !== "boolean" ||
     !Array.isArray(value.devices) ||
     typeof value.revokedByCoordinator !== "boolean" ||
     typeof value.replicaReady !== "boolean"
@@ -202,6 +205,7 @@ function parseStatus(value: unknown): PairingStatus {
   return {
     deviceId: value.deviceId,
     linked: value.linked,
+    serverSync: value.serverSync,
     devices,
     peerDeviceId: nullableString(value.peerDeviceId, "peer device id"),
     peerLabel: nullableString(value.peerLabel, "peer label"),
@@ -351,8 +355,42 @@ export async function requestVaultBootstrap(): Promise<VaultBootstrapOutcome> {
 }
 
 /**
- * On a new desktop, recovers the vault an anchor server runs with the setup code it printed and
- * the recovery kit, which enrolls this desktop as an admin and copies the vault into a new folder.
+ * Reads the setup code an anchor server printed as a QR code from a bounded grayscale camera frame.
+ *
+ * @returns The setup code in the text form a person can paste.
+ */
+export async function decodeServerSetupQr(
+  width: number,
+  height: number,
+  luma: Uint8Array,
+): Promise<string> {
+  const value = await invoke<unknown>("sync_decode_server_qr", {
+    width,
+    height,
+    luma: Array.from(luma),
+  });
+  if (typeof value !== "string" || !value.startsWith("ganbaru-anchor:")) {
+    throw new Error("Invalid server setup QR response");
+  }
+  return value;
+}
+
+/**
+ * On a device that is not linked yet, joins the vault an anchor server runs with the setup code it
+ * printed. The server enrolls this device as an admin. A desktop copies the vault into a new
+ * folder; a phone replaces its vault, backing it up first unless it is the untouched starter vault.
+ * It rejects with a waiting message while the server is not the vault's anchor.
+ *
+ * @returns The validated outcome of the copy.
+ */
+export async function joinVaultThroughServer(code: string): Promise<VaultBootstrapOutcome> {
+  return parseBootstrapOutcome(await invoke<unknown>("sync_join_through_server", { code }));
+}
+
+/**
+ * On a new device, recovers the vault an anchor server runs with the setup code it printed and
+ * the recovery kit, which enrolls this device as an admin and copies the vault here the same way
+ * a join does.
  *
  * @returns The validated outcome of the copy.
  */

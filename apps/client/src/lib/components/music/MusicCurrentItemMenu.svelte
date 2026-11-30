@@ -13,6 +13,7 @@
     getMusicPlaylistSummaries,
   } from "$lib/api/music-library";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { musicErrorMessage } from "$lib/music/user-errors";
   import { notifyMusicLibraryChanged } from "$lib/music/library/events";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import { sortReviewPlaylists } from "$lib/music/review";
@@ -40,6 +41,8 @@
   let savedIds = $state<Set<string>>(new Set());
   let draftIds = $state<Set<string>>(new Set());
   let generation = 0;
+  /** The membership save still in flight, which a reopened menu waits for so it never reads memberships from before it. */
+  let pendingSave: Promise<void> | null = null;
 
   const queueIndex = $derived(player.currentQueueIndex);
   const itemId = $derived(queueIndex >= 0 ? player.activeQueueItemIds[queueIndex] ?? null : null);
@@ -88,6 +91,8 @@
     try {
       const now = Date.now();
       const summaries: MusicPlaylistSummary[] = [];
+      if (pendingSave) await pendingSave;
+      if (request !== generation) return;
       const matrix = await getMusicMembershipMatrix([targetItemId]);
       for (let offset = 0; ; offset += playlistPageSize) {
         const page = await getMusicPlaylistSummaries(now, offset, playlistPageSize);
@@ -99,7 +104,7 @@
       savedIds = new Set(matrix.map((entry) => entry.playlistId));
       draftIds = new Set(savedIds);
     } catch (cause) {
-      if (open && request === generation && itemId === targetItemId) error = cause instanceof Error ? cause.message : String(cause);
+      if (open && request === generation && itemId === targetItemId) error = musicErrorMessage(cause, t("music.errors.playlistsLoadFailed"));
     } finally {
       if (request === generation) loading = false;
     }
@@ -126,7 +131,14 @@
     draftIds = next;
   }
 
-  async function save(): Promise<void> {
+  function save(): Promise<void> {
+    const task = saveMemberships();
+    pendingSave = task;
+    void task.then(() => { if (pendingSave === task) pendingSave = null; });
+    return task;
+  }
+
+  async function saveMemberships(): Promise<void> {
     const targetItemId = itemId;
     if (!targetItemId || !changed || loading || saving) return;
     const addPlaylistIds = [...draftIds].filter((id) => !savedIds.has(id));
@@ -151,7 +163,7 @@
         trigger?.focus();
       }
     } catch (cause) {
-      if (open && request === generation && itemId === targetItemId) error = cause instanceof Error ? cause.message : String(cause);
+      if (open && request === generation && itemId === targetItemId) error = musicErrorMessage(cause, t("music.errors.membershipSaveFailed"));
       else console.error("Could not save playlists for the previous track", cause);
     } finally {
       saving = false;

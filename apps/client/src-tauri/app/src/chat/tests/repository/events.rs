@@ -41,7 +41,7 @@ fn event_append_updates_projection_sequence_and_revision_atomically() {
 }
 
 #[test]
-fn completed_activity_preserves_streamed_command_output() {
+fn completed_activity_preserves_streamed_output_title_and_metadata() {
     tauri::async_runtime::block_on(async {
         let pool = pool_with_thread().await;
         append_canonical_event(
@@ -55,7 +55,10 @@ fn completed_activity_preserves_streamed_command_output() {
                     status: ActivityStatus::Active,
                     title: Some("printf 4".to_string()),
                     detail: None,
-                    safe_metadata: None,
+                    safe_metadata: Some(VersionedJson {
+                        schema_version: 1,
+                        value: serde_json::json!({ "toolInput": { "command": "printf 4" } }),
+                    }),
                 }),
             ),
         )
@@ -77,7 +80,7 @@ fn completed_activity_preserves_streamed_command_output() {
                     item_id: "command-1".to_string(),
                     kind: CanonicalItemKind::CommandExecution,
                     status: ActivityStatus::Completed,
-                    title: Some("printf 4".to_string()),
+                    title: None,
                     detail: None,
                     safe_metadata: None,
                 }),
@@ -86,12 +89,18 @@ fn completed_activity_preserves_streamed_command_output() {
         .await
         .unwrap();
 
-        let detail: String =
-            sqlx::query_scalar("SELECT detail FROM chat_activities WHERE id = 'command-1'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let (detail, title, metadata): (String, String, String) = sqlx::query_as(
+            "SELECT detail, title, safe_metadata_data FROM chat_activities WHERE id = 'command-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(detail, "4\n");
+        assert_eq!(title, "printf 4");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&metadata).unwrap(),
+            serde_json::json!({ "toolInput": { "command": "printf 4" } })
+        );
     });
 }
 
@@ -510,5 +519,416 @@ fn colliding_provider_item_ids_never_change_another_threads_projections() {
                 .await
                 .unwrap();
         assert_ne!(foreign_preview.as_deref(), Some("Private reply"));
+    });
+}
+
+#[test]
+fn projections_skip_user_echoes_resolve_requests_and_reject_duplicate_events() {
+    use ganbaru_chat_contracts::events::RequestResolvedEvent;
+    use ganbaru_chat_contracts::models::RequestResolutionState;
+
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        append_canonical_event(
+            &pool,
+            canonical_request(
+                "event-turn-start",
+                Some("turn-1"),
+                CanonicalEvent::TurnStarted(TurnStartedEvent {
+                    provider_turn_id: None,
+                    state: ChatTurnState::Active,
+                    modes: TurnModeSnapshot {
+                        safety_mode: SafetyMode::AskForApproval,
+                        interaction_mode: InteractionMode::Build,
+                    },
+                    model_id: None,
+                    model_options: Vec::new(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        append_canonical_event(
+            &pool,
+            canonical_request(
+                "event-user-echo",
+                Some("turn-1"),
+                CanonicalEvent::ItemCompleted(ItemLifecycleEvent {
+                    item_id: "provider-user".to_string(),
+                    kind: CanonicalItemKind::UserMessage,
+                    status: ActivityStatus::Completed,
+                    title: None,
+                    detail: Some("Please continue".to_string()),
+                    safe_metadata: None,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        append_canonical_event(
+            &pool,
+            canonical_request(
+                "event-request-open",
+                Some("turn-1"),
+                CanonicalEvent::RequestOpened(RequestOpenedEvent {
+                    request_id: ProviderRequestId::new("request-1").unwrap(),
+                    kind: CanonicalRequestKind::CommandExecution,
+                    title: "Approve command".to_string(),
+                    detail: None,
+                    allowed_decisions: Vec::new(),
+                    safe_payload: VersionedJson {
+                        schema_version: 1,
+                        value: serde_json::json!({}),
+                    },
+                    subject: None,
+                    session_grants: Vec::new(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        append_canonical_event(
+            &pool,
+            canonical_request(
+                "event-request-resolve",
+                Some("turn-1"),
+                CanonicalEvent::RequestResolved(RequestResolvedEvent {
+                    request_id: ProviderRequestId::new("request-1").unwrap(),
+                    state: RequestResolutionState::Resolved,
+                    decision: None,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        append_canonical_event(&pool, content_event("event-text", "Once"))
+            .await
+            .unwrap();
+        assert!(
+            append_canonical_event(&pool, content_event("event-text", " again"))
+                .await
+                .is_err()
+        );
+
+        let echoes: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM chat_activities WHERE id = 'provider-user'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let user_messages: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM chat_messages WHERE id = 'provider-user'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((echoes, user_messages), (0, 0));
+        let request: (String, bool) = sqlx::query_as(
+            "SELECT resolution_state, resolved_at IS NOT NULL
+             FROM chat_pending_requests WHERE id = 'request-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(request, ("resolved".to_string(), true));
+        let text: String = sqlx::query_scalar(
+            "SELECT normalized_markdown FROM chat_messages WHERE id = 'assistant-message-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(text, "Once");
+        let last_sequence: i64 = sqlx::query_scalar(
+            "SELECT last_event_sequence FROM chat_threads WHERE id = 'thread-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(last_sequence, 5);
+    });
+}
+
+fn turn_started(event_id: &str, turn_id: &str) -> AppendCanonicalEventRequest {
+    canonical_request(
+        event_id,
+        Some(turn_id),
+        CanonicalEvent::TurnStarted(TurnStartedEvent {
+            provider_turn_id: None,
+            state: ChatTurnState::Active,
+            modes: TurnModeSnapshot {
+                safety_mode: SafetyMode::AskForApproval,
+                interaction_mode: InteractionMode::Build,
+            },
+            model_id: None,
+            model_options: Vec::new(),
+        }),
+    )
+}
+
+fn turn_completed(event_id: &str, turn_id: &str, stop_reason: &str) -> AppendCanonicalEventRequest {
+    canonical_request(
+        event_id,
+        Some(turn_id),
+        CanonicalEvent::TurnCompleted(TurnCompletedEvent {
+            state: ChatTurnState::Completed,
+            stop_reason: Some(stop_reason.to_string()),
+            usage: None,
+            changed_files: Vec::new(),
+        }),
+    )
+}
+
+async fn turn_row(pool: &sqlx::SqlitePool, turn_id: &str) -> (String, Option<String>) {
+    sqlx::query_as("SELECT state, stop_reason FROM chat_turns WHERE id = ?")
+        .bind(turn_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn thread_states(pool: &sqlx::SqlitePool) -> (String, Option<String>) {
+    sqlx::query_as("SELECT state, latest_turn_state FROM chat_threads WHERE id = 'thread-1'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn turn_started_replay_never_revives_a_settled_turn() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        append_canonical_event(&pool, turn_started("start-1", "turn-1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            thread_states(&pool).await,
+            ("active".to_string(), Some("active".to_string()))
+        );
+        append_canonical_event(&pool, turn_completed("complete-1", "turn-1", "done"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_started("start-again", "turn-1"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            turn_row(&pool, "turn-1").await,
+            ("completed".to_string(), Some("done".to_string()))
+        );
+        assert_eq!(
+            thread_states(&pool).await,
+            ("idle".to_string(), Some("completed".to_string()))
+        );
+    });
+}
+
+#[test]
+fn duplicate_turn_settlement_keeps_the_first_outcome() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        append_canonical_event(&pool, turn_started("start-1", "turn-1"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_completed("complete-1", "turn-1", "first"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_completed("complete-2", "turn-1", "second"))
+            .await
+            .unwrap();
+        append_canonical_event(
+            &pool,
+            canonical_request(
+                "abort-late",
+                Some("turn-1"),
+                CanonicalEvent::TurnAborted(TurnAbortedEvent {
+                    state: ChatTurnState::Interrupted,
+                    reason: "late".to_string(),
+                    recoverable: true,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            turn_row(&pool, "turn-1").await,
+            ("completed".to_string(), Some("first".to_string()))
+        );
+        assert_eq!(
+            thread_states(&pool).await,
+            ("idle".to_string(), Some("completed".to_string()))
+        );
+    });
+}
+
+#[test]
+fn late_settlement_of_an_older_turn_keeps_the_newer_turn_state() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        append_canonical_event(&pool, turn_started("start-1", "turn-1"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_completed("complete-1", "turn-1", "done"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_started("start-2", "turn-2"))
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_completed("complete-1-again", "turn-1", "done"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            thread_states(&pool).await,
+            ("active".to_string(), Some("active".to_string()))
+        );
+    });
+}
+
+#[test]
+fn turn_events_never_reopen_a_closed_thread() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        append_canonical_event(&pool, turn_started("start-1", "turn-1"))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE chat_threads SET state = 'closed' WHERE id = 'thread-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        append_canonical_event(&pool, turn_completed("complete-1", "turn-1", "done"))
+            .await
+            .unwrap();
+        assert_eq!(
+            thread_states(&pool).await,
+            ("closed".to_string(), Some("completed".to_string()))
+        );
+        append_canonical_event(&pool, turn_started("start-2", "turn-2"))
+            .await
+            .unwrap();
+        assert_eq!(
+            thread_states(&pool).await,
+            ("closed".to_string(), Some("active".to_string()))
+        );
+    });
+}
+
+#[test]
+fn stored_thread_state_rejects_archived() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        let error = sqlx::query("UPDATE chat_threads SET state = 'archived' WHERE id = 'thread-1'")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("archived_at"), "{error}");
+    });
+}
+
+#[test]
+fn persisted_turn_writer_applies_only_declared_transitions() {
+    use ganbaru_chat::repository::state_writes::{
+        StateWrite, StateWriteColumns, persist_turn_transition,
+    };
+    use ganbaru_chat::state::can_transition_turn;
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        let mut connection = pool.acquire().await.unwrap();
+        let mut ordinal = 0_i64;
+        for from in ChatTurnState::ALL {
+            for to in ChatTurnState::ALL {
+                let turn_id = format!("turn-{}-{}", from.as_str(), to.as_str());
+                sqlx::query(
+                    "INSERT INTO chat_turns
+                        (id, thread_id, ordinal, state, safety_mode, interaction_mode,
+                         created_at, updated_at)
+                     VALUES (?, 'thread-1', ?, ?, 'ask_for_approval', 'build', ?, ?)",
+                )
+                .bind(&turn_id)
+                .bind(ordinal)
+                .bind(from.as_str())
+                .bind(NOW)
+                .bind(NOW)
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+                ordinal += 1;
+                let outcome = persist_turn_transition(
+                    &mut connection,
+                    "thread-1",
+                    &turn_id,
+                    to,
+                    StateWriteColumns::default(),
+                )
+                .await
+                .unwrap();
+                let expected = if can_transition_turn(from, to) {
+                    StateWrite::Applied
+                } else if from == to {
+                    StateWrite::AlreadyInState
+                } else {
+                    StateWrite::Rejected { from }
+                };
+                assert_eq!(outcome, expected, "turn write {from:?} to {to:?}");
+                let stored: String =
+                    sqlx::query_scalar("SELECT state FROM chat_turns WHERE id = ?")
+                        .bind(&turn_id)
+                        .fetch_one(&mut *connection)
+                        .await
+                        .unwrap();
+                let landed = if outcome.is_applied() { to } else { from };
+                assert_eq!(stored, landed.as_str(), "stored {from:?} to {to:?}");
+            }
+        }
+        assert_eq!(
+            persist_turn_transition(
+                &mut connection,
+                "thread-other",
+                "turn-pending-active",
+                ChatTurnState::Active,
+                StateWriteColumns::default(),
+            )
+            .await
+            .unwrap(),
+            StateWrite::Missing
+        );
+    });
+}
+
+#[test]
+fn persisted_thread_writer_applies_only_declared_transitions() {
+    use ganbaru_chat::repository::state_writes::{StateWrite, persist_thread_state};
+    use ganbaru_chat::state::can_transition_thread;
+    use ganbaru_chat_contracts::models::ChatThreadState;
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        let mut connection = pool.acquire().await.unwrap();
+        for from in ChatThreadState::ALL
+            .into_iter()
+            .filter(|state| state.is_persisted())
+        {
+            for to in ChatThreadState::ALL {
+                sqlx::query("UPDATE chat_threads SET state = ? WHERE id = 'thread-1'")
+                    .bind(from.as_str())
+                    .execute(&mut *connection)
+                    .await
+                    .unwrap();
+                let outcome = persist_thread_state(&mut connection, "thread-1", to)
+                    .await
+                    .unwrap();
+                let expected = if can_transition_thread(from, to) {
+                    StateWrite::Applied
+                } else if from == to {
+                    StateWrite::AlreadyInState
+                } else {
+                    StateWrite::Rejected { from }
+                };
+                assert_eq!(outcome, expected, "thread write {from:?} to {to:?}");
+            }
+        }
+        assert_eq!(
+            persist_thread_state(&mut connection, "thread-missing", ChatThreadState::Idle)
+                .await
+                .unwrap(),
+            StateWrite::Missing
+        );
     });
 }

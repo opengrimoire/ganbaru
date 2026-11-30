@@ -19,7 +19,7 @@ const updatedAt = "2026-07-11T01:00:00.000Z";
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -55,7 +55,6 @@ function nestedFixture(): ProjectsSnapshot {
     groups: [
       { id: "group-b", name: "B", icon: "lucide:folder", orderKey: "2000", collapsed: false, createdAt, updatedAt },
       { id: "group-a", name: "A", icon: "lucide:folder", orderKey: "1000", collapsed: false, createdAt, updatedAt },
-      { id: "group-hidden", name: "Hidden", icon: "lucide:folder", orderKey: "0500", collapsed: false, hiddenAt: updatedAt, createdAt, updatedAt },
     ],
     projects: [
       project("project-b", "group-a", "archived", "0500"),
@@ -96,6 +95,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "tag-a", projectId: "project-a", name: "Alpha", orderKey: "1000", createdAt, updatedAt },
     ],
     taskTagLinks: [{ taskId: "task-parent", tagId: "tag-b", createdAt }],
+    taskAssignees: [],
     customFields: [
       { id: "field-b", projectId: "project-a", name: "Text", fieldType: "text", orderKey: "2000", icon: null, createdAt, updatedAt },
       { id: "field-a", projectId: "project-a", name: "Choice", fieldType: "select", orderKey: "1000", icon: null, createdAt, updatedAt },
@@ -148,7 +148,7 @@ function denseFixture(count = 2_000): ProjectsSnapshot {
     tasks: Array.from({ length: count }, (_, index) =>
       task(`dense-${index}`, "project-a", index % 2 === 0 ? "section-a" : "section-b", index % 3 === 0 ? "status-done" : "status-todo", index + 1)
     ),
-    checklistItems: [], taskTagLinks: [], customFieldValues: [], customFieldOptionValues: [],
+    checklistItems: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
     dependencies: [], eventLinks: [], taskChangeEvents: [],
   };
 }
@@ -218,7 +218,7 @@ function compareEverySelector(snapshot: ProjectsSnapshot): void {
   expect(ids(indexed.subtasksForTaskIncludingArchived(snapshot, taskId))).toEqual(ids(allSubtasks));
   expect(ids(indexed.projectsForGroup(snapshot, groupId))).toEqual(ids(projects.filter((value) => value.status === "active")));
   expect(ids(indexed.projectsForGroupIncludingInactive(snapshot, groupId))).toEqual(ids(projects));
-  expect(ids(indexed.visibleGroups(snapshot))).toEqual(ids(snapshot.groups.filter((value) => !value.hiddenAt && !value.archivedAt).sort(byOrder)));
+  expect(ids(indexed.visibleGroups(snapshot))).toEqual(ids([...snapshot.groups].sort(byOrder)));
   expect(indexed.defaultSection(snapshot, projectId)).toBe(activeSections[0]);
   expect(indexed.defaultStatus(snapshot, projectId)).toBe(statuses.find((value) => value.name.toLowerCase() === "to do") ?? statuses.find((value) => value.category === "not_started") ?? statuses[0]);
   expect(indexed.doneStatus(snapshot, projectId)).toBe(statuses.find((value) => value.terminal));

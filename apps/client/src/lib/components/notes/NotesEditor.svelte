@@ -24,7 +24,7 @@
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import Pencil from "@lucide/svelte/icons/pencil";
   import PencilLine from "@lucide/svelte/icons/pencil-line";
-  import Share2 from "@lucide/svelte/icons/share-2";
+  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import SmilePlus from "@lucide/svelte/icons/face-slightly-smiling-plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -95,7 +95,11 @@
   } from "$lib/notes/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import type { NotesEditorStore } from "$lib/stores/notes/editor-session.svelte";
-  import { provideNotesEditor } from "./editor-context";
+  import { provideNotesEditor, provideNotesPageAccess } from "./editor-context";
+  import { notesReadOnlyFence } from "./read-only-fence";
+  import { getNotesPageSharedRoots } from "$lib/api/notes";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
+  import { notesPageAccess, type NotesPageRootsState } from "$lib/notes/pages/page-access";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn } from "$lib/utils";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -107,6 +111,8 @@
   import NotesPeekModeIcon from "$lib/components/notes/pages/NotesPeekModeIcon.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
   import {
     loadNotesEditorPanel,
@@ -165,7 +171,9 @@
   let coverMenuOpen = $state(false);
   let coverPosition = $state<{ pageId: string; cover: Exclude<CoverValue, { type: "design" }>; focal: NotesCoverFocalPoint } | null>(null);
   let coverPositionSaving = $state(false);
-  let coverPositionError = $state<string | null>(null);
+  let coverPositionError = $state<NotesFailure | null>(null);
+  /** A Move to choice from the page menu that failed, for the page it was made on. */
+  let pageMoveFailure = $state.raw<{ pageId: string; failure: NotesFailure } | null>(null);
   let coverStatus = $state<"loading" | "ready" | "error">("loading");
   let repositionButton: HTMLButtonElement | null = $state(null);
   let coverBanner: HTMLDivElement | null = $state(null);
@@ -179,8 +187,6 @@
   let discussionsPanelOpen = $state(false);
   /** Page-scoped like the inline comment focus, so a reveal never lands on the next page. */
   let discussionsFocus = $state<(NotesDiscussionsPanelFocus & { pageId: string }) | null>(null);
-  let shareButton: HTMLButtonElement | null = $state(null);
-  let shareOpen = $state(false);
   let pageMenuOpen = $state(false);
   let moveMenuOpen = $state(false);
   let folderMoveMenuOpen = $state(false);
@@ -211,7 +217,41 @@
   let lastHandledTitleFocusRequestId = 0;
 
   const page = $derived(notes.loadedPage);
-  const fieldConflictCount = $derived(notesConflicts.read(page?.id)?.conflicts.length ?? 0);
+
+  const sharedScopes = getSharedScopes();
+  sharedScopes.start();
+  let pageRoots = $state.raw<NotesPageRootsState | null>(null);
+  let pageRootsToken = 0;
+
+  /**
+   * Reads the shared roots of `pageId`'s space under a new token. A refresh for the page already shown keeps its last
+   * answer until the new one lands, so a change elsewhere does not flash the page read-only.
+   */
+  function readPageRoots(pageId: string): void {
+    pageRootsToken += 1;
+    const token = pageRootsToken;
+    if (pageRoots?.pageId !== pageId || pageRoots.phase !== "ready") pageRoots = { phase: "loading", pageId, token };
+    void getNotesPageSharedRoots(pageId).then(
+      (roots) => {
+        if (token === pageRootsToken) pageRoots = { phase: "ready", pageId, roots };
+      },
+      (error: unknown) => {
+        if (token === pageRootsToken) pageRoots = { phase: "failed", pageId, failure: notesFailure(error, t("notes.pageAccessReadFailed")) };
+      },
+    );
+  }
+
+  $effect(() => {
+    const pageId = page?.id;
+    // A share, join, or change of access elsewhere can move the page into or out of a shared space.
+    void sharedScopes.roots;
+    if (pageId) untrack(() => readPageRoots(pageId));
+  });
+  const pageAccess = $derived(page
+    ? notesPageAccess(pageRoots, page.id, (chain, capability) => sharedScopes.can(chain, capability))
+    : { edit: false, comment: false });
+  provideNotesPageAccess(() => pageAccess);
+  const fieldConflictCount = $derived((notesConflicts.read(page?.id)?.conflicts.length ?? 0) + notesConflicts.settled(page?.id).length);
 
   $effect(() => {
     void notesConflicts.revision;
@@ -391,12 +431,6 @@
       };
       console.error(`load Notes ${kind} panel failed`, error);
     });
-  }
-
-  /** Toggle the share popover, loading its surface only on first use. */
-  function toggleSharePanel(): void {
-    shareOpen = !shareOpen;
-    if (shareOpen) requestEditorPanel("share");
   }
 
   function openIconPicker(kind: "action" | "icon", panelAnchor: HTMLElement | null = null): void {
@@ -701,8 +735,9 @@
       notes.clearPageTitleDraft(page.id);
       return;
     }
-    await notes.renamePage(page.id, title);
-    notes.clearPageTitleDraft(page.id);
+    const pageId = page.id;
+    await notes.renamePage(pageId, title);
+    notes.clearSavedPageTitleDraft(pageId, title);
   }
 
   function handleTitleInput(event: Event): void {
@@ -903,7 +938,7 @@
         void tick().then(() => repositionButton?.focus({ preventScroll: true }));
       }
     } catch (cause) {
-      if (coverPosition === draft) coverPositionError = t("notes.pageCoverSaveFailed", cause instanceof Error ? cause.message : String(cause));
+      if (coverPosition === draft) coverPositionError = notesFailure(cause, t("notes.pageCoverSaveFailed"));
       else console.error("Could not save Notes cover position", cause);
     } finally {
       if (!coverPosition || coverPosition === draft) coverPositionSaving = false;
@@ -947,7 +982,7 @@
 
   function notesIconAssetMetadata(asset: IconPickerAsset): NotesPageIconAssetMetadata {
     if (!asset.contentType || asset.byteSize === undefined || !asset.sha256) {
-      throw new Error(t("notes.pageIconUploadFailed"));
+      throw new LocalizedError(t("notes.pageIconUploadFailed"));
     }
     return {
       relativePath: asset.relativePath,
@@ -1006,20 +1041,32 @@
     closePageMenu();
   }
 
+  /** Runs a Move to choice and keeps its failure beside the title of the page it was for. */
+  async function runPageMove(pageId: string, move: () => Promise<unknown>): Promise<void> {
+    pageMoveFailure = null;
+    try {
+      await move();
+    } catch (error: unknown) {
+      pageMoveFailure = { pageId, failure: notesFailure(error, t("notes.navigationMoveFailed")) };
+    }
+  }
+
   function moveToTarget(targetKey: string): void {
     if (!page) return;
+    const pageId = page.id;
     const target = moveTargets.find((candidate) => candidate.key === targetKey);
     if (!target) return;
     closePageMenu();
-    void notes.movePage(page.id, target.parent);
+    void runPageMove(pageId, () => notes.movePage(pageId, target.parent));
   }
 
   function moveToFolderTarget(targetKey: string): void {
     if (!page) return;
+    const pageId = page.id;
     const target = folderMoveTargets.find((candidate) => candidate.key === targetKey);
     if (!target) return;
     closePageMenu();
-    void notes.movePageToFolder(page.id, target.folderId);
+    void runPageMove(pageId, () => notes.movePageToFolder(pageId, target.folderId));
   }
 
   function confirmArchivePage(): void {
@@ -1164,19 +1211,20 @@
     class="notes-editor-root relative flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden"
     data-mobile={mobileLayout || undefined}
   >
-    {#if notes.editorSaveError}
+    {#if notes.editorBanner.kind === "save-failed" || notes.editorBanner.kind === "reload-failed"}
       <Notice
         class="shrink-0 border-b border-border px-4 py-2 text-sm"
-        message={t("notes.editorSaveFailed", notes.editorSaveError)}
+        message={t(notes.editorBanner.kind === "save-failed" ? "notes.editorSaveFailed" : "notes.editorReloadFailed")}
+        copy={notes.editorBanner.error}
         onRetry={() => notes.retryEditorMutations()}
       />
-    {:else if notes.editorConflict}
+    {:else if notes.editorBanner.kind === "changed-elsewhere"}
       <Notice
         class="shrink-0 border-b border-border px-4 py-2 text-sm"
         role="status"
         message={t("notes.editorChangedElsewhere")}
         copy={false}
-        onDismiss={() => notes.dismissEditorConflict()}
+        onDismiss={() => notes.dismissEditorBanner()}
       />
     {/if}
     {#if page && (notes.blockConflicts.length > 0 || fieldConflictCount > 0)}
@@ -1190,7 +1238,9 @@
           pageId={page.id}
           properties={page.properties}
           blockOrder={notes.flatBlockOutlines.map((item) => item.outline.id)}
+          heldBlockIds={notes.blockConflicts.map((conflict) => conflict.blockId)}
           onResolved={() => notes.refreshAfterSync()}
+          onShowBlock={(blockId) => notes.focusBlock(blockId)}
         />
       </div>
     {/if}
@@ -1325,29 +1375,14 @@
         {#if discussionsButtonVisible && !isPeekMode}
           {@render discussionsTrigger()}
         {/if}
-        <button
-          bind:this={shareButton}
-          type="button"
-          class={actionButtonClass(shareOpen)}
-          aria-label={t("notes.share")}
-          data-app-tooltip={t("notes.share")}
-          aria-haspopup="dialog"
-          aria-expanded={shareOpen}
-          data-notes-share-button
-          onpointerenter={() => requestEditorPanel("share")}
-          onfocus={() => requestEditorPanel("share")}
-          onclick={toggleSharePanel}
-        >
-          <Share2 class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-        </button>
-        {#if shareOpen}
-          {#if panelLoadStates.share?.status === "ready" && panelLoadStates.share.component.kind === "share"}
-            {@const NotesSharePopover = panelLoadStates.share.component.component}
-            <NotesSharePopover anchor={shareButton} pageTitle={currentPageTitle} {mobileLayout} onClose={() => { shareOpen = false; }} />
-          {:else if panelLoadStates.share?.status === "failed"}
-            <Notice layout="floating" message={t("common.viewLoadFailed", t("notes.share"))} copy={false} onRetry={() => requestEditorPanel("share", true)} onDismiss={() => { shareOpen = false; }} />
-          {/if}
-        {/if}
+        <ShareEntry
+          scope={{ kind: "notes_page", rootKey: page.id }}
+          title={currentPageTitle}
+          {mobileLayout}
+          iconSize={16}
+          iconStrokeWidth={noteActionIconStrokeWidth}
+          buttonClass={actionButtonClass}
+        />
         <button
           type="button"
           class={actionButtonClass()}
@@ -1610,7 +1645,8 @@
     {#if notes.pageCreationError}
       <Notice
         class="shrink-0 border-b border-border px-3 py-2 text-[0.8rem]"
-        message={t("notes.pageCreationFailed", notes.pageCreationError)}
+        message={t(notes.pageCreationSaved ? "notes.pageCreationShowFailed" : "notes.pageCreationFailed")}
+        copy={notes.pageCreationError}
         onRetry={notes.retryPageCreation}
       />
     {/if}
@@ -1675,7 +1711,7 @@
         </div>
       {/if}
 
-      {#if coverPositionError}<Notice class="px-3 py-2 text-[0.8rem]" message={coverPositionError} />{/if}
+      {#if coverPositionError}<Notice class="px-3 py-2 text-[0.8rem]" message={coverPositionError.message} copy={coverPositionError.detail} />{/if}
 
       {#if coverMenuOpen}
         {#if panelLoadStates["cover-menu"]?.status === "ready" && panelLoadStates["cover-menu"].component.kind === "cover-menu"}
@@ -1705,7 +1741,7 @@
             "notes-page-title-actions -ml-1.5 flex min-h-8 flex-wrap items-center gap-1.5",
             isPeekMode && !page.cover && (discussionsButtonVisible ? "pr-36" : "pr-28"),
           )}>
-            {#if panelLoadStates["icon-picker"]?.status === "ready" && panelLoadStates["icon-picker"].component.kind === "icon-picker"}
+            {#if pageAccess.edit && panelLoadStates["icon-picker"]?.status === "ready" && panelLoadStates["icon-picker"].component.kind === "icon-picker"}
               {@const IconPicker = panelLoadStates["icon-picker"].component.component}
               <IconPicker
                 value={notesPageIconPickerValue(page.icon)}
@@ -1735,7 +1771,7 @@
                   </button>
                 {/snippet}
               </IconPicker>
-            {:else}
+            {:else if pageAccess.edit}
               <button
                 class="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.8rem] text-muted-foreground hover:bg-accent hover:text-foreground"
                 type="button"
@@ -1746,7 +1782,7 @@
                 <span class="truncate">{page.icon ? t("notes.changePageIcon") : t("notes.addPageIcon")}</span>
               </button>
             {/if}
-            {#if !page.cover}
+            {#if !page.cover && pageAccess.edit}
               <button
                 class="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.8rem] text-muted-foreground hover:bg-accent hover:text-foreground"
                 type="button"
@@ -1760,21 +1796,23 @@
                 <span class="truncate">{t("notes.addPageCover")}</span>
               </button>
             {/if}
-            <button
-              class="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.8rem] text-muted-foreground hover:bg-accent hover:text-foreground"
-              type="button"
-              aria-label={t("notes.addComment")}
-              aria-controls={inlineCommentsId}
-              onclick={revealInlineComments}
-            >
-              <MessageSquare class="size-3.5" />
-              <span class="truncate">{t("notes.addComment")}</span>
-            </button>
+            {#if pageAccess.comment}
+              <button
+                class="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.8rem] text-muted-foreground hover:bg-accent hover:text-foreground"
+                type="button"
+                aria-label={t("notes.addComment")}
+                aria-controls={inlineCommentsId}
+                onclick={revealInlineComments}
+              >
+                <MessageSquare class="size-3.5" />
+                <span class="truncate">{t("notes.addComment")}</span>
+              </button>
+            {/if}
           </div>
 
           {#if page.icon}
             <div class="mb-3 inline-flex">
-              {#if panelLoadStates["icon-picker"]?.status === "ready" && panelLoadStates["icon-picker"].component.kind === "icon-picker"}
+              {#if pageAccess.edit && panelLoadStates["icon-picker"]?.status === "ready" && panelLoadStates["icon-picker"].component.kind === "icon-picker"}
                 {@const IconPicker = panelLoadStates["icon-picker"].component.component}
                 <IconPicker
                   value={notesPageIconPickerValue(page.icon)}
@@ -1800,7 +1838,7 @@
                     </button>
                   {/snippet}
                 </IconPicker>
-              {:else}
+              {:else if pageAccess.edit}
                 <button
                   class="flex size-16 items-center justify-center rounded-md text-foreground hover:bg-accent"
                   type="button"
@@ -1811,6 +1849,11 @@
                   <NotesPageIcon icon={page.icon} size={48} class="shrink-0" />
                   <span class="sr-only">{pageIconLabel}</span>
                 </button>
+              {:else}
+                <span class="flex size-16 items-center justify-center text-foreground">
+                  <NotesPageIcon icon={page.icon} size={48} class="shrink-0" />
+                  <span class="sr-only">{pageIconLabel}</span>
+                </span>
               {/if}
             </div>
           {/if}
@@ -1821,12 +1864,31 @@
             aria-label={t("notes.titleInput")}
             bind:value={titleDraft}
             placeholder={t("notes.titlePlaceholder")}
+            readonly={!pageAccess.edit}
             oninput={handleTitleInput}
-            onkeydown={handleTitleKeydown}
+            onkeydown={(event) => {
+              if (pageAccess.edit) handleTitleKeydown(event);
+            }}
             onblur={() => {
-              void saveTitle();
+              if (pageAccess.edit) void saveTitle();
             }}
           />
+          {#if page && pageMoveFailure?.pageId === page.id}
+            <Notice
+              class="mt-2 text-sm"
+              message={pageMoveFailure.failure.message}
+              copy={pageMoveFailure.failure.detail}
+              onDismiss={() => { pageMoveFailure = null; }}
+            />
+          {/if}
+          {#if page && pageRoots?.pageId === page.id && pageRoots.phase === "failed"}
+            {@const failure = pageRoots.failure}
+            <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) readPageRoots(page.id); }} />
+          {:else if !pageAccess.edit && pageRoots?.phase === "ready"}
+            <p class="mt-2 text-[0.8rem] text-muted-foreground">
+              {pageAccess.comment ? t("notes.pageReadOnlyWithComments") : t("notes.pageReadOnly")}
+            </p>
+          {/if}
         </div>
 
         {#if page.parent.type === "data_source_id"}
@@ -1871,21 +1933,23 @@
           </div>
         {/if}
 
-        <NotesBlockList
-          items={notes.flatBlocks}
-          pageId={page.id}
-          {breadcrumbItems}
-          {tableOfContentsItems}
-          onSelectPage={(pageId) => {
-            void notes.openPageContextually(pageId).catch((error: unknown) => {
-              console.warn("Open Notes preview failed", error);
-            });
-          }}
-          onFocusBlock={(blockId, preventScroll) => {
-            notes.focusBlock(blockId, null, preventScroll);
-          }}
-          scrollViewport={blockScrollViewport}
-        />
+        <div class="contents" use:notesReadOnlyFence={() => pageAccess} data-notes-read-only={pageAccess.edit ? undefined : "true"}>
+          <NotesBlockList
+            items={notes.flatBlocks}
+            pageId={page.id}
+            {breadcrumbItems}
+            {tableOfContentsItems}
+            onSelectPage={(pageId) => {
+              void notes.openPageContextually(pageId).catch((error: unknown) => {
+                console.warn("Open Notes preview failed", error);
+              });
+            }}
+            onFocusBlock={(blockId, preventScroll) => {
+              notes.focusBlock(blockId, null, preventScroll);
+            }}
+            scrollViewport={blockScrollViewport}
+          />
+        </div>
       </div>
     </div>
     {#if discussionsPanelOpen}

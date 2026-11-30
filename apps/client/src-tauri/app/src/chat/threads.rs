@@ -25,9 +25,9 @@ use tauri_plugin_opener::OpenerExt;
 
 const PERMANENT_DELETE_CLEANUP_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 const PROVIDER_LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
-const THREAD_DELETE_STOP_TIMEOUT: Duration = Duration::from_secs(15);
+const THREAD_STOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Approval mode for a fork of an organizational thread, whose stored mode came from a
-/// teammate authorization rather than from the forking user.
+/// agent authorization rather than from the forking user.
 const DIRECT_FORK_SAFETY_MODE: &str = "ask_for_approval";
 
 #[derive(Clone, Debug, Deserialize)]
@@ -84,6 +84,34 @@ pub async fn chat_read_timeline_page(
         limit,
     )
     .await
+}
+
+/// Reads the timeline rows of a thread that changed after the change clock value `after_change`.
+#[tauri::command]
+pub async fn chat_read_timeline_since(
+    app: tauri::AppHandle,
+    db_url: String,
+    thread_id: ChatThreadId,
+    after_change: u64,
+    limit: u32,
+) -> ChatResult<ganbaru_chat_contracts::models::ChatTimelineDeltaRead> {
+    reads::read_timeline_since(
+        &chat_pool(app, db_url).await?,
+        &thread_id,
+        after_change,
+        limit,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_read_activity_detail(
+    app: tauri::AppHandle,
+    db_url: String,
+    thread_id: ChatThreadId,
+    activity_id: ganbaru_chat_contracts::models::ChatActivityId,
+) -> ChatResult<ganbaru_chat_contracts::models::ChatActivityDetailRead> {
+    reads::read_activity_detail(&chat_pool(app, db_url).await?, &thread_id, &activity_id).await
 }
 
 #[tauri::command]
@@ -515,7 +543,7 @@ pub async fn chat_delete_thread_permanently(
     let runtimes = app.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
     let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
     runtimes
-        .shutdown_thread_and_remove(&thread_id, THREAD_DELETE_STOP_TIMEOUT, &mutations)
+        .shutdown_thread_and_remove(&thread_id, THREAD_STOP_TIMEOUT, &mutations)
         .await?;
     let now = SystemTime::now();
     let cleanup = now
@@ -529,8 +557,6 @@ pub async fn chat_delete_thread_permanently(
         &timestamp(now)?,
     )
     .await?;
-    app.state::<super::terminal::ChatTerminalRegistry>()
-        .shutdown_thread(&thread_id)?;
     app.state::<super::internal_mcp::InternalMcpRegistry>()
         .stop_thread_endpoint(&thread_id)
         .await;
@@ -566,6 +592,14 @@ async fn set_thread_archived(
     .await?;
     let shell = reads::read_thread_shell(&pool, &thread_id).await?;
     if archived {
+        let runtimes = app.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
+        let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
+        runtimes
+            .shutdown_thread_and_remove(&thread_id, THREAD_STOP_TIMEOUT, &mutations)
+            .await?;
+        app.state::<super::internal_mcp::InternalMcpRegistry>()
+            .stop_thread_endpoint(&thread_id)
+            .await;
         synchronize_provider_lifecycle(
             &app,
             &pool,

@@ -1,0 +1,161 @@
+//! The relay step of a sync pass: one pass against the relay a space's server configuration
+//! names, how large an asset file it moves on the current network, and how its outcome is
+//! recorded in the sync status. The personal space records it in the status view; each shared
+//! space records it in its own space status.
+
+use super::host::SyncHost;
+use super::status::{RelayDeliveryView, SyncStatusView};
+use super::{RELAY_LOOPBACK, ServiceState, Session, acquire, blocking};
+use crate::assets::AssetStore;
+use crate::now_ms;
+use crate::quarantine::Quarantine;
+use crate::relay::{
+    METERED_MAX_ASSET_BYTES, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
+    RelayTarget, UNMETERED_MAX_ASSET_BYTES,
+};
+use crate::writer::ActiveWriter;
+use std::sync::Arc;
+
+/// The largest asset file a relay pass of `host` moves: large files only on a network the host
+/// does not report as metered.
+fn relay_asset_bound<H: SyncHost>(host: &H) -> u32 {
+    if host.relay_metered() {
+        METERED_MAX_ASSET_BYTES
+    } else {
+        UNMETERED_MAX_ASSET_BYTES
+    }
+}
+
+/// The relay status a pass `outcome` leaves. A failure stays a present relay status, which
+/// keeps the Android relay worker scheduled while the space names a relay. `previous` is the
+/// status of the pass before this one.
+fn relay_outcome(
+    outcome: Result<RelayPass, RelayError>,
+    previous: Option<&RelayDeliveryView>,
+) -> RelayDeliveryView {
+    let (now, clock) = match now_ms() {
+        Ok(now) => (now, None),
+        Err(error) => (0, Some(RelayError::from(error))),
+    };
+    match (outcome, clock) {
+        (Ok(pass), None) => {
+            if let Some(detail) = &pass.detail {
+                eprintln!("sync relay: {detail}");
+            }
+            RelayDeliveryView::of(&pass, now, previous)
+        }
+        (Err(error), _) | (Ok(_), Some(error)) => {
+            eprintln!("sync relay: {}", error.detail);
+            RelayDeliveryView::failed(error.problem, now, previous)
+        }
+    }
+}
+
+/// What one relay step of a space left.
+pub(super) struct RelayStep {
+    /// The relay status, `None` when the space names no relay.
+    pub(super) status: Option<RelayDeliveryView>,
+    /// Whether the relay holds more to move.
+    pub(super) more: bool,
+}
+
+/// Runs one relay pass of the session's space while its server configuration names a relay,
+/// with `writer`, the active writer of that space. Every relay fault, local or remote, is
+/// reported in the returned status rather than failing the pass, so LAN exchange continues and
+/// the relay status stays present while a relay is configured. `previous` is the status of the
+/// pass before this one.
+pub(super) async fn relay_step<H: SyncHost>(
+    session: &Session<'_, H>,
+    writer: &Option<ActiveWriter>,
+    previous: Option<&RelayDeliveryView>,
+) -> RelayStep {
+    let target = match relay_target(session).await {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            return RelayStep {
+                status: None,
+                more: false,
+            };
+        }
+        Err(error) => {
+            return RelayStep {
+                status: Some(relay_outcome(Err(error.into()), previous)),
+                more: false,
+            };
+        }
+    };
+    let outcome = run_relay(session, writer, &target).await;
+    let more = outcome.as_ref().is_ok_and(|pass| pass.more);
+    RelayStep {
+        status: Some(relay_outcome(outcome, previous)),
+        more,
+    }
+}
+
+impl ServiceState {
+    /// Runs the relay step of the personal space and records what it moved in `view`. Returns
+    /// whether the relay holds more to move.
+    pub(super) async fn relay_pass<H: SyncHost>(
+        &self,
+        session: &Session<'_, H>,
+        view: &mut SyncStatusView,
+    ) -> bool {
+        // `self.view` still holds the status the previous pass published.
+        let step = relay_step(session, &self.writer, self.view.relay.as_ref()).await;
+        view.relay = step.status;
+        step.more
+    }
+}
+
+/// The relay the selected chain names, `None` when the space has no relay.
+pub(super) async fn relay_target<H: SyncHost>(
+    session: &Session<'_, H>,
+) -> Result<Option<RelayTarget>, String> {
+    let mut conn = acquire(&session.pool).await?;
+    let authorization = session
+        .engine
+        .authorization(&mut conn, &session.ctx)
+        .await
+        .map_err(|error| format!("read sync authorization: {error}"))?;
+    Ok(authorization.as_ref().and_then(RelayTarget::of))
+}
+
+/// Prepares this installation's relay session of the session's space and runs one pass against
+/// `target`.
+async fn run_relay<H: SyncHost>(
+    session: &Session<'_, H>,
+    writer: &Option<ActiveWriter>,
+    target: &RelayTarget,
+) -> Result<RelayPass, RelayError> {
+    let holder = writer
+        .as_ref()
+        .and_then(ActiveWriter::space_keys)
+        .ok_or_else(|| {
+            RelayError::new(RelayProblem::NoKeys, "this device holds no space keys yet")
+        })?;
+    let vault_id = session.host.active_vault_id()?;
+    let admin = session.stored_admin_key().await?;
+    let path = session.files.quarantine_path();
+    let quarantine = blocking(move || Quarantine::load(&path)).await?;
+    let assets: Arc<dyn AssetStore> = session.host.asset_store(&vault_id)?;
+    let own_writers = writer
+        .as_ref()
+        .map(ActiveWriter::own_writers)
+        .unwrap_or_default();
+    let relay = RelaySession {
+        engine: &session.engine,
+        pool: &session.pool,
+        ctx: &session.ctx,
+        holder: holder.as_ref(),
+        admin: admin.as_ref(),
+        own_writers: &own_writers,
+        quarantined: quarantine.devices(),
+        assets: Some(&assets),
+        limits: RelayLimits {
+            max_bytes: crate::client::MAX_EXCHANGE_BYTES,
+            max_asset_bytes: relay_asset_bound(session.host),
+            loopback: RELAY_LOOPBACK,
+        },
+    };
+    relay.pass(target).await
+}

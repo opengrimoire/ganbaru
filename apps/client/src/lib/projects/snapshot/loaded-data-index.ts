@@ -16,6 +16,7 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskAssignee,
   ProjectTaskTagLink,
   ProjectViewPreference,
 } from "$lib/projects/types";
@@ -29,8 +30,10 @@ export interface ProjectLoadedDataIndex {
   readonly visibleGroups: readonly ProjectGroup[];
   readonly projectById: ReadonlyMap<string, Project>;
   readonly groupById: ReadonlyMap<string, ProjectGroup>;
-  readonly projectsByGroup: ReadonlyMap<string, readonly Project[]>;
-  readonly activeProjectsByGroup: ReadonlyMap<string, readonly Project[]>;
+  /** Projects by group id, with the projects outside every group under `null`. */
+  readonly projectsByGroup: ReadonlyMap<string | null, readonly Project[]>;
+  /** Active projects by group id, with the active projects outside every group under `null`. */
+  readonly activeProjectsByGroup: ReadonlyMap<string | null, readonly Project[]>;
   readonly sectionById: ReadonlyMap<string, ProjectSection>;
   readonly sectionsByProject: ReadonlyMap<string, readonly ProjectSection[]>;
   readonly activeSectionsByProject: ReadonlyMap<string, readonly ProjectSection[]>;
@@ -63,6 +66,8 @@ export interface ProjectLoadedDataIndex {
   readonly taskTagLinksByTask: ReadonlyMap<string, readonly ProjectTaskTagLink[]>;
   readonly taskTagLinkByKey: ReadonlyMap<string, ProjectTaskTagLink>;
   readonly tagsByTask: ReadonlyMap<string, readonly ProjectTag[]>;
+  /** Assignees by task, in the order they were assigned. */
+  readonly taskAssigneesByTask: ReadonlyMap<string, readonly ProjectTaskAssignee[]>;
   unlinkedTagsForTask(task: ProjectTask): readonly ProjectTag[];
   readonly customFieldById: ReadonlyMap<string, ProjectCustomField>;
   readonly customFieldsByProject: ReadonlyMap<string, readonly ProjectCustomField[]>;
@@ -125,8 +130,8 @@ export function projectPairKey(first: string, second: string): string {
 export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLoadedDataIndex {
   const projectById = new Map(source.projects.map((project) => [project.id, project]));
   const groupById = new Map(source.groups.map((group) => [group.id, group]));
-  const projectsByGroup = new Map<string, Project[]>();
-  const activeProjectsByGroup = new Map<string, Project[]>();
+  const projectsByGroup = new Map<string | null, Project[]>();
+  const activeProjectsByGroup = new Map<string | null, Project[]>();
   for (const project of source.projects) {
     append(projectsByGroup, project.groupId, project);
     if (project.status === "active") append(activeProjectsByGroup, project.groupId, project);
@@ -134,9 +139,7 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
   sortGroups(projectsByGroup, sortByOrder);
   sortGroups(activeProjectsByGroup, sortByOrder);
   const activeProjects = source.projects.filter((project) => project.status === "active").sort(sortByOrder);
-  const visibleGroups = source.groups
-    .filter((group) => !group.hiddenAt && !group.archivedAt)
-    .sort(sortByOrder);
+  const visibleGroups = [...source.groups].sort(sortByOrder);
 
   const sectionById = new Map<string, ProjectSection>();
   const sectionsByProject = new Map<string, ProjectSection[]>();
@@ -254,6 +257,12 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
   for (const link of source.taskTagLinks) {
     taskTagLinkByKey.set(projectPairKey(link.taskId, link.tagId), link);
     append(taskTagLinksByTask, link.taskId, link);
+  }
+  const taskAssigneesByTask = new Map<string, ProjectTaskAssignee[]>();
+  for (const assignee of source.taskAssignees) append(taskAssigneesByTask, assignee.taskId, assignee);
+  for (const assignees of taskAssigneesByTask.values()) {
+    assignees.sort((left, right) =>
+      left.createdAt.localeCompare(right.createdAt) || left.personId.localeCompare(right.personId));
   }
   const tagsByTask = new Map<string, ProjectTag[]>();
   for (const [taskId, links] of taskTagLinksByTask) {
@@ -395,6 +404,7 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     taskTagLinkByKey,
     tagsByTask,
     unlinkedTagsForTask: readUnlinkedTagsForTask,
+    taskAssigneesByTask,
     customFieldById,
     customFieldsByProject,
     customFieldByProjectAndName,

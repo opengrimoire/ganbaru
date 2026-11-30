@@ -1,4 +1,5 @@
-use sqlx::SqlitePool;
+use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
@@ -36,8 +37,10 @@ fn resolved_project_id(
         .iter()
         .filter(|project| project.status == "active")
         .min_by(|left, right| {
-            left.order_key
-                .cmp(&right.order_key)
+            right
+                .placed
+                .cmp(&left.placed)
+                .then_with(|| left.order_key.cmp(&right.order_key))
                 .then_with(|| left.id.cmp(&right.id))
         })
         .or_else(|| projects.first())
@@ -54,9 +57,9 @@ async fn load_projects_workspace(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project groups: {e}"))?;
-    let projects = sqlx::query_as::<_, ProjectRow>(
-        "SELECT * FROM projects ORDER BY group_id ASC, order_key ASC, id ASC",
-    )
+    let projects = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+        "{PROJECT_ROW_SELECT} {PROJECT_ROW_ORDER}"
+    )))
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load projects: {e}"))?;
@@ -116,6 +119,7 @@ async fn load_projects_core_snapshot(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_assignees: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -154,6 +158,7 @@ pub async fn load_optional_data(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_assignees: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -188,6 +193,18 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project task tag links: {e}"))?;
+            result.task_assignees = sqlx::query_as::<_, ProjectTaskAssigneeRow>(
+                "SELECT project_task_assignees.task_id, project_task_assignees.person_id,
+                        project_task_assignees.created_at
+                 FROM project_task_assignees
+                 JOIN project_tasks ON project_tasks.id = project_task_assignees.task_id
+                 WHERE project_tasks.project_id = ?
+                 ORDER BY project_task_assignees.created_at ASC, project_task_assignees.person_id ASC",
+            )
+            .bind(project_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("load project task assignees: {e}"))?;
             result.dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
                 "SELECT project_task_dependencies.*
                  FROM project_task_dependencies

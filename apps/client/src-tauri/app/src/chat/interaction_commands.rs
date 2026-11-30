@@ -8,9 +8,9 @@ use ganbaru_chat_contracts::events::{
     AccountStatusEvent, RateLimitStatusEvent, ThreadUsageUpdatedEvent,
 };
 use ganbaru_chat_contracts::models::{
-    ChatAttachmentId, ChatCommandId, ChatPromptCatalogEntry, ChatResult, ChatThreadId,
-    DriverOperationReceipt, McpStatusRead, ProjectWorkingFolderId, ProviderCapabilities,
-    ProviderInstanceId, ProviderSessionState, UtcTimestamp, VersionedJson,
+    ChatAttachmentId, ChatCommandId, ChatPromptCatalogEntry, ChatRememberableApprovalRead,
+    ChatResult, ChatThreadId, DriverOperationReceipt, McpStatusRead, ProjectWorkingFolderId,
+    ProviderCapabilities, ProviderInstanceId, ProviderSessionState, UtcTimestamp, VersionedJson,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -20,28 +20,10 @@ pub use ganbaru_chat::composer::workspace_mentions::ProjectWorkingFolderPathPage
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImportChatImageRequest {
-    pub attachment_id: ChatAttachmentId,
-    pub working_folder_id: ProjectWorkingFolderId,
-    pub display_name: String,
-    pub bytes: Vec<u8>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PickChatImagesRequest {
     pub working_folder_id: ProjectWorkingFolderId,
     pub attachment_ids: Vec<ChatAttachmentId>,
     pub title: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportChatTextSnippetRequest {
-    pub working_folder_id: ProjectWorkingFolderId,
-    pub attachment_id: ChatAttachmentId,
-    pub display_name: String,
-    pub text: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -65,6 +47,9 @@ pub struct ChatPendingRequestRead {
     pub safe_display: VersionedJson,
     pub allowed_decisions: VersionedJson,
     pub opened_at: UtcTimestamp,
+    /// The rule an "Allow and don't ask again" choice would record, absent when the request
+    /// cannot be remembered.
+    pub rememberable: Option<ChatRememberableApprovalRead>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -90,7 +75,8 @@ pub struct ChatInteractionStateRead {
     pub session_state: ProviderSessionState,
     pub active_turn_id: Option<String>,
     pub capabilities: ProviderCapabilities,
-    pub pending_request: Option<ChatPendingRequestRead>,
+    /// Open requests of the thread, oldest first.
+    pub pending_requests: Vec<ChatPendingRequestRead>,
     pub queued_followup: Option<ChatQueuedFollowupRead>,
     pub usage: Option<ThreadUsageUpdatedEvent>,
     pub account_status: Option<AccountStatusEvent>,
@@ -121,49 +107,12 @@ pub struct ChatUserInputDraftRead {
 }
 
 #[tauri::command]
-pub async fn chat_import_image(
-    app: tauri::AppHandle,
-    db_url: String,
-    request: ImportChatImageRequest,
-) -> ChatResult<attachments::ChatAttachmentRead> {
-    interaction::import_image(app, db_url, request).await
-}
-
-#[tauri::command]
 pub async fn chat_pick_images(
     app: tauri::AppHandle,
     db_url: String,
     request: PickChatImagesRequest,
 ) -> ChatResult<Vec<attachments::ChatAttachmentRead>> {
     interaction::pick_images(app, db_url, request).await
-}
-
-#[tauri::command]
-pub async fn chat_attachment_data_url(
-    app: tauri::AppHandle,
-    db_url: String,
-    attachment_id: ChatAttachmentId,
-) -> ChatResult<String> {
-    interaction::attachment_data_url(app, db_url, attachment_id).await
-}
-
-#[tauri::command]
-pub async fn chat_read_attachments(
-    app: tauri::AppHandle,
-    db_url: String,
-    working_folder_id: ProjectWorkingFolderId,
-    attachment_ids: Vec<ChatAttachmentId>,
-) -> ChatResult<Vec<attachments::ChatAttachmentRead>> {
-    interaction::read_attachments(app, db_url, working_folder_id, attachment_ids).await
-}
-
-#[tauri::command]
-pub async fn chat_import_text_snippet(
-    app: tauri::AppHandle,
-    db_url: String,
-    request: ImportChatTextSnippetRequest,
-) -> ChatResult<attachments::ChatAttachmentRead> {
-    interaction::import_text_snippet(app, db_url, request).await
 }
 
 #[tauri::command]

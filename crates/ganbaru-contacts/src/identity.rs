@@ -1,5 +1,6 @@
 //! Ed25519 person keys and signature verification.
 
+use crate::encryption::PersonEncryptionKeyPair;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::rand::SecureRandom;
@@ -16,6 +17,16 @@ pub const PUBLIC_KEY_TEXT_LENGTH: usize = 43;
 
 const CONTACT_ID_PREFIX: &str = "person:";
 const CONTACT_ID_DIGEST_CHARS: usize = 32;
+
+/// Whether a value has the shape of a contact id: the prefix and a base64url digest.
+pub fn is_contact_id(value: &str) -> bool {
+    value.strip_prefix(CONTACT_ID_PREFIX).is_some_and(|digest| {
+        digest.len() == CONTACT_ID_DIGEST_CHARS
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    })
+}
 
 /// Ed25519 y coordinates of the points whose order divides 8, little endian with the sign bit
 /// clear: 0, 1, the two order-8 values, `p - 1`, and the non-canonical `p` and `p + 1`, which
@@ -152,7 +163,13 @@ impl fmt::Debug for PersonPublicKey {
 }
 
 /// A person's Ed25519 signing key.
-pub struct PersonKeyPair(Ed25519KeyPair);
+pub struct PersonKeyPair {
+    signing: Ed25519KeyPair,
+    encryption: PersonEncryptionKeyPair,
+}
+
+/// Offset of the 32-byte seed in the PKCS#8 documents `ring` writes and reads.
+const PKCS8_SEED_RANGE: std::ops::Range<usize> = 16..48;
 
 impl PersonKeyPair {
     /// Generates a fresh key, returning its PKCS#8 encoding for storage.
@@ -164,32 +181,53 @@ impl PersonKeyPair {
         Ok((document.as_ref().to_vec(), pair))
     }
 
-    /// Restores a key from its PKCS#8 encoding.
+    /// Restores a key from its PKCS#8 encoding. The seed read from the document must reproduce
+    /// the key `ring` parsed, so a layout that moves the seed fails instead of deriving the
+    /// encryption key from other bytes.
     pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self, SignatureError> {
-        Ed25519KeyPair::from_pkcs8(pkcs8)
-            .map(Self)
-            .map_err(|_| SignatureError::InvalidKey)
+        let signing = Ed25519KeyPair::from_pkcs8(pkcs8).map_err(|_| SignatureError::InvalidKey)?;
+        let seed = pkcs8
+            .get(PKCS8_SEED_RANGE)
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+            .map(zeroize::Zeroizing::new)
+            .ok_or(SignatureError::InvalidKey)?;
+        let restored = Self::from_seed(&seed)?;
+        if restored.signing.public_key().as_ref() != signing.public_key().as_ref() {
+            return Err(SignatureError::InvalidKey);
+        }
+        Ok(restored)
     }
 
     /// Derives a key from a 32-byte secret seed. The seed must come from a secure random source,
     /// except in reproducible test vectors.
     pub fn from_seed(seed: &[u8; 32]) -> Result<Self, SignatureError> {
-        Ed25519KeyPair::from_seed_unchecked(seed)
-            .map(Self)
-            .map_err(|_| SignatureError::InvalidKey)
+        let signing =
+            Ed25519KeyPair::from_seed_unchecked(seed).map_err(|_| SignatureError::InvalidKey)?;
+        let encryption =
+            PersonEncryptionKeyPair::derive(seed).map_err(|_| SignatureError::InvalidKey)?;
+        Ok(Self {
+            signing,
+            encryption,
+        })
     }
 
     /// Public half of the key.
     pub fn public_key(&self) -> PersonPublicKey {
         let mut bytes = [0u8; PUBLIC_KEY_BYTES];
-        bytes.copy_from_slice(self.0.public_key().as_ref());
+        bytes.copy_from_slice(self.signing.public_key().as_ref());
         PersonPublicKey(bytes)
+    }
+
+    /// The encryption key pair derived from this key. Every copy of the person key derives the
+    /// same pair.
+    pub fn encryption_key_pair(&self) -> &PersonEncryptionKeyPair {
+        &self.encryption
     }
 
     /// Signs a payload.
     pub fn sign(&self, payload: &[u8]) -> [u8; SIGNATURE_BYTES] {
         let mut signature = [0u8; SIGNATURE_BYTES];
-        signature.copy_from_slice(self.0.sign(payload).as_ref());
+        signature.copy_from_slice(self.signing.sign(payload).as_ref());
         signature
     }
 }

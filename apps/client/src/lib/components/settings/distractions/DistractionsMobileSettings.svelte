@@ -18,6 +18,13 @@
     type DistractionsMobileAppSelection,
   } from "./DistractionsMobileAppSelector.svelte";
   import DistractionsRuleList from "./DistractionsRuleList.svelte";
+  import {
+    failAsyncRequest,
+    idleAsyncResource,
+    resolveAsyncRequest,
+    startAsyncRequest,
+    type AsyncResource,
+  } from "$lib/utils/async-resource";
 
   type ConfigurationToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
   type AccessTarget = "usage" | "accessibility";
@@ -27,9 +34,13 @@
 
   const distractions = getDistractions();
   const { t } = getLocalization();
-  let status = $state<MobileDistractionsAccessStatus | null>(null);
-  let loadingStatus = $state(true);
-  let statusError = $state(false);
+  /** Android access status; focus and visibility both refresh it on return, so only the newest read settles. */
+  let statusResource = $state.raw<AsyncResource<MobileDistractionsAccessStatus | null>>(idleAsyncResource(null));
+  /** Whether opening an Android settings screen failed since the last status refresh started. */
+  let openFailed = $state(false);
+  const status = $derived(statusResource.data);
+  const loadingStatus = $derived(status === null && statusResource.status !== "failed");
+  const statusError = $derived(statusResource.status === "failed" || openFailed);
   let pickerOpen = $state(false);
   let disclosure = $state<"accessibility" | null>(null);
   let pendingAction = $state<PendingAction | null>(null);
@@ -42,14 +53,15 @@
   })));
 
   async function refreshStatus(): Promise<void> {
+    openFailed = false;
+    const started = startAsyncRequest(statusResource);
+    statusResource = started.resource;
     try {
-      status = await mobileDistractionsAccessStatus();
-      statusError = false;
+      const next = await mobileDistractionsAccessStatus();
+      statusResource = resolveAsyncRequest(statusResource, started.token, next);
     } catch (error) {
       console.warn("Android Distractions access status failed", error);
-      statusError = true;
-    } finally {
-      loadingStatus = false;
+      statusResource = failAsyncRequest(statusResource, started.token, "unavailable");
     }
   }
 
@@ -72,7 +84,7 @@
       }
     } catch (error) {
       console.warn("Android Distractions settings failed", error);
-      statusError = true;
+      openFailed = true;
     }
   }
 
@@ -186,7 +198,7 @@
     onScheduleChange={requestConfigurationChange}
   />
 
-  <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+  <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
   <section class="flex flex-col gap-3">
     <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.appBlocking")}</h2>
@@ -196,14 +208,14 @@
           <div class="text-[0.866667rem] text-foreground">{t("settings.distractions.mobile.usageAccess")}</div>
           <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.usageAccessDescription")}</div>
         </div>
-        <button type="button" onclick={() => reviewAccess("usage")} class="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[0.8rem] font-medium text-primary-foreground hover:bg-primary/90">{t("mobile.focusOnboarding.review")}</button>
+        <button type="button" onclick={() => reviewAccess("usage")} class="h-(--control-height) shrink-0 rounded-md bg-primary px-2.5 text-[0.8rem] font-medium text-primary-foreground hover:bg-primary/90">{t("mobile.focusOnboarding.review")}</button>
       </div>
       <div class="flex items-center justify-between gap-4 px-1 py-1">
         <div class="min-w-0 flex-1">
           <div class="text-[0.866667rem] text-foreground">{t("settings.distractions.mobile.appBlocking")}</div>
           <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.appBlockingDescription")}</div>
         </div>
-        <button type="button" onclick={() => reviewAccess("accessibility")} class="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[0.8rem] font-medium text-primary-foreground hover:bg-primary/90">{t("mobile.focusOnboarding.review")}</button>
+        <button type="button" onclick={() => reviewAccess("accessibility")} class="h-(--control-height) shrink-0 rounded-md bg-primary px-2.5 text-[0.8rem] font-medium text-primary-foreground hover:bg-primary/90">{t("mobile.focusOnboarding.review")}</button>
       </div>
     </div>
     {#if loadingStatus}
@@ -218,7 +230,7 @@
   </section>
 
   <fieldset disabled={!distractions.mobileEnabled} class={cn("m-0 flex min-w-0 flex-col gap-4 border-0 p-0", !distractions.mobileEnabled && "opacity-50")}>
-    <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.blocklist")}</h2>
       <DistractionsRuleList

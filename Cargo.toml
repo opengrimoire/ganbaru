@@ -9,8 +9,10 @@ members = [
   "crates/ganbaru-chat-contracts",
   "crates/ganbaru-chat-providers",
   "crates/ganbaru-civil-time",
+  "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
   "crates/ganbaru-distractions",
+  "crates/ganbaru-distractions-authority",
   "crates/ganbaru-handoff",
   "crates/ganbaru-image-metadata",
   "crates/ganbaru-linking-firewall",
@@ -28,10 +30,11 @@ members = [
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
   "crates/ganbaru-quick-notes",
+  "crates/ganbaru-sandbox",
   "crates/ganbaru-sync",
   "crates/ganbaru-sync-contracts",
   "crates/ganbaru-sync-replica",
-  "crates/ganbaru-sync-relay",
+  "crates/ganbaru-server",
   "crates/ganbaru-themes",
   "crates/ganbaru-working-folders",
 ]
@@ -52,7 +55,7 @@ collapsible_if = "allow"
 
 [workspace.dependencies]
 agent-client-protocol = "2.0.0"
-ammonia = "4.1.7"
+ammonia = "4.1.9"
 axum = "0.8.8"
 base64 = "0.22.1"
 block2 = "0.6.2"
@@ -69,6 +72,7 @@ ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
 ganbaru-db = { path = "crates/ganbaru-db" }
 ganbaru-distractions = { path = "crates/ganbaru-distractions" }
+ganbaru-distractions-authority = { path = "crates/ganbaru-distractions-authority" }
 ganbaru-handoff = { path = "crates/ganbaru-handoff" }
 ganbaru-image-metadata = { path = "crates/ganbaru-image-metadata" }
 ganbaru-mobile-documents = { path = "crates/ganbaru-mobile-documents" }
@@ -80,14 +84,18 @@ ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
+# The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
+# dev-dependencies only, and the crate refuses to compile it in a release build.
+ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }
 ganbaru-quick-notes = { path = "crates/ganbaru-quick-notes" }
+ganbaru-sandbox = { path = "crates/ganbaru-sandbox" }
 ganbaru-sync = { path = "crates/ganbaru-sync" }
 ganbaru-sync-contracts = { path = "crates/ganbaru-sync-contracts" }
 ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
-ganbaru-sync-relay = { path = "crates/ganbaru-sync-relay" }
+ganbaru-server = { path = "crates/ganbaru-server" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
 gtk = "0.18"
@@ -103,6 +111,7 @@ jiff = { version = "0.2.37", default-features = false, features = [
   "tzdb-bundle-platform",
 ] }
 keyring = "4.1.5"
+landlock = "=0.4.7"
 libc = "0.2"
 libsqlite3-sys = { version = "0.37", default-features = false }
 mdns-sd = { version = "=0.21.6", default-features = false }
@@ -142,7 +151,7 @@ portable-pty = "0.9.0"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"] }
 ring = "0.17"
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
-rmcp = { version = "3.0.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.9.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rodio = { version = "0.22.2", default-features = false, features = [
   "playback",
   "symphonia-flac",
@@ -155,31 +164,34 @@ rodio = { version = "0.22.2", default-features = false, features = [
   "symphonia-wav",
   "symphonia-pcm",
 ] }
-rustix = { version = "1.1.4", default-features = false, features = ["std", "process", "fs"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 rustls = { version = "0.23.45", default-features = false, features = ["ring"] }
 qrcode = { version = "0.14.1", default-features = false }
 quircs = "0.10.3"
+seccompiler = "=0.5.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
 socket2 = "0.6.4"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite-bundled", "sqlite-deserialize", "runtime-tokio", "macros", "migrate", "json"] }
-tauri = { version = "~2.11.1" }
-tauri-build = { version = "~2.6.1", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-opener = "2.5.4"
-tauri-plugin-notification = "2.3.3"
-tauri-plugin-single-instance = "2.4.2"
-tauri-plugin-updater = { version = "2.10.1", default-features = false, features = ["rustls-tls"] }
+tauri = { version = "~2.12.5" }
+tauri-build = { version = "~2.7.4", features = [] }
+tauri-plugin-dialog = "2.8.3"
+tauri-plugin-fs = "2.7.1"
+tauri-plugin-opener = "2.7.2"
+tauri-plugin-notification = "2.7.0"
+tauri-plugin-single-instance = "2.5.4"
+tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1.48", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring"] }
+toml_edit = { version = "0.25.12", default-features = false, features = ["parse", "display"] }
 url = "2.5.8"
 wayland-client = "0.31.14"
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 webkit2gtk = "2.0.2"
-webview2-com = "0.38.2"
-windows = { version = "0.61", features = [
+webview2-com = "0.39.1"
+windows-registry = "0.6.1"
+windows = { version = "0.62", features = [
   "Foundation",
   "Media",
   "Win32_Foundation",

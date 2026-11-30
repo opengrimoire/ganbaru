@@ -44,6 +44,39 @@ fn archive_and_restore_include_descendants_absent_from_the_selection() {
 }
 
 #[test]
+fn a_field_edit_without_an_archive_value_keeps_an_archived_task_archived() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        apply_task_bulk(&pool, &archive_request()).await.unwrap();
+        let archived: ProjectTaskRow =
+            sqlx::query_as("SELECT * FROM project_tasks WHERE id = 'task-a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let edit: ProjectTaskUpdate = serde_json::from_value(serde_json::json!({
+            "id": archived.id,
+            "sectionId": archived.section_id,
+            "statusId": archived.status_id,
+            "parentTaskId": archived.parent_task_id,
+            "title": "Renamed",
+            "description": archived.description,
+            "priority": archived.priority,
+            "taskType": archived.task_type,
+            "milestone": archived.milestone != 0,
+        }))
+        .unwrap();
+
+        let mutation = crate::task_commands::update_task(&pool, edit)
+            .await
+            .unwrap();
+
+        assert_eq!(mutation.tasks[0].title, "Renamed");
+        assert_eq!(mutation.tasks[0].archived_at, archived.archived_at);
+    });
+}
+
+#[test]
 fn a_late_descendant_failure_rolls_back_rows_history_and_receipt() {
     block_on(async {
         let pool = migrated_memory_pool().await;
@@ -161,7 +194,7 @@ fn missing_duplicate_and_cross_project_selections_never_partially_apply() {
                 .contains("duplicate")
         );
         sqlx::raw_sql(
-            "INSERT INTO projects (id, group_id, name, icon, order_key) VALUES ('project-b', 'group-a', 'Other', 'lucide:folder', 'a2');
+            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Other', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2');
              INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('section-b', 'project-b', 'Other', 'a0');
              INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('status-b', 'project-b', 'Other', 'not_started', 'a0');
              INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key)

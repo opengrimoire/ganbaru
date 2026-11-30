@@ -2,13 +2,13 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getConfigKey, setConfigKey } from "$lib/vault/config";
 import { formatNumber } from "$lib/i18n/formatters";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { userErrorMessage } from "$lib/i18n/user-errors";
 import {
   DEFAULT_AUTO_UPDATE_NOTIFICATIONS,
   type AutomaticUpdateCheckKind,
   type AvailableUpdate,
   type UpdateDownloadEvent,
   type UpdateInstallContext,
-  errorText,
   parseAvailableUpdate,
   parseStoredUpdateCheckAt,
   parseUpdateDownloadEvent,
@@ -234,9 +234,13 @@ class UpdateManagerStore {
 
   async installUpdate(): Promise<void> {
     if (!this.pendingUpdate || this.status !== "available") return;
-    const context = await this.loadInstallContext();
-    if (!context.selfUpdater) return;
+    // The install claims the offer before any await, so a second press finds it taken.
     this.status = "downloading";
+    const context = await this.loadInstallContext();
+    if (!context.selfUpdater) {
+      this.status = "available";
+      return;
+    }
     this.errorMessage = null;
     this.downloadedBytes = 0;
     this.contentLength = null;
@@ -251,7 +255,8 @@ class UpdateManagerStore {
       void invoke("restart_app");
     } catch (error: unknown) {
       this.status = "error";
-      this.errorMessage = errorText(error);
+      console.warn("Update install failed:", error);
+      this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
     }
   }
 

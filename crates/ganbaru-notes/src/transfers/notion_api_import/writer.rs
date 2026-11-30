@@ -11,12 +11,23 @@ use crate::transfers::notion_api_import::convert::{
 use crate::validation::{
     plain_text_from_payload, validate_block_payload, validate_comment_rich_text,
 };
-use crate::{assets, data_sources, search, writes};
+use crate::{assets, creator_keys, data_sources, search, writes};
 use serde_json::{Value, json};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use std::collections::{HashMap, HashSet};
 
 const NOTION_SOURCE_PROVIDER: &str = "notion";
+
+/// Who an imported Notion comment names as its author.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotionCommentAuthors {
+    /// The Notion user who wrote the comment, for pages only the importing person reads.
+    #[default]
+    Source,
+    /// The importing person, for pages of a shared space, where a foreign author would let one
+    /// member write comments in someone else's name.
+    Importer,
+}
 
 pub(crate) async fn create_imported_notion_page(
     pool: &SqlitePool,
@@ -161,6 +172,7 @@ pub(crate) async fn import_comments(
     source_workspace_id: Option<&str>,
     comments: &[Value],
     keep_external_file_references: bool,
+    authors: NotionCommentAuthors,
     diagnostics: &mut Vec<NoteNotionApiImportDiagnosticDto>,
 ) -> Result<i64, String> {
     if comments.is_empty() {
@@ -172,6 +184,11 @@ pub(crate) async fn import_comments(
         .begin()
         .await
         .map_err(|e| format!("begin Notion comments import: {e}"))?;
+    let local_person_id = crate::local_user::current_local_user_tx(&mut tx).await?.id;
+    let importer = match authors {
+        NotionCommentAuthors::Source => None,
+        NotionCommentAuthors::Importer => Some(local_person_id.clone()),
+    };
     let mut reserved_ids = HashSet::new();
     let mut discussion_map: HashMap<String, String> = HashMap::new();
     let mut imported = 0;
@@ -187,7 +204,12 @@ pub(crate) async fn import_comments(
         let thread_id = if let Some(thread_id) = discussion_map.get(source_discussion_id) {
             thread_id.clone()
         } else {
-            let thread_id = writes::new_note_id(&mut tx, &mut reserved_ids).await?;
+            // The importer creates the thread whoever wrote its comments in Notion.
+            let thread_id = creator_keys::mint(
+                creator_keys::THREAD_KEY_PREFIX,
+                &local_person_id,
+                &writes::new_note_id(&mut tx, &mut reserved_ids).await?,
+            )?;
             insert_imported_comment_thread(
                 &mut tx,
                 &thread_id,
@@ -217,17 +239,18 @@ pub(crate) async fn import_comments(
             diagnostics,
             source_comment_id,
         );
-        let comment_id = writes::new_note_id(&mut tx, &mut reserved_ids).await?;
+        let comment_unique = writes::new_note_id(&mut tx, &mut reserved_ids).await?;
         insert_imported_comment(
             &mut tx,
             ImportedNotionComment {
-                comment_id: &comment_id,
+                comment_unique: &comment_unique,
                 thread_id: &thread_id,
                 raw_comment: comment,
                 rich_text: &rich_text,
                 attachments: &attachments,
                 source_comment_id,
                 source_workspace_id,
+                importer: importer.as_deref(),
             },
         )
         .await?;
@@ -260,13 +283,16 @@ struct CommentParent {
 }
 
 struct ImportedNotionComment<'a> {
-    comment_id: &'a str,
+    /// The unique part of the comment key, which commits to the comment's author.
+    comment_unique: &'a str,
     thread_id: &'a str,
     raw_comment: &'a Value,
     rich_text: &'a [Value],
     attachments: &'a [Value],
     source_comment_id: &'a str,
     source_workspace_id: Option<&'a str>,
+    /// The importing person's ID when imported comments name the importer as their author.
+    importer: Option<&'a str>,
 }
 
 async fn load_imported_database_block(
@@ -587,18 +613,29 @@ async fn insert_imported_comment(
     comment: ImportedNotionComment<'_>,
 ) -> Result<(), String> {
     let plain_text = crate::validation::rich_text_items_plain_text(comment.rich_text);
-    let created_by = comment
-        .raw_comment
-        .get("created_by")
-        .and_then(Value::as_object)
-        .and_then(|user| user.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or("notion-user");
-    let display_name = comment
-        .raw_comment
-        .get("display_name")
-        .cloned()
-        .unwrap_or_else(|| json!({ "type": "user", "resolved_name": created_by }));
+    let (created_by, display_name) = match comment.importer {
+        Some(importer) => (importer, None),
+        None => {
+            let created_by = comment
+                .raw_comment
+                .get("created_by")
+                .and_then(Value::as_object)
+                .and_then(|user| user.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("notion-user");
+            let display_name = comment
+                .raw_comment
+                .get("display_name")
+                .cloned()
+                .unwrap_or_else(|| json!({ "type": "user", "resolved_name": created_by }));
+            (created_by, Some(display_name.to_string()))
+        }
+    };
+    let comment_id = creator_keys::mint(
+        creator_keys::COMMENT_KEY_PREFIX,
+        created_by,
+        comment.comment_unique,
+    )?;
     sqlx::query(
         "INSERT INTO notes_comments (
             id,
@@ -615,12 +652,12 @@ async fn insert_imported_comment(
          )
          VALUES (?, ?, ?, ?, ?, ?, ?, 'notion', ?, ?, ?)",
     )
-    .bind(comment.comment_id)
+    .bind(&comment_id)
     .bind(comment.thread_id)
     .bind(Value::Array(comment.rich_text.to_vec()).to_string())
     .bind(plain_text)
     .bind(created_by)
-    .bind(display_name.to_string())
+    .bind(display_name)
     .bind(Value::Array(comment.attachments.to_vec()).to_string())
     .bind(comment.source_comment_id)
     .bind(comment.source_workspace_id)

@@ -77,8 +77,6 @@ pub const ASSET_CLASS_NAMES: &[&str] = &[
     FILES_CLASS.name,
 ];
 
-/// `notes_local_users`.
-pub const LOCAL_USERS_TABLE: TableId = TableId(288);
 /// `notes_folders`.
 pub const FOLDERS_TABLE: TableId = TableId(289);
 /// `notes_pages`.
@@ -150,14 +148,10 @@ pub const MAX_TEMPLATE_BLOCKS: usize = 1_024;
 pub const MAX_FOLDER_DEPTH: u8 = 64;
 /// Greatest database row hierarchy depth, as Notes checks it.
 pub const MAX_ROW_DEPTH: u8 = 32;
-
-/// Local user field groups.
-pub mod local_user_group {
-    use super::{GroupId, group_id};
-
-    /// `created_time`.
-    pub const CREATED: GroupId = group_id(0);
-}
+/// Greatest block nesting depth, as Notes checks it.
+pub const MAX_BLOCK_DEPTH: u8 = 64;
+/// Greatest page nesting depth through blocks, databases, and data sources, as Notes checks it.
+pub const MAX_PAGE_DEPTH: u8 = 64;
 
 /// Folder field groups.
 pub mod folder_group {
@@ -594,7 +588,7 @@ const LAST_EDITED_TIME: ColumnSpec = timestamp("last_edited_time");
 
 /// A table keyed by `id` that the Notes adapter checks; each table overrides what it declares.
 const BASE: TableSpec = TableSpec {
-    id: LOCAL_USERS_TABLE,
+    id: FOLDERS_TABLE,
     name: "",
     key_column: "id",
     groups: &[],
@@ -618,20 +612,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
-};
-
-/// `notes_local_users`.
-pub const LOCAL_USERS: TableSpec = TableSpec {
-    id: LOCAL_USERS_TABLE,
-    name: "notes_local_users",
-    groups: &[group(
-        local_user_group::CREATED,
-        "created",
-        MergeKind::Immutable,
-        &[CREATED_TIME],
-        &[],
-    )],
-    ..BASE
+    creator_bound: false,
 };
 
 /// `notes_folders`.
@@ -762,6 +743,10 @@ pub const PAGES: TableSpec = TableSpec {
             &["folder_id", "child_block_id", "parent_data_source_id"],
             page_group::PLACEMENT,
         ),
+        within(
+            &["in_trash", "trashed_time", "trash_owner"],
+            page_group::LIFECYCLE,
+        ),
     ],
     tree: Some(TreeSpec {
         parent_group: page_group::ROW_PARENT,
@@ -806,7 +791,7 @@ pub const ALIASES: TableSpec = TableSpec {
         ),
         updated(alias_group::UPDATED),
     ],
-    resolutions: &[Resolution::DuplicateRepair {
+    resolutions: &[Resolution::SpaceUnique {
         columns: &["normalized_alias"],
         collation: Collation::Binary,
     }],
@@ -1416,6 +1401,7 @@ pub const THREADS: TableSpec = TableSpec {
             thread_group::STATUS,
         ),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1492,6 +1478,7 @@ pub const COMMENTS: TableSpec = TableSpec {
         ),
         updated(comment_group::UPDATED),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1542,7 +1529,7 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             "content",
             &[
                 row_key("block_id"),
-                row_key("created_by"),
+                text("created_by", MAX_NAME_CHARS),
                 optional_text("display_name", MAX_TEXT_CHARS),
                 offset("range_start", 0),
                 offset("range_end", 1),
@@ -1552,10 +1539,11 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
                 text("suffix_text", MAX_CONTEXT_CHARS),
                 CREATED_TIME,
             ],
-            &[
-                reference_column("block_id", BLOCKS_TABLE, OnDelete::Cascade),
-                reference_column("created_by", LOCAL_USERS_TABLE, OnDelete::Cascade),
-            ],
+            &[reference_column(
+                "block_id",
+                BLOCKS_TABLE,
+                OnDelete::Cascade,
+            )],
         ),
         group(
             suggestion_group::STATUS,
@@ -1564,14 +1552,11 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             &[
                 text("status", MAX_NAME_CHARS),
                 optional_timestamp("accepted_at"),
-                optional_row_key("accepted_by"),
+                optional_text("accepted_by", MAX_NAME_CHARS),
                 optional_timestamp("rejected_at"),
-                optional_row_key("rejected_by"),
+                optional_text("rejected_by", MAX_NAME_CHARS),
             ],
-            &[
-                reference_column("accepted_by", LOCAL_USERS_TABLE, OnDelete::SetNull),
-                reference_column("rejected_by", LOCAL_USERS_TABLE, OnDelete::SetNull),
-            ],
+            &[],
         ),
         updated(suggestion_group::UPDATED),
     ],
@@ -1589,6 +1574,7 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             suggestion_group::STATUS,
         ),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1692,7 +1678,6 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         last: 351,
     },
     tables: &[
-        LOCAL_USERS,
         FOLDERS,
         PAGES,
         BLOCKS,

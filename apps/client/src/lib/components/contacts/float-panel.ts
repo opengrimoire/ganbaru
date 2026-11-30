@@ -17,6 +17,11 @@ export interface FloatPanelParams {
    * before they reach elements, so element key handlers inside the panel never run.
    */
   onKeydown?: (event: KeyboardEvent) => void;
+  /**
+   * Lets the panel close something of its own, such as a row menu or an inline editor, before Escape clears a search
+   * field or dismisses the panel. Returns true when it handled the key.
+   */
+  onEscape?: () => boolean;
 }
 
 /**
@@ -66,6 +71,10 @@ export const floatPanel: Action<HTMLElement, FloatPanelParams> = (node, params) 
     const target = event.target;
     if (target instanceof Node && !node.contains(target)) return;
     if (node.querySelector("[data-app-floating-surface]")) return;
+    if (current.onEscape?.()) {
+      event.preventDefault();
+      return;
+    }
     if (target instanceof HTMLInputElement && target.type === "search" && target.value) {
       event.preventDefault();
       target.value = "";

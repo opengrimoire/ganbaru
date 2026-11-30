@@ -36,8 +36,7 @@ pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, icon, order_key)
-         VALUES ('project-a', 'group-a', 'Project A', 'lucide:folder', 'a1')",
+        "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Project A', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
     )
     .execute(pool)
     .await
@@ -72,6 +71,50 @@ pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     }
 }
 
+/// Moves a task of the project graph fixture into a done status, which completes it.
+pub(super) async fn complete_fixture_task(pool: &SqlitePool, task_id: &str, completed_at: &str) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO project_statuses (id, project_id, name, category, order_key, terminal)
+         VALUES ('status-done', 'project-a', 'Done', 'done', 'a9', 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE project_tasks SET status_id = 'status-done', completed_at = ? WHERE id = ?",
+    )
+    .bind(completed_at)
+    .bind(task_id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Records `project_id` as the root of a shared space, binding (`pending`) or bound (`active`).
+pub(super) async fn share_project_fixture(pool: &SqlitePool, project_id: &str, state: &str) {
+    sqlx::raw_sql(
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0);
+         INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (x'0123456789abcdef0123456789abcdef', 'vault', 'shared',
+                 (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 0);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_scopes (scope_kind, root_key, space_id, state, bound_revision)
+         VALUES ('project', ?, x'0123456789abcdef0123456789abcdef', ?,
+                 CASE ? WHEN 'active' THEN 1 END)",
+    )
+    .bind(project_id)
+    .bind(state)
+    .bind(state)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     ProjectTaskUpdate {
         id: task.id.clone(),
@@ -92,7 +135,6 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
         start_time: task.start_time.clone(),
         start_reminder_minutes: task.start_reminder_minutes,
         target_end_date: task.target_end_date.clone(),
-        archived_at: task.archived_at.clone(),
         blocker_reason: task.blocker_reason.clone(),
         milestone: task.milestone != 0,
         change_reason: None,
@@ -100,10 +142,12 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     }
 }
 
+mod assignees;
 mod conversion;
 mod custom_fields;
 mod dependency_cascade;
 mod emojis;
+mod placement;
 mod project_lifecycle;
 mod project_working_folders;
 mod relationships;
@@ -112,6 +156,8 @@ mod routine;
 mod structure;
 mod sync_keys;
 mod task_bulk;
+mod task_completion;
+mod task_copy;
 mod task_lifecycle;
 mod task_reminders;
 mod task_summaries;

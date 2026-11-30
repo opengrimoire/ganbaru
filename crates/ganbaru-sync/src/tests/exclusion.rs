@@ -21,7 +21,7 @@ use super::replica::{
 };
 use crate::acknowledge::ACKNOWLEDGEMENT_INTERVAL_MS;
 use crate::domains::themes::PALETTE_SIZE;
-use crate::manifest::vault::chat::{PARTICIPANTS_TABLE, PROFILES_TABLE};
+use crate::manifest::vault::chat::PARTICIPANTS_TABLE;
 use crate::manifest::vault::contacts::{CARD_KEY, CARD_TABLE, CONTACTS_TABLE};
 use crate::manifest::vault::distractions::{
     HOST_RULE_KEY_PREFIX, HOST_RULES_TABLE, SETTINGS_KEY, SETTINGS_TABLE, host_group,
@@ -601,9 +601,6 @@ fn title_write(row: &str, field: Field) -> Change {
 async fn refused_changes(removed: &mut Replica) -> Vec<(&'static str, Change)> {
     let mut refused_key = sealed_create(removed, CARD_TABLE, CARD_KEY).await;
     refused_key.row = RowKey::new("x").unwrap();
-    let mut builtin_claim =
-        sealed_create(removed, PROFILES_TABLE, "access-profile:read-only").await;
-    builtin_claim.row = RowKey::new("access-profile:aaa").unwrap();
     vec![
         ("row key", refused_key),
         ("column value", title_write("note-kept", Field::Integer(1))),
@@ -622,7 +619,6 @@ async fn refused_changes(removed: &mut Replica) -> Vec<(&'static str, Change)> {
             "immutable group write",
             immutable_write(removed, "note-kept").await,
         ),
-        ("built-in profile identity", builtin_claim),
     ]
 }
 
@@ -893,12 +889,12 @@ fn a_late_operation_of_a_newer_manifest_stays_listed_and_restores() {
     });
 }
 
-/// SQL creating a teammate participant with no revisions.
+/// SQL creating an agent participant with no revisions.
 fn participant(id: &str) -> String {
     format!(
         "INSERT INTO chat_participants
             (id, participant_kind, display_name, created_at, updated_at)
-         VALUES ({}, 'ai_teammate', 'Late', '{CREATED_AT}', '{CREATED_AT}');",
+         VALUES ({}, 'ai_agent', 'Late', '{CREATED_AT}', '{CREATED_AT}');",
         quoted(id),
     )
 }
@@ -2408,6 +2404,64 @@ fn a_lifted_exclusion_settles_versions_that_saw_a_fast_clock_like_causal_order()
             );
         }
         assert_eq!(causal.dump().await, lifted.dump().await);
+    });
+}
+
+/// A lifted exclusion classifies its operations again from their envelopes, so the signed header
+/// fields a hold left out of the log row, as a hold for a newer manifest does until an update
+/// can read the operation, are written the way a replica storing them fresh writes them.
+#[test]
+fn a_lifted_exclusion_writes_the_header_fields_of_a_fresh_store() {
+    block_on(async {
+        let mut space = superseded(231).await;
+        edit(&mut space.member, &note(HELD_NOTE, "Late", 1)).await;
+        space
+            .hub
+            .sequence(remove_entry(&space.member.device_id))
+            .await
+            .unwrap()
+            .unwrap();
+        let member_ops = space.member.own_ops().await;
+        let chain = space.contender.own_ops().await;
+
+        let mut fresh = Replica::new(3, 231).await;
+        fresh.pull(&mut space.hub).await;
+        take(&mut fresh, &chain).await;
+        take(&mut fresh, &member_ops).await;
+
+        let mut lifted = Replica::new(3, 231).await;
+        lifted.pull(&mut space.hub).await;
+        take(&mut lifted, &member_ops).await;
+        let writer = space.member.writer();
+        let excluded = lifted
+            .count(&format!(
+                "SELECT count(*) FROM sync_ops
+                 WHERE writer_id = x'{}' AND excluded_revision IS NOT NULL",
+                writer.to_hex()
+            ))
+            .await;
+        assert!(excluded > 0, "the removal excludes the late operations");
+        lifted
+            .exec(&format!(
+                "UPDATE sync_ops SET authorization_revision = 0, group_continues = 0
+                 WHERE writer_id = x'{}' AND excluded_revision IS NOT NULL",
+                writer.to_hex()
+            ))
+            .await;
+        take(&mut lifted, &chain).await;
+
+        assert_eq!(
+            lifted
+                .count(&format!(
+                    "SELECT count(*) FROM sync_ops
+                     WHERE writer_id = x'{}' AND excluded_revision IS NOT NULL",
+                    writer.to_hex()
+                ))
+                .await,
+            0,
+            "the reselected chain lifts the exclusion"
+        );
+        assert_eq!(fresh.dump().await, lifted.dump().await);
     });
 }
 

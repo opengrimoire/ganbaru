@@ -71,6 +71,11 @@ impl SpaceKeys {
         self.opened.lock().ok()?.get(&epoch).cloned()
     }
 
+    /// The device encryption key a checkpoint for this installation is sealed to.
+    pub fn encryption(&self) -> &EncryptionKeyPair {
+        &self.encryption
+    }
+
     /// The newest epoch whose key this installation opened.
     pub fn newest_epoch(&self) -> Option<u32> {
         self.opened.lock().ok()?.keys().next_back().copied()

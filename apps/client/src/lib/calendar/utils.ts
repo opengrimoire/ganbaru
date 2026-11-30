@@ -8,6 +8,7 @@ import type {
 import { Temporal } from "@js-temporal/polyfill";
 import { FALLBACK_COLOR_INDEX, PALETTE_SIZE } from "./types";
 import { blendHex } from "$lib/color/math";
+import { capitalizeLabel } from "$lib/i18n/formatters";
 import {
   DEFAULT_CALENDAR_TIME_FORMAT,
   type CalendarTimeFormat,
@@ -309,7 +310,8 @@ export function durationMinutes(start: string, end: string): number {
   return Math.max(0, (e.getTime() - s.getTime()) / 60000);
 }
 
-function parseClockTime(value: string): { hour: number; minute: number } | undefined {
+/** Parses an `HH:MM` clock time, optionally after a date and a space, into its hour and minute. */
+export function parseClockTime(value: string): { hour: number; minute: number } | undefined {
   const timePart = value.includes(" ") ? value.split(" ")[1] : value;
   const match = timePart.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (!match) return undefined;
@@ -369,10 +371,18 @@ export function formatMonthYear(
   locale?: string | readonly string[],
   month: "long" | "short" = "long",
 ): string {
-  return date.toLocaleDateString(locale, { month, year: "numeric" });
+  return capitalizeLabel(date.toLocaleDateString(locale, { month, year: "numeric" }), locale);
 }
 
 export type DayNameFormat = "long" | "short" | "narrow" | "none";
+
+/** The widest day name a day column header of `width` pixels can show next to the day number. */
+export function dayNameFormatForWidth(width: number): DayNameFormat {
+  if (width >= 110) return "long";
+  if (width >= 60) return "short";
+  if (width >= 36) return "narrow";
+  return "none";
+}
 
 export function formatDayName(
   date: Date,
@@ -380,7 +390,7 @@ export function formatDayName(
   locale?: string | readonly string[],
 ): string {
   if (format === "none") return "";
-  return date.toLocaleDateString(locale, { weekday: format });
+  return capitalizeLabel(date.toLocaleDateString(locale, { weekday: format }), locale);
 }
 
 // Timezone helpers
@@ -617,6 +627,12 @@ interface EventWithRange {
 /** Minimum event duration in minutes that maps to MIN_EVENT_HEIGHT at default zoom. */
 const MIN_EVENT_MINUTES = (MIN_EVENT_HEIGHT / 67) * 60;
 
+/**
+ * Share of a day column's event area, in percent, that events leave free on the right so a new event can still be
+ * drawn there.
+ */
+export const CALENDAR_EVENT_RIGHT_GUTTER_PCT = 12;
+
 export function layoutEventsForDay(
   events: CalendarEvent[],
   dateStr?: string,
@@ -690,8 +706,7 @@ export function layoutEventsForDay(
     }
 
     const totalColumns = columns.length;
-    const RIGHT_GUTTER_PCT = 12;
-    const usable = 100 - RIGHT_GUTTER_PCT;
+    const usable = 100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT;
 
     for (let colIdx = 0; colIdx < columns.length; colIdx++) {
       for (const item of columns[colIdx]) {

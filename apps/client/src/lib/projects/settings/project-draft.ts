@@ -1,5 +1,5 @@
 import type { EventColor } from "$lib/calendar/types";
-import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
+import { DEFAULT_POMODORO_PRESET_KEY, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 import {
   PROJECT_DEFAULT_CUSTOM_POMODORO,
   projectCustomPomodoroFromDefaults,
@@ -13,6 +13,7 @@ import {
 import {
   DEFAULT_PROJECT_ICON,
   type Project,
+  type ProjectLifecycleChange,
   type ProjectLifecycleStatus,
   type ProjectUpdate,
 } from "$lib/projects/types";
@@ -23,9 +24,10 @@ import {
 } from "$lib/stores/preference-options";
 import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 
+/** `group_unavailable` means the chosen group disappeared; no group at all is a valid choice. */
 export type ProjectDraftError =
   | "name_required"
-  | "group_required"
+  | "group_unavailable"
   | "invalid_duration";
 
 export type ProjectDraftResult<T> =
@@ -33,10 +35,13 @@ export type ProjectDraftResult<T> =
   | { ok: false; error: ProjectDraftError };
 
 export interface ProjectDraft {
-  groupId: string;
+  /** The chosen group, or `null` to keep the project outside every group. */
+  groupId: string | null;
   name: string;
   icon: string;
   status: ProjectLifecycleStatus;
+  /** The status the draft was opened with, which a status change expects the project still has. */
+  openedStatus: ProjectLifecycleStatus;
   color: EventColor | undefined;
   defaultEventName: string;
   defaultEventTimeMode: ProjectDefaultEventTimeMode;
@@ -62,16 +67,17 @@ export interface ProjectDraftUpdateInput {
 
 export function emptyProjectDraft(): ProjectDraft {
   return {
-    groupId: "",
+    groupId: null,
     name: "",
     icon: DEFAULT_PROJECT_ICON,
     status: "active",
+    openedStatus: "active",
     color: undefined,
     defaultEventName: "",
     defaultEventTimeMode: "timed",
     defaultEventDurationMinutes: "60",
     defaultPomodoroMode: "preset",
-    defaultPomodoroPresetKey: "adaptive",
+    defaultPomodoroPresetKey: DEFAULT_POMODORO_PRESET_KEY,
     defaultPomodoroFocusMinutes: PROJECT_DEFAULT_CUSTOM_POMODORO.focusDurationMinutes,
     defaultPomodoroShortBreakMinutes: PROJECT_DEFAULT_CUSTOM_POMODORO.shortBreakMinutes,
     defaultPomodoroLongBreakMinutes: PROJECT_DEFAULT_CUSTOM_POMODORO.longBreakMinutes,
@@ -91,12 +97,13 @@ export function projectDraftFromProject(project: Project): ProjectDraft {
     name: project.name,
     icon: project.icon,
     status: project.status,
+    openedStatus: project.status,
     color: project.color,
     defaultEventName: project.defaultEventName ?? "",
     defaultEventTimeMode: project.defaultEventTimeMode,
     defaultEventDurationMinutes: String(project.defaultEventDurationMinutes ?? ""),
     defaultPomodoroMode: project.defaultPomodoroMode,
-    defaultPomodoroPresetKey: project.defaultPomodoroPresetKey ?? "adaptive",
+    defaultPomodoroPresetKey: project.defaultPomodoroPresetKey ?? DEFAULT_POMODORO_PRESET_KEY,
     defaultPomodoroFocusMinutes: customPomodoro.focusDurationMinutes,
     defaultPomodoroShortBreakMinutes: customPomodoro.shortBreakMinutes,
     defaultPomodoroLongBreakMinutes: customPomodoro.longBreakMinutes,
@@ -117,7 +124,7 @@ export function projectDraftDirty(
     && (draft.name !== project.name || draft.groupId !== project.groupId);
   return identityDirty
     || draft.icon !== project.icon
-    || draft.status !== project.status
+    || draft.status !== draft.openedStatus
     || draft.color !== project.color
     || draft.defaultEventName !== (project.defaultEventName ?? "")
     || draft.defaultEventTimeMode !== project.defaultEventTimeMode
@@ -128,6 +135,16 @@ export function projectDraftDirty(
     || draft.breakPlaylistId !== (project.breakPlaylistId ?? "");
 }
 
+/**
+ * The lifecycle move a saved draft asks for, or `null` when its status is the one it was opened
+ * with. The move expects the opened status, so a status another window changed meanwhile is
+ * refused instead of overwritten.
+ */
+export function projectLifecycleChangeFromDraft(projectId: string, draft: ProjectDraft): ProjectLifecycleChange | null {
+  if (draft.status === draft.openedStatus) return null;
+  return { projectId, expected: draft.openedStatus, next: draft.status };
+}
+
 export function projectUpdateFromDraft(
   input: ProjectDraftUpdateInput,
 ): ProjectDraftResult<ProjectUpdate> {
@@ -135,7 +152,7 @@ export function projectUpdateFromDraft(
   const name = identityLocked ? input.project.name : input.draft.name.trim();
   const groupId = identityLocked ? input.project.groupId : input.draft.groupId;
   if (!name) return { ok: false, error: "name_required" };
-  if (!input.visibleGroupIds.has(groupId)) return { ok: false, error: "group_required" };
+  if (groupId !== null && !input.visibleGroupIds.has(groupId)) return { ok: false, error: "group_unavailable" };
   const duration = projectSettingsProjectDurationFromDraft(input.draft);
   if (!duration.ok) return duration;
   const defaultPomodoroCustom = projectSettingsProjectPomodoroCustomDraft(input.draft);
@@ -148,7 +165,6 @@ export function projectUpdateFromDraft(
       icon: input.draft.icon,
       color: input.draft.color ?? null,
       placement: groupId === input.project.groupId ? undefined : { kind: "end" },
-      status: input.draft.status,
       defaultEventName: normalizeOptionalText(input.draft.defaultEventName),
       defaultEventTimeMode: input.draft.defaultEventTimeMode,
       defaultEventDurationMinutes: duration.value,
@@ -185,7 +201,7 @@ function projectSettingsProjectPomodoroDraftDirty(
 ): boolean {
   if (draft.defaultPomodoroMode !== project.defaultPomodoroMode) return true;
   if (draft.defaultPomodoroMode === "preset") {
-    return draft.defaultPomodoroPresetKey !== (project.defaultPomodoroPresetKey ?? "adaptive");
+    return draft.defaultPomodoroPresetKey !== (project.defaultPomodoroPresetKey ?? DEFAULT_POMODORO_PRESET_KEY);
   }
   if (draft.defaultPomodoroMode === "custom") {
     const customPomodoro = projectCustomPomodoroFromDefaults(project);

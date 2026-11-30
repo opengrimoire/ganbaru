@@ -5,6 +5,10 @@
 //! through an exporter, so the relay learns which epoch a connection holds and nothing about the
 //! device. Every byte field travels as base64url and every list is bounded, so a frame is checked
 //! completely before any of its fields is decoded.
+//!
+//! A relay may also hold person mailboxes. Anyone who knows a mailbox id may deposit one sealed
+//! message into it before any authentication; the owner proves the mailbox owner key, bound to
+//! the TLS session through the same exporter, to read, acknowledge, and remove what it holds.
 
 use super::{Frame, SyncSeq, is_base64url};
 use base64::Engine;
@@ -12,13 +16,24 @@ use ganbaru_sync_contracts::bounds::{
     MAX_OPERATION_BYTES, MAX_SERVER_ENDPOINTS, MAX_WRITERS_PER_SPACE, TLS_FINGERPRINT_BYTES,
 };
 use ganbaru_sync_contracts::keys::{PUBLIC_KEY_BYTES, SIGNATURE_BYTES};
+use ganbaru_sync_contracts::mailbox::{MAILBOX_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES, MailboxId};
 use ganbaru_sync_contracts::relay::{
     MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES, RELAY_ASSET_ID_BYTES,
 };
-use ganbaru_sync_contracts::{AdminPublicKey, RelayAccessPublicKey, SpaceId, WriterId};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, SpaceId, WriterId,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
+
+mod checkpoint;
+
+pub use checkpoint::{
+    RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_CHECKPOINT_DIGEST_BYTES, RELAY_CHECKPOINT_LOCATOR_BYTES,
+    RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
+    RelayCheckpointSecret,
+};
 
 /// Version of the relay exchange; a relay refuses any other version.
 pub const RELAY_PROTOCOL_VERSION: u16 = 1;
@@ -50,11 +65,17 @@ pub const RELAY_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
 /// Bytes of a one-time setup token.
 pub const RELAY_SETUP_TOKEN_BYTES: usize = 32;
 /// How long a setup token can claim a space.
-pub const RELAY_SETUP_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
+pub const RELAY_SETUP_TOKEN_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// Text prefix of a relay setup code.
 pub const RELAY_SETUP_TEXT_PREFIX: &str = "ganbaru-relay:";
 /// Longest refusal message on the wire.
 pub const MAX_RELAY_REFUSAL_MESSAGE_BYTES: usize = 256;
+/// Signature domain of a mailbox creation, signed with the new mailbox owner key.
+pub const RELAY_MAILBOX_CREATE_DOMAIN: &[u8] = b"ganbaru-sync/relay-mailbox-create/v1";
+/// Signature domain of a mailbox owner credential.
+pub const RELAY_MAILBOX_AUTH_DOMAIN: &[u8] = b"ganbaru-sync/relay-mailbox-auth/v1";
+/// Messages in one mailbox poll page.
+pub const MAX_RELAY_MAILBOX_PAGE_MESSAGES: usize = 64;
 
 pub(super) const RELAY_SETUP_MAGIC: &[u8; 4] = b"GBRL";
 const RELAY_SETUP_VERSION: u8 = 1;
@@ -77,6 +98,14 @@ const SIGNATURE_TEXT_LENGTH: usize = base64_length(SIGNATURE_BYTES);
 const MAX_RECORD_TEXT_BYTES: usize = base64_length(MAX_RELAY_RECORD_BYTES);
 const MAX_CHUNK_TEXT_BYTES: usize = base64_length(MAX_RELAY_ASSET_CHUNK_BYTES);
 const MAX_ENTRY_TEXT_BYTES: usize = base64_length(MAX_RELAY_EPOCH_ENTRY_BYTES);
+const MAILBOX_TEXT_LENGTH: usize = MAILBOX_ID_BYTES * 2;
+const MAX_MAILBOX_MESSAGE_TEXT_BYTES: usize = base64_length(MAX_MAILBOX_MESSAGE_BYTES);
+const CHECKPOINT_TEXT_LENGTH: usize = base64_length(RELAY_CHECKPOINT_LOCATOR_BYTES);
+const CHECKPOINT_CHUNK_TEXT_BYTES: usize = base64_length(RELAY_CHECKPOINT_CHUNK_BYTES);
+/// Room for the message kind and the fixed fields around a deposit.
+const DEPOSIT_OVERHEAD: usize = 256;
+/// JSON object around one message of a poll page: its sequence and the field names.
+const MAILBOX_ENTRY_OVERHEAD: usize = 64;
 /// JSON quotes and separator around one base64url string in a list.
 const LIST_ITEM_OVERHEAD: usize = 3;
 /// Room for the message kind, flags, and the fixed fields around a page or chunk.
@@ -89,6 +118,22 @@ const _: () = assert!(
 const _: () = assert!(MAX_RELAY_RECORD_BYTES <= RELAY_PAGE_BYTES);
 const _: () = assert!(MAX_CHUNK_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
 const _: () = assert!(MAX_ENTRY_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
+const _: () = assert!(CHECKPOINT_CHUNK_TEXT_BYTES + FRAME_OVERHEAD <= super::MAX_CONTROL_BYTES);
+const _: () = assert!(
+    RELAY_CHECKPOINT_LOCATOR_BYTES == RELAY_CHECKPOINT_SECRET_BYTES
+        && RELAY_CHECKPOINT_LOCATOR_BYTES == RELAY_CHECKPOINT_DIGEST_BYTES
+);
+const _: () = assert!(
+    4 * CHECKPOINT_TEXT_LENGTH + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+);
+const _: () = assert!(
+    MAX_MAILBOX_MESSAGE_TEXT_BYTES + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+);
+const _: () = assert!(
+    MAX_RELAY_MAILBOX_PAGE_MESSAGES * (MAX_MAILBOX_MESSAGE_TEXT_BYTES + MAILBOX_ENTRY_OVERHEAD)
+        + FRAME_OVERHEAD
+        <= super::MAX_CONTROL_BYTES
+);
 
 /// Encodes bytes as unpadded base64url for a relay frame.
 pub fn encode_relay_bytes(bytes: &[u8]) -> String {
@@ -142,6 +187,21 @@ pub fn decode_relay_space(text: &str) -> Result<SpaceId, String> {
         return Err("relay space is invalid".to_string());
     }
     SpaceId::from_hex(text).ok_or_else(|| "relay space is invalid".to_string())
+}
+
+/// Parses a mailbox id field.
+pub fn decode_relay_mailbox(text: &str) -> Result<MailboxId, String> {
+    if !is_lower_hex(text, MAILBOX_TEXT_LENGTH) {
+        return Err("relay mailbox is invalid".to_string());
+    }
+    MailboxId::from_hex(text).ok_or_else(|| "relay mailbox is invalid".to_string())
+}
+
+/// Parses a mailbox owner key field.
+pub fn decode_relay_mailbox_owner_key(text: &str) -> Result<MailboxOwnerPublicKey, String> {
+    let bytes = decode_relay_fixed::<PUBLIC_KEY_BYTES>("relay mailbox owner key", text)?;
+    MailboxOwnerPublicKey::from_slice(&bytes)
+        .map_err(|_| "relay mailbox owner key is invalid".to_string())
 }
 
 /// Parses a writer id field.
@@ -293,6 +353,38 @@ impl RelayBinding {
     }
 }
 
+/// The context every mailbox owner signature is bound to: the connection's TLS exporter and
+/// the mailbox. It is its own type, apart from [`RelayBinding`], so a mailbox id never stands in
+/// for a space id.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MailboxBinding {
+    /// Exporter bytes of the TLS session, see [`RELAY_EXPORTER_LABEL`].
+    pub exporter: [u8; RELAY_EXPORTER_BYTES],
+    /// Mailbox the connection works on.
+    pub mailbox: MailboxId,
+}
+
+impl fmt::Debug for MailboxBinding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MailboxBinding")
+            .field("mailbox", &self.mailbox)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MailboxBinding {
+    /// Payload the owner signs with the mailbox owner key, under
+    /// [`RELAY_MAILBOX_AUTH_DOMAIN`] to authenticate or [`RELAY_MAILBOX_CREATE_DOMAIN`] to
+    /// create the mailbox.
+    pub fn payload(&self) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(RELAY_EXPORTER_BYTES + MAILBOX_ID_BYTES);
+        payload.extend_from_slice(&self.exporter);
+        payload.extend_from_slice(self.mailbox.as_bytes());
+        payload
+    }
+}
+
 /// An admin command in the form its signature covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelayAdminCommand<'a> {
@@ -388,6 +480,51 @@ pub enum RelayRequest {
     AssetPut { chunk: String },
     /// Fetches one sealed asset chunk.
     AssetGet { asset: String, index: u32 },
+    /// Opens the exchange for one mailbox.
+    MailboxHello {
+        protocol_version: u16,
+        mailbox: String,
+    },
+    /// Creates the mailbox with a one-time setup token and its owner key, signed with that key
+    /// under [`RELAY_MAILBOX_CREATE_DOMAIN`].
+    MailboxCreate {
+        token: RelaySetupToken,
+        owner_key: String,
+        signature: String,
+    },
+    /// Leaves one sealed message in the mailbox. Anyone who knows the mailbox id may deposit.
+    MailboxDeposit { message: String },
+    /// Authenticates as the mailbox owner, signed under [`RELAY_MAILBOX_AUTH_DOMAIN`].
+    MailboxAuth { signature: String },
+    /// Fetches the messages after sequence `after`.
+    MailboxPoll { after: u64 },
+    /// Drops the messages up to sequence `through`.
+    MailboxAck { through: u64 },
+    /// Removes the mailbox and everything it holds.
+    MailboxRemove,
+    /// Announces a checkpoint of the authenticated space under a fresh `locator`: its `size`,
+    /// the SHA-256 `digest` of its bytes, and the digest of the fetch secret that reads it.
+    CheckpointOffer {
+        locator: String,
+        secret_digest: String,
+        size: u64,
+        digest: String,
+    },
+    /// Stores the checkpoint bytes at `offset`, which is where the stored bytes end.
+    CheckpointPut {
+        locator: String,
+        offset: u64,
+        data: String,
+    },
+    /// Opens a connection that reads the checkpoint stored under `locator`, proven by its
+    /// fetch secret.
+    CheckpointHello {
+        protocol_version: u16,
+        locator: String,
+        secret: String,
+    },
+    /// Reads the chunk of the opened checkpoint that starts at `offset`.
+    CheckpointGet { offset: u64 },
 }
 
 impl RelayRequest {
@@ -395,7 +532,15 @@ impl RelayRequest {
     pub fn allowed_before_auth(&self) -> bool {
         matches!(
             self,
-            Self::Hello { .. } | Self::Auth { .. } | Self::Claim { .. } | Self::Admin { .. }
+            Self::Hello { .. }
+                | Self::Auth { .. }
+                | Self::Claim { .. }
+                | Self::Admin { .. }
+                | Self::MailboxHello { .. }
+                | Self::MailboxCreate { .. }
+                | Self::MailboxDeposit { .. }
+                | Self::MailboxAuth { .. }
+                | Self::CheckpointHello { .. }
         )
     }
 }
@@ -482,6 +627,55 @@ impl Frame for RelayRequest {
                 check_bounded_text("relay asset chunk", chunk, MAX_CHUNK_TEXT_BYTES)
             }
             Self::AssetGet { asset, .. } => check_hex("relay asset", asset, ASSET_TEXT_LENGTH),
+            Self::MailboxHello { mailbox, .. } => {
+                check_hex("relay mailbox", mailbox, MAILBOX_TEXT_LENGTH)
+            }
+            Self::MailboxCreate {
+                owner_key,
+                signature,
+                ..
+            } => {
+                check_fixed_text("relay mailbox owner key", owner_key, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+            }
+            Self::MailboxDeposit { message } => check_bounded_text(
+                "relay mailbox message",
+                message,
+                MAX_MAILBOX_MESSAGE_TEXT_BYTES,
+            ),
+            Self::MailboxAuth { signature } => {
+                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+            }
+            Self::MailboxPoll { .. } | Self::MailboxAck { .. } | Self::MailboxRemove => Ok(()),
+            Self::CheckpointOffer {
+                locator,
+                secret_digest,
+                size,
+                digest,
+            } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_fixed_text(
+                    "relay checkpoint secret digest",
+                    secret_digest,
+                    CHECKPOINT_TEXT_LENGTH,
+                )?;
+                check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
+                if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {
+                    return Err("relay checkpoint size is out of bounds".to_string());
+                }
+                Ok(())
+            }
+            Self::CheckpointPut { locator, data, .. } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_bounded_text("relay checkpoint chunk", data, CHECKPOINT_CHUNK_TEXT_BYTES)
+            }
+            Self::CheckpointHello {
+                locator, secret, ..
+            } => {
+                check_fixed_text("relay checkpoint locator", locator, CHECKPOINT_TEXT_LENGTH)?;
+                check_fixed_text("relay checkpoint secret", secret, CHECKPOINT_TEXT_LENGTH)
+            }
+            Self::CheckpointGet { .. } => Ok(()),
         }
     }
 }
@@ -524,6 +718,19 @@ pub enum RelayRefusalCode {
     AssetMismatch,
     /// The relay is at its connection budget.
     Busy,
+    /// The relay holds no mailbox with this id, or holds no mailboxes at all.
+    UnknownMailbox,
+    /// A mailbox with this id already exists.
+    MailboxExists,
+    /// The mailbox, or this source's share of it, is at its quota.
+    MailboxFull,
+    /// The source sent requests faster than the relay allows.
+    RateLimited,
+    /// The relay holds no complete checkpoint under this locator for this secret, or holds
+    /// no checkpoints at all.
+    UnknownCheckpoint,
+    /// The relay, or the space's share of it, holds as many checkpoints or bytes as it may.
+    CheckpointFull,
 }
 
 /// What happened to one pushed record.
@@ -552,6 +759,25 @@ pub enum RelayAssetOutcome {
     Duplicate,
     /// A different chunk already holds the index.
     SlotTaken,
+}
+
+/// What happened to one mailbox deposit.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayDepositOutcome {
+    /// The message was stored.
+    Stored,
+    /// The same message is already stored or was recently acknowledged.
+    Duplicate,
+}
+
+/// One message of a mailbox poll page.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct RelayMailboxEntry {
+    /// The relay's sequence of the message in the mailbox.
+    pub seq: u64,
+    /// The sealed message as deposited.
+    pub message: String,
 }
 
 /// The stored sequence range of one writer: records `floor` up to `next - 1`.
@@ -625,6 +851,29 @@ pub enum RelayResponse {
     AssetStored { outcome: RelayAssetOutcome },
     /// One sealed asset chunk.
     AssetChunk { chunk: String },
+    /// The mailbox was created.
+    MailboxCreated,
+    /// Outcome of a mailbox deposit.
+    MailboxDeposited { outcome: RelayDepositOutcome },
+    /// Accepts the mailbox owner credential.
+    MailboxAuthenticated,
+    /// Messages after the polled sequence, oldest first.
+    MailboxMessages {
+        messages: Vec<RelayMailboxEntry>,
+        more: bool,
+    },
+    /// Messages up to `through` were dropped.
+    MailboxAcknowledged { through: u64 },
+    /// The mailbox was removed.
+    MailboxRemoved,
+    /// The checkpoint offer was recorded and its bytes may be put.
+    CheckpointOffered,
+    /// The chunk was stored; `complete` once every byte of the checkpoint is.
+    CheckpointStored { complete: bool },
+    /// The fetch secret opened the checkpoint of this `size` and SHA-256 `digest`.
+    CheckpointOpened { size: u64, digest: String },
+    /// One chunk of the opened checkpoint. After the last one the relay no longer holds it.
+    CheckpointChunk { data: String },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -672,7 +921,37 @@ impl Frame for RelayResponse {
             | Self::AdminApplied { .. }
             | Self::Waited { .. }
             | Self::EpochRegistered { .. }
-            | Self::AssetStored { .. } => Ok(()),
+            | Self::AssetStored { .. }
+            | Self::MailboxCreated
+            | Self::MailboxDeposited { .. }
+            | Self::MailboxAuthenticated
+            | Self::MailboxAcknowledged { .. }
+            | Self::MailboxRemoved
+            | Self::CheckpointOffered
+            | Self::CheckpointStored { .. } => Ok(()),
+            Self::CheckpointOpened { size, digest } => {
+                check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
+                if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {
+                    return Err("relay checkpoint size is out of bounds".to_string());
+                }
+                Ok(())
+            }
+            Self::CheckpointChunk { data } => {
+                check_bounded_text("relay checkpoint chunk", data, CHECKPOINT_CHUNK_TEXT_BYTES)
+            }
+            Self::MailboxMessages { messages, .. } => {
+                if messages.len() > MAX_RELAY_MAILBOX_PAGE_MESSAGES {
+                    return Err("relay mailbox page has too many messages".to_string());
+                }
+                for entry in messages {
+                    check_bounded_text(
+                        "relay mailbox message",
+                        &entry.message,
+                        MAX_MAILBOX_MESSAGE_TEXT_BYTES,
+                    )?;
+                }
+                Ok(())
+            }
             Self::State {
                 writers, admins, ..
             } => {
@@ -1157,10 +1436,393 @@ mod tests {
         assert!(message.len() <= MAX_RELAY_REFUSAL_MESSAGE_BYTES);
     }
 
+    fn mailbox_binding() -> MailboxBinding {
+        MailboxBinding {
+            exporter: [7; RELAY_EXPORTER_BYTES],
+            mailbox: MailboxId::from_bytes([0xab; MAILBOX_ID_BYTES]),
+        }
+    }
+
+    #[test]
+    fn mailbox_requests_validate_their_fields() {
+        let mailbox = mailbox_binding().mailbox.to_hex();
+        let hello = RelayRequest::MailboxHello {
+            protocol_version: RELAY_PROTOCOL_VERSION,
+            mailbox: mailbox.clone(),
+        };
+        assert!(hello.validate().is_ok());
+        for bad in [
+            mailbox.to_uppercase(),
+            mailbox[..30].to_string(),
+            format!("{mailbox}00"),
+            String::new(),
+        ] {
+            let hello = RelayRequest::MailboxHello {
+                protocol_version: RELAY_PROTOCOL_VERSION,
+                mailbox: bad,
+            };
+            assert!(hello.validate().is_err());
+        }
+        assert!(decode_relay_mailbox(&mailbox.to_uppercase()).is_err());
+        assert_eq!(
+            decode_relay_mailbox(&mailbox).unwrap(),
+            mailbox_binding().mailbox
+        );
+
+        let (_, owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let signature = owner.sign(RELAY_MAILBOX_CREATE_DOMAIN, &mailbox_binding().payload());
+        let create = RelayRequest::MailboxCreate {
+            token: RelaySetupToken::generate().unwrap(),
+            owner_key: encode_relay_bytes(owner.public_key().as_bytes()),
+            signature: encode_relay_bytes(&signature),
+        };
+        assert!(create.validate().is_ok());
+        let short_key = RelayRequest::MailboxCreate {
+            token: RelaySetupToken::generate().unwrap(),
+            owner_key: encode_relay_bytes(&[1; 31]),
+            signature: encode_relay_bytes(&signature),
+        };
+        assert!(short_key.validate().is_err());
+        let short_signature = RelayRequest::MailboxAuth {
+            signature: encode_relay_bytes(&signature[..63]),
+        };
+        assert!(short_signature.validate().is_err());
+        // An all-zero key has small order and is refused when parsed.
+        assert!(decode_relay_mailbox_owner_key(&encode_relay_bytes(&[0; 32])).is_err());
+        assert_eq!(
+            decode_relay_mailbox_owner_key(&encode_relay_bytes(owner.public_key().as_bytes()))
+                .unwrap(),
+            owner.public_key()
+        );
+    }
+
+    #[test]
+    fn mailbox_deposits_are_bounded_and_fit_an_unauthenticated_frame() {
+        let largest = encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES]);
+        let deposit = RelayRequest::MailboxDeposit {
+            message: largest.clone(),
+        };
+        assert!(deposit.validate().is_ok());
+        let encoded = serde_json::to_vec(&deposit).unwrap();
+        assert!(encoded.len() <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES);
+        let too_large = RelayRequest::MailboxDeposit {
+            message: encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES + 1]),
+        };
+        assert!(too_large.validate().is_err());
+        for bad in [String::new(), "a+b".to_string(), "AA==".to_string()] {
+            assert!(
+                RelayRequest::MailboxDeposit { message: bad }
+                    .validate()
+                    .is_err()
+            );
+        }
+        assert!(
+            decode_relay_bytes(
+                "message",
+                &encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES + 1]),
+                MAX_MAILBOX_MESSAGE_BYTES
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mailbox_pages_are_bounded_and_fit_an_authenticated_frame() {
+        let entry = RelayMailboxEntry {
+            seq: u64::MAX,
+            message: encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES]),
+        };
+        let full = RelayResponse::MailboxMessages {
+            messages: vec![entry.clone(); MAX_RELAY_MAILBOX_PAGE_MESSAGES],
+            more: true,
+        };
+        assert!(full.validate().is_ok());
+        assert!(serde_json::to_vec(&full).unwrap().len() <= super::super::MAX_CONTROL_BYTES);
+        let too_many = RelayResponse::MailboxMessages {
+            messages: vec![entry; MAX_RELAY_MAILBOX_PAGE_MESSAGES + 1],
+            more: true,
+        };
+        assert!(too_many.validate().is_err());
+        let too_large = RelayResponse::MailboxMessages {
+            messages: vec![RelayMailboxEntry {
+                seq: 1,
+                message: encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES + 1]),
+            }],
+            more: false,
+        };
+        assert!(too_large.validate().is_err());
+    }
+
+    #[test]
+    fn only_mailbox_setup_requests_are_allowed_before_authentication() {
+        let mailbox = mailbox_binding().mailbox.to_hex();
+        assert!(
+            RelayRequest::MailboxHello {
+                protocol_version: RELAY_PROTOCOL_VERSION,
+                mailbox,
+            }
+            .allowed_before_auth()
+        );
+        assert!(
+            RelayRequest::MailboxDeposit {
+                message: "AA".to_string()
+            }
+            .allowed_before_auth()
+        );
+        assert!(
+            RelayRequest::MailboxAuth {
+                signature: "AA".to_string()
+            }
+            .allowed_before_auth()
+        );
+        assert!(!RelayRequest::MailboxPoll { after: 0 }.allowed_before_auth());
+        assert!(!RelayRequest::MailboxAck { through: 0 }.allowed_before_auth());
+        assert!(!RelayRequest::MailboxRemove.allowed_before_auth());
+    }
+
+    fn checkpoint_text(byte: u8) -> String {
+        encode_relay_bytes(&[byte; RELAY_CHECKPOINT_LOCATOR_BYTES])
+    }
+
+    #[test]
+    fn checkpoint_requests_validate_their_fields_and_bounds() {
+        let offer = |size: u64, locator: String| RelayRequest::CheckpointOffer {
+            locator,
+            secret_digest: checkpoint_text(2),
+            size,
+            digest: checkpoint_text(3),
+        };
+        assert!(offer(1, checkpoint_text(1)).validate().is_ok());
+        assert!(
+            offer(super::super::MAX_SYNC_CHECKPOINT_BYTES, checkpoint_text(1))
+                .validate()
+                .is_ok()
+        );
+        for size in [0, super::super::MAX_SYNC_CHECKPOINT_BYTES + 1, u64::MAX] {
+            assert!(
+                offer(size, checkpoint_text(1)).validate().is_err(),
+                "{size}"
+            );
+        }
+        for locator in [
+            String::new(),
+            encode_relay_bytes(&[1; 31]),
+            encode_relay_bytes(&[1; 33]),
+            "!".repeat(43),
+        ] {
+            assert!(offer(1, locator.clone()).validate().is_err());
+            assert!(
+                RelayRequest::CheckpointHello {
+                    protocol_version: RELAY_PROTOCOL_VERSION,
+                    locator: checkpoint_text(1),
+                    secret: locator,
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        let put = |data: String| RelayRequest::CheckpointPut {
+            locator: checkpoint_text(1),
+            offset: 0,
+            data,
+        };
+        let largest = put(encode_relay_bytes(&vec![9; RELAY_CHECKPOINT_CHUNK_BYTES]));
+        assert!(largest.validate().is_ok());
+        assert!(serde_json::to_vec(&largest).unwrap().len() <= super::super::MAX_CONTROL_BYTES);
+        assert!(
+            put(encode_relay_bytes(&vec![
+                9;
+                RELAY_CHECKPOINT_CHUNK_BYTES + 1
+            ]))
+            .validate()
+            .is_err()
+        );
+        assert!(put(String::new()).validate().is_err());
+        let hello = RelayRequest::CheckpointHello {
+            protocol_version: RELAY_PROTOCOL_VERSION,
+            locator: checkpoint_text(1),
+            secret: checkpoint_text(2),
+        };
+        assert!(hello.validate().is_ok());
+        assert!(
+            serde_json::to_vec(&hello).unwrap().len()
+                <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+        );
+        assert!(hello.allowed_before_auth());
+        assert!(!RelayRequest::CheckpointGet { offset: 0 }.allowed_before_auth());
+        assert!(!largest.allowed_before_auth());
+        assert!(!offer(1, checkpoint_text(1)).allowed_before_auth());
+    }
+
+    #[test]
+    fn checkpoint_responses_are_bounded() {
+        let opened = |size: u64| RelayResponse::CheckpointOpened {
+            size,
+            digest: checkpoint_text(3),
+        };
+        assert!(opened(1).validate().is_ok());
+        assert!(opened(0).validate().is_err());
+        assert!(
+            opened(super::super::MAX_SYNC_CHECKPOINT_BYTES + 1)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            RelayResponse::CheckpointOpened {
+                size: 1,
+                digest: "short".to_string()
+            }
+            .validate()
+            .is_err()
+        );
+        let chunk = |len: usize| RelayResponse::CheckpointChunk {
+            data: encode_relay_bytes(&vec![9; len]),
+        };
+        assert!(chunk(RELAY_CHECKPOINT_CHUNK_BYTES).validate().is_ok());
+        assert!(chunk(RELAY_CHECKPOINT_CHUNK_BYTES + 1).validate().is_err());
+        assert!(chunk(0).validate().is_err());
+    }
+
+    #[test]
+    fn mailbox_signatures_bind_the_exporter_the_mailbox_and_the_purpose() {
+        let (_, owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let public = owner.public_key();
+        let payload = mailbox_binding().payload();
+        let signature = owner.sign(RELAY_MAILBOX_AUTH_DOMAIN, &payload);
+        assert!(public.verify(RELAY_MAILBOX_AUTH_DOMAIN, &payload, &signature));
+        // A creation signature is not an owner credential.
+        assert!(!public.verify(RELAY_MAILBOX_CREATE_DOMAIN, &payload, &signature));
+        let other_exporter = MailboxBinding {
+            exporter: [8; RELAY_EXPORTER_BYTES],
+            ..mailbox_binding()
+        };
+        assert!(!public.verify(
+            RELAY_MAILBOX_AUTH_DOMAIN,
+            &other_exporter.payload(),
+            &signature
+        ));
+        let other_mailbox = MailboxBinding {
+            mailbox: MailboxId::from_bytes([6; MAILBOX_ID_BYTES]),
+            ..mailbox_binding()
+        };
+        assert!(!public.verify(
+            RELAY_MAILBOX_AUTH_DOMAIN,
+            &other_mailbox.payload(),
+            &signature
+        ));
+        // A space credential over the same exporter does not verify as a mailbox credential.
+        let space_payload = binding().auth_payload(1);
+        let space_signature = owner.sign(RELAY_AUTH_DOMAIN, &space_payload);
+        assert!(!public.verify(RELAY_MAILBOX_AUTH_DOMAIN, &payload, &space_signature));
+        assert!(!format!("{:?}", mailbox_binding()).contains("exporter"));
+    }
+
     #[test]
     fn constant_time_equal_compares_contents_and_lengths() {
         assert!(constant_time_equal(b"abc", b"abc"));
         assert!(!constant_time_equal(b"abc", b"abd"));
         assert!(!constant_time_equal(b"abc", b"ab"));
+    }
+
+    /// Relay setup code bytes with two endpoints.
+    fn setup_code_bytes() -> Vec<u8> {
+        RelaySetupCode {
+            endpoints: vec![
+                "relay.example.org:43823".to_string(),
+                "192.0.2.4:443".to_string(),
+            ],
+            certificate_fingerprint: [9; TLS_FINGERPRINT_BYTES],
+            token: RelaySetupToken::from_bytes([5; RELAY_SETUP_TOKEN_BYTES]),
+        }
+        .to_bytes()
+        .unwrap()
+    }
+
+    #[test]
+    fn setup_codes_refuse_every_truncation_oversized_counts_and_mutation() {
+        let bytes = setup_code_bytes();
+        for length in 0..bytes.len() {
+            assert!(
+                RelaySetupCode::from_bytes(&bytes[..length]).is_err(),
+                "{length}"
+            );
+        }
+        let count_at =
+            RELAY_SETUP_MAGIC.len() + 1 + TLS_FINGERPRINT_BYTES + RELAY_SETUP_TOKEN_BYTES;
+        for count in [0, MAX_SERVER_ENDPOINTS as u8 + 1, u8::MAX] {
+            let mut oversized = bytes[..=count_at].to_vec();
+            oversized[count_at] = count;
+            assert!(RelaySetupCode::from_bytes(&oversized).is_err(), "{count}");
+        }
+        let mut long_endpoint = bytes.clone();
+        long_endpoint[count_at + 1] = u8::MAX;
+        assert!(RelaySetupCode::from_bytes(&long_endpoint).is_err());
+        let mut state = 0x5e7u64;
+        for _ in 0..3_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mut mutated = bytes.clone();
+            let index = (state % bytes.len() as u64) as usize;
+            match (state >> 32) % 3 {
+                0 => mutated[index] ^= 1 << ((state >> 40) % 8),
+                1 => mutated.truncate(index),
+                _ => mutated.insert(index, (state >> 48) as u8),
+            }
+            if let Ok(code) = RelaySetupCode::from_bytes(&mutated) {
+                // Whatever parses is the canonical encoding of a valid code.
+                assert_eq!(code.to_bytes().unwrap(), mutated);
+            }
+            let _ = super::super::anchor::AnchorSetupCode::from_bytes(&mutated);
+        }
+        let text = format!("{RELAY_SETUP_TEXT_PREFIX}{}", "A".repeat(4_096));
+        assert!(RelaySetupCode::from_text(&text).is_err());
+    }
+
+    #[test]
+    fn mailbox_text_fields_refuse_damaged_and_hostile_forms() {
+        let mailbox = "0a".repeat(MAILBOX_ID_BYTES);
+        assert!(decode_relay_mailbox(&mailbox).is_ok());
+        let multibyte = format!("{}\u{e9}", &mailbox[..mailbox.len() - 2]);
+        for text in [
+            String::new(),
+            mailbox[..mailbox.len() - 1].to_string(),
+            format!("{mailbox}0"),
+            mailbox.to_uppercase(),
+            format!(" {}", &mailbox[1..]),
+            multibyte,
+            "g".repeat(MAILBOX_TEXT_LENGTH),
+        ] {
+            assert!(decode_relay_mailbox(&text).is_err(), "{text:?}");
+        }
+        let (_, owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let key = encode_relay_bytes(owner.public_key().as_bytes());
+        assert_eq!(decode_relay_mailbox_owner_key(&key), Ok(owner.public_key()));
+        let mut small_order = [0u8; PUBLIC_KEY_BYTES];
+        small_order[0] = 1;
+        for text in [
+            String::new(),
+            key[..key.len() - 1].to_string(),
+            format!("{key}A"),
+            format!("{key}="),
+            key.replace(|_: char| true, "+"),
+            encode_relay_bytes(&[0; PUBLIC_KEY_BYTES]),
+            encode_relay_bytes(&small_order),
+            encode_relay_bytes(&[7; PUBLIC_KEY_BYTES + 1]),
+            "\u{e9}".repeat(key.len() / 2),
+        ] {
+            assert!(decode_relay_mailbox_owner_key(&text).is_err(), "{text:?}");
+        }
+        // A final character with an unused bit set would be a second spelling of the same key.
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut bytes = key.into_bytes();
+        let last = bytes.len() - 1;
+        let value = alphabet
+            .iter()
+            .position(|byte| *byte == bytes[last])
+            .unwrap();
+        bytes[last] = alphabet[value ^ 1];
+        let respelled = String::from_utf8(bytes).unwrap();
+        assert!(decode_relay_mailbox_owner_key(&respelled).is_err());
     }
 }

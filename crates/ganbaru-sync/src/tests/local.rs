@@ -3,17 +3,22 @@
 
 use super::calendar::{calendar_sql, event_sql};
 use super::focus::open_run_sql;
-use super::replica::{Replica, VAULT_ID, connection_from, person};
+use super::replica::{Replica, VAULT_ID, connection_from, person, test_charter};
 use super::{block_on, migrated_pool};
 use crate::local::{
     self, LocalWriterHead, decode_bundle, encode_bundle, has_pending_captures,
-    prepare_snapshot_copy, restore_local_state, space_context, verified_replacement_vector,
+    prepare_snapshot_copy, restore_local_state, space_context, space_contexts,
+    verified_replacement_vector,
 };
 use crate::log::WriterState;
 use crate::manifest::Manifest;
 use crate::manifest::vault::VAULT_MANIFEST;
 use crate::{COMPACTION_BATCH_OPS, StoreRefusal, SyncError};
-use ganbaru_sync_contracts::{RecoverySeed, VersionVector, WriterId};
+use ganbaru_contacts::PersonKeyPair;
+use ganbaru_sync_contracts::{
+    RecoverySeed, RowKey, ScopeKind, ScopeRoot, SignedCharter, SpaceKind, VersionVector, WriterId,
+    sign_charter,
+};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,6 +53,136 @@ fn space_context_needs_the_person_identity() {
             .unwrap()
             .unwrap();
         assert_eq!(ctx, replica.ctx);
+    });
+}
+
+/// A charter of a space carved out of `replica`'s personal space at project `root`, founded by
+/// `founder`.
+fn shared_charter(replica: &Replica, founder: &PersonKeyPair, root: &str) -> SignedCharter {
+    let mut charter = test_charter(founder, replica.ctx.space).charter;
+    charter.founder = founder.public_key();
+    charter.kind = SpaceKind::Shared {
+        parent: replica.ctx.space,
+        root: ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(root).unwrap(),
+        },
+    };
+    charter.space = charter.shared_space_id().unwrap();
+    sign_charter(&charter, founder).unwrap()
+}
+
+/// Records a shared space of the replica's vault with `charter`, or with no charter yet.
+async fn hold_shared_space(
+    replica: &mut Replica,
+    space: ganbaru_sync_contracts::SpaceId,
+    state: &str,
+    charter: Option<Vec<u8>>,
+) {
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, state, created_at_ms, charter)
+         VALUES (?, ?, 'shared', ?, ?, 1, ?)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(VAULT_ID)
+    .bind(replica.ctx.space.as_bytes().as_slice())
+    .bind(state)
+    .bind(charter)
+    .execute(&mut replica.conn)
+    .await
+    .unwrap();
+}
+
+async fn add_person_identity(replica: &mut Replica) {
+    replica
+        .exec(&format!(
+            "INSERT INTO contacts_local_identity
+                (singleton, public_key, created_at)
+             VALUES (1, '{}', '2026-01-01T00:00:00Z')",
+            person().public_key().to_text()
+        ))
+        .await;
+}
+
+#[test]
+fn space_contexts_list_the_personal_space_then_active_chartered_shared_spaces() {
+    block_on(async {
+        let mut replica = Replica::new(0, 1).await;
+        assert!(
+            space_contexts(&mut replica.conn, VAULT_ID)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        add_person_identity(&mut replica).await;
+        assert_eq!(
+            space_contexts(&mut replica.conn, VAULT_ID).await.unwrap(),
+            vec![replica.ctx.clone()]
+        );
+
+        let host = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+        let hosted = shared_charter(&replica, &host, "project-hosted");
+        let owned = shared_charter(&replica, &person(), "project-owned");
+        let closed = shared_charter(&replica, &host, "project-closed");
+        let pending = shared_charter(&replica, &host, "project-pending");
+        for (charter, state, stored) in [
+            (&hosted, "active", true),
+            (&owned, "active", true),
+            (&closed, "closed", true),
+            (&pending, "active", false),
+        ] {
+            let bytes = stored.then(|| charter.encode());
+            hold_shared_space(&mut replica, charter.charter.space, state, bytes).await;
+        }
+
+        let contexts = space_contexts(&mut replica.conn, VAULT_ID).await.unwrap();
+        let mut shared = vec![
+            (hosted.charter.space, host.public_key()),
+            (owned.charter.space, person().public_key()),
+        ];
+        shared.sort();
+        let mut expected = vec![replica.ctx.clone()];
+        expected.extend(
+            shared
+                .into_iter()
+                .map(|(space, person_key)| crate::SpaceContext { space, person_key }),
+        );
+        assert_eq!(contexts, expected);
+        assert_eq!(
+            space_context(&mut replica.conn, VAULT_ID).await.unwrap(),
+            Some(replica.ctx.clone())
+        );
+    });
+}
+
+#[test]
+fn space_contexts_refuse_a_stored_charter_of_another_space() {
+    block_on(async {
+        let mut replica = Replica::new(0, 1).await;
+        add_person_identity(&mut replica).await;
+        let host = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
+        let charter = shared_charter(&replica, &host, "project-a");
+        let other = shared_charter(&replica, &host, "project-b");
+        hold_shared_space(
+            &mut replica,
+            charter.charter.space,
+            "active",
+            Some(other.encode()),
+        )
+        .await;
+        assert!(matches!(
+            space_contexts(&mut replica.conn, VAULT_ID).await,
+            Err(SyncError::Corrupt(_))
+        ));
+
+        replica
+            .exec("UPDATE sync_spaces SET charter = X'02' WHERE kind = 'shared'")
+            .await;
+        assert!(matches!(
+            space_contexts(&mut replica.conn, VAULT_ID).await,
+            Err(SyncError::Corrupt(_))
+        ));
     });
 }
 
@@ -588,6 +723,15 @@ fn reset_sync_state_clears_engine_tables_and_the_next_open_republishes_every_row
         local::store_recovery_kit_keys(&mut replica.conn, &kit, replica.now_ms)
             .await
             .unwrap();
+        let held = ganbaru_sync_contracts::ScopeRoot {
+            kind: ganbaru_sync_contracts::ScopeKind::ChatChannel,
+            key: ganbaru_sync_contracts::RowKey::new("channel-held").unwrap(),
+        };
+        replica
+            .engine
+            .hold_root(&mut replica.conn, &held, replica.now_ms)
+            .await
+            .unwrap();
 
         local::reset_sync_state(&mut replica.conn).await.unwrap();
 
@@ -705,13 +849,46 @@ fn the_recovery_kit_keys_are_replaced_whole_and_copied_with_snapshots() {
     });
 }
 
+/// Founding stores its kit only into a vault that keeps none, and founds with the kit the
+/// vault keeps, so a kit the user stored first is never overwritten.
+#[test]
+fn founding_keeps_a_recovery_kit_stored_first() {
+    block_on(async {
+        let mut replica = Replica::anchor(0, 32).await;
+        let first = RecoverySeed::from_bytes([0x43; 32]).public_keys().unwrap();
+        let second = RecoverySeed::from_bytes([0x44; 32]).public_keys().unwrap();
+        assert_eq!(
+            local::store_recovery_kit_keys_if_absent(&mut replica.conn, &first, replica.now_ms)
+                .await
+                .unwrap(),
+            first,
+            "a vault without a kit keeps the founding kit"
+        );
+        assert_eq!(
+            local::store_recovery_kit_keys_if_absent(
+                &mut replica.conn,
+                &second,
+                replica.now_ms + 1
+            )
+            .await
+            .unwrap(),
+            first,
+            "the kit the vault keeps founds the charter"
+        );
+        assert_eq!(
+            local::recovery_kit_keys(&mut replica.conn).await.unwrap(),
+            Some(first)
+        );
+    });
+}
+
 /// The app rotates once when sealing or acknowledging finds its writer inactive. Captures are
 /// not bound to a writer and a refused seal rolls back, so the successor seals every capture
 /// taken under the inactive writer and none is orphaned.
 #[test]
 fn rotating_after_an_inactive_writer_seals_every_pending_capture() {
     block_on(async {
-        for state in ["retired", "revoked", "forked"] {
+        for state in ["revoked", "forked"] {
             let mut replica = Replica::anchor(0, 31).await;
             add_note(&mut replica, "note-1", "One").await;
             replica.seal().await.unwrap();
@@ -723,7 +900,8 @@ fn rotating_after_an_inactive_writer_seals_every_pending_capture() {
             let hex: String = old.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
             replica
                 .exec(&format!(
-                    "UPDATE sync_writers SET state = '{state}', cutoff_seq = 2
+                    "UPDATE sync_writers SET state = '{state}', cutoff_seq = 2,
+                    removal_cutoff_seq = CASE '{state}' WHEN 'revoked' THEN 2 END
                      WHERE writer_id = x'{hex}'"
                 ))
                 .await;
@@ -826,6 +1004,42 @@ async fn local_rows(
         rows.insert(*table, values);
     }
     rows
+}
+
+#[test]
+fn a_snapshot_copy_clears_device_rows_that_reference_each_other_in_any_order() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let bundle = "a".repeat(64);
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "INSERT INTO notes_pages (id, parent_type, title, created_time, last_edited_time)
+             VALUES ('page-1', 'workspace', 'Plans', '2026-11-22T09:00:00.000Z',
+                     '2026-11-22T09:00:00.000Z');
+             INSERT INTO notes_history_bundles
+                 (hash, kind, encoding, payload, uncompressed_bytes, stored_bytes)
+             VALUES ('{bundle}', 'row', 'raw-json-v1', X'5B5D', 2, 2);
+             INSERT INTO notes_page_history_snapshots
+                 (id, page_id, parent_type, properties, blocks, reason, created_by,
+                  page_created_time, page_last_edited_time, block_bundle_hash)
+             VALUES ('snapshot-1', 'page-1', 'workspace', '{{}}', '[]', 'manual', 'owner',
+                     '2026-11-22T09:00:00.000Z', '2026-11-22T09:00:00.000Z', '{bundle}');"
+        )))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        prepare_snapshot_copy(&mut conn, &VAULT_MANIFEST)
+            .await
+            .unwrap();
+        for table in ["notes_page_history_snapshots", "notes_history_bundles"] {
+            let rows: i64 =
+                sqlx::query_scalar(AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
+    });
 }
 
 #[test]

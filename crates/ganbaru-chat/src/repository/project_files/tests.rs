@@ -62,8 +62,9 @@ struct ProjectFiles {
 async fn insert_project_with_files(pool: &SqlitePool, vault: &Path, name: &str) -> ProjectFiles {
     sqlx::query(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-' || ?1, ?1, 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-' || ?1, 'group-' || ?1, ?1, 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-' || ?1, ?1);
+         INSERT INTO collab_placements (id, group_id, order_key)
+         VALUES ('project-' || ?1, 'group-' || ?1, 'a0');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-' || ?1, 'project-' || ?1, ?1, 'managed',
@@ -127,7 +128,7 @@ async fn deleted_project_artifacts_are_removed_and_other_projects_keep_theirs() 
         .unwrap();
     assert_eq!(paths, vec![deleted.artifact.clone()]);
 
-    sqlx::query("DELETE FROM project_groups WHERE id = 'group-deleted'")
+    sqlx::query("DELETE FROM projects WHERE id = 'project-deleted'")
         .execute(&pool)
         .await
         .unwrap();

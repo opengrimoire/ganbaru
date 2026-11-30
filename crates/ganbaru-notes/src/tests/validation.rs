@@ -209,7 +209,7 @@ fn notes_validation_rejects_bad_ids_and_payloads() {
                         "code": false,
                         "color": "default"
                     },
-                    "plain_text": "Target database",
+                    "plain_text": "",
                     "href": null
                 }],
                 "color": "default"
@@ -238,7 +238,7 @@ fn notes_validation_rejects_bad_ids_and_payloads() {
                         "code": false,
                         "color": "default"
                     },
-                    "plain_text": "Target task",
+                    "plain_text": "",
                     "href": null
                 }],
                 "color": "default"
@@ -779,7 +779,7 @@ fn notes_validation_accepts_readable_app_object_mention_ids() {
                     "code": false,
                     "color": "default"
                 },
-                "plain_text": "Chores",
+                "plain_text": "",
                 "href": null
             }],
             "color": "default"

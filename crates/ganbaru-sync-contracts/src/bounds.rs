@@ -48,9 +48,19 @@ pub const DISCOVERY_KEY_BYTES: usize = 32;
 /// Largest writer certificate encoding: the longest device id and a predecessor.
 pub const MAX_CERTIFICATE_BYTES: usize =
     1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + 8 + (1 + 16) + 64;
-/// Largest space charter encoding: the longest anchor device id.
+/// Largest device certificate encoding: the longest device id.
+pub const MAX_DEVICE_CERTIFICATE_BYTES: usize =
+    1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + TLS_FINGERPRINT_BYTES + 32 + 1 + 8 + 64;
+/// Largest DER TLS certificate a person device entry carries, matching the handoff certificate
+/// bound.
+pub const MAX_TLS_CERTIFICATE_BYTES: usize = 16 * 1024;
+/// Largest ASN.1 ECDSA P-256 signature: a sequence of two 33-byte integers.
+pub const MAX_TLS_PROOF_SIGNATURE_BYTES: usize = 72;
+/// Largest space charter encoding: a shared space with the longest root key and anchor device id.
 pub const MAX_CHARTER_BYTES: usize = 1
     + 16
+    + 32
+    + (1 + 16 + 1 + 1 + MAX_ROW_KEY_BYTES)
     + (1 + MAX_DEVICE_ID_BYTES)
     + 32
     + TLS_FINGERPRINT_BYTES
@@ -109,3 +119,18 @@ pub const RELAY_ASSET_CHUNK_BYTES: usize = 600 * 1024;
 pub const MAX_RELAY_ASSET_BYTES: usize = 64 * 1024 * 1024;
 /// Most chunks of one relay asset.
 pub const MAX_RELAY_ASSET_CHUNKS: usize = MAX_RELAY_ASSET_BYTES.div_ceil(RELAY_ASSET_CHUNK_BYTES);
+/// Largest encoded record of a person's collaboration records: an invitation or code no larger
+/// than a mailbox body, with the issuing device id under a one-byte length.
+pub const MAX_COLLABORATION_RECORD_BYTES: usize =
+    crate::mailbox::MAX_MAILBOX_BODY_BYTES + 1 + MAX_DEVICE_ID_BYTES;
+/// Largest encoded state of a collaboration record: its merge rank and tag, and at most one
+/// contact card or anchor description.
+pub const MAX_COLLABORATION_STATE_BYTES: usize = 2 * 1024;
+/// Most ancestors a scope context names above one shared root, nearest first.
+pub const MAX_SCOPE_CONTEXT_ANCESTORS: usize = 4;
+/// Most characters of a scope context title, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_TITLE_CHARS: usize = 200;
+/// Most characters of a scope context icon, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_ICON_CHARS: usize = 128;
+/// Highest palette color slot a scope context names, the Projects palette.
+pub const MAX_SCOPE_CONTEXT_COLOR: u8 = 31;

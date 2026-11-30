@@ -25,6 +25,8 @@ pub const SERVER_NEEDS_UPDATE_CODE: &str = "server_needs_update";
 pub const DEVICE_NEEDS_UPDATE_CODE: &str = "device_needs_update";
 /// Error code for a setup secret that is wrong, used, or expired.
 pub const SETUP_REFUSED_CODE: &str = "setup_refused";
+/// Error code for a proven setup that asks for a vault the server does not run yet.
+pub const NO_VAULT_CODE: &str = "no_vault";
 
 const ANCHOR_SETUP_MAGIC: &[u8; 4] = b"GBAN";
 const PROOF_CONTEXT: &[u8] = b"ganbaru-sync/anchor-setup-proof/v1";
@@ -64,6 +66,16 @@ impl AnchorSetupCode {
             "{ANCHOR_SETUP_TEXT_PREFIX}{}",
             super::relay::encode_relay_bytes(&self.to_bytes()?)
         ))
+    }
+
+    /// Finds the setup code a server printed as a QR code in a grayscale camera frame.
+    pub fn from_qr_luma(width: usize, height: usize, luma: &[u8]) -> Result<Self, String> {
+        Self::from_bytes(&super::decode_qr_bytes_luma(
+            width,
+            height,
+            luma,
+            ANCHOR_SETUP_MAGIC,
+        )?)
     }
 
     /// Parses the text form.
@@ -212,6 +224,35 @@ mod tests {
         assert!(AnchorSetupCode::from_bytes(&relay).is_err());
     }
 
+    /// A grayscale frame of `bytes` as a QR code, eight pixels per module with a quiet zone.
+    fn qr_frame(bytes: &[u8]) -> (usize, Vec<u8>) {
+        let matrix = crate::protocol::qr_matrix_for_bytes(bytes).unwrap();
+        let (scale, quiet) = (8, 4);
+        let side = (matrix.width + quiet * 2) * scale;
+        let mut image = vec![255_u8; side * side];
+        for (index, _) in matrix.modules.iter().enumerate().filter(|(_, dark)| **dark) {
+            let (x, y) = (index % matrix.width, index / matrix.width);
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    image[((y + quiet) * scale + dy) * side + (x + quiet) * scale + dx] = 0;
+                }
+            }
+        }
+        (side, image)
+    }
+
+    #[test]
+    fn a_printed_setup_qr_decodes_and_a_relay_qr_does_not() {
+        let (side, frame) = qr_frame(&code().to_bytes().unwrap());
+        assert_eq!(
+            AnchorSetupCode::from_qr_luma(side, side, &frame).unwrap(),
+            code()
+        );
+        let (side, frame) = qr_frame(&code().0.to_bytes().unwrap());
+        assert!(AnchorSetupCode::from_qr_luma(side, side, &frame).is_err());
+        assert!(AnchorSetupCode::from_qr_luma(0, 0, &[]).is_err());
+    }
+
     #[test]
     fn a_proof_is_bound_to_the_secret_both_nonces_and_the_certificate() {
         let secret = RelaySetupToken::from_bytes([1; RELAY_SETUP_TOKEN_BYTES]);
@@ -240,6 +281,8 @@ mod tests {
         let charter = ganbaru_sync_contracts::sign_charter(
             &ganbaru_sync_contracts::Charter {
                 space: ganbaru_sync_contracts::SpaceId::personal("vault-1"),
+                founder: person.public_key(),
+                kind: ganbaru_sync_contracts::SpaceKind::Personal,
                 anchor_device_id: "device-server".to_string(),
                 anchor_device_key: ganbaru_sync_contracts::DevicePublicKey::from_bytes([3; 32]),
                 anchor_tls_fingerprint: [6; 32],

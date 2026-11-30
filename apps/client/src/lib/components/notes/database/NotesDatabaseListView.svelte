@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesLoadingSkeleton from "$lib/components/notes/NotesLoadingSkeleton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession } from "$lib/notes/database/session.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
@@ -99,12 +102,17 @@
   let loadingMore = $state(false);
   let requestId = 0;
   let mutating = $state(false);
+  const pageAccess = getNotesPageAccess();
+  /** Rows and their values stay as they are on a page this person may only read; the view still opens and reads them. */
+  const rowsReadOnly = $derived(!pageAccess().edit);
 
   $effect(() => {
     onSavingChange(mutating);
     return () => onSavingChange(false);
   });
-  let error = $state<string | null>(null);
+  let error = $state.raw<NotesFailure | null>(null);
+  /** The failure a load more reported, so a reload that lands after it clears only that failure. */
+  let loadMoreFailure: NotesFailure | null = null;
   let selectedPanelRowId = $state<string | null>(null);
   let lastLoadSignature = $state("");
   let lastReloadKey = untrack(() => reloadKey);
@@ -156,13 +164,15 @@
       const loaded = await notesDatabaseSession.load(resource, () => getNotesDataSourceListView(sourceId, scope), force);
       if (currentRequest !== requestId) return null;
       list = loaded;
+      if (error === loadMoreFailure) error = null;
+      loadMoreFailure = null;
       if (selectedPanelRowId && !loaded.rows.some((row) => row.id === selectedPanelRowId)) {
         selectedPanelRowId = null;
       }
       return loaded;
     } catch (caught) {
       if (currentRequest !== requestId) return null;
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseListFailed"));
       return null;
     } finally {
       if (currentRequest === requestId) loading = false;
@@ -172,7 +182,7 @@
   /** Reloads a view that failed to load, rejecting while it is still unavailable. */
   async function retryList(): Promise<void> {
     await loadList();
-    if (error) throw new Error(error);
+    if (error) throw new LocalizedError(error.message);
   }
 
   async function loadMoreList(): Promise<void> {
@@ -189,7 +199,10 @@
       list = { ...loaded, rows: mergeNotesDatabaseRows(current.rows, loaded.rows) };
       notesDatabaseSession.write(databaseResource("list", dataSourceId, viewScope()), list);
     } catch (caught) {
-      if (currentRequest === requestId) error = caught instanceof Error ? caught.message : String(caught);
+      if (currentRequest === requestId && list === current) {
+        error = notesFailure(caught, t("notes.databaseListFailed"));
+        loadMoreFailure = error;
+      }
     } finally {
       if (currentRequest === requestId) loadingMore = false;
     }
@@ -214,7 +227,7 @@
       );
       notesDatabaseSession.write(resource, list, epoch);
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -231,6 +244,7 @@
   }
 
   async function duplicateRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -238,13 +252,14 @@
       selectedPanelRowId = loaded.page.id;
       await loadList();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
   }
 
   async function trashRow(row: NotesPage): Promise<void> {
+    if (rowsReadOnly) return;
     mutating = true;
     error = null;
     try {
@@ -252,7 +267,7 @@
       if (selectedPanelRowId === row.id) selectedPanelRowId = null;
       await loadList();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       mutating = false;
     }
@@ -327,7 +342,7 @@
     {#if loading}
       {t("notes.databaseListLoading")}
     {:else if error}
-      {t("notes.databaseListFailed", error)}
+      {error.message}
     {:else}
       {t("notes.databaseListRowsCount", list?.rows.length ?? 0)}
     {/if}
@@ -376,7 +391,7 @@
 <section class="space-y-3 pt-2" aria-label={t("notes.databaseListTitle")}>
 
   <NotesDatabaseQueryBar properties={columns} {filters} {sorts} pending={mutating || editingLocked} onFiltersChange={saveFilters} onSortsChange={saveSorts} />
-  {#if error && list}<Notice class="text-[0.8rem]" message={error} />{/if}
+  {#if error && list}<Notice class="text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
   {#if settingsOpen}
     <CollectionSettings label={t("notes.databaseViewSettings")} anchor={settingsAnchor} preferredWidth={COLLECTION_VIEW_SETTINGS_PANEL_WIDTH} showHeader={false} onClose={onCloseSettings}>
       {@render settingsHeader?.()}
@@ -388,7 +403,7 @@
   {/if}
 
   {#if !list && error}
-    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={t("notes.databaseListFailed", error)} copy={error} onRetry={retryList} /></div>
+    <div class="min-h-32 text-[0.8rem]"><Notice layout="fill" message={error.message} copy={error.detail} onRetry={retryList} /></div>
   {:else if !list}<NotesLoadingSkeleton kind="list" />{/if}
   {#if list}
     <div class="grid gap-2 @container">
@@ -446,7 +461,7 @@
                       <button
                         type="button"
                         class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[length:inherit] text-muted-foreground hover:bg-accent hover:text-foreground"
-                        disabled={mutating}
+                        disabled={rowsReadOnly || mutating}
                         aria-label={t("notes.databaseRowsDuplicate", title)}
                         title={t("notes.databaseRowsDuplicate", title)}
                         onclick={() => {
@@ -459,7 +474,7 @@
                       <button
                         type="button"
                         class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[length:inherit] text-muted-foreground hover:bg-accent hover:text-foreground"
-                        disabled={mutating}
+                        disabled={rowsReadOnly || mutating}
                         aria-label={t("notes.databaseRowsTrash", title)}
                         title={t("notes.databaseRowsTrash", title)}
                         onclick={() => {

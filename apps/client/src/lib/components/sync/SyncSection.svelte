@@ -13,12 +13,12 @@
     syncDegradedActionLabel,
     syncDegradedRows,
     type SyncDegradedAction,
-    syncDescription,
     syncHeldLines,
     syncLastExchangeLabel,
     syncDeliveryLines,
     syncDeviceAcknowledgementLines,
     syncRecoveryTotal,
+    syncErrorMessage,
     syncRelayLines,
     syncRoleLabel,
     syncStateLabel,
@@ -38,6 +38,13 @@
   import { formatHandoffError } from "$lib/vault/handoff-workflow";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import {
+    IDLE_SYNC_ACTIONS,
+    runSyncAction,
+    syncActionRunning,
+    type SyncActionAccess,
+    type SyncActionState,
+  } from "./sync-action-state";
+  import {
     canInstallSyncRecoveryKey,
     canManageSyncRecoveryKit,
     canRotateSyncRecoveryKit,
@@ -55,14 +62,11 @@
   let {
     buttonClass,
     mobileLayout = false,
-    onAllowNetworkAccess,
     onRecoverLocalCopy,
     onFreshCopy,
   }: {
     buttonClass: string;
     mobileLayout?: boolean;
-    /** Starts allowing this desktop's sync listener through the firewall, when this device can. */
-    onAllowNetworkAccess?: () => void;
     /** Starts recovering this local copy as a separate vault, when this device can. */
     onRecoverLocalCopy?: () => void;
     /** Copies the linked vault to this device again after sync reported that it must; absent where this device cannot receive one. */
@@ -74,9 +78,12 @@
   const { t } = localization;
   const sync = getSync();
   let now = $state(Date.now());
-  let requesting = $state(false);
-  let pausing = $state(false);
-  let actionError = $state("");
+  /** The section actions, which run side by side and share one feedback line. */
+  type SyncSectionAction = "freshCopy" | "reset" | "resume" | "syncNow" | "pause";
+  let actions = $state<SyncActionState<SyncSectionAction>>(IDLE_SYNC_ACTIONS);
+  const actionAccess: SyncActionAccess<SyncSectionAction> = { read: () => actions, write: (next) => { actions = next; } };
+  const requesting = $derived(syncActionRunning(actions, "syncNow"));
+  const pausing = $derived(syncActionRunning(actions, "pause"));
 
   const status = $derived(sync.status);
   const held = $derived(syncHeldLines(t, status));
@@ -85,7 +92,6 @@
   const acknowledgementLines = $derived(syncDeviceAcknowledgementLines(t, localization.locale, status, now));
   const conflictLines = $derived(syncConflictLines(t, syncPresentations, status));
   const recoveryTotal = $derived(syncRecoveryTotal(status));
-  const description = $derived(syncDescription(t, localization.locale, syncPresentations));
   const stateLabel = $derived(syncStateLabel(t, status.state));
   const connectionLabel = $derived(syncConnectionLabel(t, status));
   const relayLines = $derived(syncRelayLines(t, localization.locale, status, now));
@@ -93,8 +99,7 @@
   const degradedRows = $derived(syncDegradedRows(t, status));
   const authorityState = getSyncAuthorityState();
   let resetConfirming = $state(false);
-  let resetting = $state(false);
-  let resetMessage = $state("");
+  const resetting = $derived(syncActionRunning(actions, "reset"));
   const anchorUnreachable = $derived(syncAnchorUnreachableLine(t, localization.locale, status, now));
   const authorityContext = $derived<SyncAuthorityContext | null>(
     authorityState.authority
@@ -118,54 +123,38 @@
   );
   const storageBackstop = $derived(contests?.storage.backstop ?? null);
   const storageAlerts = $derived(contests ? syncStorageAlertLines(t, localization.locale, contests.storage) : []);
-  let resuming = $state(false);
+  const resuming = $derived(syncActionRunning(actions, "resume"));
   const canReset = $derived(canResetSyncState(status.role, mobileLayout));
   let freshCopyConfirming = $state(false);
-  let copyingFresh = $state(false);
+  const copyingFresh = $derived(syncActionRunning(actions, "freshCopy"));
 
   async function getFreshCopy(): Promise<void> {
     freshCopyConfirming = false;
-    if (copyingFresh || !onFreshCopy) return;
-    copyingFresh = true;
-    actionError = "";
-    resetMessage = "";
-    try {
-      await onFreshCopy();
-      resetMessage = t("sync.bootstrapCopied");
-    } catch (cause: unknown) {
-      actionError = formatHandoffError(cause, t);
-    } finally {
-      copyingFresh = false;
-    }
+    const copy = onFreshCopy;
+    if (!copy) return;
+    await runSyncAction(actionAccess, "freshCopy", copy, {
+      success: () => t("sync.bootstrapCopied"),
+      failure: (cause) => formatHandoffError(cause, t),
+    });
   }
 
   async function resetSync(): Promise<void> {
     resetConfirming = false;
-    if (resetting) return;
-    resetting = true;
-    actionError = "";
-    resetMessage = "";
-    try {
-      await authorityState.resetSyncState();
-      resetMessage = t("sync.reset.done");
-    } catch (cause: unknown) {
-      console.warn("sync reset failed", cause);
-      actionError = t("sync.reset.failed");
-    } finally {
-      resetting = false;
-    }
+    await runSyncAction(actionAccess, "reset", () => authorityState.resetSyncState(), {
+      success: () => t("sync.reset.done"),
+      failure: (cause) => {
+        console.warn("sync reset failed", cause);
+        return t("sync.reset.failed");
+      },
+    });
   }
 
-  /** Whether this section can run `action` here. */
+  /** Whether this section can run `action` here: battery settings open only on Android. */
   function canRunDegradedAction(action: SyncDegradedAction): boolean {
-    return action === "openBatterySettings" ? mobileLayout : onAllowNetworkAccess !== undefined;
+    return action === "openBatterySettings" && mobileLayout;
   }
 
-  async function runDegradedAction(action: SyncDegradedAction): Promise<void> {
-    if (action === "allowNetworkAccess" || action === "allowPeerConnections") {
-      onAllowNetworkAccess?.();
-      return;
-    }
+  async function runDegradedAction(): Promise<void> {
     try {
       await openMobileBackgroundExecutionSettings("battery");
     } catch (cause: unknown) {
@@ -175,45 +164,30 @@
 
   /** Resumes the record exchange the storage backstop stopped. */
   async function resumeRecords(): Promise<void> {
-    if (resuming) return;
-    resuming = true;
-    actionError = "";
-    try {
-      await authorityState.resumeRecords();
-    } catch (cause: unknown) {
-      console.warn("sync record exchange could not be resumed", cause);
-      actionError = t("sync.storage.resumeFailed");
-    } finally {
-      resuming = false;
-    }
+    await runSyncAction(actionAccess, "resume", () => authorityState.resumeRecords(), {
+      failure: (cause) => {
+        console.warn("sync record exchange could not be resumed", cause);
+        return t("sync.storage.resumeFailed");
+      },
+    });
   }
 
   async function requestSync(): Promise<void> {
-    if (requesting) return;
-    requesting = true;
-    actionError = "";
-    try {
-      await sync.requestSync();
-    } catch (cause: unknown) {
-      console.warn("sync request failed", cause);
-      actionError = t("sync.syncNowFailed");
-    } finally {
-      requesting = false;
-    }
+    await runSyncAction(actionAccess, "syncNow", () => sync.requestSync(), {
+      failure: (cause) => {
+        console.warn("sync request failed", cause);
+        return t("sync.syncNowFailed");
+      },
+    });
   }
 
   async function setPaused(paused: boolean): Promise<void> {
-    if (pausing) return;
-    pausing = true;
-    actionError = "";
-    try {
-      await sync.setPaused(paused);
-    } catch (cause: unknown) {
-      console.warn("sync pause change failed", cause);
-      actionError = t("sync.pauseFailed");
-    } finally {
-      pausing = false;
-    }
+    await runSyncAction(actionAccess, "pause", () => sync.setPaused(paused), {
+      failure: (cause) => {
+        console.warn("sync pause change failed", cause);
+        return t("sync.pauseFailed");
+      },
+    });
   }
 
   $effect(() => sync.subscribe());
@@ -226,11 +200,6 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-3">
-  <div class="px-1 py-1">
-    <div class="text-[0.866667rem] text-foreground">{t("sync.heading")}</div>
-    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{description}</div>
-  </div>
-
   {#if status.state !== "off"}
     <div class="flex flex-col gap-1 px-1 text-[0.8rem] leading-5" role="status">
       <div class="flex items-center gap-2 text-foreground">
@@ -291,14 +260,14 @@
       {:else if status.lastErrorCode === "coordinatorRemoved"}
         <Notice tone="warning" role="status" copy={false} message={t("sync.coordinatorRemoved")} />
       {:else if status.state === "error" && status.lastError}
-        <Notice message={t("sync.errorDetail", status.lastError)} />
+        <Notice message={syncErrorMessage(t, status.lastErrorCode)} copy={status.lastError} />
       {/if}
       {#each degradedRows as row (row.reason)}
         {#if row.action && canRunDegradedAction(row.action)}
           {@const action = row.action}
           <Notice tone="warning" role="status" copy={false} message={row.label}>
             {#snippet actions()}
-              <button type="button" class="notice-action-text" onclick={() => void runDegradedAction(action)}>
+              <button type="button" class="notice-action-text" onclick={() => void runDegradedAction()}>
                 {syncDegradedActionLabel(t, action)}
               </button>
             {/snippet}
@@ -374,10 +343,10 @@
         </button>
       {/if}
     </div>
-    {#if actionError}
-      <Notice class="px-1 text-[0.8rem] leading-5" message={actionError} />
-    {:else if resetMessage}
-      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{resetMessage}</p>
+    {#if actions.feedback.kind === "failed"}
+      <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} />
+    {:else if actions.feedback.kind === "done"}
+      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
     {/if}
 
     {#if recoveryTotal > 0}

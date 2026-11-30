@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { OFF_SYNC_STATUS, SYNC_RELAY_PROBLEMS, type SyncStatusView } from "$lib/api/sync";
+import { OFF_SYNC_STATUS, SYNC_ERROR_CODES, SYNC_RELAY_PROBLEMS, type SyncStatusView } from "$lib/api/sync";
+import { en } from "$lib/i18n/messages/en";
+import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import {
   canRequestSync,
   syncClockAheadLines,
   syncConnectionLabel,
-  syncDegradedActionLabel,
   syncDegradedRows,
+  syncErrorMessage,
+  SYNC_ERROR_MESSAGE_KEYS,
   formatSyncTime,
   syncConflictLines,
-  syncDescription,
   syncDeviceAcknowledgementLines,
   syncDeviceName,
   syncHeldLines,
@@ -75,14 +77,6 @@ describe("sync status presentation", () => {
       { table: "tasks", line: t("sync.conflicts", 1) },
     ]);
     expect(syncConflictLines(t, presentations, status({}))).toEqual([]);
-  });
-
-  it("lists the features of every registered domain in the description", () => {
-    const presentations = new SyncPresentationRegistry()
-      .register({ label: () => "Quick notes", tables: { quick_notes: {} }, changed: () => {} });
-    expect(syncDescription(t, "en", presentations)).toBe(t("sync.description", "Quick notes"));
-    presentations.register({ label: () => "Calendar", tables: { events: {} }, changed: () => {} });
-    expect(syncDescription(t, "en", presentations)).toBe(t("sync.description", "Quick notes and Calendar"));
   });
 
   it("totals recovery offers across tables", () => {
@@ -194,28 +188,14 @@ describe("sync connectivity", () => {
     expect(rows.every((row) => !row.label.startsWith("sync."))).toBe(true);
   });
 
-  it("offers the firewall action only on the coordinator", () => {
-    expect(syncDegradedRows(t, status({ state: "idle", role: "hub", degraded: ["firewallAuthorizationRequired"] })))
-      .toEqual([{
-        reason: "firewallAuthorizationRequired",
-        label: "The firewall keeps your other devices from reaching this device.",
-        action: "allowNetworkAccess",
-      }]);
-    expect(syncDegradedRows(t, status({ state: "idle", role: "hub" }))).toEqual([]);
-  });
-
-  it("offers the peer firewall grant to a member desktop whose listener is blocked", () => {
+  it("leaves desktop firewall access to the local network access setting", () => {
+    expect(syncDegradedRows(t, status({ state: "idle", role: "hub", degraded: ["firewallAuthorizationRequired"] }))).toEqual([]);
     const rows = syncDegradedRows(t, status({
       state: "idle",
       role: "client",
       degraded: ["firewallAuthorizationRequired", "firewallPeerListenerBlocked"],
     }));
-    expect(rows.map((row) => [row.reason, row.action])).toEqual([
-      ["firewallAuthorizationRequired", null],
-      ["firewallPeerListenerBlocked", "allowPeerConnections"],
-    ]);
-    expect(syncDegradedActionLabel(t, "allowPeerConnections")).toBe("Allow peers to connect");
-    expect(syncDegradedActionLabel(t, "allowNetworkAccess")).toBe("Allow network access");
+    expect(rows.map((row) => [row.reason, row.action])).toEqual([["firewallAuthorizationRequired", null]]);
   });
 });
 
@@ -279,7 +259,7 @@ describe("relay delivery counts", () => {
   it("says when the relay has not answered at all", () => {
     const lines = syncRelayLines(t, "en", status({ state: "error", relay: { ...relay, problem: "unreachable" } }), NOW);
     expect(lines.slice(1)).toEqual([
-      "Relay: The relay could not be reached, or its certificate did not match.",
+      t("sync.relay.problem", syncRelayProblemLabel(t, "unreachable")),
       "The relay has not answered since the app started",
     ]);
   });
@@ -339,5 +319,28 @@ describe("relay delivery stages", () => {
   it("reports everything confirmed only when nothing waits locally or at the anchor", () => {
     expect(syncDeliveryLines(t, status({ state: "idle", relay }))).toEqual(["Every change from this device is confirmed"]);
     expect(syncDeliveryLines(t, status({ state: "idle", pendingLocalChanges: 1, relay }))).toEqual([]);
+  });
+});
+
+function catalogText(catalog: unknown, key: string): unknown {
+  return key.split(".").reduce<unknown>(
+    (branch, part) =>
+      typeof branch === "object" && branch !== null ? (branch as Record<string, unknown>)[part] : undefined,
+    catalog,
+  );
+}
+
+describe("sync error messages", () => {
+  it("has an English and a Spanish sentence for every error code", () => {
+    for (const code of SYNC_ERROR_CODES) {
+      const key = SYNC_ERROR_MESSAGE_KEYS[code];
+      expect(typeof catalogText(en, key), `en ${key}`).toBe("string");
+      expect(typeof catalogText(es, key), `es ${key}`).toBe("string");
+      expect(syncErrorMessage(t, code)).toBe(catalogText(en, key));
+    }
+  });
+
+  it("explains a failure without a code without showing native text", () => {
+    expect(syncErrorMessage(t, null)).toBe("Sync stopped because of an error.");
   });
 });

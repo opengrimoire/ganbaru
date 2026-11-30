@@ -15,6 +15,7 @@ pub struct ProjectsMutationRows {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -39,6 +40,7 @@ pub enum ProjectMutationRemoval {
     ChecklistItem { id: String },
     Tag { id: String },
     TaskTagLink { task_id: String, tag_id: String },
+    TaskAssignee { task_id: String, person_id: String },
     CustomField { id: String },
     CustomFieldOption { id: String },
     CustomFieldValue { task_id: String, field_id: String },
@@ -62,8 +64,6 @@ pub struct ProjectGroupRow {
     pub(crate) color: Option<i64>,
     pub(crate) order_key: String,
     pub(crate) collapsed: i64,
-    pub(crate) hidden_at: Option<String>,
-    pub(crate) archived_at: Option<String>,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
 }
@@ -74,8 +74,6 @@ impl_sqlite_from_row!(ProjectGroupRow {
     color,
     order_key,
     collapsed,
-    hidden_at,
-    archived_at,
     created_at,
     updated_at,
 });
@@ -83,11 +81,14 @@ impl_sqlite_from_row!(ProjectGroupRow {
 #[derive(Serialize)]
 pub struct ProjectRow {
     pub(crate) id: String,
-    pub(crate) group_id: String,
+    /// The group the project belongs to, or `None` for a project outside every group.
+    pub(crate) group_id: Option<String>,
     pub(crate) name: String,
     pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     pub(crate) order_key: String,
+    /// Whether the caller has a placement row for the project; an unplaced project sorts after every placed one.
+    pub(crate) placed: bool,
     pub(crate) status: String,
     pub(crate) default_event_name: Option<String>,
     pub(crate) default_event_time_mode: String,
@@ -117,6 +118,7 @@ impl_sqlite_from_row!(ProjectRow {
     icon,
     color,
     order_key,
+    placed,
     status,
     default_event_name,
     default_event_time_mode,
@@ -377,6 +379,19 @@ impl_sqlite_from_row!(ProjectTaskTagLinkRow {
     created_at,
 });
 
+/// A person assigned to a task, named by person id.
+#[derive(Serialize)]
+pub struct ProjectTaskAssigneeRow {
+    pub(crate) task_id: String,
+    pub(crate) person_id: String,
+    pub(crate) created_at: String,
+}
+impl_sqlite_from_row!(ProjectTaskAssigneeRow {
+    task_id,
+    person_id,
+    created_at,
+});
+
 #[derive(Deserialize, Serialize)]
 pub struct ProjectCustomFieldRow {
     pub(crate) revision: i64,
@@ -430,6 +445,7 @@ pub struct ProjectCustomFieldValueRow {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<i64>,
+    pub(crate) person_id: Option<String>,
     pub(crate) updated_at: String,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueRow {
@@ -444,6 +460,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
                 .map(FixedPointNumber::from_millionths),
             date_value: row.try_get("date_value")?,
             checkbox_value: row.try_get("checkbox_value")?,
+            person_id: row.try_get("person_id")?,
             updated_at: row.try_get("updated_at")?,
         })
     }
@@ -502,6 +519,7 @@ pub struct ProjectTaskChangeEventRow {
     pub(crate) old_value: Option<String>,
     pub(crate) new_value: Option<String>,
     pub(crate) reason: Option<String>,
+    pub(crate) actor_person_id: Option<String>,
     pub(crate) occurred_at: String,
 }
 impl_sqlite_from_row!(ProjectTaskChangeEventRow {
@@ -512,6 +530,7 @@ impl_sqlite_from_row!(ProjectTaskChangeEventRow {
     old_value,
     new_value,
     reason,
+    actor_person_id,
     occurred_at,
 });
 
@@ -654,6 +673,7 @@ pub struct ProjectsSnapshot {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -746,6 +766,7 @@ pub struct ProjectTaskViewPage {
     pub(crate) column_calculations: Vec<ProjectTaskColumnCalculations>,
     pub(crate) matched_event_ids: Vec<String>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
     pub(crate) custom_field_option_values: Vec<ProjectCustomFieldOptionValueRow>,
     pub(crate) dependencies: Vec<ProjectTaskDependencyRow>,
@@ -774,6 +795,7 @@ pub struct ProjectTaskDetailData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -807,6 +829,7 @@ pub struct ProjectsOptionalData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
+    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -845,7 +868,8 @@ pub struct ProjectGroupUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCreate {
     pub(crate) id: String,
-    pub(crate) group_id: String,
+    /// The group of the new project, or `None` to create it outside every group.
+    pub(crate) group_id: Option<String>,
     pub(crate) name: String,
     pub(crate) icon: String,
     pub(crate) color: Option<i64>,
@@ -865,17 +889,19 @@ pub struct ProjectCreate {
     pub(crate) default_idle_threshold_minutes: i64,
 }
 
+/// A project field edit. The lifecycle status moves only through
+/// [`crate::lifecycle::set_project_lifecycle`], so an edit leaves it as it is.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectUpdate {
     pub(crate) id: String,
-    pub(crate) group_id: String,
+    /// The group the project belongs to after the update, or `None` for no group.
+    pub(crate) group_id: Option<String>,
     pub(crate) name: String,
     pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
-    pub(crate) status: String,
     pub(crate) default_event_name: Option<String>,
     pub(crate) default_event_time_mode: String,
     pub(crate) default_event_duration_minutes: Option<i64>,
@@ -907,6 +933,8 @@ pub struct ProjectSectionCreate {
     pub(crate) placement: OrderPlacement,
 }
 
+/// A section field edit. Hiding, archiving, and restoring go through
+/// [`crate::lifecycle::set_section_lifecycle`], so an edit leaves the lifecycle as it is.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSectionUpdate {
@@ -915,8 +943,6 @@ pub struct ProjectSectionUpdate {
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) collapsed: bool,
-    pub(crate) hidden_at: Option<String>,
-    pub(crate) archived_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -977,6 +1003,8 @@ pub struct ProjectTaskCreate {
     pub(crate) title: String,
 }
 
+/// A task field edit. Archiving and restoring belong to the bulk task change, which keeps a
+/// subtree together, so an edit leaves `archived_at` as it is.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTaskUpdate {
@@ -1003,7 +1031,6 @@ pub struct ProjectTaskUpdate {
     pub(crate) start_time: Option<String>,
     pub(crate) start_reminder_minutes: Option<i64>,
     pub(crate) target_end_date: Option<String>,
-    pub(crate) archived_at: Option<String>,
     pub(crate) blocker_reason: Option<String>,
     pub(crate) milestone: bool,
     pub(crate) change_reason: Option<String>,
@@ -1124,6 +1151,9 @@ pub struct ProjectCustomFieldValueUpdate {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<bool>,
+    /// Person id held by a person field; free text stays in `text_value`.
+    #[serde(default)]
+    pub(crate) person_id: Option<String>,
     pub(crate) option_ids: Vec<String>,
 }
 
@@ -1176,11 +1206,12 @@ pub struct ProjectGroupReorder {
     pub(crate) group_ids: Vec<String>,
 }
 
-/// The complete new order of the projects in one group.
+/// The complete new order of the projects in one group, or of the projects outside every group
+/// when `group_id` is `None`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupProjectReorder {
-    pub(crate) group_id: String,
+    pub(crate) group_id: Option<String>,
     pub(crate) project_ids: Vec<String>,
 }
 

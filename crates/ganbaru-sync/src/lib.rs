@@ -35,35 +35,46 @@ pub mod local;
 pub mod manifest;
 pub mod provenance;
 pub mod relay;
+pub mod scope;
 pub mod seed;
 pub mod stability;
 pub mod triggers;
 
 mod apply;
 mod authorization;
+mod bind;
+mod checkpoint;
 mod compact;
 mod conflicts;
 mod edges;
+mod enforce;
 mod exclusion;
 mod fork;
 mod hydrate;
+mod joining;
 mod log;
 mod materialize;
 mod merge;
+mod op_state;
 mod publication;
+mod purge;
 mod records;
 mod recovery;
 mod refused;
 mod repair;
 mod reseal;
 mod seal;
+mod space_recovery;
 mod sql;
 mod status;
 mod store;
 mod tree;
 mod validate;
 mod visibility;
+mod withheld;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -74,9 +85,11 @@ pub use authorization::{
     ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
     ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
     ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
-    RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage,
-    RecordRole, RecordWants, StoredSpaceKey,
+    MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass,
+    RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
+    UnenrolledDeadline,
 };
+pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,
 };
@@ -89,15 +102,19 @@ pub use exclusion::{
     LateChange, LateKind, MAX_EXCLUDED_ENTRIES_PER_WRITER, MAX_EXCLUDED_PER_WRITER,
 };
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
+pub use joining::{JoinConfirmation, SelectedHead};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
+pub use purge::{PurgeRefusal, PurgeReport};
 pub use records::{ReverifyReport, WriterRetirement};
 pub use recovery::{MAX_UNSEEN_PRESENTATIONS, RecoveryDescendant, RecoveryEntry};
 pub use relay::{RelayKeys, open_space_keys};
 pub use reseal::ResealReport;
 pub use seal::{
-    InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL, SealReport,
+    InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL,
+    MAX_SCOPE_CONTENTS_WALK, ScopeContents, SealReport, UnrestatableRow,
 };
+pub use space_recovery::SpaceRecovery;
 pub use status::{HeldCounts, HeldOp, SyncStatus, WriterSummary};
 pub use store::{HoldReason, StoreOutcome, StoreRefusal};
 
@@ -112,9 +129,9 @@ use manifest::vault::VAULT_MANIFEST;
 /// The space an engine call works in and the person key that signs its charter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceContext {
-    /// Replication space of the vault.
+    /// Replication space the call works in.
     pub space: SpaceId,
-    /// Person key of the vault owner, which signs the space charter.
+    /// Person key of the space's founder, which signs its charter.
     pub person_key: PersonPublicKey,
 }
 
@@ -310,7 +327,10 @@ impl Engine {
     /// Creates the personal space of a vault if it does not exist and returns its id.
     ///
     /// Refuses with [`SyncError::PendingKey`] while a replicated row still holds a `pending:`
-    /// placeholder key.
+    /// placeholder key, and with [`SyncError::Corrupt`] when the database already holds another
+    /// vault's space: a vault database holds only its own vault's spaces, so such a database was
+    /// moved in from another vault and its sync state must not be mixed with this one's. Reset
+    /// sync state clears the space and lets the next start found this vault's.
     pub async fn init_space(
         &self,
         conn: &mut SqliteConnection,
@@ -318,9 +338,20 @@ impl Engine {
         now_ms: u64,
     ) -> SyncResult<SpaceId> {
         self.refuse_pending_keys(conn).await?;
+        let foreign: Option<String> =
+            sqlx::query_scalar("SELECT vault_id FROM sync_spaces WHERE vault_id <> ? LIMIT 1")
+                .bind(vault_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if foreign.is_some() {
+            return Err(error::corrupt(
+                "the database belongs to another vault than this folder",
+            ));
+        }
         let space = SpaceId::personal(vault_id);
         sqlx::query(
-            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (?, ?, ?)
+            "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
+             VALUES (?, ?, 'personal', ?)
              ON CONFLICT DO NOTHING",
         )
         .bind(space.as_bytes().as_slice())
@@ -328,11 +359,12 @@ impl Engine {
         .bind(log::clamp_ms(now_ms))
         .execute(&mut *conn)
         .await?;
-        let stored: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT space_id FROM sync_spaces WHERE vault_id = ?")
-                .bind(vault_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+        let stored: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
+        )
+        .bind(vault_id)
+        .fetch_optional(&mut *conn)
+        .await?;
         match stored {
             Some(bytes) if bytes == space.as_bytes() => Ok(space),
             _ => Err(error::corrupt("sync space does not match the vault id")),

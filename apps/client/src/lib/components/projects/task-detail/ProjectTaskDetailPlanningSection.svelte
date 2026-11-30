@@ -35,6 +35,7 @@
     onStartReminderChange,
     onDueReminderChange,
     onCancelDatePicker,
+    remindersAvailable = true,
   }: {
     milestone: boolean;
     onMilestoneChange: (value: boolean) => void;
@@ -67,6 +68,8 @@
     onDueReminderChange: (minutes: number | null) => void;
     onDueTimeChange: (time: string | null) => void;
     onCancelDatePicker: () => void;
+    /** False in a shared project, whose tasks hold no reminders. */
+    remindersAvailable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -77,9 +80,11 @@
     label={t("projects.detail.startDate")}
     value={startDate}
     time={startTime}
+    timeSubject="start"
     onTimeChange={onStartTimeChange}
     reminderMinutes={startReminderMinutes}
-    onReminderChange={onStartReminderChange}
+    onReminderChange={remindersAvailable ? onStartReminderChange : undefined}
+    reminderUnavailableLabel={remindersAvailable ? undefined : t("projects.access.remindersShared")}
     noDateLabel={t("projects.detail.noDate")}
     clearLabel={t("projects.detail.clearDate", t("projects.detail.startDate"))}
     pickerOpen={startPickerOpen}
@@ -97,9 +102,11 @@
     label={t("projects.detail.dueDate")}
     value={dueDate}
     time={dueTime}
+    timeSubject="due"
     onTimeChange={onDueTimeChange}
     reminderMinutes={dueReminderMinutes}
-    onReminderChange={onDueReminderChange}
+    onReminderChange={remindersAvailable ? onDueReminderChange : undefined}
+    reminderUnavailableLabel={remindersAvailable ? undefined : t("projects.access.remindersShared")}
     noDateLabel={t("projects.detail.noDate")}
     clearLabel={t("projects.detail.clearDate", t("projects.detail.dueDate"))}
     pickerOpen={duePickerOpen}

@@ -177,9 +177,15 @@ pub async fn flush_pending_remote_snapshots(pool: &SqlitePool) -> Result<i64, St
             .begin()
             .await
             .map_err(|e| format!("begin queued notes page history snapshot: {e}"))?;
-        record_page_snapshot_tx(&mut tx, &page_id, REMOTE_CHANGE_REASON)
-            .await
-            .map_err(|e| format!("snapshot notes page {page_id} changed on another device: {e}"))?;
+        record_snapshot_tx(
+            &mut tx,
+            &page_id,
+            REMOTE_CHANGE_REASON,
+            SnapshotAuthor::Remote,
+            None,
+        )
+        .await
+        .map_err(|e| format!("snapshot notes page {page_id} changed on another device: {e}"))?;
         sqlx::query("DELETE FROM notes_page_history_pending WHERE page_id = ?")
             .bind(&page_id)
             .execute(&mut *tx)
@@ -193,10 +199,94 @@ pub async fn flush_pending_remote_snapshots(pool: &SqlitePool) -> Result<i64, St
     Ok(flushed)
 }
 
+/// Author of a remote change snapshot whose newest version no authorization chain ties to a
+/// person. It is no contact id, so views show it as an unknown person and never as the viewer.
+pub const UNATTRIBUTED_AUTHOR: &str = "unattributed";
+
+/// Who a snapshot names as its author.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SnapshotAuthor {
+    /// The person of this vault, for a change made here.
+    Local,
+    /// The person behind the newest replicated version of the page, its blocks, or its values,
+    /// for a change another device made.
+    Remote,
+    /// A given contact id, such as the person who wrote a version a conflict choice set aside.
+    Person(String),
+}
+
+/// History reason of snapshots that keep block text a choice set aside: a conflict version that
+/// was not kept, or unsaved text a held edit discarded.
+pub const SET_ASIDE_REASON: &str = "set_aside_block_text";
+
+/// A block a snapshot records with other content than it stores: block text a choice set aside.
+/// The block may be in the trash, as a block deleted while someone edited it is.
+pub struct SetAsideBlock<'a> {
+    pub block_id: &'a str,
+    pub block_type: &'a str,
+    /// The block's payload holding the text set aside.
+    pub payload: &'a Value,
+}
+
+/// Takes a history snapshot of a page changed on this device, attributed to this vault's
+/// person. Returns the snapshot id, or `None` when history is off or nothing changed.
 pub async fn record_page_snapshot_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     reason: &str,
+) -> Result<Option<String>, String> {
+    record_snapshot_tx(tx, page_id, reason, SnapshotAuthor::Local, None).await
+}
+
+/// Takes a history snapshot of a page in which `block` holds text a choice set aside, so the
+/// text can be restored or copied back from the page's history after the choice. The snapshot
+/// names `author`, a contact id, or this vault's person without one. Returns the snapshot id, or
+/// `None` when history is off for the page, the page already holds that text, or the block is
+/// not reachable on the page (under a trashed parent).
+pub async fn record_set_aside_block_snapshot_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    block: SetAsideBlock<'_>,
+    author: Option<String>,
+) -> Result<Option<String>, String> {
+    let author = author.map_or(SnapshotAuthor::Local, SnapshotAuthor::Person);
+    record_snapshot_tx(tx, page_id, SET_ASIDE_REASON, author, Some(block)).await
+}
+
+/// The contact id of the person behind the newest replicated version of the page row, its
+/// blocks, or its property values, as the chain of the row's space names the writing device,
+/// or [`UNATTRIBUTED_AUTHOR`] when no chain names one.
+async fn remote_author(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    blocks: &[NoteBlockRow],
+) -> Result<String, String> {
+    use ganbaru_sync::manifest::vault::notes::{BLOCKS_TABLE, PAGES_TABLE, VALUES_TABLE};
+    let values: Vec<String> =
+        sqlx::query_scalar("SELECT sync_key FROM notes_page_property_values WHERE page_id = ?")
+            .bind(page_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| format!("read notes page value keys for history: {e}"))?;
+    let rows = std::iter::once((PAGES_TABLE, page_id))
+        .chain(blocks.iter().map(|block| (BLOCKS_TABLE, block.id.as_str())))
+        .chain(values.iter().map(|key| (VALUES_TABLE, key.as_str())))
+        .collect::<Vec<_>>();
+    let person = ganbaru_sync::provenance::latest_version_person(tx, &rows)
+        .await
+        .map_err(|e| format!("read notes page history author: {e}"))?;
+    Ok(person.map_or_else(
+        || UNATTRIBUTED_AUTHOR.to_string(),
+        |person| person.contact_id(),
+    ))
+}
+
+async fn record_snapshot_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_id: &str,
+    reason: &str,
+    author: SnapshotAuthor,
+    set_aside: Option<SetAsideBlock<'_>>,
 ) -> Result<Option<String>, String> {
     let page_id = normalize_uuid(page_id, "page_id")?;
     let reason = normalize_reason(reason)?;
@@ -215,7 +305,17 @@ pub async fn record_page_snapshot_tx(
             | "copy_history_blocks"
     );
     crate::project_history::mark_page_dirty_tx(tx, &page_id, &page.title, force_checkpoint).await?;
-    let blocks = load_page_block_subtree_rows(tx, &page_id).await?;
+    let mut blocks =
+        load_page_block_subtree_rows(tx, &page_id, set_aside.as_ref().map(|b| b.block_id)).await?;
+    if let Some(set_aside) = &set_aside {
+        let Some(row) = blocks.iter_mut().find(|row| row.id == set_aside.block_id) else {
+            return Ok(None);
+        };
+        row.block_type = set_aside.block_type.to_string();
+        row.payload = set_aside.payload.to_string();
+        row.plain_text = plain_text_from_payload(set_aside.block_type, set_aside.payload);
+        row.in_trash = 0;
+    }
     let blocks_payload = serialize_snapshot_blocks(&blocks)?;
     if latest_snapshot_matches(tx, &page, &blocks_payload).await? {
         return Ok(None);
@@ -223,7 +323,11 @@ pub async fn record_page_snapshot_tx(
     if recent_edit_session_snapshot_exists(tx, &page.id, &reason).await? {
         return Ok(None);
     }
-    let local_user = local_user::current_local_user_tx(tx).await?;
+    let created_by = match author {
+        SnapshotAuthor::Local => local_user::current_local_user_tx(tx).await?.id,
+        SnapshotAuthor::Remote => remote_author(tx, &page.id, &blocks).await?,
+        SnapshotAuthor::Person(contact_id) => contact_id,
+    };
     let snapshot_id = new_note_id(tx, &mut HashSet::new()).await?;
     let block_bundle_hash =
         crate::project_history::store_page_history_blocks_tx(tx, &blocks_payload).await?;
@@ -283,7 +387,7 @@ pub async fn record_page_snapshot_tx(
     .bind(&block_bundle_hash)
     .bind(blocks.len() as i64)
     .bind(&reason)
-    .bind(&local_user.id)
+    .bind(&created_by)
     .bind(&page.created_time)
     .bind(&page.last_edited_time)
     .bind(&asset_ids)
@@ -318,14 +422,13 @@ async fn replace_page_from_snapshot(
     if owns_database || snapshot_has_database {
         return Err("This page contains database content. Restore a project version to recover its complete database graph.".to_string());
     }
+    // Only a live page restores a snapshot (see `ensure_active_page_exists_tx`), so the restore
+    // leaves its lifecycle alone.
     sqlx::query(
         "UPDATE notes_pages
          SET title = ?,
              icon = ?,
              cover = ?,
-             in_trash = 0,
-             trashed_time = NULL,
-             archived = 0,
              last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
     )
@@ -535,10 +638,6 @@ async fn upsert_snapshot_child_page(
                  folder_id = NULL,
                  project_id = NULL,
                  title = ?,
-                 in_trash = 0,
-                 trash_owner = NULL,
-                 trashed_time = NULL,
-                 archived = 0,
                  last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              WHERE id = ?",
         )
@@ -551,6 +650,12 @@ async fn upsert_snapshot_child_page(
         .execute(&mut **tx)
         .await
         .map_err(|e| format!("restore history child page: {e}"))?;
+        crate::page_lifecycle::move_page_lifecycle_tx(
+            tx,
+            page_id,
+            &crate::page_lifecycle::PageMove::Revive,
+        )
+        .await?;
         crate::structure::detach_row_hierarchy_tx(tx, page_id).await?;
     } else {
         sqlx::query(
@@ -667,9 +772,12 @@ async fn ensure_active_page_exists_tx(
         .ok_or_else(|| "notes page not found".to_string())
 }
 
+/// The live blocks of a page in depth-first order, with `include` too when it is a trashed block
+/// whose parent is live, where it would sit had it not been trashed.
 async fn load_page_block_subtree_rows(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
+    include: Option<&str>,
 ) -> Result<Vec<NoteBlockRow>, String> {
     // A space separates each order key from its id and a slash separates levels. Both sort below
     // every order key and id character, so the path order is the depth-first sibling order.
@@ -677,14 +785,14 @@ async fn load_page_block_subtree_rows(
         "WITH RECURSIVE subtree(id, path, depth) AS (
             SELECT id, order_key || ' ' || id, 1
             FROM notes_blocks
-            WHERE parent_type = 'page_id' AND parent_page_id = ? AND in_trash = 0
+            WHERE parent_type = 'page_id' AND parent_page_id = ? AND (in_trash = 0 OR id = ?)
             UNION
             SELECT child.id,
                    subtree.path || '/' || child.order_key || ' ' || child.id,
                    subtree.depth + 1
             FROM notes_blocks AS child
             JOIN subtree ON child.parent_block_id = subtree.id
-            WHERE child.in_trash = 0 AND subtree.depth < ?
+            WHERE (child.in_trash = 0 OR child.id = ?) AND subtree.depth < ?
          )
          SELECT ",
         crate::note_block_row_columns!("notes_blocks"),
@@ -693,6 +801,8 @@ async fn load_page_block_subtree_rows(
          ORDER BY subtree.path ASC",
     ))
     .bind(page_id)
+    .bind(include)
+    .bind(include)
     .bind(crate::writes::MAX_BLOCK_DEPTH)
     .fetch_all(&mut **tx)
     .await

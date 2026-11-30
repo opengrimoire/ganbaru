@@ -7,6 +7,7 @@ pub(crate) use calendar_edit::{calendar_review_context, commit_calendar_edit};
 mod clock;
 mod delivery;
 mod effects;
+mod execution;
 use crate::vault::runtime_lifecycle as lifecycle;
 mod local_time;
 #[cfg(any(mobile, test))]
@@ -46,6 +47,9 @@ const ACTIVE_TICK_INTERVAL_MS: i64 = 1000;
 const PAUSED_PRESENTATION_INTERVAL_MS: i64 = 180;
 const ERROR_RETRY_INTERVAL_MS: i64 = 5000;
 const FREEZE_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// The Android ongoing notification action that resumes a manual pause.
+#[cfg(target_os = "android")]
+const NOTIFICATION_RESUME_ACTION: &str = "resume";
 pub(crate) const EFFECT_LEASE_MS: i64 = 15_000;
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -136,11 +140,11 @@ impl FocusNativeContext {
     /// Heartbeats can refresh revisions without changing the displayed action's target.
     fn matches_phase(&self, generation: u64, snapshot: &FocusExecutionSnapshot) -> bool {
         self.vault_generation == generation
-            && self.mode == snapshot.mode
+            && self.mode == snapshot.mode.kind()
             && self.phase == snapshot.segment.as_ref().map(|segment| segment.phase)
             && self.run_id == snapshot.run.as_ref().map(|run| run.id.clone())
             && self.segment_id == snapshot.segment.as_ref().map(|segment| segment.id.clone())
-            && self.idle_detected_at_ms == snapshot.idle_detected_at_ms
+            && self.idle_detected_at_ms == snapshot.mode.idle_detected_at_ms()
     }
 }
 
@@ -186,6 +190,12 @@ enum Request {
     Native {
         intent: FocusIntent,
         context: FocusNativeContext,
+    },
+    /// Resume pressed on the Android ongoing notification for the run and phase it displayed.
+    #[cfg(target_os = "android")]
+    NotificationResume {
+        run_id: String,
+        segment_id: String,
     },
     Snapshot,
     Freeze {
@@ -238,8 +248,7 @@ struct Owner {
     foreground: bool,
     /// Cached stable device id for the activity row.
     device_id: Option<String>,
-    frozen: bool,
-    resume_pending: Option<u64>,
+    access: VaultAccess,
     next_heartbeat_ms: i64,
     next_activity_ms: i64,
     next_boundary_ms: Option<i64>,
@@ -250,10 +259,32 @@ struct Owner {
     last_clock: Option<clock::ClockObservation>,
     calendar_undo: Option<calendar_edit::UndoSlot>,
     idle_grace: clock::IdleGraceClock,
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "android"))]
     native_command_sequence: u64,
     effects: delivery::DeliveryHandle,
     subscriptions: subscriptions::Subscriptions<Channel<FocusNotice>>,
+}
+
+/// Whether the owner may touch the active vault. A freeze detaches it; a resume stays
+/// `Resuming` until effects are quiescent and the lifecycle completes that revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VaultAccess {
+    Attached,
+    Frozen,
+    Resuming { revision: u64 },
+}
+
+impl VaultAccess {
+    fn is_frozen(self) -> bool {
+        !matches!(self, Self::Attached)
+    }
+
+    fn resume_revision(self) -> Option<u64> {
+        match self {
+            Self::Resuming { revision } => Some(revision),
+            Self::Attached | Self::Frozen => None,
+        }
+    }
 }
 
 fn error(code: FocusErrorCode, message: impl Into<String>) -> FocusExecutionError {
@@ -349,8 +380,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             recovered_vault: None,
             foreground: platform() == FocusPlatform::Desktop,
             device_id: None,
-            frozen: false,
-            resume_pending: None,
+            access: VaultAccess::Attached,
             next_heartbeat_ms: 0,
             next_activity_ms: 0,
             next_boundary_ms: None,
@@ -359,7 +389,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             last_clock: None,
             calendar_undo: None,
             idle_grace: clock::IdleGraceClock::default(),
-            #[cfg(desktop)]
+            #[cfg(any(desktop, target_os = "android"))]
             native_command_sequence: 0,
             effects: delivery,
             subscriptions: subscriptions::Subscriptions::default(),
@@ -406,7 +436,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
                 changed = owner.effects.feedback.changed(), if delivery_feedback_open => {
                     if changed.is_err() { delivery_feedback_open = false; }
                     owner.sync_delivery_feedback();
-                    if owner.resume_pending.is_some() && owner.effects.is_quiescent() {
+                    if owner.access.resume_revision().is_some() && owner.effects.is_quiescent() {
                         next_wake = tokio::time::Instant::now();
                     }
                 }
@@ -417,7 +447,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
                     if let Err(error) = owner.observe(FocusObservation::ForegroundChanged { foreground: observation.foreground }, observation.observed_at_ms).await { owner.record_failure(error); }
                 }
                 _ = invalidation.notified() => {
-                    if !owner.frozen
+                    if !owner.frozen()
                         && !owner.freeze_requested()
                         && calendar_dirty.swap(false, Ordering::AcqRel)
                     {
@@ -498,6 +528,53 @@ pub(crate) async fn focus_snapshot(
     request(&app, Request::Snapshot)
         .await
         .map(|reply| reply.projection)
+}
+
+/// A Focus phase in progress on this device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FocusPhaseActivity {
+    /// Unix milliseconds the phase ends while its timer runs, or `None` while it is paused,
+    /// suspended, or waiting for the person to return.
+    pub(crate) deadline_ms: Option<i64>,
+}
+
+/// The Focus phase in progress in `snapshot`, if any. Breaks, a stopped or expired run, and an
+/// idle failure are not a Focus phase in progress.
+pub(crate) fn focus_phase_activity_of(
+    snapshot: Option<&FocusExecutionSnapshot>,
+) -> Option<FocusPhaseActivity> {
+    let snapshot = snapshot?;
+    if snapshot.segment.as_ref()?.phase != FocusPhase::Focus {
+        return None;
+    }
+    match snapshot.mode.kind() {
+        FocusMode::Running => Some(FocusPhaseActivity {
+            deadline_ms: snapshot.phase_deadline_ms,
+        }),
+        FocusMode::ManualPause
+        | FocusMode::IdlePause
+        | FocusMode::Suspended
+        | FocusMode::ReturnWait => Some(FocusPhaseActivity { deadline_ms: None }),
+        FocusMode::Stopped | FocusMode::IdleFailed | FocusMode::Expired => None,
+    }
+}
+
+/// The Focus phase in progress on this device, read from the native Focus owner. A device whose
+/// Focus owner is not running, as before a vault opens, has none.
+pub(crate) async fn focus_phase_activity<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<FocusPhaseActivity> {
+    app.try_state::<FocusRuntimeState>()?;
+    match request(app, Request::Snapshot).await {
+        Ok(reply) => focus_phase_activity_of(reply.projection.snapshot.as_ref()),
+        Err(error) => {
+            eprintln!(
+                "Focus state is unavailable for quiet periods: {}",
+                error.message
+            );
+            None
+        }
+    }
 }
 
 /// The native overlay and its main-window fallback can report a painted warning.
@@ -704,6 +781,10 @@ pub(crate) fn resume_after_vault_handoff<R: Runtime>(
 }
 
 impl Owner {
+    fn frozen(&self) -> bool {
+        self.access.is_frozen()
+    }
+
     async fn handle(&mut self, request: Request) -> Result<Reply, FocusExecutionError> {
         let request = match request {
             Request::CalendarDismissUndo {
@@ -715,7 +796,7 @@ impl Owner {
                 return Ok(self.projection.clone().into());
             }
             Request::CalendarReview => {
-                if self.frozen || self.freeze_requested() {
+                if self.frozen() || self.freeze_requested() {
                     return Err(error(
                         FocusErrorCode::Unavailable,
                         "Calendar preview is suspended while the vault changes",
@@ -772,8 +853,7 @@ impl Owner {
                         "Native Focus freeze request was superseded",
                     ));
                 }
-                self.frozen = true;
-                self.resume_pending = None;
+                self.access = VaultAccess::Frozen;
                 self.recovered_vault = None;
                 self.clear_effect_authority();
                 self.idle_grace = clock::IdleGraceClock::default();
@@ -809,7 +889,7 @@ impl Owner {
                 {
                     return Ok(self.projection.clone().into());
                 }
-                if !self.frozen {
+                if !self.frozen() {
                     self.clear_effect_authority();
                     self.recovered_vault = None;
                     self.idle_grace = clock::IdleGraceClock::default();
@@ -824,8 +904,7 @@ impl Owner {
                     self.subscriptions.publish(&self.projection, Instant::now());
                 }
                 self.effects.begin_freeze()?;
-                self.resume_pending = Some(revision);
-                self.frozen = true;
+                self.access = VaultAccess::Resuming { revision };
                 self.pool = None;
                 if !self.effects.is_quiescent()
                     || !self
@@ -836,10 +915,9 @@ impl Owner {
                 {
                     return Ok(self.projection.clone().into());
                 }
-                self.resume_pending = None;
-                self.frozen = false;
+                self.access = VaultAccess::Attached;
             }
-            _ if self.frozen || self.freeze_requested() => {
+            _ if self.frozen() || self.freeze_requested() => {
                 return Err(error(
                     FocusErrorCode::Unavailable,
                     "Focus is suspended while this vault is changing",
@@ -939,6 +1017,46 @@ impl Owner {
                 self.execute(&command, observed_now, Some(context.vault_generation))
                     .await?;
             }
+            #[cfg(target_os = "android")]
+            Request::NotificationResume { run_id, segment_id } => {
+                let snapshot = self.projection.snapshot.as_ref().ok_or_else(|| {
+                    error(
+                        FocusErrorCode::Unavailable,
+                        "Notification Resume has no current execution",
+                    )
+                })?;
+                let displayed_phase = snapshot.mode == FocusMode::ManualPause
+                    && snapshot.run.as_ref().is_some_and(|run| run.id == run_id)
+                    && snapshot
+                        .segment
+                        .as_ref()
+                        .is_some_and(|segment| segment.id == segment_id);
+                if !displayed_phase {
+                    return Err(error(
+                        FocusErrorCode::StaleRevision,
+                        "Notification Resume belongs to a superseded run, phase, or mode",
+                    ));
+                }
+                let revision = snapshot.revision;
+                let generation = self.projection.vault_generation;
+                self.native_command_sequence =
+                    self.native_command_sequence.checked_add(1).ok_or_else(|| {
+                        error(
+                            FocusErrorCode::Unavailable,
+                            "Native Focus command sequence is exhausted",
+                        )
+                    })?;
+                let command = FocusCommand {
+                    command_id: format!(
+                        "android-notification-focus-{generation}-{revision}-{}",
+                        self.native_command_sequence
+                    ),
+                    expected_revision: revision,
+                    intent: FocusIntent::Resume,
+                };
+                self.execute(&command, observed_now, Some(generation))
+                    .await?;
+            }
             Request::Snapshot | Request::Resume { .. } => {
                 let now = observed_now?;
                 self.observe(FocusObservation::CalendarChanged, now).await?;
@@ -966,7 +1084,7 @@ impl Owner {
     }
 
     async fn ensure_context(&mut self, recover: bool) -> Result<(), FocusExecutionError> {
-        if self.frozen {
+        if self.frozen() {
             return Err(error(FocusErrorCode::Unavailable, "Focus vault is frozen"));
         }
         let app = self.app.clone();
@@ -1054,327 +1172,6 @@ impl Owner {
             .foreground;
     }
 
-    async fn execute(
-        &mut self,
-        command: &FocusCommand,
-        observed_now: Result<i64, FocusExecutionError>,
-        expected_generation: Option<u64>,
-    ) -> Result<FocusExecutionSnapshot, FocusExecutionError> {
-        self.verify_authority()?;
-        self.refresh_foreground();
-        self.projection
-            .vault_id
-            .as_deref()
-            .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus has no active vault"))?;
-        let _permit = self
-            .app
-            .state::<crate::vault::write_fence::VaultWriteFence>()
-            .acquire_managed_write()?;
-        let pool = self
-            .pool
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus vault is unavailable"))?;
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|error| error.to_string())?;
-        if let Some(receipt) = focus_read_command_receipt_tx(&mut tx, command).await? {
-            let current = match &observed_now {
-                Ok(now) => focus_read_execution_snapshot_tx(&mut tx, *now).await,
-                Err(error) => Err(error.clone()),
-            };
-            self.verify_authority()?;
-            tx.commit()
-                .await
-                .map_err(|error| format!("Finish native Focus retry: {error}"))?;
-            self.refresh_retry_projection(current).await;
-            return Ok(receipt);
-        }
-        if expected_generation
-            .is_some_and(|generation| generation != self.projection.vault_generation)
-        {
-            return Err(error(
-                FocusErrorCode::StaleGeneration,
-                "Focus action belongs to a previous vault generation",
-            ));
-        }
-        let mut now = observed_now?;
-        let recovered = self
-            .recovered_vault
-            .as_ref()
-            .is_some_and(|(id, generation)| {
-                self.projection.vault_id.as_ref() == Some(id)
-                    && self.projection.vault_generation == *generation
-            });
-        if !recovered {
-            let generation = self.projection.vault_generation;
-            tx.rollback()
-                .await
-                .map_err(|error| format!("Finish Focus receipt preflight: {error}"))?;
-            self.ensure_context(true).await?;
-            if generation != self.projection.vault_generation {
-                return Err(error(
-                    FocusErrorCode::StaleGeneration,
-                    "Focus vault changed during recovery",
-                ));
-            }
-            now = self.logical_now(now_ms()?);
-            tx = pool
-                .begin_with("BEGIN IMMEDIATE")
-                .await
-                .map_err(|error| format!("Begin recovered Focus action: {error}"))?;
-        }
-        let requested = match &command.intent {
-            FocusIntent::StartScheduled { occurrence_id } => occurrence_id.as_deref(),
-            _ => None,
-        };
-        let calendar = calendar::resolve(&mut tx, now, requested).await?;
-        let calendar_commitment = calendar.commitment.is_some();
-        let context = FocusExecutionContext {
-            now_ms: now,
-            platform: platform(),
-            foreground: self.foreground,
-            device_id: Some(self.device_id()?),
-            commitment: calendar.commitment,
-            local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
-            planned_blocks: calendar
-                .planned_blocks
-                .into_iter()
-                .map(local_time::planned_block)
-                .collect(),
-        };
-        let snapshot = focus_execute_command_tx(&mut tx, command, &context).await?;
-        self.verify_authority()?;
-        tx.commit()
-            .await
-            .map_err(|error| format!("Commit native Focus action: {error}"))?;
-        self.next_boundary_ms = calendar.next_boundary_ms;
-        self.calendar_commitment = calendar_commitment;
-        self.publish_committed(snapshot.clone(), now).await?;
-        Ok(snapshot)
-    }
-
-    /// Receipt success survives unavailable current evidence. Only a canonical
-    /// current read after recovery may renew native effects.
-    async fn refresh_retry_projection(
-        &mut self,
-        current: Result<FocusExecutionSnapshot, FocusExecutionError>,
-    ) {
-        let recovered = self
-            .recovered_vault
-            .as_ref()
-            .is_some_and(|(id, generation)| {
-                self.projection.vault_id.as_ref() == Some(id)
-                    && self.projection.vault_generation == *generation
-            });
-        match current {
-            Ok(snapshot) if recovered => {
-                let now = snapshot.observed_at_ms;
-                if let Err(error) = self.publish_committed(snapshot, now).await {
-                    self.record_failure(error);
-                }
-            }
-            Ok(snapshot) => {
-                self.projection.snapshot = Some(snapshot);
-                self.projection.error = Some("Native Focus startup recovery is pending".into());
-                self.subscriptions.publish(&self.projection, Instant::now());
-            }
-            Err(error) => {
-                self.projection.snapshot = None;
-                #[cfg(desktop)]
-                self.app
-                    .state::<FocusRuntimeState>()
-                    .controls
-                    .send_replace(None);
-                self.record_failure(error);
-            }
-        }
-    }
-
-    async fn observe(
-        &mut self,
-        observation: FocusObservation,
-        now: i64,
-    ) -> Result<(), FocusExecutionError> {
-        if self.frozen || self.pool.is_none() {
-            return Ok(());
-        }
-        self.verify_authority()?;
-        self.refresh_foreground();
-        let now = self.logical_now(now);
-        self.projection
-            .vault_id
-            .as_deref()
-            .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus has no active vault"))?;
-        let _permit = self
-            .app
-            .state::<crate::vault::write_fence::VaultWriteFence>()
-            .acquire_managed_write()?;
-        let pool = self
-            .pool
-            .as_ref()
-            .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus vault is unavailable"))?;
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|error| error.to_string())?;
-        let device_id = self.device_id()?;
-        let calendar = calendar::resolve_for_admission(&mut tx, now, &device_id).await?;
-        let calendar_commitment = calendar.commitment.is_some();
-        let context = FocusExecutionContext {
-            now_ms: now,
-            platform: platform(),
-            foreground: self.foreground,
-            device_id: Some(device_id),
-            commitment: calendar.commitment,
-            local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
-            planned_blocks: calendar
-                .planned_blocks
-                .into_iter()
-                .map(local_time::planned_block)
-                .collect(),
-        };
-        let snapshot = focus_apply_observation_tx(&mut tx, &observation, &context).await?;
-        self.verify_authority()?;
-        tx.commit()
-            .await
-            .map_err(|error| format!("Commit native Focus observation: {error}"))?;
-        self.next_boundary_ms = calendar.next_boundary_ms;
-        self.calendar_commitment = calendar_commitment;
-        self.publish_committed(snapshot, now).await
-    }
-
-    /// Log each new degraded reason once while one keeps recurring. The transition
-    /// already committed, so this runs before any check that can skip publishing.
-    fn note_adaptive_degraded(&mut self, degraded: Option<String>) {
-        if let Some(reason) = degraded.as_deref()
-            && self.adaptive_degraded.as_deref() != Some(reason)
-        {
-            eprintln!("Focus skipped adaptive evidence: {reason}");
-        }
-        self.adaptive_degraded = degraded;
-    }
-
-    async fn publish_committed(
-        &mut self,
-        mut snapshot: FocusExecutionSnapshot,
-        now: i64,
-    ) -> Result<(), FocusExecutionError> {
-        self.note_adaptive_degraded(snapshot.adaptive_degraded.take());
-        self.verify_authority()?;
-        // A receipt can describe an earlier successful command. It cannot roll a
-        // newer canonical projection or its native effects back to that revision.
-        if self
-            .projection
-            .snapshot
-            .as_ref()
-            .is_some_and(|previous| previous.revision > snapshot.revision)
-        {
-            return Ok(());
-        }
-        let previous_run = self
-            .projection
-            .snapshot
-            .as_ref()
-            .and_then(|previous| previous.run.as_ref())
-            .map(|run| run.id.as_str());
-        if previous_run != snapshot.run.as_ref().map(|run| run.id.as_str()) {
-            self.last_clock = Some(clock::ClockObservation {
-                wall_ms: now,
-                monotonic: Instant::now(),
-            });
-        }
-        self.projection.snapshot = Some(snapshot);
-        self.publish_effect_authority(now);
-        self.idle_grace.update(
-            self.projection.vault_generation,
-            if platform() == FocusPlatform::Desktop {
-                self.projection.snapshot.as_ref()
-            } else {
-                None
-            },
-            Instant::now(),
-        );
-        #[cfg(desktop)]
-        self.app.state::<FocusRuntimeState>().controls.send_replace(
-            (!self.freeze_requested())
-                .then_some(&self.projection)
-                .and_then(|projection| {
-                    projection
-                        .vault_id
-                        .as_ref()
-                        .zip(projection.snapshot.as_ref())
-                        .map(|(vault_id, snapshot)| FocusNativeContext {
-                            vault_id: vault_id.clone(),
-                            vault_generation: self.projection.vault_generation,
-                            revision: snapshot.revision,
-                            mode: snapshot.mode,
-                            phase: snapshot.segment.as_ref().map(|segment| segment.phase),
-                            run_id: snapshot.run.as_ref().map(|run| run.id.clone()),
-                            segment_id: snapshot.segment.as_ref().map(|segment| segment.id.clone()),
-                            idle_detected_at_ms: snapshot.idle_detected_at_ms,
-                        })
-                }),
-        );
-        self.projection.error = self.effects.message(&self.projection);
-        self.next_retry_ms = None;
-        self.subscriptions.publish(&self.projection, Instant::now());
-        self.deliver_effects(now);
-        // Effect delivery cannot turn an already committed command into a failed
-        // mutation. The canonical result includes any pending effect error.
-        Ok(())
-    }
-
-    fn deliver_effects(&mut self, now_ms: i64) {
-        self.publish_effect_authority(now_ms);
-        if self.freeze_requested() {
-            return;
-        }
-        if self.projection.snapshot.is_none() {
-            return;
-        }
-        if let Err(error) = self.effects.publish(&self.projection, self.pool.as_ref()) {
-            self.projection.error = Some(error.to_string());
-            self.subscriptions.publish(&self.projection, Instant::now());
-        }
-        self.sync_delivery_feedback();
-    }
-
-    fn sync_delivery_feedback(&mut self) {
-        let delivery_error = self.effects.message(&self.projection);
-        if self.next_retry_ms.is_none() && self.projection.error != delivery_error {
-            self.projection.error = delivery_error;
-            self.subscriptions.publish(&self.projection, Instant::now());
-        }
-    }
-
-    fn record_failure(&mut self, failure: FocusExecutionError) {
-        self.clear_effect_authority();
-        self.projection.error = Some(failure.to_string());
-        self.next_retry_ms = now_ms().ok().map(|now| now + ERROR_RETRY_INTERVAL_MS);
-        self.subscriptions.publish(&self.projection, Instant::now());
-    }
-
-    fn publish_effect_authority(&self, now_ms: i64) {
-        self.app
-            .state::<FocusRuntimeState>()
-            .authority
-            .send_replace(
-                (!self.freeze_requested())
-                    .then(|| effects::committed_effect(&self.projection, now_ms))
-                    .flatten()
-                    .map(|effect| authority::EffectAuthority::new(effect, now_ms, Instant::now())),
-            );
-    }
-
-    fn clear_effect_authority(&self) {
-        self.app
-            .state::<FocusRuntimeState>()
-            .authority
-            .send_replace(None);
-    }
-
     fn freeze_requested(&self) -> bool {
         self.app.state::<FocusRuntimeState>().lifecycle.is_revoked()
     }
@@ -1392,8 +1189,8 @@ impl Owner {
         let Ok(now) = now_ms() else {
             return Duration::from_millis(ERROR_RETRY_INTERVAL_MS as u64);
         };
-        if self.frozen || self.freeze_requested() {
-            return if self.resume_pending.is_some() {
+        if self.frozen() || self.freeze_requested() {
+            return if self.access.resume_revision().is_some() {
                 Duration::from_millis(ERROR_RETRY_INTERVAL_MS as u64)
             } else {
                 Duration::from_secs(60 * 60)
@@ -1439,8 +1236,8 @@ impl Owner {
     }
 
     async fn tick(&mut self, calendar_dirty: bool) -> Result<(), FocusExecutionError> {
-        if self.frozen {
-            if let Some(revision) = self.resume_pending
+        if self.frozen() {
+            if let Some(revision) = self.access.resume_revision()
                 && self.effects.is_quiescent()
                 && self
                     .app
@@ -1448,8 +1245,7 @@ impl Owner {
                     .lifecycle
                     .complete_resume(revision)
             {
-                self.frozen = false;
-                self.resume_pending = None;
+                self.access = VaultAccess::Attached;
             } else {
                 return Ok(());
             }
@@ -1589,6 +1385,7 @@ impl Owner {
         use ganbaru_mobile_notifications::MobileNotificationsExt;
         let app = self.app.clone();
         let state = self.app.state::<FocusRuntimeState>().inner().clone();
+        let sender = state.sender.clone();
         let channel = tauri::ipc::Channel::new(move |body| {
             let observation: ganbaru_mobile_notifications::NativeFocusLifecycle =
                 body.deserialize()?;
@@ -1602,8 +1399,28 @@ impl Owner {
             }
             Ok(())
         });
+        let actions = tauri::ipc::Channel::new(move |body| {
+            let action: ganbaru_mobile_notifications::NativeFocusNotificationAction =
+                body.deserialize()?;
+            if action.action != NOTIFICATION_RESUME_ACTION {
+                eprintln!("Ignored unknown Android Focus notification action");
+                return Ok(());
+            }
+            if let Err(error) = sender.try_send(Message {
+                request: Request::NotificationResume {
+                    run_id: action.run_id,
+                    segment_id: action.phase_id,
+                },
+                response: None,
+            }) {
+                eprintln!("Enqueue Android Focus notification Resume: {error}");
+            }
+            Ok(())
+        });
         tauri::async_runtime::spawn_blocking(move || {
-            app.mobile_notifications().attach_focus_lifecycle(channel)
+            let notifications = app.mobile_notifications();
+            notifications.attach_focus_lifecycle(channel)?;
+            notifications.attach_focus_actions(actions)
         })
         .await
         .map_err(|error| error.to_string())??;

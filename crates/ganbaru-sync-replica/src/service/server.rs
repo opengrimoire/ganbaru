@@ -2,9 +2,11 @@
 //!
 //! The server dials nobody, so every device reaches it. This runs beside the coordinator and member
 //! exchanges: it moves operations, records, and assets, and it is what lets a phone sync while
-//! its coordinator desktop is off.
+//! its coordinator desktop is off. The same link also carries the shared spaces the server holds,
+//! see [`ServerLink::space_link`].
 
-use super::status::{SyncErrorCode, SyncState, SyncStatusView};
+use super::space_pass::{LinkTransport, SpaceLink};
+use super::status::{SyncErrorCode, SyncPhase, SyncStatusView};
 use super::{ActiveWriter, RELAY_LOOPBACK, ServiceState, Session, SyncHost, acquire, blocking};
 use crate::anchor_link::{ServerTarget, ServerTransport, protocol_gap};
 use crate::assets::{AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
@@ -34,6 +36,23 @@ pub(super) struct ServerLink {
     pub(super) more: bool,
     /// The selected log names the server as the anchor.
     pub(super) anchors: bool,
+}
+
+impl ServerLink {
+    /// A link to the same server for the shared spaces of this pass. The server serves a shared
+    /// space only while its log enrolls this device, and the pass offers a space only while this
+    /// device's log of it enrolls the server.
+    pub(super) fn space_link(&self) -> SpaceLink {
+        SpaceLink {
+            transport: LinkTransport::Server(ServerTransport {
+                manager: self.transport.manager.clone(),
+                target: self.transport.target.clone(),
+                loopback: self.transport.loopback,
+            }),
+            ids: self.ids.clone(),
+            device_id: self.device_id.clone(),
+        }
+    }
 }
 
 impl ServiceState {
@@ -100,9 +119,10 @@ impl ServiceState {
         if !self.server_version_checked {
             match protocol_gap(&transport, BUILD_VERSION).await {
                 Some(SERVER_NEEDS_UPDATE_CODE) => {
-                    view.state = SyncState::Error;
-                    view.last_error = Some("the anchor server needs an update".to_string());
-                    view.last_error_code = Some(SyncErrorCode::ServerNeedsUpdate);
+                    view.set_phase(SyncPhase::error(
+                        "the anchor server needs an update",
+                        Some(SyncErrorCode::ServerNeedsUpdate),
+                    ));
                     return Ok(None);
                 }
                 Some(_) => return Err("this device needs an update".to_string()),
@@ -110,6 +130,7 @@ impl ServiceState {
             }
         }
         let ids = PeerIds {
+            space_id: session.ctx.space.to_hex(),
             vault_id: vault_id.to_string(),
             device_id: manager.device_id()?,
         };

@@ -3,7 +3,7 @@ import type {
   ProjectDefaultIdleSettingsSource,
   ProjectDefaultPomodoroMode,
 } from "./default-pomodoro";
-import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
+import { DEFAULT_POMODORO_PRESET_KEY, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 import {
   DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
@@ -147,19 +147,20 @@ export interface ProjectGroup {
   color?: EventColor;
   orderKey: string;
   collapsed: boolean;
-  hiddenAt?: string;
-  archivedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface Project {
   id: string;
-  groupId: string;
+  /** The group the project belongs to, or `null` when it is outside every group. */
+  groupId: string | null;
   name: string;
   icon: string;
   color?: EventColor;
   orderKey: string;
+  /** False while the person has not arranged the project, which sorts it after every arranged one; absent means arranged. */
+  placed?: boolean;
   status: ProjectLifecycleStatus;
   defaultEventName: string | null;
   defaultEventTimeMode: ProjectDefaultEventTimeMode;
@@ -193,7 +194,7 @@ export const PROJECT_CREATE_DEFAULTS = {
   defaultEventTimeMode: "timed",
   defaultEventDurationMinutes: null,
   defaultPomodoroMode: "preset",
-  defaultPomodoroPresetKey: "adaptive",
+  defaultPomodoroPresetKey: DEFAULT_POMODORO_PRESET_KEY,
   defaultPomodoroFocusMinutes: null,
   defaultPomodoroShortBreakMinutes: null,
   defaultPomodoroLongBreakMinutes: null,
@@ -329,6 +330,7 @@ export interface ProjectTaskViewPage {
   columnCalculations?: ProjectTaskColumnCalculations[];
   matchedEventIds: string[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFieldValues: ProjectCustomFieldValue[];
   customFieldOptionValues: ProjectCustomFieldOptionValue[];
   dependencies: ProjectTaskDependency[];
@@ -355,6 +357,7 @@ export interface ProjectTaskDetailData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -387,6 +390,13 @@ export interface ProjectTag {
 export interface ProjectTaskTagLink {
   taskId: string;
   tagId: string;
+  createdAt: string;
+}
+
+/** A person assigned to a task, named by person id. */
+export interface ProjectTaskAssignee {
+  taskId: string;
+  personId: string;
   createdAt: string;
 }
 
@@ -423,6 +433,8 @@ export interface ProjectCustomFieldValue {
   numberValue?: string;
   dateValue?: string;
   checkboxValue?: boolean;
+  /** Person id a person field holds; free text a person field held before stays in `textValue`. */
+  personId?: string;
   updatedAt: string;
 }
 
@@ -467,6 +479,8 @@ export interface ProjectTaskChangeEvent {
   oldValue?: string;
   newValue?: string;
   reason?: string;
+  /** Person id of whoever made the change, absent before the vault had a person identity. */
+  actorPersonId?: string;
   occurredAt: string;
 }
 
@@ -606,6 +620,8 @@ export interface ProjectCustomFieldValueUpdate {
   numberValue: string | null;
   dateValue: string | null;
   checkboxValue: boolean | null;
+  /** Person id for a person field, which then carries no `textValue`. */
+  personId?: string | null;
   optionIds: string[];
 }
 
@@ -619,6 +635,7 @@ export interface ProjectsSnapshot {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -639,6 +656,7 @@ export type ProjectMutationRemoval =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
+  | { kind: "task_assignee"; taskId: string; personId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }
@@ -672,6 +690,7 @@ export interface ProjectsOptionalData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
+  taskAssignees: ProjectTaskAssignee[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -702,7 +721,8 @@ export interface ProjectGroupUpdate {
 
 export interface ProjectCreate {
   id: string;
-  groupId: string;
+  /** The group to create the project in, or `null` to create it outside every group. */
+  groupId: string | null;
   name: string;
   icon: string;
   color: EventColor | null;
@@ -721,14 +741,21 @@ export interface ProjectCreate {
   defaultIdleThresholdMinutes: FocusIdleThresholdMinutes;
 }
 
+/** A project lifecycle move, refused by Rust when the project no longer has `expected`. */
+export interface ProjectLifecycleChange {
+  projectId: string;
+  expected: ProjectLifecycleStatus;
+  next: ProjectLifecycleStatus;
+}
+
 export interface ProjectUpdate {
   id: string;
-  groupId: string;
+  /** The group the project moves to or stays in, or `null` for outside every group. */
+  groupId: string | null;
   name: string;
   icon: string;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
-  status: ProjectLifecycleStatus;
   defaultEventName: string | null;
   defaultEventTimeMode: ProjectDefaultEventTimeMode;
   defaultEventDurationMinutes: number | null;
@@ -756,13 +783,19 @@ export interface ProjectSectionCreate {
   placement?: ProjectOrderPlacement;
 }
 
+/** A section field edit; hiding, archiving, and restoring use {@link SectionLifecycleChange}. */
 export interface ProjectSectionUpdate {
   id: string;
   name: string;
   placement?: ProjectOrderPlacement;
   collapsed: boolean;
-  hiddenAt: string | null;
-  archivedAt: string | null;
+}
+
+/** A section lifecycle move, refused by Rust when the section no longer has `expected`. */
+export interface SectionLifecycleChange {
+  sectionId: string;
+  expected: ProjectLifecycleStatus;
+  next: ProjectLifecycleStatus;
 }
 
 export interface ProjectStatusCreate {
@@ -828,7 +861,6 @@ export interface ProjectTaskUpdate {
   startTime: string | null;
   startReminderMinutes: number | null;
   targetEndDate: string | null;
-  archivedAt: string | null;
   blockerReason: string | null;
   milestone: boolean;
   changeReason: string | null;

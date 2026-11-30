@@ -76,7 +76,27 @@ pub(super) async fn migrated_memory_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    crate::local_user::seed_person_identity(&pool).await;
     pool
+}
+
+/// The key a comment created in `pool` with the request id `unique` is stored under.
+pub(super) async fn comment_key(pool: &SqlitePool, unique: &str) -> String {
+    local_key(pool, crate::creator_keys::COMMENT_KEY_PREFIX, unique).await
+}
+
+/// The key a suggestion created in `pool` with the request id `unique` is stored under.
+pub(super) async fn suggestion_key(pool: &SqlitePool, unique: &str) -> String {
+    local_key(pool, crate::creator_keys::SUGGESTION_KEY_PREFIX, unique).await
+}
+
+/// The key under `prefix` with the unique part `unique` that commits to the vault's person.
+pub(super) async fn local_key(pool: &SqlitePool, prefix: &str, unique: &str) -> String {
+    let mut connection = pool.acquire().await.unwrap();
+    let person_id = local_user::current_person_id(&mut connection)
+        .await
+        .unwrap();
+    crate::creator_keys::mint(prefix, &person_id, unique).unwrap()
 }
 
 /// Reads the composed schema object of a data source.
@@ -267,7 +287,7 @@ pub(super) fn inline_equation_rich_text(expression: &str) -> serde_json::Value {
     })
 }
 
-pub(super) fn page_mention(page_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn page_mention(page_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -284,7 +304,7 @@ pub(super) fn page_mention(page_id: &str, title: &str) -> serde_json::Value {
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": format!("http://localhost:1420/?view=notes#notes?page={page_id}")
     })
 }
@@ -317,7 +337,7 @@ pub(super) fn date_mention(start: &str, title: &str, reminder: bool) -> serde_js
     })
 }
 
-pub(super) fn user_mention(user_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn user_mention(user_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -335,12 +355,12 @@ pub(super) fn user_mention(user_id: &str, title: &str) -> serde_json::Value {
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": null
     })
 }
 
-pub(super) fn project_task_mention(task_id: &str, title: &str) -> serde_json::Value {
+pub(super) fn project_task_mention(task_id: &str, _title: &str) -> serde_json::Value {
     json!({
         "type": "mention",
         "mention": {
@@ -358,7 +378,7 @@ pub(super) fn project_task_mention(task_id: &str, title: &str) -> serde_json::Va
             "code": false,
             "color": "default"
         },
-        "plain_text": title,
+        "plain_text": "",
         "href": null
     })
 }

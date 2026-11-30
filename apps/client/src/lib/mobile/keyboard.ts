@@ -61,11 +61,60 @@ function scrollContainerOf(element: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Scroll the focused text field's caret into the area left above the soft keyboard. The WebView usually does this
- * itself after it shrinks; this covers a caret inside a tall editable block, which the WebView reveals only by the
- * block's edge.
+ * Attribute that marks the surface following the soft keyboard. Its value is a {@link KeyboardSurfaceMode}.
  */
-export function revealFocusedTextEntry(doc: Document = document): void {
+export const KEYBOARD_SURFACE_ATTRIBUTE = "data-keyboard-surface";
+
+/** CSS variable on a shifted surface holding how far it moves up, in CSS pixels. */
+export const KEYBOARD_SHIFT_PROPERTY = "--keyboard-shift";
+
+/**
+ * How a surface follows the soft keyboard. A `lift` surface fills the screen down to its bottom edge, so its bottom
+ * edge rises above the keyboard and its content shrinks with it. A `shift` surface, such as a centered dialog or an
+ * anchored popover, keeps its size and moves up only as far as needed to stay clear of the keyboard.
+ */
+export type KeyboardSurfaceMode = "lift" | "shift";
+
+/**
+ * Return the surface that follows the soft keyboard while `element` has focus: the fixed layer of the innermost modal
+ * dialog holding it, or null when focus is on the page itself. Pages and dialogs behind that surface keep their size.
+ */
+export function keyboardSurfaceOf(element: Element | null): HTMLElement | null {
+  const dialog = element?.closest('[aria-modal="true"]');
+  if (!(dialog instanceof HTMLElement)) return null;
+  const view = dialog.ownerDocument.defaultView;
+  if (!view) return dialog;
+  for (let current: HTMLElement | null = dialog; current; current = current.parentElement) {
+    if (view.getComputedStyle(current).position === "fixed") return current;
+  }
+  return dialog;
+}
+
+/**
+ * Return how the surface holding `dialog` follows the keyboard, measured before it follows: `lift` when the dialog
+ * reaches the bottom safe area of a viewport `viewportHeight` tall, and `shift` otherwise.
+ */
+export function keyboardSurfaceMode(dialog: Element, viewportHeight: number, safeBottom: number): KeyboardSurfaceMode {
+  const reach = viewportHeight - Math.max(0, safeBottom) - 1;
+  return dialog.getBoundingClientRect().bottom >= reach ? "lift" : "shift";
+}
+
+/**
+ * Return how far a shifted surface moves up so `dialog`, measured at rest, ends `margin` above `keyboardTop`. It stays
+ * still while the keyboard does not reach it, and never moves the dialog's top above `topLimit`.
+ */
+export function keyboardSurfaceShift(dialog: VerticalSpan, keyboardTop: number, topLimit: number, margin: number): number {
+  const needed = dialog.bottom + margin - keyboardTop;
+  if (!Number.isFinite(needed) || needed <= 0) return 0;
+  return Math.max(0, Math.round(Math.min(needed, dialog.top - topLimit)));
+}
+
+/**
+ * Scroll the focused text field's caret into the area above the soft keyboard, whose top edge is `visibleBottom` in
+ * viewport coordinates. The surface holding the field shrinks above the keyboard, and this keeps the caret inside
+ * it, including a caret inside a tall editable block.
+ */
+export function revealFocusedTextEntry(doc: Document = document, visibleBottom?: number): void {
   const element = doc.activeElement;
   if (!isTextEntryElement(element)) return;
   const container = scrollContainerOf(element);
@@ -74,7 +123,10 @@ export function revealFocusedTextEntry(doc: Document = document): void {
   const containerRect = container.getBoundingClientRect();
   const visible = {
     top: Math.max(containerRect.top, 0),
-    bottom: Math.min(containerRect.bottom, view?.visualViewport?.height ?? view?.innerHeight ?? containerRect.bottom),
+    bottom: Math.min(
+      containerRect.bottom,
+      visibleBottom ?? view?.visualViewport?.height ?? view?.innerHeight ?? containerRect.bottom,
+    ),
   };
   const delta = revealScrollDelta(caretSpan(element), visible, KEYBOARD_REVEAL_MARGIN_PX);
   if (delta !== 0) container.scrollTop += delta;

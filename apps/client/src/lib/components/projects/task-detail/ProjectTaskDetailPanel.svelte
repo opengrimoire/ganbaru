@@ -1,3 +1,22 @@
+<script module lang="ts">
+  import {
+    beginLazyComponentLoad,
+    createLazyComponentLoader,
+    rejectLazyComponentLoad,
+    resolveLazyComponentLoad,
+    type LazyComponentLoadState,
+  } from "$lib/lazy-component-loader";
+
+  const TASK_MOVE_DIALOG_LOAD_KEY = "task-move-dialog";
+  type TaskMoveDialogLoadKey = typeof TASK_MOVE_DIALOG_LOAD_KEY;
+  /** The move dialog constructor, loaded on the first move so its audience and copy logic stay out of route closures. */
+  type TaskMoveDialogComponent = typeof import("./ProjectTaskMoveDialog.svelte").default;
+
+  const taskMoveDialogLoader = createLazyComponentLoader<TaskMoveDialogLoadKey, TaskMoveDialogComponent>({
+    [TASK_MOVE_DIALOG_LOAD_KEY]: () => import("./ProjectTaskMoveDialog.svelte"),
+  });
+</script>
+
 <script lang="ts">
   import { Temporal } from "@js-temporal/polyfill";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
@@ -8,6 +27,7 @@
   } from "$lib/calendar/date-range-selection";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { activateModalFocus } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import type {
@@ -71,6 +91,7 @@
   import ProjectTaskDetailDescriptionSection from "./ProjectTaskDetailDescriptionSection.svelte";
   import ProjectTaskDetailDependenciesSection from "./ProjectTaskDetailDependenciesSection.svelte";
   import ProjectTaskDetailFooter from "./ProjectTaskDetailFooter.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectTaskDetailHeader from "./ProjectTaskDetailHeader.svelte";
   import ProjectTaskDetailHistorySection from "./ProjectTaskDetailHistorySection.svelte";
   import ProjectTaskDetailParentSection from "./ProjectTaskDetailParentSection.svelte";
@@ -136,10 +157,16 @@
   let detailBlockerReason = $state("");
   let detailChangeReason = $state("");
   let detailMilestone = $state(false);
-  let detailSaving = $state(false);
+  /** The task a save, archive, or restore runs for, named by a token so a superseded run cannot end a later one. */
+  let detailSave = $state.raw<{ readonly targetId: string; readonly token: symbol } | null>(null);
   let detailError = $state<string | null>(null);
   let detailScrollContainer: HTMLDivElement | undefined = $state();
   let discardCloseConfirmOpen = $state(false);
+  /** The task the move dialog moves into another project and the dialog's import, or null while the dialog is closed. */
+  let taskMove = $state.raw<{
+    readonly task: ProjectTask;
+    readonly load: LazyComponentLoadState<TaskMoveDialogLoadKey, TaskMoveDialogComponent>;
+  } | null>(null);
   let datePickerTarget: DetailDateTarget | null = $state(null);
   let customFieldDatePickerTarget = $state<string | null>(null);
   let pendingTaskOpenId = $state<string | null>(null);
@@ -169,6 +196,9 @@
 
   const selectedTask = $derived(taskId ? projects.taskById(taskId) : undefined);
   const draftMode = $derived(!taskId && draftProjectId !== null);
+  /** The task the panel shows, or the draft's own id while a new task is composed. */
+  const detailTargetId = $derived(selectedTask?.id ?? (draftMode ? draftTaskId : null));
+  const detailSaving = $derived(detailSave !== null && detailSave.targetId === detailTargetId);
   const draftTask = $derived(
     draftMode && draftProjectId
       ? projectTaskDraftPreview({
@@ -183,6 +213,8 @@
   /** Persisted task, or the stand-in for an unsaved draft, shown by the detail sections. */
   const sectionTask = $derived(selectedTask ?? draftTask);
   const selectedProjectId = $derived(selectedTask?.projectId ?? (draftMode ? draftProjectId : null));
+  const editAccessContext = getProjectEditAccessContext();
+  const detailAccess = $derived(editAccessContext.of(selectedProjectId));
   const allProjectSections = $derived(projects.sectionsForProjectIncludingInactive(selectedProjectId));
   const sections = $derived.by(() =>
     showInactiveSections ? allProjectSections : projects.sectionsForProject(selectedProjectId)
@@ -736,10 +768,7 @@
         customFieldSaveGenerations.get(requestKey) !== requestGeneration
         || selectedTask?.id !== task.id
       ) return;
-      detailError = t(
-        "projects.customFields.valueSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      detailError = userErrorMessage(error, t("projects.customFields.valueSaveFailed"));
     } finally {
       if (saveRequest && customFieldSaveQueues.get(requestKey) === saveRequest) {
         customFieldSaveQueues.delete(requestKey);
@@ -845,6 +874,26 @@
     };
   }
 
+  /**
+   * Whether the panel still shows the task a write started for, so a write that settles after another task opened in
+   * the panel leaves that task's drafts and error alone.
+   */
+  function stillShowing(targetId: string | null): boolean {
+    return targetId !== null && detailTargetId === targetId;
+  }
+
+  /** Marks a save, archive, or restore as running for a task and returns the token that ends it. */
+  function beginDetailSave(targetId: string): symbol {
+    const token = Symbol("project task detail save");
+    detailSave = { targetId, token };
+    return token;
+  }
+
+  /** Ends the run the token names, unless a later run replaced it. */
+  function endDetailSave(token: symbol): void {
+    if (detailSave?.token === token) detailSave = null;
+  }
+
   async function attachExistingTag(task: ProjectTask, tag: ProjectTag): Promise<void> {
     detailError = null;
     if (draftMode) {
@@ -852,14 +901,12 @@
       tagDraft = "";
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.linkTaskTag(task.id, tag.id);
-      tagDraft = "";
+      if (stillShowing(shown)) tagDraft = "";
     } catch (error) {
-      detailError = t(
-        "projects.detail.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.tagSaveFailed"));
     }
   }
 
@@ -883,14 +930,12 @@
       tagDraft = "";
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.addAndLinkTaskTag(task, name);
-      tagDraft = "";
+      if (stillShowing(shown)) tagDraft = "";
     } catch (error) {
-      detailError = t(
-        "projects.detail.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.tagSaveFailed"));
     }
   }
 
@@ -900,13 +945,11 @@
       draftRelations = removeProjectTaskDraftTag(draftRelations, tag.id);
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.unlinkTaskTag(task.id, tag.id);
     } catch (error) {
-      detailError = t(
-        "projects.detail.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.tagSaveFailed"));
     }
   }
 
@@ -940,13 +983,11 @@
       draftRelations = { ...draftRelations, parentTaskId: null };
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.promoteSubtask(task);
     } catch (error) {
-      detailError = t(
-        "projects.detail.promoteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.promoteFailed"));
     }
   }
 
@@ -959,14 +1000,12 @@
       parentTaskSearch = "";
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.demoteTaskToSubtask(task, parentTask);
-      parentTaskSearch = "";
+      if (stillShowing(shown)) parentTaskSearch = "";
     } catch (error) {
-      detailError = t(
-        "projects.detail.demoteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.demoteFailed"));
     }
   }
 
@@ -982,14 +1021,12 @@
       dependencySearch = "";
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.addTaskDependency(blockingTask.id, blockedTask.id);
-      dependencySearch = "";
+      if (stillShowing(shown)) dependencySearch = "";
     } catch (error) {
-      detailError = t(
-        "projects.detail.dependencySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.dependencySaveFailed"));
     }
   }
 
@@ -1003,13 +1040,11 @@
       };
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.removeTaskDependency(dependencyId);
     } catch (error) {
-      detailError = t(
-        "projects.detail.dependencySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.dependencySaveFailed"));
     }
   }
 
@@ -1021,14 +1056,12 @@
       }
       return true;
     }
+    const shown = detailTargetId;
     try {
       await projects.linkTaskEvent(task.id, event.id, "scheduled");
       return true;
     } catch (error) {
-      detailError = t(
-        "projects.detail.eventLinkSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.eventLinkSaveFailed"));
       return false;
     }
   }
@@ -1042,47 +1075,64 @@
       };
       return;
     }
+    const shown = detailTargetId;
     try {
       await projects.unlinkTaskEvent(task.id, event.id);
     } catch (error) {
-      detailError = t(
-        "projects.detail.eventLinkSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      if (stillShowing(shown)) detailError = userErrorMessage(error, t("projects.detail.eventLinkSaveFailed"));
+    }
+  }
+
+  /** Opens the move dialog for `task`, importing it on the first move; a late import lands only on its own open. */
+  async function openTaskMove(task: ProjectTask, retry = false): Promise<boolean> {
+    const loading = beginLazyComponentLoad(taskMove?.load ?? null, TASK_MOVE_DIALOG_LOAD_KEY);
+    const cached = retry ? null : taskMoveDialogLoader.read(TASK_MOVE_DIALOG_LOAD_KEY);
+    if (cached) {
+      taskMove = { task, load: resolveLazyComponentLoad(loading, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, cached) };
+      return true;
+    }
+    taskMove = { task, load: loading };
+    try {
+      const component = await taskMoveDialogLoader.load(TASK_MOVE_DIALOG_LOAD_KEY);
+      if (taskMove?.task.id !== task.id) return false;
+      taskMove = { task, load: resolveLazyComponentLoad(taskMove.load, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, component) };
+      return taskMove.load.status === "ready";
+    } catch (error: unknown) {
+      console.error("Load the task move dialog failed", error);
+      if (taskMove?.task.id === task.id) {
+        taskMove = { task, load: rejectLazyComponentLoad(taskMove.load, TASK_MOVE_DIALOG_LOAD_KEY, loading.requestId, error) };
+      }
+      return false;
     }
   }
 
   async function archiveTaskFromDetail(task: ProjectTask): Promise<void> {
     detailError = null;
-    detailSaving = true;
+    const token = beginDetailSave(task.id);
     try {
       await projects.archiveTasks([task]);
     } catch (error) {
-      detailError = t("projects.detail.archiveFailed", error instanceof Error ? error.message : String(error));
+      if (stillShowing(task.id)) detailError = userErrorMessage(error, t("projects.detail.archiveFailed"));
     } finally {
-      detailSaving = false;
+      endDetailSave(token);
     }
   }
 
   async function restoreTaskFromDetail(task: ProjectTask): Promise<void> {
     detailError = null;
-    detailSaving = true;
+    const token = beginDetailSave(task.id);
     onShowArchivedTasks();
     try {
       await projects.restoreTasks([task]);
     } catch (error) {
-      detailError = t("projects.detail.restoreFailed", error instanceof Error ? error.message : String(error));
+      if (stillShowing(task.id)) detailError = userErrorMessage(error, t("projects.detail.restoreFailed"));
     } finally {
-      detailSaving = false;
+      endDetailSave(token);
     }
   }
 
   function detailSaveErrorMessage(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
-    return message === t("projects.detail.invalidEstimate")
-      || message === t("projects.detail.invalidDate")
-      ? message
-      : t("projects.detail.saveFailed", message);
+    return userErrorMessage(error, t("projects.detail.saveFailed"));
   }
 
   async function createTaskFromDraft(
@@ -1099,7 +1149,7 @@
     const relations = draftRelationsWithTitleDrafts();
     let created: ProjectTask | undefined;
     const errors: string[] = [];
-    detailSaving = true;
+    const token = beginDetailSave(draftTaskId);
     detailError = null;
     try {
       created = await projects.addTask(
@@ -1109,14 +1159,13 @@
         draft.statusId,
         relations.parentTaskId ?? undefined,
       );
-      if (!created) return;
-      if (projectTaskNewDetailDraftHasExtras(initialDraft, draft)) {
+      if (created && projectTaskNewDetailDraftHasExtras(initialDraft, draft)) {
         await projects.updateTask(created, patch);
       }
     } catch (error) {
       if (!created) {
-        detailError = t("projects.tasks.createFailed", error instanceof Error ? error.message : String(error));
-        detailSaving = false;
+        detailError = userErrorMessage(error, t("projects.tasks.createFailed"));
+        endDetailSave(token);
         return;
       }
       // The task exists, so keep the unsaved fields on it for a retry with Save changes.
@@ -1125,7 +1174,7 @@
       errors.push(detailSaveErrorMessage(error));
     }
     if (!created) {
-      detailSaving = false;
+      endDetailSave(token);
       return;
     }
     const relationFailures = await applyProjectTaskDraftRelations({
@@ -1134,9 +1183,10 @@
       customFieldValues: customFieldValues.values,
       writer: draftRelationWriter(),
     });
-    detailSaving = false;
+    endDetailSave(token);
     if (relationFailures.length > 0) {
-      errors.push(t("projects.detail.draftRelationsFailed", relationFailures.join("; ")));
+      console.warn("[projects] draft relation writes failed", relationFailures);
+      errors.push(t("projects.detail.draftRelationsFailed"));
     }
     if (errors.length > 0) {
       const message = errors.join(" ");
@@ -1177,7 +1227,9 @@
     };
   }
 
+  /** Saves the selected task, or creates the draft task; a submit while a save runs is ignored. */
   async function saveTaskDetail(): Promise<void> {
+    if (detailSaving || !detailAccess.tasks) return;
     const patch = projectTaskDetailDraftPatch(currentDetailDraft());
     if (!patch.ok) {
       if (patch.reason === "title-required") {
@@ -1196,16 +1248,18 @@
       return;
     }
     if (!selectedTask) return;
-    detailSaving = true;
+    const task = selectedTask;
+    const token = beginDetailSave(task.id);
     detailError = null;
     try {
-      await projects.updateTask(selectedTask, patch.patch);
+      await projects.updateTask(task, patch.patch);
+      if (!stillShowing(task.id)) return;
       detailChangeReason = "";
-      detailDraftUpdatedAt = selectedTask.updatedAt;
+      detailDraftUpdatedAt = selectedTask?.updatedAt ?? task.updatedAt;
     } catch (error) {
-      detailError = detailSaveErrorMessage(error);
+      if (stillShowing(task.id)) detailError = detailSaveErrorMessage(error);
     } finally {
-      detailSaving = false;
+      endDetailSave(token);
     }
   }
 </script>
@@ -1246,6 +1300,7 @@
         title={detailTitle}
         onTitleChange={(value) => { detailTitle = value; }}
         onClose={requestTaskDetailClose}
+        editable={detailAccess.tasks}
       />
 
       <form class="flex min-h-0 flex-1 flex-col" onsubmit={(event) => { event.preventDefault(); void saveTaskDetail(); }}>
@@ -1270,10 +1325,12 @@
                       onResolved={(text) => { detailDescription = text; }}
                     />
                   {/if}
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailDescriptionSection
                     value={detailDescription}
                     onChange={(value) => { detailDescription = value; }}
                   />
+                  </fieldset>
 
                   {#if sectionTask}
                   {@const selectedTaskHistory = historyForTask(sectionTask)}
@@ -1283,6 +1340,7 @@
                   {@const selectedTaskBlocks = blocksDependencies(sectionTask)}
                   {@const selectedTaskDependencyCandidates = dependencyCandidateTasks(sectionTask)}
                   {@const selectedTaskEventIds = eventIdsForTask(sectionTask)}
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailChecklistSection
                     task={sectionTask}
                     items={selectedTaskChecklist}
@@ -1301,8 +1359,10 @@
                     onDeleteItem={deleteChecklistItem}
                     onSubmitItem={submitChecklistItem}
                   />
+                  </fieldset>
 
                   <ProjectTaskDetailSubtasksSection
+                    editable={detailAccess.tasks}
                     task={sectionTask}
                     subtasks={selectedTaskSubtasks}
                     theme={theme.current}
@@ -1317,6 +1377,7 @@
                     onRemoveSubtask={draftMode ? removeDraftSubtask : undefined}
                   />
 
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailDependenciesSection
                     task={sectionTask}
                     blockedByDependencies={selectedTaskBlockedBy}
@@ -1328,6 +1389,7 @@
                     onAddBlockingDependency={addBlockingDependency}
                     onRemoveDependency={removeDependency}
                   />
+                  </fieldset>
 
                   <ProjectTaskDetailScheduledBlocksController
                     task={sectionTask}
@@ -1339,13 +1401,17 @@
                     onUnlinkEvent={unlinkExistingEvent}
                   />
 
-                  <ProjectTaskDetailHistorySection events={selectedTaskHistory} />
+                  <ProjectTaskDetailHistorySection projectId={sectionTask.projectId} events={selectedTaskHistory} />
                   {/if}
 
                 </div>
                 <aside class="task-detail-properties" aria-label={t("projects.detail.properties")}>
                   <h2 class="text-[0.866667rem] font-semibold">{t("projects.detail.properties")}</h2>
+                  <fieldset class="contents" disabled={!detailAccess.tasks}>
                   <ProjectTaskDetailPropertiesSection
+                    projectId={selectedProjectId}
+                    taskId={selectedTask?.id ?? null}
+                    archived={Boolean(selectedTask?.archivedAt)}
                     {statuses}
                     {sections}
                     {priorities}
@@ -1392,6 +1458,7 @@
                     onStartReminderChange={(minutes) => { detailStartReminderMinutes = minutes; }}
                     onDueReminderChange={(minutes) => { detailDueReminderMinutes = minutes; }}
                     onCancelDatePicker={() => { datePickerTarget = null; }}
+                    remindersAvailable={detailAccess.reminders}
                   />
 
                   {#if sectionTask}
@@ -1472,6 +1539,7 @@
                     />
                   {/if}
                   {/if}
+                  </fieldset>
                 </aside>
               </div>
             {/key}
@@ -1488,16 +1556,36 @@
           <Notice class="shrink-0 border-t border-border px-5 py-2 text-[0.8rem]" message={detailError} />
         {/if}
 
-        <ProjectTaskDetailFooter
-          task={selectedTask ?? null}
-          saving={detailSaving}
-          dirty={detailCanSubmit}
-          onArchive={archiveTaskFromDetail}
-          onRestore={restoreTaskFromDetail}
-        />
+        {#if detailAccess.tasks}
+          <ProjectTaskDetailFooter
+            task={selectedTask ?? null}
+            saving={detailSaving}
+            dirty={detailCanSubmit}
+            onArchive={archiveTaskFromDetail}
+            onRestore={restoreTaskFromDetail}
+            onMove={selectedTask && !selectedTask.parentTaskId ? (task) => { void openTaskMove(task); } : undefined}
+          />
+        {/if}
       </form>
     </div>
     </div>
+    {#if taskMove?.load.status === "ready"}
+      {@const ProjectTaskMoveDialog = taskMove.load.component}
+      <ProjectTaskMoveDialog task={taskMove.task} onClose={() => { taskMove = null; }} />
+    {:else if taskMove?.load.status === "failed"}
+      {@const failedMove = taskMove}
+      <div class="pointer-events-none fixed inset-x-0 bottom-4 z-90 flex justify-center px-3">
+        <Notice
+          class="pointer-events-auto surface-floating w-[min(32rem,100%)] px-3 py-2.5"
+          message={t("common.viewLoadFailed", t("projects.move.title"))}
+          copy={false}
+          onRetry={() => openTaskMove(failedMove.task, true)}
+          onDismiss={() => { taskMove = null; }}
+        />
+      </div>
+    {:else if taskMove?.load.status === "loading"}
+      <span class="sr-only" aria-busy="true">{t("common.loading")}</span>
+    {/if}
     {#if discardCloseConfirmOpen}
       <ConfirmDialog
         title={draftMode ? t("projects.detail.discardDraftTitle") : t("calendar.view.discardUnsavedTitle")}

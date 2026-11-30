@@ -39,6 +39,9 @@
   import { ProjectRouteLoadController } from "./route-load-controller.svelte";
   import { ProjectRouteUiController } from "./route-ui-controller.svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { projectEditAccess } from "$lib/projects/edit-access";
+  import { setProjectEditAccessContext } from "./edit-access-context";
 
   let {
     mobileLayout = false,
@@ -70,10 +73,10 @@
   const selectedProject = $derived(projects.selectedProject);
   const selectedGroup = $derived(projects.selectedGroup);
   const selectedProjectId = $derived(selectedProject?.id ?? null);
-  const sidebarDocked = $derived(!mobileLayout && Boolean(selectedProject && selectedGroup));
+  const sidebarDocked = $derived(!mobileLayout && Boolean(selectedProject));
   /** The mobile shell shows the sidebar as a full surface that replaces the project while open. */
   let mobileSidebarRequested = $state(false);
-  const mobileSidebarOpen = $derived(mobileLayout && mobileSidebarRequested && Boolean(selectedProject && selectedGroup));
+  const mobileSidebarOpen = $derived(mobileLayout && mobileSidebarRequested && Boolean(selectedProject));
   const sidebarViews = $derived(projects.viewsForProject(selectedProjectId));
   /** Chat opens from the sidebar when the project has a Chat view, so the header keeps its shortcut only otherwise. */
   const chatIsPlace = $derived(sidebarDocked && sidebarViews.some((view) => view.viewType === "chat"));
@@ -91,6 +94,19 @@
       routeUi.selectedTaskId
       && projects.taskById(routeUi.selectedTaskId)?.detailLoaded,
     );
+  });
+
+  const projectPeople = getProjectPeople();
+  setProjectEditAccessContext({
+    of: (projectId) => projectEditAccess(projectId === null ? { phase: "idle" } : projectPeople.read(projectId)),
+    ensure: (projectId) => projectPeople.ensure(projectId),
+  });
+  const selectedEditAccess = $derived(
+    projectEditAccess(selectedProjectId === null ? { phase: "idle" } : projectPeople.read(selectedProjectId)),
+  );
+
+  $effect(() => {
+    if (selectedProjectId) projectPeople.ensure(selectedProjectId);
   });
 
   $effect(() => {
@@ -198,7 +214,7 @@
 
   $effect(() => {
     const view = projects.activeTaskView;
-    if (!selectedProject || !selectedGroup || !view) return;
+    if (!selectedProject || !view) return;
     requestViewData(selectedProject.id, view);
   });
 
@@ -309,13 +325,17 @@
     routeUi.closeToolbarImmediately();
   }
 
-  /** Selects a project from its sidebar menu and opens its settings, asking first when other settings are unsaved. */
+  /**
+   * Selects a project from its sidebar menu and opens its settings, asking first when other settings are unsaved. A
+   * newer selection that supersedes this one leaves the project the user moved to as it is.
+   */
   function openProjectSettings(project: Project): void {
     if (project.id === projects.selectedProjectId && routeUi.toolbarPanel === "settings") return;
     routeUi.runAfterSettingsClose(() => {
       void (async () => {
         try {
           if (project.id !== projects.selectedProjectId) await projects.selectProject(project.id);
+          if (project.id !== projects.selectedProjectId) return;
           routeUi.closeTaskDetail();
           routeUi.setToolbarPanel("settings");
         } catch (error: unknown) {
@@ -349,14 +369,6 @@
       routeUi.toolbarPanel !== null && selectedProjectId === projectId
     ));
   }
-
-  /** Opens a task created from the list without touching the view's saved query, even when its filters hide the task. */
-  function revealCreatedTask(task: ProjectTask | undefined): void {
-    if (!task) return;
-    routeUi.selectedTaskId = task.id;
-    routeUi.clearTaskSelection();
-  }
-
 
   async function toggleSectionCollapsed(section: ProjectSection): Promise<void> {
     await projects.updateSection(section, { collapsed: !section.collapsed });
@@ -411,7 +423,7 @@
     class:surface-content={sidebarDocked}
     style="background-color: var(--cal-bg);"
   >
-    {#if selectedProject && selectedGroup}
+    {#if selectedProject}
       <header class="flex shrink-0 flex-col" style="background-color: var(--cal-bg);">
         <ProjectWorkspaceHeader
           {selectedProject}
@@ -430,10 +442,15 @@
           }}
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
-          onCreateTask={() => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); }}
+          onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}
           onOpenSidebar={mobileLayout ? () => { mobileSidebarRequested = true; } : undefined}
           onSelectView={mobileLayout ? selectView : undefined}
         />
+        {#if selectedEditAccess.notice}
+          <p class="px-3 pb-1 text-xs text-muted-foreground" data-project-edit-notice={selectedEditAccess.notice}>
+            {selectedEditAccess.notice === "view_only" ? t("projects.access.viewOnly") : t("projects.access.tasksOnly")}
+          </p>
+        {/if}
         {#if routeUi.toolbarPanel}
           {#if toolbarDataReady && toolbarLoadState?.status === "ready" && toolbarLoadState.component.kind === "toolbar"}
             {@const ProjectToolbarPanels = toolbarLoadState.component.component}
@@ -515,7 +532,7 @@
       class="relative min-h-0 flex-1"
       style="background-color: var(--cal-bg);"
     >
-      {#if selectedProject && selectedGroup}
+      {#if selectedProject}
         {#if routeUi.selectedTaskIds.length > 0}
           <!-- The selection toolbar floats over the bottom of the header so selecting tasks never shifts them. -->
           <div class="pointer-events-none absolute right-3 bottom-full left-3 z-30 mb-1.5 flex flex-col items-start gap-1 *:pointer-events-auto">
@@ -591,7 +608,6 @@
               onSelectedTaskIdsChange={(taskIds) => {
                 routeUi.selectedTaskIds = taskIds;
               }}
-              onRevealTask={revealCreatedTask}
               onTaskListColumnWidthsChange={(widths, options) => taskQuery.updateColumnWidths(widths, options)}
               onNeedMore={() => taskQuery.loadNextList(routeUi.selectedTaskIds)}
             />

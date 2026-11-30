@@ -5,6 +5,7 @@ import type {
   CreateChatChannelRequest,
 } from "$lib/chat/contracts";
 import { chatErrorMessage } from "$lib/chat/error-presentation";
+import { translate } from "$lib/i18n/translator.svelte";
 import { getConfigKey, setConfigKey } from "$lib/vault/config";
 
 const SHOW_ARCHIVED_IN_PICKERS_CONFIG_KEY = "chatSidebar.showArchivedInPickers";
@@ -33,6 +34,7 @@ export class ChatChannelNavigationController {
   private archivedNavigation = $state<Record<string, ChatChannelRead[]>>({});
   private archivedNavigationRequests = new Map<string, Promise<void>>();
   private loadRequest = 0;
+  private archivedRequest = 0;
   private archivedProjectId: string | null = null;
 
   constructor(private readonly options: ChatChannelNavigationControllerOptions) {}
@@ -55,7 +57,7 @@ export class ChatChannelNavigationController {
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
-    this.archivedChannelsLoading = false;
+    this.abandonArchivedLoad();
     this.archivedChannelsError = null;
     this.channelsLoading = true;
     this.archiveOpen = false;
@@ -67,6 +69,7 @@ export class ChatChannelNavigationController {
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
+    this.abandonArchivedLoad();
     this.archivedChannelsError = null;
     this.clearArchivedNavigation();
   }
@@ -126,7 +129,9 @@ export class ChatChannelNavigationController {
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
+    this.abandonArchivedLoad();
     this.archivedChannelsError = null;
+    if (this.archiveOpen && this.options.currentProjectId() === projectId) void this.loadArchived(projectId).catch(() => undefined);
     try {
       const cached = this.channelsForProject(projectId);
       const active = cached.length > 0
@@ -143,24 +148,42 @@ export class ChatChannelNavigationController {
 
   async loadArchived(projectId: string): Promise<void> {
     if (this.archivedProjectId === projectId) return;
+    const request = ++this.archivedRequest;
     this.archivedChannelsLoading = true;
     this.archivedChannelsError = null;
     try {
       const archived = await chatApi.listChatChannels(projectId, true);
-      if (this.options.currentProjectId() !== projectId) return;
+      if (!this.isCurrentArchivedRequest(request, projectId)) return;
       this.archivedChannels = archived;
       this.archivedProjectId = projectId;
     } catch (error: unknown) {
-      if (this.options.currentProjectId() === projectId) {
+      if (this.isCurrentArchivedRequest(request, projectId)) {
         this.archivedChannelsError = chatErrorMessage(
           error,
-          "Archived Chat channels could not be loaded",
+          translate("chatErrors.actions.loadArchivedChannels"),
         );
       }
       throw error;
     } finally {
-      if (this.options.currentProjectId() === projectId) this.archivedChannelsLoading = false;
+      if (request === this.archivedRequest) this.archivedChannelsLoading = false;
     }
+  }
+
+  /** Whether archive request `request` is still the latest one and its project is still shown. */
+  private isCurrentArchivedRequest(request: number, projectId: string): boolean {
+    return request === this.archivedRequest && this.options.currentProjectId() === projectId;
+  }
+
+  /** Abandon any archive listing in flight, since what it would fill was cleared. */
+  private abandonArchivedLoad(): void {
+    this.archivedRequest += 1;
+    this.archivedChannelsLoading = false;
+  }
+
+  /** Lists and selects a channel another command created, such as a private channel founded through collaboration. */
+  async adopt(channel: ChatChannelRead): Promise<void> {
+    this.commit(channel);
+    await this.options.selectChannel(channel.id);
   }
 
   async create(request: CreateChatChannelRequest): Promise<ChatChannelRead> {
@@ -205,6 +228,20 @@ export class ChatChannelNavigationController {
 
   closeArchive(): void {
     this.archiveOpen = false;
+  }
+
+  /**
+   * Replace the active channels with a fresh listing of every active channel, so channels deleted or archived outside
+   * this window leave navigation. Loaded archives stay, since the listing does not include archived channels.
+   */
+  refreshNavigation(channels: readonly ChatChannelRead[]): void {
+    this.navigationChannels = channels.filter((channel) => !channel.archivedAt);
+    const projectId = this.options.currentProjectId();
+    this.activeChannels = this.navigationChannels
+      .filter((channel) => channel.projectId === projectId)
+      .sort(compareChannels);
+    const activeIds = new Set(this.activeChannels.map((channel) => channel.id));
+    this.archivedChannels = this.archivedChannels.filter((channel) => !activeIds.has(channel.id));
   }
 
   upsert(channel: ChatChannelRead): void {

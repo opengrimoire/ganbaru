@@ -10,6 +10,11 @@ impl NotePartialUserDto {
     pub fn new(id: String) -> Self {
         Self { object: "user", id }
     }
+
+    /// The person's contact id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 #[derive(Serialize)]

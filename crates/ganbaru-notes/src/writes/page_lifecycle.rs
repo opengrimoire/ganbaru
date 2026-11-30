@@ -7,6 +7,7 @@ use crate::block_storage::{BlockRowInsert, insert_block_row, replace_block_paylo
 use crate::models::{
     NoteBlockRow, NoteLoadedPage, NoteMovePage, NotePageDto, NoteParent, page_parent_columns,
 };
+use crate::page_lifecycle::PageLifecycleWrite;
 use crate::validation::{plain_text_from_payload, require_uuid, validate_parent};
 use crate::{data_sources, page_history, reads};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -135,7 +136,7 @@ pub async fn move_page(
 
 /// The project a page keeps if a move places it at the workspace: the folder's project when
 /// it moves into a folder, otherwise the project it belongs to before the move.
-async fn workspace_move_project_tx(
+pub(super) async fn workspace_move_project_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     folder_id: Option<&str>,
@@ -181,13 +182,10 @@ pub async fn trash_page(
         repair_page_parent_for_active_restore(&mut tx, page_id).await?
     };
     super::database_lifecycle::set_page_trash(&mut tx, page_id, in_trash).await?;
-    if in_trash {
-        sqlx::query("UPDATE notes_pages SET archived = 0 WHERE id = ?")
-            .bind(page_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| format!("clear trashed Notes page archive state: {e}"))?;
-    }
+    // A restore returns a page trashed while archived to Archive, where its block stays hidden.
+    let root_child_page_block_visible = root_child_page_block_visible
+        && crate::page_lifecycle::load_page_lifecycle_tx(&mut tx, page_id).await?
+            == Some(crate::page_lifecycle::PageLifecycle::Live);
     set_root_child_page_block_visibility(&mut tx, page_id, root_child_page_block_visible).await?;
     for parent in child_parents {
         touch_parent_block(&mut tx, &parent).await?;
@@ -200,7 +198,14 @@ pub async fn trash_page(
     reads::get_page(pool, page_id, true).await
 }
 
+/// Permanently deletes every trashed page whose retention ended.
 pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    let expired_page_ids = expired_trashed_page_ids(pool).await?;
+    purge_trashed_pages(pool, expired_page_ids).await
+}
+
+/// The trashed pages whose retention ended, oldest first.
+pub async fn expired_trashed_page_ids(pool: &SqlitePool) -> Result<Vec<String>, String> {
     let retention_modifier = format!("-{TRASH_RETENTION_DAYS} days");
     let expired_page_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id
@@ -214,6 +219,15 @@ pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String
     .fetch_all(pool)
     .await
     .map_err(|e| format!("list expired trashed notes pages: {e}"))?;
+    Ok(expired_page_ids)
+}
+
+/// Permanently deletes each page of `page_ids` that is still in the trash, returning every
+/// deleted page id.
+pub async fn purge_trashed_pages(
+    pool: &SqlitePool,
+    expired_page_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
     let mut deleted_page_ids = Vec::new();
     for page_id in expired_page_ids {
         let still_trashed: Option<i64> =
@@ -232,7 +246,9 @@ pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String
     Ok(deleted_page_ids)
 }
 
-pub async fn permanently_delete_page(
+/// Every page a permanent delete of `page_id` removes, so a caller can check each one before
+/// it deletes, not only the page it names.
+pub async fn permanent_delete_cascade(
     pool: &SqlitePool,
     page_id: &str,
 ) -> Result<Vec<String>, String> {
@@ -241,19 +257,21 @@ pub async fn permanently_delete_page(
     let mut tx = pool
         .begin()
         .await
-        .map_err(|e| format!("begin permanent notes page delete: {e}"))?;
-    let root_trash_state: Option<i64> =
-        sqlx::query_scalar("SELECT in_trash FROM notes_pages WHERE id = ?")
-            .bind(page_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| format!("load notes page before permanent delete: {e}"))?;
-    match root_trash_state {
-        Some(1) => {}
-        Some(_) => return Err("notes page must be in trash before permanent delete".to_string()),
-        None => return Err("notes page not found".to_string()),
-    }
-    let deleted_page_ids: Vec<String> = sqlx::query_scalar(
+        .map_err(|e| format!("begin permanent notes page delete read: {e}"))?;
+    let page_ids = permanent_delete_subtree_tx(&mut tx, page_id).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end permanent notes page delete read: {e}"))?;
+    Ok(page_ids)
+}
+
+/// The page subtree a permanent delete of `page_id` removes: nested pages, pages under its
+/// blocks, and the rows of databases it holds.
+async fn permanent_delete_subtree_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    page_id: &str,
+) -> Result<Vec<String>, String> {
+    sqlx::query_scalar(
         "WITH RECURSIVE page_subtree(id, depth) AS (
             SELECT id, 0 FROM notes_pages WHERE id = ?
             UNION
@@ -292,9 +310,33 @@ pub async fn permanently_delete_page(
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
     .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
-    .map_err(|e| format!("load permanent notes page delete subtree: {e}"))?;
+    .map_err(|e| format!("load permanent notes page delete subtree: {e}"))
+}
+
+pub async fn permanently_delete_page(
+    pool: &SqlitePool,
+    page_id: &str,
+) -> Result<Vec<String>, String> {
+    let page_id = page_id.trim();
+    require_uuid(page_id, "page_id")?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin permanent notes page delete: {e}"))?;
+    let root_trash_state: Option<i64> =
+        sqlx::query_scalar("SELECT in_trash FROM notes_pages WHERE id = ?")
+            .bind(page_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("load notes page before permanent delete: {e}"))?;
+    match root_trash_state {
+        Some(1) => {}
+        Some(_) => return Err("notes page must be in trash before permanent delete".to_string()),
+        None => return Err("notes page not found".to_string()),
+    }
+    let deleted_page_ids = permanent_delete_subtree_tx(&mut tx, page_id).await?;
     let child_parents = load_external_child_page_block_parents(&mut tx, page_id).await?;
     data_sources::rollups::invalidate_rollup_cache_for_page_tx(&mut tx, page_id).await?;
     sqlx::query(
@@ -627,19 +669,17 @@ pub async fn archive_page(
     } else {
         repair_page_parent_for_active_restore(&mut tx, page_id).await?
     };
-    let result = sqlx::query(
-        "UPDATE notes_pages
-         SET archived = ?,
-             last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND in_trash = 0",
-    )
-    .bind(if archived { 1_i64 } else { 0_i64 })
-    .bind(page_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("archive notes page: {e}"))?;
-    if result.rows_affected() == 0 {
-        return Err("notes page not found".to_string());
+    let request = if archived {
+        crate::page_lifecycle::PageMove::Archive
+    } else {
+        crate::page_lifecycle::PageMove::Unarchive
+    };
+    match crate::page_lifecycle::move_page_lifecycle_tx(&mut tx, page_id, &request).await? {
+        PageLifecycleWrite::Applied | PageLifecycleWrite::AlreadyInState => {}
+        // A trashed page is outside the page tree, so Archive cannot reach it.
+        PageLifecycleWrite::Rejected { .. } | PageLifecycleWrite::Missing => {
+            return Err("notes page not found".to_string());
+        }
     }
     sqlx::query(PAGE_BLOCK_VISIBILITY_SQL)
         .bind(if root_child_page_block_visible {

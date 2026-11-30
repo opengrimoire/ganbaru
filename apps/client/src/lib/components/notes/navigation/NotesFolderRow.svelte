@@ -16,6 +16,8 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
+  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
@@ -66,6 +68,7 @@
     onRename,
     onMove,
     onDelete,
+    onShare = undefined,
     onReorder = undefined,
     canMoveUp = false,
     canMoveDown = false,
@@ -91,6 +94,8 @@
     onRename: (name: string) => boolean | Promise<boolean>;
     onMove: (parentFolderId: string | null) => void;
     onDelete: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     /** Moves the folder one place among its siblings in the custom order; left out in other orders. */
     onReorder?: (step: -1 | 1) => void;
     canMoveUp?: boolean;
@@ -115,6 +120,8 @@
   let nameDraft = $state("");
   let renameHistory = $state(createInlineRenameHistory(""));
   let pendingName = $state<string | null>(null);
+  /** Names the latest rename; an earlier rename that settles later leaves the newer pending name and draft alone. */
+  let renameRequest: symbol | null = null;
   let renameInput = $state<HTMLInputElement | null>(null);
   let handledRenameRequestId = 0;
   let shouldSuppressFolderActivation = false;
@@ -252,15 +259,17 @@
     menuOpen = false;
     nameDraft = name || folder.name;
     if (!name || name === folder.name) return;
+    const request = Symbol("folder rename");
+    renameRequest = request;
     pendingName = name;
-    void Promise.resolve(onRename(name)).then((renamed) => {
+    const settle = (renamed: boolean): void => {
+      if (renameRequest !== request) return;
+      renameRequest = null;
       if (renamed) return;
       pendingName = null;
-      nameDraft = previousName;
-    }).catch(() => {
-      pendingName = null;
-      nameDraft = previousName;
-    });
+      if (!editing) nameDraft = previousName;
+    };
+    void Promise.resolve(onRename(name)).then(settle, () => settle(false));
   }
 
   function beginRename(): void {
@@ -368,6 +377,7 @@
           <FolderOpen size={explorerRowIconSize} class="explorer-row-icon" strokeWidth={explorerRowIconStrokeWidth} />
         {/if}
         <span class="min-w-0 flex-1 truncate" use:overflowTooltip={visibleName}>{visibleName}</span>
+        <SharedBadge scope={{ kind: "notes_folder", rootKey: folder.id }} />
       </button>
       <span class="explorer-row-trailing">
         {#if favorited}
@@ -437,6 +447,15 @@
           <Pencil />
           <span>{t("notes.renameFolder")}</span>
         </button>
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_folder", rootKey: folder.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
         {#if moveTargets.length > 0}
           <button
             class="menu-item"

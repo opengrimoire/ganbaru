@@ -20,6 +20,7 @@ flate2 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }
+ganbaru-collaboration = { workspace = true }
 ganbaru-chat = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-db = { workspace = true }
@@ -72,6 +73,7 @@ tauri = { workspace = true, features = ["tray-icon", "image-png", "unstable"] }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-updater = { workspace = true }
+toml_edit = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ganbaru-mobile-documents = { workspace = true }
@@ -109,7 +111,9 @@ objc2-web-kit = { workspace = true }
 
 [dev-dependencies]
 ganbaru-chat = { workspace = true, features = ["test-support"] }
+ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
 ganbaru-handoff = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
+rcgen = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

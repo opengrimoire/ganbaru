@@ -21,7 +21,6 @@ static RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(|| {
         .with(&themes::THEMES, restore_theme)
         .with(&music::PLAYLISTS, restore_music_playlist)
         .with(&music::ITEMS, refuse_music_item)
-        .with(&projects::GROUPS, restore_projects_row)
         .with(&projects::PROJECTS, restore_projects_row)
         .with(&projects::SECTIONS, restore_projects_row)
         .with(&projects::STATUSES, restore_projects_row)
@@ -37,9 +36,11 @@ static RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(|| {
         )
         .with(&distractions::USAGE_LIMITS, restore_usage_limit)
         .with(&chat::PARTICIPANTS, refuse_chat_row)
-        .with(&chat::TEAMMATES, refuse_chat_row)
+        .with(&chat::APP_SETTINGS, refuse_chat_row)
+        .with(&chat::PROJECT_SETTINGS, refuse_chat_row)
         .with(&chat::CONVERSATIONS, refuse_chat_row)
         .with(&chat::CHANNELS, refuse_chat_row)
+        .with(&chat::CHANNEL_NOTES, refuse_chat_row)
         .with(&chat::ITEMS, refuse_chat_row)
         .with(&chat::MESSAGES, refuse_chat_row)
         .with(&notes::PAGES, restore_notes_row)
@@ -155,8 +156,9 @@ fn refuse_distraction_settings(_: &mut SqliteConnection, _: RecoveredRow) -> Res
     Box::pin(async { Err("distraction settings are never deleted".to_string()) })
 }
 
-/// Refuses to restore a deleted Chat row. Chat archives participants, teammates, channels, and
-/// messages, with the timeline items that hold them, instead of deleting them, so a row is deleted only with its project. Restoring the
+/// Refuses to restore a deleted Chat row. Chat archives participants, agents, channels, and
+/// messages, with the timeline items that hold them, instead of deleting them, so a row is deleted only with its project.
+/// A deleted channel note stays deleted, because a deletion wins over a concurrent edit. Restoring the
 /// project restores none of its Chat rows: the restored project has a new id and starts with a
 /// new, empty default channel. The offer of a Chat row can only be discarded, and the project's
 /// offer shows the text of posts written unseen by the deletion so it can be copied first.

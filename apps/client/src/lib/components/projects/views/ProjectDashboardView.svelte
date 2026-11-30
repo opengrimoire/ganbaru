@@ -1,5 +1,6 @@
 <script lang="ts">
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type {
     ProjectPriorityConfig,
@@ -12,12 +13,14 @@
     projectPriorityDisplayColor,
     projectPriorityDisplayLabel,
     projectTaskHistoryEventLabel,
+    projectTaskHistoryMeta,
   } from "$lib/projects/display";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ProjectListScrollbars from "$lib/components/projects/list/ProjectListScrollbars.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
 
   let {
     projectId,
@@ -45,7 +48,20 @@
 
   const projects = useProjects();
   const theme = getTheme();
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
+  const projectPeople = getProjectPeople();
+  const people = $derived(projectId ? projectPeople.labels(projectId) : undefined);
+
+  /** When a change happened and who made it, as the task activity shows it. */
+  function changeMeta(event: ProjectTaskChangeEvent): string {
+    const when = formatDateTime(localization.locale, new Date(event.occurredAt), { dateStyle: "medium", timeStyle: "short" });
+    return projectTaskHistoryMeta(event, when, t, people);
+  }
+
+  $effect(() => {
+    if (projectId) projectPeople.ensure(projectId);
+  });
 
   let dashboardScrollContainer = $state<HTMLElement | undefined>();
 
@@ -291,14 +307,14 @@
         >
           <span class="min-w-0">
             <span class="block truncate text-[0.8rem]">{historyTaskTitle(event)}</span>
-            <span class="block truncate text-[0.733333rem] text-muted-foreground">{projectTaskHistoryEventLabel(event, t)}</span>
+            <span class="block truncate text-[0.733333rem] text-muted-foreground">{projectTaskHistoryEventLabel(event, t, people)}</span>
             {#if event.reason}
               <span class="block truncate text-[0.733333rem] text-muted-foreground">
                 {t("projects.history.reason", event.reason)}
               </span>
             {/if}
           </span>
-          <span class="text-[0.733333rem] text-muted-foreground">{event.occurredAt}</span>
+          <span class="max-w-48 truncate text-right text-[0.733333rem] text-muted-foreground">{changeMeta(event)}</span>
         </button>
       {:else}
         <div class="text-[0.8rem] text-muted-foreground">{t("projects.dashboard.noRecentChanges")}</div>
@@ -333,6 +349,12 @@
     padding-right: 0.5rem;
     padding-bottom: 0.5rem;
     scrollbar-width: none;
+  }
+
+  /* The custom tracks are hidden on the mobile shell, so it reserves no gutter for them. */
+  :global(html[data-shell="mobile"]) .project-dashboard-scroll {
+    padding-right: 0;
+    padding-bottom: 0;
   }
 
   .project-dashboard-scroll::-webkit-scrollbar {

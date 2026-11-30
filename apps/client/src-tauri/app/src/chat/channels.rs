@@ -1,22 +1,136 @@
 //! Organizational project channels.
 
-use crate::db;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
-use ganbaru_chat::ids::new_id;
+use ganbaru_chat::ids::{creator_bound_id, new_creator_id};
+use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
+/// The local participant id of test vaults.
+#[cfg(test)]
+const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::project_defaults;
 use ganbaru_chat_contracts::models::{
-    ChatChannelId, ChatChannelRead, ChatConversationId, ChatError, ChatErrorCode, ChatResult,
-    ChatWorkAssignmentState, UtcTimestamp,
+    ChatChannelAudience, ChatChannelId, ChatChannelRead, ChatConversationId, ChatError,
+    ChatErrorCode, ChatResult, ChatWorkAssignmentState, UtcTimestamp,
 };
+use ganbaru_sync::manifest::scopes::Capability;
 use serde::Deserialize;
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
 
-const LOCAL_PARTICIPANT_ID: &str = "participant:local-owner";
+use super::space_guard::{self, guard_device_id};
+
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
 const MAX_CHANNEL_RESULTS: u32 = 500;
+
+/// Days a failed assignment keeps asking for attention after it settled. Failures have no
+/// review outcome, so they age out instead; Retry and a successor end them sooner, and the
+/// reply thread keeps the failure in its history.
+pub(crate) const REVIEW_QUEUE_FAILURE_WINDOW_DAYS: i64 = 7;
+
+/// States of an assignment that waits for the person, in attention priority order.
+pub(crate) const PERSON_ATTENTION_STATES_SQL: &str =
+    "'waiting_for_answer', 'waiting_for_approval', 'ready_for_review', 'failed'";
+
+/// Whether the assignment aliased `assignment` still asks for attention: no later assignment
+/// continues it, and a failure settled at or after the failure window start, the one bound
+/// parameter, unless it is delegated work whose parent is still open, since that parent
+/// receives the failure as its outcome and decides what follows.
+pub(crate) const ASSIGNMENT_ATTENTION_PREDICATE_SQL: &str = "NOT EXISTS (
+        SELECT 1 FROM chat_work_assignments successor
+        WHERE successor.previous_assignment_id = assignment.id
+    )
+    AND (
+        assignment.state <> 'failed'
+        OR (
+            coalesce(assignment.settled_at, assignment.updated_at) >= ?
+            AND NOT EXISTS (
+                SELECT 1 FROM chat_work_assignments parent
+                WHERE parent.id = assignment.parent_assignment_id
+                  AND parent.state IN (
+                      'queued', 'working', 'waiting_for_answer', 'waiting_for_approval'
+                  )
+            )
+        )
+    )";
+
+/// Attention priority of the assignment aliased `assignment`: answer, approval, review,
+/// failure, working, then queued.
+pub(crate) const ASSIGNMENT_ATTENTION_PRIORITY_SQL: &str = "CASE assignment.state
+        WHEN 'waiting_for_answer' THEN 1
+        WHEN 'waiting_for_approval' THEN 2
+        WHEN 'ready_for_review' THEN 3
+        WHEN 'failed' THEN 4
+        WHEN 'working' THEN 5
+        ELSE 6
+    END";
+
+/// States of an assignment that a channel row marks with its attention state. Failures are not
+/// among them: a channel marks a failure only until it is seen, through `unseen_failure`.
+const CHANNEL_ATTENTION_STATES_SQL: &str =
+    "'queued', 'working', 'waiting_for_answer', 'waiting_for_approval', 'ready_for_review'";
+
+/// Whether the reply thread aliased `thread` ends in a failure the local person has not read in
+/// that thread: its current assignment failed, nothing continues it, delegated work's open parent
+/// is not deciding what follows, and the failure message, aliased `failure_item`, lies after the
+/// thread's read cursor. `seen_elsewhere` adds further conditions on `failure_item`, starting
+/// with `AND`, or is empty.
+pub(crate) fn unseen_thread_failure_sql(local_sql: &str, seen_elsewhere: &str) -> String {
+    format!(
+        "EXISTS (
+            SELECT 1 FROM chat_work_assignments assignment
+            JOIN chat_work_semantic_updates failure
+              ON failure.assignment_id = assignment.id AND failure.update_kind = 'failure'
+            JOIN chat_conversation_items failure_item ON failure_item.id = failure.item_id
+            WHERE assignment.reply_thread_id = thread.id
+              AND assignment.state = 'failed'
+              AND NOT EXISTS (
+                  SELECT 1 FROM chat_work_assignments successor
+                  WHERE successor.previous_assignment_id = assignment.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM chat_work_assignments parent
+                  WHERE parent.id = assignment.parent_assignment_id
+                    AND parent.state IN (
+                        'queued', 'working', 'waiting_for_answer', 'waiting_for_approval'
+                    )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
+                  WHERE thread_cursor.reply_thread_id = thread.id
+                    AND thread_cursor.participant_id = {local_sql}
+                    AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
+                        >= (failure_item.order_key, failure_item.id)
+              )
+              {seen_elsewhere}
+        )"
+    )
+}
+
+/// The time the local person last opened the conversation aliased `channel`, or an empty string
+/// when they never did. Opening a channel stamps its read cursor even when no top-level message
+/// arrived, so replies and failures posted before then count as seen.
+fn channel_seen_at_sql(local_sql: &str) -> String {
+    format!(
+        "coalesce((
+            SELECT seen.updated_at FROM chat_conversation_read_cursors seen
+            WHERE seen.conversation_id = channel.conversation_id
+              AND seen.participant_id = {local_sql}
+        ), '')"
+    )
+}
+
+/// The earliest settle time at which a failure still asks for attention at `now`, in the stored
+/// timestamp format so it compares as text.
+pub(crate) fn failure_window_start(now: DateTime<Utc>) -> String {
+    (now - chrono::Duration::days(REVIEW_QUEUE_FAILURE_WINDOW_DAYS))
+        .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// The failure window start at the current time.
+pub(crate) fn current_failure_window_start() -> String {
+    failure_window_start(DateTime::<Utc>::from(SystemTime::now()))
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +184,16 @@ pub async fn chat_read_channel(
     read_channel(&chat_pool(app, db_url).await?, &channel_id).await
 }
 
+/// Returns the id of the participant that is the local person, which every device derives from
+/// the same person key.
+#[tauri::command]
+pub async fn chat_read_local_participant_id(
+    app: tauri::AppHandle,
+    db_url: String,
+) -> ChatResult<String> {
+    local_participant_id(&chat_pool(app, db_url).await?).await
+}
+
 #[tauri::command]
 pub async fn chat_create_channel(
     app: tauri::AppHandle,
@@ -77,61 +201,166 @@ pub async fn chat_create_channel(
     request: CreateChatChannelCommand,
 ) -> ChatResult<ChatChannelRead> {
     validate_project_id(&request.project_id)?;
-    let name = normalized_channel_name(&request.name)?;
-    let topic = normalized_topic(&request.topic)?;
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
-    require_unique_name(&pool, &request.project_id, &name, None).await?;
-    require_active_project(&pool, &request.project_id).await?;
-    let now = now_timestamp()?;
-    let conversation_id =
-        ChatConversationId::new(new_id("conversation")?).map_err(identifier_error)?;
+    space_guard::require_project_capability(
+        &pool,
+        &device_id,
+        &request.project_id,
+        Capability::ManageChannels,
+    )
+    .await?;
+    let (name, topic) =
+        new_channel_details(&pool, &request.project_id, &request.name, &request.topic).await?;
+    let local_id = local_participant_id(&pool).await?;
+    let rows = NewConversationRows::channel(&local_id, &request.project_id, &request.id)?;
+    let channel_id = rows.channel_id()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    insert_conversation_rows(&mut transaction, &rows, Some((&name, &topic))).await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    read_channel(&pool, &channel_id).await
+}
+
+/// The ids of a new channel's or direct conversation's rows. A channel and its conversation take
+/// ids that commit to their creator, since either may root a space of its own and a shared space
+/// accepts the create of such a root only from its creator.
+pub(crate) struct NewConversationRows {
+    /// The creator's participant id, which is their person id.
+    pub(crate) local_id: String,
+    /// The project the rows belong to.
+    pub(crate) project_id: String,
+    /// The channel, `None` for a direct conversation.
+    pub(crate) channel_id: Option<String>,
+    /// The conversation.
+    pub(crate) conversation_id: String,
+}
+
+impl NewConversationRows {
+    /// The rows of a channel whose client proposed `requested` as its id: the stored id is
+    /// creator-bound with the unique part of `requested`, and the conversation id is random.
+    pub(crate) fn channel(
+        local_id: &str,
+        project_id: &str,
+        requested: &ChatChannelId,
+    ) -> ChatResult<Self> {
+        Ok(Self {
+            local_id: local_id.to_string(),
+            project_id: project_id.to_string(),
+            channel_id: Some(creator_bound_id(
+                CHANNEL_ID_PREFIX,
+                local_id,
+                requested.as_str(),
+            )?),
+            conversation_id: new_creator_id(CONVERSATION_ID_PREFIX, local_id)?,
+        })
+    }
+
+    /// The rows of a new direct conversation the creator starts in `project_id`. The id is
+    /// random, so the parent log's clear record of the child root never names the other person.
+    #[cfg(desktop)]
+    pub(crate) fn direct(local_id: &str, project_id: &str) -> ChatResult<Self> {
+        Ok(Self {
+            local_id: local_id.to_string(),
+            project_id: project_id.to_string(),
+            channel_id: None,
+            conversation_id: new_creator_id(CONVERSATION_ID_PREFIX, local_id)?,
+        })
+    }
+
+    /// The channel id, checked.
+    pub(crate) fn channel_id(&self) -> ChatResult<ChatChannelId> {
+        let id = self.channel_id.clone().ok_or_else(|| {
+            ChatError::validation("channelId", "A direct conversation has no channel")
+        })?;
+        ChatChannelId::new(id).map_err(identifier_error)
+    }
+}
+
+/// The prefix of channel ids.
+const CHANNEL_ID_PREFIX: &str = "channel";
+
+/// The prefix of conversation ids.
+const CONVERSATION_ID_PREFIX: &str = "conversation";
+
+/// Inserts `rows` in `transaction`: the conversation, the channel with `details` (its name and
+/// topic, already normalized) when the rows name one, and the creator's owner membership.
+pub(crate) async fn insert_conversation_rows(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: &NewConversationRows,
+    details: Option<(&str, &str)>,
+) -> ChatResult<()> {
+    let now = now_timestamp()?;
+    let kind = if rows.channel_id.is_some() {
+        "channel"
+    } else {
+        "direct_message"
+    };
     sqlx::query(
         "INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-         VALUES (?, ?, 'channel', ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
-    .bind(conversation_id.as_str())
-    .bind(&request.project_id)
+    .bind(&rows.conversation_id)
+    .bind(&rows.project_id)
+    .bind(kind)
     .bind(now.as_str())
     .bind(now.as_str())
     .bind(now.as_str())
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    sqlx::query(
-        "INSERT INTO chat_channels
-            (id, project_id, conversation_id, name, topic, is_default, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-    )
-    .bind(request.id.as_str())
-    .bind(&request.project_id)
-    .bind(conversation_id.as_str())
-    .bind(name)
-    .bind(topic)
-    .bind(now.as_str())
-    .bind(now.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
+    if let Some(channel_id) = &rows.channel_id {
+        let (name, topic) = details
+            .ok_or_else(|| ChatError::validation("name", "A channel needs its name and topic"))?;
+        sqlx::query(
+            "INSERT INTO chat_channels
+                (id, project_id, conversation_id, name, topic, is_default, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(channel_id)
+        .bind(&rows.project_id)
+        .bind(&rows.conversation_id)
+        .bind(name)
+        .bind(topic)
+        .bind(now.as_str())
+        .bind(now.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
+    }
     sqlx::query(
         "INSERT INTO chat_conversation_memberships
             (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
          VALUES (?, ?, ?, 'owner', ?, ?)",
     )
-    .bind(conversation_id.as_str())
-    .bind(LOCAL_PARTICIPANT_ID)
+    .bind(&rows.conversation_id)
+    .bind(&rows.local_id)
     .bind(sync_key(membership_key(
-        conversation_id.as_str(),
-        LOCAL_PARTICIPANT_ID,
+        &rows.conversation_id,
+        &rows.local_id,
     ))?)
     .bind(now.as_str())
     .bind(now.as_str())
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    transaction.commit().await.map_err(persistence_error)?;
-    read_channel(&pool, &request.id).await
+    Ok(())
+}
+
+/// The normalized name and topic of a new channel of `project_id`, refused when the name is
+/// taken in the project or the project is not active.
+pub(crate) async fn new_channel_details(
+    pool: &SqlitePool,
+    project_id: &str,
+    name: &str,
+    topic: &str,
+) -> ChatResult<(String, String)> {
+    validate_project_id(project_id)?;
+    let name = normalized_channel_name(name)?;
+    let topic = normalized_topic(topic)?;
+    require_unique_name(pool, project_id, &name, None).await?;
+    require_active_project(pool, project_id).await?;
+    Ok((name, topic))
 }
 
 #[tauri::command]
@@ -140,7 +369,15 @@ pub async fn chat_update_channel_details(
     db_url: String,
     request: UpdateChatChannelDetailsCommand,
 ) -> ChatResult<ChatChannelRead> {
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        request.channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
     let current = read_channel(&pool, &request.channel_id).await?;
     let name = normalized_channel_name(&request.name)?;
     if current.is_default && name != "general" {
@@ -198,20 +435,22 @@ pub async fn chat_set_channel_read(
 ) -> ChatResult<ChatChannelRead> {
     let pool = chat_pool(app, db_url).await?;
     let channel = read_channel(&pool, &channel_id).await?;
+    let local_id = local_participant_id(&pool).await?;
     let now = now_timestamp()?;
     if read {
-        mark_conversation_read(&pool, &channel.conversation_id, LOCAL_PARTICIPANT_ID, &now).await?;
+        mark_conversation_read(&pool, &channel.conversation_id, &local_id, &now).await?;
     } else {
-        mark_conversation_unread(&pool, &channel.conversation_id, LOCAL_PARTICIPANT_ID, &now)
-            .await?;
+        mark_conversation_unread(&pool, &channel.conversation_id, &local_id, &now).await?;
     }
     read_channel(&pool, &channel_id).await
 }
 
-/// Advances a participant's read cursor of a conversation to its last root item.
+/// Advances a participant's read cursor of a conversation to its last root item and stamps it
+/// with `now`, the time the conversation was last seen.
 ///
-/// The cursor never moves backward and the row is not rewritten when the position does not
-/// grow, because sync merges read cursors as a maximum.
+/// The cursor never moves backward, because sync merges read cursors as a maximum. The row is
+/// rewritten only when the position grows or a reply arrived after the last stamp, so opening a
+/// quiet channel writes nothing.
 pub(crate) async fn mark_conversation_read(
     pool: &SqlitePool,
     conversation_id: &ChatConversationId,
@@ -236,11 +475,23 @@ pub(crate) async fn mark_conversation_read(
              last_read_item_id, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id, participant_id) DO UPDATE SET
-            last_read_order_key = excluded.last_read_order_key,
-            last_read_item_id = excluded.last_read_item_id,
-            updated_at = excluded.updated_at
+            last_read_order_key = CASE
+                WHEN (excluded.last_read_order_key, excluded.last_read_item_id)
+                    > (last_read_order_key, last_read_item_id)
+                THEN excluded.last_read_order_key ELSE last_read_order_key END,
+            last_read_item_id = CASE
+                WHEN (excluded.last_read_order_key, excluded.last_read_item_id)
+                    > (last_read_order_key, last_read_item_id)
+                THEN excluded.last_read_item_id ELSE last_read_item_id END,
+            updated_at = max(updated_at, excluded.updated_at)
          WHERE (excluded.last_read_order_key, excluded.last_read_item_id)
-             > (last_read_order_key, last_read_item_id)",
+             > (last_read_order_key, last_read_item_id)
+            OR EXISTS (
+                SELECT 1 FROM chat_conversation_items reply
+                WHERE reply.conversation_id = excluded.conversation_id
+                  AND reply.reply_thread_id IS NOT NULL
+                  AND reply.created_at > chat_conversation_read_cursors.updated_at
+            )",
     )
     .bind(conversation_id.as_str())
     .bind(participant_id)
@@ -255,6 +506,37 @@ pub(crate) async fn mark_conversation_read(
     .await
     .map_err(persistence_error)?;
     Ok(())
+}
+
+/// Counts the root messages of conversation `conversation_id` that another author posted past
+/// the read cursor of `participant_id`, the same count a channel row carries.
+pub(crate) async fn conversation_unread_count(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    participant_id: &str,
+) -> ChatResult<u32> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_conversation_items item
+         JOIN chat_communication_messages message ON message.item_id = item.id
+         WHERE item.conversation_id = ?1
+           AND item.reply_thread_id IS NULL
+           AND item.item_kind = 'message'
+           AND message.deleted_at IS NULL
+           AND message.author_participant_id IS NOT ?2
+           AND NOT EXISTS (
+                SELECT 1 FROM chat_conversation_read_cursors cursor
+                WHERE cursor.conversation_id = item.conversation_id
+                  AND cursor.participant_id = ?2
+                  AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                      >= (item.order_key, item.id)
+           )",
+    )
+    .bind(conversation_id)
+    .bind(participant_id)
+    .fetch_one(pool)
+    .await
+    .map_err(persistence_error)?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 /// Resets a participant's read cursor of a conversation to nothing read.
@@ -295,14 +577,18 @@ pub(crate) async fn read_channel(
     pool: &SqlitePool,
     channel_id: &ChatChannelId,
 ) -> ChatResult<ChatChannelRead> {
-    let row = sqlx::query(AssertSqlSafe(channel_read_query("channel.id = ?", None)))
-        .bind(channel_id.as_str())
-        .fetch_optional(pool)
-        .await
-        .map_err(persistence_error)?
-        .ok_or_else(|| {
-            ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true)
-        })?;
+    let local_sql = local_participant_sql(&local_participant_id(pool).await?)?;
+    let row = sqlx::query(AssertSqlSafe(channel_read_query(
+        &local_sql,
+        "channel.id = ?",
+        None,
+    )))
+    .bind(current_failure_window_start())
+    .bind(channel_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true))?;
     channel_from_row(pool, &row).await
 }
 
@@ -324,11 +610,14 @@ async fn read_channels(
             WHERE project.id = channel.project_id AND project.status != 'archived'
           )"
     };
+    let local_sql = local_participant_sql(&local_participant_id(pool).await?)?;
     let query = channel_read_query(
+        &local_sql,
         &format!("{archive_clause}{project_clause}"),
         Some("channel.is_default DESC, channel.name COLLATE NOCASE, channel.id LIMIT ?"),
     );
-    let mut prepared = sqlx::query(AssertSqlSafe(query.as_str()));
+    let mut prepared =
+        sqlx::query(AssertSqlSafe(query.as_str())).bind(current_failure_window_start());
     if let Some(project_id) = project_id {
         prepared = prepared.bind(project_id);
     }
@@ -344,9 +633,33 @@ async fn read_channels(
     Ok(channels)
 }
 
-fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
+/// Who reads `channel`: held while its root waits on this device for its private space,
+/// private once it roots a restricted child of a shared space, and the project otherwise. An
+/// earlier share adopted as an inheriting child is read by the project.
+const CHANNEL_AUDIENCE_SQL: &str = "CASE
+    WHEN EXISTS (
+        SELECT 1 FROM sync_held_roots held
+        WHERE held.scope_kind = 'chat_channel' AND held.root_key = channel.id
+    ) THEN 'held'
+    WHEN EXISTS (
+        SELECT 1 FROM sync_scopes scope
+        JOIN sync_spaces space ON space.space_id = scope.space_id
+        JOIN sync_spaces parent ON parent.space_id = space.parent_space_id
+        WHERE scope.scope_kind = 'chat_channel' AND scope.root_key = channel.id
+          AND space.membership = 'explicit' AND parent.kind = 'shared'
+    ) THEN 'private'
+    ELSE 'project'
+END";
+
+fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> String {
+    let seen_at = channel_seen_at_sql(local_sql);
+    let unseen_failure = unseen_thread_failure_sql(
+        local_sql,
+        &format!("AND failure_item.created_at > {seen_at}"),
+    );
     format!(
-        "SELECT
+        "{}
+         SELECT
             channel.id,
             channel.conversation_id,
             channel.project_id,
@@ -372,14 +685,40 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                AND item.reply_thread_id IS NULL
                AND item.item_kind = 'message'
                AND message.deleted_at IS NULL
-               AND message.author_participant_id IS NOT '{LOCAL_PARTICIPANT_ID}'
+               AND message.author_participant_id IS NOT {local_sql}
                AND NOT EXISTS (
                     SELECT 1 FROM chat_conversation_read_cursors cursor
                     WHERE cursor.conversation_id = channel.conversation_id
-                      AND cursor.participant_id = '{LOCAL_PARTICIPANT_ID}'
+                      AND cursor.participant_id = {local_sql}
                       AND (cursor.last_read_order_key, cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )) AS unread_count,
+            (SELECT count(*) FROM chat_conversation_items item
+             JOIN chat_communication_messages message ON message.item_id = item.id
+             JOIN chat_reply_threads thread ON thread.id = item.reply_thread_id
+             WHERE item.conversation_id = channel.conversation_id
+               AND item.item_kind = 'message'
+               AND message.deleted_at IS NULL
+               AND message.author_participant_id IS NOT {local_sql}
+               AND item.created_at > {seen_at}
+               AND NOT EXISTS (
+                    SELECT 1 FROM chat_reply_thread_read_cursors thread_cursor
+                    WHERE thread_cursor.reply_thread_id = thread.id
+                      AND thread_cursor.participant_id = {local_sql}
+                      AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
+                          >= (item.order_key, item.id)
+               )
+               AND EXISTS (
+                    SELECT 1 FROM chat_conversation_items own
+                    JOIN chat_communication_messages own_message ON own_message.item_id = own.id
+                    WHERE (own.id = thread.root_item_id OR own.reply_thread_id = thread.id)
+                      AND own_message.author_participant_id = {local_sql}
+               )) AS unread_reply_count,
+            EXISTS (
+                SELECT 1 FROM chat_reply_threads thread
+                WHERE thread.conversation_id = channel.conversation_id
+                  AND {unseen_failure}
+            ) AS unseen_failure,
             (SELECT revision.normalized_markdown
              FROM chat_conversation_items item
              JOIN chat_communication_messages message ON message.item_id = item.id
@@ -389,31 +728,40 @@ fn channel_read_query(predicate: &str, order: Option<&str>) -> String {
                AND item.reply_thread_id IS NULL
                AND message.deleted_at IS NULL
              ORDER BY item.order_key DESC, item.id DESC LIMIT 1) AS latest_preview,
-            (SELECT assignment.state
-             FROM chat_work_assignments assignment
-             JOIN chat_reply_threads thread ON thread.id = assignment.reply_thread_id
-             WHERE thread.conversation_id = channel.conversation_id
-               AND assignment.state IN (
-                    'queued', 'working', 'waiting_for_answer',
-                    'waiting_for_approval', 'ready_for_review', 'failed'
-               )
-             ORDER BY
-               CASE assignment.state
-                 WHEN 'waiting_for_answer' THEN 1
-                 WHEN 'waiting_for_approval' THEN 2
-                 WHEN 'ready_for_review' THEN 3
-                 WHEN 'failed' THEN 4
-                 WHEN 'working' THEN 5
-                 ELSE 6
-               END,
-               assignment.updated_at DESC
-             LIMIT 1) AS attention_state
+            attention.state AS attention_state,
+            {CHANNEL_AUDIENCE_SQL} AS audience
          FROM chat_channels channel
          JOIN chat_conversations conversation ON conversation.id = channel.conversation_id
+         LEFT JOIN open_assignment_attention attention
+           ON attention.conversation_id = channel.conversation_id AND attention.attention_rank = 1
          WHERE {predicate}{}",
+        open_assignment_attention_cte(),
         order
             .map(|value| format!(" ORDER BY {value}"))
             .unwrap_or_default(),
+    )
+}
+
+/// The `open_assignment_attention` common table expression: every open assignment that still
+/// asks for attention, ranked per conversation by priority, then newest update, then id, so
+/// rank 1 is the channel's attention state. It binds the failure window start.
+fn open_assignment_attention_cte() -> String {
+    format!(
+        "WITH open_assignment_attention AS (
+            SELECT conversation_id, state,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY conversation_id
+                       ORDER BY priority, updated_at DESC, id
+                   ) AS attention_rank
+            FROM (
+                SELECT thread.conversation_id, assignment.state, assignment.updated_at,
+                       assignment.id, {ASSIGNMENT_ATTENTION_PRIORITY_SQL} AS priority
+                FROM chat_work_assignments assignment
+                JOIN chat_reply_threads thread ON thread.id = assignment.reply_thread_id
+                WHERE assignment.state IN ({CHANNEL_ATTENTION_STATES_SQL})
+                  AND {ASSIGNMENT_ATTENTION_PREDICATE_SQL}
+            )
+         )"
     )
 }
 
@@ -450,6 +798,14 @@ async fn channel_from_row(
         .await?,
         message_count: u64_value(row.try_get("message_count").map_err(persistence_error)?)?,
         unread_count: u64_value(row.try_get("unread_count").map_err(persistence_error)?)?,
+        unread_reply_count: u64_value(
+            row.try_get("unread_reply_count")
+                .map_err(persistence_error)?,
+        )?,
+        unseen_failure: row
+            .try_get::<i64, _>("unseen_failure")
+            .map_err(persistence_error)?
+            != 0,
         latest_preview: row.try_get("latest_preview").map_err(persistence_error)?,
         last_activity_at: timestamp(row.try_get("last_activity_at").map_err(persistence_error)?)?,
         attention_state,
@@ -457,7 +813,24 @@ async fn channel_from_row(
         archived_at: optional_timestamp(row.try_get("archived_at").map_err(persistence_error)?)?,
         created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
         updated_at: timestamp(row.try_get("updated_at").map_err(persistence_error)?)?,
+        audience: parse_audience(
+            &row.try_get::<String, _>("audience")
+                .map_err(persistence_error)?,
+        )?,
     })
+}
+
+fn parse_audience(value: &str) -> ChatResult<ChatChannelAudience> {
+    match value {
+        "project" => Ok(ChatChannelAudience::Project),
+        "private" => Ok(ChatChannelAudience::Private),
+        "held" => Ok(ChatChannelAudience::Held),
+        _ => Err(ChatError::new(
+            ChatErrorCode::Persistence,
+            "A channel audience is unknown",
+            false,
+        )),
+    }
 }
 
 async fn set_channel_archived(
@@ -467,7 +840,15 @@ async fn set_channel_archived(
     expected_revision: u64,
     archived: bool,
 ) -> ChatResult<ChatChannelRead> {
+    let device_id = guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
     let current = read_channel(&pool, &channel_id).await?;
     if archived && current.is_default {
         return Err(ChatError::validation(
@@ -512,7 +893,7 @@ async fn set_channel_archived(
     read_channel(&pool, &channel_id).await
 }
 
-async fn require_active_project(pool: &SqlitePool, project_id: &str) -> ChatResult<()> {
+pub(crate) async fn require_active_project(pool: &SqlitePool, project_id: &str) -> ChatResult<()> {
     let status: Option<String> = sqlx::query_scalar("SELECT status FROM projects WHERE id = ?")
         .bind(project_id)
         .fetch_optional(pool)
@@ -562,7 +943,7 @@ async fn require_unique_name(
     Ok(())
 }
 
-fn normalized_channel_name(value: &str) -> ChatResult<String> {
+pub(crate) fn normalized_channel_name(value: &str) -> ChatResult<String> {
     let normalized = value.trim().trim_start_matches('#').trim().to_lowercase();
     if normalized.is_empty() || normalized.chars().count() > MAX_CHANNEL_NAME_CHARS {
         return Err(ChatError::validation(
@@ -592,7 +973,8 @@ fn normalized_topic(value: &str) -> ChatResult<String> {
     Ok(normalized)
 }
 
-fn validate_project_id(value: &str) -> ChatResult<()> {
+/// Rejects a project id that is empty, too long, or holds control characters.
+pub(crate) fn validate_project_id(value: &str) -> ChatResult<()> {
     if value.trim().is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
         return Err(ChatError::validation("projectId", "Project ID is invalid"));
     }
@@ -624,32 +1006,16 @@ async fn require_updated(
 }
 
 fn parse_work_state(value: &str) -> ChatResult<ChatWorkAssignmentState> {
-    match value {
-        "queued" => Ok(ChatWorkAssignmentState::Queued),
-        "working" => Ok(ChatWorkAssignmentState::Working),
-        "waiting_for_answer" => Ok(ChatWorkAssignmentState::WaitingForAnswer),
-        "waiting_for_approval" => Ok(ChatWorkAssignmentState::WaitingForApproval),
-        "ready_for_review" => Ok(ChatWorkAssignmentState::ReadyForReview),
-        "completed" => Ok(ChatWorkAssignmentState::Completed),
-        "failed" => Ok(ChatWorkAssignmentState::Failed),
-        "cancelled" => Ok(ChatWorkAssignmentState::Cancelled),
-        _ => Err(ChatError::new(
+    ChatWorkAssignmentState::parse(value).ok_or_else(|| {
+        ChatError::new(
             ChatErrorCode::Persistence,
             "Stored assignment state is invalid",
             false,
-        )),
-    }
-}
-
-pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url).await.map_err(|_| {
-        ChatError::new(
-            ChatErrorCode::Persistence,
-            "Chat database is unavailable",
-            true,
         )
     })
 }
+
+pub(crate) use super::command_support::chat_pool;
 
 /// Projects whose Chat defaults a command creates before it reads. A missing project or working
 /// folder leaves nothing to create.
@@ -754,199 +1120,4 @@ pub(crate) fn identifier_error(_error: String) -> ChatError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{LOCAL_PARTICIPANT_ID, mark_conversation_read, read_channel, timestamp};
-    use ganbaru_chat_contracts::models::{ChatChannelId, ChatConversationId};
-
-    const NOW: &str = "2026-10-20T12:00:00.000Z";
-    const LATER: &str = "2026-10-20T12:05:00.000Z";
-
-    async fn project_channel(pool: &sqlx::SqlitePool) -> (ChatChannelId, ChatConversationId) {
-        let (channel_id, conversation_id): (String, String) = sqlx::query_as(
-            "SELECT id, conversation_id FROM chat_channels WHERE project_id = 'project-chat'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        (
-            ChatChannelId::new(channel_id).unwrap(),
-            ChatConversationId::new(conversation_id).unwrap(),
-        )
-    }
-
-    async fn seed_teammate_messages(
-        pool: &sqlx::SqlitePool,
-        conversation_id: &ChatConversationId,
-        messages: &[(&str, &str, bool)],
-    ) {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "INSERT OR IGNORE INTO chat_participants
-                (id, participant_kind, display_name, created_at, updated_at)
-             VALUES ('participant:teammate', 'ai_teammate', 'Teammate', '{NOW}', '{NOW}');"
-        )))
-        .execute(pool)
-        .await
-        .unwrap();
-        for (item_id, order_key, deleted) in messages {
-            let deleted_at = deleted.then_some(NOW);
-            let revision_id = format!("revision:{item_id}");
-            sqlx::query(
-                "INSERT INTO chat_conversation_items
-                    (id, conversation_id, item_kind, order_key, created_at)
-                 VALUES (?, ?, 'message', ?, ?)",
-            )
-            .bind(item_id)
-            .bind(conversation_id.as_str())
-            .bind(order_key)
-            .bind(NOW)
-            .execute(pool)
-            .await
-            .unwrap();
-            sqlx::query(
-                "INSERT INTO chat_communication_messages
-                    (item_id, author_participant_id, deleted_at, created_at)
-                 VALUES (?, 'participant:teammate', ?, ?)",
-            )
-            .bind(item_id)
-            .bind(deleted_at)
-            .bind(NOW)
-            .execute(pool)
-            .await
-            .unwrap();
-            sqlx::query(
-                "INSERT INTO chat_communication_message_revisions
-                    (id, message_item_id, normalized_markdown, created_at)
-                 VALUES (?, ?, ?, ?)",
-            )
-            .bind(&revision_id)
-            .bind(item_id)
-            .bind(format!("Text of {item_id}"))
-            .bind(NOW)
-            .execute(pool)
-            .await
-            .unwrap();
-            sqlx::query(
-                "UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?",
-            )
-            .bind(&revision_id)
-            .bind(item_id)
-            .execute(pool)
-            .await
-            .unwrap();
-        }
-    }
-
-    async fn local_cursor(
-        pool: &sqlx::SqlitePool,
-        conversation_id: &ChatConversationId,
-    ) -> (String, String, String) {
-        sqlx::query_as(
-            "SELECT last_read_order_key, last_read_item_id, updated_at
-             FROM chat_conversation_read_cursors
-             WHERE conversation_id = ? AND participant_id = ?",
-        )
-        .bind(conversation_id.as_str())
-        .bind(LOCAL_PARTICIPANT_ID)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn channel_summaries_leave_out_deleted_messages() {
-        let pool = crate::chat::tests::repository::pool_with_thread().await;
-        let (channel_id, conversation_id) = project_channel(&pool).await;
-        seed_teammate_messages(
-            &pool,
-            &conversation_id,
-            &[("item:kept", "c000", false), ("item:deleted", "c001", true)],
-        )
-        .await;
-
-        let channel = read_channel(&pool, &channel_id).await.unwrap();
-
-        assert_eq!(channel.latest_preview.as_deref(), Some("Text of item:kept"));
-        assert_eq!(channel.message_count, 1);
-        assert_eq!(channel.unread_count, 1);
-    }
-
-    #[tokio::test]
-    async fn unread_counts_break_equal_order_keys_by_item_id() {
-        let pool = crate::chat::tests::repository::pool_with_thread().await;
-        let (channel_id, conversation_id) = project_channel(&pool).await;
-        seed_teammate_messages(
-            &pool,
-            &conversation_id,
-            &[("item:a", "c000", false), ("item:b", "c000", false)],
-        )
-        .await;
-        sqlx::query(
-            "INSERT INTO chat_conversation_read_cursors
-                (conversation_id, participant_id, sync_key, last_read_order_key,
-                 last_read_item_id, updated_at)
-             VALUES (?, ?, 'cursor-test', 'c000', 'item:a', ?)",
-        )
-        .bind(conversation_id.as_str())
-        .bind(LOCAL_PARTICIPANT_ID)
-        .bind(NOW)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let channel = read_channel(&pool, &channel_id).await.unwrap();
-
-        assert_eq!(channel.unread_count, 1);
-        assert_eq!(channel.latest_preview.as_deref(), Some("Text of item:b"));
-    }
-
-    #[tokio::test]
-    async fn read_cursor_never_moves_backward_or_rewrites_an_unchanged_position() {
-        let pool = crate::chat::tests::repository::pool_with_thread().await;
-        let (channel_id, conversation_id) = project_channel(&pool).await;
-        seed_teammate_messages(
-            &pool,
-            &conversation_id,
-            &[("item:a", "c000", false), ("item:b", "c000", false)],
-        )
-        .await;
-        let now = timestamp(NOW.to_owned()).unwrap();
-        let later = timestamp(LATER.to_owned()).unwrap();
-
-        mark_conversation_read(&pool, &conversation_id, LOCAL_PARTICIPANT_ID, &now)
-            .await
-            .unwrap();
-        assert_eq!(
-            local_cursor(&pool, &conversation_id).await,
-            ("c000".to_owned(), "item:b".to_owned(), NOW.to_owned())
-        );
-
-        mark_conversation_read(&pool, &conversation_id, LOCAL_PARTICIPANT_ID, &later)
-            .await
-            .unwrap();
-        assert_eq!(
-            local_cursor(&pool, &conversation_id).await,
-            ("c000".to_owned(), "item:b".to_owned(), NOW.to_owned())
-        );
-
-        sqlx::query(
-            "UPDATE chat_conversation_read_cursors
-             SET last_read_order_key = 'c900', last_read_item_id = 'item:remote'
-             WHERE conversation_id = ?",
-        )
-        .bind(conversation_id.as_str())
-        .execute(&pool)
-        .await
-        .unwrap();
-        mark_conversation_read(&pool, &conversation_id, LOCAL_PARTICIPANT_ID, &later)
-            .await
-            .unwrap();
-        assert_eq!(
-            local_cursor(&pool, &conversation_id).await,
-            ("c900".to_owned(), "item:remote".to_owned(), NOW.to_owned())
-        );
-        assert_eq!(
-            read_channel(&pool, &channel_id).await.unwrap().unread_count,
-            0
-        );
-    }
-}
+mod tests;

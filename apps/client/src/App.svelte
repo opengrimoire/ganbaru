@@ -15,10 +15,33 @@
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
+  import { showChatNotification } from "$lib/api/chat/notifications";
+  import { parseChatChangeNotification } from "$lib/chat/validation";
+  import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
+  import {
+    createChatNotificationCoordinator,
+    type ChatNotificationCoordinator,
+  } from "$lib/chat/notifications/desktop-coordinator";
+  import {
+    chatNotificationText,
+    parseChatNotificationTarget,
+    type ChatNotificationTarget,
+  } from "$lib/chat/notifications/delivery";
+  import type { ChatNotificationDelivery } from "$lib/chat/notifications/gate";
+  import {
+    createPersonalNoticeCoordinator,
+    personalNoticeText,
+    type PersonalNoticeCoordinator,
+  } from "$lib/chat/notifications/personal-notices";
+  import { listChatPersonalNotices, type ChatPersonalNotice } from "$lib/api/chat/notices";
+  import { listenSyncApplied } from "$lib/api/sync";
+  import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
+  import { formatList } from "$lib/i18n/formatters";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
+  import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { UPDATE_AUTO_CHECK_INTERVAL_MS } from "$lib/stores/update-policy";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { parseNotesLinkHash } from "$lib/notes/links/block-link";
@@ -34,6 +57,17 @@
   import { MAIN_WINDOW_LABEL, createWorkspaceTabWindows, parseTabWindowSearch } from "$lib/windows/tab-windows";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
+  import { invitationNoticeText, joinedNoticeText } from "$lib/components/invitations/notification-text";
+  import { createNoticeClaimRunner, type NoticeClaimRunner } from "$lib/components/invitations/notice-claims";
+  import {
+    COLLABORATION_NOTIFICATION_OPEN_EVENT,
+    claimInvitationNotices,
+    onCollaborationChanged,
+    parseCollaborationNotificationOpen,
+    showCollaborationNotification,
+  } from "$lib/api/collaboration";
   import { ensureDbUrl } from "$lib/api/db";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
   import "$lib/stores/app-session";
@@ -62,6 +96,7 @@
   import { workspaceShownPanes } from "$lib/workspace-tabs/shown-panes";
   import type { WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import TooltipHost from "$lib/components/ui/TooltipHost.svelte";
   import UpdateNotificationToast from "$lib/components/updates/UpdateNotificationToast.svelte";
   import { formatEventNotificationBody } from "$lib/calendar/event-notifications";
@@ -81,7 +116,7 @@
     createNotesNotificationScheduler,
     createProjectTaskReminderScheduler,
   } from "$lib/scheduling/notification-schedulers";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
   import { listenForNotesDatabaseChanges } from "$lib/notes/database/window-sync";
@@ -114,6 +149,7 @@
   const preferences = getPreferences();
   const settingsLauncher = getSettingsLauncher();
   const updates = getUpdateManager();
+  const providerUpdates = getProviderUpdates();
   const viewport = getViewport();
   const localization = getLocalization();
   const { t } = localization;
@@ -171,8 +207,13 @@
   let unlistenProjectTaskNotificationOpen: UnlistenFn | null = null;
   let unlistenDistractionsDesktopSettingsOpen: UnlistenFn | null = null;
   let unlistenDistractionsLimitsSettingsOpen: UnlistenFn | null = null;
+  let unlistenChatNotificationOpen: UnlistenFn | null = null;
+  let unlistenChatChangeForNotifications: UnlistenFn | null = null;
+  let unlistenSyncForChatNotices: UnlistenFn | null = null;
   const NOTES_NOTIFICATION_BODY_MAX_CHARS = 180;
   const AUTOMATIC_UPDATE_CHECK_DELAY_MS = 3_000;
+  /** Provider CLI checks wait until startup work settles, since Grok checks by running its program. */
+  const PROVIDER_UPDATE_CHECK_DELAY_MS = 30_000;
   const FOCUS_NOTIFICATION_COPY_RETRY_MS = 1_000;
 
   interface NotesNotificationOpenPayload {
@@ -312,6 +353,59 @@
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
 
+  /** Claims received invitations from the native notice ledger; null outside the main window. */
+  let invitationNoticeClaims: NoticeClaimRunner | null = null;
+
+  onMount(() => {
+    if (!isMainWindow) return;
+    const invitations = getInvitations();
+    invitations.start();
+    getSharedScopes().start();
+    const claims = createNoticeClaimRunner({
+      claim: claimInvitationNotices,
+      show: (notice) => showCollaborationNotification({
+        ...invitationNoticeText(notice, t),
+        invitationId: notice.id,
+        playSound: true,
+      }),
+      onError: (error) => console.error("[notifications] invitation notification failed:", error),
+    });
+    invitationNoticeClaims = claims;
+    claims.request();
+    let disposed = false;
+    const changes = onCollaborationChanged(() => claims.request());
+    const unsubscribeVault = onActiveVaultIdentityChange(() => claims.request());
+    const openEvents = listen<unknown>(COLLABORATION_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      const invitationId = parseCollaborationNotificationOpen(event.payload);
+      if (invitationId === null) return;
+      invitations.highlight(invitationId);
+      settingsLauncher.open("contacts", { contactsTab: "invitations" });
+    });
+    const stopJoined = invitations.onNotification((notification) => {
+      if (!preferences.collaborationInvitationNotificationsEnabled) return;
+      void showCollaborationNotification({
+        ...joinedNoticeText(notification, preferences.collaborationNotificationIncludeContent, t),
+        invitationId: notification.id,
+        playSound: true,
+      }).catch((error: unknown) => {
+        console.error("[notifications] invitation notification failed:", error);
+      });
+    });
+    return () => {
+      disposed = true;
+      claims.dispose();
+      invitationNoticeClaims = null;
+      stopJoined();
+      unsubscribeVault();
+      for (const listener of [changes, openEvents]) {
+        listener.then((unlisten) => unlisten()).catch((error: unknown) => {
+          console.error("[notifications] invitation listener failed:", error);
+        });
+      }
+    };
+  });
+
   onMount(() => {
     perfMark("boot.app-mount");
     let disposed = false;
@@ -325,9 +419,15 @@
         void updates.checkAutomatically({ kind: "startup" });
       }, AUTOMATIC_UPDATE_CHECK_DELAY_MS)
       : null;
+    const providerUpdateCheckTimerId = isMainWindow
+      ? setTimeout(() => {
+        void providerUpdates.checkAutomatically(updates.autoNotifications, "startup");
+      }, PROVIDER_UPDATE_CHECK_DELAY_MS)
+      : null;
     const automaticUpdateCheckIntervalId = isMainWindow
       ? setInterval(() => {
         void updates.checkAutomatically({ kind: "periodic" });
+        void providerUpdates.checkAutomatically(updates.autoNotifications, "periodic");
       }, UPDATE_AUTO_CHECK_INTERVAL_MS + AUTOMATIC_UPDATE_CHECK_DELAY_MS + 1_000)
       : null;
     const handleMusicAssignmentInspection = (event: Event) => {
@@ -412,14 +512,86 @@
           unlistenDistractionsLimitsSettingsOpen = unlisten;
         })
         .catch((e) => console.error("Failed to listen for distraction limit settings opens:", e));
+      chatNotifications = createChatNotificationCoordinator({
+        isThreadVisible: chatReplyThreadVisible,
+        behavior: chatBehavior,
+        loadReviewQueue: () => chat.reloadReviewQueue(),
+        loadSettings: () => chat.refreshSettings(),
+        deliver: (delivery) => {
+          void deliverChatNotification(delivery)
+            .catch((e) => console.error("[chat notifications] failed:", e));
+        },
+      });
+      if (activeVaultIdentity() !== null) chatNotifications.loadInputs();
+      chatNotices = createPersonalNoticeCoordinator({
+        list: listChatPersonalNotices,
+        isVisible: chatNoticeVisible,
+        enabled: () => chatBehavior()?.notifyWaitingForYou ?? null,
+        deliver: (notices) => {
+          void deliverChatNotices(notices)
+            .catch((e) => console.error("[chat notices] failed:", e));
+        },
+      });
+      if (activeVaultIdentity() !== null) chatNotices.refresh();
+      listenSyncApplied((tables) => {
+        if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) chatNotices?.refresh();
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenSyncForChatNotices = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for sync for Chat notices:", e));
+      listen<unknown>("chat-notification-open", (event) => {
+        if (disposed) return;
+        let target: ChatNotificationTarget;
+        try {
+          target = parseChatNotificationTarget(event.payload);
+        } catch (e) {
+          console.error("Ignored an invalid Chat notification target:", e);
+          return;
+        }
+        void openChatNotification(target)
+          .catch((e) => console.error("Failed to open a Chat notification:", e));
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenChatNotificationOpen = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Chat notification opens:", e));
+      listen<unknown>("chat://change", (event) => {
+        if (disposed) return;
+        try {
+          handleChatChangeForNotifications(event.payload);
+        } catch (e) {
+          console.error("Ignored an invalid Chat change notification:", e);
+        }
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenChatChangeForNotifications = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Chat changes:", e));
     }
     const unsubscribeHistoryVault = isMainWindow
       ? onActiveVaultIdentityChange((previousVaultId, nextVaultId) => {
           notesProjectHistoryScheduler.switchVault();
           resetChatForVault();
+          chatNotifications?.reset();
+          chatNotices?.reset();
           syncQuickNotesTrashPurge();
           projectTaskReminderScheduler.invalidate();
           if (!nextVaultId) return;
+          chatNotifications?.loadInputs();
+          chatNotices?.refresh();
           const projectsRequest = previousVaultId ? projects.load() : projects.ensureLoaded();
           void projectsRequest.then(() => Promise.all([
             previousVaultId ? notes.load() : notes.ensureLoaded(),
@@ -528,6 +700,16 @@
       unlistenDistractionsDesktopSettingsOpen = null;
       unlistenDistractionsLimitsSettingsOpen?.();
       unlistenDistractionsLimitsSettingsOpen = null;
+      unlistenChatNotificationOpen?.();
+      unlistenChatNotificationOpen = null;
+      unlistenChatChangeForNotifications?.();
+      unlistenChatChangeForNotifications = null;
+      chatNotifications?.dispose();
+      chatNotifications = null;
+      unlistenSyncForChatNotices?.();
+      unlistenSyncForChatNotices = null;
+      chatNotices?.dispose();
+      chatNotices = null;
       document.removeEventListener("wheel", blockNativeWheelScale, { capture: true });
       document.removeEventListener("contextmenu", blockNativeContextMenu, { capture: true });
       document.removeEventListener("pointerdown", markPointerFocus, { capture: true });
@@ -537,6 +719,7 @@
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
       if (automaticUpdateCheckTimerId) clearTimeout(automaticUpdateCheckTimerId);
+      if (providerUpdateCheckTimerId) clearTimeout(providerUpdateCheckTimerId);
       if (automaticUpdateCheckIntervalId) clearInterval(automaticUpdateCheckIntervalId);
       clearTimeout(startupMemoryTimerId);
       unsubscribeHistoryVault?.();
@@ -847,12 +1030,113 @@
     },
   });
 
+  // Repeating messages wait for a Focus phase to end, so a phase change re-arms the dispatch.
+  const scheduledFocusPhaseKey = $derived(`${pomodoro.isActive}:${pomodoro.isRunning}:${pomodoro.phase}`);
+
   $effect(() => {
     const _version = chat.scheduledMessagesVersion;
+    const _focusPhase = scheduledFocusPhaseKey;
     const enabled = isMainWindow && chat.loaded;
     const wasEnabled = chatScheduledMessageScheduler.isEnabled();
     chatScheduledMessageScheduler.setEnabled(enabled);
     if (enabled && wasEnabled) chatScheduledMessageScheduler.invalidate();
+  });
+
+  // Chat notifications
+  let chatNotifications = $state.raw<ChatNotificationCoordinator | null>(null);
+
+  /** The Chat behavior preferences, or `null` while the settings of the current vault are not read. */
+  function chatBehavior(): ChatBehaviorPreferences | null {
+    return chat.settings?.configuration.behavior ?? null;
+  }
+
+  /** Whether the person is looking at the reply thread now, in either pane of the focused main window. */
+  function chatReplyThreadVisible(replyThreadId: string): boolean {
+    if (!document.hasFocus() || !shownKinds.includes("chat")) return false;
+    return chat.openReplyThreadId === replyThreadId || secondaryChat.openReplyThreadId === replyThreadId;
+  }
+
+  async function deliverChatNotification(delivery: ChatNotificationDelivery): Promise<void> {
+    // The gate holds delivery while the settings are unknown; content stays out if they were cleared since.
+    const text = chatNotificationText(delivery, chatBehavior()?.notificationIncludeContent ?? false, {
+      title: (kind, agent) => t(`chat.notifications.titles.${kind}`, agent),
+      body: (channel) => t("chat.notifications.body", channel),
+      bodyWithReason: (channel, reason) => t("chat.notifications.bodyWithReason", channel, reason),
+      summaryTitle: (count) => t("chat.notifications.summaryTitle", count),
+      summaryCount: (kind, count) => t(`chat.notifications.summaryCounts.${kind}`, count),
+      list: (values) => formatList(locale, values),
+      openThread: t("chat.notifications.openThread"),
+      openList: t("chat.notifications.openList"),
+    });
+    await showChatNotification({ ...text, playSound: true });
+  }
+
+  // Mentions and direct messages for this person
+  let chatNotices: PersonalNoticeCoordinator | null = null;
+
+  /** Whether the person is looking at the place of a message now, in either pane of the focused main window. */
+  function chatNoticeVisible(notice: ChatPersonalNotice): boolean {
+    if (!document.hasFocus() || !shownKinds.includes("chat")) return false;
+    return [chat, secondaryChat].some((store) => {
+      if (notice.channelId === null) return store.directConversation?.conversationId === notice.conversationId;
+      if (notice.replyThreadId !== null) return store.openReplyThreadId === notice.replyThreadId;
+      return store.selectedChannelId === notice.channelId;
+    });
+  }
+
+  async function deliverChatNotices(notices: ChatPersonalNotice[]): Promise<void> {
+    // The coordinator holds notices while the settings are unknown; previews stay out if they were cleared since.
+    const text = personalNoticeText(notices, chatBehavior()?.notificationIncludeContent ?? false, {
+      mentionTitle: (author, channel) => t("chat.notifications.mentionTitle", author, channel),
+      directTitle: (author) => t("chat.notifications.directTitle", author),
+      messageBody: t("chat.notifications.messageBody"),
+      messagesTitle: (count) => t("chat.notifications.messagesTitle", count),
+      messagesBody: (people) => t("chat.notifications.messagesBody", people),
+      unknownAuthor: t("chat.timeline.unknownAuthor"),
+      list: (values) => formatList(locale, values),
+      openMessage: t("chat.notifications.openMessage"),
+    });
+    if (text) await showChatNotification({ ...text, playSound: true });
+  }
+
+  /** Opens the reply thread, review queue, or message a Chat notification names, in the pane Chat shows in. */
+  async function openChatNotification(target: ChatNotificationTarget): Promise<void> {
+    const projectId = target.kind === "reviewQueue" ? projects.selectedProjectId : target.projectId;
+    const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
+    const store = scope === "secondary" ? secondaryChat : chat;
+    await store.ensureLoaded();
+    if (target.kind === "assignment") await store.openReviewItem(target);
+    if (target.kind === "message") await store.openMessagePlace(target);
+    workspaceTabs.navigateIn("chat", scope);
+  }
+
+  /** Rereads the review queue when a native Chat change may have moved work into or out of it. */
+  function handleChatChangeForNotifications(payload: unknown): void {
+    const change = parseChatChangeNotification(payload);
+    chatNotifications?.handleChange(change.changedProjectionKeys);
+    const keys = change.changedProjectionKeys;
+    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh();
+  }
+
+  $effect(() => {
+    const queue = chat.reviewQueue;
+    if (!queue || !chatNotifications) return;
+    untrack(() => chatNotifications?.observe(queue));
+  });
+
+  // Settings read by a Chat pane, or changed in Settings, release what waited for them.
+  $effect(() => {
+    const settings = chat.settings;
+    if (!settings || !chatNotifications) return;
+    untrack(() => chatNotifications?.reevaluate());
+    untrack(() => chatNotices?.reevaluate());
+  });
+
+  $effect(() => {
+    const _focusPhase = scheduledFocusPhaseKey;
+    untrack(() => chatNotifications?.refreshQuiet());
+    // A claim during Focus announces nothing and keeps the backlog, so a phase change claims again.
+    untrack(() => invitationNoticeClaims?.request());
   });
 
   // Event notifications
@@ -1043,6 +1327,10 @@
       {@const FlaggedRollbackToast = module.default}
       <FlaggedRollbackToast />
     {/await}
+    {#await import("$lib/components/sharing/ShareToastHost.svelte") then module}
+      {@const ShareToastHost = module.default}
+      <ShareToastHost />
+    {/await}
   {/if}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
@@ -1050,6 +1338,7 @@
       <NotesHeldEditToast />
     {/await}
   {/if}
+  <ConfirmationHost />
   <TooltipHost />
   <WindowResizeHandles disabled={isMaximized || !!idleInfo} />
 </div>

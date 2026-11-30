@@ -1,9 +1,20 @@
+<script lang="ts" module>
+  import type { ProjectListKey } from "$lib/projects/lists";
+
+  /** A choice of group, or of no group, for the project. */
+  export interface ProjectListOption {
+    value: ProjectListKey;
+    label: string;
+  }
+</script>
+
 <script lang="ts">
   import ProjectFieldConflict from "$lib/components/projects/conflicts/ProjectFieldConflict.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
   import type { ProjectLifecycleStatus } from "$lib/projects/types";
+  import { projectListGroupId, projectListKey } from "$lib/projects/lists";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
 
@@ -12,26 +23,35 @@
   let {
     projectId,
     projectNameDraft = $bindable<string>(),
-    projectGroupDraft = $bindable<string>(),
+    projectGroupDraft = $bindable<string | null>(),
     projectStatusDraft = $bindable<ProjectLifecycleStatus>(),
     projectIconDraft = $bindable<string>(),
     projectGroupOptions,
     lifecycleOptions,
     identityLocked = false,
+    projectEditable = true,
     setLifecycleStatus,
   }: {
     projectId: string;
     projectNameDraft: string;
-    projectGroupDraft: string;
+    /** The chosen group, or `null` for no group. */
+    projectGroupDraft: string | null;
     projectStatusDraft: ProjectLifecycleStatus;
     projectIconDraft: string;
-    projectGroupOptions: SelectOption[];
+    projectGroupOptions: ProjectListOption[];
     lifecycleOptions: SelectOption[];
     identityLocked?: boolean;
+    /** Whether the viewer may change the shared project's name, lifecycle, and icon; the group stays personal. */
+    projectEditable?: boolean;
     setLifecycleStatus: (value: string) => void;
   } = $props();
 
   const { t } = getLocalization();
+
+  function chooseGroup(value: string): void {
+    const option = projectGroupOptions.find((candidate) => candidate.value === value);
+    if (option) projectGroupDraft = projectListGroupId(option.value);
+  }
 </script>
 
 <section class="flex flex-col gap-2">
@@ -43,7 +63,7 @@
         <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.name")}</span>
         <input
           bind:value={projectNameDraft}
-          disabled={identityLocked}
+          disabled={identityLocked || !projectEditable}
           aria-label={t("projects.settings.name")}
           class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground disabled:opacity-100 max-[480px]:w-full"
           onpointerdown={moveTextInputCaretToPointer}
@@ -60,12 +80,10 @@
 
       <Select
         label={t("projects.settings.group")}
-        value={projectGroupDraft}
+        value={projectListKey(projectGroupDraft)}
         options={projectGroupOptions}
         disabled={identityLocked}
-        onChange={(value) => {
-          projectGroupDraft = value;
-        }}
+        onChange={chooseGroup}
         class="w-44"
       />
 
@@ -73,21 +91,24 @@
         label={t("projects.settings.lifecycle")}
         value={projectStatusDraft}
         options={lifecycleOptions}
+        disabled={!projectEditable}
         onChange={setLifecycleStatus}
         class="w-44"
       />
 
+      <fieldset class="contents" disabled={!projectEditable}>
       <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
         <div class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.icon")}</div>
         <IconPicker
           value={projectIconDraft}
           ariaLabel={t("projects.settings.selectIcon", projectIconDraft)}
-          class="h-7 w-44 max-[480px]:w-full"
+          class="h-(--control-height) w-44 max-[480px]:w-full"
           onChange={(nextIcon) => {
             projectIconDraft = nextIcon;
           }}
         />
       </div>
+      </fieldset>
     </div>
   </div>
 </section>

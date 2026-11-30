@@ -15,7 +15,7 @@ const SQLITE_OK: c_int = 0;
 const SQLITE_TRACE_STMT: c_uint = 0x01;
 const EMPTY_PROJECTS_SQL_READS: usize = 6;
 const EMPTY_PROJECTS_SQL_WRITES: usize = 0;
-const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 23_658;
+const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 23_810;
 const EMPTY_NOTES_SQL_READS: usize = 7;
 const EMPTY_NOTES_SQL_WRITES: usize = 0;
 const EMPTY_NOTES_RESPONSE_BYTES: usize = 349;
@@ -344,6 +344,7 @@ fn assert_no_optional_project_queries(statements: &[String]) {
         "project_checklist_items",
         "project_tags",
         "project_task_tag_links",
+        "project_task_assignees",
         "project_custom_fields",
         "project_custom_field_options",
         "project_custom_field_values",
@@ -487,8 +488,9 @@ fn projects_first_use_keeps_authored_built_in_values() {
             .expect("rename Routine group");
         sqlx::query(
             "UPDATE projects
-             SET name = 'Meals', order_key = 'b00', icon = 'utensils', color = 11,
-                 status = 'hidden', default_event_name = 'Lunch'
+             SET name = 'Meals', icon = 'utensils', color = 11, default_event_name = 'Lunch'
+             WHERE id = 'project-routine-eat';
+             UPDATE collab_placements SET order_key = 'b00', hidden = 1
              WHERE id = 'project-routine-eat'",
         )
         .execute(&pool)
@@ -502,8 +504,10 @@ fn projects_first_use_keeps_authored_built_in_values() {
                 .await
                 .expect("load Routine group");
         let row: (String, String, String, i64, String, Option<String>) = sqlx::query_as(
-            "SELECT name, order_key, icon, color, status, default_event_name
-             FROM projects WHERE id = 'project-routine-eat'",
+            "SELECT p.name, pl.order_key, p.icon, p.color,
+                    CASE WHEN pl.hidden = 1 THEN 'hidden' ELSE p.status END, p.default_event_name
+             FROM projects p JOIN collab_placements pl ON pl.id = p.id
+             WHERE p.id = 'project-routine-eat'",
         )
         .fetch_one(&pool)
         .await
@@ -546,7 +550,6 @@ fn empty_notes_first_use_has_a_fixed_backend_contract() {
         for optional_table in [
             "notes_database_views",
             "notes_page_templates",
-            "notes_local_users",
             "notes_page_history",
             "notes_project_history",
             "notes_history_maintenance_state",

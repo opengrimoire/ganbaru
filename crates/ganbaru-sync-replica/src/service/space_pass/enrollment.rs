@@ -1,0 +1,639 @@
+//! Device enrollment by certificate through the personal `device_enrollments` table.
+//!
+//! Three steps of a pass move a device of the person into a shared space it lacks:
+//!
+//! - A device that holds the person key and is live in a shared space the person founded
+//!   issues: for each live device of the personal log that the space never named, it writes the
+//!   space's charter and a person-signed certificate of that device.
+//! - The device a row certifies installs the charter, which its personal log must bind, proves
+//!   the certificate with its own device and TLS keys, and writes the signed `PersonDevice`
+//!   proposal back.
+//! - A device live in the space forwards that proposal: the anchor sequences it, and any other
+//!   device carries it to the anchor in its outbox. It forwards only a device its personal log
+//!   holds live with the certified device key and TLS fingerprint; a row for a device that log
+//!   removed or names with other keys is deleted, and its proposal leaves the outbox.
+//!
+//! The rows stay in the personal space, so only the person's own devices read them. Nothing
+//! here widens what the space admits: the anchor validates the proposal as it validates any
+//! person device entry, which needs the certified device key's signature and the TLS proof, and
+//! it sequences an entry certifying a device of the owner only while its replica of the parent
+//! holds that device live with the same keys.
+
+use super::shared_session;
+use crate::now_ms;
+use crate::outbox::Outbox;
+use crate::service::host::SyncHost;
+use crate::service::{Session, acquire, blocking};
+use crate::writer::ensure_device_key;
+use ganbaru_handoff::pairing::PairingManager;
+use ganbaru_sync::domains::enrollment::{
+    EnrollmentIssue, decode_proposal, encode_hex, enrollment_key, person_device,
+};
+use ganbaru_sync::{AuthorizationView, SpaceContext, SyncError};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, DeviceCertificate, Entry, PersonDevice, PersonDeviceRemove, Proposal,
+    SignedCharter, SignedProposal, SpaceKind, sign_device_certificate, sign_device_proposal,
+    tls_fingerprint,
+};
+
+/// One stored row of `device_enrollments`.
+struct Row {
+    key: String,
+    charter: String,
+    certificate: String,
+    proposal: Option<String>,
+}
+
+impl Row {
+    /// The decoded issue, when it decodes and its key is the one its space and device derive.
+    fn issue(&self) -> Option<EnrollmentIssue> {
+        EnrollmentIssue::decode(&self.charter, &self.certificate)
+            .ok()
+            .filter(|issue| issue.key() == self.key)
+    }
+
+    /// The stored proposal, when it decodes and proves exactly `issue`'s certificate for its
+    /// space.
+    fn proposal_for(&self, issue: &EnrollmentIssue) -> Option<SignedProposal> {
+        let proposal = decode_proposal(self.proposal.as_deref()?).ok()?;
+        let device = person_device(&proposal)?;
+        (proposal.proposal.space == issue.space()
+            && device.certificate == issue.certificate
+            && device.verify().is_ok()
+            && proposal.proposal.device_author() == Some(issue.certificate.certificate.device_key))
+        .then_some(proposal)
+    }
+}
+
+async fn read_rows<H: SyncHost>(session: &Session<'_, H>) -> Result<Vec<Row>, String> {
+    let mut conn = acquire(&session.pool).await?;
+    let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT key, charter, certificate, proposal FROM device_enrollments ORDER BY key",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| format!("read device enrollments: {error}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, charter, certificate, proposal)| Row {
+            key,
+            charter,
+            certificate,
+            proposal,
+        })
+        .collect())
+}
+
+async fn delete_row<H: SyncHost>(session: &Session<'_, H>, key: &str) -> Result<(), String> {
+    let mut conn = acquire(&session.pool).await?;
+    sqlx::query("DELETE FROM device_enrollments WHERE key = ?")
+        .bind(key)
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| format!("delete a device enrollment: {error}"))?;
+    Ok(())
+}
+
+/// Whether `view` names `device_id`, live or removed.
+fn names(view: &AuthorizationView, device_id: &str) -> bool {
+    view.devices
+        .iter()
+        .any(|device| device.device_id == device_id)
+}
+
+/// Whether `view` holds `device_id` live.
+fn holds_live(view: &AuthorizationView, device_id: &str) -> bool {
+    view.devices
+        .iter()
+        .any(|device| device.device_id == device_id && device.removed_revision.is_none())
+}
+
+/// Whether `charter` founds a shared space under the personal space `personal`.
+fn under(charter: &SignedCharter, personal: &SpaceContext) -> bool {
+    charter.charter.founder == personal.person_key
+        && matches!(charter.charter.kind, SpaceKind::Shared { parent, .. } if parent == personal.space)
+}
+
+/// Whether two certificates state the same device facts; the issue time may differ.
+fn same_facts(left: &DeviceCertificate, right: &DeviceCertificate) -> bool {
+    DeviceCertificate {
+        issued_at_ms: right.issued_at_ms,
+        ..left.clone()
+    } == *right
+}
+
+/// The issuing step. With the person key on this device, writes a request for every live
+/// device of the personal log that a shared space under it never named, in every such space
+/// whose selected log holds this device live, and deletes the requests the space already
+/// answered or whose device the personal log removed. A request whose facts are current is
+/// left as it is, so the devices that issue agree on one row.
+pub(super) async fn issue<H: SyncHost>(
+    personal: &Session<'_, H>,
+    own_device_id: &str,
+    contexts: &[SpaceContext],
+) -> Result<(), String> {
+    let Some(person) = personal.host.person_key(&personal.ctx.person_key).await? else {
+        return Ok(());
+    };
+    let personal_view = {
+        let mut conn = acquire(&personal.pool).await?;
+        personal
+            .engine
+            .authorization(&mut conn, &personal.ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+    };
+    let Some(personal_view) = personal_view else {
+        return Ok(());
+    };
+    let rows = read_rows(personal).await?;
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    for ctx in contexts {
+        let session = shared_session(personal, ctx.clone())?;
+        let (charter, view) = {
+            let mut conn = acquire(&session.pool).await?;
+            let charter = session
+                .engine
+                .charter(&mut conn, ctx)
+                .await
+                .map_err(|error| format!("read sync charter: {error}"))?;
+            let view = session
+                .engine
+                .authorization(&mut conn, ctx)
+                .await
+                .map_err(|error| format!("read sync authorization: {error}"))?;
+            (charter, view)
+        };
+        let (Some(charter), Some(view)) = (charter, view) else {
+            continue;
+        };
+        if !under(&charter, &personal.ctx) || !holds_live(&view, own_device_id) {
+            continue;
+        }
+        for device in &personal_view.devices {
+            let key = enrollment_key(&ctx.space, &device.device_id);
+            let stored = rows.iter().find(|row| row.key == key);
+            if names(&view, &device.device_id) || device.removed_revision.is_some() {
+                if stored.is_some() {
+                    delete_row(personal, &key).await?;
+                }
+                continue;
+            }
+            let Some(encryption_key) = device.encryption_key else {
+                continue;
+            };
+            if device.device_id == own_device_id {
+                continue;
+            }
+            let certificate = DeviceCertificate {
+                person_key: person.public_key(),
+                device_id: device.device_id.clone(),
+                device_key: device.device_key,
+                tls_fingerprint: device.tls_fingerprint,
+                encryption_key,
+                device_kind: device.kind,
+                issued_at_ms: now,
+            };
+            let current = stored.and_then(Row::issue).is_some_and(|issued| {
+                issued.charter == charter
+                    && same_facts(&issued.certificate.certificate, &certificate)
+            });
+            if current {
+                continue;
+            }
+            let issued = EnrollmentIssue {
+                charter: charter.clone(),
+                certificate: sign_device_certificate(&certificate, &person)
+                    .map_err(|error| format!("sign a device certificate: {error}"))?,
+            };
+            let (charter_text, certificate_text) = issued.encode();
+            let mut conn = acquire(&personal.pool).await?;
+            sqlx::query(
+                "INSERT INTO device_enrollments (key, charter, certificate, proposal)
+                 VALUES (?, ?, ?, NULL)
+                 ON CONFLICT (key) DO UPDATE SET
+                     charter = excluded.charter,
+                     certificate = excluded.certificate,
+                     proposal = NULL",
+            )
+            .bind(&key)
+            .bind(charter_text)
+            .bind(certificate_text)
+            .execute(&mut *conn)
+            .await
+            .map_err(|error| format!("write a device enrollment: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The proving step. For each request that certifies this device, with its own person, device
+/// key, and TLS fingerprint, in a shared space under the personal space: installs the charter
+/// once the personal log binds it, and writes the `PersonDevice` proposal signed by the device
+/// key and proven with the TLS key, unless the row already holds one for this certificate or
+/// the space already names the device. A request for another device, a charter the personal
+/// log does not bind yet, or a certificate that names keys this device does not hold is left
+/// alone.
+pub(super) async fn prove<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+) -> Result<(), String> {
+    let rows = read_rows(personal).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let own_device_id = manager.device_id()?;
+    let own_fingerprint = tls_fingerprint(manager.certificate()?.as_ref());
+    let keys = personal.keys.clone();
+    let vault_id = personal.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    for row in &rows {
+        let Some(issue) = row.issue() else {
+            continue;
+        };
+        let certified = &issue.certificate.certificate;
+        if certified.device_id != own_device_id
+            || certified.person_key != personal.ctx.person_key
+            || certified.device_key != device.public_key()
+            || certified.tls_fingerprint != own_fingerprint
+            || !under(&issue.charter, &personal.ctx)
+            || row.proposal_for(&issue).is_some()
+        {
+            continue;
+        }
+        let ctx = SpaceContext {
+            space: issue.space(),
+            person_key: personal.ctx.person_key,
+        };
+        let view = {
+            let mut conn = acquire(&personal.pool).await?;
+            match personal
+                .engine
+                .install_charter(&mut conn, &ctx, &issue.charter)
+                .await
+            {
+                Ok(()) => {}
+                // The personal log does not bind the space here yet.
+                Err(SyncError::UnknownSpace | SyncError::InvalidCharter) => continue,
+                Err(error) => return Err(format!("install shared charter: {error}")),
+            }
+            personal
+                .engine
+                .authorization(&mut conn, &ctx)
+                .await
+                .map_err(|error| format!("read sync authorization: {error}"))?
+        };
+        if view.is_some_and(|view| names(&view, &own_device_id)) {
+            continue;
+        }
+        let tls = blocking({
+            let manager = manager.clone();
+            move || manager.identity().map(|(_, identity)| identity)
+        })
+        .await?;
+        let proven = PersonDevice::prove(
+            issue.certificate.clone(),
+            tls.certificate.to_vec(),
+            tls.private_key.secret_der(),
+        )
+        .map_err(|error| format!("prove the device certificate: {error}"))?;
+        let proposal = sign_device_proposal(
+            &Proposal {
+                space: ctx.space,
+                charter: issue.charter.hash(),
+                author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                created_at_ms: i64::try_from(now_ms()?)
+                    .map_err(|_| "the clock is out of range".to_string())?,
+                entry: Entry::PersonDevice(proven),
+            },
+            &device,
+        )
+        .map_err(|error| format!("sign the person device proposal: {error}"))?;
+        let mut conn = acquire(&personal.pool).await?;
+        sqlx::query("UPDATE device_enrollments SET proposal = ? WHERE key = ? AND certificate = ?")
+            .bind(encode_hex(&proposal.encode()))
+            .bind(&row.key)
+            .bind(&row.certificate)
+            .execute(&mut *conn)
+            .await
+            .map_err(|error| format!("write the person device proposal: {error}"))?;
+    }
+    Ok(())
+}
+
+/// How the selected log of the personal space stands toward a device a request certifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Vouching {
+    /// The log holds the device live with the certified device key and TLS fingerprint.
+    Live,
+    /// The log does not name the device yet; this replica may still be catching up.
+    Unnamed,
+    /// The log removed the device or names it with other keys, which never comes back.
+    Refused,
+}
+
+/// How `personal`, the selected log of the personal space, stands toward `certificate`.
+fn vouching(personal: &AuthorizationView, certificate: &DeviceCertificate) -> Vouching {
+    let Some(device) = personal
+        .devices
+        .iter()
+        .find(|device| device.device_id == certificate.device_id)
+    else {
+        return Vouching::Unnamed;
+    };
+    if device.removed_revision.is_none()
+        && device.device_key == certificate.device_key
+        && device.tls_fingerprint == certificate.tls_fingerprint
+    {
+        Vouching::Live
+    } else {
+        Vouching::Refused
+    }
+}
+
+/// The selected log of the personal space the shared space of `session` was founded under, when
+/// this device holds it; `None` for a personal space or a parent not held here.
+async fn parent_view<H: SyncHost>(
+    session: &Session<'_, H>,
+) -> Result<Option<AuthorizationView>, String> {
+    let mut conn = acquire(&session.pool).await?;
+    let charter = session
+        .engine
+        .charter(&mut conn, &session.ctx)
+        .await
+        .map_err(|error| format!("read sync charter: {error}"))?;
+    let Some(SpaceKind::Shared { parent, .. }) = charter.map(|charter| charter.charter.kind) else {
+        return Ok(None);
+    };
+    let ctx = SpaceContext {
+        space: parent,
+        person_key: session.ctx.person_key,
+    };
+    match session.engine.authorization(&mut conn, &ctx).await {
+        Ok(view) => Ok(view),
+        Err(SyncError::UnknownSpace) => Ok(None),
+        Err(error) => Err(format!("read sync authorization: {error}")),
+    }
+}
+
+/// The forwarding step of the shared space of `session`, whose selected log is `view` and
+/// holds this device live. A request certifying a device of this person forwards only while
+/// the personal log the space was founded under holds that device live with the certified
+/// keys: a request for a device that log removed or names with other keys is deleted, and so
+/// is any proof of such a device still waiting in the outbox, so a device removed from the
+/// personal space never reaches a shared space through a request issued before its removal.
+/// Every other proven request for a device the space never named goes to the space's outbox,
+/// which keeps one copy of each.
+pub(super) async fn forward<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+) -> Result<(), String> {
+    let Some(personal) = parent_view(session).await? else {
+        return Ok(());
+    };
+    let person = session.ctx.person_key;
+    let mut proposals = Vec::new();
+    for row in read_rows(session).await? {
+        let Some(issue) = row.issue() else {
+            continue;
+        };
+        if issue.space() != session.ctx.space || issue.charter.hash() != view.charter {
+            continue;
+        }
+        let certified = &issue.certificate.certificate;
+        if certified.person_key == person {
+            match vouching(&personal, certified) {
+                Vouching::Live => {}
+                Vouching::Unnamed => continue,
+                Vouching::Refused => {
+                    delete_row(session, &row.key).await?;
+                    continue;
+                }
+            }
+        }
+        if names(view, &certified.device_id) {
+            continue;
+        }
+        if let Some(proposal) = row.proposal_for(&issue) {
+            proposals.push(proposal);
+        }
+    }
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        let refused: Vec<_> = outbox
+            .entries()
+            .iter()
+            .filter(|entry| entry.pending())
+            .filter(|entry| {
+                person_device(&entry.proposal).is_some_and(|device| {
+                    let certified = &device.certificate.certificate;
+                    certified.person_key == person
+                        && vouching(&personal, certified) == Vouching::Refused
+                })
+            })
+            .map(|entry| entry.proposal.hash())
+            .collect();
+        for hash in &refused {
+            outbox.withdraw(hash)?;
+        }
+        for proposal in proposals {
+            outbox.add(proposal)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The removal step of a shared space another person owns, whose selected log is `view` and
+/// holds this device live. For each device of this person that the space holds live and the
+/// personal log of this device names as removed, places a `PersonDeviceRemove` signed by this
+/// device's key in the space's outbox, once, so a device the person removed leaves every
+/// space they joined. Nothing is proposed while this device is not live in its own personal
+/// log, for a device that log never named, for the anchor, or in a space the person owns, whose
+/// devices leave through the anchor's admin removal instead.
+pub(super) async fn remove_dropped<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+    personal: &AuthorizationView,
+    own_device_id: &str,
+) -> Result<(), String> {
+    let person = personal.owner;
+    if view.owner == person || !holds_live(personal, own_device_id) {
+        return Ok(());
+    }
+    let access = {
+        let mut conn = acquire(&session.pool).await?;
+        session
+            .engine
+            .person_access(&mut conn, &session.ctx, &person)
+            .await
+            .map_err(|error| format!("read person access: {error}"))?
+    };
+    let Some(access) = access else {
+        return Ok(());
+    };
+    let dropped = dropped_devices(personal, &access.devices, own_device_id, view);
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    let keys = session.keys.clone();
+    let vault_id = session.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let space = session.ctx.space;
+    let charter = view.charter;
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        for device_id in dropped {
+            let entry = Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: person,
+                device_id,
+            });
+            if outbox
+                .entries()
+                .iter()
+                .any(|queued| queued.proposal.proposal.entry == entry)
+            {
+                continue;
+            }
+            let proposal = sign_device_proposal(
+                &Proposal {
+                    space,
+                    charter,
+                    author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                    created_at_ms,
+                    entry,
+                },
+                &device,
+            )
+            .map_err(|error| format!("sign the person device removal: {error}"))?;
+            outbox.add(proposal)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Places the person entries the collaboration commands requested for the space whose selected
+/// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
+/// log's charter, and an entry the outbox already holds is not queued twice, unless the anchor
+/// rejected it, so a retry after a rejection is proposed again. A signed proposal
+/// for another charter is dropped, since the anchor would refuse it. Returns the outcome of each
+/// request in order: placed or already queued, or why it was dropped.
+#[cfg(desktop)]
+pub(super) async fn place_requested<H: SyncHost>(
+    session: &Session<'_, H>,
+    view: &AuthorizationView,
+    requested: Vec<crate::service::SpaceProposal>,
+) -> Result<Vec<Result<(), String>>, String> {
+    use crate::service::SpaceProposal;
+    let keys = session.keys.clone();
+    let vault_id = session.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let space = session.ctx.space;
+    let charter = view.charter;
+    let path = session.space_files.outbox_path();
+    blocking(move || {
+        let mut outbox = Outbox::load(&path)?;
+        let mut outcomes = Vec::with_capacity(requested.len());
+        for request in requested {
+            if outbox.entries().iter().any(|queued| {
+                !matches!(queued.state, crate::outbox::OutboxState::Rejected { .. })
+                    && queued.proposal.proposal.entry == *request.entry()
+            }) {
+                outcomes.push(Ok(()));
+                continue;
+            }
+            let proposal = match request {
+                SpaceProposal::Signed(signed) => {
+                    if signed.proposal.charter != charter {
+                        outcomes.push(Err(
+                            "the proposal names another charter of the space".to_string()
+                        ));
+                        continue;
+                    }
+                    signed
+                }
+                SpaceProposal::Sign(entry) => sign_device_proposal(
+                    &Proposal {
+                        space,
+                        charter,
+                        author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+                        created_at_ms,
+                        entry,
+                    },
+                    &device,
+                )
+                .map_err(|error| format!("sign the requested person entry: {error}"))?,
+            };
+            outbox.add(proposal)?;
+            outcomes.push(Ok(()));
+        }
+        Ok(outcomes)
+    })
+    .await
+}
+
+/// The devices of this person, live in the space as `live` lists them, that `personal` names as
+/// removed: never this device, the space's anchor, or a device `personal` never named.
+fn dropped_devices(
+    personal: &AuthorizationView,
+    live: &[String],
+    own_device_id: &str,
+    view: &AuthorizationView,
+) -> Vec<String> {
+    live.iter()
+        .filter(|device_id| *device_id != own_device_id && **device_id != view.anchor_device_id)
+        .filter(|device_id| {
+            personal
+                .devices
+                .iter()
+                .any(|device| device.device_id == **device_id && device.removed_revision.is_some())
+        })
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ganbaru_contacts::PersonKeyPair;
+    use ganbaru_sync_contracts::{DeviceKeyPair, DeviceKind, EncryptionKeyPair};
+
+    fn certificate(issued_at_ms: i64) -> DeviceCertificate {
+        DeviceCertificate {
+            person_key: PersonKeyPair::from_seed(&[3; 32]).unwrap().public_key(),
+            device_id: "device-phone".to_string(),
+            device_key: DeviceKeyPair::from_seed(&[4; 32]).unwrap().public_key(),
+            tls_fingerprint: [5; 32],
+            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+            device_kind: DeviceKind::Mobile,
+            issued_at_ms,
+        }
+    }
+
+    #[test]
+    fn certificates_differing_only_in_issue_time_state_the_same_facts() {
+        let first = certificate(1);
+        let later = DeviceCertificate {
+            issued_at_ms: 2,
+            ..first.clone()
+        };
+        assert!(same_facts(&first, &later));
+        let moved = DeviceCertificate {
+            tls_fingerprint: [6; 32],
+            ..later.clone()
+        };
+        assert!(!same_facts(&first, &moved));
+        let other_kind = DeviceCertificate {
+            device_kind: DeviceKind::Desktop,
+            ..later
+        };
+        assert!(!same_facts(&first, &other_kind));
+    }
+}

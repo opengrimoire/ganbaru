@@ -22,6 +22,7 @@ import {
   deleteProjectCustomEmoji,
   deleteProjectCustomField,
   deleteProjectCustomFieldOption,
+  deleteProject as deleteProjectBackend,
   deleteProjectGroup,
   deleteProjectPriority,
   deleteProjectStatus,
@@ -29,6 +30,7 @@ import {
   deleteProjectTaskDependency,
   deleteProjectView,
   linkProjectTaskEvent,
+  assignProjectTaskPerson,
   linkProjectTaskTag,
   renameProjectView,
   reorderProjectViews,
@@ -36,8 +38,11 @@ import {
   reorderGroupProjects,
   reorderProjectGroups,
   setProjectGroupCollapsed,
+  setProjectLifecycle,
+  setProjectSectionLifecycle,
   unlinkProjectTaskEvent,
   unlinkProjectTaskTag,
+  unassignProjectTaskPerson,
   updateProject as updateProjectBackend,
   updateProjectNotesSettings,
   updateProjectChecklistItem,
@@ -69,9 +74,13 @@ import { normalizeProjectName } from "$lib/projects/text";
 import { mergeReorderedSubset } from "$lib/utils/sidebar-order";
 import { adjacentPlacement, compareProjectOrder, provisionalOrderKeys } from "$lib/projects/order";
 import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
+import { sectionLifecycleChange } from "$lib/projects/section-lifecycle";
 import { PROJECT_LIST_PRESENTATION_KEY, type ProjectListPresentation } from "$lib/projects/list/presentation";
 import { PROJECT_VIEW_QUERY_PREFERENCE_KEY, serializeProjectViewQuery, type ProjectViewQuery } from "$lib/projects/view-query";
 import { applyProjectMutation } from "$lib/projects/snapshot/mutations";
+import { notifyCalendarSyncChanged } from "$lib/calendar/sync-events";
+import { notifyChatSyncChanged } from "$lib/chat/sync-events";
+import { notifyNotesSyncChanged } from "$lib/notes/sync-events";
 import { parseProjectIcon } from "$lib/projects/icons/values";
 import {
   checklistItemUpdatePayload,
@@ -133,8 +142,6 @@ export interface ProjectStoreActionContext {
   applyCalendarEventProjectAssignments: (
     assignments: readonly { eventId: string; projectId: string }[],
   ) => Promise<void>;
-  /** Clear the project selection of every pane that shows a project of a removed group. */
-  deselectProjectsOfGroup: (groupId: string) => void;
   readLoadGeneration: () => number;
   reload: (projectId?: string | null) => Promise<void>;
   ensureProjectData: (projectId: string | null | undefined) => Promise<void>;
@@ -170,7 +177,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     ensureProjectData,
     ensureTaskDetailData,
     applyCalendarEventProjectAssignments,
-    deselectProjectsOfGroup,
     onCommitted,
     readLoadGeneration,
     readSnapshot,
@@ -223,7 +229,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       && readLoadGeneration() === originatingLoadGeneration
     ) {
       updateSnapshot((current) => {
-        rememberPendingRemovals(current, mutation.removals);
+        rememberPendingRemovals(mutation.removals);
         return applyProjectMutation(current, pending ? filterRemovedReceiptRows(mutation, pending) : mutation);
       });
       await applyCalendarEventProjectAssignments(mutation.calendarEventProjectAssignments);
@@ -232,15 +238,10 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /** Retain deletion evidence only while an intent may still return an old receipt. */
-  function rememberPendingRemovals(current: ProjectsSnapshot, removals: ProjectMutationRemoval[]): void {
+  function rememberPendingRemovals(removals: ProjectMutationRemoval[]): void {
     for (const pending of pendingBulkOperations.values()) {
       for (const removal of removals) {
         if (removal.kind === "project") pending.removedProjects.add(removal.id);
-        if (removal.kind === "group") {
-          for (const project of current.projects) {
-            if (project.groupId === removal.id) pending.removedProjects.add(project.id);
-          }
-        }
         if (removal.kind === "custom_field") pending.removedFields.add(removal.id);
         if (removal.kind === "custom_field_option") pending.removedOptions.add(removal.id);
       }
@@ -296,7 +297,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     invalidateAssetUrl("project-icon", previousPath);
   }
 
-  async function addGroup(name: string, icon: string = DEFAULT_PROJECT_GROUP_ICON): Promise<void> {
+  /** Create a project group. Returns its id, or `undefined` when the name is blank. */
+  async function addGroup(name: string, icon: string = DEFAULT_PROJECT_GROUP_ICON): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const id = crypto.randomUUID();
@@ -306,6 +308,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       icon,
       color: null,
     }));
+    return id;
   }
 
   async function setGroupCollapsed(groupId: string, collapsed: boolean): Promise<void> {
@@ -337,10 +340,11 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /**
-   * Apply a custom sidebar order to the projects of a group optimistically, restoring the previous order when the
-   * backend refuses it. `orderedIds` may list only some of them, such as the active ones; the rest keep their slots.
+   * Apply a custom sidebar order to the projects of a group, or of no group when `groupId` is `null`, optimistically,
+   * restoring the previous order when the backend refuses it. `orderedIds` may list only some of them, such as the
+   * active ones; the rest keep their slots.
    */
-  async function reorderProjectsInGroup(groupId: string, orderedIds: readonly string[]): Promise<void> {
+  async function reorderProjectsInGroup(groupId: string | null, orderedIds: readonly string[]): Promise<void> {
     const previous = readSnapshot().projects.filter((project) => project.groupId === groupId);
     const projectIds = mergeReorderedSubset(customOrderIds(previous), orderedIds);
     const orders = provisionalOrderKeys(projectIds);
@@ -349,7 +353,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       projects: current.projects.map((project) => withOrderKey(project, orders.get(project.id))),
     }));
     try {
-      await commitMutation(`project-order:${groupId}`, () => reorderGroupProjects(groupId, projectIds));
+      await commitMutation(`project-order:${groupId ?? ""}`, () => reorderGroupProjects(groupId, projectIds));
     } catch (error: unknown) {
       const restored = new Map(previous.map((project) => [project.id, project.orderKey]));
       updateSnapshot((current) => ({
@@ -371,14 +375,17 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     invalidateReplacedProjectIcon(group.icon, update.icon);
   }
 
+  /** Delete a group; its projects stay and move outside every group. */
   async function removeGroup(group: ProjectGroup): Promise<void> {
     await commitMutation(`group:${group.id}`, () => deleteProjectGroup(group.id));
     invalidateAssetUrlKind("project-icon");
-    deselectProjectsOfGroup(group.id);
   }
 
-  /** Create a project and return its id, which the calling pane selects; an empty name creates nothing. */
-  async function addProject(groupId: string, name: string, icon: string = DEFAULT_PROJECT_ICON): Promise<string | undefined> {
+  /**
+   * Create a project in a group, or outside every group when `groupId` is `null`, and return its id, which the calling
+   * pane selects; an empty name creates nothing.
+   */
+  async function addProject(groupId: string | null, name: string, icon: string = DEFAULT_PROJECT_ICON): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const project: ProjectCreate = {
@@ -390,6 +397,18 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     };
     await commitMutation(`project:${project.id}`, () => createProjectBackend(project));
     return project.id;
+  }
+
+  /**
+   * Delete a project. The deletion also removes its Chat history and unassigns its Notes pages and Calendar events, so
+   * those views reload.
+   */
+  async function removeProject(projectId: string): Promise<void> {
+    await commitMutation(`project:${projectId}`, () => deleteProjectBackend(projectId));
+    invalidateAssetUrlKind("project-icon");
+    notifyNotesSyncChanged();
+    notifyChatSyncChanged();
+    notifyCalendarSyncChanged();
   }
 
   async function updateProject(project: ProjectUpdate): Promise<void> {
@@ -416,20 +435,31 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await updateProject(projectUpdatePayload(project, { name: normalized }));
   }
 
-  /** Moves a project to the end of another visible group. Built-in projects keep their group. */
-  async function moveProjectToGroup(project: Project, groupId: string): Promise<void> {
+  /**
+   * Moves a project to the end of another visible group, or outside every group when `groupId` is `null`. Built-in
+   * projects keep their group.
+   */
+  async function moveProjectToGroup(project: Project, groupId: string | null): Promise<void> {
     assertProjectIdentityEditable(project);
     if (groupId === project.groupId) return;
-    if (!selectors.visibleGroups().some((group) => group.id === groupId)) {
+    if (groupId !== null && !selectors.visibleGroups().some((group) => group.id === groupId)) {
       throw new Error(`Project group ${groupId} is not available`);
     }
     await updateProject(projectUpdatePayload(project, { groupId, placement: { kind: "end" } }));
   }
 
-  /** Sets whether a project is active, hidden, or archived. */
-  async function setProjectStatus(project: Project, status: ProjectLifecycleStatus): Promise<void> {
-    if (status === project.status) return;
-    await updateProject(projectUpdatePayload(project, { status }));
+  /**
+   * Sets whether a project is active, hidden, or archived. `expected` is the status the caller
+   * read, so a move based on a stale read is refused instead of overwriting a newer one.
+   */
+  async function setProjectStatus(
+    project: Project,
+    status: ProjectLifecycleStatus,
+    expected: ProjectLifecycleStatus = project.status,
+  ): Promise<void> {
+    if (status === expected) return;
+    await commitMutation(`project:${project.id}`, () =>
+      setProjectLifecycle({ projectId: project.id, expected, next: status }));
   }
 
   /** Sets the color new events in a project start with. */
@@ -457,7 +487,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   async function updateSection(
     section: ProjectSection,
-    patch: Partial<Pick<ProjectSection, "name" | "collapsed" | "hiddenAt" | "archivedAt">> & PlacementPatch,
+    patch: Partial<Pick<ProjectSection, "name" | "collapsed">> & PlacementPatch,
   ): Promise<void> {
     const nextName = normalizeProjectName(patch.name ?? section.name);
     if (!nextName) return;
@@ -465,25 +495,22 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       updateProjectSection(sectionUpdatePayload(section, { ...patch, name: nextName })));
   }
 
+  async function setSectionLifecycle(section: ProjectSection, next: ProjectLifecycleStatus): Promise<void> {
+    const change = sectionLifecycleChange(section, next);
+    if (!change) return;
+    await commitMutation(`section:${section.id}`, () => setProjectSectionLifecycle(change));
+  }
+
   async function hideSection(section: ProjectSection): Promise<void> {
-    await updateSection(section, {
-      hiddenAt: new Date().toISOString(),
-      archivedAt: undefined,
-    });
+    await setSectionLifecycle(section, "hidden");
   }
 
   async function archiveSection(section: ProjectSection): Promise<void> {
-    await updateSection(section, {
-      hiddenAt: undefined,
-      archivedAt: new Date().toISOString(),
-    });
+    await setSectionLifecycle(section, "archived");
   }
 
   async function restoreSection(section: ProjectSection): Promise<void> {
-    await updateSection(section, {
-      hiddenAt: undefined,
-      archivedAt: undefined,
-    });
+    await setSectionLifecycle(section, "active");
   }
 
   /** Create a status, optionally retaining an identity allocated by a settings draft. */
@@ -698,6 +725,16 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   async function unlinkTaskTag(taskId: string, tagId: string): Promise<void> {
     await commitMutation(`task-tag:${taskId}:${tagId}`, () => unlinkProjectTaskTag(taskId, tagId));
+  }
+
+  /** Assigns `personId` to the task; the native side refuses a person without project access. */
+  async function assignTaskPerson(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-assignee:${taskId}:${personId}`, () => assignProjectTaskPerson(taskId, personId));
+  }
+
+  /** Takes `personId` off the task. */
+  async function unassignTaskPerson(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-assignee:${taskId}:${personId}`, () => unassignProjectTaskPerson(taskId, personId));
   }
 
   async function addAndLinkTaskTag(task: ProjectTask, name: string): Promise<void> {
@@ -1131,6 +1168,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     updateGroup,
     removeGroup,
     addProject,
+    removeProject,
     updateProject,
     setNotesSettings,
     renameProject,
@@ -1162,6 +1200,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     removeTag,
     linkTaskTag,
     unlinkTaskTag,
+    assignTaskPerson,
+    unassignTaskPerson,
     addAndLinkTaskTag,
     addCustomEmoji,
     removeCustomEmoji,

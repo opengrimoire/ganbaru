@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { en } from "$lib/i18n/messages/en";
 import {
   applyTerminalOutput,
+  replayStartState,
   boundTerminalContext,
   sanitizeTerminalPaste,
   TerminalOutputAcknowledger,
@@ -9,12 +11,12 @@ import {
   terminalLinkTarget,
   terminalOutputByteLength,
   terminalPasteNeedsConfirmation,
+  terminalScopeKey,
 } from "./terminal-model";
 
-function chunk(generation: number, sequence: number, text: string) {
+function chunk(sequence: number, text: string) {
   return {
     terminalId: "terminal",
-    generation,
     sequence,
     dataBase64: btoa(text),
     replay: false,
@@ -23,14 +25,27 @@ function chunk(generation: number, sequence: number, text: string) {
 
 describe("Chat terminal model", () => {
   it("accepts contiguous output and detects duplicates and replay gaps", () => {
-    const initial = { generation: 1, lastSequence: 0 };
-    const accepted = applyTerminalOutput(initial, chunk(1, 1, "hello"));
+    const initial = { lastSequence: 0 };
+    const accepted = applyTerminalOutput(initial, chunk(1, "hello"));
     expect(accepted.kind).toBe("accept");
     if (accepted.kind !== "accept") throw new Error("expected accepted output");
     expect(new TextDecoder().decode(accepted.bytes)).toBe("hello");
-    expect(applyTerminalOutput(accepted.state, chunk(1, 1, "hello")).kind).toBe("duplicate");
-    expect(applyTerminalOutput(accepted.state, chunk(1, 3, "later")).kind).toBe("gap");
-    expect(applyTerminalOutput(accepted.state, chunk(2, 1, "restart")).kind).toBe("accept");
+    expect(applyTerminalOutput(accepted.state, chunk(1, "hello")).kind).toBe("duplicate");
+    expect(applyTerminalOutput(accepted.state, chunk(3, "later")).kind).toBe("gap");
+  });
+
+  it("starts a replay at the first retained chunk so trimmed scrollback is written", () => {
+    expect(replayStartState([])).toEqual({ lastSequence: 0 });
+    expect(replayStartState([chunk(1, "a"), chunk(2, "b")])).toEqual({ lastSequence: 0 });
+    const trimmed = [chunk(41, "a"), chunk(42, "b")];
+    let state = replayStartState(trimmed);
+    expect(state).toEqual({ lastSequence: 40 });
+    for (const retained of trimmed) {
+      const decision = applyTerminalOutput(state, retained);
+      expect(decision.kind).toBe("accept");
+      state = decision.state;
+    }
+    expect(applyTerminalOutput(state, chunk(43, "live")).kind).toBe("accept");
   });
 
   it("requires confirmation only for multiline paste when enabled", () => {
@@ -60,20 +75,18 @@ describe("Chat terminal model", () => {
     expect(boundTerminalContext("abécd", 3).text).toBe("ab");
   });
 
-  it("reads structured terminal errors without exposing object coercion", () => {
+  it("localizes structured terminal errors without showing backend text", () => {
     expect(terminalErrorMessage({
       code: "invalid_state_transition",
       message: "Chat terminal is not running",
       field: null,
       recoverable: true,
       details: null,
-    }, "Terminal operation failed")).toBe("Chat terminal is not running");
+    }, "Terminal operation failed")).toBe(en.chatErrors.codes.invalid_state_transition);
     expect(terminalErrorMessage({
       message: "Terminal dimensions are outside the supported range",
       field: "dimensions",
-    }, "Terminal operation failed")).toBe(
-      "dimensions: Terminal dimensions are outside the supported range",
-    );
+    }, "Terminal operation failed")).toBe("Terminal operation failed");
     expect(terminalErrorMessage({ code: "internal" }, "Terminal operation failed")).toBe(
       "Terminal operation failed",
     );
@@ -91,13 +104,34 @@ describe("Chat terminal model", () => {
     expect(registry.claimAvailable([first, second], "inspector")).toEqual([first]);
     expect(registry.claimAvailable([first, second], "bottom")).toEqual([second]);
 
-    registry.select("thread", "inspector", first.id);
-    registry.select("thread", "bottom", second.id);
-    expect(registry.selected("thread", "inspector")).toBe(first.id);
-    expect(registry.selected("thread", "bottom")).toBe(second.id);
+    const scope = terminalScopeKey("channel", "folder");
+    expect(scope).not.toBeNull();
+    registry.select(scope ?? "", "inspector", first.id);
+    registry.select(scope ?? "", "bottom", second.id);
+    expect(registry.selected(scope ?? "", "inspector")).toBe(first.id);
+    expect(registry.selected(scope ?? "", "bottom")).toBe(second.id);
 
     registry.release(first.id);
     expect(registry.claimAvailable([first, second], "bottom")).toEqual([first, second]);
+  });
+
+  it("keeps terminal selections separate for channels that share a folder and for folders of one channel", () => {
+    const registry = new TerminalPanelRegistry();
+    const channelXDocs = terminalScopeKey("channel-x", "folder-docs") ?? "";
+    const channelYDocs = terminalScopeKey("channel-y", "folder-docs") ?? "";
+    const channelXApp = terminalScopeKey("channel-x", "folder-app") ?? "";
+    expect(new Set([channelXDocs, channelYDocs, channelXApp]).size).toBe(3);
+    expect(terminalScopeKey(null, "folder-docs")).toBeNull();
+    expect(terminalScopeKey("channel-x", null)).toBeNull();
+
+    registry.select(channelXDocs, "bottom", "terminal-1");
+    registry.select(channelYDocs, "bottom", "terminal-2");
+    expect(registry.selected(channelXDocs, "bottom")).toBe("terminal-1");
+    expect(registry.selected(channelYDocs, "bottom")).toBe("terminal-2");
+    expect(registry.selected(channelXApp, "bottom")).toBeNull();
+    registry.select(channelXDocs, "bottom", null);
+    expect(registry.selected(channelXDocs, "bottom")).toBeNull();
+    expect(registry.selected(channelYDocs, "bottom")).toBe("terminal-2");
   });
 });
 
@@ -114,7 +148,7 @@ describe("terminal output flow control", () => {
 
   it("measures decoded chunk size for every padding length", () => {
     for (const text of ["", "a", "ab", "abc", "abcd", "ÿ\u0000\u001b[0m"]) {
-      expect(terminalOutputByteLength(chunk(1, 1, text))).toBe(text.length);
+      expect(terminalOutputByteLength(chunk(1, text))).toBe(text.length);
     }
   });
 });

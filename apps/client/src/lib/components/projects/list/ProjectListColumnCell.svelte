@@ -1,5 +1,6 @@
 <script lang="ts">
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import { Temporal } from "@js-temporal/polyfill";
   import CalendarDays from "@lucide/svelte/icons/calendar-days";
   import Check from "@lucide/svelte/icons/check";
@@ -16,9 +17,12 @@
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import TimePicker from "$lib/components/ui/TimePicker.svelte";
-  import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import ClockTimePickerDialog from "$lib/components/ui/ClockTimePickerDialog.svelte";
+  import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
   import { formatTimeLabel } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import {
     canonicalProjectCustomFieldNumber,
     projectCustomFieldAllowsMultipleOptions,
@@ -51,6 +55,7 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
+  import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
   import { getProjectListTableContext } from "./table-context";
   import { projectListDateLabel, projectListNumberLabel, projectListTimeLabel } from "$lib/projects/list/presentation";
 
@@ -137,7 +142,12 @@
   const theme = getTheme();
   const preferences = getPreferences();
   const context = getProjectListTableContext();
+  const editAccess = getProjectEditAccessContext();
+  /** Archived tasks, and every task of a project the viewer cannot edit, show their values without editing them. */
+  const locked = $derived(Boolean(task.archivedAt) || !editAccess.of(task.projectId).tasks);
   const FLOATING_PANEL_GAP = 6;
+  /** Cell panels sit directly on the cell edge, which is the visible boundary of a table cell. */
+  const CELL_PANEL_GAP = 0;
   const FLOATING_PANEL_MARGIN = 8;
   const DATE_PICKER_PANEL_WIDTH = FLOATING_WIDTH.sm;
   const DATE_PICKER_PANEL_MIN_HEIGHT = 180;
@@ -169,8 +179,15 @@
     }
   });
 
+  /** A touch date dialog sits outside the cell and closes from its own backdrop. */
+  const customFieldPanelIsDialog = $derived.by(() => {
+    if (!TOUCH_PICKERS) return false;
+    const fieldId = customFieldIdFromTaskListColumn(column);
+    return projectCustomFields.find((field) => field.id === fieldId)?.fieldType === "date";
+  });
+
   $effect(() => {
-    if (!customFieldPanelOpen) return;
+    if (!customFieldPanelOpen || customFieldPanelIsDialog) return;
     const handlePointerDown = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -258,7 +275,7 @@
       if (!input.validity.valid) return;
       numericDraft = null;
     } catch (error: unknown) {
-      valueSaveError = t("projects.customFields.valueSaveFailed", error instanceof Error ? error.message : String(error));
+      valueSaveError = userErrorMessage(error, t("projects.customFields.valueSaveFailed"));
     } finally {
       numericSaving = false;
     }
@@ -332,15 +349,26 @@
     return undefined;
   }
 
+  /**
+   * The element a cell panel opens against. A primary trigger's hit area is its whole cell, while the trigger element
+   * itself can be a collapsed or shorter box in the middle of the cell, so panels align to the cell edges instead.
+   */
+  function cellAnchor(trigger: HTMLElement | undefined): HTMLElement | undefined {
+    return trigger?.closest<HTMLElement>(".collection-cell") ?? trigger;
+  }
+
   function positionPanel(
     node: HTMLElement,
     anchor: HTMLElement | undefined,
     options: {
       fallbackWidth: number;
       minHeight: number;
+      /** A fixed panel height to plan for instead of the measured content. */
       preferredHeight?: number;
       applyNodeMaxHeight?: boolean;
       maxHeightProperty?: string;
+      /** Distance between the anchor edge and the panel. */
+      gap?: number;
     },
   ): void {
     if (!anchor) return;
@@ -349,8 +377,10 @@
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
     const usableViewportHeight = Math.max(0, viewportHeight - FLOATING_PANEL_MARGIN * 2);
-    const preferredHeight = Math.min(
-      options.preferredHeight ?? Math.max(node.scrollHeight, node.offsetHeight, options.minHeight),
+    // scrollHeight leaves out the borders that the border-box height includes.
+    const frameHeight = node.offsetHeight - node.clientHeight;
+    const contentHeight = Math.min(
+      options.preferredHeight ?? Math.max(node.scrollHeight + frameHeight, options.minHeight),
       usableViewportHeight,
     );
     const minimumHeight = Math.min(options.minHeight, usableViewportHeight);
@@ -361,31 +391,31 @@
         viewportWidth - panelWidth - FLOATING_PANEL_MARGIN,
       ),
     );
-    const belowTop = triggerRect.bottom + FLOATING_PANEL_GAP;
-    const aboveBottom = triggerRect.top - FLOATING_PANEL_GAP;
+    const gap = options.gap ?? FLOATING_PANEL_GAP;
+    const belowTop = triggerRect.bottom + gap;
+    const aboveBottom = triggerRect.top - gap;
     const belowSpace = Math.max(0, viewportHeight - FLOATING_PANEL_MARGIN - belowTop);
     const aboveSpace = Math.max(0, aboveBottom - FLOATING_PANEL_MARGIN);
-    const preferBelow = belowSpace >= preferredHeight || belowSpace >= aboveSpace;
-    const availableHeight = preferBelow ? belowSpace : aboveSpace;
-    const maxHeight = Math.max(
-      minimumHeight,
-      Math.min(preferredHeight, availableHeight || usableViewportHeight),
-    );
+    const preferBelow = belowSpace >= contentHeight || belowSpace >= aboveSpace;
+    const availableHeight = Math.max(minimumHeight, (preferBelow ? belowSpace : aboveSpace) || usableViewportHeight);
+    // The cap is the free space, never the measured content, so the panel keeps its natural height whenever it fits.
+    const maxHeight = options.preferredHeight === undefined ? availableHeight : Math.min(contentHeight, availableHeight);
+    const renderedHeight = Math.min(contentHeight, maxHeight);
     const unclampedTop = preferBelow
       ? belowTop
-      : aboveBottom - maxHeight;
+      : aboveBottom - renderedHeight;
     const top = Math.max(
       FLOATING_PANEL_MARGIN,
       Math.min(
         unclampedTop,
-        viewportHeight - FLOATING_PANEL_MARGIN - maxHeight,
+        viewportHeight - FLOATING_PANEL_MARGIN - renderedHeight,
       ),
     );
 
     node.style.left = `${Math.round(left)}px`;
     node.style.top = `${Math.round(top)}px`;
     if (options.applyNodeMaxHeight ?? true) {
-      node.style.maxHeight = `${Math.round(maxHeight)}px`;
+      node.style.maxHeight = `${Math.floor(maxHeight)}px`;
       node.style.overflowY = "auto";
     }
     if (options.maxHeightProperty) {
@@ -395,9 +425,10 @@
 
   function positionDatePickerPanel(node: HTMLElement) {
     function updatePosition(): void {
-      positionPanel(node, dateTriggerEl, {
+      positionPanel(node, cellAnchor(dateTriggerEl), {
         fallbackWidth: DATE_PICKER_PANEL_WIDTH,
         minHeight: DATE_PICKER_PANEL_MIN_HEIGHT,
+        gap: CELL_PANEL_GAP,
       });
     }
 
@@ -441,12 +472,13 @@
     };
   }
 
-  /** Place a fixed menu beside its trigger so the list scroller never clips it. */
+  /** Place a fixed menu beside its trigger's cell so the list scroller never clips it. */
   function positionCellMenu(node: HTMLElement, anchor: HTMLElement | undefined) {
     function updatePosition(): void {
-      positionPanel(node, anchor, {
+      positionPanel(node, cellAnchor(anchor), {
         fallbackWidth: Math.max(180, anchor?.offsetWidth ?? 0),
         minHeight: 48,
+        gap: CELL_PANEL_GAP,
       });
     }
 
@@ -477,7 +509,7 @@
     <button
       type="button"
       data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-      disabled={Boolean(task.archivedAt)}
+      disabled={locked}
       aria-label={status?.name ?? t("projects.list.status")}
       data-app-tooltip-disabled="true"
       aria-haspopup="menu"
@@ -526,7 +558,7 @@
     <button
       type="button"
       data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-      disabled={Boolean(task.archivedAt)}
+      disabled={locked}
       aria-label={selectedPriorityLabel}
       data-app-tooltip-disabled="true"
       aria-haspopup="menu"
@@ -571,11 +603,10 @@
         {estimateLabel(task.estimateMinutes)}
       </span>
     {/if}
-  {:else if column === "assignee" || column === "reviewer"}
-    {@const personName = preferences.profileDisplayName || t("projects.people.you")}
-    <span title={personName}>
-      <ProfileAvatar displayName={personName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} color={preferences.profileColor} size={24} />
-    </span>
+  {:else if column === "assignee"}
+    <ProjectTaskAssigneePicker projectId={task.projectId} taskId={task.id} appearance="cell" disabled={locked} />
+  {:else if column === "reviewer"}
+    <!-- Task reviewers are planned; the cell stays empty until a task can name one. -->
   {:else if column === "start" || column === "due"}
     {@const dateValue = column === "start" ? task.startDate : task.dueDate}
     {@const timeValue = column === "start" ? task.startTime : task.dueTime}
@@ -587,7 +618,7 @@
         bind:this={dateTriggerEl}
         type="button"
         data-collection-cell-primary class="absolute inset-0 z-0 cursor-pointer disabled:cursor-not-allowed"
-        disabled={Boolean(task.archivedAt)}
+        disabled={locked}
         aria-label={dateButtonText(dateValue, timeValue, emptyDateLabel)}
         data-app-tooltip-disabled="true"
         aria-haspopup="dialog"
@@ -600,13 +631,7 @@
       <span class={cn("pointer-events-none relative z-10 block min-w-0 truncate", dateValue ? "text-foreground" : "text-muted-foreground")}>
         {dateButtonText(dateValue, timeValue, emptyDateLabel)}
       </span>
-      {#if dateMenuOpen}
-        <div
-          class="surface-floating fixed z-30 w-floating-sm p-2"
-          role="dialog"
-          aria-label={dateLabel}
-          use:positionDatePickerPanel
-        >
+      {#snippet dateMenuContent()}
           <MiniDatePicker
             selectedDate={datePickerAnchor}
             rangeStartDate={task.startDate}
@@ -670,7 +695,21 @@
                   <Trash2 size={13} strokeWidth={1.75} />
                 </button>
               </div>
-              {#if timePickerOpen}
+              {#if timePickerOpen && TOUCH_PICKERS}
+                <ClockTimePickerDialog
+                  value={timeValue ?? ""}
+                  fallback={DEFAULT_TIME_PICKER_ANCHOR}
+                  subject={column === "start" ? "start" : "due"}
+                  onSelect={(time) => {
+                    if (column === "start") onSetStartTime(time);
+                    else onSetDueTime(time);
+                    timePickerOpen = false;
+                  }}
+                  onCancel={() => {
+                    timePickerOpen = false;
+                  }}
+                />
+              {:else if timePickerOpen}
                 <div
                   class="project-list-time-panel surface-floating fixed z-40 w-40 overflow-hidden"
                   role="dialog"
@@ -696,6 +735,25 @@
               {/if}
             </div>
           {/if}
+      {/snippet}
+      {#if dateMenuOpen && TOUCH_PICKERS}
+        <PickerDialog
+          label={dateLabel}
+          onClose={() => {
+            if (column === "start") onCloseStartDateMenu();
+            else onCloseDueDateMenu();
+          }}
+        >
+          {@render dateMenuContent()}
+        </PickerDialog>
+      {:else if dateMenuOpen}
+        <div
+          class="surface-floating fixed z-30 w-floating-sm p-2"
+          role="dialog"
+          aria-label={dateLabel}
+          use:positionDatePickerPanel
+        >
+          {@render dateMenuContent()}
         </div>
       {/if}
   {:else if column === "scheduled"}
@@ -735,7 +793,7 @@
               class="min-h-9 min-w-0 flex-1 resize-y rounded border border-transparent bg-transparent px-1 py-1 outline-none"
               aria-label={customField.name}
               placeholder={t("projects.customFields.emptyValue")}
-              disabled={Boolean(task.archivedAt)}
+              disabled={locked}
               onblur={(event) => { void saveCustomFieldText(customField, event.currentTarget.value, event.currentTarget); }}
               onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
             ></textarea>
@@ -746,7 +804,7 @@
             class="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-foreground outline-none transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
             placeholder={t("projects.customFields.emptyValue")}
             title={customDisplayValue}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onblur={(event) => { void saveCustomFieldText(customField, event.currentTarget.value, event.currentTarget); }}
             onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
           />
@@ -766,7 +824,7 @@
           class="relative z-10 h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-foreground outline-none transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
           placeholder={t("projects.customFields.emptyValue")}
           title={customDisplayValue}
-          disabled={Boolean(task.archivedAt) || numericSaving}
+          disabled={locked || numericSaving}
           aria-busy={numericSaving}
           onblur={(event) => { void saveFormattedNumber(customField, event.currentTarget); }}
           onkeydown={(event) => handleCustomFieldInputKeydown(event, customField, customValue)}
@@ -778,7 +836,7 @@
           <Checkbox
             {checked}
             label={customField.name}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onChange={(next) => { void saveCustomFieldCheckbox(customField, next); }}
           />
         </label>
@@ -793,7 +851,7 @@
             )}
             aria-haspopup="dialog"
             aria-expanded={customFieldPanelOpen}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             onclick={() => { customFieldPanelOpen = !customFieldPanelOpen; }}
           >
             <CalendarDays size={13} strokeWidth={1.75} class="shrink-0" />
@@ -804,30 +862,37 @@
               type="button"
               class="relative z-10 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
               aria-label={t("projects.detail.clearDate", customField.name)}
-              disabled={Boolean(task.archivedAt)}
+              disabled={locked}
               onclick={() => { void saveCustomFieldDate(customField, null); }}
             >
               <X size={13} strokeWidth={1.75} />
             </button>
           {/if}
-          {#if customFieldPanelOpen}
+          {#snippet customDatePicker()}
+            <MiniDatePicker
+              selectedDate={customValue?.dateValue ?? todayDate}
+              small
+              highlightMode="none"
+              activeHighlight="primary"
+              onSelect={(dateStr) => {
+                void saveCustomFieldDate(customField, dateStr);
+                customFieldPanelOpen = false;
+              }}
+              onCancel={() => { customFieldPanelOpen = false; }}
+            />
+          {/snippet}
+          {#if customFieldPanelOpen && TOUCH_PICKERS}
+            <PickerDialog label={customField.name} onClose={() => { customFieldPanelOpen = false; }}>
+              {@render customDatePicker()}
+            </PickerDialog>
+          {:else if customFieldPanelOpen}
             <div
               class="surface-floating fixed z-40 w-floating-sm p-2"
               role="dialog"
               aria-label={customField.name}
               use:positionCellMenu={customFieldTriggerEl}
             >
-              <MiniDatePicker
-                selectedDate={customValue?.dateValue ?? todayDate}
-                small
-                highlightMode="none"
-                activeHighlight="primary"
-                onSelect={(dateStr) => {
-                  void saveCustomFieldDate(customField, dateStr);
-                  customFieldPanelOpen = false;
-                }}
-                onCancel={() => { customFieldPanelOpen = false; }}
-              />
+              {@render customDatePicker()}
             </div>
           {/if}
         </div>
@@ -844,7 +909,7 @@
             )}
             aria-haspopup="menu"
             aria-expanded={customFieldPanelOpen}
-            disabled={Boolean(task.archivedAt)}
+            disabled={locked}
             title={customDisplayValue}
             onclick={() => { customFieldPanelOpen = !customFieldPanelOpen; }}
           >

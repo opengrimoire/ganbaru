@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  dayNameFormatForWidth,
   parseCalendarDate,
   formatCalendarDate,
   formatCalendarDateWithSeconds,
   formatDatePart,
+  formatDayName,
   formatMonthYear,
   startOfWeek,
   getWeekDays,
@@ -95,6 +97,20 @@ describe("formatMonthYear", () => {
     const date = new Date(2026, 8, 1);
     expect(formatMonthYear(date, "en-US")).toBe("September 2026");
     expect(formatMonthYear(date, "en-US", "short")).toBe("Sep 2026");
+  });
+
+  it("capitalizes month names in locales that write them in lowercase", () => {
+    const date = new Date(2026, 10, 1);
+    expect(formatMonthYear(date, "es")).toBe("Noviembre de 2026");
+  });
+});
+
+describe("formatDayName", () => {
+  it("capitalizes day names in locales that write them in lowercase", () => {
+    const sunday = new Date(2026, 10, 8);
+    expect(formatDayName(sunday, "long", "es")).toBe("Domingo");
+    expect(formatDayName(sunday, "long", "en-US")).toBe("Sunday");
+    expect(formatDayName(sunday, "none", "es")).toBe("");
   });
 });
 
@@ -1294,5 +1310,18 @@ describe("computeViewWindow", () => {
     const b = computeViewWindow(new Date(2026, 3, 1), "month");
     expect(a.start.toString()).toBe(b.start.toString());
     expect(a.end.toString()).toBe(b.end.toString());
+  });
+});
+
+describe("dayNameFormatForWidth", () => {
+  it("shortens the day name as the column narrows", () => {
+    expect(dayNameFormatForWidth(240)).toBe("long");
+    expect(dayNameFormatForWidth(110)).toBe("long");
+    expect(dayNameFormatForWidth(109.5)).toBe("short");
+    expect(dayNameFormatForWidth(60)).toBe("short");
+    expect(dayNameFormatForWidth(59)).toBe("narrow");
+    expect(dayNameFormatForWidth(36)).toBe("narrow");
+    expect(dayNameFormatForWidth(35)).toBe("none");
+    expect(dayNameFormatForWidth(0)).toBe("none");
   });
 });

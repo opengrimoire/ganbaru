@@ -396,6 +396,92 @@ pub(super) fn validate_writer(writer: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Spaces one space handshake names.
+pub const MAX_SYNC_SPACES: usize = 1_024;
+/// Hex text of a space id.
+const SPACE_TEXT_LENGTH: usize = 32;
+/// Bytes of the digest of what a device stores in a space.
+pub const SPACE_DIGEST_BYTES: usize = 16;
+
+/// One space of a space handshake: its id as hex text and the digest of what the sender stores
+/// in it. A sender leaves the digest out when equal digests must not end the exchange.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSpaceHead {
+    pub space_id: String,
+    pub digest: Option<String>,
+}
+
+pub(super) fn validate_space(space_id: &str) -> Result<(), String> {
+    if space_id.len() != SPACE_TEXT_LENGTH || !is_lower_hex(space_id) {
+        return Err("sync space id is invalid".to_string());
+    }
+    Ok(())
+}
+
+/// Space ids ascend strictly, so a list names no space twice.
+pub(super) fn validate_space_heads(spaces: &[SyncSpaceHead]) -> Result<(), String> {
+    if spaces.len() > MAX_SYNC_SPACES {
+        return Err("sync space list is too long".to_string());
+    }
+    for head in spaces {
+        validate_space(&head.space_id)?;
+        if let Some(digest) = &head.digest
+            && (digest.len() != SPACE_DIGEST_BYTES * 2 || !is_lower_hex(digest))
+        {
+            return Err("sync space digest is invalid".to_string());
+        }
+    }
+    if spaces
+        .windows(2)
+        .any(|pair| pair[0].space_id >= pair[1].space_id)
+    {
+        return Err("sync space list is not in ascending order".to_string());
+    }
+    Ok(())
+}
+
+/// Adopted child spaces one answer names, as many as a hub holds spaces.
+pub const MAX_SYNC_ADOPTED_CHILDREN: usize = MAX_SYNC_SPACES;
+
+/// One space adopted into a parent: its id and the lowercase hex SHA-256 of its signed charter.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncAdoptedChild {
+    pub space_id: String,
+    pub charter_digest: String,
+}
+
+/// At most [`MAX_SYNC_ADOPTED_CHILDREN`] children, each a valid space id and charter digest,
+/// with space ids ascending strictly, so a list names no space twice.
+pub(super) fn validate_adopted_children(children: &[SyncAdoptedChild]) -> Result<(), String> {
+    if children.len() > MAX_SYNC_ADOPTED_CHILDREN {
+        return Err("sync adopted child list is too long".to_string());
+    }
+    for child in children {
+        validate_space(&child.space_id)?;
+        if child.charter_digest.len() != HASH_TEXT_LENGTH || !is_lower_hex(&child.charter_digest) {
+            return Err("sync charter digest is invalid".to_string());
+        }
+    }
+    if children
+        .windows(2)
+        .any(|pair| pair[0].space_id >= pair[1].space_id)
+    {
+        return Err("sync adopted child list is not in ascending order".to_string());
+    }
+    Ok(())
+}
+
+/// An authorization log head: a revision from 1 that fits a SQLite integer and the lowercase hex
+/// text of an entry hash.
+pub(super) fn validate_log_head(revision: u64, entry_hash: &str) -> Result<(), String> {
+    if revision == 0 || i64::try_from(revision).is_err() {
+        return Err("sync log head revision is invalid".to_string());
+    }
+    validate_hash(entry_hash)
+}
+
 fn validate_hash(hash: &str) -> Result<(), String> {
     if hash.len() != HASH_TEXT_LENGTH || !is_lower_hex(hash) {
         return Err("sync operation hash is invalid".to_string());
@@ -536,6 +622,30 @@ pub(super) fn validate_asset_offset(asset: &SyncAsset, offset: u32) -> Result<()
 pub(super) fn validate_asset_data(data: &str) -> Result<(), String> {
     if data.is_empty() || data.len() > MAX_ASSET_CHUNK_TEXT_BYTES || !is_base64url(data) {
         return Err("sync asset chunk is invalid".to_string());
+    }
+    Ok(())
+}
+
+/// Largest sealed checkpoint the exchange moves, in [`SYNC_ASSET_CHUNK_BYTES`] chunks.
+pub const MAX_SYNC_CHECKPOINT_BYTES: u64 =
+    ganbaru_sync_contracts::checkpoint::MAX_SEALED_CHECKPOINT_BYTES as u64;
+
+pub(super) fn validate_checkpoint_offset(offset: u64) -> Result<(), String> {
+    if offset >= MAX_SYNC_CHECKPOINT_BYTES {
+        return Err("sync checkpoint offset is invalid".to_string());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_checkpoint_chunk(size: u64, digest: &str, data: &str) -> Result<(), String> {
+    if size == 0 || size > MAX_SYNC_CHECKPOINT_BYTES {
+        return Err("sync checkpoint size is invalid".to_string());
+    }
+    if digest.len() != HASH_TEXT_LENGTH || !is_lower_hex(digest) {
+        return Err("sync checkpoint digest is invalid".to_string());
+    }
+    if data.is_empty() || data.len() > MAX_ASSET_CHUNK_TEXT_BYTES || !is_base64url(data) {
+        return Err("sync checkpoint chunk is invalid".to_string());
     }
     Ok(())
 }

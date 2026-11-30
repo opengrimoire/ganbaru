@@ -92,14 +92,12 @@ mod tests {
             .await
             .unwrap();
         for project in ["project-a", "project-b"] {
-            sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key) VALUES (?, 'group', ?, 'a1')",
-            )
-            .bind(project)
-            .bind(project)
-            .execute(&pool)
-            .await
-            .unwrap();
+            sqlx::query("INSERT INTO projects (id, name) VALUES (?, ?)")
+                .bind(project)
+                .bind(project)
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         pool
     }

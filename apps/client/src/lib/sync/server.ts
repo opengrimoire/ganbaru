@@ -2,6 +2,12 @@ import type { SyncServerError, SyncServerView } from "$lib/api/sync";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { syncRelayProblemLabel } from "./status";
 
+/** The published self-hosted server setup guide; sections are linked by their heading anchors. */
+export const SERVER_GUIDE_URL = "https://github.com/opengrimoire/ganbaru/blob/main/docs/platforms/server/README.md";
+
+/** The sharing guide's section on getting a person mailbox from a relay, published beside the server guide. */
+export const MAILBOX_GUIDE_URL = new URL("../../features/collaboration/guide.md#set-up-a-mailbox", SERVER_GUIDE_URL).href;
+
 /** Hexadecimal characters per group when a certificate fingerprint is shown. */
 const FINGERPRINT_GROUP = 4;
 

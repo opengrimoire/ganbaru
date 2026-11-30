@@ -12,20 +12,20 @@ use ganbaru_sync_contracts::{
 
 use super::authorization::{seal_at, view};
 use super::block_on;
-use super::chat::{CHANNEL, folder_grant_sql};
+use super::chat::{CHANNEL, folder_approval_sql, seed_owner};
 use super::engine::with_group;
 use super::replica::{
-    Replica, converge, device_id, forge_change, forge_changes, pair, quoted, rank, sealed_change,
+    Replica, converge, forge_change, forge_changes, pair, quoted, rank, sealed_change,
 };
 use crate::manifest::TableSpec;
 use crate::manifest::vault::chat::CHANNELS_TABLE;
 use crate::manifest::vault::projects::{
-    DEPENDENCIES, DEPENDENCIES_TABLE, FOLDERS, FOLDERS_TABLE, GROUPS_TABLE, PRIMARY_FOLDERS_TABLE,
-    PROJECTS, PROJECTS_TABLE, TASKS, VALUES, dependency_group, folder_group, value_group,
+    DEPENDENCIES, DEPENDENCIES_TABLE, FOLDERS, FOLDERS_TABLE, PRIMARY_FOLDERS_TABLE, PROJECTS,
+    PROJECTS_TABLE, TASKS, VALUES, dependency_group, folder_group, value_group,
 };
 use crate::{ChangeNotice, ConflictRow, HoldReason, StoreOutcome, merge};
 
-const CREATED: &str = "2027-01-01T00:00:00.000Z";
+pub(super) const CREATED: &str = "2027-01-01T00:00:00.000Z";
 const EDITED: &str = "2027-01-02T00:00:00.000Z";
 const GROUP: &str = "group-shared";
 pub(super) const PROJECT: &str = "project-shared";
@@ -39,7 +39,9 @@ pub(super) const MANAGED_FOLDER: &str = "working-folder:project-shared";
 async fn replicas(count: usize) -> Vec<Replica> {
     let mut replicas = Vec::with_capacity(count);
     for index in 0..count {
-        replicas.push(Replica::new(index, 96).await);
+        let mut replica = Replica::new(index, 96).await;
+        seed_owner(&mut replica).await;
+        replicas.push(replica);
     }
     replicas
 }
@@ -62,8 +64,7 @@ pub(super) fn project_sql() -> String {
     format!(
         "INSERT INTO project_groups (id, name, created_at, updated_at, order_key)
          VALUES ({group}, 'Shared', {created}, {created}, {first});
-         INSERT INTO projects (id, group_id, name, created_at, updated_at, order_key)
-         VALUES ({project}, {group}, 'Launch', {created}, {created}, {first});
+         INSERT INTO projects (id, name, created_at, updated_at) VALUES ({project}, 'Launch', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ({project}, {group}, {first});
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES ({section_a}, {project}, 'Backlog', {created}, {created}, {first}),
                 ({section_b}, {project}, 'Next', {created}, {created}, {second});
@@ -502,6 +503,49 @@ fn projects_keeping_a_cycle_hidden_dependency_removed_closes_its_conflict_everyw
 }
 
 #[test]
+fn projects_concurrent_status_kind_edits_settle_on_one_whole_category_and_terminal_pair() {
+    block_on(async {
+        let mut replicas = shared(2, &task_sql("task-a", "Draft", 1)).await;
+        replicas[0]
+            .exec(&format!(
+                "UPDATE project_statuses SET category = 'done', terminal = 1, updated_at = {}
+                 WHERE id = 'status-open'",
+                quoted(EDITED)
+            ))
+            .await;
+        replicas[1]
+            .exec(&format!(
+                "UPDATE project_statuses SET name = 'Blocked', category = 'blocked', updated_at = {}
+                 WHERE id = 'status-open'",
+                quoted(EDITED)
+            ))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            let kinds = texts(
+                replica,
+                "SELECT category || ':' || terminal FROM project_statuses WHERE id = 'status-open'",
+            )
+            .await;
+            assert!(
+                kinds == ["done:1"] || kinds == ["blocked:0"],
+                "status kind split: {kinds:?}"
+            );
+            assert_eq!(
+                texts(
+                    replica,
+                    "SELECT name FROM project_statuses WHERE id = 'status-open'"
+                )
+                .await,
+                ["Blocked"]
+            );
+            assert_eq!(surfaced(replica).await, (0, 0));
+        }
+    });
+}
+
+#[test]
 fn projects_a_task_moved_into_a_concurrently_deleted_status_stays_there() {
     block_on(async {
         let mut replicas = shared(2, &task_sql("task-a", "Draft", 1)).await;
@@ -538,7 +582,7 @@ fn projects_a_task_moved_into_a_concurrently_deleted_status_stays_there() {
 }
 
 #[test]
-fn projects_a_group_deleted_while_a_task_inside_it_is_edited_is_offered_for_recovery() {
+fn projects_a_deleted_group_leaves_its_projects_and_a_concurrent_task_edit_in_place() {
     block_on(async {
         let mut replicas = shared(2, &task_sql("task-a", "Draft", 1)).await;
         replicas[0]
@@ -556,46 +600,60 @@ fn projects_a_group_deleted_while_a_task_inside_it_is_edited_is_offered_for_reco
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
-            for table in ["project_groups", "projects", "project_tasks"] {
-                assert_eq!(
-                    replica
-                        .count(&format!(
-                            "SELECT count(*) FROM {table} WHERE id IN ('group-shared',
-                                 'project-shared', 'task-a')"
-                        ))
-                        .await,
-                    0,
-                    "{table} should hold no deleted row"
-                );
-            }
-            let entries = replica
-                .engine
-                .recovery_entries(&mut replica.conn, &replica.ctx)
-                .await
-                .unwrap();
-            assert_eq!(entries.len(), 1, "{entries:?}");
-            let entry = &entries[0];
-            assert_eq!((entry.table, entry.row_key.as_str()), (GROUPS_TABLE, GROUP));
-            assert_eq!(entry.device_id, device_id(1));
-            assert!(entry.descendants >= 4, "{entry:?}");
+            assert_eq!(
+                replica
+                    .count(&format!(
+                        "SELECT count(*) FROM project_groups WHERE id = {}",
+                        quoted(GROUP)
+                    ))
+                    .await,
+                0
+            );
+            assert_eq!(
+                texts(
+                    replica,
+                    "SELECT coalesce(pl.group_id, 'none') || ':' || t.title FROM projects p
+                     LEFT JOIN collab_placements pl ON pl.id = p.id
+                     JOIN project_tasks t ON t.project_id = p.id WHERE t.id = 'task-a'"
+                )
+                .await,
+                ["none:Final"]
+            );
+            assert_eq!(surfaced(replica).await, (0, 0));
         }
-        // Discarding the offer closes it everywhere.
-        let replica = &mut replicas[0];
-        replica
-            .engine
-            .close_recovery(
-                &mut replica.conn,
-                &replica.ctx,
-                GROUPS_TABLE,
-                GROUP,
-                &mut replica.identity.local(),
-                replica.now_ms,
-            )
-            .await
-            .unwrap();
+    });
+}
+
+#[test]
+fn projects_a_project_created_in_a_concurrently_deleted_group_ends_outside_every_group() {
+    block_on(async {
+        let mut replicas = shared(2, "").await;
+        replicas[0]
+            .exec(&format!(
+                "DELETE FROM project_groups WHERE id = {}",
+                quoted(GROUP)
+            ))
+            .await;
+        replicas[1]
+            .exec(&format!(
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('project-late', 'Late', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-late', {}, {});",
+                quoted(GROUP),
+                quoted(&rank(2)),
+                created = quoted(EDITED),
+            ))
+            .await;
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
+            assert_eq!(
+                texts(
+                    replica,
+                    "SELECT p.id || ':' || coalesce(pl.group_id, 'none') FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+                     WHERE p.id IN ('project-late', 'project-shared') ORDER BY p.id"
+                )
+                .await,
+                ["project-late:none", "project-shared:none"]
+            );
             assert_eq!(surfaced(replica).await, (0, 0));
         }
     });
@@ -864,10 +922,21 @@ fn projects_notes_views_added_concurrently_keep_two_views() {
 
 #[test]
 fn projects_a_folder_made_primary_while_archived_converges_without_a_failure() {
-    block_on(async {
-        let created = quoted(CREATED);
-        let sql = format!(
-            "INSERT INTO project_working_folders
+    block_on(primary_made_while_archived(false));
+}
+
+/// The same race in a vault that holds a shared space, so seal and apply take the full path
+/// through the firewall and containment instead of the open path of a personal vault.
+#[test]
+fn projects_a_folder_made_primary_while_archived_converges_on_the_full_path() {
+    block_on(primary_made_while_archived(true));
+}
+
+/// One replica archives a folder while the other makes it the primary folder of its project.
+async fn primary_made_while_archived(full: bool) {
+    let created = quoted(CREATED);
+    let sql = format!(
+        "INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path, created_at, updated_at)
              VALUES ('working-folder:project-shared', {project}, 'Launch', 'managed',
                      'projects/project-shared', {created}, {created}),
@@ -876,39 +945,48 @@ fn projects_a_folder_made_primary_while_archived_converges_without_a_failure() {
              INSERT INTO project_primary_working_folders
                  (project_id, working_folder_id, created_at, updated_at)
              VALUES ({project}, 'working-folder:project-shared', {created}, {created});",
-            project = quoted(PROJECT),
+        project = quoted(PROJECT),
+    );
+    let mut replicas = shared(2, &sql).await;
+    for replica in replicas.iter_mut() {
+        if full {
+            super::seal_firewall::Shared::found(replica, "project-unrelated", 0x5d).await;
+        }
+        assert_eq!(
+            crate::scope::all_personal(&mut replica.conn).await.unwrap(),
+            !full
         );
-        let mut replicas = shared(2, &sql).await;
-        replicas[0]
-            .exec(&format!(
-                "UPDATE project_working_folders SET archived_at = {edited}, updated_at = {edited}
+    }
+    replicas[0]
+        .exec(&format!(
+            "UPDATE project_working_folders SET archived_at = {edited}, updated_at = {edited}
                  WHERE id = 'folder-external'",
-                edited = quoted(EDITED)
-            ))
-            .await;
-        replicas[1]
-            .exec(&format!(
-                "UPDATE project_primary_working_folders
-                 SET working_folder_id = 'folder-external', updated_at = {}",
-                quoted(EDITED)
-            ))
-            .await;
-        converge(&mut replicas).await;
-        assert_converged(&mut replicas).await;
-        for replica in &mut replicas {
-            assert_eq!(
-                texts(
-                    replica,
-                    "SELECT p.working_folder_id || ':' || f.archived_at
+            edited = quoted(EDITED)
+        ))
+        .await;
+    replicas[1]
+        .exec(&format!(
+            "UPDATE project_primary_working_folders
+                 SET working_folder_id = 'folder-external', updated_at = {}
+                 WHERE project_id = 'project-shared'",
+            quoted(EDITED)
+        ))
+        .await;
+    converge(&mut replicas).await;
+    assert_converged(&mut replicas).await;
+    for replica in &mut replicas {
+        assert_eq!(
+            texts(
+                replica,
+                "SELECT p.working_folder_id || ':' || f.archived_at
                      FROM project_primary_working_folders p
                      JOIN project_working_folders f ON f.id = p.working_folder_id
                      WHERE p.project_id = 'project-shared'"
-                )
-                .await,
-                [format!("folder-external:{EDITED}")]
-            );
-        }
-    });
+            )
+            .await,
+            [format!("folder-external:{EDITED}")]
+        );
+    }
 }
 
 /// A write of one timestamp group of `folder` alone.
@@ -1198,38 +1276,40 @@ pub(super) fn folder_tombstone(folder: &str) -> Change {
     }
 }
 
-/// SQL adding the shared project's folders and a Chat grant on its managed folder.
+/// SQL adding the shared project's folders and a Chat push approval on its managed folder.
 pub(super) fn managed_folder_sql() -> String {
     format!(
         "{}{}",
         folders_sql(),
-        folder_grant_sql(PROJECT, MANAGED_FOLDER)
+        folder_approval_sql(PROJECT, MANAGED_FOLDER)
     )
 }
 
-/// Every replica holding the shared project, its folders, and a Chat grant on the managed one.
+/// Every replica holding the shared project, its folders, and a Chat push approval on the
+/// managed one.
 pub(super) async fn shared_managed_folder(count: usize) -> Vec<Replica> {
     shared(count, &managed_folder_sql()).await
 }
 
-/// The folders of the shared project and the folders Chat grants name.
-pub(super) async fn folders_and_grants(replica: &mut Replica) -> (Vec<String>, Vec<String>) {
+/// The folders of the shared project and the folders Chat push approvals in it name.
+pub(super) async fn folders_and_approvals(replica: &mut Replica) -> (Vec<String>, Vec<String>) {
     let folders = texts(
         replica,
         "SELECT id FROM project_working_folders WHERE project_id = 'project-shared' ORDER BY id",
     )
     .await;
-    let grants = texts(
+    let approvals = texts(
         replica,
-        "SELECT working_folder_id FROM chat_teammate_working_folder_grants
-         WHERE project_id = 'project-shared'",
+        "SELECT approval.working_folder_id FROM chat_push_approvals approval
+         JOIN chat_conversations conversation ON conversation.id = approval.conversation_id
+         WHERE conversation.project_id = 'project-shared'",
     )
     .await;
-    (folders, grants)
+    (folders, approvals)
 }
 
-/// The result of [`folders_and_grants`] with both folders of the shared project kept.
-pub(super) fn every_folder_and_grant() -> (Vec<String>, Vec<String>) {
+/// The result of [`folders_and_approvals`] with both folders of the shared project kept.
+pub(super) fn every_folder_and_approval() -> (Vec<String>, Vec<String>) {
     (
         vec![EXTERNAL_FOLDER.to_owned(), MANAGED_FOLDER.to_owned()],
         vec![MANAGED_FOLDER.to_owned()],
@@ -1281,8 +1361,8 @@ fn tombstone_of_a_managed_folder_keeps_it_while_the_project_lives() {
         deliver(&mut replicas[3], &delivery).await;
         for replica in &mut replicas[2..] {
             assert_eq!(
-                folders_and_grants(replica).await,
-                every_folder_and_grant(),
+                folders_and_approvals(replica).await,
+                every_folder_and_approval(),
                 "replica {} lost the folder",
                 replica.index
             );
@@ -1292,7 +1372,10 @@ fn tombstone_of_a_managed_folder_keeps_it_while_the_project_lives() {
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
-            assert_eq!(folders_and_grants(replica).await, every_folder_and_grant());
+            assert_eq!(
+                folders_and_approvals(replica).await,
+                every_folder_and_approval()
+            );
             assert_eq!(surfaced(replica).await, (0, 0));
         }
 
@@ -1345,7 +1428,10 @@ fn kept_folder_with_an_unseen_edit_reports_no_recovery_offer() {
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
-            assert_eq!(folders_and_grants(replica).await, every_folder_and_grant());
+            assert_eq!(
+                folders_and_approvals(replica).await,
+                every_folder_and_approval()
+            );
             assert_eq!(surfaced(replica).await, (0, 0));
         }
     });
@@ -1370,7 +1456,7 @@ fn project_deletion_removes_a_kept_folder_in_either_arrival_order() {
         deliver(&mut replicas[3], std::slice::from_ref(&forged)).await;
         for replica in &mut replicas[2..] {
             assert_eq!(
-                folders_and_grants(replica).await,
+                folders_and_approvals(replica).await,
                 (Vec::new(), Vec::new()),
                 "replica {} kept the folder",
                 replica.index
@@ -1389,7 +1475,7 @@ fn tombstone_of_an_external_folder_removes_it() {
         let forged = forge_change(&mut replicas[0], folder_tombstone(EXTERNAL_FOLDER)).await;
         deliver(&mut replicas[1], std::slice::from_ref(&forged)).await;
         assert_eq!(
-            folders_and_grants(&mut replicas[1]).await,
+            folders_and_approvals(&mut replicas[1]).await,
             (
                 vec![MANAGED_FOLDER.to_owned()],
                 vec![MANAGED_FOLDER.to_owned()]
@@ -1456,7 +1542,10 @@ fn a_chat_tombstone_caused_by_a_kept_folder_is_offered_on_its_own() {
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
-            assert_eq!(folders_and_grants(replica).await, every_folder_and_grant());
+            assert_eq!(
+                folders_and_approvals(replica).await,
+                every_folder_and_approval()
+            );
             assert_eq!(
                 offered_roots(replica).await,
                 [(CHANNELS_TABLE, CHANNEL.to_owned())],
@@ -1481,7 +1570,10 @@ fn a_deleted_project_offers_what_its_forged_folder_tombstone_caused_under_the_pr
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
-            assert_eq!(folders_and_grants(replica).await, (Vec::new(), Vec::new()));
+            assert_eq!(
+                folders_and_approvals(replica).await,
+                (Vec::new(), Vec::new())
+            );
             assert_eq!(
                 offered_roots(replica).await,
                 [(PROJECTS_TABLE, PROJECT.to_owned())],
@@ -1497,11 +1589,10 @@ const OTHER_PROJECT: &str = "project-other";
 /// SQL adding a second project to the shared group.
 fn other_project_sql() -> String {
     format!(
-        "INSERT INTO projects (id, group_id, name, created_at, updated_at, order_key)
-         VALUES ({}, {}, 'Other', {created}, {created}, {});",
-        quoted(OTHER_PROJECT),
+        "INSERT INTO projects (id, name, created_at, updated_at) VALUES ({other}, 'Other', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ({other}, {}, {});",
         quoted(GROUP),
         quoted(&rank(2)),
+        other = quoted(OTHER_PROJECT),
         created = quoted(CREATED),
     )
 }
@@ -1598,7 +1689,10 @@ async fn assert_forged_managed_key_create_is_held(created: Vec<Field>) {
             "replica {}",
             replica.index
         );
-        assert_eq!(folders_and_grants(replica).await, every_folder_and_grant());
+        assert_eq!(
+            folders_and_approvals(replica).await,
+            every_folder_and_approval()
+        );
         replica.check_invariants().await;
     }
 

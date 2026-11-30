@@ -1,3 +1,6 @@
+import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
+import { notesLocalUserDisplayName } from "$lib/notes/collaboration/local-user";
+import { notesErrorDetail } from "$lib/notes/failure";
 import {
   acceptNotesSuggestion,
   createNotesComment,
@@ -15,9 +18,9 @@ import {
   toggleNotesCommentReaction,
   updateNotesComment,
 } from "$lib/api/notes";
-import { blockPlainText } from "$lib/notes/blocks/factory";
+import { blockEditableRichText } from "$lib/notes/blocks/factory";
 import {
-  notesCommentAnchorDraft,
+  notesCommentAnchorDraftFromRichText,
   notesCommentBodyRichText,
   notesCommentIsEmpty,
   notesCommentParentKey,
@@ -26,7 +29,7 @@ import {
 import {
   notesApplySuggestionToBlock,
   notesSuggestionCreateRequest,
-  notesSuggestionDraft,
+  notesSuggestionDraftFromRichText,
   type NotesSuggestionDraft,
 } from "$lib/notes/collaboration/suggestions";
 import type {
@@ -52,10 +55,6 @@ interface NotesCollaborationControllerContext {
   isPanelOpen: (panel: "suggestions") => boolean;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** Own Notes comments, suggestions, and local collaboration identity. */
 export function createNotesCollaborationController(
   context: NotesCollaborationControllerContext,
@@ -73,11 +72,14 @@ export function createNotesCollaborationController(
       : commentThreads.filter((thread) => thread.status === "open"),
   );
   let suggestions = $state<NotesSuggestion[]>([]);
-  let activeSuggestionDraft = $state<NotesSuggestionDraft | null>(null);
+  let activeSuggestionDraft = $state.raw<NotesSuggestionDraft | null>(null);
+  let creatingSuggestionDraft: NotesSuggestionDraft | null = null;
   let suggestionsLoading = $state(false);
   let suggestionsError = $state<string | null>(null);
   let suggestionsIncludeDecided = $state(false);
   let localUser = $state<NotesLocalUser | null>(null);
+  registerNotesMentionLabelSource("user", (personId) =>
+    localUser?.id === personId ? notesLocalUserDisplayName(localUser.display_name) : null);
   let localUserLoading = $state(false);
   let localUserError = $state<string | null>(null);
   let pageNotificationLevel = $state<NotesPageNotificationLevel | null>(null);
@@ -112,7 +114,7 @@ export function createNotesCollaborationController(
     } catch (error) {
       if (requestId !== commentsRequestId || pageId !== context.readSelectedPageId()) return;
       commentThreads = previousThreads;
-      commentsError = errorMessage(error);
+      commentsError = notesErrorDetail(error);
     } finally {
       if (requestId === commentsRequestId) commentsLoading = false;
     }
@@ -136,7 +138,7 @@ export function createNotesCollaborationController(
     } catch (error) {
       if (requestId !== suggestionsRequestId || pageId !== context.readSelectedPageId()) return;
       suggestions = [];
-      suggestionsError = errorMessage(error);
+      suggestionsError = notesErrorDetail(error);
     } finally {
       if (requestId === suggestionsRequestId) suggestionsLoading = false;
     }
@@ -153,7 +155,7 @@ export function createNotesCollaborationController(
       return next;
     } catch (error) {
       if (requestId !== localUserRequestId) return localUser;
-      localUserError = errorMessage(error);
+      localUserError = notesErrorDetail(error);
       return null;
     } finally {
       if (requestId === localUserRequestId) localUserLoading = false;
@@ -216,7 +218,9 @@ export function createNotesCollaborationController(
     if (commentsLoading) void reloadComments();
   }
 
+  /** Apply a suggestion the backend returned, ignoring one from a page that is no longer selected. */
   function updateSuggestion(suggestion: NotesSuggestion): void {
+    if (suggestion.page_id !== context.readSelectedPageId()) return;
     if (suggestion.status !== "open" && !suggestionsIncludeDecided) {
       suggestions = suggestions.filter((candidate) => candidate.id !== suggestion.id);
       return;
@@ -242,7 +246,7 @@ export function createNotesCollaborationController(
   async function startInlineComment(blockId: string, start: number, end: number): Promise<void> {
     const block = context.readBlocksById()[blockId];
     if (!block) return;
-    const anchor = notesCommentAnchorDraft(blockPlainText(block), start, end);
+    const anchor = notesCommentAnchorDraftFromRichText(blockEditableRichText(block), start, end);
     if (!anchor) return;
     await context.flushBlockSave(blockId);
     activeCommentParent = { type: "block_id", block_id: blockId };
@@ -253,20 +257,30 @@ export function createNotesCollaborationController(
   async function startInlineSuggestion(blockId: string, start: number, end: number): Promise<void> {
     const block = context.readBlocksById()[blockId];
     if (!block) return;
-    const draft = notesSuggestionDraft(block.id, blockPlainText(block), start, end);
+    const draft = notesSuggestionDraftFromRichText(block.id, blockEditableRichText(block), start, end);
     if (!draft) return;
     await context.flushBlockSave(blockId);
     activeSuggestionDraft = draft;
     context.requestBlockFocus(blockId);
   }
 
+  /**
+   * Save the open draft as a suggestion once, ignoring repeats while it saves. The draft closes only while it is
+   * still the open one, so a draft started meanwhile, or on another page, stays open.
+   */
   async function createSuggestion(proposedText: string): Promise<void> {
     const draft = activeSuggestionDraft;
-    if (!draft || proposedText === draft.original_text) return;
-    await context.flushBlockSave(draft.block_id);
-    updateSuggestion(await createNotesSuggestion(
-      notesSuggestionCreateRequest(crypto.randomUUID(), draft, proposedText),
-    ));
+    if (!draft || proposedText === draft.original_text || creatingSuggestionDraft === draft) return;
+    creatingSuggestionDraft = draft;
+    try {
+      await context.flushBlockSave(draft.block_id);
+      updateSuggestion(await createNotesSuggestion(
+        notesSuggestionCreateRequest(crypto.randomUUID(), draft, proposedText),
+      ));
+    } finally {
+      if (creatingSuggestionDraft === draft) creatingSuggestionDraft = null;
+    }
+    if (activeSuggestionDraft !== draft) return;
     activeSuggestionDraft = null;
     context.requestBlockFocus(draft.block_id);
   }
@@ -321,7 +335,12 @@ export function createNotesCollaborationController(
       rich_text: body,
       attachments: [...attachments],
     }));
-    if (pendingParent) {
+    // A comment started on another block while this one posted stays pending.
+    if (
+      pendingParent
+      && activeCommentParent
+      && notesCommentParentKey(activeCommentParent) === notesCommentParentKey(parent)
+    ) {
       activeCommentParent = null;
       activeCommentAnchor = null;
     }

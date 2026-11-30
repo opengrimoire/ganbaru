@@ -33,7 +33,7 @@ Android uses narrow native plugins for capabilities that cannot be implemented r
 
 ### Canonical and derived data
 
-SQLite owns structured application records and the Notes graph. Files own document formats that are naturally external or user-authored, such as project working files and future diary documents. Search indexes, exported Markdown, projections, caches, benchmark databases, and device-local runtime state are derived or scoped data, not competing canonical stores.
+SQLite owns structured application records and the Notes graph. Files own document formats that are naturally external or user-authored, such as project working files. Search indexes, exported Markdown, projections, caches, benchmark databases, and device-local runtime state are derived or scoped data, not competing canonical stores.
 
 The full storage contract is in [Data architecture](../data/architecture.md).
 
@@ -53,7 +53,7 @@ See [Integration boundaries](integrations.md).
 - **SQLx with SQLite** provides the canonical structured store and embedded timestamped migrations.
 - **Turborepo over pnpm workspaces** coordinates frontend tasks. Cargo owns the Rust workspace.
 
-Dependencies are added for an implemented boundary, not speculative future use. Planned Yrs/Yjs, encrypted relay, BYOK, external MCP, diary, sleep, and gamification work does not belong in current dependency manifests until implementation starts.
+Dependencies are added for an implemented boundary, not speculative future use. Collaborative text merging is deferred and Notes block text replicates as a surfaced register, so no text CRDT is a dependency. Planned BYOK, external MCP, diary, sleep, and gamification work does not belong in current dependency manifests until implementation starts.
 
 ## Detailed documents
 

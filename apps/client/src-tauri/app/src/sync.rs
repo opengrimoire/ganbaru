@@ -10,17 +10,20 @@ mod authority;
 #[cfg(any(mobile, test))]
 mod background_changes;
 pub(crate) mod backup_keys;
+#[cfg(any(mobile, test))]
+pub(crate) mod chat_live;
 pub(crate) mod commands;
 pub(crate) mod connectivity;
 mod contests;
 pub(crate) mod devices;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
-mod host;
+pub(crate) mod host;
 pub(crate) mod key_protection;
 mod recovery;
 mod recovery_kit;
 pub(crate) mod server;
+pub(crate) mod server_join;
 mod service;
 mod status;
 mod transport;
@@ -34,10 +37,11 @@ use ganbaru_sync_replica::{assets, writer};
 #[cfg(target_os = "linux")]
 pub(crate) use connectivity::firewall::changed as firewall_changed;
 pub(crate) use ganbaru_sync_replica::now_ms;
-#[cfg(desktop)]
+#[cfg(test)]
+pub(crate) use host::JOINED_COPY_MISMATCH;
 pub(crate) use host::{
-    AnsweredKitKeys, RECOVERY_KIT_MISMATCH, RecoveredCopyError, RecoveryBinding,
-    verify_recovered_copy,
+    AnsweredKitKeys, CopyProof, JoinedKeys, RECOVERY_KIT_MISMATCH, RecoveredCopyError,
+    RecoveryBinding, verify_recovered_copy,
 };
 pub(crate) use host::{CharterTrust, pinned_trust, prepare_staged_copy, rebuild_staged_vault};
 pub(crate) use peers::reported_members;
@@ -49,8 +53,8 @@ pub(crate) use service::{
 };
 #[cfg(desktop)]
 pub(crate) use service::{
-    enrollment_sealer, ensure_admin_key, log_admission_source, quarantined_devices,
-    stored_admin_key, sync_hub,
+    accepting_device_keys, enrollment_sealer, ensure_admin_key, ensure_space_admin_key,
+    log_admission_source, quarantined_devices, stored_admin_key, sync_hub,
 };
 pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]

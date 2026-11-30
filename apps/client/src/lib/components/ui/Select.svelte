@@ -2,13 +2,13 @@
   import { flushSync, tick, type Snippet } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Check from "@lucide/svelte/icons/check";
-  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import {
     pickSelectPopoverGeometry,
@@ -16,6 +16,7 @@
     type SelectPopoverHorizontalAlign,
     type SelectPopoverRect,
   } from "$lib/utils/select-popover-position";
+  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
 
   interface Option {
     value: string;
@@ -138,27 +139,11 @@
   }
 
   function getBoundaryRect(): SelectPopoverRect {
-    if (!triggerEl) {
-      return {
-        top: 0,
-        right: window.innerWidth,
-        bottom: window.innerHeight,
-        left: 0,
-        width: window.innerWidth,
-        height: window.innerHeight,
-      };
-    }
+    const viewportRect = safeViewportRect();
+    if (!triggerEl) return viewportRect;
     const boundaryEl = popoverBoundaryElement
       ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
       ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]");
-    const viewportRect: SelectPopoverRect = {
-      top: 0,
-      right: window.innerWidth,
-      bottom: window.innerHeight,
-      left: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    };
     if (!boundaryEl) return viewportRect;
     const boundary = boundaryEl.getBoundingClientRect();
     const top = Math.max(viewportRect.top, boundary.top);
@@ -324,7 +309,7 @@
       aria-disabled={unavailable ? "true" : undefined}
       aria-label={ariaLabel ?? label}
       class={cn(
-        "flex h-7 w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
+        "flex h-(--control-height) w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
         textWeight === "medium" ? "font-medium" : "font-normal",
         unavailable && "control-unavailable",
         textClass,
@@ -424,20 +409,7 @@
     <div class="flex items-center justify-end gap-1.5 max-[480px]:justify-between">
       {@render selectControl()}
       {#if onReset}
-        <button
-          onclick={onReset}
-          disabled={!canReset}
-          aria-label={t("common.reset")}
-          data-app-tooltip-disabled="true"
-          class={cn(
-            "flex h-7 w-7 items-center justify-center rounded-md border border-border bg-secondary text-secondary-foreground transition-colors",
-            canReset
-              ? "hover:bg-accent hover:text-accent-foreground"
-              : "cursor-not-allowed opacity-40",
-          )}
-        >
-          <RotateCcw size={12} strokeWidth={2.25} />
-        </button>
+        <ResetButton {canReset} {onReset} />
       {/if}
     </div>
   </div>

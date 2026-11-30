@@ -156,6 +156,8 @@ pub(super) fn test_charter(person: &PersonKeyPair, space: SpaceId) -> SignedChar
     sign_charter(
         &Charter {
             space,
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: ANCHOR_DEVICE_ID.to_owned(),
             anchor_device_key: anchor_device_key(person).public_key(),
             anchor_tls_fingerprint: [1; 32],
@@ -167,6 +169,49 @@ pub(super) fn test_charter(person: &PersonKeyPair, space: SpaceId) -> SignedChar
         person,
     )
     .expect("test charter should sign")
+}
+
+/// Installs the shared space `charter` as if its parent's log bound it: a bind row naming the
+/// charter digest stands in for the parent's child space entry while the install runs, and is
+/// gone afterwards so no later rewrite of the parent's binds sees it.
+pub(super) async fn install_bound_charter(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    charter: &SignedCharter,
+) {
+    let ganbaru_sync_contracts::SpaceKind::Shared { parent, root } = &charter.charter.kind else {
+        panic!("a bound charter founds a shared space");
+    };
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(revision), 0) + 1 FROM sync_binds WHERE space_id = ?",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_binds
+            (space_id, revision, child_space_id, scope_kind, root_key, charter_digest)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(parent.as_bytes().as_slice())
+    .bind(revision)
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(root.kind.as_str())
+    .bind(root.key.as_str())
+    .bind(charter.hash().as_slice())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let installed = engine.install_charter(conn, ctx, charter).await;
+    sqlx::query("DELETE FROM sync_binds WHERE space_id = ? AND revision = ?")
+        .bind(parent.as_bytes().as_slice())
+        .bind(revision)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    installed.unwrap();
 }
 
 /// A proposal of `entry` for `space` under the test charter, signed by `admin`.
@@ -350,6 +395,60 @@ async fn space_template(vault_id: &str, person: &PersonKeyPair) -> Vec<u8> {
     spaces().entry(key).or_insert(bytes).clone()
 }
 
+/// The state of one installation of the shared vault that [`Replica::restore`] copies.
+#[derive(Clone)]
+struct Prepared {
+    bytes: Vec<u8>,
+    index: usize,
+    ctx: SpaceContext,
+    writer_seed: [u8; 32],
+    certificate: SignedCertificate,
+    reservation: Reservation,
+    device_id: String,
+    device_seed: [u8; 32],
+    now_ms: u64,
+    salt: u64,
+    generation: u32,
+    clones: u32,
+}
+
+/// Replicas each named setup built, kept to restore exact copies.
+static PREPARED: Mutex<BTreeMap<String, Vec<Prepared>>> = Mutex::new(BTreeMap::new());
+
+fn prepared_sets() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<Prepared>>> {
+    PREPARED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The replicas `build` returns, built and checked once per test binary for each `name` and
+/// restored as exact copies afterwards, so tests sharing an expensive setup, such as replicas
+/// that converged their seeded rows, run it once. `build` must give installations of the
+/// shared vault without space keys, and `name` must identify everything `build` does.
+pub(super) async fn prepared(
+    name: &str,
+    build: impl AsyncFnOnce() -> Vec<Replica>,
+) -> Vec<Replica> {
+    let cached = prepared_sets().get(name).cloned();
+    let states = match cached {
+        Some(states) => states,
+        None => {
+            let mut replicas = build().await;
+            let mut states = Vec::with_capacity(replicas.len());
+            for replica in &mut replicas {
+                states.push(replica.prepared().await);
+            }
+            prepared_sets().entry(name.to_owned()).or_insert(states);
+            return replicas;
+        }
+    };
+    let mut replicas = Vec::with_capacity(states.len());
+    for state in &states {
+        replicas.push(Replica::restore(state).await);
+    }
+    replicas
+}
+
 fn writer_seed(salt: u64, replica: usize, generation: u32) -> [u8; 32] {
     let mut seed = [0u8; 32];
     seed[..8].copy_from_slice(&salt.to_le_bytes());
@@ -383,6 +482,8 @@ pub(super) struct Replica {
     generation: u32,
     /// Clones made of this installation, so each draws distinct writers.
     clones: u32,
+    /// Further spaces the installation holds, each with its local writer, see [`Self::enter`].
+    held: Vec<(SpaceContext, Identity)>,
 }
 
 impl Replica {
@@ -437,7 +538,41 @@ impl Replica {
             salt,
             generation: 0,
             clones: 0,
+            held: Vec::new(),
         }
+    }
+
+    /// Adds `ctx` to the spaces the installation holds, written by `identity`.
+    pub(super) fn hold(&mut self, ctx: SpaceContext, identity: Identity) {
+        assert!(
+            !self.spaces().contains(&ctx.space),
+            "replica {} already holds the space",
+            self.index
+        );
+        self.held.push((ctx, identity));
+    }
+
+    /// Every space the installation holds, the one its helpers act in first.
+    pub(super) fn spaces(&self) -> Vec<SpaceId> {
+        std::iter::once(self.ctx.space)
+            .chain(self.held.iter().map(|(ctx, _)| ctx.space))
+            .collect()
+    }
+
+    /// Makes `space`, one the installation holds, the space its helpers act in: they seal,
+    /// store, apply, and serve that space with its local writer until the next call.
+    pub(super) fn enter(&mut self, space: SpaceId) {
+        if self.ctx.space == space {
+            return;
+        }
+        let position = self
+            .held
+            .iter()
+            .position(|(ctx, _)| ctx.space == space)
+            .unwrap_or_else(|| panic!("replica {} does not hold the space", self.index));
+        let (ctx, identity) = &mut self.held[position];
+        std::mem::swap(&mut self.ctx, ctx);
+        std::mem::swap(&mut self.identity, identity);
     }
 
     /// A clone of this installation's database and writer, as a restored backup would be. Its
@@ -469,11 +604,79 @@ impl Replica {
             salt: clone_salt(self.salt, self.clones),
             generation: self.generation,
             clones: 0,
+            held: self
+                .held
+                .iter()
+                .map(|(ctx, identity)| (ctx.clone(), identity.duplicate()))
+                .collect(),
+        }
+    }
+
+    /// The state that restores an exact copy of this installation of the shared vault: the same
+    /// database, writer, reservation, clock, and later writers.
+    async fn prepared(&mut self) -> Prepared {
+        assert!(
+            self.identity.keys.is_none(),
+            "a prepared replica holds no space keys"
+        );
+        assert!(self.held.is_empty(), "a prepared replica holds one space");
+        assert_eq!(
+            self.person.public_key().to_text(),
+            person().public_key().to_text(),
+            "a prepared replica belongs to the shared vault"
+        );
+        Prepared {
+            bytes: self.snapshot().await,
+            index: self.index,
+            ctx: self.ctx.clone(),
+            writer_seed: self.identity.seed,
+            certificate: self.identity.certificate.clone(),
+            reservation: self.identity.reservation.clone(),
+            device_id: self.device_id.clone(),
+            device_seed: self.device_seed,
+            now_ms: self.now_ms,
+            salt: self.salt,
+            generation: self.generation,
+            clones: self.clones,
+        }
+    }
+
+    /// An exact copy of the installation `prepared` describes.
+    async fn restore(prepared: &Prepared) -> Self {
+        Self {
+            index: prepared.index,
+            conn: connection_from(&prepared.bytes).await,
+            engine: test_engine(),
+            ctx: prepared.ctx.clone(),
+            identity: Identity {
+                seed: prepared.writer_seed,
+                key: WriterKeyPair::from_seed(&prepared.writer_seed)
+                    .expect("test writer seed should be valid"),
+                certificate: prepared.certificate.clone(),
+                reservation: prepared.reservation.clone(),
+                keys: None,
+            },
+            device_id: prepared.device_id.clone(),
+            device_seed: prepared.device_seed,
+            person: person(),
+            now_ms: prepared.now_ms,
+            salt: prepared.salt,
+            generation: prepared.generation,
+            clones: prepared.clones,
+            held: Vec::new(),
         }
     }
 
     pub(super) fn writer(&self) -> WriterId {
         self.identity.id()
+    }
+
+    /// Makes this installation device `device` of `holder` at this replica's index, sealing with
+    /// a writer from `seed`, so later rotations keep that device key.
+    pub(super) fn act_as(&mut self, holder: &PersonKeyPair, seed: [u8; 32], device: &str) {
+        self.device_seed = key_seed(holder, DEVICE_PURPOSE, self.index as u64);
+        self.identity = Identity::new(seed, &device_key(holder, self.index), device, None);
+        self.device_id = device.to_owned();
     }
 
     /// Replaces the local writer with a new one, as the app does when its writer stops being
@@ -1357,9 +1560,16 @@ const ENGINE_DUMPED: &[(&str, &[&str])] = &[
     ("sync_rows", &[]),
     ("sync_register_versions", &["value"]),
     ("sync_version_refs", &[]),
+    ("sync_version_assets", &[]),
+    ("sync_key_collisions", &[]),
     ("sync_tombstones", &[]),
     ("sync_auth_selected", &[]),
     ("sync_devices", &[]),
+    ("sync_people", &[]),
+    ("sync_person_access", &[]),
+    ("sync_space_owners", &[]),
+    ("sync_space_closures", &[]),
+    ("sync_narrowing_cutoffs", &[]),
     ("sync_late_changes", &[]),
     ("sync_row_creations", &[]),
 ];
@@ -1457,6 +1667,21 @@ pub(super) async fn sealed_change(
 }
 
 /// A SQL string literal.
+/// The row key `unique` takes when `person_id` creates it, as the domains mint keys of tables
+/// whose keys commit to their creator. The prefix is the text of `unique` before its first `-`,
+/// so `committed("comment-a", id)` reads as the comment `a` of that person.
+pub(super) fn committed(unique: &str, person_id: &str) -> String {
+    let prefix = unique.split_once('-').map_or(unique, |(prefix, _)| prefix);
+    ganbaru_sync_contracts::creator_key(prefix, person_id, unique)
+        .unwrap()
+        .into_string()
+}
+
+/// The person id of the test person who owns the anchor.
+pub(super) fn owner_id() -> String {
+    person().public_key().contact_id()
+}
+
 pub(super) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }

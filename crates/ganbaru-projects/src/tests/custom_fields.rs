@@ -129,8 +129,7 @@ fn custom_field_value_rejects_fields_from_another_project() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-b', 'group-a', 'Project B', 'lucide:folder', 'a2')",
+            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         )
         .execute(&pool)
         .await
@@ -150,6 +149,7 @@ fn custom_field_value_rejects_fields_from_another_project() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
+            person_id: None,
             option_ids: Vec::new(),
         };
         let mut tx = pool.begin().await.unwrap();
@@ -191,6 +191,7 @@ fn custom_field_value_rejects_options_from_another_field() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
+            person_id: None,
             option_ids: vec!["option-b".to_string()],
         };
         let mut tx = pool.begin().await.unwrap();
@@ -223,6 +224,7 @@ fn custom_field_value_records_task_history() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
+            person_id: None,
             option_ids: Vec::new(),
         };
         let mut tx = pool.begin().await.unwrap();

@@ -9,9 +9,7 @@
 use std::fmt;
 
 use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
-use ganbaru_working_folders::{
-    UtcTimestamp, managed_folder_project, managed_project_relative_path,
-};
+use ganbaru_working_folders::{UtcTimestamp, managed_folder_name, managed_folder_project};
 use sqlx::SqliteConnection;
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
@@ -20,12 +18,12 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
-    ADAPTER, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN, EMOJIS_TABLE,
-    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PRIORITIES_TABLE,
-    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE,
-    VIEW_PREFERENCES_TABLE, change_event_group, dependency_group, emoji_group, field_group,
-    folder_group, group_group, priority_group, project_group, section_group, status_group,
-    tag_link_group, task_group, value_group, view_preference_group,
+    ADAPTER, ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN,
+    EMOJIS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES,
+    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+    VALUES_TABLE, VIEW_PREFERENCES_TABLE, assignee_group, change_event_group, dependency_group,
+    emoji_group, field_group, folder_group, group_group, priority_group, project_group,
+    section_group, status_group, tag_link_group, task_group, value_group, view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -173,7 +171,7 @@ const FIELD_ICON_PREFIX: &str = "lucide:";
 
 /// Values the schema allows for each enumerated Projects column.
 mod allowed {
-    pub const PROJECT_STATUSES: &[&str] = &["active", "hidden", "archived"];
+    pub const PROJECT_STATUSES: &[&str] = &["active", "archived"];
     pub const EVENT_TIME_MODES: &[&str] = &["timed", "all_day"];
     pub const POMODORO_MODES: &[&str] = &["none", "preset", "custom"];
     pub const POMODORO_PRESETS: &[&str] = &["adaptive", "creative", "balanced", "deep", "extended"];
@@ -388,10 +386,7 @@ fn validate_pomodoro_defaults(value: &Value) -> Result<(), AdapterError> {
 }
 
 fn validate_project(group: GroupId, value: &Value) -> Result<(), AdapterError> {
-    if group == project_group::GROUP {
-        let [group] = fields(value, "project group")?;
-        required(group, "project group")
-    } else if group == project_group::ICON {
+    if group == project_group::ICON {
         icon_asset(value, "project icon").map(|_| ())
     } else if group == project_group::STATUS {
         let [status] = fields(value, "project status")?;
@@ -427,10 +422,12 @@ fn validate_project(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     }
 }
 
-/// A managed folder stores the one path its project owns. Every device binds a managed folder only
-/// at that path, so admitting another would leave the row unusable on all of them.
-fn is_project_managed_path(project: &str, path: &str) -> bool {
-    managed_project_relative_path(project).is_ok_and(|expected| expected == path)
+/// A managed folder stores the folder name its creating device chose, as one portable folder name
+/// directly inside `projects/`. Each device keeps its own claim of where the folder lives, so the
+/// name is a preference; admitting a path of another shape would hand every device a name that
+/// cannot name a folder there.
+fn is_managed_folder_path(path: &str) -> bool {
+    managed_folder_name(path).is_some()
 }
 
 /// A working folder timestamp every reader of the row can parse. Reads parse these columns as
@@ -451,8 +448,8 @@ fn validate_folder(group: GroupId, value: &Value) -> Result<(), AdapterError> {
         one_of(kind, allowed::FOLDER_KINDS, "project folder kind")?;
         folder_timestamp(created_at, "project folder creation time")?;
         match (project, kind, path) {
-            (Field::Text(project), Field::Text(kind), Field::Text(path))
-                if kind == MANAGED_FOLDER_KIND && is_project_managed_path(project, path) =>
+            (Field::Text(_), Field::Text(kind), Field::Text(path))
+                if kind == MANAGED_FOLDER_KIND && is_managed_folder_path(path) =>
             {
                 Ok(())
             }
@@ -533,6 +530,30 @@ fn forced_folder_groups(
     Ok(vec![(folder_group::ARCHIVED, unarchived)])
 }
 
+/// A status category from the allowed set, terminal exactly when it is done, as the table CHECK.
+fn validate_status_kind(value: &Value) -> Result<(), AdapterError> {
+    let [category, terminal] = fields(value, "project status kind")?;
+    one_of(
+        category,
+        allowed::STATUS_CATEGORIES,
+        "project status category",
+    )?;
+    let done = matches!(category, Field::Text(text) if text == "done");
+    match terminal {
+        Field::Integer(flag) if *flag == i64::from(done) => Ok(()),
+        _ => Err(AdapterError("project status terminal flag")),
+    }
+}
+
+/// A section is hidden or archived, never both, as the table CHECK.
+fn validate_section_lifecycle(value: &Value) -> Result<(), AdapterError> {
+    let [hidden_at, archived_at] = fields(value, "project section lifecycle")?;
+    match (hidden_at, archived_at) {
+        (Field::Null, _) | (_, Field::Null) => Ok(()),
+        _ => Err(AdapterError("project section lifecycle")),
+    }
+}
+
 fn validate_task(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == task_group::SECTION_PLACE {
         let [section, _] = fields(value, "project task section")?;
@@ -550,6 +571,15 @@ fn validate_task(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     }
 }
 
+/// A person id field is null or a contact id.
+fn optional_person_id(field: &Field, what: &'static str) -> Result<(), AdapterError> {
+    match field {
+        Field::Null => Ok(()),
+        Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
+        _ => Err(AdapterError(what)),
+    }
+}
+
 /// A custom field value holds at most one scalar kind.
 fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == value_group::IDENTITY {
@@ -558,18 +588,19 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
     if group != value_group::VALUE {
         return Ok(());
     }
-    let [text, number, date, checkbox, Field::Blob(options)] =
+    let [text, number, date, checkbox, person, Field::Blob(options)] =
         fields(value, "project custom field value")?
     else {
         return Err(AdapterError("project custom field value"));
     };
-    let present = [text, number, date, checkbox]
+    let present = [text, number, date, checkbox, person]
         .iter()
         .filter(|field| !matches!(field, Field::Null))
         .count();
     if present > 1 {
         return Err(AdapterError("project custom field value"));
     }
+    optional_person_id(person, "project custom field person")?;
     match checkbox {
         Field::Null | Field::Integer(0 | 1) => {}
         _ => return Err(AdapterError("project custom field checkbox")),
@@ -666,13 +697,9 @@ impl DomainAdapter for ProjectsAdapter {
             }
             PROJECTS_TABLE => validate_project(group, value),
             FOLDERS_TABLE => validate_folder(group, value),
-            STATUSES_TABLE if group == status_group::CATEGORY => {
-                let [category] = fields(value, "project status category")?;
-                one_of(
-                    category,
-                    allowed::STATUS_CATEGORIES,
-                    "project status category",
-                )
+            STATUSES_TABLE if group == status_group::KIND => validate_status_kind(value),
+            SECTIONS_TABLE if group == section_group::LIFECYCLE => {
+                validate_section_lifecycle(value)
             }
             PRIORITIES_TABLE if group == priority_group::IDENTITY => {
                 required_identity(value, "project priority identity")
@@ -717,15 +744,23 @@ impl DomainAdapter for ProjectsAdapter {
             },
             VALUES_TABLE => validate_field_value(group, value),
             CHANGE_EVENTS_TABLE if group == change_event_group::CREATED => {
-                let [task, event_type, ..] = value.fields() else {
-                    return Err(AdapterError("project task change event"));
-                };
+                let [task, event_type, _, _, _, _, actor, _] =
+                    fields(value, "project task change event")?;
                 required(task, "project task change event task")?;
                 one_of(
                     event_type,
                     allowed::CHANGE_EVENT_TYPES,
                     "project task change event type",
-                )
+                )?;
+                optional_person_id(actor, "project task change event actor")
+            }
+            ASSIGNEES_TABLE if group == assignee_group::IDENTITY => {
+                let [task, person] = fields(value, "project task assignee")?;
+                required(task, "project task assignee task")?;
+                match person {
+                    Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
+                    _ => Err(AdapterError("project task assignee person")),
+                }
             }
             VIEW_PREFERENCES_TABLE if group == view_preference_group::IDENTITY => {
                 required_identity(value, "project view preference identity")
@@ -966,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_folder_path_must_match_its_project() {
+    fn managed_folder_path_must_name_one_portable_folder() {
         let adapter = ProjectsAdapter;
         let admits = |project: &str, kind: &str, path: Field| {
             let created = value(vec![
@@ -981,36 +1016,46 @@ mod tests {
                 .is_ok()
         };
 
-        assert!(admits("project", "managed", text("projects/project")));
-        assert!(admits("a..b", "managed", text("projects/a..b")));
+        for named in [
+            "projects/project",
+            "projects/Thesis",
+            "projects/Año nuevo 2",
+            "projects/a..b",
+        ] {
+            assert!(admits("project", "managed", text(named)), "{named}");
+        }
         assert!(admits("project", "external", Field::Null));
-        for unbound in [
+        assert!(!admits("project", "managed", Field::Null));
+        assert!(!admits("project", "external", text("projects/project")));
+        for unusable in [
             "",
             "x",
             "..",
             "project",
-            "projects/other",
+            "projects",
+            "projects/",
             "projects/project/nested",
             "projects/project/",
             "./projects/project",
             "/projects/project",
             "projects/../project",
+            "projects/..",
             "projects\\project",
+            "projects/project:one",
+            "projects/CON",
+            "projects/trailing.",
+            "projects/ leading",
+            "projects/right\u{202E}left",
+            "assets/project",
         ] {
-            assert!(!admits("project", "managed", text(unbound)), "{unbound}");
+            assert!(!admits("project", "managed", text(unusable)), "{unusable}");
         }
-        assert!(!admits("a/b", "managed", text("projects/a/b")));
-        for hidden in [".opencode", ".grok"] {
+        for hidden in [".opencode", ".grok", ".git"] {
             assert!(
-                !admits(hidden, "managed", text(&format!("projects/{hidden}"))),
+                !admits("project", "managed", text(&format!("projects/{hidden}"))),
                 "{hidden}"
             );
         }
-        assert!(!admits(
-            "project:one",
-            "managed",
-            text("projects/project:one")
-        ));
     }
 
     #[test]
@@ -1175,6 +1220,7 @@ mod tests {
             Field::Null,
             Field::Null,
             Field::Null,
+            Field::Null,
             blob.clone(),
         ]);
         assert!(
@@ -1187,11 +1233,73 @@ mod tests {
             Field::Integer(3),
             Field::Null,
             Field::Null,
+            Field::Null,
             blob,
         ]);
         assert!(
             adapter
                 .validate(VALUES_TABLE, value_group::VALUE, &double)
+                .is_err()
+        );
+    }
+
+    const PERSON: &str = "person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    #[test]
+    fn task_assignees_name_a_person_id() {
+        let adapter = ProjectsAdapter;
+        let assignee = |person: Field| value(vec![text("task-a"), person]);
+        assert!(
+            adapter
+                .validate(
+                    ASSIGNEES_TABLE,
+                    assignee_group::IDENTITY,
+                    &assignee(text(PERSON))
+                )
+                .is_ok()
+        );
+        for bad in [text("not-a-person"), Field::Null] {
+            assert!(
+                adapter
+                    .validate(ASSIGNEES_TABLE, assignee_group::IDENTITY, &assignee(bad))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn change_event_actors_are_null_or_person_ids() {
+        let adapter = ProjectsAdapter;
+        let event = |actor: Field| {
+            value(vec![
+                text("task-a"),
+                text("created"),
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                actor,
+                text("2026-01-01T00:00:00.000Z"),
+            ])
+        };
+        for good in [Field::Null, text(PERSON)] {
+            assert!(
+                adapter
+                    .validate(
+                        CHANGE_EVENTS_TABLE,
+                        change_event_group::CREATED,
+                        &event(good)
+                    )
+                    .is_ok()
+            );
+        }
+        assert!(
+            adapter
+                .validate(
+                    CHANGE_EVENTS_TABLE,
+                    change_event_group::CREATED,
+                    &event(text("someone"))
+                )
                 .is_err()
         );
     }
@@ -1351,6 +1459,59 @@ mod tests {
         assert!(
             adapter
                 .validate(DEPENDENCIES_TABLE, dependency_group::IDENTITY, &edge)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn status_kind_mirrors_the_table_check() {
+        let adapter = ProjectsAdapter;
+        let kind =
+            |category: &str, terminal: i64| value(vec![text(category), Field::Integer(terminal)]);
+        for valid in [
+            kind("not_started", 0),
+            kind("active", 0),
+            kind("blocked", 0),
+            kind("done", 1),
+        ] {
+            adapter
+                .validate(STATUSES_TABLE, status_group::KIND, &valid)
+                .unwrap();
+        }
+        for invalid in [
+            kind("done", 0),
+            kind("blocked", 1),
+            kind("active", 1),
+            kind("done", 2),
+            kind("finished", 1),
+            value(vec![text("done"), Field::Null]),
+        ] {
+            assert!(
+                adapter
+                    .validate(STATUSES_TABLE, status_group::KIND, &invalid)
+                    .is_err(),
+                "{invalid:?} should be held invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn section_lifecycle_mirrors_the_table_check() {
+        let adapter = ProjectsAdapter;
+        let at = || text("2026-11-22T00:00:00.000Z");
+        for valid in [
+            value(vec![Field::Null, Field::Null]),
+            value(vec![at(), Field::Null]),
+            value(vec![Field::Null, at()]),
+        ] {
+            adapter
+                .validate(SECTIONS_TABLE, section_group::LIFECYCLE, &valid)
+                .unwrap();
+        }
+        let both = value(vec![at(), at()]);
+        assert!(
+            adapter
+                .validate(SECTIONS_TABLE, section_group::LIFECYCLE, &both)
                 .is_err()
         );
     }

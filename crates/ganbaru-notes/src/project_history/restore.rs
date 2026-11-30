@@ -668,6 +668,7 @@ mod tests {
         ganbaru_db::test_support::apply_migrated_template(&pool)
             .await
             .unwrap();
+        crate::local_user::seed_person_identity(&pool).await;
         pool
     }
 
@@ -712,8 +713,8 @@ mod tests {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key)
-                 VALUES (?, 'folder-history', 'Folder history', 'a1')",
+                "INSERT INTO projects (id, name)
+                 VALUES (?, 'Folder history')",
             )
             .bind(PROJECT_ID)
             .execute(&pool)
@@ -837,8 +838,8 @@ mod tests {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, order_key)
-                 VALUES (?, 'synced-history', 'Synced history', 'a1')",
+                "INSERT INTO projects (id, name)
+                 VALUES (?, 'Synced history')",
             )
             .bind(PROJECT_ID)
             .execute(&pool)
@@ -891,7 +892,15 @@ mod tests {
                 (ALIASES_TABLE, DELETED_ALIAS_ID),
             ] {
                 sqlx::query(
-                    "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')",
+                    "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+                     VALUES (zeroblob(16), 'vault', 0)",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'live')",
                 )
                 .bind(i64::from(table.0))
                 .bind(id)

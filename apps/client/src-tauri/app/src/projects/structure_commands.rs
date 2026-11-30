@@ -1,5 +1,5 @@
-#[cfg(desktop)]
-use ganbaru_chat::repository::project_files;
+use ganbaru_projects::lifecycle::{self, SectionLifecycleChange};
+use ganbaru_projects::shared_writes::SharedWrite;
 use ganbaru_projects::structure_commands;
 use ganbaru_projects::{
     GroupProjectReorder, ProjectGroupCreate, ProjectGroupReorder, ProjectGroupUpdate,
@@ -7,13 +7,12 @@ use ganbaru_projects::{
     ProjectStatusCreate, ProjectStatusUpdate, ProjectTagCreate, ProjectTagUpdate,
     ProjectsMutationRows,
 };
-#[cfg(desktop)]
-use sqlx::SqlitePool;
-#[cfg(desktop)]
-use std::path::Path;
+use ganbaru_sync::manifest::vault::projects::{
+    PRIORITIES_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TAGS_TABLE,
+};
 use tauri::{AppHandle, Runtime};
 
-use crate::chat::sync::RevocationWake;
+use super::guard;
 use crate::db::connect_sqlite;
 use crate::vault;
 
@@ -39,7 +38,7 @@ pub async fn projects_update_group<R: Runtime>(
     structure_commands::update_group(&pool, &vault_root, group).await
 }
 
-/// Deletes a group with its projects. The deletion cascades into Notes rows.
+/// Deletes a group. Its projects stay with everything they own and move outside every group.
 #[tauri::command]
 pub async fn projects_delete_group<R: Runtime>(
     app: AppHandle<R>,
@@ -47,55 +46,8 @@ pub async fn projects_delete_group<R: Runtime>(
     group_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
-    let vault_root = vault::active_writable_vault_path(&app)?;
-    #[cfg(mobile)]
-    let _ = vault_root;
-    #[cfg(desktop)]
-    let chat_files = {
-        let project_ids = structure_commands::group_project_ids(&pool, &group_id).await?;
-        project_files::managed_file_paths_of_projects(&pool, &project_ids)
-            .await
-            .map_err(|error| format!("list Chat files of deleted projects: {}", error.message))?
-    };
-    let mutation = delete_group_and_wake(&pool, group_id, &app).await?;
-    #[cfg(desktop)]
-    remove_deleted_project_chat_files(&pool, &vault_root, &chat_files).await;
-    Ok(mutation)
-}
-
-/// Deletes a group with its projects, then wakes the access revocation drain: the cascade
-/// removes the projects' Chat conversations with the authorizations and runs that targeted
-/// them, so only the drain's orphaned run sweep can stop those runs.
-pub(crate) async fn delete_group_and_wake(
-    pool: &sqlx::SqlitePool,
-    group_id: String,
-    wake: &impl RevocationWake,
-) -> Result<ProjectsMutationRows, String> {
-    let mutation = structure_commands::delete_group(pool, group_id).await?;
-    wake.wake_revocation_drain();
-    Ok(mutation)
-}
-
-/// Removes the managed Chat files of deleted projects. The group deletion has already
-/// committed, so a file that cannot be removed is reported and left for manual cleanup
-/// instead of failing the command. Mobile builds have no Chat repository, so files a vault
-/// carried to a phone stay until a desktop owner deletes them.
-#[cfg(desktop)]
-async fn remove_deleted_project_chat_files(pool: &SqlitePool, vault_root: &Path, paths: &[String]) {
-    match project_files::remove_unreferenced_managed_files(pool, vault_root, paths).await {
-        Ok(failures) => {
-            for failure in failures {
-                eprintln!(
-                    "Could not remove Chat file {} of a deleted project: {}",
-                    failure.managed_relative_path, failure.reason
-                );
-            }
-        }
-        Err(error) => eprintln!(
-            "Could not check Chat files of deleted projects: {}",
-            error.message
-        ),
-    }
+    vault::active_writable_vault_path(&app)?;
+    structure_commands::delete_group(&pool, group_id).await
 }
 
 #[tauri::command]
@@ -116,6 +68,7 @@ pub async fn projects_create_section<R: Runtime>(
     section: ProjectSectionCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &section).await?;
     structure_commands::create_section(&pool, section).await
 }
 
@@ -126,7 +79,20 @@ pub async fn projects_update_section<R: Runtime>(
     section: ProjectSectionUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &section).await?;
     structure_commands::update_section(&pool, section).await
+}
+
+/// Hides, archives, or restores a section, refused when it left the state the caller read.
+#[tauri::command]
+pub async fn projects_set_section_lifecycle<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    change: SectionLifecycleChange,
+) -> Result<ProjectsMutationRows, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    guard::require_row(&pool, SECTIONS_TABLE, &change.section_id).await?;
+    lifecycle::set_section_lifecycle(&pool, change).await
 }
 
 #[tauri::command]
@@ -136,6 +102,7 @@ pub async fn projects_create_status<R: Runtime>(
     status: ProjectStatusCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &status).await?;
     structure_commands::create_status(&pool, status).await
 }
 
@@ -146,6 +113,7 @@ pub async fn projects_update_status<R: Runtime>(
     status: ProjectStatusUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &status).await?;
     structure_commands::update_status(&pool, status).await
 }
 
@@ -156,6 +124,7 @@ pub async fn projects_delete_status<R: Runtime>(
     status_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_row(&pool, STATUSES_TABLE, &status_id).await?;
     structure_commands::delete_status(&pool, status_id).await
 }
 
@@ -166,6 +135,7 @@ pub async fn projects_create_priority<R: Runtime>(
     priority: ProjectPriorityCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &priority).await?;
     structure_commands::create_priority(&pool, priority).await
 }
 
@@ -176,6 +146,7 @@ pub async fn projects_update_priority<R: Runtime>(
     priority: ProjectPriorityUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &priority).await?;
     structure_commands::update_priority(&pool, priority).await
 }
 
@@ -187,6 +158,7 @@ pub async fn projects_delete_priority<R: Runtime>(
     priority_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_in_project(&pool, PRIORITIES_TABLE, &project_id).await?;
     structure_commands::delete_priority(&pool, project_id, priority_id).await
 }
 
@@ -197,6 +169,7 @@ pub async fn projects_create_tag<R: Runtime>(
     tag: ProjectTagCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &tag).await?;
     structure_commands::create_tag(&pool, tag).await
 }
 
@@ -207,6 +180,7 @@ pub async fn projects_update_tag<R: Runtime>(
     tag: ProjectTagUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require_request(&pool, &tag).await?;
     structure_commands::update_tag(&pool, tag).await
 }
 
@@ -217,6 +191,14 @@ pub async fn projects_delete_tag<R: Runtime>(
     tag_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
+    guard::require(
+        &pool,
+        &[
+            SharedWrite::row(TAGS_TABLE, &tag_id),
+            SharedWrite::under(TAG_LINKS_TABLE, TAGS_TABLE, &tag_id),
+        ],
+    )
+    .await?;
     structure_commands::delete_tag(&pool, tag_id).await
 }
 

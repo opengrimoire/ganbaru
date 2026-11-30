@@ -29,6 +29,7 @@ pub struct ExactAlarmStatus {
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundExecutionStatus {
     pub manufacturer: String,
+    pub app_label: String,
     pub autostart_settings_available: bool,
     pub background_restricted: bool,
     pub battery_optimization_exempt: bool,
@@ -52,6 +53,15 @@ pub struct NativeFocusLifecycle {
     pub foreground: bool,
     pub observed_at_ms: i64,
     pub elapsed_realtime_ms: i64,
+}
+
+/// An action the user pressed on the Android ongoing Focus notification, bound to the run and phase it displayed.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeFocusNotificationAction {
+    pub action: String,
+    pub run_id: String,
+    pub phase_id: String,
 }
 
 #[derive(Serialize)]
@@ -185,6 +195,17 @@ impl<R: Runtime> MobileNotifications<R> {
         self.0
             .run_mobile_plugin("attachFocusLifecycle", Request { channel })
             .map_err(|error| format!("Attach Android Focus lifecycle observation: {error}"))
+    }
+
+    /// Attach the callback that receives ongoing Focus notification actions. Rust revalidates each action.
+    pub fn attach_focus_actions(&self, channel: tauri::ipc::Channel) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct Request {
+            channel: tauri::ipc::Channel,
+        }
+        self.0
+            .run_mobile_plugin("attachFocusActions", Request { channel })
+            .map_err(|error| format!("Attach Android Focus notification actions: {error}"))
     }
 
     /// Resolve historical local dates and hours using Android's current device zone.

@@ -19,6 +19,7 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskAssignee,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -81,10 +82,10 @@ export function createProjectStoreSelectors(
     subtasksForTaskIncludingArchived(parentTaskId: string | null | undefined): ProjectTask[] {
       return projectSnapshot.subtasksForTaskIncludingArchived(readSnapshot(), parentTaskId);
     },
-    projectsForGroup(groupId: string): Project[] {
+    projectsForGroup(groupId: string | null): Project[] {
       return projectSnapshot.projectsForGroup(readSnapshot(), groupId);
     },
-    projectsForGroupIncludingInactive(groupId: string): Project[] {
+    projectsForGroupIncludingInactive(groupId: string | null): Project[] {
       return projectSnapshot.projectsForGroupIncludingInactive(readSnapshot(), groupId);
     },
     visibleGroups(): ProjectGroup[] {
@@ -134,6 +135,10 @@ export function createProjectStoreSelectors(
     },
     taskTagLinksForTask(taskId: string | null | undefined): ProjectTaskTagLink[] {
       return projectSnapshot.taskTagLinksForTask(readSnapshot(), taskId);
+    },
+    /** The people assigned to `taskId`, in the order they were assigned. */
+    taskAssigneesForTask(taskId: string | null | undefined): ProjectTaskAssignee[] {
+      return projectSnapshot.taskAssigneesForTask(readSnapshot(), taskId);
     },
     tagsForTask(taskId: string | null | undefined): ProjectTag[] {
       return projectSnapshot.tagsForTask(readSnapshot(), taskId);

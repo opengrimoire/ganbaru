@@ -224,6 +224,57 @@ fn page_breadcrumb_resolves_unloaded_ancestor_rows() {
 }
 
 #[test]
+fn page_breadcrumb_stops_at_a_shared_root_held_without_its_parent() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        for (id, title, parent, block) in [
+            (PAGE_A, "Outside", workspace_parent(), BLOCK_A),
+            (PAGE_B, "Shared root", page_parent(PAGE_A), BLOCK_B),
+            (PAGE_C, "Leaf", page_parent(PAGE_B), BLOCK_C),
+        ] {
+            writes::create_page(
+                &pool,
+                NotePageCreate {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    parent,
+                    folder_id: None,
+                    project_id: None,
+                    first_block_id: block.to_string(),
+                    after_block_id: None,
+                    properties: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query("INSERT INTO collab_shells (root_id, root_kind) VALUES (?, 'notes_page')")
+            .bind(PAGE_B)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let breadcrumb =
+            serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_C).await.unwrap()).unwrap();
+        let ids: Vec<&str> = breadcrumb
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|crumb| crumb["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [PAGE_B, PAGE_C]);
+
+        let opened = serde_json::to_value(reads::open_page(&pool, PAGE_C).await.unwrap()).unwrap();
+        assert_eq!(opened["breadcrumb"].as_array().unwrap().len(), 2);
+        assert_eq!(opened["breadcrumb"][0]["id"], PAGE_B);
+
+        let root =
+            serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_B).await.unwrap()).unwrap();
+        assert_eq!(root.as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn page_breadcrumb_marks_unavailable_ancestors() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
@@ -277,7 +328,7 @@ fn page_breadcrumb_marks_unavailable_ancestors() {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("UPDATE notes_pages SET in_trash = 1 WHERE id = ?")
+        sqlx::query("UPDATE notes_pages SET in_trash = 1, trashed_time = '2026-01-01T00:00:00.000Z' WHERE id = ?")
             .bind(PAGE_B)
             .execute(&pool)
             .await
@@ -340,7 +391,7 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, order_key) VALUES ('project', 'group', 'Project', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -388,7 +439,15 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
             reads::page_location(&pool, PAGE_A).await.unwrap(),
             ["Group", "Project", "Folder", "Root"]
         );
-        sqlx::query("UPDATE notes_pages SET in_trash = 1 WHERE id = ?")
+        sqlx::query("UPDATE collab_placements SET group_id = NULL WHERE id = 'project'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            reads::page_location(&pool, PAGE_A).await.unwrap(),
+            ["Project", "Folder", "Root"]
+        );
+        sqlx::query("UPDATE notes_pages SET in_trash = 1, trashed_time = '2026-01-01T00:00:00.000Z' WHERE id = ?")
             .bind(PAGE_C)
             .execute(&pool)
             .await
@@ -411,19 +470,32 @@ fn page_project_group_lists_the_page_project_and_its_active_peers() {
                 .unwrap();
         }
         for (id, group, status, order_key) in [
-            ("own", "group", "hidden", "a2"),
-            ("peer", "group", "active", "a1"),
-            ("archived-peer", "group", "archived", "a0"),
-            ("elsewhere", "other-group", "active", "a0"),
+            ("own", Some("group"), "hidden", "a2"),
+            ("peer", Some("group"), "active", "a1"),
+            ("archived-peer", Some("group"), "archived", "a0"),
+            ("elsewhere", Some("other-group"), "active", "a0"),
+            ("loose", None, "active", "a1"),
+            ("loose-peer", None, "active", "a0"),
         ] {
+            let archived = if status == "archived" {
+                "archived"
+            } else {
+                "active"
+            };
+            sqlx::query("INSERT INTO projects (id, name, status) VALUES (?, ?, ?)")
+                .bind(id)
+                .bind(id)
+                .bind(archived)
+                .execute(&pool)
+                .await
+                .unwrap();
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, status, order_key) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO collab_placements (id, group_id, order_key, hidden) VALUES (?, ?, ?, ?)",
             )
             .bind(id)
             .bind(group)
-            .bind(id)
-            .bind(status)
             .bind(order_key)
+            .bind(i64::from(status == "hidden"))
             .execute(&pool)
             .await
             .unwrap();
@@ -466,6 +538,17 @@ fn page_project_group_lists_the_page_project_and_its_active_peers() {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+        sqlx::query("UPDATE notes_pages SET project_id = 'loose' WHERE id = ?")
+            .bind(PAGE_C)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            reads::page_project_group_project_ids(&pool, PAGE_C)
+                .await
+                .unwrap(),
+            ["loose"]
         );
         assert!(
             reads::page_project_group_project_ids(&pool, "not-a-page")

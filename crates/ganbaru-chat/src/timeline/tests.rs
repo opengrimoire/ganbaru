@@ -20,6 +20,9 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    ganbaru_db::test_support::seed_test_local_person(&pool)
+        .await
+        .unwrap();
     pool
 }
 
@@ -28,8 +31,7 @@ async fn migrated_pool() -> SqlitePool {
 async fn seed_channel(pool: &SqlitePool) -> String {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-timeline', 'Timeline', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('{PROJECT_ID}', 'group-timeline', 'Timeline', 'a0');"
+         INSERT INTO projects (id, name) VALUES ('{PROJECT_ID}', 'Timeline'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('{PROJECT_ID}', 'group-timeline', 'a0');"
     )))
     .execute(pool)
     .await
@@ -48,7 +50,7 @@ async fn seed_channel(pool: &SqlitePool) -> String {
         "INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
          VALUES ('item:root', '{conversation}', 'message', 'c000', '{NOW}');
          INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
-         VALUES ('item:root', 'participant:local-owner', '{NOW}');
+         VALUES ('item:root', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', '{NOW}');
          INSERT INTO chat_reply_threads
             (id, conversation_id, root_item_id, last_activity_at, created_at, updated_at)
          VALUES ('reply:timeline', '{conversation}', 'item:root', '{NOW}', '{NOW}', '{NOW}');"
@@ -134,6 +136,63 @@ async fn next_order_key_follows_its_own_scope_and_breaks_equal_key_ties_by_id() 
     .await
     .unwrap();
     assert_eq!(root_order, ["item:root", "item:a", "item:b"]);
+}
+
+#[tokio::test]
+async fn placing_an_item_at_its_scope_end_moves_it_after_every_other_item_of_that_scope_only() {
+    let pool = migrated_pool().await;
+    let conversation = seed_channel(&pool).await;
+    let thread = Some("reply:timeline");
+    insert_item(&pool, "item:waiting", &conversation, thread, "c001").await;
+    insert_item(&pool, "item:agent", &conversation, thread, "c002").await;
+    insert_item(&pool, "item:tied", &conversation, thread, "c002").await;
+    insert_item(&pool, "item:root-later", &conversation, None, "c009").await;
+    let entered = "2026-10-27T09:05:00.000Z";
+
+    let mut connection = pool.acquire().await.unwrap();
+    assert!(
+        place_item_at_scope_end(&mut connection, "item:waiting", entered)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !place_item_at_scope_end(&mut connection, "item:missing", entered)
+            .await
+            .unwrap()
+    );
+    let moved: (String, String) = sqlx::query_as(
+        "SELECT order_key, created_at FROM chat_conversation_items WHERE id = 'item:waiting'",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(
+        moved,
+        (order_key_after(Some("c002")).unwrap(), entered.to_owned())
+    );
+
+    // An item that is already last keeps its key and only records when it entered.
+    let later = "2026-10-27T09:06:00.000Z";
+    place_item_at_scope_end(&mut connection, "item:waiting", later)
+        .await
+        .unwrap();
+    let kept: (String, String) = sqlx::query_as(
+        "SELECT order_key, created_at FROM chat_conversation_items WHERE id = 'item:waiting'",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(kept, (moved.0, later.to_owned()));
+    drop(connection);
+
+    let thread_order: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM chat_conversation_items
+             WHERE reply_thread_id = 'reply:timeline' ORDER BY order_key, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(thread_order, ["item:agent", "item:tied", "item:waiting"]);
 }
 
 #[tokio::test]

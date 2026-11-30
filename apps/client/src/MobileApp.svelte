@@ -6,6 +6,7 @@
   import MobileNavigation from "$lib/components/mobile/MobileNavigation.svelte";
   import MobileTopBar from "$lib/components/mobile/MobileTopBar.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
@@ -15,6 +16,8 @@
     resolveMobileBackAction,
   } from "$lib/mobile/back";
   import {
+    MOBILE_MUSIC_PANEL_MAX_WIDTH,
+    mobileMusicPlayerPanelHeight,
     mobileNavigationPresentation,
     type MobileNavigationPresentation,
     mobileTopBarPanelGeometry,
@@ -38,7 +41,7 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
-  import { getViewport } from "$lib/stores/viewport.svelte";
+  import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
@@ -80,7 +83,8 @@
   const calendars = getCalendars();
   const pomodoro = getPomodoro();
   const mobileBackStack = getMobileBackStack();
-  getZoom().reapply();
+  const zoom = getZoom();
+  zoom.reapply();
   const localization = getLocalization();
   const { t } = localization;
   const androidSystemBackAvailable = platformHasCapability(
@@ -88,9 +92,6 @@
     "system.android-back",
   );
   const musicAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "view.music");
-  const mobileMusicPlayerChromeHeight = 132;
-  const mobileMusicMediaHeightRatio = 9 / 16;
-  const mobileMusicStackedMediaShare = 0.65;
 
   let showPomodoro = $state(false);
   let identitySlotElement = $state<HTMLElement | null>(null);
@@ -155,7 +156,7 @@
     mobileNavigationPresentation(viewport.layoutWidth),
   );
   const useNavigationRail = $derived(navigationPresentation === "rail");
-  const bottomNavigationVisible = $derived(!useNavigationRail && !viewport.keyboardOpen);
+  const bottomNavigationVisible = $derived(!useNavigationRail && !viewport.bottomChromeCovered);
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
   const modalOpen = $derived(
@@ -308,15 +309,13 @@
     );
     musicPanelStyle = utilityPanelStyle(
       "[data-mobile-music-trigger]",
-      1000,
-      (panelWidth) => mobileMusicPlayerChromeHeight
-        + panelWidth * mobileMusicMediaHeightRatio,
+      MOBILE_MUSIC_PANEL_MAX_WIDTH,
+      (panelWidth) => mobileMusicPlayerPanelHeight(panelWidth),
     );
     musicPlaylistPanelStyle = utilityPanelStyle(
       "[data-mobile-music-trigger]",
-      1000,
-      (panelWidth) => mobileMusicPlayerChromeHeight
-        + (panelWidth * mobileMusicMediaHeightRatio) / mobileMusicStackedMediaShare,
+      MOBILE_MUSIC_PANEL_MAX_WIDTH,
+      (panelWidth) => mobileMusicPlayerPanelHeight(panelWidth, true),
     );
   }
 
@@ -755,14 +754,18 @@
     }
   }
 
-  // Once the keyboard opens or grows, keep the caret above it after the WebView finishes its own focus scrolling.
+  // The surface holding the caret shrinks on every frame of the keyboard slide, so the caret is kept above the
+  // keyboard on the same frame.
   $effect(() => {
     if (!viewport.keyboardOpen) return;
-    void viewport.height;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => revealFocusedTextEntry());
-    });
-    return () => cancelAnimationFrame(frame);
+    revealFocusedTextEntry(document, viewport.visibleBottom);
+  });
+
+  // The keyboard slides over the bottom tab bar before the page follows it, so content never drops below the bar.
+  $effect(() => {
+    const declared = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mobile-bottom-nav-h"));
+    setKeyboardBottomChrome(useNavigationRail || !Number.isFinite(declared) ? 0 : declared * zoom.level);
+    return () => setKeyboardBottomChrome(0);
   });
 
   $effect(() => {
@@ -962,8 +965,8 @@
       <Notice
         layout="fill"
         class="text-sm"
-        title={t("common.viewLoadFailed", title)}
-        message={failure.message}
+        message={t("common.viewLoadFailed", title)}
+        copy={failure.message}
         onRetry={() => retryDeferredSurface(surface)}
         onDismiss={onClose ?? undefined}
       />
@@ -980,7 +983,7 @@
 <div
   class="mobile-app-shell mobile-viewport-height flex w-screen flex-col overflow-hidden text-foreground"
   data-size-class={viewport.sizeClass}
-  style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc(100vh * var(--mobile-interface-scale-inverse, 1)); height: calc(100dvh * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
+  style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc((100vh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); height: calc((100dvh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
 >
   {#if !backendReady && !loadError}
     <section
@@ -1041,8 +1044,8 @@
             <Notice
               layout="fill"
               class="text-sm"
-              title={t("common.viewLoadFailed", currentTitle)}
-              message={loadError.message}
+              message={t("common.viewLoadFailed", currentTitle)}
+              copy={loadError.message}
               onRetry={retryWorkspaceLoad}
             />
           </div>
@@ -1106,10 +1109,7 @@
         initialSection={settingsLauncher.targetSection}
         initialDistractionsTab={settingsLauncher.targetDistractionsTab}
         initialContactsTab={settingsLauncher.targetContactsTab}
-        initialChatSubsection={settingsLauncher.targetChatSubsection}
-        initialChatTeammateId={settingsLauncher.targetChatTeammateId}
-        initialChatChannelId={settingsLauncher.targetChatChannelId}
-        initialChatCreateTeammate={settingsLauncher.targetChatCreateTeammate}
+        initialAgentsSubsection={settingsLauncher.targetAgentsSubsection}
         onClose={closeSettings}
       />
     </div>
@@ -1157,10 +1157,15 @@
     {@const FlaggedRollbackToast = module.default}
     <FlaggedRollbackToast />
   {/await}
+  {#await import("$lib/components/sharing/ShareToastHost.svelte") then module}
+    {@const ShareToastHost = module.default}
+    <ShareToastHost />
+  {/await}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}
       <NotesHeldEditToast />
     {/await}
   {/if}
+  <ConfirmationHost />
 </div>

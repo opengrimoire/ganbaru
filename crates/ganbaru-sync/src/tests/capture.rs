@@ -347,7 +347,9 @@ fn published_keys_that_are_gone_cannot_be_created_again() {
         let pool = migrated_pool().await;
         execute(
             &pool,
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (2, 'gone', 'tombstoned'), (1, 'moved', 'live')",
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (2, 'gone', zeroblob(16), 'tombstoned'), (1, 'moved', zeroblob(16), 'live')",
         )
         .await;
         assert!(

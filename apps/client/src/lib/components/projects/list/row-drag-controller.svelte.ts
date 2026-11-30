@@ -29,6 +29,9 @@ export interface ProjectListRowDragControllerContext {
   getGroupBy: () => ProjectTaskGroupMode;
   getSortMode: () => ProjectTaskSortMode;
   getSortDirection: () => ProjectTaskSortDirection;
+  /** Whether the viewer may move tasks, and sections, in the project. */
+  canEditTasks: () => boolean;
+  canEditStructure: () => boolean;
   updateTask: (task: ProjectTask, patch: Pick<ProjectTaskUpdatePatch, "sectionId" | "sectionPlacement">) => Promise<unknown>;
   updateSection: (section: ProjectSection, patch: Required<PlacementPatch>) => Promise<unknown>;
 }
@@ -54,14 +57,14 @@ export class ProjectListRowDragController {
   }
 
   canStartTask = (task: ProjectTask): boolean => projectListTaskDragAllowed({
-    dragEnabled: this.context.getGroupBy() === "section" && this.context.getSortMode() === "manual",
+    dragEnabled: this.context.canEditTasks() && this.context.getGroupBy() === "section" && this.context.getSortMode() === "manual",
     task,
     dropPendingTaskId: this.dropPendingTaskId,
   });
 
   canStartSection(section: ProjectSection): boolean {
     return projectListSectionDragAllowed({
-      dragEnabled: this.context.getGroupBy() === "section",
+      dragEnabled: this.context.canEditStructure() && this.context.getGroupBy() === "section",
       section,
       dropPendingSectionId: this.sectionDropPendingId,
     });
@@ -296,7 +299,7 @@ export class ProjectListRowDragController {
 
   private canDropTask(task: ProjectTask | undefined, section: ProjectSection): boolean {
     return projectListTaskDropAllowed({
-      dragEnabled: this.context.getGroupBy() === "section" && this.context.getSortMode() === "manual",
+      dragEnabled: this.context.canEditTasks() && this.context.getGroupBy() === "section" && this.context.getSortMode() === "manual",
       task,
       targetSection: section,
     });
@@ -304,7 +307,7 @@ export class ProjectListRowDragController {
 
   private canDropSection(dragged: ProjectSection | undefined, target: ProjectSection): boolean {
     return projectListSectionDropAllowed({
-      dragEnabled: this.context.getGroupBy() === "section",
+      dragEnabled: this.context.canEditStructure() && this.context.getGroupBy() === "section",
       draggedSection: dragged,
       targetSection: target,
     });

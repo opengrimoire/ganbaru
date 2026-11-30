@@ -2,9 +2,6 @@ import type { sync as enSync } from "../en/sync";
 import type { MessageShape } from "../types";
 
 export const sync = {
-  heading: "Sincronización",
-  description: (features: string) =>
-    `Se sincroniza entre tus dispositivos vinculados cuando ambos están en la misma red: ${features}.`,
   state: {
     off: "Desactivada",
     idle: "Al día",
@@ -38,7 +35,7 @@ export const sync = {
   syncNowFailed: "No se pudo iniciar la sincronización",
   pause: "Pausar sincronización",
   pauseFailed: "No se pudo cambiar el ajuste de sincronización",
-  errorDetail: (message: string) => `Último error: ${message}`,
+  errorDetail: "La sincronización se detuvo por un error.",
   writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que el coordinador rechaza sus cambios nuevos. Se quedan en este dispositivo.",
   forkClaimUnproven: "La computadora a la que está vinculado este dispositivo dice que sus cambios chocan con otra copia, pero no muestra pruebas. Este dispositivo conserva sus cambios y sigue sincronizándose con tus otros dispositivos. Si sigue pasando, revisa esa computadora.",
   clockAhead: (device: string) =>
@@ -85,15 +82,13 @@ export const sync = {
   },
   server: {
     heading: "Servidor",
-    description: "Un relé que tú mismo administras pasa cambios cifrados entre tus dispositivos cuando no están en la misma red, y no puede leerlos. Un ancla siempre activa es una copia completa de la bóveda que la mantiene sincronizada mientras tus computadoras están apagadas.",
-    none: "Esta bóveda no usa servidor. Los dispositivos se sincronizan cuando están en la misma red.",
-    guide: "Cómo configurar un relé",
-    anchorGuide: "Cómo configurar un ancla siempre activa",
+    description: "Los dispositivos se sincronizan en la misma red, o en lugares distintos dentro de la misma VPN, como Tailscale, Headscale o NetBird, mientras una computadora esté encendida. Un servidor que tú administras los mantiene sincronizados cuando todas las computadoras están apagadas: un ancla es una copia completa de la bóveda para hardware propio, y un relé pasa cambios cifrados que no puede leer.",
+    none: "Esta bóveda no usa servidor.",
+    placesGuide: "Sincronizar dispositivos en lugares distintos",
+    guide: "Cómo instalar un servidor",
     codeLabel: "Código de configuración del servidor",
     codePlaceholder: "ganbaru-relay:… o ganbaru-anchor:…",
     takeAnchor: "Hacer de este servidor el ancla, para que los dispositivos sigan sincronizándose con todas las computadoras apagadas",
-    unreviewed: "Entiendo que el cifrado del servidor aún no ha tenido una revisión de seguridad externa",
-    unreviewedAnchor: "Entiendo que este servidor puede leer toda mi bóveda y que esta función aún no ha tenido una revisión de seguridad externa",
     anchorReadable: "Un servidor ancla guarda las claves de la bóveda y puede leer todo su contenido. El cifrado no protege la bóveda de este servidor. Usa un ancla solo en hardware propio, y un relé en un servidor rentado.",
     add: "Agregar servidor",
     adding: "Agregando servidor…",
@@ -118,22 +113,22 @@ export const sync = {
     removedRelayKept: "Servidor quitado, pero no se pudo pedir al relé que borre lo que guarda. Solo tiene datos cifrados que no puede leer.",
     removedAnchor: "Servidor quitado. Para terminar su acceso a la bóveda, quítalo también de la lista de dispositivos y borra su directorio de datos.",
     errors: {
-      unacknowledged: "Confirma que entiendes que el cifrado del servidor no ha tenido una revisión externa.",
       invalidCode: "Eso no es un código de configuración de servidor. Copia el código completo del servidor e inténtalo de nuevo.",
       setupRefused: "El servidor rechazó este código. Puede ser incorrecto, estar usado o haber vencido. Ejecuta anchor setup en el servidor para obtener otro.",
+      unreachable: "Esta computadora no pudo llegar al servidor. Comprueba que esté en marcha y, si tiene un cortafuegos, permite su puerto (43823 por defecto) desde esta red.",
       serverNeedsUpdate: "El servidor usa una versión anterior. Actualízalo e inténtalo de nuevo.",
       deviceNeedsUpdate: "El servidor usa una versión más nueva. Actualiza Ganbaru e inténtalo de nuevo.",
       serverIsAnchor: "Este servidor es el ancla. Toma el ancla en esta computadora primero.",
-      notSyncing: "Primero vincula un dispositivo. Un servidor solo atiende a una bóveda que se sincroniza.",
+      notSyncing: "La sincronización no pudo iniciar en esta bóveda. Inténtalo de nuevo en un momento.",
       notAdmin: "Solo una computadora administradora puede agregar o quitar el servidor.",
       serverExists: "Esta bóveda ya usa un servidor. Quítalo primero.",
       serverRunsAnotherVault: "Este servidor ya ejecuta otra bóveda, así que no se cambió nada. Borra el directorio de datos del servidor e imprime un nuevo código de configuración para usarlo con esta bóveda.",
       noServer: "Esta bóveda no usa servidor.",
       noKeys: "Este dispositivo aún no tiene las claves de cifrado de la bóveda. Sincroniza con el ancla e inténtalo de nuevo.",
-      failed: "No se pudo cambiar el servidor. Inténtalo de nuevo.",
+      failed: "No se pudo cambiar el servidor.",
     },
     problems: {
-      unreachable: "No se pudo llegar al relé, o su certificado no coincidió.",
+      unreachable: "No se pudo llegar al relé, o su certificado no coincidió. Si tiene un cortafuegos, permite su puerto (43823 por defecto).",
       incompatible: "El relé usa otra versión de protocolo. Actualiza Ganbaru o el relé.",
       notClaimed: "El relé no guarda esta bóveda. Quizá un administrador lo quitó del relé.",
       alreadyClaimed: "El relé ya guarda esta bóveda.",
@@ -161,12 +156,8 @@ export const sync = {
     backgroundRestricted: "Android restringe Ganbaru en segundo plano, así que la sincronización espera hasta que abras la app.",
     standbyRestricted: "Android rara vez deja que Ganbaru funcione en segundo plano, así que la sincronización puede retrasarse.",
     localNetworkDenied: "Este dispositivo no tiene permiso para llegar a tus otros dispositivos en la red local. Permite el acceso a la red local para Ganbaru en los ajustes del sistema.",
-    firewallHub: "El cortafuegos impide que tus otros dispositivos lleguen a este.",
     firewallClient: "No se encontró tu dispositivo principal en la red. Puede que un cortafuegos de este dispositivo lo esté bloqueando.",
     openBatterySettings: "Abrir ajustes de batería",
-    allowNetworkAccess: "Permitir acceso a la red",
-    firewallPeers: "El cortafuegos impide que tus otros dispositivos se conecten directamente a este, así que la sincronización espera a tu dispositivo principal.",
-    allowPeerConnections: "Permitir conexiones de otros dispositivos",
   },
   recovery: {
     heading: "Eliminado recientemente con ediciones sin guardar",
@@ -403,6 +394,7 @@ export const sync = {
       key_unavailable: "El ancla no pudo abrir la clave de cifrado actual de la bóveda.",
       anchor_only: "Solo el ancla hace este cambio.",
       rotation_pending: "El ancla aún estaba terminando un cambio de clave de cifrado.",
+      scope_taken: "Ese elemento ya se comparte en otro lugar.",
     },
   },
   late: {
@@ -434,7 +426,7 @@ export const sync = {
   reset: {
     action: "Restablecer sincronización",
     title: "Restablecer sincronización",
-    message: "¿Desvincular todos los dispositivos y empezar la sincronización de nuevo con los datos de esta computadora? Habrá que volver a vincular cada dispositivo. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
+    message: "¿Desvincular todos tus dispositivos y empezar la sincronización de nuevo con los datos de esta computadora? Habrá que volver a vincular cada uno de tus dispositivos, y los proyectos que compartes con otras personas quedan aquí como copias personales; las demás personas y sus dispositivos no se ven afectados. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
     failed: "No se pudo restablecer la sincronización",
     done: "Se restableció la sincronización. Vuelve a vincular tus otros dispositivos.",
   },

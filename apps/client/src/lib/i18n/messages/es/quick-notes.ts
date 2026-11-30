@@ -80,6 +80,7 @@ export const quickNotes = {
     retry: "Reintentar guardado",
     conflict: "Esta nota cambió en otra ventana o en otro dispositivo",
     reload: "Recargar",
+    reloadFailed: "No se pudo recargar la nota",
     saveCopy: "Guardar como copia",
     titleLimit: (count: number) => `Límite del título: ${count} caracteres`,
     bodyLimit: (count: number) => `Límite del contenido: ${count} caracteres`,
@@ -158,5 +159,8 @@ export const quickNotes = {
   reordered: (position: number, total: number) => `Nota movida a la posición ${position} de ${total}`,
   reorderFailed: "No se pudo guardar el orden de la nota",
   loadFailed: "No se pudieron cargar las notas rápidas",
+  actionFailed: "No se pudo cambiar la nota rápida",
+  openFailed: "No se pudo abrir la nota rápida",
   retry: "Reintentar",
+  selectionActions: "Acciones de la nota seleccionada",
 } as const satisfies MessageShape<typeof enQuickNotes>;

@@ -304,6 +304,7 @@ export const SYNC_PROPOSAL_REJECTIONS = [
   "key_unavailable",
   "anchor_only",
   "rotation_pending",
+  "scope_taken",
 ] as const;
 export type SyncProposalRejection = (typeof SYNC_PROPOSAL_REJECTIONS)[number];
 
@@ -1065,9 +1066,9 @@ export const SYNC_SERVER_ADD_STEPS = ["proposed", "waitingForAnchor", "active"] 
 export type SyncServerAddStep = (typeof SYNC_SERVER_ADD_STEPS)[number];
 
 export const SYNC_SERVER_ERROR_CODES = [
-  "unacknowledged",
   "invalidCode",
   "setupRefused",
+  "unreachable",
   "serverNeedsUpdate",
   "deviceNeedsUpdate",
   "serverIsAnchor",
@@ -1160,16 +1161,11 @@ async function invokeServerCommand(command: string, args?: Record<string, unknow
 
 /**
  * On a live admin desktop, adds the relay or anchor server a pasted setup code names to the vault.
- * `acknowledgedUnreviewed` confirms the user accepted that the server cryptography has had no
- * external review; the command refuses without it. `takeAnchor` asks an anchor server to take the
- * anchor once it can. A `waitingForAnchor` answer is repeated with the same code.
+ * `takeAnchor` asks an anchor server to take the anchor once it can. A `waitingForAnchor` answer is
+ * repeated with the same code.
  */
-export async function addSyncServer(
-  code: string,
-  acknowledgedUnreviewed: boolean,
-  takeAnchor: boolean,
-): Promise<SyncServerAddStep> {
-  const step = await invokeServerCommand("sync_add_server", { code, acknowledgedUnreviewed, takeAnchor });
+export async function addSyncServer(code: string, takeAnchor: boolean): Promise<SyncServerAddStep> {
+  const step = await invokeServerCommand("sync_add_server", { code, takeAnchor });
   return readEnum(step, SYNC_SERVER_ADD_STEPS, "sync server add step");
 }
 

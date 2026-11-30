@@ -1,4 +1,3 @@
-import { PALETTE_SIZE } from "$lib/calendar/types";
 import {
   type Theme,
   type ThemeId,
@@ -24,12 +23,11 @@ import {
   lightTheme,
   APP_TOKEN_KEYS,
   CALENDAR_TOKEN_KEYS,
-  THEME_TOKEN_ROW_ORDER,
   BASE_APP_TOKENS,
   BASE_CALENDAR_TOKENS,
-  DEFAULT_CALENDAR_DEFAULT_CUSTOM,
   deriveCalendarColorDefaultBundle,
   type CalendarColorDefaultMode,
+  type ThemeValidationIssue,
 } from "$lib/themes";
 import {
   canResetTokenToSeed,
@@ -40,6 +38,8 @@ import {
   importedTheme,
   toUserThemeSnapshot,
   withSeedOf,
+  differsFromSeed,
+  resetToSeed,
 } from "$lib/themes/operations";
 import {
   planThemeSave,
@@ -47,7 +47,11 @@ import {
   type ThemeSaveOutcome,
 } from "$lib/themes/editor-save";
 import { rgbToHex } from "$lib/color/math";
+import { getLocalization, translate } from "$lib/i18n/translator.svelte";
+import { themeValidationMessages } from "$lib/i18n/theme-labels";
+import { userErrorMessage } from "$lib/i18n/user-errors";
 import { readNativeBackground } from "$lib/themes/native-background";
+import { userThemeFromRead, userThemeToWrite } from "$lib/themes/stored-rows";
 import { resolveActiveThemeId, resolveQuickToggleThemeId } from "$lib/themes/active-theme";
 import { getConfigKey, setConfigKey } from "../vault/config";
 import { listenSyncApplied } from "../api/sync";
@@ -79,8 +83,8 @@ import {
 const ACTIVE_KEY = "theme.activeId";
 const QUICK_TOGGLE_LIGHT_KEY = "theme.quickToggleLightId";
 const QUICK_TOGGLE_DARK_KEY = "theme.quickToggleDarkId";
-/** Theme surface the Android shell paints behind the WebView before the page draws. */
-const ANDROID_WINDOW_BACKGROUND_TOKEN = "--background";
+/** Theme surface the Android shell paints behind the WebView before the page draws; it matches the mobile shell canvas so loading shows no color change. */
+const ANDROID_WINDOW_BACKGROUND_TOKEN = "--cal-bg";
 const THEME_WINDOW_SYNC_EVENT = "theme-window-sync";
 /** Replicated table of user themes; its rows carry their tokens and palettes. */
 export const THEMES_SYNC_TABLE = "themes";
@@ -512,281 +516,6 @@ async function resolveThemeConflict(resolution: ThemeConflictResolution): Promis
   if (theme.id === activeId) applyThemeToDom();
 }
 
-type TokenWrite = UserThemeWrite["tokens"][number];
-
-function orderedTokenRows(
-  sources: ThemeSources,
-  appTokens: Readonly<Record<string, string>>,
-  calendarTokens: Readonly<Record<string, string>>,
-  appIsolated: ReadonlySet<string>,
-  calendarIsolated: ReadonlySet<string>,
-): TokenWrite[] {
-  const rows: TokenWrite[] = [];
-  for (const entry of THEME_TOKEN_ROW_ORDER) {
-    if (entry.kind === "source") {
-      rows.push({
-        kind: "source",
-        key: entry.key,
-        value: sources[entry.key],
-        isolated: false,
-      });
-      continue;
-    }
-    if (entry.kind === "app") {
-      rows.push({
-        kind: "app",
-        key: entry.key,
-        value: appTokens[entry.key],
-        isolated: appIsolated.has(entry.key),
-      });
-      continue;
-    }
-    rows.push({
-      kind: "calendar",
-      key: entry.key,
-      value: calendarTokens[entry.key],
-      isolated: calendarIsolated.has(entry.key),
-    });
-  }
-  return rows;
-}
-
-/**
- * Shape a {@link UserTheme} into the row groups the DB layer expects.
- */
-function userThemeToWrite(theme: UserTheme): UserThemeWrite {
-  const appTokens = syncSemanticSignalAppTokens(theme.sources, theme.appTokens);
-  const seedAppTokens = syncSemanticSignalAppTokens(
-    theme.seedSources,
-    theme.seedAppTokens,
-  );
-  const tokens = orderedTokenRows(
-    theme.sources,
-    appTokens,
-    theme.calendarTokens,
-    normalizeSemanticSignalAppIsolated(theme.appIsolated),
-    theme.calendarIsolated,
-  );
-  const palette = theme.eventPalette.map((value, slot) => ({ slot, value }));
-  const seedTokens = orderedTokenRows(
-    theme.seedSources,
-    seedAppTokens,
-    theme.seedCalendarTokens,
-    normalizeSemanticSignalAppIsolated(theme.seedAppIsolated),
-    theme.seedCalendarIsolated,
-  );
-  const seedPalette = theme.seedEventPalette.map((value, slot) => ({
-    slot,
-    value,
-  }));
-  return {
-    id: theme.id,
-    displayName: theme.displayName,
-    iconLabel: theme.iconLabel,
-    seedIconLabel: theme.seedIconLabel,
-    blendCanvas: theme.blendCanvas,
-    seedBlendCanvas: theme.seedBlendCanvas,
-    derivationEngineVersion: theme.derivationEngineVersion,
-    calendarDefaultMode: theme.calendarDefaultMode,
-    calendarDefaultCustom: theme.calendarDefaultCustom,
-    seedCalendarDefaultMode: theme.seedCalendarDefaultMode,
-    seedCalendarDefaultCustom: theme.seedCalendarDefaultCustom,
-    tokens,
-    palette,
-    seedTokens,
-    seedPalette,
-  };
-}
-
-/**
- * Build a {@link UserTheme} from row groups returned by `loadAllUserThemes`.
- * Missing tokens are backfilled from BASE so a partial DB write or a
- * malformed import never crashes the UI. The fallback BASE table is picked
- * from the canvas-row luminance, so a user theme recovers consistent defaults
- * regardless of which built-in family it originally came from.
- */
-function userThemeFromRead(read: UserThemeRead): UserTheme {
-  const tokenSourceRows = read.tokens.filter((t) => t.kind === "source");
-  const tokenAppRows = read.tokens.filter((t) => t.kind === "app");
-  const seedSourceRows = read.seedTokens.filter((t) => t.kind === "source");
-  const seedAppRows = read.seedTokens.filter((t) => t.kind === "app");
-  const sources = sourcesFromRows(
-    tokenSourceRows,
-    tokenAppRows,
-  );
-  const seedSources = sourcesFromRows(
-    seedSourceRows,
-    seedAppRows,
-  );
-  const fallbackBase = defaultIconLabelFromCanvas(sources.canvas);
-  const seedFallbackBase = defaultIconLabelFromCanvas(seedSources.canvas);
-  const appTokens = syncSemanticSignalAppTokens(
-    sources,
-    snapshotFromRows(
-      tokenAppRows,
-      APP_TOKEN_KEYS,
-      BASE_APP_TOKENS[fallbackBase],
-    ),
-  );
-  const calendarTokens = snapshotFromRows(
-    read.tokens.filter((t) => t.kind === "calendar"),
-    CALENDAR_TOKEN_KEYS,
-    BASE_CALENDAR_TOKENS[fallbackBase],
-  );
-  const seedAppTokens = syncSemanticSignalAppTokens(
-    seedSources,
-    snapshotFromRows(
-      seedAppRows,
-      APP_TOKEN_KEYS,
-      BASE_APP_TOKENS[seedFallbackBase],
-    ),
-  );
-  const seedCalendarTokens = snapshotFromRows(
-    read.seedTokens.filter((t) => t.kind === "calendar"),
-    CALENDAR_TOKEN_KEYS,
-    BASE_CALENDAR_TOKENS[seedFallbackBase],
-  );
-  const appIsolated = normalizeSemanticSignalAppIsolated(
-    isolatedFromRows(tokenAppRows),
-  );
-  const calendarIsolated = isolatedFromRows(
-    read.tokens.filter((t) => t.kind === "calendar"),
-  );
-  const seedAppIsolated = normalizeSemanticSignalAppIsolated(
-    isolatedFromRows(seedAppRows),
-  );
-  const seedCalendarIsolated = isolatedFromRows(
-    read.seedTokens.filter((t) => t.kind === "calendar"),
-  );
-  const eventPalette = paletteFromRows(read.palette, fallbackBase);
-  const seedEventPalette = paletteFromRows(read.seedPalette, seedFallbackBase);
-  const calendarDefaultMode = calendarDefaultModeFromRow(
-    read.theme.calendar_default_mode,
-  );
-  const seedCalendarDefaultMode = calendarDefaultModeFromRow(
-    read.theme.seed_calendar_default_mode,
-  );
-  const calendarDefaultCustom = calendarDefaultCustomFromRow(
-    read.theme.calendar_default_custom,
-    sources.canvas,
-  );
-  const seedCalendarDefaultCustom = calendarDefaultCustomFromRow(
-    read.theme.seed_calendar_default_custom,
-    seedSources.canvas,
-  );
-  return {
-    kind: "user",
-    id: read.theme.id,
-    displayName: read.theme.display_name,
-    iconLabel: read.theme.icon_label,
-    blendCanvas: read.theme.blend_canvas,
-    eventPalette,
-    derivationEngineVersion: read.theme.derivation_engine_version,
-    calendarDefaultMode,
-    calendarDefaultCustom,
-    sources,
-    appTokens,
-    calendarTokens,
-    appIsolated,
-    calendarIsolated,
-    seedSources,
-    seedAppTokens,
-    seedCalendarTokens,
-    seedAppIsolated,
-    seedCalendarIsolated,
-    seedEventPalette,
-    seedBlendCanvas: read.theme.seed_blend_canvas,
-    seedCalendarDefaultMode,
-    seedCalendarDefaultCustom,
-    seedIconLabel: read.theme.seed_icon_label,
-  };
-}
-
-function sourcesFromRows(
-  rows: ReadonlyArray<{ key: string; value: string }>,
-  appRows: ReadonlyArray<{ key: string; value: string }> = [],
-): ThemeSources {
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const appMap = new Map(appRows.map((r) => [r.key, r.value]));
-  // If the canvas row is missing entirely, fall back to the dark BASE
-  // canvas; otherwise pick a fallback table from the canvas luminance.
-  const canvas = map.get("canvas") ?? BASE_APP_TOKENS.dark["--background"];
-  const fallback = defaultIconLabelFromCanvas(canvas);
-  return {
-    canvas,
-    ink: map.get("ink") ?? BASE_APP_TOKENS[fallback]["--foreground"],
-    primary: map.get("primary") ?? BASE_APP_TOKENS[fallback]["--primary"],
-    destructive:
-      map.get("destructive") ?? BASE_APP_TOKENS[fallback]["--destructive"],
-    destructiveText:
-      map.get("destructiveText") ??
-      appMap.get("--destructive-foreground") ??
-      BASE_APP_TOKENS[fallback]["--destructive-foreground"],
-    confirm: map.get("confirm") ?? BASE_APP_TOKENS[fallback]["--action-confirm"],
-    confirmText:
-      map.get("confirmText") ??
-      appMap.get("--action-confirm-foreground") ??
-      BASE_APP_TOKENS[fallback]["--action-confirm-foreground"],
-    warning:
-      map.get("warning") ?? BASE_APP_TOKENS[fallback]["--status-tentative"],
-    warningText:
-      map.get("warningText") ??
-      appMap.get("--status-tentative-foreground") ??
-      BASE_APP_TOKENS[fallback]["--status-tentative-foreground"],
-  };
-}
-
-function snapshotFromRows(
-  rows: ReadonlyArray<{ key: string; value: string }>,
-  order: readonly string[],
-  fallback: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const out: Record<string, string> = {};
-  for (const key of order) out[key] = map.get(key) ?? fallback[key];
-  return out;
-}
-
-function isolatedFromRows(
-  rows: ReadonlyArray<{ key: string; isolated: number }>,
-): Set<string> {
-  const out = new Set<string>();
-  for (const r of rows) if (r.isolated) out.add(r.key);
-  return out;
-}
-
-function paletteFromRows(
-  rows: ReadonlyArray<{ slot: number; value: string }>,
-  fallbackBase: "light" | "dark",
-): string[] {
-  const fallbackPalette = fallbackBase === "dark"
-    ? darkTheme.eventPalette
-    : lightTheme.eventPalette;
-  const out: string[] = [...fallbackPalette];
-  for (const r of rows) {
-    if (r.slot >= 0 && r.slot < PALETTE_SIZE) out[r.slot] = r.value;
-  }
-  return out;
-}
-
-function calendarDefaultModeFromRow(value: string): CalendarColorDefaultMode {
-  if (
-    value === "light" ||
-    value === "dark" ||
-    value === "app-canvas" ||
-    value === "custom"
-  ) {
-    return value;
-  }
-  return "app-canvas";
-}
-
-function calendarDefaultCustomFromRow(value: string, fallback: string): string {
-  if (/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value)) return value;
-  if (/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(fallback)) return fallback;
-  return DEFAULT_CALENDAR_DEFAULT_CUSTOM;
-}
-
 function setTheme(id: ThemeId): void {
   if (!getThemeById(id, combinedRegistry())) return;
   activeId = id;
@@ -873,6 +602,14 @@ async function saveThemeAsCopy(
   return { kind: "savedAsCopy", id: copy.id, displayName: copy.displayName, reason };
 }
 
+/** Record the dismissal queued for a theme before its row existed, keeping it queued if the write fails. */
+async function recordPendingDismissal(id: ThemeId): Promise<void> {
+  const pending = pendingDismissals.get(id);
+  if (pending === undefined) return;
+  await recordDismissal(id, pending);
+  pendingDismissals.delete(id);
+}
+
 /**
  * Flush the in-memory state of a theme to SQLite. Called by the editor's
  * Save path. Fresh themes go through `dbInsertTheme`, and pending dismissals
@@ -891,14 +628,12 @@ async function persistThemeToDb(id: ThemeId, choice?: ThemeSaveChoice): Promise<
     await dbInsertTheme(edited);
     freshThemes.delete(id);
     storedThemeWrites.set(id, edited);
-    const pending = pendingDismissals.get(id);
-    if (pending !== undefined) {
-      await recordDismissal(id, pending);
-      pendingDismissals.delete(id);
-    }
+    await recordPendingDismissal(id);
     return { kind: "saved" };
   }
   const stored = await loadStoredTheme(id);
+  // A dismissal whose write failed after the insert stays queued and is recorded by the next save.
+  if (stored) await recordPendingDismissal(id);
   if (choice === "copy") return saveThemeAsCopy(id, stored, "copy");
   const plan = planThemeSave({
     base: id === editingThemeId ? editingBase : undefined,
@@ -1238,70 +973,20 @@ function resetPaletteSlot(id: ThemeId, slot: number): boolean {
   return true;
 }
 
-function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const v of a) if (!b.has(v)) return false;
-  return true;
-}
-
 function canResetThemeToSeed(id: ThemeId): boolean {
   const current = customThemes[id];
-  if (!current) return false;
-  for (const key of Object.keys(current.seedSources) as Array<keyof ThemeSources>) {
-    if (current.sources[key] !== current.seedSources[key]) return true;
-  }
-  for (const key of Object.keys(current.seedAppTokens)) {
-    if (current.appTokens[key] !== current.seedAppTokens[key]) return true;
-  }
-  for (const key of Object.keys(current.seedCalendarTokens)) {
-    if (current.calendarTokens[key] !== current.seedCalendarTokens[key]) {
-      return true;
-    }
-  }
-  if (
-    !setsEqual(current.appIsolated, current.seedAppIsolated) ||
-    !setsEqual(current.calendarIsolated, current.seedCalendarIsolated)
-  ) {
-    return true;
-  }
-  if (current.eventPalette.length !== current.seedEventPalette.length) {
-    return true;
-  }
-  for (let i = 0; i < current.eventPalette.length; i++) {
-    if (current.eventPalette[i] !== current.seedEventPalette[i]) return true;
-  }
-  if (current.blendCanvas !== current.seedBlendCanvas) return true;
-  if (current.calendarDefaultMode !== current.seedCalendarDefaultMode) return true;
-  if (current.calendarDefaultCustom !== current.seedCalendarDefaultCustom) {
-    return true;
-  }
-  if (current.iconLabel !== current.seedIconLabel) return true;
-  return false;
+  return current !== undefined && differsFromSeed(current);
 }
 
 /**
- * Restore every token, palette slot, and blend canvas to their seed
- * values.
+ * Restore a theme to its seed, engine stamp included, through the pure
+ * {@link resetToSeed}. The editor buffer owns the reset; the next commit
+ * saves it as ordinary content.
  */
 function resetThemeToSeed(id: ThemeId): boolean {
   const current = customThemes[id];
   if (!current) return false;
-  customThemes[id] = {
-    ...current,
-    sources: { ...current.seedSources },
-    appTokens: syncSemanticSignalAppTokens(
-      current.seedSources,
-      current.seedAppTokens,
-    ),
-    calendarTokens: { ...current.seedCalendarTokens },
-    appIsolated: normalizeSemanticSignalAppIsolated(current.seedAppIsolated),
-    calendarIsolated: new Set(current.seedCalendarIsolated),
-    eventPalette: [...current.seedEventPalette],
-    blendCanvas: current.seedBlendCanvas,
-    calendarDefaultMode: current.seedCalendarDefaultMode,
-    calendarDefaultCustom: current.seedCalendarDefaultCustom,
-    iconLabel: current.seedIconLabel,
-  };
+  customThemes[id] = resetToSeed(current);
   if (id === activeId) applyThemeToDom();
   return true;
 }
@@ -1453,6 +1138,12 @@ async function dismissUpgrade(id: ThemeId): Promise<boolean> {
   return true;
 }
 
+/** Catalog messages for theme validation issues in the active locale. */
+function localizedIssues(issues: readonly ThemeValidationIssue[]): string[] {
+  return themeValidationMessages(issues, translate, getLocalization().locale);
+}
+
+/** Outcome of a theme import; `errors` holds catalog messages. */
 export type ImportThemeResult =
   | { ok: true; id: ThemeId }
   | { ok: false; errors: string[] };
@@ -1461,23 +1152,18 @@ async function importTheme(json: string): Promise<ImportThemeResult> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
-  } catch (err) {
-    return {
-      ok: false,
-      errors: [`could not parse JSON: ${err instanceof Error ? err.message : String(err)}`],
-    };
+  } catch {
+    return { ok: false, errors: [translate("settings.theme.invalidJson")] };
   }
   const result = validateThemeJson(parsed);
-  if (!result.ok) return result;
+  if (!result.ok) return { ok: false, errors: localizedIssues(result.issues) };
   const theme = importedTheme(result.theme, generateThemeId(), existingDisplayNames());
   const write = userThemeToWrite(theme);
   try {
     await dbInsertTheme(write);
   } catch (err) {
-    return {
-      ok: false,
-      errors: [err instanceof Error ? err.message : String(err)],
-    };
+    console.error("Theme import failed:", err);
+    return { ok: false, errors: [userErrorMessage(err, translate("settings.theme.importFailed"))] };
   }
   customThemes[theme.id] = theme;
   storedThemeWrites.set(theme.id, write);
@@ -1504,22 +1190,17 @@ function replaceThemeDraft(
   json: string,
 ): ReplaceThemeDraftResult {
   if (isBuiltinThemeId(id)) {
-    return { ok: false, errors: ["built-in themes cannot be edited"] };
+    return { ok: false, errors: [translate("settings.theme.editor.builtInNotEditable")] };
   }
   const current = customThemes[id];
   if (!current) {
-    return { ok: false, errors: ["theme not found"] };
+    return { ok: false, errors: [translate("settings.theme.editor.themeMissing")] };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
-  } catch (err) {
-    return {
-      ok: false,
-      errors: [
-        `could not parse JSON: ${err instanceof Error ? err.message : String(err)}`,
-      ],
-    };
+  } catch {
+    return { ok: false, errors: [translate("settings.theme.invalidJson")] };
   }
   // Force the validator to evaluate against the locked id so callers cannot
   // sneak through a rename by editing the id field in the textarea.
@@ -1527,7 +1208,7 @@ function replaceThemeDraft(
     (parsed as Record<string, unknown>).id = id;
   }
   const result = validateThemeJson(parsed);
-  if (!result.ok) return result;
+  if (!result.ok) return { ok: false, errors: localizedIssues(result.issues) };
   customThemes[id] = withSeedOf(result.theme, current);
   if (id === activeId) applyThemeToDom();
   return { ok: true };

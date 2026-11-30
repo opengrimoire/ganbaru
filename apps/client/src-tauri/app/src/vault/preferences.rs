@@ -40,9 +40,18 @@ const FOCUS_PREFERENCE_BRANCH: &str = "preferences";
 /// The device file entry that holds native Chat device settings: provider settings, remembered
 /// selections, working folder provider preferences, and panels. It never replicates.
 pub(crate) const CHAT_DEVICE_ENTRY: &str = "chat";
+/// The device file entry that holds this device's automatic backup schedule, destination, and
+/// last outcome for the vault. It never replicates.
+pub(crate) const AUTOMATIC_BACKUP_DEVICE_ENTRY: &str = "automaticBackup";
 /// Device file entries that native commands own. The registry never routes a patch to them and
 /// the composed view leaves them out.
-const NATIVE_DEVICE_ENTRIES: &[&str] = &[CHAT_DEVICE_ENTRY];
+const NATIVE_DEVICE_ENTRIES: &[&str] = &[
+    CHAT_DEVICE_ENTRY,
+    AUTOMATIC_BACKUP_DEVICE_ENTRY,
+    crate::collaboration::notices::NOTICES_DEVICE_ENTRY,
+    crate::collaboration::WAITING_DEVICE_ENTRY,
+    crate::collaboration::hidden::HIDDEN_DEVICE_ENTRY,
+];
 
 /// Managed cache of the active vault's effective preference view.
 #[derive(Default)]
@@ -721,9 +730,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn preferences_chat_behavior_batch_keeps_paste_confirmation_on_the_device() {
+    fn preferences_chat_behavior_batch_keeps_device_fields_on_the_device() {
         let behavior = ganbaru_chat_contracts::config::ChatBehaviorPreferences {
             confirm_multiline_terminal_paste: false,
+            notification_include_content: true,
             ..Default::default()
         };
         let patches = crate::chat::configuration::behavior_patches(&behavior).unwrap();
@@ -732,12 +742,18 @@ pub(crate) mod tests {
         let plan = plan_patches(patches).unwrap();
         assert_eq!(
             plan.device,
-            [DeviceOp::Set {
-                key: "chat.behavior.confirmMultilineTerminalPaste".to_owned(),
-                value: json!(false),
-            }]
+            [
+                DeviceOp::Set {
+                    key: "chat.behavior.confirmMultilineTerminalPaste".to_owned(),
+                    value: json!(false),
+                },
+                DeviceOp::Set {
+                    key: "chat.behavior.notificationIncludeContent".to_owned(),
+                    value: json!(true),
+                },
+            ]
         );
-        assert_eq!(plan.portable.len(), fields - 1);
+        assert_eq!(plan.portable.len(), fields - 2);
     }
 
     #[tokio::test]

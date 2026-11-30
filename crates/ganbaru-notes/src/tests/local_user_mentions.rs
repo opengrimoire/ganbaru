@@ -62,9 +62,10 @@ fn mention_notifications_sync_blocks_comments_and_delivery_state() {
                 "user_mention".to_string(),
             ]
         );
+        let comment_a = comment_key(&pool, COMMENT_A).await;
         assert!(pending_json.as_array().unwrap().iter().any(|notification| {
             notification["source_type"] == "comment"
-                && notification["comment_id"] == COMMENT_A
+                && notification["comment_id"] == comment_a.as_str()
                 && notification["page_title"] == "First page"
         }));
 
@@ -297,5 +298,47 @@ fn page_levels_and_discussion_mutes_suppress_pending_notifications() {
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn a_mention_of_another_person_does_not_notify_the_local_person() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        let local_user_json =
+            serde_json::to_value(local_user::load_local_user(&pool).await.unwrap()).unwrap();
+        let local_user_id = local_user_json["id"].as_str().unwrap().to_string();
+        let other_person = format!("person:{}", "B".repeat(32));
+
+        writes::update_block(
+            &pool,
+            BLOCK_A,
+            block_update(
+                "paragraph",
+                json!({
+                    "rich_text": [
+                        rich_text("Hello "),
+                        user_mention(&other_person, "Bob"),
+                        rich_text(" and "),
+                        user_mention(&local_user_id, "Alice")
+                    ],
+                    "color": "default"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+
+        let pending = mention_notifications::list_pending(&pool).await.unwrap();
+        let pending_json = serde_json::to_value(&pending).unwrap();
+        let targets = pending_json
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|notification| notification["kind"] == "user_mention")
+            .map(|notification| notification["target_id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(targets, vec![local_user_id]);
     });
 }

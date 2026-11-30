@@ -40,7 +40,7 @@ A theme contains:
 
 The editable catalog is defined by `APP_TOKEN_KEYS` and `CALENDAR_TOKEN_KEYS` in `apps/client/src/lib/themes/definitions.ts`, currently 35 app tokens and 7 Calendar tokens. Token identities are the compatibility contract; the counts are only a current fact.
 
-User themes store every editable token as a resolved hex snapshot. Runtime-only implementation colors (hover tints, borders, and similar paint details) are derived from stored values and are never exported or shown as editable rows. Add a new editable token only for a stable, user-meaningful color decision; see the theme token rules in `AGENTS.md`.
+User themes store every editable token as a resolved hex snapshot. Runtime-only implementation colors (hover tints, borders, and similar paint details) are derived from stored values and are never exported or shown as editable rows. The confirm signal used for status dots, success labels, and addition counts is derived from the confirm color, lifted or darkened until it reads at 4.5:1 on the canvas, so a deep confirm button fill on a dark theme never makes those marks disappear. Add a new editable token only for a stable, user-meaningful color decision; see the theme token rules in `AGENTS.md`.
 
 Adding, renaming, or removing an editable token requires, in the same change:
 
@@ -61,7 +61,7 @@ User themes and their seed snapshots are normalized SQLite records. Built-in lig
 
 The quick-toggle light and dark choices are portable preferences that follow the vault. The active theme ID, font family, and font scale are device preferences, so switching to dark mode on one device never repaints another. Theme content never lives in preferences. Platform bootstraps load configuration and hydrate user themes before mounting the app shell. Startup never depends on user themes: a stored theme that fails validation is skipped, and a failed load leaves the built-in themes.
 
-A user theme keeps a seed snapshot for `Reset all to seed`. The seed is fixed when the theme is created: duplicating creates a new independent seed, import uses the imported content as its seed, and saving, rebaking, or resetting never changes it. Seeds are not exported.
+A user theme keeps a seed snapshot for `Reset all to seed`. The seed is fixed when the theme is created: duplicating creates a new independent seed, import uses the imported content as its seed, and saving, rebaking, or resetting never changes it. The seed records the engine version its tokens were derived with, and `Reset all to seed` restores that stamp with the seed values in one edit, so a rebaked theme that is reset is offered the rebake again. The editor buffer owns the reset, and the next save writes it as ordinary content. Seeds are not exported.
 
 ## Linked devices
 

@@ -1,0 +1,335 @@
+//! Display identity of Chat messages that live in a shared space.
+//!
+//! A message row's author label snapshot, and the participant row it points at, are writer
+//! claims: any member who may post can seal another person's name or id there. In a shared space
+//! readers therefore name the author the signed log binds, the person whose device created the
+//! message or that person's published agent, and take the name, hue, and standing from what this
+//! device knows about that participant.
+
+use std::collections::HashMap;
+
+use ganbaru_chat_contracts::models::{
+    ChatError, ChatErrorCode, ChatResult, ChatSharedAuthorKind, ChatSharedAuthorRead,
+    ChatSharedAuthorStanding,
+};
+use ganbaru_collaboration::{
+    COLOR_HUES, MemberStatus, PeopleSources, PersonEntry, key_hue, members_of_space, shows_name,
+};
+use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync::Engine;
+use ganbaru_sync::manifest::vault::chat::MESSAGES_TABLE;
+use ganbaru_sync::scope::{Home, Resolver};
+use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_contracts::chat_agents::{is_person_participant_key, published_agent_owner};
+use sqlx::{Row, SqlitePool};
+
+/// The name a published agent shows, when it shows one, and its hue.
+type PublishedAgentLook = (Option<String>, u16);
+
+/// What a page read learned about the people of the spaces its messages live in, so each space's
+/// members, directory, and contacts are read once per page rather than once per message.
+#[derive(Default)]
+pub(crate) struct SharedAuthors {
+    /// The local person's key, once read. The inner `None` is a vault without an identity.
+    own: Option<Option<PersonPublicKey>>,
+    /// The own key, contacts, and the directory rows of every space read so far.
+    people: Option<PeopleSources>,
+    /// The listed people of each space read so far, with their standing.
+    spaces: HashMap<SpaceId, Vec<(PersonPublicKey, MemberStatus)>>,
+    /// The published agents read so far, keyed by space and agent id.
+    agents: HashMap<(SpaceId, String), Option<PublishedAgentLook>>,
+}
+
+/// The verified author of message `item_id`, or `None` when the message lives in the personal
+/// space or has no merge state, where the snapshot is this person's own label. A message whose
+/// space is still being bound or cannot be found gets an author with nothing known, so a reader
+/// never falls back to the snapshot outside the personal space.
+pub(crate) async fn shared_message_author(
+    pool: &SqlitePool,
+    item_id: &str,
+    authors: &mut SharedAuthors,
+) -> ChatResult<Option<ChatSharedAuthorRead>> {
+    let engine = Engine::vault();
+    let mut conn = pool.acquire().await.map_err(read_error)?;
+    let home = Resolver::new()
+        .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
+        .await
+        .map_err(read_error)?;
+    let space = match home {
+        Home::Personal | Home::Unresolved(ganbaru_sync::scope::Unresolved::Missing) => {
+            return Ok(None);
+        }
+        Home::Space(space) => space,
+        Home::Pending(_) | Home::Unresolved(_) => return Ok(Some(unknown_author(None))),
+    };
+    let participant_id = engine
+        .verified_author(&mut conn, space, MESSAGES_TABLE, item_id)
+        .await
+        .map_err(read_error)?;
+    drop(conn);
+    match participant_id {
+        Some(participant_id) => authors
+            .describe(pool, space, participant_id)
+            .await
+            .map(Some),
+        None => Ok(Some(unknown_author(None))),
+    }
+}
+
+/// An author this device knows nothing about beyond, at most, its participant id.
+fn unknown_author(participant_id: Option<String>) -> ChatSharedAuthorRead {
+    ChatSharedAuthorRead {
+        participant_id,
+        display_name: None,
+        kind: ChatSharedAuthorKind::Unknown,
+        person_key: None,
+        hue: None,
+        owner_name: None,
+        is_self: false,
+        standing: ChatSharedAuthorStanding::Unknown,
+    }
+}
+
+/// How a person listed in a space, or missing from it, stands as an author.
+fn standing_of(status: Option<MemberStatus>) -> ChatSharedAuthorStanding {
+    match status {
+        Some(MemberStatus::Active | MemberStatus::Pending) => ChatSharedAuthorStanding::Member,
+        Some(MemberStatus::Expired | MemberStatus::Removed) | None => {
+            ChatSharedAuthorStanding::Left
+        }
+    }
+}
+
+impl SharedAuthors {
+    /// Describes the verified author `participant_id` of a message in `space`.
+    async fn describe(
+        &mut self,
+        pool: &SqlitePool,
+        space: SpaceId,
+        participant_id: String,
+    ) -> ChatResult<ChatSharedAuthorRead> {
+        if let Some(owner_id) = published_agent_owner(&participant_id) {
+            let agent = self.agent(pool, space, &participant_id).await?;
+            let owner = self.person(pool, space, &owner_id).await?;
+            return Ok(ChatSharedAuthorRead {
+                display_name: agent.as_ref().and_then(|(name, _)| name.clone()),
+                kind: ChatSharedAuthorKind::PublishedAgent,
+                hue: agent
+                    .map(|(_, hue)| hue)
+                    .or(owner.hue)
+                    .filter(|hue| *hue < COLOR_HUES),
+                person_key: owner.person_key,
+                owner_name: owner.name,
+                is_self: owner.is_self,
+                standing: owner.standing,
+                participant_id: Some(participant_id),
+            });
+        }
+        if !is_person_participant_key(&participant_id) {
+            return Ok(unknown_author(Some(participant_id)));
+        }
+        let person = self.person(pool, space, &participant_id).await?;
+        Ok(ChatSharedAuthorRead {
+            display_name: person.name,
+            kind: ChatSharedAuthorKind::Person,
+            person_key: person.person_key,
+            hue: person.hue,
+            owner_name: None,
+            is_self: person.is_self,
+            standing: person.standing,
+            participant_id: Some(participant_id),
+        })
+    }
+
+    /// What this device knows about the person `person_id` while viewing `space`.
+    async fn person(
+        &mut self,
+        pool: &SqlitePool,
+        space: SpaceId,
+        person_id: &str,
+    ) -> ChatResult<KnownPerson> {
+        self.load_space(pool, space).await?;
+        let own = self.own.flatten();
+        let listed = self.spaces.get(&space).and_then(|members| {
+            members
+                .iter()
+                .find(|(key, _)| key.contact_id() == person_id)
+                .copied()
+        });
+        let people = self.people.as_ref();
+        let key = listed.map(|(key, _)| key).or_else(|| {
+            let own = own.filter(|key| key.contact_id() == person_id);
+            let contact = || {
+                people?
+                    .contacts
+                    .keys()
+                    .find(|key| key.contact_id() == person_id)
+                    .copied()
+            };
+            own.or_else(contact)
+        });
+        let Some(key) = key else {
+            return Ok(KnownPerson {
+                person_key: None,
+                name: None,
+                hue: None,
+                is_self: false,
+                standing: ChatSharedAuthorStanding::Left,
+            });
+        };
+        let view = people.map(|people| people.resolve_in(Some(space), &key));
+        Ok(KnownPerson {
+            person_key: Some(key.to_text()),
+            name: view.as_ref().and_then(|view| view.name.clone()),
+            hue: Some(view.map_or_else(|| key_hue(&key), |view| view.hue)),
+            is_self: own == Some(key),
+            standing: standing_of(listed.map(|(_, status)| status)),
+        })
+    }
+
+    /// Reads the own key and contacts once, and the people and directory of `space` once.
+    async fn load_space(&mut self, pool: &SqlitePool, space: SpaceId) -> ChatResult<()> {
+        if self.own.is_none() {
+            let identity = crate::contacts::identity::load_identity_row(pool)
+                .await
+                .map_err(read_error)?;
+            self.own = Some(
+                identity.and_then(|identity| PersonPublicKey::from_text(&identity.public_key).ok()),
+            );
+        }
+        if self.people.is_none() {
+            let mut people = PeopleSources::default();
+            for contact in crate::contacts::store::list_contacts(pool)
+                .await
+                .map_err(read_error)?
+            {
+                if let Ok(key) = PersonPublicKey::from_text(&contact.public_key) {
+                    let entry = PersonEntry {
+                        name: contact.display_name,
+                        hue: None,
+                    };
+                    people.contacts.insert(key, entry);
+                }
+            }
+            self.people = Some(people);
+        }
+        if self.spaces.contains_key(&space) {
+            return Ok(());
+        }
+        let members = members_of_space(pool, &space, now_ms())
+            .await
+            .map_err(read_error)?;
+        let rows =
+            sqlx::query("SELECT person_id, name, hue FROM collab_space_members WHERE space_id = ?")
+                .bind(space.to_hex())
+                .fetch_all(pool)
+                .await
+                .map_err(read_error)?;
+        let mut directory: HashMap<String, PersonEntry> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let person_id: String = row.try_get("person_id").map_err(read_error)?;
+            let name: String = row.try_get("name").map_err(read_error)?;
+            let hue = row
+                .try_get::<i64, _>("hue")
+                .ok()
+                .and_then(|hue| u16::try_from(hue).ok());
+            directory.insert(person_id, PersonEntry { name, hue });
+        }
+        let people = self.people.get_or_insert_with(PeopleSources::default);
+        let mut listed = Vec::with_capacity(members.len());
+        for member in members {
+            if let Some(entry) = directory.get(&member.person.contact_id()) {
+                people.members.insert((space, member.person), entry.clone());
+            }
+            listed.push((member.person, member.status));
+        }
+        self.spaces.insert(space, listed);
+        Ok(())
+    }
+
+    /// The name and hue `agent_id` is published under in `space`, among the agents its owner
+    /// publishes within the cap.
+    async fn agent(
+        &mut self,
+        pool: &SqlitePool,
+        space: SpaceId,
+        agent_id: &str,
+    ) -> ChatResult<Option<PublishedAgentLook>> {
+        let cache_key = (space, agent_id.to_string());
+        if let Some(agent) = self.agents.get(&cache_key) {
+            return Ok(agent.clone());
+        }
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT name, hue FROM collab_space_agents agent
+             WHERE agent.space_id = ? AND agent.agent_id = ? AND {}",
+            ganbaru_sync_contracts::chat_agents::published_agent_within_cap_sql("agent")
+        )))
+        .bind(space.to_hex())
+        .bind(agent_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(read_error)?;
+        let agent = match row {
+            Some(row) => {
+                let name: String = row.try_get("name").map_err(read_error)?;
+                let hue = u16::try_from(row.try_get::<i64, _>("hue").map_err(read_error)?).ok();
+                hue.map(|hue| (shows_name(&name).then_some(name), hue))
+            }
+            None => None,
+        };
+        self.agents.insert(cache_key, agent.clone());
+        Ok(agent)
+    }
+}
+
+/// What this device knows about one person while viewing a space.
+struct KnownPerson {
+    person_key: Option<String>,
+    name: Option<String>,
+    hue: Option<u16>,
+    is_self: bool,
+    standing: ChatSharedAuthorStanding,
+}
+
+/// The current time in milliseconds since the Unix epoch, the clock member access ends on.
+fn now_ms() -> i64 {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// A failure to read who wrote a shared message, which fails the read.
+fn read_error<E: std::fmt::Display>(error: E) -> ChatError {
+    ChatError::new(
+        ChatErrorCode::Persistence,
+        format!("Read the author of a shared message: {error}"),
+        true,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standing_counts_only_live_access_as_member() {
+        assert_eq!(
+            standing_of(Some(MemberStatus::Active)),
+            ChatSharedAuthorStanding::Member
+        );
+        assert_eq!(
+            standing_of(Some(MemberStatus::Pending)),
+            ChatSharedAuthorStanding::Member
+        );
+        assert_eq!(
+            standing_of(Some(MemberStatus::Removed)),
+            ChatSharedAuthorStanding::Left
+        );
+        assert_eq!(
+            standing_of(Some(MemberStatus::Expired)),
+            ChatSharedAuthorStanding::Left
+        );
+        assert_eq!(standing_of(None), ChatSharedAuthorStanding::Left);
+    }
+}

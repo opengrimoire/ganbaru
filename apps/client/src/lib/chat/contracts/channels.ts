@@ -8,6 +8,10 @@ import type {
   ChatWorkAssignmentState,
 } from "./organizational";
 
+/** Who reads a channel: the project, the people admitted to its private space, or only this device until that space is founded. */
+export const CHAT_CHANNEL_AUDIENCES = ["project", "private", "held"] as const;
+export type ChatChannelAudience = (typeof CHAT_CHANNEL_AUDIENCES)[number];
+
 export interface ChatChannelRead {
   id: ChatChannelId;
   conversationId: ChatConversationId;
@@ -18,6 +22,10 @@ export interface ChatChannelRead {
   memberships: ChatConversationMembershipRead[];
   messageCount: number;
   unreadCount: number;
+  /** New replies, after the last visit and not read in their thread, in threads the person took part in. */
+  unreadReplyCount: number;
+  /** Whether a failed run in one of its threads has not been seen since it failed. */
+  unseenFailure: boolean;
   latestPreview: string | null;
   lastActivityAt: UtcTimestamp;
   attentionState: ChatWorkAssignmentState | null;
@@ -25,6 +33,8 @@ export interface ChatChannelRead {
   archivedAt: UtcTimestamp | null;
   createdAt: UtcTimestamp;
   updatedAt: UtcTimestamp;
+  /** Who reads the channel. */
+  audience: ChatChannelAudience;
 }
 
 export interface CreateChatChannelRequest {

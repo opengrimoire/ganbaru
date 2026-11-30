@@ -1,13 +1,23 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getEventColor } from "$lib/calendar/utils";
   import { collectionRowContentStart } from "$lib/components/collections/row-expansion";
-  import { projectListFrozenOffsets, projectListRowColor } from "$lib/projects/list/presentation";
+  import {
+    projectListDateLabel,
+    projectListFrozenOffsets,
+    projectListNumberLabel,
+    projectListRowColor,
+    projectListTimeLabel,
+  } from "$lib/projects/list/presentation";
+  import { createCollectionTextMeasurer, type CollectionTextMeasurer } from "$lib/components/collections/text-measure";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { setProjectListTableContext } from "./table-context";
   import type { ProjectTaskQueryController } from "$lib/components/projects/task-query-controller.svelte";
   import ProjectListCalculationFooter from "./ProjectListCalculationFooter.svelte";
@@ -17,13 +27,17 @@
     projectCustomFieldUsesOptions,
   } from "$lib/projects/custom-fields";
   import {
+    PROJECT_TASK_LIST_SAMPLE_TIME,
+    projectTaskListAutoColumnWidths,
     projectTaskListGridMinWidth,
     projectTaskListGridTemplate,
     projectTaskListGutterWidth,
     projectTaskListLeadingGridTemplate,
+    projectTaskListNameTrackWidth,
     type ProjectTaskListColumnWidths,
     type ProjectTaskListGridInput,
     type ProjectTaskListResizableColumn,
+    type ProjectTaskListTextStyle,
   } from "$lib/projects/list/view";
   import {
     projectListDueDateEditPlan,
@@ -55,6 +69,7 @@
   import ProjectListGroupHeader from "./ProjectListGroupHeader.svelte";
   import ProjectListScrollbars from "./ProjectListScrollbars.svelte";
   import ProjectListSectionAddRow from "./ProjectListSectionAddRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectListSectionBlock from "./ProjectListSectionBlock.svelte";
   import ProjectListTaskAddRow from "./ProjectListTaskAddRow.svelte";
   import ProjectListTaskRows from "./ProjectListTaskRows.svelte";
@@ -86,7 +101,6 @@
     showArchivedTasks,
     onOpenTask,
     onSelectedTaskIdsChange,
-    onRevealTask,
     onTaskListColumnWidthsChange,
     onNeedMore,
   }: {
@@ -110,7 +124,6 @@
     showArchivedTasks: boolean;
     onOpenTask: (task: ProjectTask) => void;
     onSelectedTaskIdsChange: (taskIds: string[]) => void;
-    onRevealTask: (task: ProjectTask | undefined) => void;
     onTaskListColumnWidthsChange: (widths: ProjectTaskListColumnWidths, options?: { persist?: boolean }) => Promise<void>;
     onNeedMore: () => void;
   } = $props();
@@ -118,8 +131,12 @@
   const projects = useProjects();
   const calendar = getCalendar();
   const theme = getTheme();
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
+  const preferences = getPreferences();
   const tableQuery = untrack(() => taskQuery);
+  const editAccessContext = getProjectEditAccessContext();
+  const editAccess = $derived(editAccessContext.of(selectedProjectId));
 
   let sectionNameDrafts = $state<Record<string, string>>({});
   let listViewportWidth = $state(0);
@@ -127,6 +144,7 @@
   const interaction = new ProjectListInteractionController({
     getSelectedTaskIds: () => selectedTaskIds,
     selectedTaskIdsChanged: (taskIds) => onSelectedTaskIdsChange(taskIds),
+    dateMenusAreDialogs: TOUCH_PICKERS,
   });
   const quickAdd = new ProjectListQuickAddController({
     projects,
@@ -134,12 +152,8 @@
     getGroupBy: () => taskGroupBy,
     getStatuses: () => statuses,
     getPriorities: () => priorities,
-    revealTask: (task) => onRevealTask(task),
     selectProjectFirstMessage: () => t("projects.tasks.selectProjectFirst"),
-    createFailedMessage: (error) => t(
-      "projects.tasks.createFailed",
-      error instanceof Error ? error.message : String(error),
-    ),
+    createFailedMessage: (error) => userErrorMessage(error, t("projects.tasks.createFailed")),
   });
   const drag = new ProjectListRowDragController({
     getTasks: () => tasks,
@@ -148,6 +162,8 @@
     getGroupBy: () => taskGroupBy,
     getSortMode: () => taskSortMode,
     getSortDirection: () => taskSortDirection,
+    canEditTasks: () => editAccess.tasks,
+    canEditStructure: () => editAccess.structure,
     updateTask: (task, patch) => projects.updateTask(task, patch),
     updateSection: (section, patch) => projects.updateSection(section, patch),
   });
@@ -162,29 +178,105 @@
   }) : undefined;
   onDestroy(() => columnReorder?.destroy());
 
+  /** Everything column widths fit, apart from manual widths, so resizing reuses the fitted widths. */
+  const taskListContentInput: ProjectTaskListGridInput = $derived({
+    columns: taskListColumns,
+    tasks,
+    statuses,
+    customFields: projectCustomFields,
+    nameLabel: t("projects.list.name"),
+    sectionLabels: sections.map((section) => section.name),
+    groupLabels: listTaskGroups.map((group) => taskListGroupTitle(group.value)),
+    columnLabel: taskListColumnLabel,
+    headerIcons: preferences.projectsShowPropertyIcons,
+    measureText: measureTextRem,
+    priorityLabel: (priority: ProjectPriority) => projectPriorityDisplayLabel(priority, priorities, t),
+    priorityLabels: priorities.filter((priority) => !priority.deletedAt).map((priority) => priority.name),
+    estimateLabel,
+    dateLabel: taskListDateLabel,
+    emptyDateLabel: (column) => column === "start" ? t("projects.detail.noDate") : t("projects.filters.noDueDate"),
+    emptyValueLabel: t("projects.customFields.emptyValue"),
+    today: localDateKey(new Date()),
+    customFieldCellLabel,
+    customFieldOptionNames: (field) => customFieldOptions(field).map((option) => option.name),
+    dependencyLabels: taskDependencyLabels,
+    dependencySampleLabels: [t("projects.list.blockedBy", 2), t("projects.list.blocks", 2)],
+    scheduledLabel,
+    scheduledSampleLabels: [
+      t("projects.schedule.nextScheduled", `${localDateKey(new Date())} ${PROJECT_TASK_LIST_SAMPLE_TIME}`, 2),
+      t("projects.schedule.scheduledCount", 2),
+    ],
+  });
+  const taskListAutoColumnWidths = $derived(projectTaskListAutoColumnWidths(taskListContentInput));
+
   function taskListGridInputFor(columnWidths: ProjectTaskListColumnWidths): ProjectTaskListGridInput {
-    return {
-      columns: taskListColumns,
-      columnWidths,
-      tasks,
-      statuses,
-      customFields: projectCustomFields,
-      nameLabel: t("projects.list.name"),
-      sectionLabels: sections.map((section) => section.name),
-      groupLabels: listTaskGroups.map((group) => taskListGroupTitle(group.value)),
-      columnLabel: taskListColumnLabel,
-      priorityLabel: (priority: ProjectPriority) => projectPriorityDisplayLabel(priority, priorities, t),
-      estimateLabel,
-      customFieldDisplayValue,
-      scheduledLabel,
+    return { ...taskListContentInput, columnWidths, autoColumnWidths: taskListAutoColumnWidths };
+  }
+
+  /** Measures cell text in the fonts the table renders; replaced when the font family, scale, or loaded fonts change. */
+  let measureTextPx = $state<CollectionTextMeasurer | undefined>(undefined);
+  $effect(() => {
+    const host = viewport.container;
+    void preferences.fontFamilyId;
+    void preferences.fontScale;
+    if (!host) return;
+    const refresh = () => {
+      measureTextPx = createCollectionTextMeasurer(host);
     };
+    refresh();
+    const fonts = "fonts" in document ? document.fonts : undefined;
+    fonts?.addEventListener("loadingdone", refresh);
+    return () => fonts?.removeEventListener("loadingdone", refresh);
+  });
+
+  function measureTextRem(text: string, style: ProjectTaskListTextStyle): number | undefined {
+    if (!measureTextPx) return undefined;
+    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return Number.isFinite(rootFontSize) && rootFontSize > 0 ? measureTextPx(text, style) / rootFontSize : undefined;
+  }
+
+  function localDateKey(date: Date): string {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  /** The label a date cell shows, matching the cell's own date and time formatting. */
+  function taskListDateLabel(column: ProjectTaskListColumn, date: string, time?: string): string {
+    const presentation = taskQuery?.listPresentation;
+    const dateLabel = projectListDateLabel(date, presentation?.dateFormats[column] ?? "locale", localization.locale, localDateKey(new Date()));
+    if (!time || (column !== "start" && column !== "due")) return dateLabel;
+    const timeLabel = projectListTimeLabel(time, presentation?.timeFormats[column] ?? "locale", localization.locale);
+    return timeLabel ? `${dateLabel} ${timeLabel}` : dateLabel;
+  }
+
+  /** What a custom field cell shows for a task, formatted as the cell formats it. */
+  function customFieldCellLabel(task: ProjectTask, field: ProjectCustomField): string | undefined {
+    const column: ProjectTaskListColumn = `custom:${field.id}`;
+    const value = customFieldValue(task, field);
+    if (field.fieldType === "checkbox") return undefined;
+    if (field.fieldType === "number") {
+      if (value?.numberValue === undefined) return undefined;
+      return projectListNumberLabel(Number(value.numberValue), taskQuery?.listPresentation.numberFormats[column] ?? "number", localization.locale);
+    }
+    if (field.fieldType === "date") return value?.dateValue ? taskListDateLabel(column, value.dateValue) : undefined;
+    return customFieldDisplayValue(task, field);
+  }
+
+  function taskDependencyLabels(task: ProjectTask): string[] {
+    const blockedBy = blockedByDependencies(task).length;
+    const blocks = blocksDependencies(task).length;
+    return [
+      ...(blockedBy > 0 ? [t("projects.list.blockedBy", blockedBy)] : []),
+      ...(blocks > 0 ? [t("projects.list.blocks", blocks)] : []),
+    ];
   }
   const taskListGridInput = $derived(taskListGridInputFor(viewport.effectiveColumnWidths));
   const taskListGridTemplate = $derived(projectTaskListGridTemplate(taskListGridInput));
   const taskListGridMinWidth = $derived(projectTaskListGridMinWidth(taskListGridInput));
   const taskListLeadingGridTemplate = $derived(projectTaskListLeadingGridTemplate(taskListGridInput));
+  const taskListNameTrackWidth = $derived(projectTaskListNameTrackWidth(taskListGridInput));
   const taskListContentStart = collectionRowContentStart(projectTaskListGutterWidth());
-  const listRangeDateColumnsVisible = $derived(taskListColumns.includes("start") && taskListColumns.includes("due"));
+  /** Picking one endpoint of an empty range chains to the other date menu on desktop; touch dialogs edit one date at a time. */
+  const listDateMenusChain = $derived(!TOUCH_PICKERS && taskListColumns.includes("start") && taskListColumns.includes("due"));
   const frozenOffsets: Partial<Record<ProjectTaskListResizableColumn | "selection" | "expand", number>> = $derived(taskQuery ? projectListFrozenOffsets(taskQuery.listPresentation, taskListGridInput, listViewportWidthRem) : {});
   $effect(() => {
     sections.length;
@@ -204,6 +296,7 @@
   if (tableQuery) setProjectListTableContext({
     query: tableQuery,
     gutter: projectTaskListGutterWidth(),
+    nameTrackWidth: () => taskListNameTrackWidth,
     cellClass: (column) => [
       frozenOffsets[column] !== undefined ? "project-list-frozen-cell" : "",
       column === "selection" || column === "expand" ? "project-list-gutter-cell" : "",
@@ -378,7 +471,7 @@
       return;
     }
     await projects.setTasksStatus([task], status.id);
-    interaction.statusMenuTaskId = null;
+    if (interaction.statusMenuTaskId === task.id) interaction.statusMenuTaskId = null;
   }
 
   async function setTaskPriorityFromList(task: ProjectTask, priority: ProjectPriority): Promise<void> {
@@ -387,31 +480,38 @@
       return;
     }
     await projects.setTaskPriority(task, priority);
-    interaction.priorityMenuTaskId = null;
+    if (interaction.priorityMenuTaskId === task.id) interaction.priorityMenuTaskId = null;
   }
 
+  /**
+   * Apply a date pick, then close its menu and chain to the paired date menu only while the picked menu is still open
+   * for this task, so a save that finishes late never closes or replaces a menu opened meanwhile.
+   */
   async function setTaskStartDateFromList(task: ProjectTask, startDate: string | undefined): Promise<void> {
     const plan = projectListStartDateEditPlan({
       task,
       selectedDate: startDate,
-      rangeDateColumnsVisible: listRangeDateColumnsVisible,
+      chainPairedMenu: listDateMenusChain,
     });
     if (plan.patch) {
       await projects.updateTask(task, plan.patch);
     }
+    if (interaction.startDateMenuTaskId !== task.id) return;
     interaction.startDateMenuTaskId = null;
     interaction.dueDateMenuTaskId = plan.nextOpenMenu === "due" ? task.id : null;
   }
 
+  /** Apply a due date pick with the same menu ownership rule as the start date. */
   async function setTaskDueDateFromList(task: ProjectTask, dueDate: string | undefined): Promise<void> {
     const plan = projectListDueDateEditPlan({
       task,
       selectedDate: dueDate,
-      rangeDateColumnsVisible: listRangeDateColumnsVisible,
+      chainPairedMenu: listDateMenusChain,
     });
     if (plan.patch) {
       await projects.updateTask(task, plan.patch);
     }
+    if (interaction.dueDateMenuTaskId !== task.id) return;
     interaction.dueDateMenuTaskId = null;
     interaction.startDateMenuTaskId = plan.nextOpenMenu === "start" ? task.id : null;
   }
@@ -531,12 +631,13 @@
 >
   <div class="flex min-h-full flex-col gap-5 p-3">
     {#if viewport.resizeError}
-      <Notice class="text-sm" message={viewport.resizeError} />
+      <Notice class="text-sm" message={t("projects.columns.widthSaveFailed")} copy={viewport.resizeError} />
     {/if}
     {#if taskQuery?.loadError}
       <Notice
         class="text-sm"
-        message={t("projects.tasks.loadFailed", taskQuery.loadError)}
+        message={t("projects.tasks.loadFailed")}
+        copy={taskQuery.loadError}
         onRetry={() => taskQuery?.retryCurrent(selectedTaskIds, selectedTaskId)}
       />
     {/if}
@@ -678,6 +779,7 @@
             onSubmitTask={() => quickAdd.submitSectionTask(section.id)}
         />
       {/each}
+      {#if editAccess.structure}
       <ProjectListSectionAddRow
         gridTemplate={taskListGridTemplate}
         gridMinWidth={taskListGridMinWidth}
@@ -693,6 +795,7 @@
         }}
         onSubmit={() => quickAdd.submitSection()}
       />
+      {/if}
     {:else}
       {#each listTaskGroups as group (group.id)}
         {@const groupKey = projectListGroupTaskDraftKey(taskGroupBy, group)}
@@ -776,7 +879,7 @@
             onToggleTaskExpanded={(task, hasSubtasks) => interaction.toggleTaskExpanded(task, hasSubtasks)}
             subtaskQuickAdd={quickAdd}
           />
-            {#if groupQuickAddPlan.enabled}
+            {#if groupQuickAddPlan.enabled && editAccess.tasks}
               <ProjectListTaskAddRow
                 mode="group"
                 rowId={groupKey}
@@ -845,6 +948,11 @@
     background-color: var(--cal-bg);
   }
 
+  /* A header row is its own stacking context, so while its menu is open it rises above the rows below, including their open buttons and focused frozen cells (`z-index: 10`). */
+  :global(.project-list-scroll .project-list-sticky-row:has([aria-expanded="true"])) {
+    z-index: 11;
+  }
+
   /* Native sticky positioning moves with the scroll in the same frame; a transform written from script lags behind compositor scrolling. */
   :global(.project-list-scroll .project-list-leading-row) {
     position: sticky;
@@ -900,6 +1008,12 @@
     overflow-wrap: anywhere;
   }
 
+  /* The custom tracks are hidden on the mobile shell, so it reserves no gutter for them. */
+  :global(html[data-shell="mobile"]) .project-list-scroll {
+    padding-right: 0;
+    padding-bottom: 0;
+  }
+
   .project-list-scroll[data-mobile-layout="true"] {
     overflow-x: auto;
     touch-action: pan-x pan-y pinch-zoom;
@@ -908,7 +1022,8 @@
   .project-list-scroll[data-mobile-layout="true"] :global(.project-list-leading-row) {
     z-index: 2;
     width: min(22rem, calc(100vw - 2rem));
-    background-color: var(--cal-bg);
+    /* The fill leaves the bottom pixel clear so the header's divider stays visible under the pinned label and controls, as task row dividers do once their gutter scrolls away. */
+    background: linear-gradient(var(--cal-bg) 0 0) left top / 100% calc(100% - 1px) no-repeat;
   }
 
   .project-list-scroll::-webkit-scrollbar {

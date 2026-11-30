@@ -2,12 +2,15 @@
 
 use std::sync::LazyLock;
 
+use super::scopes::VAULT_SCOPES;
 use super::{DomainManifest, Manifest};
 
 pub mod calendar;
 pub mod chat;
+pub mod collaboration;
 pub mod contacts;
 pub mod distractions;
+pub mod enrollment;
 pub mod focus;
 pub mod music;
 pub mod notes;
@@ -17,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 23;
+pub const VAULT_MANIFEST_VERSION: u16 = 24;
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[
@@ -32,8 +35,11 @@ pub const VAULT_DOMAINS: &[&DomainManifest] = &[
     &distractions::DOMAIN,
     &notes::DOMAIN,
     &chat::DOMAIN,
+    &enrollment::DOMAIN,
+    &collaboration::DOMAIN,
 ];
 
-/// The vault manifest.
-pub static VAULT_MANIFEST: LazyLock<Manifest> =
-    LazyLock::new(|| Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS));
+/// The vault manifest with the scope rules of its domains.
+pub static VAULT_MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS).with_scopes(VAULT_SCOPES)
+});

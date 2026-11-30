@@ -116,6 +116,8 @@ export const DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT = false;
+export const DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED = true;
+export const DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT = false;
 export const DEFAULT_NOTES_SHOW_PROPERTY_ICONS = true;
 export const DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS = true;
 export const FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS = Object.freeze(
@@ -125,6 +127,8 @@ export type FocusIdleThresholdMinutes =
   (typeof FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS)[number];
 export const DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES: FocusIdleThresholdMinutes = 3;
 export const DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE = true;
+/** The experimental Adaptive preset is offered by default only in development builds. */
+export const DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED: boolean = import.meta.env.DEV;
 export const FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS = Object.freeze([0, 10, 15, 30, 60] as const);
 export type FocusBreakSoundIntervalSeconds =
   (typeof FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS)[number];

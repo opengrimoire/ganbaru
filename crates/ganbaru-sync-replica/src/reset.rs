@@ -1,15 +1,17 @@
 //! Reset sync state on the coordinator. Vaults that hold sync state the current build refuses,
 //! or a person who wants to start the space over, clear the engine tables and this
-//! installation's writer state; the next pass founds a new space with a new charter and
-//! republishes every current row. Every other device unlinks and pairs again, because it pinned
-//! the old charter.
+//! installation's writer state of every space; the next pass founds a new personal space with a
+//! new charter and republishes every current row. Every other device of the vault unlinks and
+//! pairs again, because it pinned the old charter. Shared spaces and other people's devices are
+//! untouched: this device takes part in a shared space again once a member enrolls it again.
 
 use crate::carry_forward;
 use crate::outbox::Outbox;
 use crate::peers::anchor_pin::AnchorPin;
 use crate::peers::discovery_keys::DiscoveryKeys;
-use crate::writer::{SyncFiles, SyncKey, SyncKeyStore, WriterRecord, read_record, write_record};
+use crate::writer::{SpaceFiles, SyncFiles, WriterRecord, read_record, write_record};
 use ganbaru_sync::local;
+use ganbaru_sync_contracts::SpaceId;
 use sqlx::SqliteConnection;
 
 /// Drops the anchor's authorization high-water from the writer record, the first step of a
@@ -17,7 +19,7 @@ use sqlx::SqliteConnection;
 /// because that database was restored from before the space was founded; a Reset that crashes
 /// after clearing the database must still found anew on the next pass. A crash before the
 /// database is cleared leaves the old log without a high-water until the anchor sequences again.
-pub fn forget_high_water(files: &SyncFiles) -> Result<(), String> {
+pub fn forget_high_water(files: &SpaceFiles) -> Result<(), String> {
     let path = files.record_path();
     match read_record(&path) {
         Ok(Some(record)) if record.sequenced.is_some() => write_record(
@@ -55,34 +57,37 @@ pub async fn reset_database(conn: &mut SqliteConnection) -> Result<(), String> {
         .map_err(|error| format!("reset sync state: {error}"))
 }
 
-/// Removes this installation's writer state of a vault: the proposal outbox, a carry-forward
-/// bundle, the writer keys its record names, and the record, which all belong to the cleared
-/// chain. The outbox goes first so a crash part way never leaves proposals for the old charter
-/// beside a fresh record; the anchor refuses such proposals anyway because they name the old
-/// charter. The device key and the anchor keys stay, so the new charter names the same device and
-/// admin keys. Run it after [`reset_database`]: a crash between the two leaves a record whose
-/// writer the space lacks, which the next pass replaces with a successor. Key stores may block,
-/// so callers run this off the async runtime.
-pub fn remove_installation_state(files: &SyncFiles, keys: &dyn SyncKeyStore) -> Result<(), String> {
+/// Removes this installation's writer state of a space: the proposal outbox, the anchor pin,
+/// the discovery keys, a carry-forward bundle, and the writer record, which all belong to the
+/// cleared chain. The outbox goes first so a crash part way never leaves proposals for the old
+/// charter beside a fresh record; the anchor refuses such proposals anyway because they name
+/// the old charter. The device key and the root secret stay, so the new charter names the same
+/// device and admin keys, and the next writer derives at a fresh index. Run it after
+/// [`reset_database`]: a crash between the two leaves a record whose writer the space lacks,
+/// which the next pass replaces with a successor.
+pub fn remove_installation_state(files: &SpaceFiles) -> Result<(), String> {
     Outbox::remove(&files.outbox_path())?;
     AnchorPin::remove(&files.anchor_path())?;
     DiscoveryKeys::remove(&files.discovery_keys_path())?;
     carry_forward::remove_bundle(files)?;
     let record_path = files.record_path();
-    // An unreadable record names no key this installation can still find, and the reset
-    // removes it either way.
-    if let Ok(Some(record)) = read_record(&record_path) {
-        for writer_id in record
-            .retired_keys
-            .iter()
-            .chain(std::iter::once(&record.writer_id))
-        {
-            keys.remove(&files.vault_id, SyncKey::Writer(writer_id))?;
-        }
-    }
     match std::fs::remove_file(&record_path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("remove sync writer record: {error}")),
     }
+}
+
+/// Removes this installation's writer state of every shared space it keeps files for, see
+/// [`remove_installation_state`]. [`reset_database`] dropped those spaces with the rest of the
+/// engine tables; their other members keep them, and the device and admin keys stay so a
+/// later enrollment names this device again.
+pub fn remove_shared_installation_state(files: &SyncFiles) -> Result<(), String> {
+    let personal = SpaceId::personal(&files.vault_id);
+    for space in files.stored_spaces()? {
+        if space != personal {
+            remove_installation_state(&files.space(&space))?;
+        }
+    }
+    Ok(())
 }

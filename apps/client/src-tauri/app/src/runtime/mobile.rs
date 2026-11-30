@@ -65,6 +65,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
             vault::encrypted_backup::vault_backup_to_downloads,
+            vault::automatic_backup::vault_automatic_backup_status,
+            vault::automatic_backup::vault_automatic_backup_configure,
+            vault::automatic_backup::vault_automatic_backup_choose_folder,
+            vault::automatic_backup::vault_automatic_backup_reset_folder,
+            vault::automatic_backup::vault_automatic_backup_run_now,
             vault::encrypted_backup::vault_inspect_backup,
             vault::encrypted_backup::vault_restore_backup,
             vault::database_rollback::vault_database_rollbacks,
@@ -74,6 +79,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::replaced_vaults::vault_export_replaced_backup,
             vault::replaced_vaults::vault_delete_replaced_backup,
             vault::encrypted_backup::vault_restore_replaced_backup,
+            vault::kept_folders::vault_kept_folders,
+            vault::kept_folders::vault_start_new_after_lost_database,
+            vault::kept_folders::vault_put_back_kept_folder,
             chat::settings_commands::chat_read_settings,
             chat::settings_commands::chat_discover_default_providers,
             chat::settings_commands::chat_update_behavior,
@@ -84,24 +92,62 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::provenance::chat_message_provenance,
             chat::channels::chat_list_navigation_channels,
             chat::channels::chat_read_channel,
+            chat::channels::chat_read_local_participant_id,
             chat::channels::chat_create_channel,
             chat::channels::chat_update_channel_details,
             chat::channels::chat_archive_channel,
             chat::channels::chat_restore_channel,
             chat::channels::chat_set_channel_read,
-            chat::organization::chat_list_teammates,
-            chat::organization::chat_read_teammate,
+            chat::organization::chat_list_agents,
+            chat::organization::chat_read_agent,
+            chat::usage_summaries::chat_read_agent_usage,
             chat::organization::chat_read_mobile_channel_roster,
+            chat::live_execution::follow::chat_read_live_execution,
+            chat::live_execution::answer::chat_resolve_remote_approval,
             chat::organization::chat_post_message,
+            chat::organization::chat_read_project_primary_working_folder,
+            chat::attachment_commands::chat_import_image,
+            chat::attachment_commands::chat_import_text_snippet,
+            chat::attachment_commands::chat_read_attachments,
+            chat::attachment_commands::chat_attachment_data_url,
             chat::organization::chat_schedule_message,
+            chat::organization::chat_confirm_schedule_proposal,
+            chat::organization::chat_dismiss_schedule_proposal,
+            chat::organization::chat_read_schedule_proposal_states,
+            chat::organization::chat_list_push_approvals,
+            chat::organization::chat_revoke_push_approval,
+            chat::organization::chat_list_remembered_approvals,
+            chat::organization::chat_revoke_remembered_approval,
+            chat::organization::chat_list_channel_notes,
+            chat::organization::chat_create_channel_note,
+            chat::organization::chat_update_channel_note,
+            chat::organization::chat_delete_channel_note,
+            chat::organization::chat_accept_note_proposal,
+            chat::organization::chat_dismiss_note_proposal,
+            chat::organization::chat_read_note_proposal_states,
             chat::organization::chat_list_scheduled_messages,
             chat::organization::chat_cancel_scheduled_message,
             chat::organization::chat_retry_scheduled_message,
+            chat::organization::chat_update_scheduled_message,
             chat::organization::chat_send_scheduled_message_now,
             chat::organization::chat_dispatch_due_scheduled_messages,
+            chat::quiet_periods::chat_read_quiet_periods,
+            chat::quiet_periods::chat_save_quiet_periods,
+            chat::quiet_periods::chat_read_quiet_state,
             chat::organization::chat_read_channel_page,
+            chat::organization::direct::chat_read_direct_conversation_page,
+            chat::organization::direct::chat_post_direct_message,
+            chat::organization::direct::chat_set_direct_conversation_read,
             chat::organization::chat_read_reply_thread_page,
             chat::organization::chat_search_messages,
+            chat::organization::chat_cancel_assignment,
+            chat::organization::chat_list_assignment_inputs,
+            chat::organization::chat_list_review_queue,
+            chat::organization::chat_edit_assignment_input,
+            chat::organization::chat_cancel_assignment_input,
+            chat::organization::chat_set_assignment_input_held,
+            chat::organization::chat_steer_assignment_input,
+            chat::organization::chat_reorder_assignment_inputs,
             music::player::media_player_probe,
             music::path_authority::music_confirm_local_sources,
             music::session::runtime::music_session_start,
@@ -235,9 +281,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_reorder_group_projects,
             projects::project_commands::projects_create_project,
             projects::project_commands::projects_update_project,
+            projects::project_commands::projects_set_project_lifecycle,
             projects::project_commands::projects_update_notes_settings,
+            projects::project_commands::projects_delete_project,
             projects::structure_commands::projects_create_section,
             projects::structure_commands::projects_update_section,
+            projects::structure_commands::projects_set_section_lifecycle,
             projects::structure_commands::projects_create_status,
             projects::structure_commands::projects_update_status,
             projects::structure_commands::projects_delete_status,
@@ -253,6 +302,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_delete_tag,
             projects::relationship_commands::projects_link_task_tag,
             projects::relationship_commands::projects_unlink_task_tag,
+            projects::relationship_commands::projects_assign_task_person,
+            projects::relationship_commands::projects_unassign_task_person,
             projects::custom_fields::projects_create_custom_field,
             projects::custom_fields::projects_update_custom_field,
             projects::custom_fields::projects_delete_custom_field,
@@ -267,12 +318,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::conflicts::projects_resolve_conflict,
             notes::conflicts::notes_conflicts,
             notes::conflicts::notes_resolve_conflict,
+            notes::conflicts::notes_change_block_text,
+            notes::conflicts::notes_record_set_aside_edit,
             notes::conflicts::notes_preview_mismatched_value,
             notes::conflicts::notes_settle_mismatched_value,
             projects::relationship_commands::projects_create_task_dependency,
             projects::relationship_commands::projects_delete_task_dependency,
             projects::task_commands::projects_update_task,
             projects::task_bulk::projects_apply_task_bulk,
+            projects::task_copy::projects_copy_task,
             projects::reorder::projects_reorder_item,
             projects::dependency_cascade::projects_preview_dependency_cascade,
             projects::dependency_cascade::projects_apply_dependency_cascade,
@@ -295,6 +349,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::external_links::notes_open_external_url,
             notes::notes_page_breadcrumb,
             notes::notes_page_location,
+            notes::notes_page_shared_roots,
+            notes::notes_page_move_spaces,
+            notes::notes_block_move_crosses_spaces,
             notes::notes_list_mention_scope,
             notes::notes_search,
             notes::notes_list_page_aliases,
@@ -451,6 +508,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_lift,
             crate::sync::commands::sync_authority,
             crate::sync::server::sync_server_status,
+            crate::sync::server_join::sync_decode_server_qr,
+            crate::sync::server_join::sync_join_through_server,
+            crate::sync::server_join::sync_recover_through_server,
             crate::sync::commands::sync_contests,
             crate::sync::commands::sync_records_resume,
             crate::sync::commands::sync_outbox_list,
@@ -473,6 +533,77 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             contacts::contacts_remove,
             contacts::contacts_update_trust,
             contacts::contacts_sync_requests,
+            crate::collaboration::commands::collaboration_mailbox,
+            crate::collaboration::commands::collaboration_invitations,
+            crate::collaboration::hidden::collaboration_hide_invitations,
+            crate::collaboration::commands::collaboration_decline,
+            crate::collaboration::scoped::collaboration_scope_access,
+            crate::collaboration::scoped::collaboration_share_summary,
+            crate::collaboration::private_chat::collaboration_private_conversations,
+            crate::collaboration::agent_grants::collaboration_agent_access,
+            crate::collaboration::agent_grants::collaboration_agent_grants,
+            crate::collaboration::agent_grants::collaboration_publish_agent,
+            crate::collaboration::agent_grants::collaboration_set_agent_grant,
+            crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
+            crate::collaboration::shared::collaboration_shared_scopes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_mailbox,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_accept,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_leave,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_access,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_restricted,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_remove_person,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_withdraw_invitation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_share,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_adopt_earlier_share,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_issue_invitation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_stop_sharing,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_private_channel,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_open_direct_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_finish_private_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_discard_private_conversation,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_transfer_ownership,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_transfer_offers,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_answer_transfer,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_redeem_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_pending_approvals,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_approve,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_scope_codes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_revoke_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_withdraw_transfer,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_waiting_codes,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_forget_waiting_code,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_claim_invitation_notices,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::show_collaboration_notification,
             profile_images::profile_image_asset_data_url,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_delete_file,
@@ -486,8 +617,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_record_dismissal,
             themes::themes_load_dismissals,
             themes::themes_rename,
-            themes::themes_reset_token_to_seed,
-            themes::themes_reset_to_seed,
             themes::themes_conflict,
             themes::themes_resolve_conflict,
         ])
@@ -501,6 +630,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             crate::sync::headless::configure_background_at_start(app.handle());
             crate::sync::setup(app.handle());
+            vault::automatic_backup::start(app.handle());
             music::setup_youtube_host(app.handle())?;
             music::session::setup(app.handle());
             pomodoro::setup(app.handle());

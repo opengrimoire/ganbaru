@@ -8,6 +8,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatList } from "$lib/i18n/formatters";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { notesCommentBodyRichText } from "$lib/notes/collaboration/comments";
   import type { NotesComment, NotesCommentReaction, NotesCommentThread } from "$lib/notes/contracts/collaboration";
@@ -67,9 +68,11 @@
   const localization = getLocalization();
   const { t } = localization;
 
-  let editing = $state(false);
+  /** The open edit, a fresh object each time editing starts so a save finishing late closes only its own edit. */
+  let editSession = $state.raw<{ readonly started: true } | null>(null);
+  const editing = $derived(editSession !== null);
   let confirmingDelete = $state(false);
-  let errorMessage = $state<string | null>(null);
+  let errorMessage = $state<NotesFailure | null>(null);
   let linkCopied = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   let ReactionPicker = $state<typeof IconPicker | null>(null);
@@ -108,7 +111,7 @@
   }
 
   function reportError(error: unknown): void {
-    errorMessage = t("notes.commentActionFailed", error instanceof Error ? error.message : String(error));
+    errorMessage = notesFailure(error, t("notes.commentActionFailed"));
   }
 
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -153,8 +156,9 @@
   }
 
   async function saveEdit(richText: NotesRichText[], attachments: Record<string, unknown>[]): Promise<boolean> {
+    const session = editSession;
     const saved = await notes.updateComment(comment.id, richText, attachments);
-    if (saved) editing = false;
+    if (saved && editSession === session) editSession = null;
     return saved;
   }
 
@@ -210,7 +214,7 @@
           mode="edit"
           showAvatar={false}
           onSubmit={saveEdit}
-          onCancel={() => { editing = false; }}
+          onCancel={() => { editSession = null; }}
         />
       </div>
     {:else}
@@ -247,7 +251,7 @@
       {/if}
     {/if}
     {#if errorMessage}
-      <Notice class="mt-1 text-panel-detail" message={errorMessage} />
+      <Notice class="mt-1 text-panel-detail" message={errorMessage.message} copy={errorMessage.detail} />
     {/if}
   </div>
   {#if !editing}
@@ -320,7 +324,7 @@
         triggerClass="comment-toolbar-button justify-center rounded-none px-0"
       >
         {#if ownComment}
-          <CollectionMenuItem icon={Pencil} label={t("notes.commentEdit")} onclick={() => { editing = true; }} />
+          <CollectionMenuItem icon={Pencil} label={t("notes.commentEdit")} onclick={() => { editSession = { started: true }; }} />
         {/if}
         <button type="button" class="menu-item min-w-0" data-collection-menu-keep-open onclick={() => void copyDiscussionLink()}>
           {#if linkCopied}

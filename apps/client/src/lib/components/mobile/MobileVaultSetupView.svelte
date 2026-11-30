@@ -1,14 +1,14 @@
 <script lang="ts">
-  import FolderInput from "@lucide/svelte/icons/folder-input";
-  import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import BackupKitPrompt from "$lib/components/vault/BackupKitPrompt.svelte";
-  import VaultSetupContent from "$lib/components/vault/VaultSetupContent.svelte";
+  import WelcomeDataStep from "$lib/components/vault/welcome/WelcomeDataStep.svelte";
   import { createBackupKitPrompt } from "$lib/vault/backup-kit-prompt.svelte";
   import { backupRefusalMessage } from "$lib/vault/backup-restore";
   import VaultWelcomeContent from "$lib/components/vault/VaultWelcomeContent.svelte";
-  import { onboardingPrimaryAction } from "$lib/vault/onboarding-primary-action";
+  import MobileOnboardingProgress from "./MobileOnboardingProgress.svelte";
+  import { WELCOME_LINK_CLASS } from "$lib/vault/welcome-layout";
+  import { WELCOME_DATA_STEP } from "$lib/vault/welcome-steps";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     formatVaultError,
@@ -40,7 +40,8 @@
   let defaultLocation = $state<VaultDefaultLocation | null>(null);
   let busy = $state<"default" | "restore" | "import" | null>(null);
   let setupError = $state<SetupError | null>(null);
-  let welcomeComplete = $state(false);
+  /** A vault that failed to open at startup skips the language screen and lands on the data screen with the error. */
+  let step = $state(untrack(() => (initialError ? WELCOME_DATA_STEP : 0)));
   const kitPrompt = createBackupKitPrompt();
   const error = $derived(
     !setupError
@@ -78,92 +79,73 @@
     return null;
   }
 
+  /** Opens a vault and keeps its button busy afterwards, since `onReady` replaces this screen. */
   async function chooseVault(mode: "default" | "restore" | "import"): Promise<void> {
     if (busy) return;
     busy = mode;
     setupError = null;
+    let opened = false;
     try {
       const info = mode === "default"
         ? await useDefaultVault()
         : mode === "restore"
           ? await restoreBackup()
           : await pickOpenVault();
-      if (info) onReady(info);
+      if (info) {
+        opened = true;
+        onReady(info);
+      }
     } catch (cause) {
       console.warn(`Could not ${mode} the vault:`, cause);
       setupError = { raw: cause, action: mode };
     } finally {
-      busy = null;
+      if (!opened) busy = null;
     }
   }
 
 </script>
 
-{#snippet setupActions()}
-  <div class="grid gap-2">
-    <button
-      use:onboardingPrimaryAction
-      type="button"
-      onclick={() => void chooseVault("default")}
-      disabled={busy !== null}
-      class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-colors active:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {#if busy === "default"}
-        <LoaderCircle size={16} strokeWidth={2} class="animate-spin" aria-hidden="true" />
-      {/if}
-      <span>{t("mobile.vaultSetup.startFromZero")}</span>
-    </button>
+{#snippet dataStep()}
+  <WelcomeDataStep
+    headline={t("mobile.vaultSetup.title")}
+    location={defaultLocation?.path ?? fallbackDefaultPath}
+    locationLabel={t("mobile.vaultSetup.dataLocation")}
+    showIcons={!(defaultLocation?.developmentBuild ?? false)}
+    {error}
+    choices={dataChoices}
+  />
+{/snippet}
 
-    <button
-      type="button"
-      onclick={() => void chooseVault("restore")}
-      disabled={busy !== null}
-      class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {#if busy === "restore"}
-        <LoaderCircle size={16} strokeWidth={2} class="animate-spin" aria-hidden="true" />
-      {:else}
-        <ArchiveRestore size={16} strokeWidth={1.8} aria-hidden="true" />
-      {/if}
-      <span>{t("mobile.vaultSetup.restoreBackupFile")}</span>
-    </button>
-
-    <button
-      type="button"
-      onclick={() => void chooseVault("import")}
-      disabled={busy !== null}
-      class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {#if busy === "import"}
-        <LoaderCircle size={16} strokeWidth={2} class="animate-spin" aria-hidden="true" />
-      {:else}
-        <FolderInput size={16} strokeWidth={1.8} aria-hidden="true" />
-      {/if}
-      <span>{t("mobile.vaultSetup.importExistingFolder")}</span>
-    </button>
-
-  </div>
+{#snippet dataChoices()}
+  <button type="button" onclick={() => void chooseVault("restore")} disabled={busy !== null} class={WELCOME_LINK_CLASS}>
+    {t("mobile.vaultSetup.restoreBackupFile")}
+    {#if busy === "restore"}<LoaderCircle size={14} strokeWidth={2} class="animate-spin" aria-hidden="true" />{/if}
+  </button>
+  <button type="button" onclick={() => void chooseVault("import")} disabled={busy !== null} class={WELCOME_LINK_CLASS}>
+    {t("mobile.vaultSetup.importExistingFolder")}
+    {#if busy === "import"}<LoaderCircle size={14} strokeWidth={2} class="animate-spin" aria-hidden="true" />{/if}
+  </button>
 {/snippet}
 
 <main
-  class="mobile-viewport-height w-screen overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
+  class="mobile-viewport-height flex w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
   style="padding-left: var(--safe-area-left); padding-right: var(--safe-area-right);"
 >
-  {#if !welcomeComplete}
-    <VaultWelcomeContent onContinue={() => { welcomeComplete = true; }} />
-  {:else}
-    <VaultSetupContent
-      title={t("mobile.vaultSetup.title")}
-      intro={t("mobile.vaultSetup.intro")}
-      developmentWarning={defaultLocation?.developmentBuild
-        ? t("vaultSetup.developmentBuildWarning", defaultLocation.folderName)
-        : null}
-      location={defaultLocation?.path ?? fallbackDefaultPath}
-      locationLabel={t("mobile.vaultSetup.dataLocation")}
-      actions={setupActions}
-      {error}
+  <MobileOnboardingProgress stage="setup" screen={step}>
+    <VaultWelcomeContent
+      bind:step
+      showStepDots={false}
+      stage="setup"
+      data={dataStep}
+      last={{
+        label: t("mobile.vaultSetup.startFromZero"),
+        onClick: () => void chooseVault("default"),
+        busy: busy === "default",
+        disabled: busy !== null,
+      }}
+      lastBackDisabled={busy !== null}
     />
-  {/if}
+  </MobileOnboardingProgress>
 </main>
 
 {#if kitPrompt.request}

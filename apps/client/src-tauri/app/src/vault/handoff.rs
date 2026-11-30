@@ -85,6 +85,8 @@ pub(crate) struct LinkedDeviceView {
 pub(crate) struct PairingStatus {
     device_id: String,
     linked: bool,
+    /// Whether the vault syncs through a server without a LAN link.
+    server_sync: bool,
     devices: Vec<LinkedDeviceView>,
     peer_device_id: Option<String>,
     peer_label: Option<String>,
@@ -145,6 +147,7 @@ impl CoordinatorLifecycle {
             admission: lan_admission(&app, port)?,
             quarantined: Some(crate::sync::quarantined_devices(&app)),
             log_admission: Some(crate::sync::log_admission_source(&app)),
+            chat_live: Some(crate::chat::live_execution::chat_live_routes(&app)),
         };
         tauri::async_runtime::spawn(contact_requests::run(app.clone(), contact_receiver));
         let advertiser_app = app.clone();
@@ -229,30 +232,16 @@ fn initialize_linking<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Strin
         .app_config_dir()
         .map_err(|error| format!("find app config directory: {error}"))?;
     let device_id = super::ensure_device_id(app)?;
-    let pairing = app.state::<PairingManager>();
-    #[cfg(desktop)]
-    pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
     // On mobile the managed manager is the process one, which a headless sync pass may have
     // loaded first.
     #[cfg(mobile)]
-    super::process_managers::process_managers().load_pairing(&config_dir, device_id)?;
+    return super::process_managers::process_managers().load_pairing(&config_dir, device_id);
     #[cfg(desktop)]
-    pairing.initialize(config_dir, device_id)?;
-    discard_unusable_outgoing_copy(&pairing)
-}
-
-/// Forgets a prepared vault copy whose archive did not survive a restart, so the coordinator does
-/// not offer it again.
-fn discard_unusable_outgoing_copy(pairing: &PairingManager) -> Result<(), String> {
-    let Some(transfer) = pairing.outgoing_transfer()? else {
-        return Ok(());
-    };
-    let (_, archive_path) = pairing.outgoing_snapshot_paths(&transfer.metadata.transfer_id)?;
-    if protocol::validate_staging_file(&archive_path, &transfer.metadata).is_err() {
-        pairing.clear_outgoing_transfer(&transfer.metadata.transfer_id)?;
-        let _ = std::fs::remove_file(archive_path);
+    {
+        let pairing = app.state::<PairingManager>();
+        pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
+        pairing.initialize(config_dir, device_id)
     }
-    Ok(())
 }
 
 #[cfg(desktop)]
@@ -373,6 +362,26 @@ impl MemberListenerLifecycle {
     }
 }
 
+/// The endpoints the sync listener of this desktop is reachable at now: the coordinator's while
+/// it runs, else the member listener's, else none.
+#[cfg(desktop)]
+pub(crate) fn sync_listener_endpoints<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<Vec<String>, String> {
+    let port = match app.state::<CoordinatorLifecycle>().port()? {
+        Some(port) => port,
+        None => match app
+            .state::<MemberListenerLifecycle>()
+            .port
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => return Ok(Vec::new()),
+            port => port,
+        },
+    };
+    Ok(local_addresses::reported_endpoints(port))
+}
+
 /// Keeps the member listener of the pinned vault running while this device is a linked member,
 /// and returns the endpoints it is reachable at. A device without a coordinator pin stops it,
 /// since it either coordinates the vault itself or is not linked.
@@ -419,6 +428,8 @@ pub(crate) async fn ensure_member_listener<R: Runtime>(
         bundles: Some(transport::MemberBundles::new(
             snapshot::member_snapshot_preparer(app.clone(), manager.clone()),
         )),
+        #[cfg(desktop)]
+        chat_live: Some(crate::chat::live_execution::chat_live_routes(app)),
     };
     let (shutdown, receiver) = tokio::sync::oneshot::channel();
     #[cfg(desktop)]
@@ -659,7 +670,7 @@ pub(crate) fn handoff_suggested_device_label() -> String {
 }
 
 #[cfg(target_os = "android")]
-fn suggested_device_label() -> String {
+pub(crate) fn suggested_device_label() -> String {
     std::process::Command::new("getprop")
         .arg("ro.product.model")
         .output()
@@ -671,7 +682,7 @@ fn suggested_device_label() -> String {
 }
 
 #[cfg(desktop)]
-fn suggested_device_label() -> String {
+pub(crate) fn suggested_device_label() -> String {
     std::env::var("HOSTNAME")
         .ok()
         .and_then(|label| normalized_device_label(&label))
@@ -684,7 +695,7 @@ fn suggested_device_label() -> String {
 }
 
 #[cfg(target_os = "ios")]
-fn suggested_device_label() -> String {
+pub(crate) fn suggested_device_label() -> String {
     "Phone".to_string()
 }
 
@@ -735,6 +746,12 @@ pub(crate) fn handoff_pairing_status<R: Runtime>(
     Ok(PairingStatus {
         device_id,
         linked: !peers.is_empty() || coordinator.is_some(),
+        server_sync: match vault_id.as_deref() {
+            Some(vault_id) => crate::sync::sync_files(&app, vault_id)?
+                .server_sync_path()
+                .exists(),
+            None => false,
+        },
         devices,
         peer_device_id: peer.map(|peer| peer.device_id.clone()).or_else(|| {
             coordinator

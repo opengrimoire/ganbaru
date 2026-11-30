@@ -21,29 +21,32 @@
 //! not applied.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, ChainLink, Content, DeviceKind, DevicePublicKey,
-    DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId,
-    Proposal, ProposalRejection, ResolveLate, Seq, Sequencing, Server, SetRole, SignedCharter,
-    SignedProposal, SpaceId, SpaceKey, VersionVector, WriterId, sign_device_proposal,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
+    DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
+    KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
+    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, SpaceParent, VersionVector,
+    WriterId,
 };
-use sqlx::{Connection, SqliteConnection};
+use sqlx::SqliteConnection;
 
-use crate::apply::{self, Constrained};
-use crate::error::{SyncError, SyncResult, corrupt, failpoint};
+use crate::error::{SyncError, SyncResult, corrupt};
+use crate::exclusion;
 use crate::log::{self, seq_i64, stored_u64};
-use crate::merge::Batch;
-use crate::records::{self, Node};
-use crate::seal::{SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, sql};
+use crate::records;
 
 mod contest;
 mod contest_view;
+mod engine;
 mod exchange;
 mod key_epoch;
+mod recipient;
+mod selection;
+pub use engine::{MAX_MIRRORED_PER_PASS, StopSharing};
 
 pub use contest::ContestRejection;
 pub use contest_view::{
@@ -51,12 +54,23 @@ pub use contest_view::{
     ContestObjection, ContestRole, ContestView, ContestYield, ContestsView, KitPoint,
     KitPointPlace, LosingRemoval,
 };
+#[cfg(test)]
+pub(crate) use engine::MAX_COVERED_AHEAD;
+pub(crate) use engine::record_charter;
+use engine::{follow_with_rotation, removal_cutoffs};
 pub use exchange::{
     AuthorizationStorage, AuthorizationTotals, ForkedWriter, RECORD_CLASSES, RecordAdmission,
     RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants,
 };
 pub use key_epoch::KeyEpochStanding;
 pub(crate) use key_epoch::key_epoch_standing;
+pub use selection::HandoverPoint;
+pub(crate) use selection::{EnrolledCache, Selection, enrolled_on_any_chain, select};
+use selection::{Outcome, Resolution, Stored, Walk};
+#[cfg(test)]
+pub(crate) use selection::{
+    ReversalCheck, SelectedHead, check_after, reversal_in_records, select_records, tour_spans,
+};
 
 /// An enrolled device as the selected chain leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,11 +138,48 @@ pub struct AuthorizationView {
     pub key_epoch: u32,
     /// The encryption key of the recovery kit the latest recovery key entry published.
     pub recovery_encryption_key: Option<EncryptionPublicKey>,
-    /// Device a removal at the head names that takes effect once the anchor's key epoch
-    /// follows it.
+    /// First device a removal at the head names, which leaves once the anchor's key epoch
+    /// follows it. A person removal names every device of the person, which
+    /// [`Engine::pending_removal_devices`](crate::Engine::pending_removal_devices) lists.
     pub pending_removal: Option<String>,
     /// The sync server the latest server configuration names.
     pub server: Option<Server>,
+    /// Revision of the entry that closed the space, after which no entry follows and the space
+    /// exchanges authorization records only.
+    pub closed_revision: Option<u64>,
+    /// The person who owns the space at the head: the founder until a transfer of ownership.
+    pub owner: PersonPublicKey,
+}
+
+/// What one person holds in a space as the selected chain leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonAccessView {
+    /// Whether the person is a member: the owner, or a person holding a grant.
+    pub member: bool,
+    /// What the person holds: every bit for the owner, the union of their grants for anyone
+    /// else, and nothing for a person who is not a member.
+    pub capabilities: Capabilities,
+    /// When the person's access ends; `None` for the owner, for access that never ends, and
+    /// for a person who is not a member.
+    pub expires_at_ms: Option<i64>,
+    /// Revision of the direct `PersonAdmit` behind the person's direct grant; `None` for the
+    /// owner, for a person holding only an inherited grant, and for a person who is not a
+    /// member. An unenrolled deadline names it, see [`UnenrolledDeadline`].
+    pub admitted_revision: Option<u64>,
+    /// Ids of the person's enrolled devices that no sequenced removal names.
+    pub devices: Vec<String>,
+}
+
+/// The deadline by which a person admitted directly must enroll a device, tied to the
+/// admission it was issued for. A deadline of an earlier admission never removes a person
+/// admitted again, and a person who enrolled any device under this admission is never removed
+/// by it, even after removing that device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnenrolledDeadline {
+    /// Revision of the direct `PersonAdmit` the deadline belongs to.
+    pub admitted_revision: u64,
+    /// The last moment a device may be enrolled, in Unix milliseconds of the anchor's clock.
+    pub deadline_ms: i64,
 }
 
 /// A device in derived state.
@@ -143,8 +194,169 @@ struct DeviceState {
     removed: Option<u64>,
     /// Cutoffs of the removal, by writer.
     cutoffs: BTreeMap<WriterId, Seq>,
+    /// The revision no operation of a writer of the device that no narrowing names may claim to
+    /// be older than: its enrollment, 0 for a device its owner enrolled while owning the space,
+    /// or the latest narrowing of its person.
+    floor: u64,
+    /// Whether the device's person owned the space when the device was enrolled. Such a device
+    /// writes nothing it held no capability for before its enrollment, so its enrollment
+    /// excludes nothing and its floor starts at 0, an ownership transfer later included.
+    by_owner: bool,
+    /// What the first narrowing of the device's person that named a writer fixed for it, by
+    /// writer.
+    narrowed: BTreeMap<WriterId, Narrowed>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
+    /// The encryption key the person certificate of a person device names, which a checkpoint
+    /// for the device is sealed to before the device publishes a device key entry.
+    certified_encryption_key: Option<EncryptionPublicKey>,
+    /// The person the device belongs to: the owner for the charter anchor and enrolled devices,
+    /// the certified person for a person device.
+    person: PersonPublicKey,
+}
+
+impl DeviceState {
+    /// A live device of `person` enrolled at `enrolled`, with no removal or narrowing, where
+    /// `owner` owns the space.
+    #[allow(clippy::too_many_arguments)]
+    fn enrolled(
+        device_key: DevicePublicKey,
+        tls_fingerprint: [u8; 32],
+        label: Option<String>,
+        kind: DeviceKind,
+        role: DeviceRole,
+        enrolled: u64,
+        person: PersonPublicKey,
+        owner: &PersonPublicKey,
+    ) -> Self {
+        let by_owner = person == *owner;
+        Self {
+            device_key,
+            tls_fingerprint,
+            label,
+            kind,
+            role,
+            enrolled,
+            removed: None,
+            cutoffs: BTreeMap::new(),
+            floor: if by_owner { 0 } else { enrolled },
+            by_owner,
+            narrowed: BTreeMap::new(),
+            encryption_key: None,
+            certified_encryption_key: None,
+            person,
+        }
+    }
+}
+
+/// What a narrowing fixed for one writer it named: operations past `cutoff` are excluded with
+/// `revision`, and those up to it may claim no revision older than `floor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Narrowed {
+    /// Revision of the narrowing.
+    pub(crate) revision: u64,
+    /// The writer's last sequence the narrowing keeps.
+    pub(crate) cutoff: Seq,
+    /// The device's floor before the narrowing.
+    pub(crate) floor: u64,
+}
+
+/// Capabilities granted to a person, and when they end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grant {
+    /// What the grant allows, unknown bits kept.
+    pub(crate) capabilities: Capabilities,
+    /// When the grant ends in Unix milliseconds; `None` keeps it until changed. Only the anchor
+    /// reads the clock, proposing the removal once the time passes; replicas read only the log.
+    pub(crate) expires_at_ms: Option<i64>,
+}
+
+/// The earlier of two grant ends, where `None` never ends.
+fn earlier_end(first: Option<i64>, second: Option<i64>) -> Option<i64> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(first.min(second)),
+        (end, None) | (None, end) => end,
+    }
+}
+
+/// A person the chain names other than the owner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PersonState {
+    /// The grant the space's own entries set.
+    pub(crate) direct: Option<Grant>,
+    /// The grant the anchor mirrors from the parent space of an inheriting child.
+    pub(crate) inherited: Option<Grant>,
+    /// Revision of the entry that last admitted the person while they held no grant.
+    pub(crate) admitted: u64,
+    /// Revision of the entry that took the last grant away, while none is held.
+    pub(crate) removed: Option<u64>,
+    /// Revision of the direct `PersonAdmit` that set the held direct grant, while one is held.
+    pub(crate) direct_admitted: Option<u64>,
+    /// Revision of the latest `PersonDevice` entry that enrolled a device of the person, whether
+    /// or not that device was removed since.
+    pub(crate) last_device_enrolled: Option<u64>,
+    /// The effective capabilities from each revision that changed them, and whether the person
+    /// held a grant, so was a member, from that revision.
+    pub(crate) history: Vec<(u64, Capabilities, bool)>,
+}
+
+impl PersonState {
+    /// Whether the person holds a grant.
+    pub(crate) fn live(&self) -> bool {
+        self.direct.is_some() || self.inherited.is_some()
+    }
+
+    /// The union of both grants: the broadest grant wins.
+    pub(crate) fn capabilities(&self) -> Capabilities {
+        [self.direct, self.inherited]
+            .into_iter()
+            .flatten()
+            .fold(Capabilities::NONE, |held, grant| {
+                held.union(grant.capabilities)
+            })
+    }
+
+    /// When the person's access ends: the latest end of a held grant, `None` when a held grant
+    /// never ends or none is held.
+    fn access_end(&self) -> Option<i64> {
+        let grants: Vec<Grant> = [self.direct, self.inherited]
+            .into_iter()
+            .flatten()
+            .collect();
+        if grants.iter().any(|grant| grant.expires_at_ms.is_none()) {
+            return None;
+        }
+        grants.iter().filter_map(|grant| grant.expires_at_ms).max()
+    }
+
+    /// The grant an entry with this inheritance changes.
+    fn grant(&self, inherited: bool) -> Option<Grant> {
+        if inherited {
+            self.inherited
+        } else {
+            self.direct
+        }
+    }
+}
+
+/// What the owner holds: every bit, unknown bits included, so no grant is above the owner.
+pub(crate) const OWNER_CAPABILITIES: Capabilities = Capabilities::from_bits(u32::MAX);
+
+/// A scope root the chain binds to a space, from a child space or scope bind entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindState {
+    /// The space the root moves into.
+    pub(crate) space: SpaceId,
+    /// The root row.
+    pub(crate) root: ScopeRoot,
+    /// Membership a child space entry declares; `None` for a scope bind.
+    pub(crate) membership: Option<SpaceMembership>,
+    /// Hash of the charter a child space entry names; `None` for a scope bind.
+    pub(crate) charter_digest: Option<Digest32>,
+    /// The bind's cutoffs, by writer of the log's space.
+    pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
+    /// When the proposal was created.
+    pub(crate) created_at_ms: i64,
 }
 
 /// A space key rotation the anchor seals as the entry right after the one that needs it: a
@@ -155,30 +367,33 @@ struct PendingRotation {
     removal: Option<PendingRemoval>,
 }
 
-/// A removal waiting for its key epoch.
+/// A removal waiting for its key epoch: one device, or every live device of a removed person.
 #[derive(Debug, Clone)]
 struct PendingRemoval {
-    device_id: String,
+    device_ids: Vec<String>,
     revision: u64,
     cutoffs: BTreeMap<WriterId, Seq>,
     discovery_key: Option<[u8; DISCOVERY_KEY_BYTES]>,
 }
 
 impl PendingRemoval {
-    fn of(device_id: &str, record: &AuthorizationRecord) -> Self {
-        let (cutoffs, discovery_key) = match &record.sequencing {
-            Sequencing::Removal {
-                cutoffs,
-                discovery_key,
-            } => (cutoffs.iter().copied().collect(), Some(*discovery_key)),
-            _ => (BTreeMap::new(), None),
+    fn of(device_ids: Vec<String>, record: &AuthorizationRecord) -> Self {
+        let (cutoffs, discovery_key) = match record.sequencing.removal() {
+            Some((cutoffs, discovery_key)) => {
+                (cutoffs.iter().copied().collect(), Some(*discovery_key))
+            }
+            None => (BTreeMap::new(), None),
         };
         Self {
-            device_id: device_id.to_string(),
+            device_ids,
             revision: record.revision,
             cutoffs,
             discovery_key,
         }
+    }
+
+    fn names(&self, device_id: &str) -> bool {
+        self.device_ids.iter().any(|named| named == device_id)
     }
 }
 
@@ -231,6 +446,15 @@ pub(crate) struct AuthState {
     /// Handovers on the chain that the kit key signed and no rotation vetoed.
     kit_handovers: u32,
     devices: BTreeMap<String, DeviceState>,
+    /// The person who owns the space and holds every capability: the charter's founder until
+    /// an ownership transfer names another, see [`Self::transfers_to`].
+    owner: PersonPublicKey,
+    /// The owner from each revision that changed it, the founder from revision 0 first.
+    owners: Arc<Vec<(u64, PersonPublicKey)>>,
+    /// Whether the space is the personal space, whose ownership never moves.
+    personal: bool,
+    /// Every other person the chain names, removed people included.
+    people: Arc<BTreeMap<PersonPublicKey, PersonState>>,
     /// Admin keys the chain took away without removing a device, see
     /// [`AuthorizationView::retired_admin_keys`].
     retired_admin_keys: Arc<BTreeSet<AdminPublicKey>>,
@@ -254,6 +478,15 @@ pub(crate) struct AuthState {
     pending: Option<PendingRotation>,
     /// The sync server the latest server configuration names.
     server: Option<Server>,
+    /// Scope roots the chain binds, by the revision of the entry that binds each.
+    binds: Arc<BTreeMap<u64, BindState>>,
+    /// Revisions of the person entries that narrowed a person's access.
+    narrowings: Arc<BTreeSet<u64>>,
+    /// Revision of the entry that closed the space, see [`AuthorizationView::closed_revision`].
+    closed: Option<u64>,
+    /// The parent a space parent entry named, which replaces the charter's parent as the space
+    /// the anchor mirrors people from, see [`Self::parent_link`].
+    parent_link: Option<SpaceParent>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -305,17 +538,16 @@ impl AuthState {
     fn from_charter(charter: &SignedCharter, vetoes: Arc<Vetoes>) -> Self {
         let body = &charter.charter;
         let hash = charter.hash();
-        let anchor = DeviceState {
-            device_key: body.anchor_device_key,
-            tls_fingerprint: body.anchor_tls_fingerprint,
-            label: None,
-            kind: DeviceKind::Desktop,
-            role: DeviceRole::Admin(body.anchor_admin_key),
-            enrolled: 0,
-            removed: None,
-            cutoffs: BTreeMap::new(),
-            encryption_key: None,
-        };
+        let anchor = DeviceState::enrolled(
+            body.anchor_device_key,
+            body.anchor_tls_fingerprint,
+            None,
+            DeviceKind::Desktop,
+            DeviceRole::Admin(body.anchor_admin_key),
+            0,
+            body.founder,
+            &body.founder,
+        );
         Self {
             space: body.space,
             epoch: 0,
@@ -330,6 +562,10 @@ impl AuthState {
             recovery_opened: None,
             kit_handovers: 0,
             devices: BTreeMap::from([(body.anchor_device_id.clone(), anchor)]),
+            owner: body.founder,
+            owners: Arc::new(vec![(0, body.founder)]),
+            personal: matches!(body.kind, SpaceKind::Personal),
+            people: Arc::default(),
             retired_admin_keys: Arc::default(),
             frozen_at: None,
             vetoes,
@@ -341,36 +577,48 @@ impl AuthState {
             recovery_encryption_key: None,
             pending: None,
             server: None,
+            binds: Arc::default(),
+            narrowings: Arc::default(),
+            closed: None,
+            parent_link: None,
         }
     }
 
+    /// Scope roots the chain binds, by the revision of the entry that binds each.
+    pub(crate) fn binds(&self) -> &BTreeMap<u64, BindState> {
+        &self.binds
+    }
+
     /// The encryption keys a key epoch that completes `pending` seals envelopes to, by key id:
-    /// every live device's published key except the one the pending removal names, and the
+    /// every live device's published key except those the pending removal names, and the
     /// recovery kit's key.
     fn rotation_recipients(
         &self,
         pending: &PendingRotation,
     ) -> BTreeMap<KeyId, EncryptionPublicKey> {
-        let removed = pending
-            .removal
-            .as_ref()
-            .map(|removal| removal.device_id.as_str());
+        let removed = |device_id: &str| {
+            pending
+                .removal
+                .as_ref()
+                .is_some_and(|removal| removal.names(device_id))
+        };
         self.devices
             .iter()
-            .filter(|(device_id, device)| {
-                device.removed.is_none() && Some(device_id.as_str()) != removed
-            })
+            .filter(|(device_id, device)| device.removed.is_none() && !removed(device_id))
             .filter_map(|(_, device)| device.encryption_key)
             .chain(self.recovery_encryption_key)
             .map(|key| (key.key_id(), key))
             .collect()
     }
 
-    /// Marks the device of `removal` removed and rotates the discovery key it names.
+    /// Marks the devices of `removal` removed and rotates the discovery key it names. Writer ids
+    /// are unique, so every removed device keeps the whole cutoff list and reads its own writers.
     fn apply_removal(&mut self, removal: PendingRemoval) {
-        if let Some(device) = self.devices.get_mut(&removal.device_id) {
-            device.removed = Some(removal.revision);
-            device.cutoffs = removal.cutoffs;
+        for device_id in &removal.device_ids {
+            if let Some(device) = self.devices.get_mut(device_id) {
+                device.removed = Some(removal.revision);
+                device.cutoffs = removal.cutoffs.clone();
+            }
         }
         if let Some(discovery_key) = removal.discovery_key
             && discovery_key != self.discovery_key
@@ -393,14 +641,47 @@ impl AuthState {
     }
 
     /// The kit key, an installed recovery key where [`Self::recovery_admits`] it, and every
-    /// enrolled admin key whose device is not removed.
+    /// enrolled admin key whose device is not removed and belongs to the owner. The admin key of
+    /// a transfer candidate, see [`Self::transfers_to`], signs only the take of its own device.
     fn is_admin(&self, key: &AdminPublicKey) -> bool {
         *key == self.kit_key
             || self.recovery_admits(key)
-            || self
-                .devices
-                .values()
-                .any(|device| device.removed.is_none() && device.role == DeviceRole::Admin(*key))
+            || self.devices.values().any(|device| {
+                device.removed.is_none()
+                    && device.person == self.owner
+                    && device.role == DeviceRole::Admin(*key)
+            })
+    }
+
+    /// Whether a live device holds `key` as its admin key.
+    fn held_by_device(&self, key: &AdminPublicKey) -> bool {
+        self.devices
+            .values()
+            .any(|device| device.removed.is_none() && device.role == DeviceRole::Admin(*key))
+    }
+
+    /// Whether `person` may receive the space's ownership: in a shared space, a live person
+    /// other than the owner whose direct grant holds every capability this build knows and
+    /// never ends. An inherited grant mirrors another space's decision, so it never qualifies.
+    fn transfer_candidate(&self, person: &PersonPublicKey) -> bool {
+        !self.personal
+            && *person != self.owner
+            && self.people.get(person).is_some_and(|held| {
+                held.direct.is_some_and(|grant| {
+                    Capabilities::ALL.within(grant.capabilities) && grant.expires_at_ms.is_none()
+                })
+            })
+    }
+
+    /// The person a take in `record` transfers the space's ownership to: the target's person,
+    /// when the target is not the owner's device and its own admin key signed the take.
+    fn transfers_to(&self, record: &AuthorizationRecord) -> Option<PersonPublicKey> {
+        let Entry::Handover(handover) = &record.proposal.proposal.entry else {
+            return None;
+        };
+        let target = self.devices.get(&handover.new_anchor_device_id)?;
+        (target.person != self.owner && self.signer(record) == Some(Signer::Take))
+            .then_some(target.person)
     }
 
     /// Whether `key` is a recovery key the anchor installed and an admin here: in a state its
@@ -478,10 +759,12 @@ impl AuthState {
         if self.proposals.contains(&record.proposal.hash()) {
             return Err(ProposalRejection::Malformed);
         }
-        // A device key or key epoch entry is signed by a device key, which its arm checks.
-        if proposal.device_author().is_none() && !self.is_admin(&proposal.author) {
-            return Err(ProposalRejection::NotAdmin);
+        // A closed space keeps its rows and records, and its log ends at the closure.
+        if self.closed.is_some() {
+            return Err(ProposalRejection::SpaceClosed);
         }
+        // A handover names its signer through its target, see `signer`, which admits only admin
+        // keys, so it is checked before the admin check that would refuse a transfer.
         if let Entry::Handover(handover) = &proposal.entry {
             if record.epoch != self.epoch.wrapping_add(1) || self.epoch == u32::MAX {
                 return Err(ProposalRejection::HandoverConflict);
@@ -493,21 +776,36 @@ impl AuthState {
                 .pending
                 .as_ref()
                 .and_then(|pending| pending.removal.as_ref());
-            if pending_removal
-                .is_some_and(|removal| removal.device_id == handover.new_anchor_device_id)
+            if pending_removal.is_some_and(|removal| removal.names(&handover.new_anchor_device_id))
             {
                 return Err(ProposalRejection::DeviceRemoved);
             }
             // A handover is a take, signed by the admin key its target holds, unless the kit key
             // or an admitted installed recovery key signed it: those name any live desktop or
             // server, because the anchor that would sequence its promotion to admin may be lost.
-            if self.signer(record).is_none() {
+            let Some(signer) = self.signer(record) else {
                 return Err(ProposalRejection::NotAdmin);
+            };
+            // The anchor sequences every entry, so only a device of the owner anchors, unless
+            // the take transfers the ownership: the candidate's own key signs it, the person
+            // still holds full access, and no rotation waits, so the old owner's anchor seals
+            // every key epoch its own entries opened.
+            if device.person != self.owner {
+                if signer != Signer::Take || !self.transfer_candidate(&device.person) {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if self.pending.is_some() {
+                    return Err(ProposalRejection::RotationPending);
+                }
             }
             if !device.kind.may_be_admin() {
                 return Err(ProposalRejection::AdminNotDesktop);
             }
             return Ok(());
+        }
+        // A device-signed entry is signed by a device key, which its arm checks.
+        if proposal.device_author().is_none() && !self.is_admin(&proposal.author) {
+            return Err(ProposalRejection::NotAdmin);
         }
         if record.epoch != self.epoch || record.anchor_device_id != self.anchor_device_id {
             return Err(ProposalRejection::NotAnchor);
@@ -528,11 +826,7 @@ impl AuthState {
                 }
                 // A certificate names one device for the life of the log, removed or not, so
                 // enrolling and removing a decoy cannot refuse the device that holds it.
-                if self
-                    .devices
-                    .values()
-                    .any(|device| device.tls_fingerprint == enroll.tls_fingerprint)
-                {
+                if self.device_identity_used(&enroll.device_key, &enroll.tls_fingerprint) {
                     return Err(ProposalRejection::AlreadyEnrolled);
                 }
                 if matches!(enroll.role, DeviceRole::Admin(_)) && !enroll.device_kind.may_be_admin()
@@ -564,6 +858,27 @@ impl AuthState {
                 if matches!(role, DeviceRole::Admin(_)) && !device.kind.may_be_admin() {
                     return Err(ProposalRejection::AdminNotDesktop);
                 }
+                // An admin key is the owner's authority, so only a device of the owner holds one,
+                // apart from the offer of a transfer: the anchor's own key names an admin key for
+                // a device of a transfer candidate, which then signs only the take of its device.
+                if matches!(role, DeviceRole::Admin(_))
+                    && device.person != self.owner
+                    && (self.anchor_admin_key() != Some(proposal.author)
+                        || !self.transfer_candidate(&device.person))
+                {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                // The offered key is the candidate's own: one the chain ever named for another
+                // role would let its holder sign the candidate's take.
+                if let DeviceRole::Admin(key) = role
+                    && device.person != self.owner
+                    && (self.held_by_device(key)
+                        || *key == self.kit_key
+                        || *key == self.recovery_admin_key
+                        || self.retired_admin_keys.contains(key))
+                {
+                    return Err(ProposalRejection::NotPermitted);
+                }
             }
             // Only the kit key rotates the kit, and a rotation the stored tree vetoes is
             // refused. Otherwise only the anchor installs a recovery key.
@@ -579,12 +894,17 @@ impl AuthState {
                 }
             }
             Entry::Yield(_) | Entry::Unknown { .. } => {}
+            // Person entries are device-signed, so the admin check above skips them and
+            // `check_person` checks the signing device's person instead.
+            Entry::PersonAdmit(_)
+            | Entry::PersonAccess(_)
+            | Entry::PersonRemove(_)
+            | Entry::PersonDevice(_)
+            | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
+            Entry::SpaceClose => self.check_close(record)?,
+            Entry::SpaceParent(link) => self.check_parent(record, link)?,
             Entry::ResolveLate(resolve) => {
-                let known = self
-                    .devices
-                    .values()
-                    .any(|device| device.removed == Some(resolve.removal_revision));
-                if !known {
+                if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
                 }
             }
@@ -613,8 +933,615 @@ impl AuthState {
                 }
             }
             Entry::ServerConfig(_) => {}
+            // A space hangs from one root, a root belongs to one space, and a log never binds a
+            // root of its own space to itself.
+            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                let Some((space, root)) = proposal.entry.binding() else {
+                    return Err(ProposalRejection::Malformed);
+                };
+                if space == self.space
+                    || self
+                        .binds
+                        .values()
+                        .any(|bind| bind.space == space || bind.root == *root)
+                {
+                    return Err(ProposalRejection::ScopeTaken);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Whether any device the chain names, removed or not, holds `device_key` or presents
+    /// `tls_fingerprint`. A device identity names one device for the life of the log, so a
+    /// removed device's key or certificate never comes back under another id.
+    fn device_identity_used(
+        &self,
+        device_key: &DevicePublicKey,
+        tls_fingerprint: &[u8; 32],
+    ) -> bool {
+        self.devices.values().any(|device| {
+            device.device_key == *device_key || device.tls_fingerprint == *tls_fingerprint
+        })
+    }
+
+    /// Whether this chain names `device_id`, live or removed.
+    pub(crate) fn names_device(&self, device_id: &str) -> bool {
+        self.devices.contains_key(device_id)
+    }
+
+    /// Whether this chain, as the parent of a shared space, vouches for `certificate`: it names
+    /// the certified device live, of the certified person, with the certified device key and
+    /// TLS fingerprint. A device the chain removed, or names in a removal still waiting for its
+    /// key rotation, or of a person other than the owner who holds no grant here, is refused with
+    /// [`ProposalRejection::DeviceRemoved`], one it names with other keys or of another person
+    /// with [`ProposalRejection::UnknownDevice`], and one it does not name yet waits with
+    /// [`ProposalRejection::CatchingUp`] until this replica of the parent catches up.
+    pub(crate) fn vouches_for(
+        &self,
+        certificate: &DeviceCertificate,
+    ) -> Result<(), ProposalRejection> {
+        let device = self
+            .devices
+            .get(&certificate.device_id)
+            .ok_or(ProposalRejection::CatchingUp)?;
+        let removing = self
+            .pending_removal_devices()
+            .contains(&certificate.device_id);
+        let person_live = device.person == self.owner
+            || self
+                .people
+                .get(&device.person)
+                .is_some_and(PersonState::live);
+        if device.removed.is_some() || removing || !person_live {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        if device.person != certificate.person_key
+            || device.device_key != certificate.device_key
+            || device.tls_fingerprint != certificate.tls_fingerprint
+        {
+            return Err(ProposalRejection::UnknownDevice);
+        }
+        Ok(())
+    }
+
+    /// The people other than the owner who hold a direct grant here and no inherited one and
+    /// whom `parent` names without a grant, because the parent removed them. The anchor ends each
+    /// direct grant, so a person removed from the parent leaves a child they entered through it,
+    /// and admitting them to the parent again does not give the child back. A person who still
+    /// inherits a grant waits for the mirror to remove it, so the two removals of one person are
+    /// never the same signed proposal within one pass, which would answer as a replay.
+    pub(crate) fn removed_people_in(&self, parent: &AuthState) -> Vec<PersonPublicKey> {
+        self.people
+            .iter()
+            .filter(|(person, held)| {
+                **person != self.owner
+                    && held.direct.is_some()
+                    && held.inherited.is_none()
+                    && parent
+                        .people
+                        .get(*person)
+                        .is_some_and(|there| !there.live() && there.removed.is_some())
+            })
+            .map(|(person, _)| *person)
+            .collect()
+    }
+
+    /// The direct grants here that hold more than `parent` grants the same person, each with
+    /// the grant narrowed to it: the capabilities both hold and the earlier of the two ends, a
+    /// grant that never ends yielding to one that does. The owner here, the parent's owner, and
+    /// people the parent names without a grant or not at all are left out, as nothing in the
+    /// parent bounds them or [`Self::removed_people_in`] ends them instead.
+    pub(crate) fn narrowed_to(&self, parent: &AuthState) -> Vec<(PersonPublicKey, Grant)> {
+        self.people
+            .iter()
+            .filter(|(person, _)| **person != self.owner && **person != parent.owner)
+            .filter_map(|(person, held)| {
+                let direct = held.direct?;
+                let there = parent.people.get(person).filter(|there| there.live())?;
+                let narrowed = Grant {
+                    capabilities: direct.capabilities.intersection(there.capabilities()),
+                    expires_at_ms: earlier_end(direct.expires_at_ms, there.access_end()),
+                };
+                (narrowed != direct).then_some((*person, narrowed))
+            })
+            .collect()
+    }
+
+    /// The ids of the live devices here, other than the anchor, that `parent` removed as a
+    /// device of the same person. The anchor removes them so a removal in the parent reaches
+    /// this space too, for the owner and for a member who enrolled through the parent alike.
+    pub(crate) fn removed_in(&self, parent: &AuthState) -> Vec<String> {
+        self.devices
+            .iter()
+            .filter(|(device_id, device)| {
+                device.removed.is_none()
+                    && **device_id != self.anchor_device_id
+                    && parent
+                        .devices
+                        .get(*device_id)
+                        .is_some_and(|held| held.removed.is_some() && held.person == device.person)
+            })
+            .map(|(device_id, _)| device_id.clone())
+            .collect()
+    }
+
+    /// The devices of [`Self::removed_in`] for the project `parent` a space parent entry adopted
+    /// this space into, less those of people who hold a direct grant here: such a person entered
+    /// the space on its own before the project, so the project ending their membership or
+    /// removing a device ends only what they inherit, which the mirror removes.
+    pub(crate) fn removed_in_link(&self, parent: &AuthState) -> Vec<String> {
+        self.removed_in(parent)
+            .into_iter()
+            .filter(|device_id| {
+                self.devices
+                    .get(device_id)
+                    .is_none_or(|device| !self.holds_direct_grant(&device.person))
+            })
+            .collect()
+    }
+
+    /// Whether `person` holds a grant the space's own entries set, which no parent ends.
+    pub(crate) fn holds_direct_grant(&self, person: &PersonPublicKey) -> bool {
+        self.people
+            .get(person)
+            .is_some_and(|held| held.direct.is_some())
+    }
+
+    /// The person of the enrolled device `device_id`, removed or not; `None` for a device the
+    /// state never enrolled.
+    pub(crate) fn person_of_device(&self, device_id: &str) -> Option<PersonPublicKey> {
+        self.devices.get(device_id).map(|device| device.person)
+    }
+
+    /// What `person` holds: every bit for the owner, the union of their grants for anyone else,
+    /// and nothing for a person the chain does not name or removed.
+    pub(crate) fn capabilities_of(&self, person: &PersonPublicKey) -> Capabilities {
+        if *person == self.owner {
+            return OWNER_CAPABILITIES;
+        }
+        self.people
+            .get(person)
+            .map_or(Capabilities::NONE, PersonState::capabilities)
+    }
+
+    /// The device key and person of `device_id` when the state enrolls it, has not removed it,
+    /// and no removal pending at the head names it, as a person removal names every device of
+    /// the person before the anchor's key epoch completes it.
+    pub(crate) fn enrolled_device(
+        &self,
+        device_id: &str,
+    ) -> Option<(DevicePublicKey, PersonPublicKey)> {
+        if self
+            .pending_removal_devices()
+            .iter()
+            .any(|pending| pending == device_id)
+        {
+            return None;
+        }
+        self.devices
+            .get(device_id)
+            .filter(|device| device.removed.is_none())
+            .map(|device| (device.device_key, device.person))
+    }
+
+    /// The encryption key a checkpoint for `device_id` is sealed to: the key of its latest
+    /// device key entry, else the key its person certificate names, while
+    /// [`Self::enrolled_device`] admits it.
+    pub(crate) fn checkpoint_recipient(&self, device_id: &str) -> Option<EncryptionPublicKey> {
+        self.enrolled_device(device_id)?;
+        let device = self.devices.get(device_id)?;
+        device.encryption_key.or(device.certified_encryption_key)
+    }
+
+    /// What `person` holds here and which of their devices are enrolled.
+    pub(crate) fn person_access(&self, person: &PersonPublicKey) -> PersonAccessView {
+        let member = self.person_live(person);
+        PersonAccessView {
+            member,
+            capabilities: self.capabilities_of(person),
+            expires_at_ms: if member {
+                self.access_end(person)
+            } else {
+                None
+            },
+            admitted_revision: self
+                .people
+                .get(person)
+                .filter(|_| member)
+                .and_then(|held| held.direct_admitted),
+            devices: self.live_devices_of(person),
+        }
+    }
+
+    /// Whether `person` is a member: the owner, or a person holding a grant.
+    fn person_live(&self, person: &PersonPublicKey) -> bool {
+        *person == self.owner || self.people.get(person).is_some_and(PersonState::live)
+    }
+
+    /// When `person`'s access ends; `None` for the owner and for access that never ends.
+    fn access_end(&self, person: &PersonPublicKey) -> Option<i64> {
+        if *person == self.owner {
+            return None;
+        }
+        self.people.get(person).and_then(PersonState::access_end)
+    }
+
+    /// The live device whose device key signed `proposal`, with its id.
+    fn signing_device(
+        &self,
+        proposal: &Proposal,
+    ) -> Result<(&str, &DeviceState), ProposalRejection> {
+        let key = proposal
+            .device_author()
+            .ok_or(ProposalRejection::NotPermitted)?;
+        let (device_id, device) = self
+            .devices
+            .iter()
+            .find(|(_, device)| device.device_key == key)
+            .ok_or(ProposalRejection::UnknownDevice)?;
+        if device.removed.is_some() {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        if !self.person_live(&device.person) {
+            return Err(ProposalRejection::UnknownPerson);
+        }
+        Ok((device_id.as_str(), device))
+    }
+
+    /// Whether `record`, a person entry, follows from what its signing device's person holds.
+    ///
+    /// A direct entry is signed by a live device of a live person. Admitting needs `invite`;
+    /// admitting a person the log already names, changing or removing another person, and
+    /// removing another person's device need `manage_members`, a person may always remove a
+    /// device of their own, and a person may always leave by removing their own direct grant.
+    /// Nobody admits themselves or changes their own access, so an inherited or ending grant
+    /// never becomes a lasting direct one. A grant is never
+    /// above the signer's own capabilities or end date, never grants `manage_members` or
+    /// `manage_space` without the signer holding `manage_members`, and names `manage_space` only
+    /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
+    /// names the owner. An inherited entry is the anchor mirroring the parent space, so only the
+    /// live anchor device signs it, and it changes only the inherited grant. A person device
+    /// entry is signed by the device key its certificate names, for a live person, with a
+    /// device id, key, and TLS fingerprint the log never held. A removal carries cutoffs exactly
+    /// when it takes the person's last grant away, and any other grant entry carries narrowing
+    /// cutoffs exactly when it drops a capability the person holds.
+    fn check_person(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
+        let proposal = &record.proposal.proposal;
+        if let Entry::PersonDevice(device) = &proposal.entry {
+            let certificate = &device.certificate.certificate;
+            if proposal.device_author() != Some(certificate.device_key) {
+                return Err(ProposalRejection::NotPermitted);
+            }
+            // Decoding verified the TLS proof already; an entry built in memory is held to it
+            // the same way, so a fingerprint enters the log only together with its key.
+            if device.verify().is_err() {
+                return Err(ProposalRejection::Malformed);
+            }
+            if !self.person_live(&certificate.person_key) {
+                return Err(ProposalRejection::UnknownPerson);
+            }
+            if self.devices.contains_key(&certificate.device_id)
+                || self.device_identity_used(&certificate.device_key, &certificate.tls_fingerprint)
+            {
+                return Err(ProposalRejection::AlreadyEnrolled);
+            }
+            return Ok(());
+        }
+        let inherited = record.sequencing.inherited();
+        let (signer_id, signer) = self.signing_device(proposal)?;
+        if inherited && signer_id != self.anchor_device_id {
+            return Err(ProposalRejection::NotAnchor);
+        }
+        let held = self.capabilities_of(&signer.person);
+        let held_end = self.access_end(&signer.person);
+        let Some(target) = proposal.entry.person() else {
+            return Err(ProposalRejection::Malformed);
+        };
+        let state = self.people.get(target);
+        let current = state.and_then(|person| person.grant(inherited));
+        // Changing someone who holds more than the signer would hand the signer their authority.
+        let above_signer = !self.capabilities_of(target).within(held);
+        // Granting to oneself would turn an inherited or ending grant into a lasting direct one.
+        let grants_self = !inherited && *target == signer.person;
+        match &proposal.entry {
+            Entry::PersonAdmit(admit) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if current.is_some() {
+                    return Err(ProposalRejection::PersonAdmitted);
+                }
+                check_grant_shape(admit.capabilities)?;
+                if !inherited {
+                    // Inviting adds someone new. Admitting a person the log already names, one a
+                    // removal took away or one holding only an inherited grant, undoes or
+                    // outlasts a membership decision, which is managing members.
+                    let required = if state.is_some() {
+                        Capabilities::MANAGE_MEMBERS
+                    } else {
+                        Capabilities::INVITE
+                    };
+                    check_grant(
+                        held,
+                        held_end,
+                        admit.capabilities,
+                        admit.expires_at_ms,
+                        required,
+                    )?;
+                }
+            }
+            Entry::PersonAccess(access) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if grants_self {
+                    return Err(ProposalRejection::NotPermitted);
+                }
+                if current.is_none() {
+                    return Err(ProposalRejection::UnknownPerson);
+                }
+                check_grant_shape(access.capabilities)?;
+                if !inherited {
+                    check_grant(
+                        held,
+                        held_end,
+                        access.capabilities,
+                        access.expires_at_ms,
+                        Capabilities::MANAGE_MEMBERS,
+                    )?;
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+            }
+            Entry::PersonRemove(_) => {
+                if *target == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if current.is_none() {
+                    return Err(ProposalRejection::UnknownPerson);
+                }
+                // Leaving takes only the signer's own direct grant away and widens nothing, so a
+                // person may always remove themselves.
+                if !inherited && *target != signer.person {
+                    if !held.grants(Capabilities::MANAGE_MEMBERS) {
+                        return Err(ProposalRejection::NotPermitted);
+                    }
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+                let remains = state.is_some_and(|person| person.grant(!inherited).is_some());
+                if record.sequencing.removal().is_some() == remains {
+                    return Err(ProposalRejection::Malformed);
+                }
+            }
+            Entry::PersonDeviceRemove(remove) => {
+                let device = self.live_device(&remove.device_id)?;
+                if device.person != *target {
+                    return Err(ProposalRejection::UnknownDevice);
+                }
+                if remove.device_id == self.anchor_device_id {
+                    return Err(ProposalRejection::NamesAnchor);
+                }
+                // The owner's devices leave only through an admin's removal entry, so a
+                // device-signed entry never takes an admin device away.
+                if device.person == self.owner {
+                    return Err(ProposalRejection::NamesOwner);
+                }
+                if !inherited && device.person != signer.person {
+                    if !held.grants(Capabilities::MANAGE_MEMBERS) {
+                        return Err(ProposalRejection::NotPermitted);
+                    }
+                    if above_signer {
+                        return Err(ProposalRejection::AboveOwnAccess);
+                    }
+                }
+            }
+            _ => return Err(ProposalRejection::Malformed),
+        }
+        // A narrowing ends the person's current writers, so the anchor fixes their cutoffs
+        // exactly when the entry drops a capability and no removal ends them already.
+        let narrows = self.narrows(target, inherited, &proposal.entry);
+        if record.sequencing.narrowing().is_some()
+            != (narrows && record.sequencing.removal().is_none())
+        {
+            return Err(ProposalRejection::Malformed);
+        }
+        Ok(())
+    }
+
+    /// Whether `record`, a space closure, may follow: a shared space whose only remaining person
+    /// is the owner, closed by a live device of a person holding `manage_space`. Stop sharing
+    /// removes everyone else first, so the closure never takes access from anyone.
+    fn check_close(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
+        if self.personal {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if record.sequencing != Sequencing::Empty {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (_, signer) = self.signing_device(&record.proposal.proposal)?;
+        if !self
+            .capabilities_of(&signer.person)
+            .grants(Capabilities::MANAGE_SPACE)
+        {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if self
+            .people
+            .iter()
+            .any(|(person, held)| *person != self.owner && held.live())
+        {
+            return Err(ProposalRejection::PeopleRemain);
+        }
+        Ok(())
+    }
+
+    /// The people other than the owner who hold a grant, with whether that grant is inherited:
+    /// the direct grant when a person holds both.
+    pub(crate) fn others(&self) -> Vec<(PersonPublicKey, bool)> {
+        self.people
+            .iter()
+            .filter(|(person, held)| **person != self.owner && held.live())
+            .map(|(person, held)| (*person, held.direct.is_none()))
+            .collect()
+    }
+
+    /// Revision of the entry that closed the space, if one did.
+    pub(crate) fn closed(&self) -> Option<u64> {
+        self.closed
+    }
+
+    /// Whether `record`, a space parent entry, may follow: a shared space that no earlier space
+    /// parent entry made a child, named under a parent other than itself by a live device of a
+    /// person holding `manage_space`. The anchor also checks what only the parent's log shows,
+    /// see `engine::parent_refusal`.
+    fn check_parent(
+        &self,
+        record: &AuthorizationRecord,
+        link: &SpaceParent,
+    ) -> Result<(), ProposalRejection> {
+        if self.personal || self.parent_link.is_some() {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if record.sequencing != Sequencing::Empty || link.parent == self.space {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (_, signer) = self.signing_device(&record.proposal.proposal)?;
+        if !self
+            .capabilities_of(&signer.person)
+            .grants(Capabilities::MANAGE_SPACE)
+        {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        Ok(())
+    }
+
+    /// The parent a space parent entry named, which the anchor mirrors people from in place of
+    /// the charter's parent.
+    pub(crate) fn parent_link(&self) -> Option<&SpaceParent> {
+        self.parent_link.as_ref()
+    }
+
+    /// Sets the grant of `person` that an entry with this inheritance changes, records the
+    /// effective capabilities at `revision`, and returns whether the person lost their last
+    /// grant.
+    fn set_grant(
+        &mut self,
+        person: &PersonPublicKey,
+        inherited: bool,
+        grant: Option<Grant>,
+        revision: u64,
+    ) -> bool {
+        let people = Arc::make_mut(&mut self.people);
+        let state = people.entry(*person).or_default();
+        let was_live = state.live();
+        if inherited {
+            state.inherited = grant;
+        } else {
+            state.direct = grant;
+            if grant.is_none() {
+                state.direct_admitted = None;
+            }
+        }
+        if state.live() && !was_live {
+            state.admitted = revision;
+            state.removed = None;
+        }
+        let ended = was_live && !state.live();
+        if ended {
+            state.removed = Some(revision);
+        }
+        let capabilities = state.capabilities();
+        let live = state.live();
+        state.history.push((revision, capabilities, live));
+        ended
+    }
+
+    /// Whether `entry`, a grant entry with this inheritance, drops any capability `target`
+    /// holds: their effective capabilities after it are not a superset of those before. A
+    /// grant only added, or an end date alone, narrows nothing; the end passing is a removal of
+    /// its own.
+    fn narrows(&self, target: &PersonPublicKey, inherited: bool, entry: &Entry) -> bool {
+        let grant = match entry {
+            Entry::PersonAdmit(admit) => Some(Grant {
+                capabilities: admit.capabilities,
+                expires_at_ms: admit.expires_at_ms,
+            }),
+            Entry::PersonAccess(access) => Some(Grant {
+                capabilities: access.capabilities,
+                expires_at_ms: access.expires_at_ms,
+            }),
+            Entry::PersonRemove(_) => None,
+            _ => return false,
+        };
+        let mut state = self.people.get(target).cloned().unwrap_or_default();
+        let before = state.capabilities();
+        if inherited {
+            state.inherited = grant;
+        } else {
+            state.direct = grant;
+        }
+        !before.within(state.capabilities())
+    }
+
+    /// Applies the narrowing `record` carries, if any, to every live device of `person`: each
+    /// writer it names that no earlier narrowing named keeps its operations through its cutoff,
+    /// held to the device's floor before the narrowing, and the device's floor rises to the
+    /// narrowing, so every writer it does not name seals at the narrowed level.
+    fn narrow(&mut self, person: &PersonPublicKey, record: &AuthorizationRecord) {
+        let Some(cutoffs) = record.sequencing.narrowing() else {
+            return;
+        };
+        Arc::make_mut(&mut self.narrowings).insert(record.revision);
+        for device in self
+            .devices
+            .values_mut()
+            .filter(|device| device.removed.is_none() && device.person == *person)
+        {
+            for (writer, cutoff) in cutoffs {
+                device.narrowed.entry(*writer).or_insert(Narrowed {
+                    revision: record.revision,
+                    cutoff: *cutoff,
+                    floor: device.floor,
+                });
+            }
+            device.floor = record.revision;
+        }
+    }
+
+    /// Whether operations excluded with `revision` come from an entry of the chain: a removal, a
+    /// narrowing, or the enrollment of a person device whose writer claimed an older revision.
+    fn excludes_with(&self, revision: u64) -> bool {
+        self.narrowings.contains(&revision)
+            || self.devices.values().any(|device| {
+                device.removed == Some(revision)
+                    || (!device.by_owner && device.enrolled == revision)
+            })
+    }
+
+    /// The live devices of `person`.
+    fn live_devices_of(&self, person: &PersonPublicKey) -> Vec<String> {
+        self.devices
+            .iter()
+            .filter(|(_, device)| device.removed.is_none() && device.person == *person)
+            .map(|(device_id, _)| device_id.clone())
+            .collect()
+    }
+
+    /// The owner of the space.
+    pub(crate) fn owner(&self) -> &PersonPublicKey {
+        &self.owner
+    }
+
+    /// Every person the chain names other than the owner, removed people included.
+    pub(crate) fn people(&self) -> &BTreeMap<PersonPublicKey, PersonState> {
+        &self.people
     }
 
     /// Whether `key_epoch`, which `proposal` carries, completes the pending rotation: the next
@@ -651,6 +1578,7 @@ impl AuthState {
     fn advance(&mut self, record: &AuthorizationRecord, hash: Digest32) {
         let author = record.proposal.proposal.author;
         let signer = self.signer(record);
+        let transfer = self.transfers_to(record);
         self.revision = record.revision;
         self.entry_hash = hash;
         Arc::make_mut(&mut self.proposals).insert(record.proposal.hash());
@@ -687,27 +1615,92 @@ impl AuthState {
                     Some(Signer::Recovery) => self.recovery_opened = Some(hash),
                     _ => {}
                 }
+                if let Some(owner) = transfer {
+                    self.transfer(owner, &handover.new_anchor_device_id, record.revision);
+                }
             }
             Entry::Enroll(enroll) => {
                 self.devices.insert(
                     enroll.device_id.clone(),
-                    DeviceState {
-                        device_key: enroll.device_key,
-                        tls_fingerprint: enroll.tls_fingerprint,
-                        label: Some(enroll.label.clone()),
-                        kind: enroll.device_kind,
-                        role: enroll.role,
-                        enrolled: record.revision,
-                        removed: None,
-                        cutoffs: BTreeMap::new(),
-                        encryption_key: None,
-                    },
+                    DeviceState::enrolled(
+                        enroll.device_key,
+                        enroll.tls_fingerprint,
+                        Some(enroll.label.clone()),
+                        enroll.device_kind,
+                        enroll.role,
+                        record.revision,
+                        self.owner,
+                        &self.owner,
+                    ),
                 );
             }
             // In a space with a key epoch a removal takes effect only with the key epoch the
             // anchor seals right after it, so the removed device gets no envelope to it.
             Entry::Remove(remove) => {
-                self.rotate(Some(PendingRemoval::of(&remove.device_id, record)), false);
+                self.rotate(
+                    Some(PendingRemoval::of(vec![remove.device_id.clone()], record)),
+                    false,
+                );
+            }
+            Entry::PersonAdmit(admit) => {
+                let grant = Grant {
+                    capabilities: admit.capabilities,
+                    expires_at_ms: admit.expires_at_ms,
+                };
+                let inherited = record.sequencing.inherited();
+                self.narrow(&admit.person_key, record);
+                self.set_grant(&admit.person_key, inherited, Some(grant), record.revision);
+                if !inherited
+                    && let Some(admitted) =
+                        Arc::make_mut(&mut self.people).get_mut(&admit.person_key)
+                {
+                    admitted.direct_admitted = Some(record.revision);
+                }
+            }
+            Entry::PersonAccess(access) => {
+                let grant = Grant {
+                    capabilities: access.capabilities,
+                    expires_at_ms: access.expires_at_ms,
+                };
+                let inherited = record.sequencing.inherited();
+                self.narrow(&access.person_key, record);
+                self.set_grant(&access.person_key, inherited, Some(grant), record.revision);
+            }
+            // A person who loses their last grant loses every device with it, and the space
+            // key rotates past all of them at once.
+            Entry::PersonRemove(remove) => {
+                let inherited = record.sequencing.inherited();
+                self.narrow(&remove.person_key, record);
+                if self.set_grant(&remove.person_key, inherited, None, record.revision) {
+                    let devices = self.live_devices_of(&remove.person_key);
+                    self.rotate(Some(PendingRemoval::of(devices, record)), false);
+                }
+            }
+            Entry::PersonDevice(device) => {
+                let certificate = &device.certificate.certificate;
+                let mut enrolled = DeviceState::enrolled(
+                    certificate.device_key,
+                    certificate.tls_fingerprint,
+                    None,
+                    certificate.device_kind,
+                    DeviceRole::Member,
+                    record.revision,
+                    certificate.person_key,
+                    &self.owner,
+                );
+                enrolled.certified_encryption_key = Some(certificate.encryption_key);
+                if let Some(person) =
+                    Arc::make_mut(&mut self.people).get_mut(&certificate.person_key)
+                {
+                    person.last_device_enrolled = Some(record.revision);
+                }
+                self.devices.insert(certificate.device_id.clone(), enrolled);
+            }
+            Entry::PersonDeviceRemove(remove) => {
+                self.rotate(
+                    Some(PendingRemoval::of(vec![remove.device_id.clone()], record)),
+                    false,
+                );
             }
             Entry::SetRole(SetRole::Device { device_id, role }) => {
                 if let Some(device) = self.devices.get_mut(device_id) {
@@ -751,7 +1744,35 @@ impl AuthState {
                 }
             }
             Entry::ServerConfig(config) => self.server = config.server.clone(),
+            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                let proposal = &record.proposal.proposal;
+                if let Some((space, root)) = proposal.entry.binding() {
+                    let (membership, charter_digest) = match &proposal.entry {
+                        Entry::ChildSpace(child) => {
+                            (Some(child.membership), Some(child.charter_digest))
+                        }
+                        _ => (None, None),
+                    };
+                    let cutoffs = match &record.sequencing {
+                        Sequencing::Bind { cutoffs } => cutoffs.iter().copied().collect(),
+                        _ => BTreeMap::new(),
+                    };
+                    Arc::make_mut(&mut self.binds).insert(
+                        record.revision,
+                        BindState {
+                            space,
+                            root: root.clone(),
+                            membership,
+                            charter_digest,
+                            cutoffs,
+                            created_at_ms: proposal.created_at_ms,
+                        },
+                    );
+                }
+            }
             Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
+            Entry::SpaceParent(link) => self.parent_link = Some(link.clone()),
+            Entry::SpaceClose => self.closed = Some(record.revision),
         }
     }
 
@@ -764,18 +1785,103 @@ impl AuthState {
         self.retire((replaced != self.kit_key).then_some(replaced));
     }
 
-    /// Records admin keys the chain took away without removing a device.
+    /// Moves the space's ownership to `owner` with the take of their device `target` at
+    /// `revision`. The target's admin key becomes the only admin key and the kit key, until the
+    /// new anchor rotates the kit to the new owner's own; every other admin is demoted and the
+    /// previous kit and recovery keys retire, so nothing of the previous owner's authority
+    /// signs again. The previous recovery encryption key receives no later key epoch, and the
+    /// previous owner keeps a direct full access grant that never ends.
+    fn transfer(&mut self, owner: PersonPublicKey, target: &str, revision: u64) {
+        let Some(DeviceRole::Admin(target_key)) =
+            self.devices.get(target).map(|device| device.role)
+        else {
+            return;
+        };
+        let mut retired = vec![self.kit_key, self.recovery_admin_key];
+        for (device_id, device) in &mut self.devices {
+            if device_id != target && device.removed.is_none() {
+                if let DeviceRole::Admin(key) = device.role {
+                    retired.push(key);
+                }
+                device.role = DeviceRole::Member;
+            }
+        }
+        self.kit_key = target_key;
+        self.recovery_admin_key = target_key;
+        self.installer = None;
+        self.recovery_opened = None;
+        self.recovery_encryption_key = None;
+        self.retire(retired);
+        let previous = std::mem::replace(&mut self.owner, owner);
+        Arc::make_mut(&mut self.owners).push((revision, owner));
+        if let Some(held) = Arc::make_mut(&mut self.people).get_mut(&owner) {
+            held.direct = None;
+            held.inherited = None;
+            held.removed = None;
+        }
+        let full = Grant {
+            capabilities: Capabilities::ALL,
+            expires_at_ms: None,
+        };
+        self.set_grant(&previous, false, Some(full), revision);
+    }
+
+    /// Records admin keys the chain took away without removing a device. A key a live device
+    /// still holds stays that device's: after a transfer the anchor's admin key is also the kit
+    /// key until the kit rotates away from it.
     fn retire(&mut self, keys: impl IntoIterator<Item = AdminPublicKey>) {
-        let mut keys = keys.into_iter().peekable();
-        if keys.peek().is_some() {
+        let keys: Vec<AdminPublicKey> = keys
+            .into_iter()
+            .filter(|key| !self.held_by_device(key))
+            .collect();
+        if !keys.is_empty() {
             Arc::make_mut(&mut self.retired_admin_keys).extend(keys);
         }
     }
 
     /// The revocations `record`, which this state admits, carries: removed and demoted devices,
     /// revoked or replaced admin and recovery keys, and rotations away from the kit key that it
-    /// signed.
+    /// signed, and the admin keys offered to a transfer candidate the record leaves without a
+    /// candidate's grant.
     fn revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
+        let mut revoked = self.entry_revocations(record);
+        revoked.extend(self.candidacy_revocations(record));
+        revoked
+    }
+
+    /// The admin keys of the live devices of a transfer candidate whose direct grant `record`
+    /// narrows, ends, or gives an end date, so it no longer holds every capability without an
+    /// end. Such a record objects to a concurrent take signed with a key offered to that
+    /// person, as a removal does, so the narrowing is never lost to the take's higher epoch.
+    /// An inherited grant never makes a candidate, so a mirrored entry changes nothing here, and
+    /// a candidate's direct grant is live, so no admission replaces it.
+    fn candidacy_revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
+        let (person, grant) = match &record.proposal.proposal.entry {
+            Entry::PersonAccess(access) => (
+                access.person_key,
+                Some((access.capabilities, access.expires_at_ms)),
+            ),
+            Entry::PersonRemove(remove) => (remove.person_key, None),
+            _ => return Vec::new(),
+        };
+        let keeps = grant.is_some_and(|(capabilities, expires_at_ms)| {
+            Capabilities::ALL.within(capabilities) && expires_at_ms.is_none()
+        });
+        if record.sequencing.inherited() || keeps || !self.transfer_candidate(&person) {
+            return Vec::new();
+        }
+        self.devices
+            .values()
+            .filter(|device| device.removed.is_none() && device.person == person)
+            .filter_map(|device| match device.role {
+                DeviceRole::Admin(key) => Some(Revocation::Key(key)),
+                DeviceRole::Member => None,
+            })
+            .collect()
+    }
+
+    /// The revocations the entry of `record` carries by its own kind.
+    fn entry_revocations(&self, record: &AuthorizationRecord) -> Vec<Revocation> {
         let proposal = &record.proposal.proposal;
         let role = |device_id: &str| self.devices.get(device_id).map(|device| device.role);
         match &proposal.entry {
@@ -806,11 +1912,33 @@ impl AuthState {
                     revoked.push(Revocation::Key(self.recovery_admin_key));
                 }
                 if proposal.author == self.kit_key && *recovery_admin_key != self.kit_key {
-                    revoked.push(Revocation::Key(self.kit_key));
+                    // The anchor key a transfer made the kit key stays the anchor's.
+                    if !self.held_by_device(&self.kit_key) {
+                        revoked.push(Revocation::Key(self.kit_key));
+                    }
                     revoked.push(Revocation::KitRotation(self.kit_key));
                 }
                 revoked
             }
+            // A transfer retires the previous owner's kit as a rotation away from it does, so
+            // a handover that kit signs outside the transfer's ancestry is vetoed.
+            Entry::Handover(_) if self.transfers_to(record).is_some() => {
+                let mut revoked = vec![
+                    Revocation::Key(self.kit_key),
+                    Revocation::KitRotation(self.kit_key),
+                ];
+                if self.recovery_admin_key != self.kit_key {
+                    revoked.push(Revocation::Key(self.recovery_admin_key));
+                }
+                revoked
+            }
+            // Only the owner's devices hold admin keys, and person entries never remove those.
+            Entry::PersonDeviceRemove(remove) => vec![Revocation::Device(remove.device_id.clone())],
+            Entry::PersonRemove(remove) if record.sequencing.removal().is_some() => self
+                .live_devices_of(&remove.person_key)
+                .into_iter()
+                .map(Revocation::Device)
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -867,119 +1995,20 @@ impl AuthState {
             previous_discovery_key: self.previous_discovery_key,
             key_epoch: self.key_epoch,
             recovery_encryption_key: self.recovery_encryption_key,
-            pending_removal: self
-                .pending
-                .as_ref()
-                .and_then(|pending| pending.removal.as_ref())
-                .map(|removal| removal.device_id.clone()),
+            pending_removal: self.pending_removal_devices().first().cloned(),
             server: self.server.clone(),
+            closed_revision: self.closed,
+            owner: self.owner,
         }
     }
-}
 
-/// One entry of the selected chain, with the first stored record envelope that carries it in
-/// carrier order: below its writer's horizon, then lowest hash.
-#[derive(Debug, Clone)]
-struct SelectedEntry {
-    revision: u64,
-    epoch: u32,
-    entry_hash: Digest32,
-    proposal_hash: Digest32,
-    envelope_hash: Digest32,
-}
-
-/// The selected chain: its head state and its entries in revision order.
-#[derive(Clone)]
-pub(crate) struct Selection {
-    pub(crate) state: AuthState,
-    path: Vec<SelectedEntry>,
-    /// Late change decisions of the chain with their revisions, in revision order.
-    pub(crate) resolutions: Vec<(u64, ResolveLate)>,
-    /// Highest revision any stored chain reaches from the charter, selected or not.
-    pub(crate) reachable: u64,
-    /// Devices held while the head's epoch instance is frozen: removed on a stored branch of the
-    /// contest that is not effective. Their operations wait and they are served authorization
-    /// records only.
-    pub(crate) held: BTreeSet<String>,
-    /// Whether the stored tree holds a handover out of the head's epoch instance, so its anchor
-    /// stops sequencing there.
-    pub(crate) handed_over: bool,
-    /// The key epochs of the chain in epoch order.
-    pub(crate) key_epochs: Vec<EpochKeys>,
-}
-
-impl Selection {
-    /// This chain extended by `node`, which its head state admits.
-    fn extended(mut self, node: &Node) -> Self {
-        self.state.advance(&node.record, node.hash);
-        push_epoch_keys(&mut self.key_epochs, &node.record);
-        if let Some(carrier) = node.carriers.first() {
-            self.path.push(SelectedEntry {
-                revision: node.record.revision,
-                epoch: node.record.epoch,
-                entry_hash: node.hash,
-                proposal_hash: node.record.proposal.hash(),
-                envelope_hash: carrier.envelope_hash,
-            });
-        }
-        if let Entry::ResolveLate(resolve) = &node.record.proposal.proposal.entry {
-            self.resolutions
-                .push((node.record.revision, resolve.clone()));
-        }
-        self
-    }
-
-    /// The view of the selected chain with the devices it holds marked.
-    pub(crate) fn view(&self) -> AuthorizationView {
-        let mut view = self.state.view();
-        for device in &mut view.devices {
-            device.held = self.held.contains(&device.device_id);
-        }
-        view
-    }
-
-    /// Device id of the selected anchor.
-    pub(crate) fn anchor(&self) -> &str {
-        &self.state.anchor_device_id
-    }
-}
-
-/// Work done by the anchor's reversal check. The unit tally counts nothing, so production pays
-/// no counting.
-trait ReversalTally {
-    /// One visit taken from the pending stack.
-    fn popped(&mut self) {}
-    /// One comparison of a later entry with the proposal.
-    fn compared(&mut self) {}
-}
-
-impl ReversalTally for () {}
-
-/// Whether `later`, a later entry of the same branch, reverses `earlier`: it sets the role of or
-/// removes the device `earlier` set the role of, removes the device `earlier` enrolled or gives
-/// another role to a device `earlier` enrolled as admin, or replaces the recovery admin key or
-/// recovery key `earlier` set. An enrollment of a member followed by a promotion is no reversal.
-fn reverses(later: &Entry, earlier: &Entry) -> bool {
-    match (earlier, later) {
-        (
-            Entry::SetRole(SetRole::Device { device_id, .. }),
-            Entry::SetRole(SetRole::Device {
-                device_id: later_device,
-                ..
-            }),
-        ) => device_id == later_device,
-        (Entry::SetRole(SetRole::Device { device_id, .. }), Entry::Remove(remove)) => {
-            *device_id == remove.device_id
-        }
-        (Entry::Enroll(enroll), Entry::Remove(remove)) => enroll.device_id == remove.device_id,
-        (Entry::Enroll(enroll), Entry::SetRole(SetRole::Device { device_id, role })) => {
-            matches!(enroll.role, DeviceRole::Admin(_))
-                && enroll.device_id == *device_id
-                && enroll.role != *role
-        }
-        (Entry::SetRole(SetRole::Recovery { .. }), Entry::SetRole(SetRole::Recovery { .. }))
-        | (Entry::RecoveryKey(_), Entry::RecoveryKey(_)) => true,
-        _ => false,
+    /// Every device the removal at the head names, all devices of a removed person included;
+    /// empty when no removal is pending.
+    pub(crate) fn pending_removal_devices(&self) -> &[String] {
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.removal.as_ref())
+            .map_or(&[], |removal| removal.device_ids.as_slice())
     }
 }
 
@@ -1007,138 +2036,45 @@ fn push_epoch_keys(key_epochs: &mut Vec<EpochKeys>, record: &AuthorizationRecord
     }
 }
 
-/// Opens the key of `state`'s key epoch with `holder` from any envelope of that epoch in
-/// `key_epochs`, the chain `state` heads: `None` before the first key epoch, and
-/// [`ProposalRejection::KeyUnavailable`] when the holder opens none, as for an anchor that a
-/// handover or the kit made before its own envelope reached it and that holds no recovery key.
-fn open_current(
-    state: &AuthState,
-    key_epochs: &[EpochKeys],
-    holder: Option<&dyn SpaceKeyHolder>,
-) -> Result<Option<SpaceKey>, ProposalRejection> {
-    if state.key_epoch == 0 {
-        return Ok(None);
+/// Refuses a grant that names `manage_space` without `manage_members`: changing the space
+/// itself includes changing who is in it.
+fn check_grant_shape(capabilities: Capabilities) -> Result<(), ProposalRejection> {
+    let space = capabilities.bits() & Capabilities::MANAGE_SPACE.bits() != 0;
+    let members = capabilities.bits() & Capabilities::MANAGE_MEMBERS.bits() != 0;
+    if space && !members {
+        return Err(ProposalRejection::Malformed);
     }
-    let holder = holder.ok_or(ProposalRejection::KeyUnavailable)?;
-    key_epochs
-        .iter()
-        .rev()
-        .find(|keys| keys.epoch == state.key_epoch)
-        .and_then(|keys| {
-            keys.envelopes
-                .iter()
-                .find_map(|envelope| holder.open(&state.space, state.key_epoch, envelope))
-        })
-        .map(Some)
-        .ok_or(ProposalRejection::KeyUnavailable)
+    Ok(())
 }
 
-/// The key epoch entry that completes the rotation `state` waits for, sealed by the anchor
-/// with a fresh space key: one envelope to each of [`AuthState::rotation_recipients`], the
-/// previous key `current` wrapped under the new one, and the new relay access key. Refuses with
-/// [`ProposalRejection::KeyUnavailable`] unless the holder is the anchor's device and holds the
-/// encryption key the anchor published, so the anchor can always open what it seals, and
-/// unless it opened the current key, so the new epoch never breaks the chain.
-fn rotation_record(
-    state: &AuthState,
-    current: Option<&SpaceKey>,
-    holder: Option<&dyn SpaceKeyHolder>,
-    now_ms: u64,
-) -> SyncResult<Result<(AuthorizationRecord, SpaceKey), ProposalRejection>> {
-    let Some(pending) = &state.pending else {
-        return Err(corrupt("a key epoch was sealed without a pending rotation"));
-    };
-    let Some(holder) = holder else {
-        return Ok(Err(ProposalRejection::KeyUnavailable));
-    };
-    let device_key = holder.device_key().public_key();
-    let held = state
-        .devices
-        .get(&state.anchor_device_id)
-        .is_some_and(|anchor| {
-            anchor.device_key == device_key
-                && anchor.encryption_key == Some(holder.encryption_key())
-        });
-    if !held || (state.key_epoch > 0) != current.is_some() {
-        return Ok(Err(ProposalRejection::KeyUnavailable));
+/// Whether a signer holding `held` until `held_end` may make a grant of `capabilities` until
+/// `expires_at_ms` with an entry that needs `required`: the signer holds `required`, the grant
+/// is within the signer's own bits, unknown ones included, and ends no later than the signer's
+/// access, and a grant of `manage_members` or `manage_space` needs the signer to hold
+/// `manage_members`.
+fn check_grant(
+    held: Capabilities,
+    held_end: Option<i64>,
+    capabilities: Capabilities,
+    expires_at_ms: Option<i64>,
+    required: Capabilities,
+) -> Result<(), ProposalRejection> {
+    if !held.grants(required) {
+        return Err(ProposalRejection::NotPermitted);
     }
-    let Some(epoch) = state.key_epoch.checked_add(1) else {
-        return Ok(Err(ProposalRejection::Malformed));
-    };
-    let next = SpaceKey::generate(epoch).map_err(SyncError::Crypto)?;
-    let wrapped_previous = current
-        .map(|previous| ChainLink::seal(&state.space, &next, previous))
-        .transpose()
-        .map_err(SyncError::Crypto)?;
-    let envelopes = state
-        .rotation_recipients(pending)
-        .values()
-        .map(|recipient| KeyEnvelope::seal(&state.space, &next, recipient))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(SyncError::Crypto)?;
-    let relay_access_key = next
-        .relay_access_public_key(&state.space)
-        .map_err(SyncError::Crypto)?;
-    let proposal = Proposal {
-        space: state.space,
-        charter: state.charter,
-        author: AdminPublicKey::from_bytes(*device_key.as_bytes()),
-        created_at_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
-        entry: Entry::KeyEpoch(KeyEpoch {
-            key_epoch: epoch,
-            wrapped_previous,
-            envelopes,
-            relay_access_key,
-        }),
-    };
-    let signed = sign_device_proposal(&proposal, holder.device_key())
-        .map_err(|error| corrupt(format!("key epoch does not sign: {error}")))?;
-    let record = AuthorizationRecord {
-        epoch: state.epoch,
-        revision: state.revision + 1,
-        previous_entry_hash: state.entry_hash,
-        anchor_device_id: state.anchor_device_id.clone(),
-        proposal: signed,
-        sequencing: Sequencing::Empty,
-    };
-    Ok(Ok((record, next)))
-}
-
-/// Appends the key epoch that the last of `records`, which `state` admits as its parent, makes
-/// pending, so the removal or recovery change and its key epoch seal as consecutive revisions
-/// in one transaction. `current` is a key epoch already opened or sealed for `state`.
-fn follow_with_rotation(
-    state: &AuthState,
-    records: &mut Vec<AuthorizationRecord>,
-    key_epochs: &[EpochKeys],
-    current: Option<SpaceKey>,
-    holder: Option<&dyn SpaceKeyHolder>,
-    now_ms: u64,
-) -> SyncResult<Result<(), ProposalRejection>> {
-    let Some(last) = records.last() else {
-        return Ok(Ok(()));
-    };
-    let mut next = state.clone();
-    next.advance(last, last.hash());
-    if next.pending.is_none() {
-        return Ok(Ok(()));
+    let management = Capabilities::MANAGE_MEMBERS.union(Capabilities::MANAGE_SPACE);
+    if capabilities.bits() & management.bits() != 0 && !held.grants(Capabilities::MANAGE_MEMBERS) {
+        return Err(ProposalRejection::NotPermitted);
     }
-    let current = match current {
-        Some(key) => Some(key),
-        None => match open_current(&next, key_epochs, holder) {
-            Ok(key) => key,
-            Err(rejection) => return Ok(Err(rejection)),
-        },
-    };
-    let (rotation, _) = match rotation_record(&next, current.as_ref(), holder, now_ms)? {
-        Ok(sealed) => sealed,
-        Err(rejection) => return Ok(Err(rejection)),
-    };
-    if let Err(rejection) = next.check(&rotation) {
-        return Ok(Err(rejection));
+    if !capabilities.within(held) {
+        return Err(ProposalRejection::AboveOwnAccess);
     }
-    records.push(rotation);
-    Ok(Ok(()))
+    if let Some(end) = held_end
+        && expires_at_ms.is_none_or(|expires| expires > end)
+    {
+        return Err(ProposalRejection::AboveOwnAccess);
+    }
+    Ok(())
 }
 
 fn kind_text(kind: DeviceKind) -> &'static str {
@@ -1163,1231 +2099,29 @@ pub(crate) async fn load_charter(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Option<SignedCharter>> {
+    charter_bytes(conn, space)
+        .await?
+        .as_deref()
+        .map(decode_charter)
+        .transpose()
+}
+
+/// The stored encoding of the charter of `space`, `None` before one is installed.
+pub(crate) async fn charter_bytes(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<Vec<u8>>> {
     let bytes: Option<Option<Vec<u8>>> =
         sqlx::query_scalar("SELECT charter FROM sync_spaces WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())
             .fetch_optional(&mut *conn)
             .await?;
-    bytes
-        .flatten()
-        .map(|bytes| {
-            SignedCharter::decode(&bytes).map_err(|_| corrupt("stored charter does not decode"))
-        })
-        .transpose()
+    Ok(bytes.flatten())
 }
 
-/// The revision at which the selected chain holds a proposal.
-async fn selected_proposal_revision(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    proposal_hash: &Digest32,
-) -> SyncResult<Option<u64>> {
-    let revision: Option<i64> = sqlx::query_scalar(
-        "SELECT revision FROM sync_auth_selected WHERE space_id = ? AND proposal_hash = ?",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(proposal_hash.as_slice())
-    .fetch_optional(&mut *conn)
-    .await?;
-    revision
-        .map(|revision| stored_u64(revision, "revision"))
-        .transpose()
-}
-
-async fn selected_proposal_position(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    proposal_hash: &Digest32,
-) -> SyncResult<Option<(u32, u64)>> {
-    let row: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT epoch, revision FROM sync_auth_selected WHERE space_id = ? AND proposal_hash = ?",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(proposal_hash.as_slice())
-    .fetch_optional(&mut *conn)
-    .await?;
-    row.map(|(epoch, revision)| {
-        let epoch =
-            u32::try_from(epoch).map_err(|_| corrupt("authorization epoch is out of range"))?;
-        Ok((epoch, stored_u64(revision, "revision")?))
-    })
-    .transpose()
-}
-
-/// Readiness revision of a space whose stored chains reach a writer-fork freeze: every
-/// revision, kept within the stored integer range.
-const UNBOUNDED_REVISION: u64 = i64::MAX.unsigned_abs();
-
-/// The charter and what the record store derives for the walk.
-struct Stored {
-    charter: SignedCharter,
-    /// Every node, see [`records::load`].
-    nodes: Vec<Node>,
-    /// The device id and key each verified certificate of a writer names.
-    certificates: BTreeMap<WriterId, Vec<(String, DevicePublicKey)>>,
-    /// Lowest sequence of each writer with provable fork evidence.
-    provable: BTreeMap<WriterId, Seq>,
-    /// Verified record bodies that are not nodes, see [`records::Loaded::others`]. The walk
-    /// never reads them; only the record exchange does.
-    others: Vec<Node>,
-    /// Whether a node needs a certificate of a carrier that names its anchor device and key.
-    /// Only the selection rule's tests, which have no certificates, leave it unset.
-    check_binding: bool,
-}
-
-impl Stored {
-    /// The key epochs of the stored chain from the charter to the node `head`, in epoch order.
-    fn key_epochs(&self, head: &Digest32) -> Vec<EpochKeys> {
-        let by_hash: BTreeMap<&Digest32, &Node> =
-            self.nodes.iter().map(|node| (&node.hash, node)).collect();
-        let mut chain = Vec::new();
-        let mut at = by_hash.get(head).copied();
-        while let Some(node) = at {
-            chain.push(&node.record);
-            at = by_hash.get(&node.record.previous_entry_hash).copied();
-        }
-        let mut key_epochs = Vec::new();
-        for record in chain.into_iter().rev() {
-            push_epoch_keys(&mut key_epochs, record);
-        }
-        key_epochs
-    }
-
-    /// What `space` stores, or `None` without a charter.
-    async fn load(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<Option<Self>> {
-        let Some(charter) = load_charter(conn, space).await? else {
-            return Ok(None);
-        };
-        let loaded = records::load(conn, space, &charter.hash()).await?;
-        Ok(Some(Self {
-            charter,
-            nodes: loaded.nodes,
-            certificates: loaded.certificates,
-            provable: loaded.provable,
-            others: loaded.others,
-            check_binding: true,
-        }))
-    }
-
-    /// The carriers of `node` bound at `state`, its parent: those with a certificate that names
-    /// the node's anchor device and the key that device holds at `state`.
-    fn bound(&self, node: &Node, state: &AuthState) -> Vec<(WriterId, Seq)> {
-        let anchor = &node.record.anchor_device_id;
-        let key = state.devices.get(anchor).map(|device| device.device_key);
-        node.carriers
-            .iter()
-            .filter(|carrier| {
-                !self.check_binding
-                    || self.certificates.get(&carrier.writer).is_some_and(|names| {
-                        names
-                            .iter()
-                            .any(|(device, named)| device == anchor && Some(*named) == key)
-                    })
-            })
-            .map(|carrier| (carrier.writer, carrier.seq))
-            .collect()
-    }
-}
-
-/// One check-valid entry of the tree, or the charter at index 0.
-struct Visit {
-    /// The stored entry, `None` for the charter.
-    node: Option<usize>,
-    /// Index of the parent visit, `None` for the charter.
-    parent: Option<usize>,
-    /// Index of the visit that opened the entry's epoch instance: the charter, or the entry
-    /// itself when it is a handover.
-    instance: usize,
-    /// Entry hash, the charter hash for the charter.
-    hash: Digest32,
-    /// Rank of the state after the entry.
-    rank: Rank,
-    /// Revision of the entry, 0 for the charter.
-    revision: u64,
-    /// Key that signed the entry's proposal, `None` for the charter.
-    author: Option<AdminPublicKey>,
-    /// Signer kind and target device when the entry is a handover.
-    handover: Option<(Signer, String)>,
-    /// Admin key of the anchor at the parent, if the anchor is a live admin there.
-    parent_anchor_key: Option<AdminPublicKey>,
-    /// Revocations the entry carries.
-    revocations: Vec<Revocation>,
-    /// Hash of the handover a yield names.
-    yields_to: Option<Digest32>,
-    /// Device a removal removes.
-    removes: Option<String>,
-    /// Kit key of the state after the entry.
-    kit_key: AdminPublicKey,
-    /// Writers and sequences of the envelopes that carry the entry bound to its anchor device
-    /// at the parent, empty for the charter.
-    bound: Vec<(WriterId, Seq)>,
-}
-
-/// The tree of check-valid stored entries from the charter, see [`Resolution`].
-struct Walk<'a> {
-    stored: &'a Stored,
-    vetoes: Arc<Vetoes>,
-    visits: Vec<Visit>,
-    /// Child visits of each visit.
-    children: Vec<Vec<usize>>,
-    /// Device ids and keys any check-valid chain enrolls.
-    enrolled: EnrolledSet,
-    /// Tour positions of each visit, see [`tour_spans`].
-    spans: Vec<(usize, usize)>,
-}
-
-/// Enter and leave positions of each node in a depth-first tour from node 0, so that one node is
-/// an ancestor-or-self of another exactly when its span contains the other's. Ancestry checks
-/// run once per visit, and a span keeps each one constant however long the chain grows.
-pub(crate) fn tour_spans(children: &[Vec<usize>]) -> Vec<(usize, usize)> {
-    let mut spans = vec![(0, 0); children.len()];
-    let mut position = 0;
-    let mut stack = vec![(0, false)];
-    while let Some((node, left)) = stack.pop() {
-        position += 1;
-        if left {
-            spans[node].1 = position;
-            continue;
-        }
-        spans[node].0 = position;
-        stack.push((node, true));
-        stack.extend(children[node].iter().map(|child| (*child, false)));
-    }
-    spans
-}
-
-impl<'a> Walk<'a> {
-    fn new(stored: &'a Stored, vetoes: Arc<Vetoes>) -> Self {
-        let mut by_parent: BTreeMap<Digest32, Vec<usize>> = BTreeMap::new();
-        for (index, node) in stored.nodes.iter().enumerate() {
-            by_parent
-                .entry(node.record.previous_entry_hash)
-                .or_default()
-                .push(index);
-        }
-        let root = AuthState::from_charter(&stored.charter, Arc::clone(&vetoes));
-        let mut walk = Self {
-            stored,
-            vetoes,
-            visits: vec![Visit {
-                node: None,
-                parent: None,
-                instance: 0,
-                hash: root.entry_hash,
-                rank: root.rank(),
-                revision: 0,
-                author: None,
-                handover: None,
-                parent_anchor_key: None,
-                revocations: Vec::new(),
-                yields_to: None,
-                removes: None,
-                kit_key: root.kit_key,
-                bound: Vec::new(),
-            }],
-            children: vec![Vec::new()],
-            enrolled: BTreeSet::new(),
-            spans: Vec::new(),
-        };
-        // Entries name their parent by hash and duplicates are dropped, so the walk visits each
-        // entry at most once, and a visit always comes after its parent. Only forks copy the
-        // state, so a chain without forks is walked in linear time.
-        let mut stack = vec![(root, 0)];
-        while let Some((state, visit)) = stack.pop() {
-            // A child is valid when its rules hold at the parent and a certificate of one of its
-            // carriers binds it to the key its anchor device holds there.
-            let mut valid: Vec<(usize, Vec<(WriterId, Seq)>)> = by_parent
-                .get(&state.entry_hash)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|index| state.check(&stored.nodes[*index].record).is_ok())
-                .map(|index| (index, stored.bound(&stored.nodes[index], &state)))
-                .filter(|(_, bound)| !bound.is_empty())
-                .collect();
-            let Some((last, bound)) = valid.pop() else {
-                continue;
-            };
-            for (index, bound) in valid {
-                stack.push(walk.visit(visit, index, bound, state.clone()));
-            }
-            stack.push(walk.visit(visit, last, bound, state));
-        }
-        walk.spans = tour_spans(&walk.children);
-        walk
-    }
-
-    /// Records entry `index`, which `state` admits, as a child of `parent`, and returns the
-    /// state after it with its visit.
-    fn visit(
-        &mut self,
-        parent: usize,
-        index: usize,
-        bound: Vec<(WriterId, Seq)>,
-        mut state: AuthState,
-    ) -> (AuthState, usize) {
-        let stored = self.stored;
-        let node = &stored.nodes[index];
-        let record = &node.record;
-        let entry = &record.proposal.proposal.entry;
-        if let Entry::Enroll(enroll) = entry {
-            self.enrolled
-                .insert((enroll.device_id.clone(), enroll.device_key));
-        }
-        let handover = match entry {
-            Entry::Handover(handover) => state
-                .signer(record)
-                .map(|signer| (signer, handover.new_anchor_device_id.clone())),
-            _ => None,
-        };
-        let yields_to = match entry {
-            Entry::Yield(give_way) => Some(give_way.handover_hash),
-            _ => None,
-        };
-        let removes = match entry {
-            Entry::Remove(remove) => Some(remove.device_id.clone()),
-            _ => None,
-        };
-        let parent_anchor_key = state.anchor_admin_key();
-        let revocations = state.revocations(record);
-        state.advance(record, node.hash);
-        let visit = self.visits.len();
-        let instance = if handover.is_some() {
-            visit
-        } else {
-            self.visits[parent].instance
-        };
-        self.visits.push(Visit {
-            node: Some(index),
-            parent: Some(parent),
-            instance,
-            hash: node.hash,
-            rank: state.rank(),
-            revision: state.revision,
-            author: Some(record.proposal.proposal.author),
-            handover,
-            parent_anchor_key,
-            revocations,
-            yields_to,
-            removes,
-            kit_key: state.kit_key,
-            bound,
-        });
-        self.children.push(Vec::new());
-        self.children[parent].push(visit);
-        (state, visit)
-    }
-
-    fn parent(&self, visit: usize) -> usize {
-        self.visits[visit].parent.unwrap_or(0)
-    }
-
-    fn signer(&self, visit: usize) -> Option<Signer> {
-        self.visits[visit]
-            .handover
-            .as_ref()
-            .map(|(signer, _)| *signer)
-    }
-
-    /// Whether `ancestor` is `visit` or one of its ancestors.
-    fn is_ancestor(&self, ancestor: usize, visit: usize) -> bool {
-        let (outer, inner) = (self.spans[ancestor], self.spans[visit]);
-        outer.0 <= inner.0 && inner.1 <= outer.1
-    }
-
-    /// The deepest common ancestor-or-self of `a` and `b`.
-    fn common_ancestor(&self, mut a: usize, mut b: usize) -> usize {
-        while a != b {
-            let (here, there) = (self.visits[a].revision, self.visits[b].revision);
-            if here >= there {
-                a = self.parent(a);
-            }
-            if there >= here {
-                b = self.parent(b);
-            }
-        }
-        a
-    }
-
-    /// The rotation vetoes this walk's rotations cast, see [`Resolution`].
-    fn vetoes(&self) -> Vetoes {
-        let mut rotations: BTreeMap<AdminPublicKey, Vec<usize>> = BTreeMap::new();
-        for (index, visit) in self.visits.iter().enumerate() {
-            for revocation in &visit.revocations {
-                if let Revocation::KitRotation(key) = revocation {
-                    rotations.entry(*key).or_default().push(index);
-                }
-            }
-        }
-        let conflicted: BTreeSet<AdminPublicKey> = rotations
-            .iter()
-            .filter(|(_, members)| {
-                members.iter().any(|a| {
-                    members
-                        .iter()
-                        .any(|b| !self.is_ancestor(*a, *b) && !self.is_ancestor(*b, *a))
-                })
-            })
-            .map(|(key, _)| *key)
-            .collect();
-        let kit_handovers = (0..self.visits.len())
-            .filter(|index| self.signer(*index) == Some(Signer::Kit))
-            .filter(|index| {
-                self.visits[*index].author.is_some_and(|key| {
-                    conflicted.contains(&key)
-                        || rotations.get(&key).is_some_and(|members| {
-                            members
-                                .iter()
-                                .any(|rotation| !self.is_ancestor(*index, *rotation))
-                        })
-                })
-            })
-            .map(|index| self.visits[index].hash)
-            .collect();
-        Vetoes {
-            conflicted,
-            kit_handovers,
-        }
-    }
-
-    /// The winner of each instance a pin source passes through: the handover out of it on the
-    /// ancestry of the highest ranked kit handover no rotation vetoed.
-    fn pinned(&self) -> BTreeMap<usize, usize> {
-        let mut sources: Vec<usize> = (0..self.visits.len())
-            .filter(|index| {
-                self.signer(*index) == Some(Signer::Kit)
-                    && !self
-                        .vetoes
-                        .kit_handovers
-                        .contains(&self.visits[*index].hash)
-            })
-            .collect();
-        sources.sort_by(|a, b| self.visits[*b].rank.cmp(&self.visits[*a].rank));
-        let mut winners = BTreeMap::new();
-        for source in sources {
-            let mut at = source;
-            while let Some(parent) = self.visits[at].parent {
-                if self.visits[at].handover.is_some() {
-                    winners.entry(self.visits[parent].instance).or_insert(at);
-                }
-                at = parent;
-            }
-        }
-        winners
-    }
-
-    /// Entries of the parent's instance that revoke the signer key or the target of
-    /// `handover`, after its parent and not through it.
-    fn objections(&self, handover: usize) -> Vec<usize> {
-        let visit = &self.visits[handover];
-        let Some((_, target)) = &visit.handover else {
-            return Vec::new();
-        };
-        let revokes = |revocation: &Revocation| match revocation {
-            Revocation::Device(device) => device == target,
-            Revocation::Key(key) => Some(*key) == visit.author,
-            Revocation::KitRotation(_) => false,
-        };
-        let mut found = Vec::new();
-        let mut stack: Vec<usize> = self.children[self.parent(handover)]
-            .iter()
-            .copied()
-            .filter(|child| *child != handover)
-            .collect();
-        while let Some(at) = stack.pop() {
-            // A handover opens another instance, whose entries object to nothing here.
-            if self.visits[at].handover.is_some() {
-                continue;
-            }
-            if self.visits[at].revocations.iter().any(revokes) {
-                found.push(at);
-            }
-            stack.extend(self.children[at].iter().copied());
-        }
-        found
-    }
-
-    /// The author key and named handover hash of every stored yield.
-    fn yields(&self) -> Vec<(AdminPublicKey, Digest32)> {
-        self.visits
-            .iter()
-            .filter_map(|visit| visit.author.zip(visit.yields_to))
-            .collect()
-    }
-
-    /// The freeze node of each writer fork of every instance, by instance root.
-    ///
-    /// A writer with provable fork evidence that carries a bound entry of an instance below its
-    /// first provable sequence forks the instance: its freeze node is the visit of the instance
-    /// it carries at the highest such sequence, the common ancestor of several at one sequence.
-    /// Every bound entry of an instance is carried by a writer of the instance's anchor, since
-    /// its certificate names the anchor device. A writer without such an entry forks nothing.
-    fn freeze_nodes(&self) -> BTreeMap<usize, Vec<usize>> {
-        let mut highest: BTreeMap<(usize, WriterId), (Seq, usize)> = BTreeMap::new();
-        for (index, visit) in self.visits.iter().enumerate() {
-            for (writer, seq) in &visit.bound {
-                let Some(first) = self.stored.provable.get(writer) else {
-                    continue;
-                };
-                if seq >= first {
-                    continue;
-                }
-                highest
-                    .entry((visit.instance, *writer))
-                    .and_modify(|(at, node)| {
-                        if seq > at {
-                            *at = *seq;
-                            *node = index;
-                        } else if seq == at {
-                            *node = self.common_ancestor(*node, index);
-                        }
-                    })
-                    .or_insert((*seq, index));
-            }
-        }
-        let mut nodes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for ((instance, _), (_, node)) in highest {
-            nodes.entry(instance).or_default().push(node);
-        }
-        nodes
-    }
-
-    /// The chain from the charter through `visit`.
-    fn selection(&self, visit: usize) -> Selection {
-        let mut path = Vec::new();
-        let mut at = Some(visit);
-        while let Some(index) = at {
-            path.push(index);
-            at = self.visits[index].parent;
-        }
-        path.reverse();
-        let mut selection = Selection {
-            state: AuthState::from_charter(&self.stored.charter, Arc::clone(&self.vetoes)),
-            path: Vec::new(),
-            resolutions: Vec::new(),
-            reachable: 0,
-            held: BTreeSet::new(),
-            handed_over: false,
-            key_epochs: Vec::new(),
-        };
-        for node in path.iter().filter_map(|index| self.visits[*index].node) {
-            selection = selection.extended(&self.stored.nodes[node]);
-        }
-        selection
-    }
-}
-
-/// How an epoch instance resolves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    /// No handover leaves the instance and no writer fork freezes it.
-    Open,
-    /// The handover out of the instance that wins it.
-    Won(usize),
-    /// Contested without a winner, or forked by a writer without a candidate: only the visit
-    /// and its ancestors are effective.
-    FrozenAt(usize),
-}
-
-/// The authority the stored tree derives, all of it before the head is selected.
-///
-/// Two walks build the tree of check-valid entries from the charter. The first collects every
-/// rotation away from a kit key that the key signed; two rotations away from one key, neither an
-/// ancestor of the other, refuse each other, and a kit handover that is not an ancestor of every
-/// rotation away from its key, or whose key is in such a conflict, keeps its validity and rule K
-/// but neither pins nor counts in rank. The second walk applies those vetoes.
-///
-/// Each epoch instance, identified by the entry that opened it, has the handovers out of it as
-/// candidates. An entry of the instance after a candidate's parent, not through the candidate,
-/// that revokes its signer key or its target objects to it. The instance is contested when it
-/// has two candidates or an objected one, and resolves in this order: the candidate on the
-/// ancestry of the highest ranked unvetoed kit handover wins; a lone unobjected candidate wins;
-/// a candidate every other contestant and, for objections, the instance's anchor yielded to wins,
-/// the lowest hash among several; otherwise a contested instance freezes at the common ancestor
-/// of the candidates' parents, lowered to the common ancestor with the freeze node of each writer
-/// fork of the instance, and an uncontested one with a writer fork freezes at the common ancestor
-/// of its freeze nodes.
-///
-/// An entry is effective when its parent is, it is not a handover that lost or left a frozen
-/// instance, it is not off the path to a freeze point, and in an instance whose winner has a
-/// writer fork, it is an ancestor of the winner or of every freeze node. The effective entry of
-/// highest rank is the head. Nothing reads the selected chain afterwards to change any of this:
-/// the head reports the state its ancestry derives, the freeze point, and the devices held for
-/// data. The result depends only on the stored envelope set, not on arrival order, the peer that
-/// delivered an envelope, or the operation slots a replica kept.
-struct Resolution<'a> {
-    walk: Walk<'a>,
-    /// Handovers out of each instance, by instance root.
-    candidates: BTreeMap<usize, Vec<usize>>,
-    /// The winner a pin source names for each instance it passes through, by instance root.
-    pinned: BTreeMap<usize, usize>,
-    /// Outcome of each instance, by instance root.
-    outcomes: BTreeMap<usize, Outcome>,
-    /// Whether each visit is effective.
-    effective: Vec<bool>,
-    /// The effective visit of highest rank.
-    best: usize,
-    /// Highest revision the walk without vetoes reaches from the charter, or every revision once
-    /// a writer fork freezes an instance.
-    reachable: u64,
-}
-
-impl<'a> Resolution<'a> {
-    fn new(stored: &'a Stored) -> Self {
-        let first = Walk::new(stored, Arc::default());
-        // Vetoes only refuse entries, so the walk without them reaches every revision an
-        // operation can be sealed against, superseded chains included.
-        let walked = first
-            .visits
-            .iter()
-            .map(|visit| visit.revision)
-            .max()
-            .unwrap_or(0);
-        let vetoes = first.vetoes();
-        let walk = if vetoes == Vetoes::default() {
-            first
-        } else {
-            Walk::new(stored, Arc::new(vetoes))
-        };
-        let mut candidates: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for index in 1..walk.visits.len() {
-            if walk.visits[index].handover.is_some() {
-                let instance = walk.visits[walk.parent(index)].instance;
-                candidates.entry(instance).or_default().push(index);
-            }
-        }
-        let pinned = walk.pinned();
-        let yields = walk.yields();
-        let forks = walk.freeze_nodes();
-        let mut outcomes = BTreeMap::new();
-        for root in 0..walk.visits.len() {
-            if walk.visits[root].instance != root {
-                continue;
-            }
-            let own = candidates.get(&root).map_or(&[][..], Vec::as_slice);
-            let freezes = forks.get(&root).map_or(&[][..], Vec::as_slice);
-            outcomes.insert(
-                root,
-                Self::outcome(&walk, root, own, freezes, &pinned, &yields),
-            );
-        }
-        // Copies of a forked anchor writer may carry entries past its freeze node that no
-        // replica walks. An author that applied one before the fork was found must not wait for
-        // it, so a writer fork makes every revision reachable. Each operation's device is still
-        // checked against the selected chain when it applies.
-        let reachable = if forks.is_empty() {
-            walked
-        } else {
-            UNBOUNDED_REVISION
-        };
-        let mut effective = vec![true; walk.visits.len()];
-        for index in 1..walk.visits.len() {
-            effective[index] =
-                effective[walk.parent(index)] && Self::admitted(&walk, index, &outcomes, &forks);
-        }
-        let best = (0..walk.visits.len())
-            .filter(|index| effective[*index])
-            .max_by(|a, b| walk.visits[*a].rank.cmp(&walk.visits[*b].rank))
-            .unwrap_or(0);
-        Self {
-            walk,
-            candidates,
-            pinned,
-            outcomes,
-            effective,
-            best,
-            reachable,
-        }
-    }
-
-    /// How the instance opened at `root` resolves, see [`Resolution`].
-    fn outcome(
-        walk: &Walk<'_>,
-        root: usize,
-        candidates: &[usize],
-        freezes: &[usize],
-        pinned: &BTreeMap<usize, usize>,
-        yields: &[(AdminPublicKey, Digest32)],
-    ) -> Outcome {
-        if let Some(winner) = pinned.get(&root) {
-            return Outcome::Won(*winner);
-        }
-        let Some(first) = candidates.first() else {
-            return freezes
-                .iter()
-                .copied()
-                .reduce(|a, b| walk.common_ancestor(a, b))
-                .map_or(Outcome::Open, Outcome::FrozenAt);
-        };
-        let objections: Vec<Vec<usize>> = candidates
-            .iter()
-            .map(|candidate| walk.objections(*candidate))
-            .collect();
-        if candidates.len() == 1 && objections.iter().all(Vec::is_empty) {
-            return Outcome::Won(*first);
-        }
-        let accepted = candidates
-            .iter()
-            .zip(&objections)
-            .filter(|(candidate, objected)| {
-                let hash = walk.visits[**candidate].hash;
-                let gave_way = |key: Option<AdminPublicKey>| {
-                    key.is_some_and(|key| {
-                        yields
-                            .iter()
-                            .any(|(author, named)| *author == key && *named == hash)
-                    })
-                };
-                candidates
-                    .iter()
-                    .all(|other| other == *candidate || gave_way(walk.visits[*other].author))
-                    && (objected.is_empty() || gave_way(walk.visits[**candidate].parent_anchor_key))
-            })
-            .map(|(candidate, _)| *candidate)
-            .min_by_key(|candidate| walk.visits[*candidate].hash);
-        if let Some(winner) = accepted {
-            return Outcome::Won(winner);
-        }
-        let point = candidates
-            .iter()
-            .map(|candidate| walk.parent(*candidate))
-            .chain(freezes.iter().copied())
-            .reduce(|a, b| walk.common_ancestor(a, b))
-            .unwrap_or(root);
-        Outcome::FrozenAt(point)
-    }
-
-    /// Whether visit `index`, whose parent is effective, is effective itself.
-    fn admitted(
-        walk: &Walk<'_>,
-        index: usize,
-        outcomes: &BTreeMap<usize, Outcome>,
-        forks: &BTreeMap<usize, Vec<usize>>,
-    ) -> bool {
-        let visit = &walk.visits[index];
-        if visit.handover.is_some() {
-            let out_of = walk.visits[walk.parent(index)].instance;
-            if outcomes.get(&out_of) != Some(&Outcome::Won(index)) {
-                return false;
-            }
-        }
-        match outcomes.get(&visit.instance) {
-            Some(Outcome::FrozenAt(point)) => walk.is_ancestor(index, *point),
-            Some(Outcome::Won(winner)) => {
-                walk.is_ancestor(index, *winner)
-                    || forks.get(&visit.instance).is_none_or(|freezes| {
-                        freezes
-                            .iter()
-                            .all(|freeze| walk.is_ancestor(index, *freeze))
-                    })
-            }
-            Some(Outcome::Open) | None => true,
-        }
-    }
-
-    /// Revision past which the head's instance is frozen, if it is.
-    fn frozen_at(&self) -> Option<u64> {
-        match self.outcomes.get(&self.walk.visits[self.best].instance) {
-            Some(Outcome::FrozenAt(point)) => Some(self.walk.visits[*point].revision),
-            _ => None,
-        }
-    }
-
-    /// Devices a stored entry that is not effective removes after the freeze point of the
-    /// head's instance, while it is frozen.
-    fn held(&self) -> BTreeSet<String> {
-        let instance = self.walk.visits[self.best].instance;
-        match self.outcomes.get(&instance) {
-            Some(Outcome::FrozenAt(point)) => self.held_under(*point),
-            _ => BTreeSet::new(),
-        }
-    }
-
-    /// The selected chain, with the freeze, the hold, and the handovers of the head's instance.
-    fn selected(&self) -> Selection {
-        let mut selection = self.walk.selection(self.best);
-        selection.state.frozen_at = self.frozen_at();
-        selection.held = self.held();
-        selection.handed_over = self
-            .candidates
-            .get(&self.walk.visits[self.best].instance)
-            .is_some_and(|candidates| !candidates.is_empty());
-        selection.reachable = self.reachable;
-        selection
-    }
-
-    /// Whether a visit off the selected path proposes `proposal` and a later visit of the same
-    /// branch reverses it. Only check-valid visits count, so a record outside the tree reverses
-    /// nothing. One pass over the subtrees off the path, each visit once.
-    fn reversed_off_path(&self, proposal: &SignedProposal) -> bool {
-        self.reversal_walk(proposal, &mut ())
-    }
-
-    /// [`Self::reversed_off_path`], reporting its work to `tally`.
-    fn reversal_walk(&self, proposal: &SignedProposal, tally: &mut impl ReversalTally) -> bool {
-        let target = proposal.hash();
-        let entry = &proposal.proposal.entry;
-        let visits = &self.walk.visits;
-        let mut on_path = vec![false; visits.len()];
-        let mut at = Some(self.best);
-        while let Some(index) = at {
-            on_path[index] = true;
-            at = visits[index].parent;
-        }
-        // Each pending visit carries whether an off-path ancestor proposes `proposal`.
-        let mut stack: Vec<(usize, bool)> = (0..visits.len())
-            .filter(|index| on_path[*index])
-            .flat_map(|index| self.walk.children[index].iter().copied())
-            .filter(|child| !on_path[*child])
-            .map(|child| (child, false))
-            .collect();
-        while let Some((at, below)) = stack.pop() {
-            tally.popped();
-            let Some(node) = visits[at].node else {
-                continue;
-            };
-            let later = &self.walk.stored.nodes[node].record.proposal;
-            if below {
-                tally.compared();
-                if reverses(&later.proposal.entry, entry) {
-                    return true;
-                }
-            }
-            let below = below || later.hash() == target;
-            stack.extend(self.walk.children[at].iter().map(|child| (*child, below)));
-        }
-        false
-    }
-
-    /// The highest ranked visit in the subtree of `start` where `signer` is the kit key and
-    /// `target` a live desktop, staying in `start`'s instance when `within` is set.
-    fn kit_point_under(
-        &self,
-        start: usize,
-        within: bool,
-        signer: &AdminPublicKey,
-        target: &str,
-    ) -> Option<usize> {
-        let instance = self.walk.visits[start].instance;
-        let mut subtree = Vec::new();
-        let mut stack = vec![start];
-        while let Some(at) = stack.pop() {
-            if within && self.walk.visits[at].instance != instance {
-                continue;
-            }
-            if self.walk.visits[at].kit_key == *signer {
-                subtree.push(at);
-            }
-            stack.extend(self.walk.children[at].iter().copied());
-        }
-        subtree.sort_by(|a, b| self.walk.visits[*b].rank.cmp(&self.walk.visits[*a].rank));
-        subtree
-            .into_iter()
-            .find(|visit| self.admits_kit_target(*visit, target))
-    }
-
-    fn admits_kit_target(&self, visit: usize, target: &str) -> bool {
-        let state = self.walk.selection(visit).state;
-        state.epoch < u32::MAX
-            && state
-                .live_device(target)
-                .is_ok_and(|device| device.kind.may_be_admin())
-    }
-
-    /// Visits a kit handover `signer` signs for the desktop `target` may continue from, the
-    /// selected head first: when the head's instance is frozen, also the best entry under each
-    /// handover out of it and on each branch of its own continuation past the freeze point.
-    fn kit_points(&self, signer: &AdminPublicKey, target: &str) -> Vec<usize> {
-        let mut points = Vec::new();
-        if self.walk.visits[self.best].kit_key == *signer
-            && self.admits_kit_target(self.best, target)
-        {
-            points.push(self.best);
-        }
-        let instance = self.walk.visits[self.best].instance;
-        let continuations: Vec<usize> = match self.outcomes.get(&instance) {
-            Some(Outcome::FrozenAt(point)) => self.walk.children[*point].clone(),
-            _ => return points,
-        };
-        let branches = self
-            .candidates
-            .get(&instance)
-            .into_iter()
-            .flatten()
-            .map(|candidate| (*candidate, false))
-            .chain(
-                continuations
-                    .into_iter()
-                    .filter(|visit| self.walk.visits[*visit].handover.is_none())
-                    .map(|visit| (visit, true)),
-            );
-        for (start, within) in branches {
-            if let Some(point) = self.kit_point_under(start, within, signer, target)
-                && !points.contains(&point)
-            {
-                points.push(point);
-            }
-        }
-        points
-    }
-}
-
-/// Selects the chain from the charter through the stored entries, or `None` without a charter.
-/// See [`Resolution`] for the rule.
-pub(crate) async fn select(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-) -> SyncResult<Option<Selection>> {
-    let Some(stored) = Stored::load(conn, space).await? else {
-        return Ok(None);
-    };
-    Ok(Some(Resolution::new(&stored).selected()))
-}
-
-/// [`select`] for an anchor about to sequence `proposal`, with whether a stored branch off the
-/// selected chain proposed it and a later entry of that branch reversed it, `false` without a
-/// proposal to check.
-async fn select_for_sequencing(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    proposal: Option<&SignedProposal>,
-) -> SyncResult<Option<(Selection, bool)>> {
-    let Some(stored) = Stored::load(conn, space).await? else {
-        return Ok(None);
-    };
-    let resolution = Resolution::new(&stored);
-    let reversed = proposal.is_some_and(|proposal| resolution.reversed_off_path(proposal));
-    Ok(Some((resolution.selected(), reversed)))
-}
-
-/// Whether any check-valid stored chain enrolls `device_id` with `device_key`, selected or not.
-/// A replica that selected one branch still stores the writers of another, whose entries may
-/// contest its selection. This admits storage only, never authority: selection and enrollment
-/// read the selected chain. The walk is cached per stored entry set and freezes, so a batch of
-/// geneses walks the tree once.
-pub(crate) async fn enrolled_on_any_chain(
-    conn: &mut SqliteConnection,
-    cache: &EnrolledCache,
-    space: SpaceId,
-    device_id: &str,
-    device_key: &DevicePublicKey,
-) -> SyncResult<bool> {
-    let key = EnrolledKey::load(conn, space).await?;
-    let wanted = (device_id.to_string(), *device_key);
-    if let Some(hit) = cache.lookup(&key) {
-        return Ok(hit.contains(&wanted));
-    }
-    let Some(stored) = Stored::load(conn, space).await? else {
-        return Ok(false);
-    };
-    let enrolled = Arc::new(Walk::new(&stored, Arc::default()).enrolled);
-    cache.store(key, Arc::clone(&enrolled));
-    Ok(enrolled.contains(&wanted))
-}
-
-/// What the enrollments of every stored chain depend on: the space, its charter, and the
-/// envelopes of its record store with whether each is verified. The charter keeps a reset space
-/// that a new charter founds, or another vault with the same space, from reading a stale answer.
-#[derive(Debug, PartialEq, Eq)]
-struct EnrolledKey {
-    space: SpaceId,
-    charter: Option<Digest32>,
-    envelopes: Vec<(Vec<u8>, i64)>,
-}
-
-impl EnrolledKey {
-    async fn load(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<Self> {
-        let envelopes = sqlx::query_as(
-            "SELECT envelope_hash, verified FROM sync_auth_envelopes
-             WHERE space_id = ? ORDER BY envelope_hash, role",
-        )
-        .bind(space.as_bytes().as_slice())
-        .fetch_all(&mut *conn)
-        .await?;
-        Ok(Self {
-            space,
-            charter: load_charter(conn, space)
-                .await?
-                .map(|charter| charter.hash()),
-            envelopes,
-        })
-    }
-}
-
-/// The device ids and keys any check-valid chain enrolls, kept for the last stored entry set an
-/// engine walked. The key is the stored content, so a rolled back transaction cannot leave a
-/// stale answer behind.
-#[derive(Debug, Default)]
-pub(crate) struct EnrolledCache(Mutex<Option<(EnrolledKey, Arc<EnrolledSet>)>>);
-
-type EnrolledSet = BTreeSet<(String, DevicePublicKey)>;
-
-impl EnrolledCache {
-    fn lookup(&self, key: &EnrolledKey) -> Option<Arc<EnrolledSet>> {
-        let slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        slot.as_ref()
-            .filter(|(cached, _)| cached == key)
-            .map(|(_, enrolled)| Arc::clone(enrolled))
-    }
-
-    fn store(&self, key: EnrolledKey, enrolled: Arc<EnrolledSet>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((key, enrolled));
-    }
-}
-
-/// The state after the stored entry at `revision` with `entry_hash` when it is one of the
-/// points a kit handover `author` signs for `target` may continue from, see
-/// [`Resolution::kit_points`].
-async fn kit_point(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    author: &AdminPublicKey,
-    target: &str,
-    revision: u64,
-    entry_hash: &Digest32,
-) -> SyncResult<Option<AuthState>> {
-    let Some(stored) = Stored::load(conn, space).await? else {
-        return Ok(None);
-    };
-    let resolution = Resolution::new(&stored);
-    Ok(resolution
-        .kit_points(author, target)
-        .into_iter()
-        .find(|visit| {
-            let visit = &resolution.walk.visits[*visit];
-            visit.hash == *entry_hash && visit.revision == revision
-        })
-        .map(|visit| resolution.walk.selection(visit).state))
-}
-
-/// Where a handover that `signer` signs for the desktop `target` continues from: the first kit
-/// point, see [`Resolution::kit_points`], or else the selected head. `None` without a charter.
-async fn handover_point(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    signer: &AdminPublicKey,
-    target: &str,
-) -> SyncResult<Option<HandoverPoint>> {
-    let Some(stored) = Stored::load(conn, space).await? else {
-        return Ok(None);
-    };
-    let resolution = Resolution::new(&stored);
-    if let Some(point) = resolution.kit_points(signer, target).first() {
-        let state = resolution.walk.selection(*point).state;
-        return Ok(Some(HandoverPoint::of(&state, true)));
-    }
-    let state = resolution.selected().state;
-    let by_kit = state.kit_key == *signer;
-    Ok(Some(HandoverPoint::of(&state, by_kit)))
-}
-
-/// Where a handover that `signer` signs for the desktop `target` continues from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HandoverPoint {
-    /// Epoch of the entry, which the handover follows with the next one.
-    pub epoch: u32,
-    /// Revision of the entry.
-    pub revision: u64,
-    /// Hash of the entry.
-    pub entry_hash: Digest32,
-    /// Anchor of the entry's epoch.
-    pub anchor_device_id: String,
-    /// Whether `signer` is the kit key there.
-    pub by_kit: bool,
-    /// The authorization state after the entry, derived from verified stored records only, so a
-    /// handover can check what it continues from, such as its key epoch and the encryption keys
-    /// published there, rather than the selected head.
-    pub view: AuthorizationView,
-}
-
-impl HandoverPoint {
-    fn of(state: &AuthState, by_kit: bool) -> Self {
-        Self {
-            epoch: state.epoch,
-            revision: state.revision,
-            entry_hash: state.entry_hash,
-            anchor_device_id: state.anchor_device_id.clone(),
-            by_kit,
-            view: state.view(),
-        }
-    }
-}
-
-/// What the selection rule derives from stored entries, for its tests.
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SelectedHead {
-    /// Hash of the selected head.
-    pub(crate) head: Digest32,
-    /// Highest revision any stored chain reaches.
-    pub(crate) reachable: u64,
-    /// Revision past which the selected epoch is frozen.
-    pub(crate) frozen_at: Option<u64>,
-    /// Anchor of the selected epoch.
-    pub(crate) anchor: String,
-    /// Revision that removed each enrolled device, by device id, `None` for a live one.
-    pub(crate) devices: BTreeMap<String, Option<u64>>,
-    /// Live devices with an admin role.
-    pub(crate) admins: BTreeSet<String>,
-    /// Devices held for data while the head's instance is frozen.
-    pub(crate) held: BTreeSet<String>,
-    /// Unvetoed kit handovers on the selected chain.
-    pub(crate) kit_handovers: u32,
-    /// The recovery key the head names.
-    pub(crate) recovery_admin_key: AdminPublicKey,
-}
-
-/// What the stored `records` derive from `charter`, each carried by its writer at its sequence,
-/// for tests of the selection rule. `forks` names the first provable fork sequence of forked
-/// writers. With `certificates`, the device id and key each certificate of a writer names, a
-/// carrier is bound as in the record store; without, every carrier counts as bound. A record
-/// of a forked writer at or past its fork sequence is a node only as an ancestor of another,
-/// as in a record store whose horizon equals the provable sequence.
-#[cfg(test)]
-pub(crate) fn select_records(
-    charter: &SignedCharter,
-    forks: BTreeMap<WriterId, Seq>,
-    certificates: Option<BTreeMap<WriterId, Vec<(String, DevicePublicKey)>>>,
-    records: &[(WriterId, Seq, AuthorizationRecord)],
-) -> SelectedHead {
-    let stored = stored_records(charter, forks, certificates, records);
-    let selection = Resolution::new(&stored).selected();
-    let state = &selection.state;
-    SelectedHead {
-        head: state.entry_hash,
-        reachable: selection.reachable,
-        frozen_at: state.frozen_at,
-        anchor: state.anchor_device_id.clone(),
-        devices: state
-            .devices
-            .iter()
-            .map(|(id, device)| (id.clone(), device.removed))
-            .collect(),
-        admins: state
-            .devices
-            .iter()
-            .filter(|(_, device)| {
-                device.removed.is_none() && matches!(device.role, DeviceRole::Admin(_))
-            })
-            .map(|(id, _)| id.clone())
-            .collect(),
-        held: selection.held.clone(),
-        kit_handovers: state.kit_handovers,
-        recovery_admin_key: state.recovery_admin_key,
-    }
-}
-
-/// How the anchor's reversal check answers for `proposal` over the stored `records`, carried as
-/// in [`select_records`] with every carrier bound and no fork.
-#[cfg(test)]
-pub(crate) struct ReversalCheck {
-    /// Whether a stored branch off the selected chain proposed it and later reversed it.
-    pub(crate) reversed: bool,
-    /// Visits in the walked tree.
-    pub(crate) visits: usize,
-    /// Visits the check took from its pending stack.
-    pub(crate) popped: usize,
-    /// Later entries the check compared with the proposal.
-    pub(crate) compared: usize,
-}
-
-#[cfg(test)]
-impl ReversalTally for ReversalCheck {
-    fn popped(&mut self) {
-        self.popped += 1;
-    }
-
-    fn compared(&mut self) {
-        self.compared += 1;
-    }
-}
-
-/// The anchor's reversal check of `proposal` over `records`, see [`ReversalCheck`].
-#[cfg(test)]
-pub(crate) fn reversal_in_records(
-    charter: &SignedCharter,
-    records: &[(WriterId, Seq, AuthorizationRecord)],
-    proposal: &SignedProposal,
-) -> ReversalCheck {
-    let stored = stored_records(charter, BTreeMap::new(), None, records);
-    let resolution = Resolution::new(&stored);
-    let mut check = ReversalCheck {
-        reversed: false,
-        visits: resolution.walk.visits.len(),
-        popped: 0,
-        compared: 0,
-    };
-    check.reversed = resolution.reversal_walk(proposal, &mut check);
-    check
-}
-
-/// The stored tree of `records`, see [`select_records`].
-#[cfg(test)]
-fn stored_records(
-    charter: &SignedCharter,
-    forks: BTreeMap<WriterId, Seq>,
-    certificates: Option<BTreeMap<WriterId, Vec<(String, DevicePublicKey)>>>,
-    records: &[(WriterId, Seq, AuthorizationRecord)],
-) -> Stored {
-    let mut bodies: BTreeMap<Digest32, Node> = BTreeMap::new();
-    for (writer, seq, record) in records {
-        let hash = record.hash();
-        bodies
-            .entry(hash)
-            .or_insert_with(|| Node {
-                hash,
-                record: record.clone(),
-                carriers: Vec::new(),
-            })
-            .carriers
-            .push(records::Carrier {
-                writer: *writer,
-                seq: *seq,
-                envelope_hash: ganbaru_sync_contracts::signing::domain_digest(
-                    b"test carrier",
-                    &[writer.as_bytes(), &seq.to_be_bytes()],
-                ),
-            });
-    }
-    let charter_hash = charter.hash();
-    let anchors: Vec<Digest32> = bodies
-        .values()
-        .filter(|node| {
-            node.carriers.iter().any(|carrier| {
-                forks
-                    .get(&carrier.writer)
-                    .is_none_or(|fork| carrier.seq < *fork)
-            })
-        })
-        .map(|node| node.hash)
-        .collect();
-    let mut included = BTreeSet::new();
-    for hash in anchors {
-        let mut path = Vec::new();
-        let mut at = hash;
-        while at != charter_hash && !included.contains(&at) {
-            let Some(node) = bodies.get(&at) else {
-                path.clear();
-                break;
-            };
-            path.push(at);
-            at = node.record.previous_entry_hash;
-        }
-        included.extend(path);
-    }
-    let mut nodes: Vec<Node> = bodies
-        .into_values()
-        .filter(|node| included.contains(&node.hash))
-        .collect();
-    nodes.sort_by_key(|node| (node.record.revision, node.hash));
-    Stored {
-        charter: charter.clone(),
-        nodes,
-        check_binding: certificates.is_some(),
-        certificates: certificates.unwrap_or_default(),
-        provable: forks,
-        others: Vec::new(),
-    }
+/// The charter a stored encoding holds.
+pub(crate) fn decode_charter(bytes: &[u8]) -> SyncResult<SignedCharter> {
+    SignedCharter::decode(bytes).map_err(|_| corrupt("stored charter does not decode"))
 }
 
 /// Revision an operation's authorization revision must not exceed to be applied: the highest
@@ -2509,6 +2243,10 @@ pub(crate) async fn rederive(
     if let Some(charter) = load_charter(conn, space).await? {
         records::walked(conn, space, &charter.hash()).await?;
     }
+    sqlx::query("DELETE FROM sync_narrowing_cutoffs WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("DELETE FROM sync_devices WHERE space_id = ?")
         .bind(space.as_bytes().as_slice())
         .execute(&mut *conn)
@@ -2521,8 +2259,8 @@ pub(crate) async fn rederive(
         sqlx::query(
             "INSERT INTO sync_devices
                 (space_id, device_id, device_key, tls_fingerprint, label, kind, role, admin_key,
-                 enrolled_revision, removed_revision, held)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 enrolled_revision, removed_revision, held, person_key, floor_revision)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
         .bind(device_id.as_str())
@@ -2535,52 +2273,209 @@ pub(crate) async fn rederive(
         .bind(seq_i64(device.enrolled)?)
         .bind(device.removed.map(seq_i64).transpose()?)
         .bind(i64::from(selection.held.contains(device_id)))
+        .bind(device.person.as_bytes().as_slice())
+        .bind(seq_i64(device.writer_floor(None))?)
         .execute(&mut *conn)
         .await?;
-    }
-    write_space_keys(conn, space, &selection).await?;
-    for writer in log::writers(conn, space).await? {
-        let removal_cutoff = selection
-            .state
-            .devices
-            .get(&writer.device_id)
-            .filter(|device| device.removed.is_some())
-            .map(|device| device.cutoffs.get(&writer.id).copied().unwrap_or(0));
-        if removal_cutoff != writer.removal_cutoff {
+        for (writer, narrowed) in &device.narrowed {
             sqlx::query(
-                "UPDATE sync_writers SET removal_cutoff_seq = ?
-                 WHERE space_id = ? AND writer_id = ?",
+                "INSERT INTO sync_narrowing_cutoffs
+                    (space_id, device_id, writer_id, revision, cutoff_seq, floor_revision)
+                 VALUES (?, ?, ?, ?, ?, ?)",
             )
-            .bind(removal_cutoff.map(seq_i64).transpose()?)
             .bind(space.as_bytes().as_slice())
-            .bind(writer.id.as_bytes().as_slice())
+            .bind(device_id.as_str())
+            .bind(writer.as_bytes().as_slice())
+            .bind(seq_i64(narrowed.revision)?)
+            .bind(seq_i64(narrowed.cutoff)?)
+            .bind(seq_i64(narrowed.floor)?)
             .execute(&mut *conn)
             .await?;
         }
-        let Some(device) = selection.state.devices.get(&writer.device_id) else {
-            continue;
+    }
+    write_people(conn, space, &selection.state).await?;
+    write_closure(conn, space, &selection.state).await?;
+    crate::bind::write_binds(conn, space, &selection.state).await?;
+    write_space_keys(conn, space, &selection).await?;
+    for writer in log::writers(conn, space).await? {
+        // A device the selected chain does not name has no cut, so its writer is active as a
+        // replica storing it fresh holds it, and the unnamed-writer bound applies.
+        let cut = match selection.state.devices.get(&writer.device_id) {
+            Some(device) => {
+                let narrowed = device.narrowed.get(&writer.id).copied();
+                let floor = device.writer_floor(narrowed);
+                let below = below_floor(conn, space, writer.id, floor).await?;
+                device.cut(writer.id, narrowed, below)
+            }
+            None => None,
         };
-        let (state, cutoff) = match (device.removed, writer.state) {
-            (Some(_), log::WriterState::Active | log::WriterState::Revoked) => (
-                "revoked",
-                Some(seq_i64(
-                    device.cutoffs.get(&writer.id).copied().unwrap_or(0),
-                )?),
-            ),
-            (None, log::WriterState::Revoked) => ("active", None),
-            _ => continue,
-        };
-        sqlx::query(
-            "UPDATE sync_writers SET state = ?, cutoff_seq = ? WHERE space_id = ? AND writer_id = ?",
-        )
-        .bind(state)
-        .bind(cutoff)
+        let cut = log::run_aligned(conn, space, writer.id, cut, None).await?;
+        log::settle_state(conn, space, &writer, cut).await?;
+    }
+    Ok(Some(selection))
+}
+
+/// The cut of the first operation of `writer` that changes rows and claims a revision older
+/// than `floor`: it ends the writer just before that operation, with the floor's revision. An
+/// operation held for a newer format or manifest is never cut, as this build cannot read the
+/// revision it claims.
+async fn below_floor(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    floor: u64,
+) -> SyncResult<Option<log::Cut>> {
+    if floor == 0 {
+        return Ok(None);
+    }
+    let first: Option<i64> = sqlx::query_scalar(
+        "SELECT min(seq) FROM sync_ops
+         WHERE space_id = ? AND writer_id = ? AND kind = ? AND authorization_revision < ?
+            AND NOT (state = 'held' AND hold_reason IN ('newer_format', 'newer_manifest'))",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(i64::from(
+        ganbaru_sync_contracts::OperationKind::Changes.as_u8(),
+    ))
+    .bind(seq_i64(floor)?)
+    .fetch_one(&mut *conn)
+    .await?;
+    first
+        .map(|seq| {
+            Ok(log::Cut {
+                seq: stored_u64(seq, "operation sequence")?.saturating_sub(1),
+                revision: floor,
+            })
+        })
+        .transpose()
+}
+
+impl DeviceState {
+    /// The floor of a writer of the device that `narrowed` names, or of one no narrowing names
+    /// when `None`: the revision no operation of it that changes rows may claim to be older
+    /// than, see [`DeviceState::floor`].
+    fn writer_floor(&self, narrowed: Option<Narrowed>) -> u64 {
+        narrowed.map_or(self.floor, |narrowed| narrowed.floor)
+    }
+
+    /// Where the selected chain ends `writer` of the device, see [`log::Cut`]: the lowest of the
+    /// removal's cutoff, 0 when the removal does not name it, the first narrowing's that named
+    /// it, and `below`, the cut of its first operation below its floor.
+    fn cut(
+        &self,
+        writer: WriterId,
+        narrowed: Option<Narrowed>,
+        below: Option<log::Cut>,
+    ) -> Option<log::Cut> {
+        let removal = self.removed.map(|revision| log::Cut {
+            seq: self.cutoffs.get(&writer).copied().unwrap_or(0),
+            revision,
+        });
+        let narrowing = narrowed.map(|narrowed| log::Cut {
+            seq: narrowed.cutoff,
+            revision: narrowed.revision,
+        });
+        [removal, narrowing, below].into_iter().flatten().min()
+    }
+}
+
+/// Rewrites `sync_space_closures` of `space` from `state`, so a closure a later selection drops
+/// reopens the space.
+async fn write_closure(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+) -> SyncResult<()> {
+    sqlx::query("DELETE FROM sync_space_closures WHERE space_id = ?")
         .bind(space.as_bytes().as_slice())
-        .bind(writer.id.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    if let Some(revision) = state.closed {
+        sqlx::query("INSERT INTO sync_space_closures (space_id, revision) VALUES (?, ?)")
+            .bind(space.as_bytes().as_slice())
+            .bind(seq_i64(revision)?)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Rewrites `sync_people` and `sync_person_access` from `state`: the owner, then every other
+/// person with their grants, and the effective capabilities and membership from each revision that
+/// changed them.
+async fn write_people(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+) -> SyncResult<()> {
+    sqlx::query("DELETE FROM sync_people WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM sync_space_owners WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    if !state.people.contains_key(&state.owner) {
+        sqlx::query(
+            "INSERT INTO sync_people (space_id, person_key, is_owner, admitted_revision)
+             VALUES (?, ?, 1, 0)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(state.owner.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
     }
-    Ok(Some(selection))
+    for (revision, owner) in state.owners.iter() {
+        sqlx::query(
+            "INSERT INTO sync_space_owners (space_id, revision, person_key) VALUES (?, ?, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(seq_i64(*revision)?)
+        .bind(owner.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    }
+    // An owner a transfer named keeps the history of what they held before it, which judges
+    // their operations sealed under an earlier revision.
+    for (person, held) in state.people.iter() {
+        let bits = |grant: Option<Grant>| grant.map(|grant| i64::from(grant.capabilities.bits()));
+        let ends = |grant: Option<Grant>| grant.and_then(|grant| grant.expires_at_ms);
+        sqlx::query(
+            "INSERT INTO sync_people
+                (space_id, person_key, is_owner, direct_capabilities, direct_expires_at_ms,
+                 inherited_capabilities, inherited_expires_at_ms, admitted_revision,
+                 removed_revision)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(person.as_bytes().as_slice())
+        .bind(i64::from(*person == state.owner))
+        .bind(bits(held.direct))
+        .bind(ends(held.direct))
+        .bind(bits(held.inherited))
+        .bind(ends(held.inherited))
+        .bind(seq_i64(held.admitted)?)
+        .bind(held.removed.map(seq_i64).transpose()?)
+        .execute(&mut *conn)
+        .await?;
+        for (revision, capabilities, member) in &held.history {
+            sqlx::query(
+                "INSERT INTO sync_person_access
+                    (space_id, person_key, revision, capabilities, member)
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(person.as_bytes().as_slice())
+            .bind(seq_i64(*revision)?)
+            .bind(i64::from(capabilities.bits()))
+            .bind(i64::from(*member))
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Rewrites `sync_space_keys` from the key epochs of `selection`: each epoch's chain link and
@@ -2717,18 +2612,88 @@ pub(crate) async fn removal_cutoff(
     .bind(device_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let cutoff = match envelope
+    let cutoff = envelope
         .as_deref()
         .and_then(record_of)
-        .map(|record| record.sequencing)
-    {
-        Some(Sequencing::Removal { cutoffs, .. }) => cutoffs
-            .iter()
-            .find(|(named, _)| *named == writer)
-            .map_or(0, |(_, seq)| *seq),
-        _ => 0,
-    };
+        .and_then(|record| {
+            record.sequencing.removal().and_then(|(cutoffs, _)| {
+                cutoffs
+                    .iter()
+                    .find(|(named, _)| *named == writer)
+                    .map(|(_, seq)| *seq)
+            })
+        })
+        .unwrap_or(0);
     Ok(cutoff)
+}
+
+/// Where the selected chain ends `writer` of `device_id` for a genesis stored now: the lowest of
+/// the removal's cutoff and the cutoff of the first narrowing that named the writer. A genesis
+/// changes no rows, so a floor cuts only at later operations.
+pub(crate) async fn genesis_cut(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_id: &str,
+    writer: WriterId,
+) -> SyncResult<Option<log::Cut>> {
+    let removed: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT removed_revision FROM sync_devices WHERE space_id = ? AND device_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let removal = match removed.flatten() {
+        Some(revision) => Some(log::Cut {
+            seq: removal_cutoff(conn, space, device_id, writer).await?,
+            revision: stored_u64(revision, "removal revision")?,
+        }),
+        None => None,
+    };
+    let narrowed: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT revision, cutoff_seq FROM sync_narrowing_cutoffs
+         WHERE space_id = ? AND device_id = ? AND writer_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .bind(writer.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let narrowing = narrowed
+        .map(|(revision, cutoff)| {
+            Ok::<_, SyncError>(log::Cut {
+                seq: stored_u64(cutoff, "narrowing cutoff")?,
+                revision: stored_u64(revision, "narrowing revision")?,
+            })
+        })
+        .transpose()?;
+    Ok([removal, narrowing].into_iter().flatten().min())
+}
+
+/// The floor of `writer` of `device_id` the selected chain derives: no operation of it that
+/// changes rows may claim an older revision. `None` when the chain does not name the device; 0
+/// for the owner's devices.
+pub(crate) async fn writer_floor(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    device_id: &str,
+    writer: WriterId,
+) -> SyncResult<Option<u64>> {
+    let floor: Option<i64> = sqlx::query_scalar(
+        "SELECT coalesce(
+            (SELECT n.floor_revision FROM sync_narrowing_cutoffs n
+             WHERE n.space_id = d.space_id AND n.device_id = d.device_id AND n.writer_id = ?3),
+            d.floor_revision)
+         FROM sync_devices d WHERE d.space_id = ?1 AND d.device_id = ?2",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(device_id)
+    .bind(writer.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    floor
+        .map(|floor| stored_u64(floor, "writer floor"))
+        .transpose()
 }
 
 /// Fails with [`SyncError::ResetRequired`] when the space holds writers but no charter, or a
@@ -2760,618 +2725,4 @@ pub(crate) async fn refuse_legacy(conn: &mut SqliteConnection, space: SpaceId) -
         ));
     }
     Ok(())
-}
-
-impl Engine {
-    /// Installs the space charter, revision 0 of the authorization log, after verifying it with
-    /// the context's person key. Installing the same charter again does nothing; a different one
-    /// is refused.
-    pub async fn install_charter(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        charter: &SignedCharter,
-    ) -> SyncResult<()> {
-        if charter.charter.space != ctx.space || charter.verify(&ctx.person_key).is_err() {
-            return Err(SyncError::InvalidCharter);
-        }
-        let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
-        match load_charter(&mut tx, ctx.space).await? {
-            Some(existing) if existing == *charter => return Ok(()),
-            Some(_) => return Err(SyncError::InvalidCharter),
-            None => {}
-        }
-        sqlx::query("UPDATE sync_spaces SET charter = ? WHERE space_id = ?")
-            .bind(charter.encode())
-            .bind(ctx.space.as_bytes().as_slice())
-            .execute(&mut *tx)
-            .await?;
-        refuse_legacy(&mut tx, ctx.space).await?;
-        rederive(&mut tx, ctx.space).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// The installed charter of the space.
-    pub async fn charter(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<Option<SignedCharter>> {
-        log::ensure_space(conn, ctx.space).await?;
-        load_charter(conn, ctx.space).await
-    }
-
-    /// The selected authorization state, or `None` without a charter.
-    pub async fn authorization(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<Option<AuthorizationView>> {
-        log::ensure_space(conn, ctx.space).await?;
-        Ok(select(conn, ctx.space)
-            .await?
-            .map(|selection| selection.view()))
-    }
-
-    /// The key epochs of the selected chain for the local device, in epoch order, after
-    /// rebuilding `sync_space_keys` from the stored record set, so a snapshot copy, which
-    /// carries none, gets them back at service start. The service opens the newest envelope it
-    /// holds and walks the chain links back from it.
-    pub async fn space_keys(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<Vec<StoredSpaceKey>> {
-        let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
-        if let Some(selection) = select(&mut tx, ctx.space).await? {
-            write_space_keys(&mut tx, ctx.space, &selection).await?;
-        }
-        let keys = stored_space_keys(&mut tx, ctx.space).await?;
-        tx.commit().await?;
-        Ok(keys)
-    }
-
-    /// The revision at which the selected chain holds the proposal with `proposal_hash`, if it
-    /// does. An outbox drops a proposal once its own replica holds it.
-    pub async fn proposal_revision(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal_hash: &Digest32,
-    ) -> SyncResult<Option<u64>> {
-        log::ensure_space(conn, ctx.space).await?;
-        selected_proposal_revision(conn, ctx.space, proposal_hash).await
-    }
-
-    /// The epoch and revision at which the selected chain holds the proposal with
-    /// `proposal_hash`, if it does. An outbox keeps a held proposal until a later epoch kept it,
-    /// because a handover from an earlier revision would supersede it.
-    pub async fn proposal_position(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal_hash: &Digest32,
-    ) -> SyncResult<Option<(u32, u64)>> {
-        log::ensure_space(conn, ctx.space).await?;
-        selected_proposal_position(conn, ctx.space, proposal_hash).await
-    }
-
-    /// Fails with [`SyncError::ResetRequired`] when the space holds sync state from before the
-    /// authorization log, which this build does not read.
-    pub async fn refuse_legacy_state(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<()> {
-        log::ensure_space(conn, ctx.space).await?;
-        refuse_legacy(conn, ctx.space).await
-    }
-
-    /// Orders an admin-signed proposal as the next revision and seals it in the local writer's
-    /// chain. The local device must be the anchor of the selected chain. Returns the revision, or
-    /// why the proposal was rejected; a proposal already in the selected chain returns its
-    /// revision without sealing again. A removal takes `discovery_key` as the rotated key.
-    ///
-    /// This sequences `enroll`, `remove`, `set_role`, and `resolve_late`; handovers go through
-    /// [`Self::seal_handover`] and unknown kinds are rejected as unsupported.
-    pub async fn sequence_proposal(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal: &SignedProposal,
-        discovery_key: [u8; DISCOVERY_KEY_BYTES],
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<Result<u64, ProposalRejection>> {
-        self.sequence_proposal_covering(
-            conn,
-            ctx,
-            proposal,
-            discovery_key,
-            &VersionVector::new(),
-            writer,
-            now_ms,
-        )
-        .await
-    }
-
-    /// [`Self::sequence_proposal`] on an anchor that may store less than other replicas, such
-    /// as a linked anchor that quarantined a device: a removal's cutoff of each writer is at
-    /// least what `covered` holds, the stored vector the coordinator last reported, so
-    /// operations the coordinator and members already applied do not become late changes.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn sequence_proposal_covering(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal: &SignedProposal,
-        discovery_key: [u8; DISCOVERY_KEY_BYTES],
-        covered: &VersionVector,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<Result<u64, ProposalRejection>> {
-        self.sequence(
-            conn,
-            ctx,
-            proposal,
-            Ordering::Anchor {
-                discovery_key,
-                covered,
-            },
-            writer,
-            now_ms,
-        )
-        .await
-    }
-
-    /// Seals the key epoch the selected head waits for when the local writer is its anchor, as
-    /// after a handover that continued past a removal or recovery change. Sequencing seals it
-    /// too before the next proposal; this seals it without one. Returns its revision, `None`
-    /// when no rotation is pending, or why the anchor cannot seal it, such as
-    /// [`ProposalRejection::KeyUnavailable`] while it opens no envelope of the current epoch.
-    pub async fn complete_rotation(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<Result<Option<u64>, ProposalRejection>> {
-        let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
-        let Some(selection) = select(&mut tx, ctx.space).await? else {
-            return Err(SyncError::ResetRequired("the space has no charter"));
-        };
-        let state = &selection.state;
-        if state.pending.is_none() {
-            return Ok(Ok(None));
-        }
-        if writer.certificate.certificate.device_id != state.anchor_device_id {
-            return Ok(Err(ProposalRejection::NotAnchor));
-        }
-        if selection.handed_over {
-            return Ok(Err(ProposalRejection::HandoverConflict));
-        }
-        let current = match open_current(state, &selection.key_epochs, writer.keys) {
-            Ok(key) => key,
-            Err(rejection) => return Ok(Err(rejection)),
-        };
-        let (record, _) = match rotation_record(state, current.as_ref(), writer.keys, now_ms)? {
-            Ok(sealed) => sealed,
-            Err(rejection) => return Ok(Err(rejection)),
-        };
-        if let Err(rejection) = state.check(&record) {
-            return Ok(Err(rejection));
-        }
-        let revision = record.revision;
-        self.seal_records(&mut tx, ctx, state.charter, vec![record], writer, now_ms)
-            .await?;
-        failpoint!("complete_rotation.before_commit");
-        sql::set_applying(&mut tx, false).await?;
-        tx.commit().await?;
-        Ok(Ok(Some(revision)))
-    }
-
-    /// Where a handover that `signer` signs for the desktop `target` continues from: the
-    /// selected head when `signer` is its kit key and `target` a live desktop there, or, while
-    /// the head's instance is frozen, the best such entry on a branch past the freeze, so a kit
-    /// can recover from a stolen anchor that removed its target; else the selected head. `None`
-    /// without a charter.
-    pub async fn handover_point(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        signer: &AdminPublicKey,
-        target: &str,
-    ) -> SyncResult<Option<HandoverPoint>> {
-        log::ensure_space(conn, ctx.space).await?;
-        handover_point(conn, ctx.space, signer, target).await
-    }
-
-    /// The kit point at `entry` for a handover the kit key `signer` signs for the desktop
-    /// `target`, when `entry` is one of the kit points, see [`ContestAction::UseKit`]. `None`
-    /// without a charter or when `entry` is not a kit point.
-    pub async fn kit_handover_point(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        signer: &AdminPublicKey,
-        target: &str,
-        entry: &ContestEntry,
-    ) -> SyncResult<Option<HandoverPoint>> {
-        log::ensure_space(conn, ctx.space).await?;
-        Ok(
-            kit_point(conn, ctx.space, signer, target, entry.revision, &entry.hash)
-                .await?
-                .map(|state| HandoverPoint::of(&state, true)),
-        )
-    }
-
-    /// Seals an admin-signed handover as the first entry of the epoch it opens, in the local
-    /// writer's chain. The local device must be the handover's new anchor and the selected head
-    /// the revision the handover continues from, or, for the kit key, one of its kit points,
-    /// see [`Self::handover_point`]; `old_anchor_vector` is the old anchor's stored vector when
-    /// known. A frozen epoch does not stop a handover, but a target refuses a take out of an
-    /// instance that another handover already leaves. Returns the revision, or why the handover
-    /// was rejected; one already in the selected chain returns its revision without sealing
-    /// again.
-    pub async fn seal_handover(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal: &SignedProposal,
-        old_anchor_vector: Option<VersionVector>,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<Result<u64, ProposalRejection>> {
-        self.sequence(
-            conn,
-            ctx,
-            proposal,
-            Ordering::Handover { old_anchor_vector },
-            writer,
-            now_ms,
-        )
-        .await
-    }
-
-    async fn sequence(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        proposal: &SignedProposal,
-        ordering: Ordering<'_>,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<Result<u64, ProposalRejection>> {
-        let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
-        if let Some(revision) =
-            selected_proposal_revision(&mut tx, ctx.space, &proposal.hash()).await?
-        {
-            return Ok(Ok(revision));
-        }
-        let anchor_ordering = matches!(ordering, Ordering::Anchor { .. });
-        let Some((selection, reversed)) =
-            select_for_sequencing(&mut tx, ctx.space, anchor_ordering.then_some(proposal)).await?
-        else {
-            return Err(SyncError::ResetRequired("the space has no charter"));
-        };
-        let handed_over = selection.handed_over;
-        let key_epochs = selection.key_epochs;
-        let mut state = selection.state;
-        let holder = writer.keys;
-        let local_device = &writer.certificate.certificate.device_id;
-        // Replaying one entry of a stored branch that lost must not restore what a later entry
-        // of that branch reversed, whether or not the reversal reached this chain.
-        if anchor_ordering && *local_device == state.anchor_device_id && !handed_over && reversed {
-            return Ok(Err(ProposalRejection::Malformed));
-        }
-        // Records sealed before the proposal's: the key epoch a handover left pending.
-        let mut records = Vec::new();
-        // The key of the current key epoch, once opened or sealed here.
-        let mut current: Option<SpaceKey> = None;
-        if anchor_ordering && *local_device == state.anchor_device_id && !handed_over {
-            if matches!(proposal.proposal.entry, Entry::KeyEpoch(_)) {
-                return Ok(Err(ProposalRejection::AnchorOnly));
-            }
-            // The anchor's own device key goes first, and the key epoch follows it.
-            if state.pending.is_some() && !state.admits_while_pending(&proposal.proposal.entry) {
-                let opened = match open_current(&state, &key_epochs, holder) {
-                    Ok(key) => key,
-                    Err(rejection) => return Ok(Err(rejection)),
-                };
-                let (rotation, next) =
-                    match rotation_record(&state, opened.as_ref(), holder, now_ms)? {
-                        Ok(sealed) => sealed,
-                        Err(rejection) => return Ok(Err(rejection)),
-                    };
-                if let Err(rejection) = state.check(&rotation) {
-                    return Ok(Err(rejection));
-                }
-                state.advance(&rotation, rotation.hash());
-                records.push(rotation);
-                current = Some(next);
-            }
-        }
-        let record = match (ordering, &proposal.proposal.entry) {
-            (Ordering::Anchor { .. }, _) if *local_device != state.anchor_device_id => {
-                return Ok(Err(ProposalRejection::NotAnchor));
-            }
-            // An anchor that stores a handover out of its instance stops sequencing there.
-            (Ordering::Anchor { .. }, _) if handed_over => {
-                return Ok(Err(ProposalRejection::HandoverConflict));
-            }
-            (
-                Ordering::Anchor {
-                    discovery_key,
-                    covered,
-                },
-                entry,
-            ) => {
-                let sequencing = match entry {
-                    Entry::Enroll(_)
-                    | Entry::SetRole(_)
-                    | Entry::ResolveLate(_)
-                    | Entry::Yield(_) => Sequencing::Empty,
-                    Entry::Remove(remove) => {
-                        let Some(cutoffs) = removal_cutoffs(
-                            &mut tx,
-                            ctx.space,
-                            &remove.device_id,
-                            state.catch_up.as_deref(),
-                            covered,
-                        )
-                        .await?
-                        else {
-                            return Ok(Err(ProposalRejection::CatchingUp));
-                        };
-                        Sequencing::Removal {
-                            cutoffs,
-                            discovery_key,
-                        }
-                    }
-                    Entry::RecoveryKey(_) | Entry::ServerConfig(_) => Sequencing::Empty,
-                    // The anchor seals the current key to a device's new encryption key.
-                    Entry::DeviceKey(device_key) => {
-                        if current.is_none() {
-                            current = match open_current(&state, &key_epochs, holder) {
-                                Ok(key) => key,
-                                Err(rejection) => return Ok(Err(rejection)),
-                            };
-                        }
-                        let envelope = current
-                            .as_ref()
-                            .map(|key| {
-                                KeyEnvelope::seal(&state.space, key, &device_key.encryption_key)
-                            })
-                            .transpose()
-                            .map_err(SyncError::Crypto)?;
-                        Sequencing::DeviceKey { envelope }
-                    }
-                    Entry::KeyEpoch(_) => return Ok(Err(ProposalRejection::AnchorOnly)),
-                    Entry::Handover(_) | Entry::Unknown { .. } => {
-                        return Ok(Err(ProposalRejection::UnsupportedEntry));
-                    }
-                };
-                AuthorizationRecord {
-                    epoch: state.epoch,
-                    revision: state.revision + 1,
-                    previous_entry_hash: state.entry_hash,
-                    anchor_device_id: state.anchor_device_id.clone(),
-                    proposal: proposal.clone(),
-                    sequencing,
-                }
-            }
-            (Ordering::Handover { old_anchor_vector }, Entry::Handover(handover)) => {
-                if handover.new_anchor_device_id != *local_device {
-                    return Ok(Err(ProposalRejection::NotAnchor));
-                }
-                if handover.continues_from_revision != state.revision
-                    || handover.continues_from_hash != state.entry_hash
-                {
-                    // The kit key may continue from a branch past a freeze, such as one before
-                    // a stolen anchor removed its target.
-                    let point = kit_point(
-                        &mut tx,
-                        ctx.space,
-                        &proposal.proposal.author,
-                        &handover.new_anchor_device_id,
-                        handover.continues_from_revision,
-                        &handover.continues_from_hash,
-                    )
-                    .await?;
-                    let Some(point) = point else {
-                        return Ok(Err(ProposalRejection::HandoverConflict));
-                    };
-                    state = point;
-                }
-                AuthorizationRecord {
-                    epoch: handover.epoch,
-                    revision: state.revision + 1,
-                    previous_entry_hash: state.entry_hash,
-                    anchor_device_id: handover.new_anchor_device_id.clone(),
-                    proposal: proposal.clone(),
-                    sequencing: Sequencing::Handover { old_anchor_vector },
-                }
-            }
-            (Ordering::Handover { .. }, _) => {
-                return Ok(Err(ProposalRejection::UnsupportedEntry));
-            }
-        };
-        if record.validate().is_err() {
-            return Ok(Err(ProposalRejection::Malformed));
-        }
-        // A take out of an instance that another handover already leaves would only contest it;
-        // the kit alone continues there.
-        if handed_over
-            && state
-                .signer(&record)
-                .is_some_and(|signer| signer != Signer::Kit)
-        {
-            return Ok(Err(ProposalRejection::HandoverConflict));
-        }
-        if let Err(rejection) = state.check(&record) {
-            return Ok(Err(rejection));
-        }
-        let revision = record.revision;
-        records.push(record);
-        if anchor_ordering
-            && let Err(rejection) =
-                follow_with_rotation(&state, &mut records, &key_epochs, current, holder, now_ms)?
-        {
-            return Ok(Err(rejection));
-        }
-        self.seal_records(&mut tx, ctx, state.charter, records, writer, now_ms)
-            .await?;
-        failpoint!("sequence.before_commit");
-        sql::set_applying(&mut tx, false).await?;
-        tx.commit().await?;
-        Ok(Ok(revision))
-    }
-
-    /// Seals `records`, consecutive revisions that the rules at each one's parent admit, as the
-    /// next operations of the local writer, rederives the selection, and applies what the sealed
-    /// operations make ready. The reservation records the first, so a rolled back seal of the
-    /// pair stays ahead by one. The caller commits.
-    pub(super) async fn seal_records(
-        &self,
-        tx: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        charter: Digest32,
-        records: Vec<AuthorizationRecord>,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<()> {
-        let Some(first) = records.first() else {
-            return Ok(());
-        };
-        let reserved = (first.epoch, first.revision, first.hash());
-        sql::begin_engine_write(&mut *tx).await?;
-        let mut batch = Batch::load(&mut *tx, ctx.space).await?;
-        exclusion::note_local_device(
-            self,
-            &mut *tx,
-            ctx,
-            &mut batch,
-            &writer.certificate.certificate.device_id,
-        )
-        .await?;
-        let mut slot = SealSlot::new(Some(writer));
-        let mut report = SealReport::default();
-        let (sealer, writer) = slot
-            .open(self, &mut *tx, ctx, &mut batch, now_ms)
-            .await?
-            .ok_or_else(|| corrupt("sealer slot has no writer"))?;
-        writer
-            .reservation
-            .reserve_entry(charter, reserved.0, reserved.1, reserved.2)
-            .map_err(SyncError::Reservation)?;
-        for record in records {
-            sealer
-                .seal_authorization(
-                    self,
-                    &mut *tx,
-                    ctx,
-                    &mut batch,
-                    writer,
-                    record,
-                    now_ms,
-                    &mut report,
-                )
-                .await?;
-            failpoint!("seal_records.between");
-        }
-        if let Some(selection) = rederive(&mut *tx, ctx.space).await? {
-            exclusion::settle(self, &mut *tx, ctx, &mut batch, &selection).await?;
-        }
-        apply::finish_sealed(
-            self,
-            &mut *tx,
-            ctx,
-            &mut batch,
-            &mut slot,
-            Constrained::Seal,
-            now_ms,
-            &mut report,
-        )
-        .await?;
-        Ok(())
-    }
-}
-
-/// How far past what the anchor stored a removal cutoff may follow the covered vector the
-/// coordinator reports: operations other replicas stored that have not reached the anchor yet.
-pub(crate) const MAX_COVERED_AHEAD: Seq = 1024;
-
-/// How a proposal is ordered into the log.
-enum Ordering<'a> {
-    /// By the selected anchor, in its epoch; a removal takes the rotated discovery key, and its
-    /// cutoffs cover at least `covered`.
-    Anchor {
-        discovery_key: [u8; DISCOVERY_KEY_BYTES],
-        covered: &'a VersionVector,
-    },
-    /// By the new anchor a handover names, as the first entry of the next epoch.
-    Handover {
-        old_anchor_vector: Option<VersionVector>,
-    },
-}
-
-/// Cutoffs of a removal of `device_id`: the stored sequence of each of its writers. In an epoch
-/// a handover opened with the old anchor's stored vector, a writer's cutoff is at least what the
-/// old anchor stored, because those operations are final, and it is at least what `covered`
-/// holds, which other replicas already store. `None` while a writer of the old anchor vector is
-/// unknown here: it may belong to the removed device, whose cutoff could not be set. A writer
-/// `covered` names but this replica never stored has no row and gets no cutoff. `covered` comes
-/// from the coordinator, so it raises a cutoff at most [`MAX_COVERED_AHEAD`] past what this
-/// replica stored or the old anchor finalized: a coordinator cannot keep a removal from
-/// excluding anything by reporting an unbounded vector.
-async fn removal_cutoffs(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    device_id: &str,
-    catch_up: Option<&VersionVector>,
-    covered: &VersionVector,
-) -> SyncResult<Option<Vec<(WriterId, Seq)>>> {
-    if let Some(old_anchor) = catch_up {
-        let rows: Vec<Vec<u8>> =
-            sqlx::query_scalar("SELECT writer_id FROM sync_writers WHERE space_id = ?")
-                .bind(space.as_bytes().as_slice())
-                .fetch_all(&mut *conn)
-                .await?;
-        let mut writers = std::collections::BTreeSet::new();
-        for writer in &rows {
-            writers.insert(log::writer_id(writer)?);
-        }
-        if old_anchor
-            .iter()
-            .any(|(writer, seq)| seq > 0 && !writers.contains(&writer))
-        {
-            return Ok(None);
-        }
-    }
-    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT writer_id, stored_seq FROM sync_writers
-         WHERE space_id = ? AND device_id = ? ORDER BY writer_id",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(device_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    rows.iter()
-        .map(|(writer, seq)| {
-            let writer = log::writer_id(writer)?;
-            let stored = stored_u64(*seq, "stored sequence")?;
-            let finalized = catch_up.map_or(0, |old_anchor| old_anchor.get(&writer));
-            let known = stored.max(finalized);
-            let reported = covered
-                .get(&writer)
-                .min(known.saturating_add(MAX_COVERED_AHEAD));
-            Ok((writer, known.max(reported)))
-        })
-        .collect::<SyncResult<_>>()
-        .map(Some)
 }

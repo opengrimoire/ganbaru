@@ -6,13 +6,14 @@ import Calendar from "@lucide/svelte/icons/calendar";
 import BriefcaseBusiness from "@lucide/svelte/icons/briefcase-business";
 import Book from "@lucide/svelte/icons/book";
 import MessageSquare from "@lucide/svelte/icons/message-square";
+import Sparkles from "@lucide/svelte/icons/sparkles";
 import GlobeOff from "@lucide/svelte/icons/globe-off";
 import Info from "@lucide/svelte/icons/info";
 import Keyboard from "@lucide/svelte/icons/keyboard";
 import Music from "@lucide/svelte/icons/eighth-notes";
 import Timer from "@lucide/svelte/icons/timer";
 import DownloadCloud from "@lucide/svelte/icons/cloud-download";
-import HardDrive from "@lucide/svelte/icons/hard-drive";
+import Database from "@lucide/svelte/icons/database";
 import type { SectionId } from "$lib/settings/types";
 import type { PlatformShell } from "$lib/platform";
 
@@ -35,19 +36,23 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: "projects", labelKey: "settings.section.projects", icon: BriefcaseBusiness },
   { id: "notes", labelKey: "settings.section.notes", icon: Book },
   { id: "chat", labelKey: "settings.section.chat", icon: MessageSquare },
+  { id: "agents", labelKey: "settings.section.agents", icon: Sparkles },
   { id: "focus", labelKey: "settings.section.focus", icon: Timer },
   { id: "music", labelKey: "settings.section.music", icon: Music },
   { id: "distractions", labelKey: "settings.section.distractions", icon: GlobeOff },
-  { id: "data", labelKey: "settings.section.data", icon: HardDrive },
+  { id: "data", labelKey: "settings.section.data", icon: Database },
   { id: "updates", labelKey: "settings.section.updates", icon: DownloadCloud },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", icon: Keyboard },
   { id: "about", labelKey: "settings.section.about", icon: Info },
 ];
 
+/** Categories the mobile shell leaves out: keyboard shortcuts, and agents, whose providers run on desktop only. */
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SectionId> = new Set(["shortcuts", "agents"]);
+
 /** Return the settings categories that have meaning in the selected shell. */
 export function settingsSectionsForShell(shell: PlatformShell): readonly SettingsSectionMeta[] {
   if (shell === "desktop") return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.filter((section) => section.id !== "shortcuts");
+  return SETTINGS_SECTIONS.filter((section) => !DESKTOP_ONLY_SECTIONS.has(section.id));
 }
 
 /** Loads desktop Data settings once and retains its constructor for synchronous reuse. */

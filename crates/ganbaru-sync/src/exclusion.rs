@@ -1,9 +1,14 @@
-//! Removal exclusion, displaced versions, and late changes.
+//! Removal and narrowing exclusion, displaced versions, and late changes.
 //!
 //! A selected removal lists a cutoff per writer of the removed device: what the anchor had
-//! stored when it sequenced the removal. Operations past it are excluded on every replica but
-//! the removed device itself. They are still stored, up to [`excluded_limit`] per
-//! writer, and forwarded, but held as invalid, and the merge effects of those already applied
+//! stored when it sequenced the removal. A selected narrowing of a person lists one per writer
+//! of the person's devices the same way, and a writer whose Changes operation claims a revision
+//! below its floor (its admission, raised to the latest narrowing of its person) is cut before
+//! that operation. Operations past a cutoff are excluded on every replica but a removed device
+//! itself; a narrowed device excludes its own too, so every replica converges. They are still
+//! stored, up to [`excluded_limit`] per writer on other replicas and all of them on the device
+//! that wrote them, so a narrowed device keeps every own edit as a late change, and forwarded,
+//! but held as invalid, and the merge effects of those already applied
 //! are removed. The versions such an operation superseded come back from
 //! `sync_displaced_versions`, which a member fills while the anchor has not confirmed storing
 //! the superseding operation; the anchor never applies an operation past a cutoff, so it keeps
@@ -25,20 +30,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Envelope, GroupId, GroupMask, GroupValue, Hlc, LateResolution,
-    OperationKind, ResolveLate, RowKey, Seq, SpaceId, TableId, Value, VersionVector, WriterId,
+    Envelope, GroupId, OperationKind, Seq, SpaceId, TableId, VersionVector, WriterId,
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
-use crate::adapter::Presentation;
-use crate::apply::{Constrained, finish_sealed};
 use crate::authorization::{self, Selection};
 use crate::error::{SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
-use crate::manifest::{MergeKind, TableSpec};
-use crate::merge::{self, Batch, RowState, group_id, mask_param, table_param};
-use crate::seal::{SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, records, reseal, sql, store, validate};
+use crate::merge::{self, Batch, table_param};
+use crate::op_state::{self, OpMove, OpState};
+use crate::{Engine, SpaceContext, records, reseal, store};
+
+mod late;
+
+pub use late::{LateChange, LateKind};
+pub(crate) use late::{
+    any_late, created_late, decode_groups, defer_stale, fold, has_creation, hides, mark_stale,
+    stale_rows_listed, take_stale,
+};
+use late::{rebuild_late, tracks_creation};
 
 /// Most operations past its removal cutoff a removed device's writer may still have stored.
 /// Later ones are refused as revoked.
@@ -121,23 +131,24 @@ pub(crate) const fn entry_limit(cutoff: Seq) -> Seq {
     excluded_limit(cutoff).saturating_add(MAX_EXCLUDED_ENTRIES_PER_WRITER)
 }
 
-/// Revision of the selected removal of `device_id`.
-pub(crate) async fn removal_revision(
+/// Whether this replica keeps the operations of `device_id` past their cut: it is the local
+/// device and the selected chain removed it. A narrowed local device excludes its own, so every
+/// replica derives the same rows and late changes.
+pub(crate) async fn keeps_own(
     conn: &mut SqliteConnection,
     space: SpaceId,
     device_id: &str,
-) -> SyncResult<u64> {
-    let revision: Option<Option<i64>> = sqlx::query_scalar(
-        "SELECT removed_revision FROM sync_devices WHERE space_id = ? AND device_id = ?",
+) -> SyncResult<bool> {
+    let keeps: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces s
+         JOIN sync_devices d ON d.space_id = s.space_id AND d.device_id = s.local_device_id
+         WHERE s.space_id = ? AND s.local_device_id = ? AND d.removed_revision IS NOT NULL)",
     )
     .bind(space.as_bytes().as_slice())
     .bind(device_id)
-    .fetch_optional(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
-    let revision = revision
-        .flatten()
-        .ok_or_else(|| corrupt("a writer with a removal cutoff has no selected removal"))?;
-    stored_u64(revision, "removal revision")
+    Ok(keeps != 0)
 }
 
 /// Device of the local writer, once an engine call that seals recorded it.
@@ -151,6 +162,18 @@ pub(crate) async fn local_device(
             .fetch_optional(&mut *conn)
             .await?;
     Ok(device.flatten())
+}
+
+/// Whether a local seal retains what its operations supersede: on a member that knows the anchor
+/// and its own device, a bind the anchor sequences may roll them back, see [`Retention`].
+pub(crate) async fn retains_local(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let devices: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT anchor_device_id, local_device_id FROM sync_spaces WHERE space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(matches!(devices, Some((Some(anchor), Some(local))) if anchor != local))
 }
 
 /// Records the device of the local writer. Returns whether it changed, which changes what this
@@ -209,8 +232,10 @@ pub(crate) async fn excluding(
         2,
         " AS surplus
          FROM sync_writers w JOIN sync_spaces s ON s.space_id = w.space_id
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
          WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-            AND (s.local_device_id IS NULL OR w.device_id <> s.local_device_id)"
+            AND (s.local_device_id IS NULL OR w.device_id <> s.local_device_id
+                OR d.removed_revision IS NULL)"
     ))
     .bind(space.as_bytes().as_slice())
     .bind(MAX_UNNAMED_WRITERS_PER_REMOVED_DEVICE)
@@ -385,15 +410,14 @@ pub(crate) async fn reconcile(
 ) -> SyncResult<bool> {
     let local = local_device(conn, ctx.space).await?;
     let rows: Vec<(Vec<u8>, i64, String, i64, i64)> = sqlx::query_as(
-        "SELECT o.writer_id, o.seq, o.state, d.removed_revision, w.removal_cutoff_seq
+        "SELECT o.writer_id, o.seq, o.state, w.removal_revision, w.removal_cutoff_seq
          FROM sync_writers w
-         JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
          JOIN sync_ops o ON o.space_id = w.space_id AND o.writer_id = w.writer_id
             AND o.seq > w.removal_cutoff_seq
          WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-            AND d.removed_revision IS NOT NULL
-            AND (?2 IS NULL OR w.device_id <> ?2)
-            AND o.excluded_revision IS NOT d.removed_revision
+            AND (?2 IS NULL OR w.device_id <> ?2 OR d.removed_revision IS NULL)
+            AND o.excluded_revision IS NOT w.removal_revision
          ORDER BY o.writer_id, o.seq",
     )
     .bind(ctx.space.as_bytes().as_slice())
@@ -403,7 +427,10 @@ pub(crate) async fn reconcile(
     // Writers with newly excluded operations: their cutoff, removal revision, and whether any
     // of them is applied.
     let mut writers: BTreeMap<WriterId, (Seq, u64, bool)> = BTreeMap::new();
+    // How many operations of each writer the guarded update below must exclude.
+    let mut excluding: BTreeMap<WriterId, u64> = BTreeMap::new();
     for (writer, _, state, revision, cutoff) in &rows {
+        *excluding.entry(log::writer_id(writer)?).or_default() += 1;
         let entry = writers.entry(log::writer_id(writer)?).or_insert((
             stored_u64(*cutoff, "removal cutoff")?,
             stored_u64(*revision, "removal revision")?,
@@ -423,17 +450,32 @@ pub(crate) async fn reconcile(
         }
     }
     for (writer, (cutoff, revision, _)) in &writers {
-        sqlx::query(
-            "UPDATE sync_ops SET state = 'held', hold_reason = 'invalid', excluded_revision = ?1
-             WHERE space_id = ?2 AND writer_id = ?3 AND seq > ?4
-                AND excluded_revision IS NOT ?1",
-        )
+        let attempted = OpMove::Exclude {
+            revision: *revision,
+        };
+        let (state, hold_reason) = OpState::Excluded {
+            revision: *revision,
+        }
+        .columns();
+        let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE sync_ops SET state = ?2, hold_reason = ?3, excluded_revision = ?1
+             WHERE space_id = ?4 AND writer_id = ?5 AND seq > ?6 AND {}",
+            attempted.source()
+        )))
         .bind(seq_i64(*revision)?)
+        .bind(state)
+        .bind(hold_reason)
         .bind(ctx.space.as_bytes().as_slice())
         .bind(writer.as_bytes().as_slice())
         .bind(seq_i64(*cutoff)?)
         .execute(&mut *conn)
-        .await?;
+        .await?
+        .rows_affected();
+        if Some(&affected) != excluding.get(writer) {
+            return Err(corrupt(
+                "the operations to exclude changed while their removal was applied",
+            ));
+        }
     }
     let removed: Vec<(WriterId, Seq)> = writers
         .iter()
@@ -500,8 +542,9 @@ pub(crate) async fn drop_orphan_rows(
     Ok(())
 }
 
-/// Classifies again every excluded operation no selected removal excludes any more. Returns
-/// whether there was one.
+/// Classifies again every excluded operation no selected removal excludes any more, writing the
+/// state and the signed header fields a fresh store of the operation writes, since the hold it
+/// was stored with may have left them out. Returns whether there was one.
 async fn release(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -514,29 +557,55 @@ async fn release(
             ON w.space_id = o.space_id AND w.writer_id = o.writer_id
          WHERE o.space_id = ?1 AND o.excluded_revision IS NOT NULL
             AND (w.removal_cutoff_seq IS NULL OR o.seq <= w.removal_cutoff_seq
-                OR w.device_id = ?2)
+                OR (w.device_id = ?2 AND EXISTS (
+                    SELECT 1 FROM sync_devices d
+                    WHERE d.space_id = w.space_id AND d.device_id = w.device_id
+                        AND d.removed_revision IS NOT NULL
+                )))
          ORDER BY o.writer_id, o.seq",
     )
     .bind(ctx.space.as_bytes().as_slice())
     .bind(local)
     .fetch_all(&mut *conn)
     .await?;
-    for (writer, seq, envelope, device) in &rows {
-        let hold = match Envelope::decode(envelope) {
-            Ok(envelope) => store::classify(engine, &envelope, device).hold(),
-            Err(_) => Some(store::HoldReason::Invalid),
+    for (writer_bytes, seq, envelope, device) in &rows {
+        let writer = log::writer_id(writer_bytes)?;
+        let classified = match Envelope::decode(envelope) {
+            Ok(envelope) => store::classify(engine, &envelope, device),
+            Err(_) => store::Classified::Malformed,
         };
-        sqlx::query(
-            "UPDATE sync_ops SET excluded_revision = NULL, state = ?, hold_reason = ?
-             WHERE space_id = ? AND writer_id = ? AND seq = ?",
+        let hold = match &classified {
+            store::Classified::Malformed => Some(store::HoldReason::Invalid),
+            classified => classified.hold(),
+        };
+        let context = store::derive_context(
+            conn,
+            ctx,
+            writer,
+            stored_u64(*seq, "sequence")?,
+            classified.header().map(|(_, dependencies)| dependencies),
         )
-        .bind(if hold.is_some() { "held" } else { "waiting" })
-        .bind(hold.map(store::HoldReason::as_str))
+        .await?;
+        let attempted = OpMove::Release(hold);
+        let (state, hold_reason) = OpState::stored(hold, None).columns();
+        let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE sync_ops SET excluded_revision = NULL, state = ?, hold_reason = ?,
+                context = ?, authorization_revision = ?, group_continues = ?
+             WHERE space_id = ? AND writer_id = ? AND seq = ? AND {}",
+            attempted.source()
+        )))
+        .bind(state)
+        .bind(hold_reason)
+        .bind(log::encode_context(context.as_ref()))
+        .bind(seq_i64(classified.revision())?)
+        .bind(classified.continues())
         .bind(ctx.space.as_bytes().as_slice())
-        .bind(writer.as_slice())
+        .bind(writer_bytes.as_slice())
         .bind(seq)
         .execute(&mut *conn)
-        .await?;
+        .await?
+        .rows_affected();
+        op_state::expect_one(affected, attempted)?;
     }
     Ok(!rows.is_empty())
 }
@@ -568,9 +637,10 @@ async fn group_versions(
 }
 
 /// Restores the versions the operations of `writer` past `cutoff` superseded, unless the
-/// superseded version's own operation is excluded or gone, its writer has a later version of the
-/// group, or a remaining version of the group saw it. Displaced rows of those operations, and
-/// those of versions the operations wrote, are dropped. Creates held back from a group
+/// superseded version's own operation is excluded, rolled back by a bind, or gone, its writer has
+/// a later version of the group, or a remaining version of the group saw it. Displaced rows of
+/// those operations, and those of versions the operations wrote, are dropped. Creates held back
+/// from a group
 /// [`merge::keeps_immutable`] are settled by [`merge::settle_kept`] once every removal is.
 pub(crate) async fn restore_displaced(
     engine: &Engine,
@@ -581,7 +651,7 @@ pub(crate) async fn restore_displaced(
 ) -> SyncResult<()> {
     let rows = sqlx::query(
         "SELECT d.table_id, d.row_key, d.group_id, d.writer_id, d.seq, d.clock, d.value_hash,
-            d.value, o.seq IS NULL OR o.excluded_revision IS NOT NULL
+            d.value, o.seq IS NULL OR o.excluded_revision IS NOT NULL OR o.state = 'waiting'
          FROM sync_displaced_versions d
          LEFT JOIN sync_ops o ON o.space_id = ?1 AND o.writer_id = d.writer_id AND o.seq = d.seq
          WHERE d.displaced_by_writer = ?2 AND d.displaced_by_seq > ?3
@@ -627,6 +697,10 @@ pub(crate) async fn restore_displaced(
         let existing = group_versions(conn, table, &key, stored.group).await?;
         let mut superseded = false;
         for (other, other_seq) in existing {
+            // A base version from another space never saw a version of this one.
+            if other != stored.writer && !batch.writes_space(conn, other).await? {
+                continue;
+            }
             if other == stored.writer
                 || batch
                     .contexts
@@ -645,7 +719,7 @@ pub(crate) async fn restore_displaced(
             .value
             .clone()
             .ok_or_else(|| corrupt("a displaced version has no value"))?;
-        merge::restore_version(conn, spec, &key, &stored, value).await?;
+        merge::restore_version(engine, conn, spec, &key, &stored, value).await?;
         batch.dirty.insert((table, key));
     }
     Ok(())
@@ -654,15 +728,16 @@ pub(crate) async fn restore_displaced(
 /// Versions retained for removal exclusion and the anchor marks that release them, for one
 /// engine write.
 ///
-/// A member retains what an operation supersedes while the operation's writer belongs to
-/// neither the anchor nor the local device and the anchor has not confirmed storing it: only
-/// such an operation can still fall past a removal cutoff. The anchor and a replica that does
+/// A member retains what an operation supersedes while the operation's writer does not belong to
+/// the anchor and the anchor has not confirmed storing it: an operation of another device can
+/// still fall past a removal cutoff, and one of the local device past a bind cutoff the anchor
+/// sequences, see [`crate::bind`]. The anchor and a replica that does
 /// not know its own device retain nothing; the anchor instead records, per writer of another
 /// device, the highest sequence it applied, so it seals the groups those operations wrote again
 /// if they are excluded later.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Retention {
-    /// Writers of devices other than the anchor and the local one.
+    /// Writers of devices other than the anchor.
     retained: BTreeSet<WriterId>,
     /// Writers of the anchor, whose operation contexts confirm what the anchor stored.
     anchor_writers: BTreeSet<WriterId>,
@@ -696,6 +771,10 @@ impl Retention {
         for (writer, device) in writers {
             let writer = log::writer_id(&writer)?;
             if device == local {
+                // A bind may roll local operations back past its cutoff, see [`crate::bind`].
+                if anchor != local {
+                    retention.retained.insert(writer);
+                }
                 continue;
             }
             if anchor == local {
@@ -817,7 +896,8 @@ pub(crate) async fn settle(
 /// state only when no kept operation created it, honest changes included, since a replica that
 /// never stored the creation skips those changes (see [`beyond_bound`]). A row a kept operation
 /// also created keeps its merge state, and excluding the dropped operations' applied effects
-/// removes what they wrote to it. The local device keeps its own operations. Returns whether a
+/// removes what they wrote to it. The local device keeps all of its own operations, so a narrowed
+/// device loses none of its edits past the cutoff, which stay late changes. Returns whether a
 /// dropped operation carried an entry.
 async fn drop_beyond_bound(
     engine: &Engine,
@@ -832,9 +912,7 @@ async fn drop_beyond_bound(
         4,
         " AS surplus
             FROM sync_writers w
-            JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
             WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
-                AND d.removed_revision IS NOT NULL
                 AND (?2 IS NULL OR w.device_id <> ?2)
          )
          WHERE stored_seq > removal_cutoff_seq + ?3 OR (stored_seq > ?5 AND surplus)"
@@ -975,21 +1053,47 @@ async fn purge_row(
     Ok(())
 }
 
-/// Selects the chain again when the record store grew since the last walk, or a lower unnamed
-/// writer displaced one, and settles exclusions for the result.
+/// Selects the chain again when the record store grew since the last walk, a lower unnamed
+/// writer displaced one, or storing an operation moved a cut before stored ones, and settles
+/// exclusions for the result.
 pub(crate) async fn admit_excluded_entries(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     batch: &mut Batch,
 ) -> SyncResult<()> {
-    if !records::grown(conn, ctx.space).await? && !displaced_unnamed(conn, ctx.space).await? {
+    if !records::grown(conn, ctx.space).await?
+        && !displaced_unnamed(conn, ctx.space).await?
+        && !lowered_cut(conn, ctx.space).await?
+    {
         return Ok(());
     }
     if let Some(selection) = authorization::rederive(conn, ctx.space).await? {
         settle(engine, conn, ctx, batch, &selection).await?;
     }
     Ok(())
+}
+
+/// Whether storing an operation moved a writer's cut before operations it had already stored,
+/// see [`log::run_aligned`], which [`settle`] then excludes with their late changes. The
+/// operation just past the cut tells: a store excludes only the operation it stores, and
+/// [`reconcile`] excludes every operation past the cut at once.
+async fn lowered_cut(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<bool> {
+    let local = local_device(conn, space).await?;
+    let lowered: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_writers w
+         LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+         JOIN sync_ops o ON o.space_id = w.space_id AND o.writer_id = w.writer_id
+            AND o.seq = w.removal_cutoff_seq + 1
+         WHERE w.space_id = ?1 AND w.removal_cutoff_seq IS NOT NULL
+            AND (?2 IS NULL OR w.device_id <> ?2 OR d.removed_revision IS NULL)
+            AND o.excluded_revision IS NOT w.removal_revision)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(local.as_deref())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(lowered != 0)
 }
 
 /// Whether a lower unnamed writer stored since the last engine write displaced one that still
@@ -1123,918 +1227,7 @@ pub(crate) async fn record_marks(
     Ok(true)
 }
 
-/// What a removed device's late operations did to a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LateKind {
-    /// Wrote values of an existing row, or created a row an operation that still counts also
-    /// created.
-    Values,
-    /// Deleted the row.
-    Tombstone,
-    /// Created a row no operation that still counts created, which stays hidden until an admin
-    /// restores it.
-    Created,
-}
-
-impl LateKind {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Values => "values",
-            Self::Tombstone => "tombstone",
-            Self::Created => "created",
-        }
-    }
-
-    fn parse(value: &str) -> SyncResult<Self> {
-        match value {
-            "values" => Ok(Self::Values),
-            "tombstone" => Ok(Self::Tombstone),
-            "created" => Ok(Self::Created),
-            other => Err(corrupt(format!("unknown late change {other}"))),
-        }
-    }
-}
-
-fn resolution_text(resolution: LateResolution) -> &'static str {
-    match resolution {
-        LateResolution::Restore => "restore",
-        LateResolution::Discard => "discard",
-    }
-}
-
-/// The latest late value of one group: by clock, then writer, then sequence.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LateValue {
-    pub(crate) clock: Hlc,
-    pub(crate) writer: WriterId,
-    pub(crate) seq: Seq,
-    pub(crate) value: Value,
-}
-
-impl LateValue {
-    fn order(&self) -> (Hlc, WriterId, Seq) {
-        (self.clock, self.writer, self.seq)
-    }
-}
-
-pub(crate) type LateGroups = BTreeMap<GroupId, LateValue>;
-
-/// Encodes late group values: per group its id, clock, writer, sequence, value length, and
-/// value.
-fn encode_groups(groups: &LateGroups) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (group, late) in groups {
-        let value = late.value.encode();
-        bytes.push(group.get());
-        bytes.extend_from_slice(&late.clock.as_u64().to_be_bytes());
-        bytes.extend_from_slice(late.writer.as_bytes());
-        bytes.extend_from_slice(&late.seq.to_be_bytes());
-        bytes.extend_from_slice(&u32::try_from(value.len()).unwrap_or(u32::MAX).to_be_bytes());
-        bytes.extend_from_slice(&value);
-    }
-    bytes
-}
-
-fn take<'b>(bytes: &mut &'b [u8], count: usize) -> SyncResult<&'b [u8]> {
-    if bytes.len() < count {
-        return Err(corrupt("late change groups are truncated"));
-    }
-    let (head, rest) = bytes.split_at(count);
-    *bytes = rest;
-    Ok(head)
-}
-
-fn take_u64(bytes: &mut &[u8]) -> SyncResult<u64> {
-    let head = take(bytes, 8)?;
-    Ok(u64::from_be_bytes(head.try_into().map_err(|_| {
-        corrupt("late change groups are truncated")
-    })?))
-}
-
-pub(crate) fn decode_groups(mut bytes: &[u8]) -> SyncResult<LateGroups> {
-    let mut groups = LateGroups::new();
-    while !bytes.is_empty() {
-        let group = group_id(i64::from(take(&mut bytes, 1)?[0]))?;
-        let clock = Hlc::from_u64(take_u64(&mut bytes)?);
-        let writer = log::writer_id(take(&mut bytes, 16)?)?;
-        let seq = take_u64(&mut bytes)?;
-        let length = take(&mut bytes, 4)?;
-        let length = u32::from_be_bytes(
-            length
-                .try_into()
-                .map_err(|_| corrupt("late change groups are truncated"))?,
-        );
-        let value = take(
-            &mut bytes,
-            usize::try_from(length).map_err(|_| corrupt("late value length"))?,
-        )?;
-        let value = Value::decode(value).map_err(|_| corrupt("late value does not decode"))?;
-        groups.insert(
-            group,
-            LateValue {
-                clock,
-                writer,
-                seq,
-                value,
-            },
-        );
-    }
-    Ok(groups)
-}
-
-/// Whether a create of a row of `spec` creates it for exclusion: a row with its own key does,
-/// and a derived-key row does not, since any replica may create that row on its own.
-fn tracks_creation(spec: &TableSpec) -> bool {
-    spec.derived_key.is_none()
-}
-
-/// What one change of an excluded operation leaves: a create of a row with its own key
-/// creates it, and a create of a derived-key row only writes values, since any replica may
-/// create that row on its own.
-fn late_kind(engine: &Engine, change: &Change) -> Option<LateKind> {
-    let spec = engine.manifest().table(change.table)?;
-    Some(match change.action {
-        ChangeAction::Create if tracks_creation(spec) => LateKind::Created,
-        ChangeAction::Create | ChangeAction::Write => LateKind::Values,
-        ChangeAction::Tombstone => LateKind::Tombstone,
-    })
-}
-
-/// Folds the changes of the excluded operation `(writer, seq)` into the late changes of
-/// `removal`. A row keeps the strongest kind (created, then tombstone, then values), the union
-/// of the groups written, and the latest value per group; a decision on the row stays. Callers
-/// skip an operation classified as invalid, which leaves no late change on any replica. An
-/// operation of a newer manifest stays, since this version cannot judge it and nothing folds it
-/// again after an update.
-pub(crate) async fn fold(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    removal: u64,
-    writer: WriterId,
-    seq: Seq,
-    clock: Hlc,
-    content: &Content,
-) -> SyncResult<()> {
-    let Content::Changes(changes) = content else {
-        return Ok(());
-    };
-    for change in changes {
-        let Some(kind) = late_kind(engine, change) else {
-            continue;
-        };
-        let existing: Option<(String, i64, Option<Vec<u8>>)> = sqlx::query_as(
-            "SELECT change, mask, groups FROM sync_late_changes
-             WHERE removal_revision = ? AND table_id = ? AND row_key = ?",
-        )
-        .bind(seq_i64(removal)?)
-        .bind(table_param(change.table))
-        .bind(change.row.as_str())
-        .fetch_optional(&mut *conn)
-        .await?;
-        let (kind, mut mask, mut groups) = match existing {
-            Some((stored, mask, groups)) => (
-                LateKind::parse(&stored)?.max(kind),
-                GroupMask(mask as u64),
-                groups
-                    .as_deref()
-                    .map(decode_groups)
-                    .transpose()?
-                    .unwrap_or_default(),
-            ),
-            None => (kind, GroupMask::EMPTY, LateGroups::new()),
-        };
-        for group in &change.groups {
-            mask.insert(group.group);
-            let late = LateValue {
-                clock,
-                writer,
-                seq,
-                value: group.value.clone(),
-            };
-            match groups.get(&group.group) {
-                Some(current) if current.order() >= late.order() => {}
-                _ => {
-                    groups.insert(group.group, late);
-                }
-            }
-        }
-        sqlx::query(
-            "INSERT INTO sync_late_changes (removal_revision, table_id, row_key, change, mask, groups)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT (removal_revision, table_id, row_key) DO UPDATE SET
-                change = excluded.change, mask = excluded.mask, groups = excluded.groups",
-        )
-        .bind(seq_i64(removal)?)
-        .bind(table_param(change.table))
-        .bind(change.row.as_str())
-        .bind(kind.as_str())
-        .bind(mask_param(mask))
-        .bind((!groups.is_empty()).then(|| encode_groups(&groups)))
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Lists the rows whose late changes [`fold`] changed outside an engine write as stale, since
-/// a late change can hide a row already materialized. See [`take_stale`].
-pub(crate) async fn mark_stale(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    content: &Content,
-) -> SyncResult<()> {
-    let Content::Changes(changes) = content else {
-        return Ok(());
-    };
-    for change in changes {
-        if late_kind(engine, change).is_none() {
-            continue;
-        }
-        sqlx::query(
-            "INSERT INTO sync_stale_rows (table_id, row_key) VALUES (?, ?)
-             ON CONFLICT (table_id, row_key) DO NOTHING",
-        )
-        .bind(table_param(change.table))
-        .bind(change.row.as_str())
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Lists `rows` as stale, so an engine write after the open chain closes materializes and
-/// repairs them; see [`crate::apply`] for chains.
-pub(crate) async fn defer_stale(
-    conn: &mut SqliteConnection,
-    rows: &BTreeSet<(TableId, String)>,
-) -> SyncResult<()> {
-    for (table, key) in rows {
-        sqlx::query(
-            "INSERT INTO sync_stale_rows (table_id, row_key) VALUES (?, ?)
-             ON CONFLICT (table_id, row_key) DO NOTHING",
-        )
-        .bind(table_param(*table))
-        .bind(key.as_str())
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Moves at most `limit` of the rows [`mark_stale`] and [`defer_stale`] listed into `dirty`,
-/// first in table and key order, so the engine write materializes them again. Returns whether
-/// listed rows remain for a later engine write.
-pub(crate) async fn take_stale(
-    conn: &mut SqliteConnection,
-    dirty: &mut BTreeSet<(TableId, String)>,
-    limit: usize,
-) -> SyncResult<bool> {
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "DELETE FROM sync_stale_rows WHERE (table_id, row_key) IN (
-            SELECT table_id, row_key FROM sync_stale_rows ORDER BY table_id, row_key LIMIT ?
-         )
-         RETURNING table_id, row_key",
-    )
-    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-    .fetch_all(&mut *conn)
-    .await?;
-    for (table, key) in rows {
-        let table = u16::try_from(table)
-            .map(TableId)
-            .map_err(|_| corrupt("stale row of a table id out of range"))?;
-        dirty.insert((table, key));
-    }
-    stale_rows_listed(conn).await
-}
-
-/// Whether [`mark_stale`] or [`defer_stale`] listed rows no engine write took back yet.
-pub(crate) async fn stale_rows_listed(conn: &mut SqliteConnection) -> SyncResult<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_stale_rows)")
-            .fetch_one(&mut *conn)
-            .await?,
-    )
-}
-
-/// Late change state of a row: per removal, its kind and decision.
-type LateState = BTreeMap<(TableId, String), Vec<(i64, String, Option<String>)>>;
-
-async fn late_state(conn: &mut SqliteConnection) -> SyncResult<LateState> {
-    let rows: Vec<(i64, i64, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT removal_revision, table_id, row_key, change, resolution FROM sync_late_changes
-         ORDER BY table_id, row_key, removal_revision",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut state = LateState::new();
-    for (removal, table, key, change, resolution) in rows {
-        let table = u16::try_from(table)
-            .map(TableId)
-            .map_err(|_| corrupt("late change of a table id out of range"))?;
-        state
-            .entry((table, key))
-            .or_default()
-            .push((removal, change, resolution));
-    }
-    Ok(state)
-}
-
-/// An excluded operation's writer, sequence, removal revision, envelope, and writer device.
-type ExcludedOp = (Vec<u8>, i64, i64, Vec<u8>, String);
-
-/// Derives every late change again from the excluded operations and the decisions of the
-/// selected chain, and marks dirty each row whose late state changed. Removals the chain no
-/// longer selects lose their late changes with their exclusions.
-pub(crate) async fn rebuild_late(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    batch: &mut Batch,
-    resolutions: &[(u64, ResolveLate)],
-) -> SyncResult<()> {
-    let before = late_state(conn).await?;
-    sqlx::query("DELETE FROM sync_late_changes")
-        .execute(&mut *conn)
-        .await?;
-    let rows: Vec<ExcludedOp> = sqlx::query_as(
-        "SELECT o.writer_id, o.seq, o.excluded_revision, o.envelope, w.device_id
-         FROM sync_ops o JOIN sync_writers w
-            ON w.space_id = o.space_id AND w.writer_id = o.writer_id
-         WHERE o.space_id = ? AND o.excluded_revision IS NOT NULL
-         ORDER BY o.writer_id, o.seq",
-    )
-    .bind(batch.space.as_bytes().as_slice())
-    .fetch_all(&mut *conn)
-    .await?;
-    for (writer, seq, removal, envelope, device) in rows {
-        let Ok(envelope) = Envelope::decode(&envelope) else {
-            continue;
-        };
-        if store::classify(engine, &envelope, &device).hold() == Some(store::HoldReason::Invalid) {
-            continue;
-        }
-        let Ok(operation) = envelope.operation() else {
-            continue;
-        };
-        fold(
-            engine,
-            conn,
-            stored_u64(removal, "removal revision")?,
-            log::writer_id(&writer)?,
-            stored_u64(seq, "sequence")?,
-            operation.header.clock,
-            &operation.content,
-        )
-        .await?;
-    }
-    for (revision, resolve) in resolutions {
-        if *revision <= resolve.removal_revision {
-            continue;
-        }
-        for row in &resolve.rows {
-            decide(
-                conn,
-                *revision,
-                resolve.removal_revision,
-                row.table,
-                row.row.as_str(),
-                row.resolution,
-            )
-            .await?;
-        }
-    }
-    crate::fork::drop_restated(conn).await?;
-    let after = late_state(conn).await?;
-    for row in before.keys().chain(after.keys()) {
-        if before.get(row) != after.get(row) {
-            batch.dirty.insert(row.clone());
-        }
-    }
-    Ok(())
-}
-
-/// Records the decision of revision `revision` on a late change, keeping a row for a change
-/// whose operations are not stored yet. The first decision on a row stays, so deciding it again
-/// changes nothing.
-async fn decide(
-    conn: &mut SqliteConnection,
-    revision: u64,
-    removal: u64,
-    table: TableId,
-    key: &str,
-    resolution: LateResolution,
-) -> SyncResult<()> {
-    let updated = sqlx::query(
-        "UPDATE sync_late_changes SET resolution = ?, resolved_revision = ?
-         WHERE removal_revision = ? AND table_id = ? AND row_key = ? AND resolution IS NULL",
-    )
-    .bind(resolution_text(resolution))
-    .bind(seq_i64(revision)?)
-    .bind(seq_i64(removal)?)
-    .bind(table_param(table))
-    .bind(key)
-    .execute(&mut *conn)
-    .await?
-    .rows_affected();
-    if updated == 0 {
-        sqlx::query(
-            "INSERT INTO sync_late_changes
-                (removal_revision, table_id, row_key, change, mask, groups, resolved_revision,
-                 resolution)
-             VALUES (?, ?, ?, 'values', 0, NULL, ?, ?)
-             ON CONFLICT (removal_revision, table_id, row_key) DO NOTHING",
-        )
-        .bind(seq_i64(removal)?)
-        .bind(table_param(table))
-        .bind(key)
-        .bind(seq_i64(revision)?)
-        .bind(resolution_text(resolution))
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Whether any late change is recorded, so visibility can skip the per-row check otherwise.
-pub(crate) async fn any_late(conn: &mut SqliteConnection) -> SyncResult<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_late_changes)")
-            .fetch_one(&mut *conn)
-            .await?,
-    )
-}
-
-/// Whether a live row is hidden as a late change: a removed device created it past its cutoff,
-/// no operation that still counts created it, and no admin restored it, or excluding a removed
-/// device's operations left it without a value for a group. A late create of a row an honest
-/// operation created never hides it, since the removed device could otherwise hide any row
-/// whose key it knew.
-pub(crate) async fn hides(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-) -> SyncResult<bool> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT change, resolution FROM sync_late_changes WHERE table_id = ? AND row_key = ?",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .fetch_all(&mut *conn)
-    .await?;
-    if rows.is_empty() {
-        return Ok(false);
-    }
-    let created = rows.iter().any(|(change, resolution)| {
-        change == "created" && resolution.as_deref() != Some("restore")
-    });
-    if created && !has_creation(conn, table, key).await? {
-        return Ok(true);
-    }
-    let Some(spec) = engine.manifest().table(table) else {
-        return Err(corrupt("late change of an unknown table"));
-    };
-    let groups: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT group_id FROM sync_register_versions WHERE table_id = ? AND row_key = ?",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(spec.groups.iter().any(|group| {
-        !spec.is_exists_group(group.id) && !groups.contains(&i64::from(group.id.get()))
-    }))
-}
-
-/// Whether a row no published state knows was created by a removed device's late operation,
-/// so an honest operation that saw it may still write it.
-pub(crate) async fn created_late(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-) -> SyncResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM sync_late_changes
-            WHERE table_id = ? AND row_key = ? AND change = 'created'
-         )",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .fetch_one(&mut *conn)
-    .await?)
-}
-
-/// Whether an operation that still counts created this row. Effects of excluded operations
-/// left `sync_row_creations` when they were removed, and a replica that never applied them
-/// has none, so the answer does not depend on arrival order.
-pub(crate) async fn has_creation(
-    conn: &mut SqliteConnection,
-    table: TableId,
-    key: &str,
-) -> SyncResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sync_row_creations WHERE table_id = ? AND row_key = ?)",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .fetch_one(&mut *conn)
-    .await?)
-}
-
-/// The kind a late change has now: a late create of a row an operation that still counts also
-/// created acts as late values. The stored kind stays as folded, so it does not depend on
-/// arrival order, and this answer follows the replica's creations as they change.
-async fn effective_kind(conn: &mut SqliteConnection, record: &LateRecord) -> SyncResult<LateKind> {
-    if record.kind == LateKind::Created && has_creation(conn, record.table, &record.key).await? {
-        return Ok(LateKind::Values);
-    }
-    Ok(record.kind)
-}
-
-/// The clock of the operation carrying the selected entry of `revision`, read from the record
-/// store, which holds it on every replica that selected it. `None` when this replica selected
-/// no such entry or its envelope does not decode.
-pub(crate) async fn entry_clock(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    revision: u64,
-) -> SyncResult<Option<Hlc>> {
-    let envelope: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT e.envelope FROM sync_auth_selected s
-         JOIN sync_auth_envelopes e
-            ON e.space_id = s.space_id AND e.envelope_hash = s.envelope_hash AND e.role = 'record'
-         WHERE s.space_id = ? AND s.revision = ?
-         LIMIT 1",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(seq_i64(revision)?)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(envelope.and_then(|bytes| {
-        Envelope::decode(&bytes)
-            .ok()?
-            .header_fields()
-            .ok()
-            .map(|header| header.clock)
-    }))
-}
-
-/// One stored late change.
-#[derive(Debug, Clone)]
-pub(crate) struct LateRecord {
-    pub(crate) removal: u64,
-    pub(crate) table: TableId,
-    pub(crate) key: String,
-    pub(crate) kind: LateKind,
-    pub(crate) groups: LateGroups,
-    pub(crate) resolution: Option<LateResolution>,
-}
-
-/// Late changes, all or one row's, in removal, table, and key order.
-pub(crate) async fn records(
-    conn: &mut SqliteConnection,
-    row: Option<(u64, TableId, &str)>,
-) -> SyncResult<Vec<LateRecord>> {
-    let mut sql = String::from(
-        "SELECT removal_revision, table_id, row_key, change, groups, resolution
-         FROM sync_late_changes",
-    );
-    if row.is_some() {
-        sql.push_str(" WHERE removal_revision = ? AND table_id = ? AND row_key = ?");
-    }
-    sql.push_str(" ORDER BY removal_revision, table_id, row_key");
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-    if let Some((removal, table, key)) = row {
-        query = query
-            .bind(seq_i64(removal)?)
-            .bind(table_param(table))
-            .bind(key);
-    }
-    let rows = query.fetch_all(&mut *conn).await?;
-    rows.iter()
-        .map(|row| {
-            let change: String = row.try_get(3)?;
-            let groups: Option<Vec<u8>> = row.try_get(4)?;
-            let resolution: Option<String> = row.try_get(5)?;
-            Ok(LateRecord {
-                removal: stored_u64(row.try_get(0)?, "removal revision")?,
-                table: u16::try_from(row.try_get::<i64, _>(1)?)
-                    .map(TableId)
-                    .map_err(|_| corrupt("late change of a table id out of range"))?,
-                key: row.try_get(2)?,
-                kind: LateKind::parse(&change)?,
-                groups: groups
-                    .as_deref()
-                    .map(decode_groups)
-                    .transpose()?
-                    .unwrap_or_default(),
-                resolution: match resolution.as_deref() {
-                    None => None,
-                    Some("restore") => Some(LateResolution::Restore),
-                    Some("discard") => Some(LateResolution::Discard),
-                    Some(other) => return Err(corrupt(format!("unknown late resolution {other}"))),
-                },
-            })
-        })
-        .collect()
-}
-
-/// A row a removed device changed after its removal cutoff, waiting for an admin to restore or
-/// discard the change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LateChange {
-    /// Revision of the removal that excluded the change.
-    pub removal_revision: u64,
-    /// Device the removal removed.
-    pub device_id: String,
-    /// Table of the row.
-    pub table: TableId,
-    /// Row key.
-    pub row_key: String,
-    /// What the excluded operations did to the row, with a late create of a row an operation
-    /// that still counts created listed as values.
-    pub kind: LateKind,
-    /// Title and preview from the late values.
-    pub presentation: Presentation,
-    /// Latest late value per group written.
-    pub values: Vec<(GroupId, Value)>,
-    /// Clock of the newest late value, or `None` when the change only deleted the row.
-    pub clock: Option<Hlc>,
-    /// Whether restoring the change can write it back. A row the removed device owns only that
-    /// device may write, so restoring it records the decision and writes nothing, and the
-    /// listing offers only discarding it.
-    pub restorable: bool,
-}
-
-/// The change restoring a late change seals: the late values no current version is newer than,
-/// as a create of every group when only the removed device created the row or no published
-/// state knows it, or a deletion of a live row. A write leaves out Immutable groups, which the
-/// row already holds, unless it is a derived-key re-add of every group. A late value counts at
-/// most at the clock of the removal entry, since the removed device signed it alone: a forged
-/// clock ahead of the removal cannot beat an honest edit from before the removal was seen. A
-/// row another device owns seals nothing, since only its owner can write it: the restore
-/// decision is all that is recorded. [`admit_restoring_change`] judges the result, since values
-/// that were valid in separate operations can compose into a change that is not.
-async fn restoring_change(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    record: &LateRecord,
-    sealing_device: &str,
-) -> SyncResult<Option<Change>> {
-    let Some(spec) = engine.manifest().table(record.table) else {
-        return Err(corrupt("late change of an unknown table"));
-    };
-    if !validate::device_owns_row(spec, &record.key, sealing_device) {
-        return Ok(None);
-    }
-    let row = RowKey::new(record.key.clone()).map_err(|_| corrupt("stored row key"))?;
-    let state = merge::row_state(conn, record.table, &record.key).await?;
-    let kind = effective_kind(conn, record).await?;
-    if kind == LateKind::Tombstone {
-        return Ok((state == Some(RowState::Live)).then(|| Change {
-            table: record.table,
-            row,
-            action: ChangeAction::Tombstone,
-            groups: Vec::new(),
-            replaced_by: None,
-            cause: None,
-        }));
-    }
-    let versions = merge::versions(engine, conn, record.table, &record.key).await?;
-    let restated = crate::fork::restated(conn, record.table, &record.key).await?;
-    // Without the removal entry no late clock is trusted, so every honest version wins.
-    let removal_clock = entry_clock(conn, space, record.removal)
-        .await?
-        .unwrap_or(Hlc::from_u64(0));
-    // A version restating an older value this replica sealed again is no newer edit. Only the
-    // replica that sealed a restatement, the anchor or a former anchor, records it, so on another
-    // admin a restatement still counts as newer and the group keeps the restated value.
-    let newer = |group: GroupId, late: &LateValue| {
-        versions.iter().any(|version| {
-            version.group == group
-                && version.clock > late.clock.min(removal_clock)
-                && restated.get(&group) != Some(&version.hash)
-        })
-    };
-    // A late create comes back as a create, which writes every group: a group an honest
-    // operation wrote after the late value keeps that honest value.
-    if kind == LateKind::Created {
-        let winners = merge::winners(engine, spec, &versions);
-        let mut groups = Vec::with_capacity(spec.groups.len());
-        for group in spec.groups {
-            let value = match (record.groups.get(&group.id), winners.get(&group.id)) {
-                (Some(late), _) if !newer(group.id, late) => late.value.clone(),
-                (_, Some(winner)) => winner.value.clone(),
-                (Some(late), None) => late.value.clone(),
-                (None, None) => return Err(corrupt("a late create lacks a group value")),
-            };
-            groups.push(GroupValue::new(spec.id, group.id, value));
-        }
-        return Ok(Some(Change {
-            table: record.table,
-            row,
-            action: ChangeAction::Create,
-            groups,
-            replaced_by: None,
-            cause: None,
-        }));
-    }
-    let mut groups = record
-        .groups
-        .iter()
-        .filter(|(group, late)| !newer(**group, late))
-        .map(|(group, late)| GroupValue::new(spec.id, *group, late.value.clone()))
-        .collect::<Vec<_>>();
-    let action = match state {
-        None => ChangeAction::Create,
-        Some(_) => ChangeAction::Write,
-    };
-    let readd = spec.derived_key.is_some() && groups.len() == spec.groups.len();
-    if action == ChangeAction::Write && !readd {
-        groups.retain(|value| {
-            spec.group(value.group)
-                .is_some_and(|group| group.kind != MergeKind::Immutable)
-        });
-    }
-    if groups.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(Change {
-        table: record.table,
-        row,
-        action,
-        groups,
-        replaced_by: None,
-        cause: None,
-    }))
-}
-
-/// Refuses a restoring change the manifest or its row owner would refuse. Sealing validates
-/// nothing, so peers would hold such an operation as invalid and stall the sealing writer. The
-/// listing stays, and an admin can discard it.
-fn admit_restoring_change(
-    engine: &Engine,
-    change: &Change,
-    sealing_device: &str,
-) -> SyncResult<()> {
-    let Some(spec) = engine.manifest().table(change.table) else {
-        return Err(corrupt("late change of an unknown table"));
-    };
-    validate::change(engine, change)
-        .and_then(|()| validate::writer_change(spec, change, sealing_device))
-        .map_err(SyncError::InvalidRequest)
-}
-
 impl Engine {
-    /// Late changes of the selected removals no admin decided yet, in removal, table, and key
-    /// order.
-    pub async fn late_changes(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-    ) -> SyncResult<Vec<LateChange>> {
-        log::ensure_space(conn, ctx.space).await?;
-        let pending = records(conn, None)
-            .await?
-            .into_iter()
-            .filter(|record| record.resolution.is_none())
-            .collect::<Vec<_>>();
-        if pending.is_empty() {
-            return Ok(Vec::new());
-        }
-        let removed: BTreeMap<u64, String> = authorization::select(conn, ctx.space)
-            .await?
-            .map(|selection| selection.state.view().devices)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|device| Some((device.removed_revision?, device.device_id)))
-            .collect();
-        let mut changes = Vec::with_capacity(pending.len());
-        for record in pending {
-            let Some(spec) = self.manifest().table(record.table) else {
-                return Err(corrupt("late change of an unknown table"));
-            };
-            let values = record
-                .groups
-                .iter()
-                .map(|(group, late)| (*group, late.value.clone()))
-                .collect::<Vec<_>>();
-            let presentation = self
-                .adapter(spec)
-                .map(|adapter| adapter.presentation(spec.id, &values))
-                .unwrap_or_default();
-            let kind = effective_kind(conn, &record).await?;
-            changes.push(LateChange {
-                removal_revision: record.removal,
-                device_id: removed
-                    .get(&record.removal)
-                    .cloned()
-                    .ok_or_else(|| corrupt("late change of an unknown removal"))?,
-                table: record.table,
-                row_key: record.key,
-                kind,
-                presentation,
-                clock: record.groups.values().map(|late| late.clock).max(),
-                values,
-                // Every replica holds a write to an owned row by another device as invalid,
-                // so a late change to one is the removed device's own row.
-                restorable: spec.owner.is_none(),
-            });
-        }
-        Ok(changes)
-    }
-
-    /// Applies a late change [`Engine::late_changes`] listed as an ordinary write of the local
-    /// writer, before an admin sequences `resolve_late` restoring it: the late values no
-    /// current version is newer than, or the deletion of a live row. A change already decided,
-    /// or one with nothing left to write, seals no change.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SyncError::InvalidRequest`] with nothing sealed when the change to seal would
-    /// not pass validation on a peer, which leaves the late change listed for a discard.
-    pub async fn restore_late_change(
-        &self,
-        conn: &mut SqliteConnection,
-        ctx: &SpaceContext,
-        late: &LateChange,
-        writer: &mut LocalWriter<'_>,
-        now_ms: u64,
-    ) -> SyncResult<SealReport> {
-        if self.manifest().table(late.table).is_none() {
-            return Err(SyncError::InvalidRequest("unknown table"));
-        }
-        let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
-        let key = Some((late.removal_revision, late.table, late.row_key.as_str()));
-        let Some(record) = records(&mut tx, key).await?.pop() else {
-            return Err(SyncError::InvalidRequest("row has no late change"));
-        };
-        if record.resolution.is_some() {
-            return Ok(SealReport::default());
-        }
-        sql::begin_engine_write(&mut tx).await?;
-        let mut batch = Batch::load(&mut tx, ctx.space).await?;
-        note_local_device(
-            self,
-            &mut tx,
-            ctx,
-            &mut batch,
-            &writer.certificate.certificate.device_id,
-        )
-        .await?;
-        let change = restoring_change(
-            self,
-            &mut tx,
-            ctx.space,
-            &record,
-            &writer.certificate.certificate.device_id,
-        )
-        .await?;
-        if let Some(change) = &change {
-            admit_restoring_change(self, change, &writer.certificate.certificate.device_id)?;
-        }
-        let mut slot = SealSlot::new(Some(writer));
-        let (sealer, writer) = slot
-            .open(self, &mut tx, ctx, &mut batch, now_ms)
-            .await?
-            .ok_or_else(|| corrupt("sealer slot has no writer"))?;
-        let mut report = sealer
-            .seal_captures(self, &mut tx, ctx, &mut batch, writer, now_ms)
-            .await?;
-        if let Some(change) = change {
-            sealer
-                .seal_changes(
-                    self,
-                    &mut tx,
-                    ctx,
-                    &mut batch,
-                    writer,
-                    vec![change],
-                    None,
-                    now_ms,
-                    &mut report,
-                )
-                .await?;
-        }
-        let materialized = finish_sealed(
-            self,
-            &mut tx,
-            ctx,
-            &mut batch,
-            &mut slot,
-            Constrained::Seal,
-            now_ms,
-            &mut report,
-        )
-        .await?;
-        report.record(materialized);
-        sql::set_applying(&mut tx, false).await?;
-        tx.commit().await?;
-        Ok(report)
-    }
-
     /// Records the stored vector the anchor reported in a direct exchange as anchor marks, and
     /// drops the displaced versions they cover. A report from a device that is not the anchor
     /// of the selected chain, or one listing anchor operations not applied here yet, changes

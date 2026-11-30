@@ -53,6 +53,7 @@ function removeProject(snapshot: ProjectsSnapshot, projectId: string): ProjectsS
     taskTagLinks: snapshot.taskTagLinks.filter(
       (link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId),
     ),
+    taskAssignees: snapshot.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
     customFields: snapshot.customFields.filter((field) => !fieldIds.has(field.id)),
     customFieldOptions: snapshot.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: snapshot.customFieldValues.filter(
@@ -74,13 +75,13 @@ function removeProject(snapshot: ProjectsSnapshot, projectId: string): ProjectsS
 
 function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemoval): ProjectsSnapshot {
   switch (removal.kind) {
-    case "group": {
-      let result = { ...snapshot, groups: snapshot.groups.filter((group) => group.id !== removal.id) };
-      for (const project of snapshot.projects) {
-        if (project.groupId === removal.id) result = removeProject(result, project.id);
-      }
-      return result;
-    }
+    case "group":
+      return {
+        ...snapshot,
+        groups: snapshot.groups.filter((group) => group.id !== removal.id),
+        projects: snapshot.projects.map((project) =>
+          project.groupId === removal.id ? { ...project, groupId: null } : project),
+      };
     case "project":
       return removeProject(snapshot, removal.id);
     case "status":
@@ -103,6 +104,13 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
         ...snapshot,
         taskTagLinks: snapshot.taskTagLinks.filter(
           (link) => link.taskId !== removal.taskId || link.tagId !== removal.tagId,
+        ),
+      };
+    case "task_assignee":
+      return {
+        ...snapshot,
+        taskAssignees: snapshot.taskAssignees.filter(
+          (assignee) => assignee.taskId !== removal.taskId || assignee.personId !== removal.personId,
         ),
       };
     case "custom_field": {
@@ -185,6 +193,11 @@ export function applyProjectMutation(
       removed.taskTagLinks,
       changed.taskTagLinks,
       (link) => `${link.taskId}\u0000${link.tagId}`,
+    ),
+    taskAssignees: upsertByKey(
+      removed.taskAssignees,
+      changed.taskAssignees,
+      (assignee) => `${assignee.taskId}\u0000${assignee.personId}`,
     ),
     customFields: upsertRevisioned(removed.customFields, changed.customFields),
     customFieldOptions: upsertRevisioned(removed.customFieldOptions, changed.customFieldOptions),

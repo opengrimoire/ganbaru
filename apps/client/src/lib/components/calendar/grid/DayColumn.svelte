@@ -13,13 +13,15 @@
     formatTimeRange,
   } from "$lib/calendar/utils";
   import { computeDayTimelineBands } from "$lib/pomodoro/segments";
+  import { BreakMarkMotion, type BreakMark, type BreakMarkOwner } from "$lib/pomodoro/break-mark-motion";
+  import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { isPendingCreateEventId, PENDING_CREATE_ID } from "$lib/components/calendar/display-events";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import EventBlock from "./EventBlock.svelte";
   import { getEventIndicatorState } from "./event-indicators";
   import { CALENDAR_ZOOM_FRAME_EVENT, useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Video from "@lucide/svelte/icons/video";
@@ -30,6 +32,7 @@
     type Theme,
   } from "$lib/themes";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { TimedEventDragStartOptions } from "./timed-event-drag-controller.svelte";
 
   const { t } = getLocalization();
 
@@ -79,7 +82,12 @@
     mobileLayout?: boolean;
     onEventClick: (event: CalendarEvent, rect?: DOMRect) => void;
     onEventPrefetch?: (event: CalendarEvent) => void;
-    onDragStart: (eventId: string, e: PointerEvent, forceEdge?: "resize-top" | "resize-bottom") => void;
+    onDragStart: (
+      eventId: string,
+      e: PointerEvent,
+      forceEdge?: "resize-top" | "resize-bottom",
+      options?: TimedEventDragStartOptions,
+    ) => void;
     onCreateStart: (dateStr: string, timing: CreateStartTiming, e: PointerEvent) => void;
     isActiveEvent?: (event: CalendarEvent) => boolean;
     isEventLocked?: (eventId: string) => boolean;
@@ -90,6 +98,8 @@
 
   const TIMED_RENDER_BUFFER_MINUTES = 1440;
   const panelOpen = $derived(!!editingId);
+  /** A touch layout keeps the grid live under an open draft, so a tap or hold there moves the draft. */
+  const gridMovesDraft = $derived(mobileLayout && !!editingId && isPendingCreateEventId(editingId));
 
   const dateStr = $derived(formatDatePart(date));
   const dayEvents = $derived(positionedEvents.map((positionedEvent) => positionedEvent.event));
@@ -170,6 +180,29 @@
     });
   });
 
+  /**
+   * The event that shows touch resize knobs on mobile: the event being drawn, whose knobs only show
+   * because the drawing finger owns the gesture, or the edited event at its dragged position while it moves.
+   */
+  const mobileKnobTarget = $derived.by((): { position: PositionedEvent; interactive: boolean } | null => {
+    if (!mobileLayout || !allowPointerEditing) return null;
+    if (createPreview && layoutedCreatePreview) return { position: layoutedCreatePreview, interactive: false };
+    if (!editingId) return null;
+    const position = layoutedPreviews.find((pos) => pos.event.id === editingId)
+      ?? renderedPositioned.find((pos) => pos.event.id === editingId);
+    return position ? { position, interactive: true } : null;
+  });
+
+  function handleMobileKnobPointerDown(
+    eventId: string,
+    edge: "resize-top" | "resize-bottom",
+    e: PointerEvent,
+  ): void {
+    if (e.button !== 0 || draggingEventId) return;
+    e.stopPropagation();
+    onDragStart(eventId, e, edge, { immediate: true });
+  }
+
   const pomodoro = getPomodoro();
   const calendarZoom = useCalendarZoom();
   const railWidth = 6;
@@ -210,7 +243,7 @@
   });
 
 
-  const timelineBands = $derived.by(() => {
+  const timeline = $derived.by(() => {
     void pomodoro.breakOvertimeSeconds;
     void currentTimeMinute; // re-run every second (even during pause)
     const dayMidnight = parseCalendarDate(`${dateStr} 00:00`);
@@ -257,7 +290,7 @@
       });
     }
 
-    return computeDayTimelineBands(pomodoroEvents, {
+    const bands = computeDayTimelineBands(pomodoroEvents, {
       activeOccurrenceId: pomodoro.activeOccurrenceId,
       segments: pomodoro.segments,
       remainingSeconds: pomodoro.remainingSeconds,
@@ -266,7 +299,45 @@
       currentConfig: pomodoro.currentConfig,
       breakOvertimeSeconds: pomodoro.breakOvertimeSeconds,
     }, dayStartMs, nowMs, persistedSegmentsByEvent);
+    const owners = new Map<string, BreakMarkOwner>(pomodoroEvents.map((event) => [
+      event.id, { startMinute: event.startMinute, endMinute: event.endMinute },
+    ]));
+    return { bands, owners };
   });
+  const timelineBands = $derived(timeline.bands);
+
+  // Break marks ease into replanned places instead of jumping; see BreakMarkMotion for what moves and what snaps.
+  const breakMotion = new BreakMarkMotion();
+  let breakMarks = $state.raw<BreakMark[]>([]);
+  let breakMotionDate: string | null = null;
+  let breakMotionFrame = 0;
+  let breakMotionTime = 0;
+
+  $effect.pre(() => {
+    const { bands, owners } = timeline;
+    if (dateStr !== breakMotionDate) {
+      breakMotion.clear();
+      breakMotionDate = dateStr;
+    }
+    breakMotion.retarget(bands, owners, prefersReducedMotion());
+    breakMarks = breakMotion.marks();
+    requestBreakMotionFrame();
+  });
+
+  function requestBreakMotionFrame(): void {
+    if (breakMotionFrame !== 0 || !breakMotion.moving) return;
+    breakMotionTime = performance.now();
+    breakMotionFrame = requestAnimationFrame(stepBreakMotion);
+  }
+
+  function stepBreakMotion(now: number): void {
+    breakMotion.step((now - breakMotionTime) / 1000);
+    breakMotionTime = now;
+    breakMarks = breakMotion.marks();
+    breakMotionFrame = breakMotion.moving ? requestAnimationFrame(stepBreakMotion) : 0;
+  }
+
+  onDestroy(() => cancelAnimationFrame(breakMotionFrame));
 
   function timelineBandKey(band: TimelineBand, index: number): string {
     return `${band.phase}:${band.status}:${band.topMinute.toFixed(3)}:${band.heightMinutes.toFixed(3)}:${index}`;
@@ -479,8 +550,8 @@
       return;
     }
 
-    // No event creation when panel is open
-    if (panelOpen) return;
+    // No event creation when panel is open, except a touch that moves an open draft
+    if (panelOpen && !gridMovesDraft) return;
 
     const timing = getCreateTimingFromOffset(colOffsetY);
 
@@ -588,14 +659,15 @@
         ></div>
       {/each}
       <!-- Break bands (on top of focus fills) -->
-      {#each timelineBands.filter(b => b.phase !== "focus" && b.topMinute < seg.end && b.topMinute + b.heightMinutes > seg.start) as band, bandIndex (timelineBandKey(band, bandIndex))}
+      {#each breakMarks.filter(mark => mark.topMinute < seg.end && mark.topMinute + mark.heightMinutes > seg.start) as mark (mark.key)}
         <div
-          class="absolute left-0 right-0 {band.status === 'active' ? 'break-band-active' : ''}"
+          class="absolute left-0 right-0 {mark.status === 'active' ? 'break-band-active' : ''}"
           style="
-            top: {((band.topMinute - seg.start) / (seg.end - seg.start)) * 100}%;
-            height: {Math.max((band.heightMinutes / (seg.end - seg.start)) * 100, 0.5)}%;
+            top: {((mark.topMinute - seg.start) / (seg.end - seg.start)) * 100}%;
+            height: {Math.max((mark.heightMinutes / (seg.end - seg.start)) * 100, 0.5)}%;
             background-color: var(--cal-timeline-break);
           "
+          style:opacity={mark.status === "active" || mark.opacity >= 1 ? null : mark.opacity}
         ></div>
       {/each}
     </div>
@@ -625,7 +697,10 @@
       onClick={(rect) => { if (!didDrag) onEventClick(pos.event, rect); }}
       onPrefetch={() => onEventPrefetch?.(pos.event)}
       onPointerDown={(e) => {
-        if (allowPointerEditing) onDragStart(pos.event.id, e, getEventEdgeFromClick(pos.event.id, e));
+        // The edited event moves at a touch, like its knobs; other events still need a long press.
+        if (allowPointerEditing) {
+          onDragStart(pos.event.id, e, getEventEdgeFromClick(pos.event.id, e), { immediate: pos.event.id === editingId });
+        }
       }}
     />
   {/each}
@@ -693,6 +768,43 @@
     </div>
   {/each}
 
+  <!-- Touch resize knobs on the edited event: a finger on a knob resizes at once, without the long press.
+       The overlay is exempt from the outside close so a knob touch never reads as a tap on the grid. -->
+  {#if mobileKnobTarget}
+    {@const knobPosition = mobileKnobTarget.position}
+    {@const knobsInteractive = mobileKnobTarget.interactive}
+    {@const knobColor = getEventColor(knobPosition.event.color, theme).bg}
+    <div
+      data-calendar-edit-close-ignore
+      class="pointer-events-none absolute"
+      aria-hidden="true"
+      style="
+        top: calc({knobPosition.startMinute} / 60 * var(--hour-h) * 1px);
+        height: calc({knobPosition.durationMinutes} / 60 * var(--hour-h) * 1px);
+        left: {knobPosition.left}%;
+        width: {knobPosition.width}%;
+        z-index: 47;
+        --knob-color: {knobColor};
+      "
+    >
+      {#if !knobPosition.isClippedTop}
+        <div
+          class="mobile-resize-knob absolute top-0 left-0"
+          class:pointer-events-auto={knobsInteractive}
+          onpointerdown={(e) => handleMobileKnobPointerDown(knobPosition.event.id, "resize-top", e)}
+        ></div>
+      {/if}
+      {#if !knobPosition.isClippedBottom}
+        <div
+          class="mobile-resize-knob absolute right-0 bottom-0"
+          class:pointer-events-auto={knobsInteractive}
+          data-edge="bottom"
+          onpointerdown={(e) => handleMobileKnobPointerDown(knobPosition.event.id, "resize-bottom", e)}
+        ></div>
+      {/if}
+    </div>
+  {/if}
+
   <!-- Create preview (new event being drawn, layout-aware) -->
   {#if createPreview && layoutedCreatePreview}
     {@const previewPosition = layoutedCreatePreview}
@@ -731,6 +843,27 @@
   </div>
 
 <style>
+  /* A touch-sized hit area centered on the event edge around a small visible dot. */
+  .mobile-resize-knob {
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: -1.375rem -0.5rem;
+    touch-action: none;
+  }
+
+  .mobile-resize-knob::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 9999px;
+    background-color: var(--cal-bg);
+    border: 2px solid var(--knob-color);
+    transform: translate(-50%, -50%);
+  }
+
   .preview-outline {
     position: absolute;
     outline: 2px solid color-mix(in oklab, var(--event-bg) 65%, var(--outline-mix));

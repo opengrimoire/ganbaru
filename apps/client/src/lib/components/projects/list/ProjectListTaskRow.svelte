@@ -1,11 +1,13 @@
 <script lang="ts">
   import CollectionRow from "$lib/components/collections/CollectionRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
   import CollectionExpandToggle from "$lib/components/collections/CollectionExpandToggle.svelte";
   import CollectionSelectionCheckbox from "$lib/components/collections/CollectionSelectionCheckbox.svelte";
   import { collectionRowIndent } from "$lib/components/collections/row-expansion";
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import {
     projectTagColorDotStyle,
     projectTagColorSwatchClass,
@@ -162,7 +164,11 @@
   } = $props();
 
   const { t } = getLocalization();
+  /** The Open button shows only its label on the mobile shell, where it has no room for the side panel icon. */
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const context = getProjectListTableContext();
+  const editAccess = getProjectEditAccessContext();
+  const editable = $derived(editAccess.of(task.projectId).tasks);
 
   /** Save the edited title; an empty title is not allowed, so the field falls back to the saved one. */
   function commitTitle(event: FocusEvent & { currentTarget: HTMLInputElement }): void {
@@ -201,7 +207,7 @@
   <CollectionRow template={gridTemplate} minWidth={gridMinWidth} gutter={context?.gutter} divider={false} selected={selectedTaskId === task.id}
     role="group"
     aria-label={task.title}
-    {draggable}
+    draggable={draggable && editable}
     onpointerdown={(event) => onPointerDown?.(event)}
     onpointerup={(event) => onPointerUp?.(event)}
     onpointercancel={(event) => onPointerCancel?.(event)}
@@ -224,14 +230,14 @@
     </div>
     <CollectionCell class={context?.cellClass("name")} style={context?.cellStyle("name")}>
     <!-- Section, tags, and the archived badge share the title line so every row keeps the shared row height. -->
-    <div class="flex w-full min-w-0 items-center gap-1.5" style={depth > 0 ? `padding-left: ${collectionRowIndent(depth)};` : undefined}>
+    <div class="peer flex w-full min-w-0 items-center gap-1.5" style={depth > 0 ? `padding-left: ${collectionRowIndent(depth)};` : undefined}>
       <input
         data-collection-cell-primary
         class="h-7 min-w-0 flex-1 truncate rounded-sm border border-transparent bg-transparent p-0 text-foreground outline-none"
         value={task.title}
         aria-label={t("projects.detail.titleLabel")}
         placeholder={t("projects.detail.titlePlaceholder")}
-        disabled={Boolean(task.archivedAt)}
+        disabled={Boolean(task.archivedAt) || !editable}
         onblur={commitTitle}
         onkeydown={handleTitleKeydown}
       />
@@ -263,9 +269,9 @@
       {/if}
     </div>
     <button type="button" data-collection-hover-reveal=""
-      class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground opacity-100 hover:bg-accent hover:text-accent-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-has-focus-visible/row:opacity-100"
+      class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground opacity-100 hover:bg-accent hover:text-accent-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-has-focus-visible/row:opacity-100 peer-focus-within:hidden [@media(hover:none)]:static [@media(hover:none)]:ml-1 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0"
       aria-label={t("projects.actions.openTaskDetails", task.title)} onclick={() => onOpenTask(task)}>
-      <PanelRight class="size-3.5" aria-hidden="true" /><span>{t("collections.property.open")}</span>
+      {#if !mobileShell}<PanelRight class="size-3.5" aria-hidden="true" />{/if}<span>{t("collections.property.open")}</span>
     </button>
     </CollectionCell>
     {#each taskListColumns as column (column)}

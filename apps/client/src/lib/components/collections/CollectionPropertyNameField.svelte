@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import CollectionPropertyIconButton from "./CollectionPropertyIconButton.svelte";
   import type { CollectionPropertyKind } from "./property-icons";
 
@@ -32,6 +33,8 @@
   let error = $state<string | null>(null);
   let iconError = $state<string | null>(null);
   let generation = 0;
+  /** The newest icon change; an older one settling later, or one for another property, leaves the error alone. */
+  let iconRequest = 0;
 
   $effect(() => {
     const currentId = propertyId;
@@ -40,6 +43,7 @@
     untrack(() => {
       if (currentId !== draftPropertyId) {
         generation += 1;
+        iconRequest += 1;
         draftPropertyId = currentId;
         canonical = currentName;
         draft = currentName;
@@ -76,7 +80,7 @@
         canonical = next;
       }
     } catch (caught: unknown) {
-      if (current === generation) error = t("collections.property.renameFailed", caught instanceof Error ? caught.message : String(caught));
+      if (current === generation) error = userErrorMessage(caught, t("collections.property.renameFailed"));
     } finally {
       if (current === generation) saving = false;
     }
@@ -85,11 +89,12 @@
   /** Save a chosen icon, showing a rejection in the field's message area. */
   async function changeIcon(next: string | null): Promise<void> {
     if (!onIconChange || next === icon) return;
+    const request = ++iconRequest;
     iconError = null;
     try {
       await onIconChange(next);
     } catch (caught: unknown) {
-      iconError = t("collections.property.iconFailed", caught instanceof Error ? caught.message : String(caught));
+      if (request === iconRequest) iconError = userErrorMessage(caught, t("collections.property.iconFailed"));
     }
   }
 </script>

@@ -17,7 +17,7 @@ function mutation(changed: Partial<ProjectsSnapshot>): ProjectMutation {
   return {
     changed: {
       groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-      checklistItems: [], tags: [], taskTagLinks: [], customFields: [], customFieldOptions: [],
+      checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
       customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
       taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
       ...changed,
@@ -81,6 +81,15 @@ describe("projectMutationChangeKeys", () => {
     const views = [{ projectId: "c" }] as ProjectView[];
 
     expect(projectMutationChangeKeys(mutation({ tasks, views }), ["selected"]).sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("names a deleted project so other windows drop its loaded rows", () => {
+    const deleted: ProjectMutation = {
+      ...mutation({}),
+      removals: [{ kind: "project", id: "gone" }, { kind: "status", id: "status-a" }],
+    };
+
+    expect(projectMutationChangeKeys(deleted, ["selected"])).toEqual(["gone"]);
   });
 
   it("falls back to the projects the window shows for row-less commits such as removals", () => {

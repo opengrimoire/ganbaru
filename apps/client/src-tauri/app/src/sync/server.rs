@@ -54,19 +54,19 @@ use tauri::State;
     )
 )]
 pub enum SyncServerError {
-    /// The user did not confirm that the server cryptography has had no external review.
-    Unacknowledged,
     /// The text is not a server setup code.
     InvalidCode,
     /// The anchor server refused the setup secret, which is wrong, used, or expired.
     SetupRefused,
+    /// No address of the anchor server accepted a connection.
+    Unreachable,
     /// The anchor server speaks an older protocol than this device.
     ServerNeedsUpdate,
     /// The anchor server speaks a newer protocol than this device.
     DeviceNeedsUpdate,
     /// The server anchors the vault, so another device takes the anchor before it goes.
     ServerIsAnchor,
-    /// The active vault has not joined a sync space.
+    /// The active vault has no sync space, and could not found one in time.
     NotSyncing,
     /// This device does not hold a live admin key of the space.
     NotAdmin,
@@ -98,6 +98,11 @@ impl From<AnchorSetupError> for SyncServerError {
             AnchorSetupError::ServerNeedsUpdate => Self::ServerNeedsUpdate,
             AnchorSetupError::DeviceNeedsUpdate => Self::DeviceNeedsUpdate,
             AnchorSetupError::Refused => Self::SetupRefused,
+            AnchorSetupError::NoVault => String::from("the server runs no vault yet").into(),
+            AnchorSetupError::Unreachable(detail) => {
+                eprintln!("sync server: could not reach the server: {detail}");
+                Self::Unreachable
+            }
             AnchorSetupError::Other(detail) => detail.into(),
         }
     }
@@ -249,10 +254,10 @@ pub(super) async fn admin_context<R: Runtime>(
     }
     let keys = AppHost::of(app).key_store()?;
     let admin_vault = vault_id.clone();
-    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault))
+    let space = space_id(app).await?;
+    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault, &space))
         .await?
         .ok_or(SyncServerError::NotAdmin)?;
-    let space = space_id(app).await?;
     Ok((view, AdminContext { space, admin }))
 }
 
@@ -303,24 +308,70 @@ async fn newest_space_key<R: Runtime>(
 }
 
 /// On a live admin desktop, adds the server a pasted setup code names to the active vault.
-/// `acknowledged_unreviewed` confirms the user accepted that the server cryptography has had no
-/// external review. `take_anchor` asks an anchor server to take the anchor once it can; a relay
-/// ignores it.
+/// `take_anchor` asks an anchor server to take the anchor once it can; a relay ignores it.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn sync_add_server<R: Runtime>(
     app: AppHandle<R>,
     runtime: State<'_, SyncRuntime>,
     code: String,
-    acknowledged_unreviewed: bool,
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
-    if !acknowledged_unreviewed {
-        return Err(SyncServerError::Unacknowledged);
-    }
-    match parse_setup_code(&code)? {
+    let code = parse_setup_code(&code)?;
+    let founded = ensure_sync_space(&app, &runtime).await?;
+    let added = match code {
         SetupCode::Relay(code) => add_relay(&app, &runtime, code).await,
         SetupCode::Anchor(code) => add_anchor_server(&app, &runtime, &code, take_anchor).await,
+    };
+    if added.is_err()
+        && let Some(marker) = founded
+    {
+        // The space stays founded; without its server this desktop stops syncing again.
+        if let Err(error) = std::fs::remove_file(&marker) {
+            eprintln!("sync: remove the server sync marker: {error}");
+        }
+    }
+    added
+}
+
+/// How long adding a server waits for a desktop that syncs with nothing yet to found its space.
+#[cfg(desktop)]
+const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+#[cfg(desktop)]
+const FOUNDING_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Lets a desktop that is linked to nothing add a server: marks the active vault as syncing
+/// through a server and waits for the service to found its space, as the first link would.
+/// Returns the marker it wrote, so a failed add can remove it, or `None` when the vault already
+/// had a space.
+#[cfg(desktop)]
+async fn ensure_sync_space<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<Option<std::path::PathBuf>, SyncServerError> {
+    if authorization(app).await?.is_some() {
+        return Ok(None);
+    }
+    let host = AppHost::of(app);
+    let files = host.sync_files(&host.active_vault_id()?)?;
+    let marker = files.server_sync_path();
+    let wrote = !marker.exists();
+    if wrote {
+        blocking(move || files.mark_server_sync()).await?;
+    }
+    let deadline = tokio::time::Instant::now() + FOUNDING_WAIT;
+    loop {
+        runtime.sync_now();
+        tokio::time::sleep(FOUNDING_POLL).await;
+        if authorization(app).await?.is_some() {
+            return Ok(wrote.then_some(marker));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            if wrote && let Err(error) = std::fs::remove_file(&marker) {
+                eprintln!("sync: remove the server sync marker: {error}");
+            }
+            return Err(SyncServerError::NotSyncing);
+        }
     }
 }
 
@@ -530,6 +581,10 @@ mod tests {
         assert_eq!(
             SyncServerError::from(AnchorSetupError::Refused),
             SyncServerError::SetupRefused
+        );
+        assert_eq!(
+            SyncServerError::from(AnchorSetupError::Unreachable("timed out".to_string())),
+            SyncServerError::Unreachable
         );
         assert_eq!(
             SyncServerError::from(AnchorSetupError::Other("reset".to_string())),

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ganbaru_sync_contracts::{CryptoError, OperationError, WriterId};
+use ganbaru_sync_contracts::{CryptoError, OperationError, TableId, WriterId};
 
 /// An engine failure. Store refusals and held operations are outcomes, not errors.
 #[derive(Debug)]
@@ -64,9 +64,20 @@ pub enum SyncError {
     AuthorizationStorageFull,
     /// A request names a row, group, or table the engine cannot act on.
     InvalidRequest(&'static str),
+    /// A share would move rows into a shared space that its baseline may not restate, each
+    /// named with its reason, see [`crate::Engine::check_shareable`].
+    Unrestatable(Vec<crate::seal::baseline::UnrestatableRow>),
     /// A replicated row of the named table still holds a `pending:` placeholder key, which a
     /// domain must replace with its final key before the transaction that inserted it commits.
     PendingKey(&'static str),
+    /// A seal reached a change whose row does not live in the sealed space by its recorded
+    /// home and scope roots, so nothing was sealed.
+    SealFirewall {
+        /// Table of the row.
+        table: TableId,
+        /// Key of the row.
+        row_key: String,
+    },
     /// A peer lacks operations of `writer` whose bodies compaction dropped, up to `seq`, so it
     /// must bootstrap from a snapshot.
     Compacted {
@@ -84,6 +95,8 @@ pub enum SyncError {
         /// What the hook reported.
         error: crate::hooks::HookError,
     },
+    /// A checkpoint was not built or imported.
+    Checkpoint(crate::checkpoint::CheckpointRefusal),
     /// A test failpoint aborted the transaction.
     #[cfg(test)]
     Failpoint(&'static str),
@@ -138,6 +151,22 @@ impl fmt::Display for SyncError {
                 "authorization storage is full; sync stores only recovery and contest records",
             ),
             Self::InvalidRequest(detail) => write!(formatter, "invalid sync request: {detail}"),
+            Self::Unrestatable(rows) => {
+                formatter.write_str("a share would move rows its baseline may not restate:")?;
+                for row in rows {
+                    write!(
+                        formatter,
+                        " row {} of table {} ({})",
+                        row.row_key, row.table.0, row.reason
+                    )?;
+                }
+                Ok(())
+            }
+            Self::SealFirewall { table, row_key } => write!(
+                formatter,
+                "a seal reached row {row_key} of table {} outside the sealed space",
+                table.0
+            ),
             Self::PendingKey(table) => write!(
                 formatter,
                 "a replicated row of {table} still holds a pending placeholder key"
@@ -151,6 +180,7 @@ impl fmt::Display for SyncError {
             Self::Hook { table, error } => {
                 write!(formatter, "materialize hook of {table}: {error}")
             }
+            Self::Checkpoint(refusal) => write!(formatter, "{refusal}"),
             #[cfg(test)]
             Self::Failpoint(name) => write!(formatter, "failpoint {name}"),
         }

@@ -11,21 +11,25 @@
   } from "$lib/api/sync";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
+  import { SERVER_GUIDE_URL, syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
+  import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
   let {
     buttonClass,
     canManage,
+    onAdded,
   }: {
     buttonClass: string;
     /** Whether this live admin desktop may add or remove the server. */
     canManage: boolean;
+    /** Runs after a server was added, so a desktop that synced with nothing can show sync. */
+    onAdded?: () => void;
   } = $props();
 
-  /** The setup guide for a self-hosted server; each mode links to its own section. */
-  const SERVER_GUIDE_URL = "https://github.com/opengrimoire/ganbaru/blob/main/docs/platforms/server/README.md";
+  /** The self-hosted server guide, which also explains syncing devices in different places. */
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
 
@@ -33,60 +37,61 @@
   let server = $state<SyncServerView | null>(null);
   let loading = $state(true);
   let loadFailed = $state(false);
-  let busy = $state(false);
+  let actions = $state<SyncActionState<"server">>(IDLE_SYNC_ACTIONS);
+  const actionAccess: SyncActionAccess<"server"> = { read: () => actions, write: (next) => { actions = next; } };
+  const busy = $derived(actions.running.length > 0);
   let code = $state("");
-  let acknowledged = $state(false);
   let takeAnchor = $state(true);
   /** Whether an anchor server is being added and the form stays up to repeat it with the same code. */
   let resuming = $state(false);
-  let message = $state("");
-  let failed = $state(false);
   let removeConfirming = $state(false);
 
   const lines = $derived(server ? syncServerLines(t, server) : []);
   const isAnchorCode = $derived(code.trim().startsWith(ANCHOR_CODE_PREFIX));
 
-  /** Loads the server the vault names and probes a relay; a probe failure is part of the view. */
+  /** Counts status reads, so only the newest one settles the view and ends the loading state. */
+  let statusReads = 0;
+
+  /**
+   * Loads the server the vault names and probes a relay; a probe failure is part of the view. A refresh after an add
+   * or removal can overlap another, and an older read never replaces a newer one.
+   */
   async function refresh(): Promise<void> {
+    const read = ++statusReads;
     loading = true;
     try {
-      server = await getSyncServerStatus();
+      const next = await getSyncServerStatus();
+      if (read !== statusReads) return;
+      server = next;
       loadFailed = false;
     } catch (cause: unknown) {
       console.warn("sync server status could not be loaded", cause);
-      loadFailed = true;
+      if (read === statusReads) loadFailed = true;
     } finally {
-      loading = false;
+      if (read === statusReads) loading = false;
     }
   }
 
-  function showError(cause: unknown): void {
+  /** The message for a failed server change, which it also logs. */
+  function errorMessage(cause: unknown): string {
     console.warn("sync server change failed", cause);
-    failed = true;
-    message = cause instanceof SyncServerError ? syncServerErrorLabel(t, cause) : t("sync.server.errors.failed");
+    return cause instanceof SyncServerError ? syncServerErrorLabel(t, cause) : t("sync.server.errors.failed");
   }
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const entered = code.trim();
-    if (busy || entered.length === 0 || !acknowledged) return;
-    busy = true;
-    message = "";
-    failed = false;
-    try {
-      const step = await addSyncServer(entered, acknowledged, isAnchorCode && takeAnchor);
+    if (entered.length === 0) return;
+    await runSyncAction(actionAccess, "server", async () => {
+      const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
       resuming = step === "waitingForAnchor";
       if (!resuming) {
         code = "";
-        acknowledged = false;
       }
-      message = addedMessage(step);
       await refresh();
-    } catch (cause: unknown) {
-      showError(cause);
-    } finally {
-      busy = false;
-    }
+      onAdded?.();
+      return step;
+    }, { success: addedMessage, failure: errorMessage, exclusive: true });
   }
 
   function addedMessage(step: SyncServerAddStep): string {
@@ -102,19 +107,11 @@
 
   async function remove(): Promise<void> {
     removeConfirming = false;
-    if (busy) return;
-    busy = true;
-    message = "";
-    failed = false;
-    try {
+    await runSyncAction(actionAccess, "server", async () => {
       const removal = await removeSyncServer();
-      message = removedMessage(removal);
       await refresh();
-    } catch (cause: unknown) {
-      showError(cause);
-    } finally {
-      busy = false;
-    }
+      return removal;
+    }, { success: removedMessage, failure: errorMessage, exclusive: true });
   }
 
   async function openGuide(url: string): Promise<void> {
@@ -165,9 +162,10 @@
     {#if canManage}
       <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={(event) => void add(event)}>
         <label class="text-[0.8rem] text-muted-foreground" for="sync-server-code">{t("sync.server.codeLabel")}</label>
-        <input
+        <MaskedCodeInput
           id="sync-server-code"
-          class="field h-9 w-full px-3 font-mono text-sm"
+          class="field w-full px-3 font-mono text-sm"
+          clearLabel={t("common.clearCode")}
           dir="ltr"
           autocomplete="off"
           autocapitalize="off"
@@ -176,10 +174,6 @@
           bind:value={code}
           disabled={busy}
         />
-        <label class="flex min-w-0 items-start gap-2 text-[0.8rem] leading-5 text-foreground">
-          <Checkbox class="mt-0.5" bind:checked={acknowledged} disabled={busy} />
-          <span class="min-w-0">{isAnchorCode ? t("sync.server.unreviewedAnchor") : t("sync.server.unreviewed")}</span>
-        </label>
         {#if isAnchorCode}
           <p class="text-[0.8rem] leading-5 text-foreground">{t("sync.server.anchorReadable")}</p>
           <label class="flex min-w-0 items-start gap-2 text-[0.8rem] leading-5 text-foreground">
@@ -188,7 +182,7 @@
           </label>
         {/if}
         <div class="flex flex-wrap gap-2">
-          <button type="submit" class={buttonClass} disabled={busy || !acknowledged || code.trim().length === 0}>
+          <button type="submit" class={buttonClass} disabled={busy || code.trim().length === 0}>
             {busy ? t("sync.server.adding") : t("sync.server.add")}
           </button>
         </div>
@@ -199,20 +193,18 @@
   {/if}
 
   <div class="flex flex-wrap gap-x-4 gap-y-1 px-1">
-    <button type="button" class="text-[0.8rem] text-muted-foreground underline underline-offset-2" onclick={() => void openGuide(`${SERVER_GUIDE_URL}#relay-mode`)}>
-      {t("sync.server.guide")}
+    <button type="button" class="text-[0.8rem] text-muted-foreground underline underline-offset-2" onclick={() => void openGuide(`${SERVER_GUIDE_URL}#do-you-need-a-server`)}>
+      {t("sync.server.placesGuide")}
     </button>
-    <button type="button" class="text-[0.8rem] text-muted-foreground underline underline-offset-2" onclick={() => void openGuide(`${SERVER_GUIDE_URL}#anchor-mode`)}>
-      {t("sync.server.anchorGuide")}
+    <button type="button" class="text-[0.8rem] text-muted-foreground underline underline-offset-2" onclick={() => void openGuide(`${SERVER_GUIDE_URL}#anchor-or-relay`)}>
+      {t("sync.server.guide")}
     </button>
   </div>
 
-  {#if message}
-    {#if failed}
-      <Notice class="px-1 text-[0.8rem] leading-5" {message} copy={false} />
-    {:else}
-      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{message}</p>
-    {/if}
+  {#if actions.feedback.kind === "failed"}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+  {:else if actions.feedback.kind === "done"}
+    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
   {/if}
 </div>
 

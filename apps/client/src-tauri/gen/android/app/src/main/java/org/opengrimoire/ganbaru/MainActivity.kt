@@ -1,5 +1,6 @@
 package org.opengrimoire.ganbaru
 
+import android.animation.ValueAnimator
 import android.app.UiModeManager
 import android.content.Context
 import android.database.ContentObserver
@@ -11,7 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -34,8 +35,8 @@ private const val APPEARANCE_PREFERENCES_NAME = "ganbaru_appearance"
 private const val WINDOW_BACKGROUND_KEY = "window_background"
 private const val NIGHT_MODE_KEY = "night_mode"
 
-/** Content background of the default dark theme, painted until the page reports the active theme. */
-private const val DEFAULT_WINDOW_BACKGROUND = 0xFF27282A.toInt()
+/** Content canvas (`--cal-bg`) of the default dark theme, painted until the page reports the active theme. */
+private const val DEFAULT_WINDOW_BACKGROUND = 0xFF1F2023.toInt()
 
 private class AndroidInsetsBridge(displayDensity: Float) {
   private val density = displayDensity.takeIf { it.isFinite() && it > 0f } ?: 1f
@@ -59,7 +60,10 @@ private class AndroidInsetsBridge(displayDensity: Float) {
   fun systemBars(): String = listOf(top, right, bottom, left)
     .joinToString(",") { value -> toCssPixels(value).toString() }
 
-  /** Height of the soft keyboard below the WebView, in CSS pixels, or zero while it is hidden. */
+  /**
+   * Height the soft keyboard covers from the bottom edge of the WebView, navigation bar included, in CSS pixels, or
+   * zero while it is hidden. It changes on every frame while the keyboard slides on Android 11 and later.
+   */
   @JavascriptInterface
   @Synchronized
   fun keyboard(): String = toCssPixels(keyboard).toString()
@@ -67,22 +71,26 @@ private class AndroidInsetsBridge(displayDensity: Float) {
   private fun toCssPixels(value: Int): Int = (value / density).roundToInt()
 }
 
+/** Duration of the slide played when the system reports a keyboard change without animating it, in milliseconds. */
+private const val KEYBOARD_FALLBACK_DURATION_MS = 250L
+
 /**
- * Keeps the WebView above the soft keyboard. The activity draws edge to edge, so the system does not resize the
- * WebView for the keyboard; the bottom margin does instead, which lets the page shrink and the browser keep the
- * focused field visible. While the keyboard slides in on Android 11 and later, the WebView keeps its size until the
- * animation ends so no empty band shows above the moving keyboard; it grows back as soon as the keyboard starts
- * hiding, under the keyboard.
+ * Follows the soft keyboard without resizing the WebView. The activity draws edge to edge, so the keyboard slides over
+ * the page, and the page lifts the surface holding the focused field by the reported height. The height follows every
+ * frame of the system keyboard animation on Android 11 and later; when the system reports a change without animating
+ * it, the tracker plays a short slide of its own, so the page always moves with the keyboard instead of jumping.
  */
-private class KeyboardResizer(private val webView: WebView) {
-  private var appliedBottom = 0
-  private var pendingBottom: Int? = null
+private class KeyboardTracker(private val webView: WebView, private val onChanged: (height: Int) -> Unit) {
+  private var height = 0
+  private var settledHeight = 0
   private var keyboardAnimating = false
+  private var fallback: ValueAnimator? = null
 
+  /** Current keyboard height over the bottom edge of the WebView, in device pixels. */
   val bottom: Int
-    get() = appliedBottom
+    get() = height
 
-  fun attach(onApplied: () -> Unit) {
+  fun attach() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
     ViewCompat.setWindowInsetsAnimationCallback(
       webView,
@@ -90,45 +98,58 @@ private class KeyboardResizer(private val webView: WebView) {
         WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE,
       ) {
         override fun onPrepare(animation: WindowInsetsAnimationCompat) {
-          if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) keyboardAnimating = true
+          if (animation.typeMask and WindowInsetsCompat.Type.ime() == 0) return
+          keyboardAnimating = true
+          fallback?.cancel()
         }
 
         override fun onProgress(
           insets: WindowInsetsCompat,
           runningAnimations: MutableList<WindowInsetsAnimationCompat>,
-        ): WindowInsetsCompat = insets
+        ): WindowInsetsCompat {
+          val keyboardMoving = runningAnimations.any { it.typeMask and WindowInsetsCompat.Type.ime() != 0 }
+          if (keyboardMoving) set(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+          return withoutKeyboard(insets)
+        }
 
         override fun onEnd(animation: WindowInsetsAnimationCompat) {
           if (animation.typeMask and WindowInsetsCompat.Type.ime() == 0) return
           keyboardAnimating = false
-          val pending = pendingBottom ?: return
-          pendingBottom = null
-          apply(pending)
-          onApplied()
+          set(settledHeight)
         }
       },
     )
   }
 
-  /** Resize for the keyboard height [keyboardBottom], and report whether the WebView changed size now. */
-  fun update(keyboardBottom: Int): Boolean {
-    if (keyboardAnimating && keyboardBottom > appliedBottom) {
-      pendingBottom = keyboardBottom
-      return false
+  /**
+   * Records [keyboardBottom], the height the keyboard settles at. While the system animates the keyboard, its frames
+   * report the height instead; otherwise the height slides to [keyboardBottom].
+   */
+  fun update(keyboardBottom: Int) {
+    settledHeight = keyboardBottom
+    if (keyboardAnimating || keyboardBottom == height) return
+    fallback?.cancel()
+    fallback = ValueAnimator.ofInt(height, keyboardBottom).apply {
+      duration = KEYBOARD_FALLBACK_DURATION_MS
+      interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+      addUpdateListener { animator -> set(animator.animatedValue as Int) }
+      start()
     }
-    pendingBottom = null
-    return apply(keyboardBottom)
   }
 
-  private fun apply(keyboardBottom: Int): Boolean {
-    if (keyboardBottom == appliedBottom) return false
-    val params = webView.layoutParams as? ViewGroup.MarginLayoutParams ?: return false
-    appliedBottom = keyboardBottom
-    params.bottomMargin = keyboardBottom
-    webView.layoutParams = params
-    return true
+  private fun set(value: Int) {
+    if (value == height) return
+    height = value
+    onChanged(value)
   }
 }
+
+/**
+ * Returns [insets] with the keyboard zeroed. The page follows the keyboard through the insets bridge, so the WebView
+ * must not also shrink its visual viewport, which it does at once to the final keyboard height.
+ */
+private fun withoutKeyboard(insets: WindowInsetsCompat): WindowInsetsCompat =
+  WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
 
 private class AndroidAppearanceBridge(private val activity: MainActivity) {
   @JavascriptInterface
@@ -290,15 +311,12 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(androidInsetsBridge, ANDROID_INSETS_BRIDGE_NAME)
     webView.addJavascriptInterface(androidAppearanceBridge, ANDROID_APPEARANCE_BRIDGE_NAME)
     webView.addJavascriptInterface(androidMediaVolumeBridge, ANDROID_MEDIA_VOLUME_BRIDGE_NAME)
-    val keyboardResizer = KeyboardResizer(webView)
     var systemBars = Insets.NONE
-    fun publishInsets() {
-      // The keyboard covers the navigation bar, so the WebView keeps only the part of it the keyboard leaves visible.
-      val keyboard = keyboardResizer.bottom
+    fun publishInsets(keyboard: Int) {
       androidInsetsBridge.update(
         top = systemBars.top,
         right = systemBars.right,
-        bottom = (systemBars.bottom - keyboard).coerceAtLeast(0),
+        bottom = systemBars.bottom,
         left = systemBars.left,
         keyboard = keyboard,
       )
@@ -307,7 +325,8 @@ class MainActivity : TauriActivity() {
         null,
       )
     }
-    keyboardResizer.attach(::publishInsets)
+    val keyboardTracker = KeyboardTracker(webView, ::publishInsets)
+    keyboardTracker.attach()
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, windowInsets ->
       systemBars = windowInsets.getInsets(
         WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -318,9 +337,9 @@ class MainActivity : TauriActivity() {
       } else {
         0
       }
-      keyboardResizer.update(keyboardBottom)
-      publishInsets()
-      windowInsets
+      keyboardTracker.update(keyboardBottom)
+      publishInsets(keyboardTracker.bottom)
+      withoutKeyboard(windowInsets)
     }
     ViewCompat.requestApplyInsets(webView)
   }

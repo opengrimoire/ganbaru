@@ -18,6 +18,7 @@
   import { getEventColor } from "$lib/calendar/utils";
   import { contrastRatio } from "$lib/color/math";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
   import {
     inspectManagedImageFile,
     MANAGED_ICON_IMAGE_MAX_BYTES,
@@ -81,6 +82,7 @@
   import { resolveAppTokens, resolveCalendarTokens } from "$lib/themes";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
   import {
     ensureConfigLoaded,
     getConfigKey,
@@ -115,11 +117,13 @@
     showEmoji = true,
     showUpload = true,
     showRemove = true,
+    showCustomEmoji = true,
     showIconColor = true,
     nested = false,
     initiallyOpen = false,
     panelAlign = "end",
     panelAnchor = null,
+    onOpenChange,
     class: className = "",
   }: {
     value: string;
@@ -131,6 +135,8 @@
     showEmoji?: boolean;
     showUpload?: boolean;
     showRemove?: boolean;
+    /** Offer the custom emoji and their recents; off where a value must be a native emoji, such as message text. */
+    showCustomEmoji?: boolean;
     /** Offer an icon color; without it, icons keep the automatic color and the saved default color is ignored. */
     showIconColor?: boolean;
     /** Keep the panels inside the nearest floating root, so the menu or panel that hosts the picker treats them as its own. */
@@ -139,6 +145,8 @@
     panelAlign?: "start" | "end";
     /** Stable panel anchor when the action that opened the picker is removed. */
     panelAnchor?: HTMLElement | null;
+    /** Reports when the picker panel opens or closes, such as for a host that keeps its controls shown meanwhile. */
+    onOpenChange?: (open: boolean) => void;
     class?: string;
   } = $props();
 
@@ -178,6 +186,9 @@
   const gridGroupGapHeight = 12;
 
   let open = $state(false);
+  $effect(() => {
+    onOpenChange?.(open);
+  });
   let activeTab = $state<IconPickerTab>("icons");
   let pickerInteractionSource: PickerInteractionSource = "pointer";
   let triggerElement = $state<HTMLElement | undefined>();
@@ -207,7 +218,10 @@
   let uploadPreviewUrl = $state<string | null>(null);
   let uploadPreviewRequestId = 0;
   let uploadError = $state<string | null>(null);
+  /** One upload at a time across picking, pasting, and fetching, so the first to settle cannot clear another's progress. */
   let uploading = $state(false);
+  /** Counts picker closes, so an upload that settles after a close neither shows its failure in nor closes the reopened picker. */
+  let pickerSession = 0;
   let iconColor = $state<IconPickerColor>("default");
   let emojiSkinTone = $state<ProjectEmojiSkinTone>("default");
   let emojiCategory = $state<ProjectEmojiCategoryId | "all">("all");
@@ -262,10 +276,10 @@
     return projectIconDisplayLabel(parsedValue);
   });
   const emojiRecentValues = $derived(
-    projectIconEmojiRecentValues(recentValues),
+    projectIconEmojiRecentValues(recentValues).filter((recent) => showCustomEmoji || parseProjectIcon(recent).kind === "emoji"),
   );
   const lucideRecentValues = $derived(projectIconLucideRecentValues(recentValues));
-  const visibleCustomEmojis = $derived(iconPickerVisibleCustomEmojis(projects.customEmojis, emojiQuery));
+  const visibleCustomEmojis = $derived(showCustomEmoji ? iconPickerVisibleCustomEmojis(projects.customEmojis, emojiQuery) : []);
   const visibleEmojiCategories = $derived(
     iconPickerVisibleEmojiCategories(t("projects.iconPicker.symbolsAndFlags")),
   );
@@ -478,14 +492,7 @@
   }
 
   function viewportBoundaryRect(): IconPickerRect {
-    return {
-      top: 0,
-      right: window.innerWidth,
-      bottom: window.innerHeight,
-      left: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    };
+    return safeViewportRect();
   }
 
   function panelBoundaryRect(trigger: HTMLElement): IconPickerRect {
@@ -648,6 +655,7 @@
     iconColorPanelOpen = false;
     iconCategoryMenuOpen = false;
     iconColorChoice = null;
+    pickerSession += 1;
     uploadError = null;
     customEmojiError = null;
     if (source === "keyboard") {
@@ -766,34 +774,34 @@
     if (!inspection.ok) {
       const { issue } = inspection;
       if (issue === "unsupported-type") {
-        return Promise.reject(new Error(t("projects.iconPicker.uploadUnsupportedType")));
+        return Promise.reject(new LocalizedError(t("projects.iconPicker.uploadUnsupportedType")));
       }
       if (issue === "too-large") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "projects.iconPicker.uploadTooLarge",
           MANAGED_ICON_IMAGE_MAX_MEGABYTES,
         )));
       }
       if (issue === "invalid-image") {
-        return Promise.reject(new Error(t("projects.iconPicker.uploadInvalidImage")));
+        return Promise.reject(new LocalizedError(t("projects.iconPicker.uploadInvalidImage")));
       }
       if (issue === "dimensions-too-large") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "projects.iconPicker.uploadDimensionsTooLarge",
           MANAGED_IMAGE_MAX_DIMENSION_PIXELS,
         )));
       }
       if (issue === "too-many-pixels") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "projects.iconPicker.uploadPixelCountTooLarge",
           MANAGED_IMAGE_MAX_MEGAPIXELS,
         )));
       }
-      return Promise.reject(new Error(t("projects.iconPicker.uploadFailed")));
+      return Promise.reject(new LocalizedError(t("projects.iconPicker.uploadFailed")));
     }
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error(t("projects.iconPicker.uploadFailed")));
+      reader.onerror = () => reject(new LocalizedError(t("projects.iconPicker.uploadFailed")));
       reader.onload = () => {
         if (typeof reader.result === "string") {
           const dataUrl = normalizeManagedImageDataUrl(
@@ -804,9 +812,9 @@
             resolve(dataUrl);
             return;
           }
-          reject(new Error(t("projects.iconPicker.uploadFailed")));
+          reject(new LocalizedError(t("projects.iconPicker.uploadFailed")));
         } else {
-          reject(new Error(t("projects.iconPicker.uploadFailed")));
+          reject(new LocalizedError(t("projects.iconPicker.uploadFailed")));
         }
       };
       reader.readAsDataURL(file);
@@ -826,10 +834,12 @@
   }
 
   async function chooseUploadFile(): Promise<void> {
+    if (uploading) return;
     if (!nativeFilePickerAvailable) {
       uploadFileInput?.click();
       return;
     }
+    const session = pickerSession;
     uploading = true;
     uploadError = null;
     try {
@@ -838,12 +848,12 @@
         : await pickProjectIconImageFile();
       if (asset && uploadAdapter?.selectPickedAssetImmediately) {
         await uploadAdapter.selectAsset(asset);
-        closePicker(pickerInteractionSource);
+        if (session === pickerSession) closePicker(pickerInteractionSource);
       } else {
         uploadDraft = asset;
       }
     } catch (error) {
-      uploadError = error instanceof Error ? error.message : String(error);
+      if (session === pickerSession) uploadError = userErrorMessage(error, t("projects.iconPicker.uploadSaveFailed"));
     } finally {
       uploading = false;
       await refreshPanelPlacement();
@@ -851,18 +861,20 @@
   }
 
   async function saveUploadFile(file: File): Promise<void> {
+    if (uploading) return;
+    const session = pickerSession;
     uploading = true;
     uploadError = null;
     try {
       const asset = await saveFileAsUploadAsset(file);
       if (uploadAdapter?.selectPickedAssetImmediately) {
         await uploadAdapter.selectAsset(asset);
-        closePicker(pickerInteractionSource);
+        if (session === pickerSession) closePicker(pickerInteractionSource);
       } else {
         uploadDraft = asset;
       }
     } catch (error) {
-      uploadError = error instanceof Error ? error.message : String(error);
+      if (session === pickerSession) uploadError = userErrorMessage(error, t("projects.iconPicker.uploadSaveFailed"));
     } finally {
       uploading = false;
       await refreshPanelPlacement();
@@ -879,21 +891,24 @@
 
   async function downloadUploadUrl(): Promise<void> {
     const url = uploadUrl.trim();
-    if (!url) return;
+    if (!url || uploading) return;
+    const session = pickerSession;
     uploading = true;
     uploadError = null;
     try {
       if (uploadAdapter?.selectExternalUrl) {
         await uploadAdapter.selectExternalUrl(url);
-        uploadUrl = "";
-        closePicker(pickerInteractionSource);
+        if (session === pickerSession) {
+          uploadUrl = "";
+          closePicker(pickerInteractionSource);
+        }
       } else {
         uploadDraft = uploadAdapter?.downloadImageUrl
           ? await uploadAdapter.downloadImageUrl(url)
           : await downloadProjectIconImageUrl(url);
       }
     } catch (error) {
-      uploadError = error instanceof Error ? error.message : String(error);
+      if (session === pickerSession) uploadError = userErrorMessage(error, t("projects.iconPicker.downloadFailed"));
     } finally {
       uploading = false;
       await refreshPanelPlacement();
@@ -928,7 +943,7 @@
     try {
       customEmojiDraft = await pickProjectIconImageFile();
     } catch (error) {
-      customEmojiError = error instanceof Error ? error.message : String(error);
+      customEmojiError = userErrorMessage(error, t("projects.iconPicker.uploadSaveFailed"));
     }
   }
 
@@ -937,7 +952,7 @@
     try {
       customEmojiDraft = await saveFileAsProjectIcon(file);
     } catch (error) {
-      customEmojiError = error instanceof Error ? error.message : String(error);
+      customEmojiError = userErrorMessage(error, t("projects.iconPicker.uploadSaveFailed"));
     }
   }
 
@@ -972,7 +987,7 @@
       customEmojiDraft = null;
       customEmojiPanelOpen = false;
     } catch (error) {
-      customEmojiError = error instanceof Error ? error.message : String(error);
+      customEmojiError = userErrorMessage(error, t("projects.iconPicker.customEmojiSaveFailed"));
     } finally {
       customEmojiSaving = false;
     }
@@ -1139,7 +1154,7 @@
     bind:this={triggerElement}
     type="button"
     class={cn(
-      "flex h-8 min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground hover:bg-accent/60",
+      "flex h-8 min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground hover:bg-accent/60 dark:bg-transparent",
       className,
     )}
     aria-label={ariaLabel}
@@ -1250,7 +1265,7 @@
               bind:skinTonePanelOpen
               bind:iconColorPanelOpen
               bind:customEmojiPanelOpen
-              allowCustomEmojiCreate={showUpload}
+              allowCustomEmojiCreate={showUpload && showCustomEmoji}
               {gridScrollable}
               {gridCanScrollUp}
               {gridCanScrollDown}

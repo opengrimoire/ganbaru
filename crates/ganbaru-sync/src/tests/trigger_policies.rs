@@ -447,19 +447,16 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
         "calendar_event_archive_import_objects_sync_key_update",
         SYNC_KEY,
     ),
-    (
-        "chat_access_profile_builtin_protected",
-        TriggerClass::Net("a forged change can edit a built-in profile"),
-    ),
-    ("chat_access_profile_builtin_revision_protected", CROSS_ROW),
-    (
-        "chat_access_profile_revision_immutable_delete",
-        IMMUTABLE_ROW,
-    ),
-    (
-        "chat_access_profile_revision_immutable_update",
-        IMMUTABLE_ROW,
-    ),
+    ("collab_placements_order_key_insert", ORDER_KEY),
+    ("collab_placements_order_key_update", ORDER_KEY),
+    ("collab_space_members_sync_key_insert", SYNC_KEY),
+    ("collab_space_members_sync_key_update", SYNC_KEY),
+    ("collab_space_agents_sync_key_insert", SYNC_KEY),
+    ("collab_space_agents_sync_key_update", SYNC_KEY),
+    ("collab_agent_grants_sync_key_insert", SYNC_KEY),
+    ("collab_agent_grants_sync_key_update", SYNC_KEY),
+    ("collab_scope_context_sync_key_insert", SYNC_KEY),
+    ("collab_scope_context_sync_key_update", SYNC_KEY),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
     (
         "chat_communication_message_revision_immutable_update",
@@ -468,15 +465,21 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("chat_conversation_items_reply_thread_insert", CROSS_ROW),
     (
         "chat_participants_local_user_identity",
-        TriggerClass::Stateless("the participant row rule binds the local user to its key"),
+        TriggerClass::Stateless(
+            "the participant row rule binds the local user to the id derived from its person key",
+        ),
     ),
     (
-        "chat_teammate_channel_membership_identity_insert",
-        TriggerClass::MergeState("the membership cascades from its teammate"),
+        "chat_agent_channel_membership_identity_insert",
+        TriggerClass::MergeState("the membership cascades from its agent"),
     ),
-    ("chat_teammate_policy_identity_insert", CROSS_ROW),
-    ("chat_teammate_policy_immutable_delete", IMMUTABLE_ROW),
-    ("chat_teammate_policy_immutable_update", IMMUTABLE_ROW),
+    ("chat_agent_policy_identity_insert", CROSS_ROW),
+    ("chat_agent_policy_immutable_delete", IMMUTABLE_ROW),
+    ("chat_agent_policy_immutable_update", IMMUTABLE_ROW),
+    (
+        "chat_work_assignment_delegation_insert",
+        TriggerClass::Net("a forged child can omit a delegation field or name itself as parent"),
+    ),
     (
         "contact_card_prevent_delete",
         TriggerClass::Net("a forged change can delete the card"),
@@ -509,6 +512,8 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("project_statuses_order_key_update", ORDER_KEY),
     ("project_tags_order_key_insert", ORDER_KEY),
     ("project_tags_order_key_update", ORDER_KEY),
+    ("project_task_assignees_sync_key_insert", SYNC_KEY),
+    ("project_task_assignees_sync_key_update", SYNC_KEY),
     ("project_task_event_links_sync_key_insert", SYNC_KEY),
     ("project_task_event_links_sync_key_update", SYNC_KEY),
     ("project_task_tag_links_sync_key_insert", SYNC_KEY),
@@ -529,8 +534,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ),
     ("projects_icon_size_insert", ICON_SIZE),
     ("projects_icon_size_update", ICON_SIZE),
-    ("projects_order_key_insert", ORDER_KEY),
-    ("projects_order_key_update", ORDER_KEY),
 ];
 
 fn aborts(sql: &str) -> bool {

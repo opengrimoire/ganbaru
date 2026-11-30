@@ -1,9 +1,9 @@
 use super::*;
 use crate::mutations::{delete_tag_with_history, delete_unused_priority, delete_unused_status};
-use crate::structure_commands::{delete_project_group, reorder_group_projects, reorder_groups};
+use crate::structure_commands::{delete_group, reorder_group_projects, reorder_groups};
 
 #[test]
-fn delete_group_cascades_projects_and_keeps_calendar_events() {
+fn delete_group_ungroups_its_projects_and_keeps_everything_they_own() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -22,8 +22,22 @@ fn delete_group_cascades_projects_and_keeps_calendar_events() {
         .await
         .unwrap();
 
-        delete_project_group(&pool, " group-a ").await.unwrap();
+        let mutation = delete_group(&pool, " group-a ".to_string()).await.unwrap();
 
+        assert!(matches!(
+            mutation.removals.as_slice(),
+            [ProjectMutationRemoval::Group { id }] if id == "group-a"
+        ));
+        let returned: Vec<(&str, Option<&str>)> = mutation
+            .projects
+            .iter()
+            .map(|project| (project.id.as_str(), project.group_id.as_deref()))
+            .collect();
+        assert_eq!(returned, [("project-a", None)]);
+        assert_eq!(
+            delete_group(&pool, "group-a".to_string()).await.err(),
+            Some("project group not found".to_string())
+        );
         let group_count: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM project_groups WHERE id = 'group-a'")
                 .fetch_one(&pool)
@@ -52,10 +66,10 @@ fn delete_group_cascades_projects_and_keeps_calendar_events() {
                 .unwrap();
 
         assert_eq!(group_count, 0);
-        assert_eq!(project_count, 0);
-        assert_eq!(task_count, 0);
-        assert_eq!(link_count, 0);
-        assert_eq!(event_project_id, None);
+        assert_eq!(project_count, 1);
+        assert_eq!(task_count, 3);
+        assert_eq!(link_count, 1);
+        assert_eq!(event_project_id.as_deref(), Some("project-a"));
     });
 }
 
@@ -123,8 +137,7 @@ fn delete_status_rejects_last_project_status() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-empty', 'group-empty', 'Project Empty', 'lucide:folder', 'a1')",
+            "INSERT INTO projects (id, name, icon) VALUES ('project-empty', 'Project Empty', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
         )
         .execute(&pool)
         .await
@@ -343,42 +356,49 @@ fn reordering_group_projects_covers_inactive_projects_of_that_group_only() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        for (id, status) in [("project-b", "hidden"), ("project-c", "archived")] {
+        for (id, status, hidden) in [("project-b", "active", 1), ("project-c", "archived", 0)] {
             sqlx::query(
-                "INSERT INTO projects (id, group_id, name, icon, order_key, status, updated_at)
-                 VALUES (?, 'group-a', ?, 'lucide:folder', 'a1', ?, '2026-01-01T00:00:00.000Z')",
+                "INSERT INTO projects (id, name, icon, status, updated_at)
+                 VALUES (?1, ?1, 'lucide:folder', ?2, '2026-01-01T00:00:00.000Z');
+                 INSERT INTO collab_placements (id, group_id, order_key, hidden)
+                 VALUES (?1, 'group-a', 'a1', ?3)",
             )
             .bind(id)
-            .bind(id)
             .bind(status)
+            .bind(hidden)
             .execute(&pool)
             .await
             .unwrap();
         }
-        let reorder = |group_id: &str, ids: &[&str]| GroupProjectReorder {
-            group_id: group_id.to_string(),
+        let reorder = |group_id: Option<&str>, ids: &[&str]| GroupProjectReorder {
+            group_id: group_id.map(str::to_string),
             project_ids: ids.iter().map(|id| id.to_string()).collect(),
         };
 
         assert!(
-            reorder_group_projects(&pool, reorder("group-a", &["project-c", "project-a"]))
+            reorder_group_projects(&pool, reorder(Some("group-a"), &["project-c", "project-a"]))
                 .await
                 .is_err()
         );
         assert!(
-            reorder_group_projects(&pool, reorder("missing", &[]))
+            reorder_group_projects(&pool, reorder(Some("missing"), &[]))
                 .await
                 .is_err()
         );
         assert!(
-            reorder_group_projects(&pool, reorder(" ", &[]))
+            reorder_group_projects(&pool, reorder(Some(" "), &[]))
+                .await
+                .is_err()
+        );
+        assert!(
+            reorder_group_projects(&pool, reorder(None, &["project-a"]))
                 .await
                 .is_err()
         );
 
         let mutation = reorder_group_projects(
             &pool,
-            reorder("group-a", &["project-c", "project-a", "project-b"]),
+            reorder(Some("group-a"), &["project-c", "project-a", "project-b"]),
         )
         .await
         .unwrap();
@@ -400,5 +420,193 @@ fn reordering_group_projects_covers_inactive_projects_of_that_group_only() {
                 .await
                 .unwrap();
         assert_eq!(updated_at, "2026-01-01T00:00:00.000Z");
+    });
+}
+
+#[test]
+fn reordering_ungrouped_projects_leaves_grouped_ones_alone() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        for (id, order_key) in [("loose-a", "a1"), ("loose-b", "a2")] {
+            sqlx::query(
+                "INSERT INTO projects (id, name, icon) VALUES (?1, ?1, 'lucide:folder');
+                 INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, NULL, ?2)",
+            )
+            .bind(id)
+            .bind(order_key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let grouped_key: String =
+            sqlx::query_scalar("SELECT order_key FROM collab_placements WHERE id = 'project-a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        let mutation = reorder_group_projects(
+            &pool,
+            GroupProjectReorder {
+                group_id: None,
+                project_ids: vec!["loose-b".to_string(), "loose-a".to_string()],
+            },
+        )
+        .await
+        .unwrap();
+
+        let returned: Vec<(&str, Option<&str>)> = mutation
+            .projects
+            .iter()
+            .map(|project| (project.id.as_str(), project.group_id.as_deref()))
+            .collect();
+        assert_eq!(returned, [("loose-b", None), ("loose-a", None)]);
+        let grouped_key_after: String =
+            sqlx::query_scalar("SELECT order_key FROM collab_placements WHERE id = 'project-a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(grouped_key_after, grouped_key);
+    });
+}
+
+async fn section_lifecycle_columns(pool: &SqlitePool) -> (Option<String>, Option<String>) {
+    sqlx::query_as("SELECT hidden_at, archived_at FROM project_sections WHERE id = 'section-a'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_section_edit_keeps_a_hidden_section_hidden() {
+    use crate::lifecycle::{Lifecycle, SectionLifecycleChange, set_section_lifecycle};
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        set_section_lifecycle(
+            &pool,
+            SectionLifecycleChange {
+                section_id: "section-a".to_string(),
+                expected: Lifecycle::Active,
+                next: Lifecycle::Hidden,
+            },
+        )
+        .await
+        .unwrap();
+        let edit: crate::models::ProjectSectionUpdate = serde_json::from_value(serde_json::json!({
+            "id": "section-a",
+            "name": "Renamed",
+            "collapsed": true,
+            "hiddenAt": null,
+            "archivedAt": null,
+        }))
+        .unwrap();
+
+        let mutation = crate::structure_commands::update_section(&pool, edit)
+            .await
+            .unwrap();
+
+        assert_eq!(mutation.sections[0].name, "Renamed");
+        let (hidden_at, archived_at) = section_lifecycle_columns(&pool).await;
+        assert!(hidden_at.is_some());
+        assert!(archived_at.is_none());
+    });
+}
+
+#[test]
+fn a_section_lifecycle_move_applies_only_from_the_expected_state() {
+    use crate::lifecycle::{Lifecycle, SectionLifecycleChange, set_section_lifecycle};
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let change = |expected, next| SectionLifecycleChange {
+            section_id: "section-a".to_string(),
+            expected,
+            next,
+        };
+
+        set_section_lifecycle(&pool, change(Lifecycle::Active, Lifecycle::Hidden))
+            .await
+            .unwrap();
+        let (hidden_at, archived_at) = section_lifecycle_columns(&pool).await;
+        assert!(hidden_at.is_some() && archived_at.is_none());
+
+        let stale =
+            set_section_lifecycle(&pool, change(Lifecycle::Active, Lifecycle::Archived)).await;
+        assert_eq!(
+            stale.err().as_deref(),
+            Some("the section lifecycle changed since it was read")
+        );
+        assert_eq!(section_lifecycle_columns(&pool).await, (hidden_at, None));
+
+        set_section_lifecycle(&pool, change(Lifecycle::Hidden, Lifecycle::Archived))
+            .await
+            .unwrap();
+        let (hidden_at, archived_at) = section_lifecycle_columns(&pool).await;
+        assert!(hidden_at.is_none() && archived_at.is_some());
+
+        set_section_lifecycle(&pool, change(Lifecycle::Archived, Lifecycle::Active))
+            .await
+            .unwrap();
+        assert_eq!(section_lifecycle_columns(&pool).await, (None, None));
+
+        let missing = set_section_lifecycle(
+            &pool,
+            SectionLifecycleChange {
+                section_id: "section-missing".to_string(),
+                expected: Lifecycle::Active,
+                next: Lifecycle::Hidden,
+            },
+        )
+        .await;
+        assert_eq!(missing.err().as_deref(), Some("project section not found"));
+    });
+}
+
+#[test]
+fn a_section_cannot_be_hidden_and_archived_at_once() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let both = sqlx::query(
+            "UPDATE project_sections
+             SET hidden_at = '2026-11-22T00:00:00.000Z', archived_at = '2026-11-22T00:00:00.000Z'
+             WHERE id = 'section-a'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(both.is_err());
+    });
+}
+
+#[test]
+fn a_group_carries_no_lifecycle_of_its_own() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('project_groups')")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(!columns.iter().any(|name| name == "hidden_at"));
+        assert!(!columns.iter().any(|name| name == "archived_at"));
+
+        let mutation = reorder_groups(
+            &pool,
+            ProjectGroupReorder {
+                group_ids: sqlx::query_scalar(
+                    "SELECT id FROM project_groups ORDER BY order_key, id",
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        let group = serde_json::to_value(&mutation.groups[0]).unwrap();
+        assert!(group.get("hidden_at").is_none());
+        assert!(group.get("archived_at").is_none());
     });
 }

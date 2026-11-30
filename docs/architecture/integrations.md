@@ -40,7 +40,7 @@ Device-local schedules, journals, and selected-document references reconcile int
 
 ## Network defaults
 
-Normal productivity features work without network access. Network use is feature-specific and visible, such as an explicitly requested remote Notes import, YouTube playback, update checks, or a configured provider. Automatic update notifications are a device preference, so a linked device cannot turn them off for another.
+Normal productivity features work without network access. Network use is feature-specific and visible, such as an explicitly requested remote Notes import, YouTube playback, update checks for the app and for configured provider CLIs, or a configured provider. Automatic update notifications are a device preference, so a linked device cannot turn them off for another.
 
 Loopback servers use random bearer tokens, bounded requests, narrow registries, and process-lifetime scope. A loopback address is not sufficient authentication by itself.
 
@@ -48,7 +48,7 @@ Loopback servers use random bearer tokens, bounded requests, narrow registries, 
 
 Private-LAN device linking is implemented between one person's desktop and Android devices. It uses pinned, paired transport, gives a newly linked device one validated complete vault copy, and then carries concurrent sync operations between the devices.
 
-Typed domain operations replicate most domains concurrently between linked devices. An optional user-hosted Rust relay for encrypted records is planned, followed by multi-person collaboration with Yrs/Yjs collaborative text. They are not current runtime dependencies. The future transport must preserve local canonical storage and enforce resource visibility for derived data as well as direct reads.
+Typed domain operations replicate most domains concurrently between linked devices. An optional user-hosted Rust relay for encrypted records is implemented in source. Character-level text merging is deferred; Notes block text replicates as a surfaced register, between people as between devices. Sharing with other people uses the same transport through shared spaces ([Contacts and invitations](../features/collaboration/README.md)). Every transport must preserve local canonical storage and enforce resource visibility for derived data as well as direct reads.
 
 See [Sync and collaboration](../data/sync.md).
 

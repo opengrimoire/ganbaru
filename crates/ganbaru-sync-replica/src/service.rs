@@ -48,8 +48,6 @@ pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
 pub use hubs::{member_admission_source, member_hub};
-#[cfg(desktop)]
-pub use space_pass::RelayNamingProblem;
 pub use space_pass::SpaceStatus;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use space_pass::install_shared_charter;

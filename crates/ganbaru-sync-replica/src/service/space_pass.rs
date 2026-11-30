@@ -42,8 +42,6 @@ mod enrollment;
 mod follow_anchor;
 #[cfg(desktop)]
 mod founding;
-#[cfg(desktop)]
-mod name_relay;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -52,8 +50,6 @@ mod transfer;
 pub use founding::install_shared_charter;
 #[cfg(desktop)]
 pub(super) use founding::{ChildOf, SharedSpaceRequest};
-#[cfg(desktop)]
-pub use name_relay::RelayNamingProblem;
 pub use transfer::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 
 /// How often a space whose operation lanes are in step with the coordinator still exchanges
@@ -103,10 +99,6 @@ pub struct SpaceStatus {
     pub purge_refusal: Option<PurgeRefusal>,
     /// What the last relay pass of the space moved, `None` while the space names no relay.
     pub relay: Option<RelayDeliveryView>,
-    /// Why the space could not name the relay the personal space names, until an attempt
-    /// succeeds. The space stays direct meanwhile.
-    #[cfg(desktop)]
-    pub relay_naming: Option<RelayNamingProblem>,
     /// Why the last pass of the space stopped, when it did.
     pub problem: Option<String>,
 }
@@ -129,8 +121,6 @@ impl SpaceStatus {
             anchor_unreachable: false,
             purge_refusal: None,
             relay: None,
-            #[cfg(desktop)]
-            relay_naming: None,
             problem: None,
         }
     }
@@ -172,9 +162,6 @@ struct SpaceState {
     /// What the space remembers of each peer it exchanges with, by the peer's device id.
     peers: BTreeMap<String, PeerState>,
     status_mark: Option<StatusMark>,
-    /// Where naming the sharer's relay on the space stands.
-    #[cfg(desktop)]
-    naming: name_relay::RelayNaming,
     status: SpaceStatus,
 }
 
@@ -190,8 +177,6 @@ impl SpaceState {
             records: records.for_space(),
             peers: BTreeMap::new(),
             status_mark: None,
-            #[cfg(desktop)]
-            naming: name_relay::RelayNaming::default(),
             status: SpaceStatus::new(space),
         }
     }
@@ -770,7 +755,6 @@ impl Spaces {
         self.turn = turn + 1;
         let mut more = false;
         let mut applied = false;
-        let mut relay_silent = false;
         // The spaces whose pass found them ready to sequence, which a child space founded in
         // this pass may bind in.
         #[cfg(desktop)]
@@ -799,7 +783,6 @@ impl Spaces {
             let session = shared_session(personal, ctx)?;
             let mut pass = SpacePass {
                 session: &session,
-                personal,
                 manager,
                 own_device_id: &own_device_id,
                 parent_head,
@@ -812,7 +795,6 @@ impl Spaces {
                 assets: &assets,
                 may_sequence: options.may_sequence,
                 relay: options.relay,
-                relay_silent,
                 unreachable_anchors: options.unreachable_anchors,
                 turn: index == turn,
                 runtime,
@@ -820,9 +802,7 @@ impl Spaces {
             state.status.in_step = pass.in_step();
             // The space, child enrollment, and founding steps are boxed so `Spaces::run` does not
             // hold their futures inline, see `crate::authority`.
-            let ran = Box::pin(pass.run(state)).await;
-            relay_silent = pass.relay_silent;
-            match ran {
+            match Box::pin(pass.run(state)).await {
                 Ok(outcome) => {
                     more |= outcome.more;
                     applied |= outcome.applied;
@@ -866,10 +846,6 @@ impl Spaces {
                     children,
                 ))
                 .await;
-                // The next pass names the relay on the children founded here.
-                more |= personal_view
-                    .as_ref()
-                    .is_some_and(|view| crate::relay::RelayTarget::of(view).is_some());
             }
         }
         refuse_unknown_proposals(personal, runtime, &known);
@@ -1014,8 +990,6 @@ fn summarize(view: &mut SyncStatusView, statuses: &[SpaceStatus]) {
 struct SpacePass<'a, 's, H: SyncHost> {
     session: &'a Session<'s, H>,
     #[cfg_attr(mobile, allow(dead_code))]
-    personal: &'a Session<'s, H>,
-    #[cfg_attr(mobile, allow(dead_code))]
     manager: &'a PairingManager,
     own_device_id: &'a str,
     parent_head: Option<LogHead>,
@@ -1030,10 +1004,6 @@ struct SpacePass<'a, 's, H: SyncHost> {
     may_sequence: bool,
     /// Whether the space runs its relay step.
     relay: bool,
-    /// Whether naming the relay found it unreachable in this pass, so no further space dials it
-    /// for that.
-    #[cfg_attr(mobile, allow(dead_code))]
-    relay_silent: bool,
     /// The anchors of shared spaces that no link reaches for want of an endpoint.
     unreachable_anchors: &'a BTreeSet<String>,
     /// Whether the space runs stability and compaction in this pass.
@@ -1103,10 +1073,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 Err(error) => state.status.report(format!("maintain space keys: {error}")),
             }
         }
-        #[cfg(desktop)]
-        {
-            outcome.more |= self.name_relay(state).await? && !self.links.is_empty();
-        }
         let mut exchanged = false;
         for (link, in_step) in self.answered() {
             if self.moves_operations(state)
@@ -1146,10 +1112,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         // A paused pass keeps the last relay status.
         if !self.moves_operations(state) {
             state.status.relay = None;
-            #[cfg(desktop)]
-            state
-                .naming
-                .set(name_relay::RelayNaming::Due, &mut state.status);
         } else if self.relay {
             let step = relay_step(session, &state.writer, state.status.relay.as_ref()).await;
             exchanged |= step.status.is_some();

@@ -20,7 +20,7 @@ use crate::relay::{
 use crate::service::host::SyncHost;
 use crate::service::{RELAY_LOOPBACK, acquire};
 use ganbaru_sync::{AuthorizationView, RelayKeys};
-use ganbaru_sync_contracts::{Entry, Server, ServerConfig};
+use ganbaru_sync_contracts::{Entry, Server, ServerConfig, SpaceKey};
 use std::time::{Duration, Instant};
 
 /// How long a fault that may pass on its own, such as an unreachable relay, holds the next
@@ -95,7 +95,7 @@ impl RelayNaming {
         }
     }
 
-    fn set(&mut self, naming: Self, status: &mut SpaceStatus) {
+    pub(super) fn set(&mut self, naming: Self, status: &mut SpaceStatus) {
         status.relay_naming = match naming {
             Self::Due => None,
             Self::Waiting { problem, .. } => Some(problem),
@@ -128,20 +128,32 @@ impl From<RelayError> for NamingError {
     }
 }
 
+/// The key a claim registers: the key of the log's epoch `key_epoch`, only while it is also the
+/// newest one opened. An epoch behind the log's would claim the space under a key removed
+/// devices may hold, and a newer one shows that the log moved since it was read.
+pub(super) fn claim_key(keys: &RelayKeys, key_epoch: u32) -> Option<&SpaceKey> {
+    keys.key(key_epoch)
+        .filter(|key| keys.newest_epoch() == Some(key.epoch()))
+}
+
 /// The relay the shared space `view` should name: the one the personal log `personal` names,
-/// while `own_device_id` anchors the space, both logs take entries, and the space names no
-/// server. A space that already names a server keeps it, since members that reach only that
-/// server would not learn of another one.
-fn wanted_relay<'a>(
+/// while `own_device_id` anchors the space, both logs take entries, no removal waits for its key
+/// epoch, since a removed device holds the current one, and the space names no server. A space
+/// that already names a server keeps it, since members that reach only that server would not
+/// learn of another one.
+pub(super) fn wanted_relay<'a>(
     personal: &'a AuthorizationView,
     view: &AuthorizationView,
     own_device_id: &str,
 ) -> Option<&'a Server> {
     RelayTarget::of(personal)?;
+    let takes_entries =
+        |log: &AuthorizationView| log.closed_revision.is_none() && log.frozen_at.is_none();
     (view.anchor_device_id == own_device_id
         && view.server.is_none()
-        && view.closed_revision.is_none()
-        && view.frozen_at.is_none())
+        && view.pending_removal.is_none()
+        && takes_entries(view)
+        && takes_entries(personal))
     .then_some(personal.server.as_ref())
     .flatten()
 }
@@ -227,11 +239,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .map_err(|error| format!("read sync space keys: {error}"))?;
             RelayKeys::open(session.ctx.space, &stored, holder.as_ref())
         };
-        // An epoch behind the log's would claim the space under a key removed devices may hold.
-        let first = keys
-            .key(view.key_epoch)
-            .filter(|key| keys.newest_epoch() == Some(key.epoch()))
-            .ok_or_else(no_keys)?;
+        let first = claim_key(&keys, view.key_epoch).ok_or_else(no_keys)?;
         let target = RelayTarget {
             endpoints: server.endpoints.clone(),
             certificate_fingerprint: server.certificate_fingerprint,

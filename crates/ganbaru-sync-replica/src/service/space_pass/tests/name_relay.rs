@@ -1,7 +1,7 @@
 //! Naming the sharer's relay on shared spaces: at founding and for spaces founded before the
 //! personal space named one, and what a claim that fails leaves behind.
 
-use super::super::name_relay::{RelayNaming, cut};
+use super::super::name_relay::{RelayNaming, claim_key, cut, wanted_relay};
 use super::*;
 use crate::relay::RelayProblem;
 use crate::service::RelayNamingProblem;
@@ -247,6 +247,162 @@ fn a_space_the_relay_holds_for_someone_else_stays_direct() {
         name_relay_on(&device, &relay).await;
         assert_direct(&device, one, RelayNamingProblem::TakenByOther).await;
         assert_direct(&device, two, RelayNamingProblem::TakenByOther).await;
+    });
+}
+
+/// Removes the laptop from `space`, which rotates the space key, and returns the new epoch.
+async fn remove_laptop(device: &Device, space: SpaceId) -> u32 {
+    let laptop = view_of(device, space)
+        .await
+        .devices
+        .iter()
+        .find(|enrolled| enrolled.device_id != device.id())
+        .expect("the space enrolls the laptop")
+        .device_id
+        .clone();
+    let store = device.host.key_store().expect("key store");
+    let admin = read_admin_key(store.as_ref(), VAULT_ID, &space)
+        .expect("read admin key")
+        .expect("admin key");
+    let ctx = SpaceContext {
+        space,
+        person_key: person().public_key(),
+    };
+    let engine = Engine::vault();
+    let mut state = device.state.lock().await;
+    let writer = state
+        .spaces
+        .states
+        .get_mut(&space)
+        .and_then(|space| space.writer.as_mut())
+        .expect("shared writer");
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    authority::remove(
+        &engine,
+        &mut conn,
+        &ctx,
+        &admin,
+        &mut writer.local(),
+        &laptop,
+        crate::now_ms().expect("clock"),
+    )
+    .await
+    .expect("remove the laptop");
+    drop(conn);
+    drop(state);
+    view_of(device, space).await.key_epoch
+}
+
+#[test]
+fn an_anchor_behind_the_key_epoch_of_the_log_claims_nothing() {
+    block_on(|| async {
+        let device = sharer().await;
+        let space = found(&device, "one").await;
+        let stale = view_of(&device, space).await.key_epoch;
+        // The engine stores every later epoch without an envelope this device opens.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TRIGGER test_hide_envelopes AFTER INSERT ON sync_space_keys
+             WHEN NEW.epoch > {stale} BEGIN
+                 UPDATE sync_space_keys SET own_envelope = NULL
+                 WHERE space_id = NEW.space_id AND epoch = NEW.epoch;
+             END"
+        )))
+        .execute(&device.pool)
+        .await
+        .expect("hide later envelopes");
+        assert_eq!(remove_laptop(&device, space).await, stale + 1);
+        let keys = relay_keys_of(&device, space).await;
+        assert_eq!(keys.newest_epoch(), Some(stale));
+
+        let relay = start_relay().await;
+        name_relay_on(&device, &relay).await;
+        assert_direct(
+            &device,
+            space,
+            RelayNamingProblem::Fault(RelayProblem::NoKeys),
+        )
+        .await;
+        // A token claims only a space the relay does not hold.
+        let store = device.host.key_store().expect("key store");
+        let admin = read_admin_key(store.as_ref(), VAULT_ID, &space)
+            .expect("read admin key")
+            .expect("admin key");
+        claim_with_token(&relay, space, keys.key(stale).expect("stale key"), &admin).await;
+    });
+}
+
+#[test]
+fn a_claim_takes_the_epoch_of_the_log_only_as_the_newest_key() {
+    let space = SpaceId::personal(VAULT_ID);
+    let mut keys = RelayKeys::open(
+        space,
+        &[],
+        &crate::keys::SpaceKeys::new(
+            ganbaru_sync_contracts::DeviceKeyPair::from_seed(&[7; 32]).expect("device key"),
+            ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key"),
+        ),
+    );
+    for epoch in [1, 2] {
+        keys.insert(SpaceKey::generate(epoch).expect("space key"));
+    }
+    assert!(claim_key(&keys, 1).is_none(), "the log is behind the keys");
+    assert_eq!(claim_key(&keys, 2).map(SpaceKey::epoch), Some(2));
+    assert!(claim_key(&keys, 3).is_none(), "the keys are behind the log");
+}
+
+#[test]
+fn a_space_waits_while_a_removal_is_pending_or_either_log_takes_no_entries() {
+    block_on(|| async {
+        let device = sharer().await;
+        let space = found(&device, "one").await;
+        let relay = start_relay().await;
+        let mut personal = view_of(&device, SpaceId::personal(VAULT_ID)).await;
+        personal.server = Some(relay_server(&relay));
+        let view = view_of(&device, space).await;
+        let own = device.id();
+        assert_eq!(
+            wanted_relay(&personal, &view, own),
+            personal.server.as_ref()
+        );
+        let mut removing = view.clone();
+        removing.pending_removal = Some("laptop".to_string());
+        assert_eq!(wanted_relay(&personal, &removing, own), None);
+        let mut closed = view.clone();
+        closed.closed_revision = Some(1);
+        assert_eq!(wanted_relay(&personal, &closed, own), None);
+        let mut frozen = view.clone();
+        frozen.frozen_at = Some(1);
+        assert_eq!(wanted_relay(&personal, &frozen, own), None);
+        let mut closed = personal.clone();
+        closed.closed_revision = Some(1);
+        assert_eq!(wanted_relay(&closed, &view, own), None);
+        let mut frozen = personal.clone();
+        frozen.frozen_at = Some(1);
+        assert_eq!(wanted_relay(&frozen, &view, own), None);
+    });
+}
+
+#[test]
+fn a_space_that_stops_moving_operations_reports_no_naming_problem() {
+    block_on(|| async {
+        let device = sharer().await;
+        let space = found(&device, "one").await;
+        let mut relay = start_relay().await;
+        allow_claims(&mut relay, 0).await;
+        name_relay_on(&device, &relay).await;
+        assert_direct(&device, space, RelayNamingProblem::ClaimLimit).await;
+        sqlx::query(
+            "INSERT INTO sync_space_joins (space_id, revision, entry_hash) VALUES (?, 1, ?)",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind([7_u8; 32].as_slice())
+        .execute(&device.pool)
+        .await
+        .expect("record a join");
+        device.pass().await;
+        let status = space_status(&device, space);
+        assert!(status.joining);
+        assert_eq!(status.relay_naming, None);
     });
 }
 

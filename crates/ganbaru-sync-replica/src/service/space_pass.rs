@@ -1146,6 +1146,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         // A paused pass keeps the last relay status.
         if !self.moves_operations(state) {
             state.status.relay = None;
+            #[cfg(desktop)]
+            state
+                .naming
+                .set(name_relay::RelayNaming::Due, &mut state.status);
         } else if self.relay {
             let step = relay_step(session, &state.writer, state.status.relay.as_ref()).await;
             exchanged |= step.status.is_some();

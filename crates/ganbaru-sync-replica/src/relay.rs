@@ -176,9 +176,6 @@ pub enum RelayProblem {
     Busy,
     /// The space holds the most writers the relay allows.
     WriterLimit,
-    /// The space that answers for a claim already claimed the most spaces the relay allows.
-    /// Only a claim reports it, so it never reaches a delivery status.
-    ClaimLimit,
     /// The relay refused a request for another reason.
     Refused,
     /// This device holds no key epoch of the space yet.
@@ -225,14 +222,14 @@ impl RelayProblem {
             | RelayRefusalCode::AdminSet => Self::AdminRefused,
             RelayRefusalCode::Busy | RelayRefusalCode::RateLimited => Self::Busy,
             RelayRefusalCode::WriterLimit => Self::WriterLimit,
-            RelayRefusalCode::ClaimLimit => Self::ClaimLimit,
             RelayRefusalCode::BadRequest
             | RelayRefusalCode::BadRecord
             | RelayRefusalCode::NotFound
             | RelayRefusalCode::AssetMismatch
             | RelayRefusalCode::MailboxFull
             | RelayRefusalCode::UnknownCheckpoint
-            | RelayRefusalCode::CheckpointFull => Self::Refused,
+            | RelayRefusalCode::CheckpointFull
+            | RelayRefusalCode::ClaimLimit => Self::Refused,
         }
     }
 
@@ -249,7 +246,6 @@ impl RelayProblem {
                 | Self::AdminRefused
                 | Self::Busy
                 | Self::WriterLimit
-                | Self::ClaimLimit
                 | Self::Refused
         )
     }
@@ -583,7 +579,35 @@ impl RelaySession<'_> {
         keys: &RelayKeys,
         epoch: u32,
     ) -> Result<Authenticated, RelayError> {
-        authenticate(target, keys, epoch, self.limits.loopback).await
+        let access = access_key(keys, epoch)?;
+        let mut connection = Connection::open(target, self.ctx.space, self.limits.loopback).await?;
+        connection.hello().await?;
+        let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(epoch));
+        let response = connection
+            .request(&RelayRequest::Auth {
+                epoch,
+                signature: encode_relay_bytes(&signature),
+            })
+            .await?;
+        match response {
+            RelayResponse::Authenticated {
+                epoch: accepted,
+                current_epoch,
+                ..
+            } if accepted == epoch => Ok(Authenticated::Session {
+                connection: Box::new(connection),
+                current: current_epoch,
+            }),
+            RelayResponse::Refused {
+                code: RelayRefusalCode::UnknownEpoch,
+                ..
+            } => Ok(Authenticated::UnknownEpoch),
+            RelayResponse::Refused {
+                code: RelayRefusalCode::Authentication,
+                ..
+            } => Ok(Authenticated::KeyMismatch),
+            other => Err(unexpected("Authenticated", &other)),
+        }
     }
 
     /// Brings a relay that lags behind `newest` up to it: finds the relay's current epoch, then
@@ -1248,71 +1272,6 @@ struct Sent {
     stalled: BTreeSet<WriterId>,
 }
 
-/// Connects to `target` for the space of `keys` and authenticates at `epoch`.
-async fn authenticate(
-    target: &RelayTarget,
-    keys: &RelayKeys,
-    epoch: u32,
-    loopback: LoopbackPolicy,
-) -> Result<Authenticated, RelayError> {
-    let access = access_key(keys, epoch)?;
-    let mut connection = Connection::open(target, keys.space(), loopback).await?;
-    connection.hello().await?;
-    let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(epoch));
-    let response = connection
-        .request(&RelayRequest::Auth {
-            epoch,
-            signature: encode_relay_bytes(&signature),
-        })
-        .await?;
-    match response {
-        RelayResponse::Authenticated {
-            epoch: accepted,
-            current_epoch,
-            ..
-        } if accepted == epoch => Ok(Authenticated::Session {
-            connection: Box::new(connection),
-            current: current_epoch,
-        }),
-        RelayResponse::Refused {
-            code: RelayRefusalCode::UnknownEpoch,
-            ..
-        } => Ok(Authenticated::UnknownEpoch),
-        RelayResponse::Refused {
-            code: RelayRefusalCode::Authentication,
-            ..
-        } => Ok(Authenticated::KeyMismatch),
-        other => Err(unexpected("Authenticated", &other)),
-    }
-}
-
-/// Whether the relay holds the space of `keys` under a claim of this device's: it accepts the
-/// access key of an epoch `keys` holds, and its admin set names `admin`.
-pub async fn holds_claim(
-    target: &RelayTarget,
-    keys: &RelayKeys,
-    loopback: LoopbackPolicy,
-    admin: &AdminPublicKey,
-) -> Result<bool, RelayError> {
-    let newest = keys.newest_epoch().unwrap_or(0);
-    // A relay claimed before a rotation is still at the epoch of the claim.
-    let held = (1..=newest)
-        .rev()
-        .filter(|epoch| keys.key(*epoch).is_some())
-        .take(MAX_EPOCH_STEPS);
-    for epoch in held {
-        match authenticate(target, keys, epoch, loopback).await? {
-            Authenticated::Session { mut connection, .. } => {
-                let admins = relay_admins(&mut connection, &mut RelayPass::default()).await?;
-                return Ok(admins.is_some_and(|(admins, _)| admins.contains(admin)));
-            }
-            Authenticated::UnknownEpoch => {}
-            Authenticated::KeyMismatch => return Ok(false),
-        }
-    }
-    Ok(false)
-}
-
 /// The relay's admin set and admin counter, or `None` when a rotation registered during this
 /// pass left the session stale, in which case the next pass keeps the set.
 async fn relay_admins(
@@ -1502,9 +1461,8 @@ mod unit_tests {
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::ClaimLimit),
-            RelayProblem::ClaimLimit
+            RelayProblem::Refused
         );
-        assert!(RelayProblem::ClaimLimit.relay_answered());
         assert!(RelayProblem::of_refusal(RelayRefusalCode::Busy).relay_answered());
         assert!(!RelayProblem::Unreachable.relay_answered());
         assert!(!RelayProblem::Failed.relay_answered());

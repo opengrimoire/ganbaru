@@ -300,14 +300,12 @@ fn records_apply_in_chain_order_whatever_order_they_arrive_in() {
 }
 
 #[test]
-fn a_removal_waits_for_its_key_and_a_member_behind_the_rotation_catches_up() {
+fn a_removal_waits_for_its_key_epoch() {
     block_on(async {
         let relay = start_relay("relay-lane-removal").await;
         let (mut hub_device, members) =
             keyed_space("lane-removal", &[PHONE_DEVICE, TABLET_DEVICE]).await;
-        let mut members = members.into_iter();
-        let mut phone = members.next().expect("phone");
-        let tablet = members.next().expect("tablet");
+        let phone = members.into_iter().next().expect("phone");
         hub_device.claim(&relay).await;
         assert_eq!(hub_device.pass(&relay).await.problem, None);
         assert_eq!(phone.pass(&relay).await.problem, None);
@@ -346,6 +344,7 @@ fn a_removal_waits_for_its_key_and_a_member_behind_the_rotation_catches_up() {
         hub_device.pass(&relay).await;
         assert_eq!(lane_epochs(&relay).await, before);
 
+        // Once the key epoch is sealed, the removal goes out under it alone.
         {
             let mut conn = acquire(&hub_device.replica.pool).await;
             authority::complete_rotation(
@@ -360,6 +359,38 @@ fn a_removal_waits_for_its_key_and_a_member_behind_the_rotation_catches_up() {
             .expect("the anchor seals it");
         }
         commit_sequenced(&mut hub_device.replica).await;
+        while hub_device.pass(&relay).await.more {}
+        let after = lane_epochs(&relay).await;
+        assert!(after.len() > before.len());
+        assert_eq!(after[..before.len()], before[..]);
+        assert!(after[before.len()..].iter().all(|epoch| *epoch == 2));
+        let lane = relay
+            .store
+            .pull_authorization(&hub_device.replica.ctx.space, 1, 0)
+            .await
+            .expect("pull");
+        assert_eq!(lane.records.len(), before.len());
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn a_member_behind_a_rotation_catches_up_and_the_removed_device_does_not() {
+    block_on(async {
+        let relay = start_relay("relay-lane-rotation").await;
+        let (mut hub_device, members) =
+            keyed_space("lane-rotation", &[PHONE_DEVICE, TABLET_DEVICE]).await;
+        let mut members = members.into_iter();
+        let mut phone = members.next().expect("phone");
+        let tablet = members.next().expect("tablet");
+        hub_device.claim(&relay).await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        assert_eq!(phone.pass(&relay).await.problem, None);
+        let before = lane_epochs(&relay).await;
+        assert!(!before.is_empty() && before.iter().all(|epoch| *epoch == 1));
+
+        remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
         enroll_invitee(&mut hub_device, INVITEE_SEED).await;
         while hub_device.pass(&relay).await.more {}
         let after = lane_epochs(&relay).await;
@@ -481,7 +512,7 @@ fn fork_evidence_travels_over_the_lane() {
         operation.content = Content::Authorization(Box::new(record));
         let continued = seal_next(&first, &key, operation);
         let writer = Envelope::decode(&fork_genesis).expect("decode").writer;
-        let fork = vec![fork_genesis, first.clone(), second.clone(), continued];
+        let fork = vec![fork_genesis, first, second, continued];
         hub_device.replica.hold_records(&fork).await;
         assert!(!forked_writers(&phone).await.contains(&writer));
         assert_eq!(hub_device.pass(&relay).await.problem, None);
@@ -489,8 +520,15 @@ fn fork_evidence_travels_over_the_lane() {
         assert!(forked_writers(&phone).await.contains(&writer));
         let sent = stored_records(&hub_device).await;
         let held = stored_records(&phone).await;
-        let holds = |of: &[Vec<u8>]| [of.contains(&first), of.contains(&second)];
-        assert_eq!((holds(&sent), holds(&held)), ([true; 2], [true; 2]));
+        // Data envelopes are stored as evidence without their body, under the same hash and
+        // signature, and travel as stored. The rest of the fork travels whole.
+        for envelope in &fork {
+            let stored = Envelope::decode(envelope).expect("decode").proof_bytes();
+            assert_eq!(
+                (sent.contains(&stored), held.contains(&stored)),
+                (true, true)
+            );
+        }
         hub_device.close().await;
         phone.close().await;
     });

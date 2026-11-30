@@ -1,14 +1,82 @@
 import { describe, expect, it } from "vitest";
+import type { Contact } from "$lib/api/contacts";
 import {
   CONTACT_CARD_MATRIX_SIZE,
   CONTACT_CARD_PLACEHOLDER_LENGTH,
+  CONTACT_PARTICIPANT,
   GRANTABLE_ACCESS_LEVELS,
   capabilitiesForLevel,
   levelForCapabilities,
+  participantGroup,
   readGrantableLevel,
   contactCardPlaceholderCode,
   placeholderCardMatrix,
 } from "./model";
+
+function contact(name: string): Contact {
+  return {
+    id: `person:${name}`,
+    publicKey: `key-${name}`,
+    displayName: name,
+    color: 1,
+    state: "active",
+    inviteTrust: "not_allowed",
+    inviteTrustExpiresAt: null,
+    messageTrust: "not_allowed",
+    messageTrustExpiresAt: null,
+    acceptedAt: null,
+    blockedAt: null,
+    revision: 1,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  };
+}
+
+describe("participantGroup", () => {
+  const ada = contact("Ada");
+  const grace = contact("Grace");
+  const none: ReadonlySet<string> = new Set();
+
+  function group(entries: readonly Contact[], members = none, selected = none, query = "") {
+    return participantGroup(entries, CONTACT_PARTICIPANT, members, selected, query);
+  }
+
+  it("offers every contact, in order, for a blank search", () => {
+    expect(group([ada, grace], none, none, "  ")).toEqual({ status: "listed", matching: [ada, grace], selected: [] });
+  });
+
+  it("matches part of a name in any letter case", () => {
+    expect(group([ada, grace], none, none, " RAC ").matching).toEqual([grace]);
+  });
+
+  it("says why nobody is offered", () => {
+    expect(group([]).status).toBe("empty");
+    expect(group([], none, none, "ada").status).toBe("empty");
+    expect(group([ada], new Set(["key-Ada"])).status).toBe("allAdded");
+    expect(group([ada], new Set(["key-Ada"]), none, "x").status).toBe("allAdded");
+    expect(group([ada], none, none, "x").status).toBe("noMatches");
+  });
+
+  it("keeps a selected contact that the search hides", () => {
+    expect(group([ada, grace], none, new Set(["key-Ada"]), "grace")).toEqual({
+      status: "listed",
+      matching: [grace],
+      selected: [ada],
+    });
+  });
+
+  it("drops a selected contact that became a member or is no longer listed", () => {
+    const selected = new Set(["key-Ada", "key-Grace"]);
+    expect(group([ada, grace], new Set(["key-Ada"]), selected).selected).toEqual([grace]);
+    expect(group([ada], none, selected).selected).toEqual([ada]);
+  });
+
+  it("identifies a contact by its person key, so equal names stay separate", () => {
+    const namesake: Contact = { ...ada, id: "person:other", publicKey: "key-other" };
+    expect(group([ada, namesake], none, new Set(["key-other"])).selected).toEqual([namesake]);
+    expect(group([ada], none, new Set([ada.id])).selected).toEqual([]);
+  });
+});
 
 describe("access ladder", () => {
   it("grants nested capability sets from view to full access", () => {

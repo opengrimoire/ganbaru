@@ -161,7 +161,7 @@ async fn phone_writer(config_dir: &Path, pool: &SqlitePool, ctx: &SpaceContext) 
         &mut conn,
         ctx,
         &files,
-        &device_key,
+        (&host.device_id().expect("phone device id"), &device_key),
         stored,
     )
     .await

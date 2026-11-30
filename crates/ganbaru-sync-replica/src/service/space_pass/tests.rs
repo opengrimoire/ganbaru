@@ -7,6 +7,7 @@
 mod budgets;
 mod enrollment;
 mod follow_anchor;
+mod identity;
 mod own_devices;
 mod two_people;
 
@@ -229,7 +230,7 @@ impl SyncHost for TestHost {
     }
 
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(self.0.keys.clone())
+        Ok(Arc::new(self.0.keys.for_device(self.device_id()?)))
     }
 
     /// The vault engine with the Notes hooks the app registers, so a replicated page arrives

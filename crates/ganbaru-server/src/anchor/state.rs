@@ -311,15 +311,21 @@ pub fn parse_fingerprint(text: &[u8]) -> Result<[u8; FINGERPRINT_BYTES], String>
 /// which has no operating system keyring. A file is named by the digest of its key reference.
 pub struct KeyFiles {
     directory: PathBuf,
+    device_id: String,
 }
 
 impl KeyFiles {
-    pub fn new(directory: PathBuf) -> Self {
-        Self { directory }
+    /// The keys of the device `device_id` in `directory`.
+    pub fn new(directory: PathBuf, device_id: String) -> Self {
+        Self {
+            directory,
+            device_id,
+        }
     }
 
     fn path(&self, vault_id: &str, key: SyncKey) -> PathBuf {
-        let digest = Sha256::digest(key_reference(vault_id, key).as_bytes());
+        let reference = key_reference(&self.device_id, vault_id, key);
+        let digest = Sha256::digest(reference.as_bytes());
         let mut name = String::with_capacity(digest.len() * 2);
         for byte in digest {
             let _ = write!(name, "{byte:02x}");

@@ -48,6 +48,10 @@ impl<H: SyncHost> Session<'_, H> {
             if let Some(charter) = installed {
                 return Ok(Some(self.pinned_charter(&charter)));
             }
+            // A space founded under an id that is about to be replaced would lose its anchor.
+            if manager.identity_lost()? {
+                return Err(ganbaru_handoff::pairing::DEVICE_KEY_MISSING_ERROR.to_string());
+            }
             let record_path = self.space_files.record_path();
             let record = blocking(move || crate::writer::read_record(&record_path)).await?;
             reset::refuse_refounding(record.as_ref())?;

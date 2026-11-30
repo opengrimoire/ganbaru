@@ -96,6 +96,8 @@ pub(crate) struct PairingStatus {
     replica_ready: bool,
     can_invite: bool,
     untouched_starter_vault: bool,
+    /// Whether this device lost its linking key and a vault still needs the identity.
+    identity_lost: bool,
     /// A device waiting for this coordinator to approve its enrollment.
     #[cfg(desktop)]
     pending_enrollment: Option<enrollment_approval::PendingEnrollmentView>,
@@ -239,6 +241,9 @@ fn initialize_linking<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Strin
     {
         let pairing = app.state::<PairingManager>();
         pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
+        pairing.set_identity_replacement_guard(
+            super::identity_guard::identity_replacement_guard(&config_dir),
+        )?;
         let device_id = pairing.initialize(config_dir.clone())?;
         super::record_device_id_in(&config_dir, &device_id)
     }
@@ -771,6 +776,7 @@ pub(crate) fn handoff_pairing_status<R: Runtime>(
         replica_ready: manager.replica_ready()? || !peers.is_empty(),
         can_invite: cfg!(desktop) && coordinator.is_none(),
         untouched_starter_vault: super::untouched_starter_vault(&app)?,
+        identity_lost: manager.identity_lost()?,
         #[cfg(desktop)]
         pending_enrollment: app
             .state::<enrollment_approval::EnrollmentApprovals>()

@@ -1351,13 +1351,97 @@ impl IdentityKeyStore for MemoryKeyStore {
     }
 }
 
+/// A guard that releases every identity, as on a device whose vaults hold nothing under it.
+fn releases_identity() -> IdentityReplacementGuard {
+    Arc::new(|_| Ok(()))
+}
+
 fn manager_with_store(root: &Path, store: &Arc<MemoryKeyStore>) -> PairingManager {
+    manager_with_guard(root, store, Some(releases_identity()))
+}
+
+fn manager_with_guard(
+    root: &Path,
+    store: &Arc<MemoryKeyStore>,
+    guard: Option<IdentityReplacementGuard>,
+) -> PairingManager {
     let manager = PairingManager::default();
     manager
         .set_identity_key_store(store.clone())
         .expect("key store");
+    if let Some(guard) = guard {
+        manager
+            .set_identity_replacement_guard(guard)
+            .expect("replacement guard");
+    }
     manager.initialize(root.to_path_buf()).expect("initialize");
     manager
+}
+
+#[test]
+fn a_lost_identity_is_kept_unless_the_guard_releases_it() {
+    let temporary = TestDirectory::new("replacement-guard");
+    let store = Arc::new(MemoryKeyStore::default());
+    let manager = manager_with_store(temporary.path(), &store);
+    let (lost_id, _) = manager.identity().expect("identity");
+    assert!(!manager.identity_lost().expect("lost"));
+
+    // A guard that is asked although the key is there would refuse it.
+    let refuses: IdentityReplacementGuard = Arc::new(|_| Err("a space is shared".to_string()));
+    let healthy = manager_with_guard(temporary.path(), &store, Some(refuses.clone()));
+    assert!(!healthy.identity_lost().expect("lost"));
+
+    store.forget(&lost_id);
+    let before = state_text(temporary.path());
+    for guard in [None, Some(refuses)] {
+        let kept = manager_with_guard(temporary.path(), &store, guard);
+        assert!(kept.identity_lost().expect("lost"));
+        assert_eq!(kept.device_id().expect("device id"), lost_id);
+        assert_eq!(
+            kept.identity().map(|_| ()).unwrap_err(),
+            DEVICE_KEY_MISSING_ERROR
+        );
+        assert_eq!(state_text(temporary.path()), before);
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let record = asked.clone();
+    let released = manager_with_guard(
+        temporary.path(),
+        &store,
+        Some(Arc::new(move |device_id: &str| {
+            record.lock().expect("asked").push(device_id.to_string());
+            Ok(())
+        })),
+    );
+    assert_eq!(
+        *asked.lock().expect("asked"),
+        std::slice::from_ref(&lost_id)
+    );
+    assert!(!released.identity_lost().expect("lost"));
+    assert_ne!(released.device_id().expect("device id"), lost_id);
+}
+
+#[test]
+fn saving_the_state_never_lets_another_caller_mint_an_identity() {
+    let temporary = TestDirectory::new("state-file-race");
+    let manager = PairingManager::default();
+    let device_id = manager
+        .initialize(temporary.path().to_path_buf())
+        .expect("initialize");
+    let root = temporary.path().to_path_buf();
+    let expected = device_id.clone();
+    let reader = std::thread::spawn(move || {
+        for _ in 0..200 {
+            assert_eq!(ensure_device_identity(&root).expect("identity"), expected);
+        }
+    });
+    for _ in 0..50 {
+        let inner = manager.lock().expect("state");
+        persist_initialized_state(&inner).expect("persist");
+    }
+    reader.join().expect("every read saw the one identity");
+    assert_eq!(manager.device_id().expect("device id"), device_id);
 }
 
 fn state_text(root: &Path) -> String {
@@ -1502,6 +1586,9 @@ fn a_device_unlinked_for_lost_key_protection_keeps_the_reason_until_it_links_aga
         )))
         .expect("key store");
     restarted
+        .set_identity_replacement_guard(releases_identity())
+        .expect("replacement guard");
+    restarted
         .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     assert_eq!(
@@ -1534,6 +1621,9 @@ fn an_unlinked_device_whose_sealed_key_is_lost_gets_a_fresh_identity() {
                 wrapper.clone(),
             )))
             .expect("key store");
+        manager
+            .set_identity_replacement_guard(releases_identity())
+            .expect("replacement guard");
         manager
             .initialize(temporary.path().to_path_buf())
             .expect("initialize");

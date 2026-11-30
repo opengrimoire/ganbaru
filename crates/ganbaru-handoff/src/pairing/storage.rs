@@ -5,8 +5,8 @@ use super::{
     CoordinatorPin, LinkedPeer, MAX_LINKED_PEERS, MAX_REVOKED_PEERS, PAIRING_STATE_SCHEMA_VERSION,
     PairingManagerInner, PairingState, PendingAcknowledgement, PendingActivation, RevokedPeer,
     StoredIdentity, StoredOutgoingTransfer, UnlinkReason, certificate_fingerprint,
-    decode_certificate, decode_private_key, device_id_of, initialized_state, random_token,
-    validate_pinned_endpoint,
+    decode_certificate, decode_private_key, device_id_of, initialized_state, lock_state_file,
+    random_token, validate_pinned_endpoint,
 };
 use crate::protocol::{self, validate_device_label, validate_identifier};
 use serde::{Deserialize, Serialize};
@@ -394,6 +394,12 @@ pub(super) fn read_state(path: &Path) -> Result<PairingState, String> {
 }
 
 pub(super) fn persist_state(path: &Path, state: &PairingState) -> Result<(), String> {
+    let _file = lock_state_file()?;
+    persist_state_locked(path, state)
+}
+
+/// [`persist_state`] for a caller that holds [`lock_state_file`].
+pub(super) fn persist_state_locked(path: &Path, state: &PairingState) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&StoredPairingState::from(state))
         .map_err(|error| format!("encode pairing state: {error}"))?;
     write_private_file_atomically(path, &bytes)

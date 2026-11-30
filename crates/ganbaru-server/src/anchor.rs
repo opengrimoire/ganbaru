@@ -226,6 +226,7 @@ pub async fn backup(config: AnchorBackupConfig) -> Result<String, String> {
     let active =
         Activation::load(&paths)?.ok_or_else(|| "this server runs no vault yet".to_string())?;
     paths.refuse_lost_database()?;
+    let (device_id, _, _) = open_identity(&paths)?;
     let pools = DatabasePoolRegistry::default();
     let pool = pools.connect_path(paths.database()).await?;
     let keys = async {
@@ -235,7 +236,7 @@ pub async fn backup(config: AnchorBackupConfig) -> Result<String, String> {
             .map_err(|error| format!("open the vault: {error}"))?;
         backup_seal_keys(
             &mut conn,
-            Arc::new(KeyFiles::new(paths.keys())),
+            Arc::new(KeyFiles::new(paths.keys(), device_id)),
             &active.vault_id,
         )
         .await

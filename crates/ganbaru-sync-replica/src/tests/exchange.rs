@@ -2476,7 +2476,7 @@ fn a_reset_interrupted_after_the_database_is_cleared_is_repaired_on_the_next_sta
                 &mut conn,
                 &hub.ctx,
                 &files,
-                &device_key(HUB_DEVICE).public_key(),
+                (HUB_DEVICE, &device_key(HUB_DEVICE).public_key()),
                 stored,
             )
             .await
@@ -2515,7 +2515,7 @@ fn a_reset_interrupted_after_the_database_is_cleared_is_repaired_on_the_next_sta
                 &mut conn,
                 &hub.ctx,
                 &files,
-                &device_key(HUB_DEVICE).public_key(),
+                (HUB_DEVICE, &device_key(HUB_DEVICE).public_key()),
                 stored,
             )
             .await

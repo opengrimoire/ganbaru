@@ -39,6 +39,7 @@ pub(crate) mod backup;
 pub(crate) mod database_rollback;
 pub(crate) mod encrypted_backup;
 pub(crate) mod handoff;
+mod identity_guard;
 mod journal_file;
 pub(crate) mod kept_folders;
 pub(crate) mod preferences;

@@ -524,13 +524,16 @@ impl<R: Runtime> SyncHost for AppHost<R> {
 
     #[cfg(desktop)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(Arc::new(super::writer::KeyringStore))
+        Ok(Arc::new(super::writer::KeyringStore::new(
+            self.device_id()?,
+        )))
     }
 
     #[cfg(mobile)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             crate::vault::process_managers::process_managers().key_wrapper(),
         )))
     }
@@ -773,6 +776,7 @@ impl SyncHost for HeadlessHost {
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             self.0.key_protection.clone(),
         )))
     }

@@ -416,7 +416,11 @@ export const vaultHandoff = {
   bundleRequestLimit:
     "Este dispositivo pidió la bóveda demasiadas veces en la última hora. Espera un rato y vuelve a intentarlo.",
   deviceKeyMissing:
-    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo, reinicia Ganbaru y vuelve a vincularlo.",
+    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo si está vinculado, restablece la sincronización en cada una de sus bóvedas, reinicia Ganbaru y vuelve a vincularlo.",
+  identityResetMessage:
+    "¿Empezar la sincronización de nuevo en este dispositivo? Tus datos se quedan aquí y las claves de su identidad anterior dejan de usarse, pero se desvinculan todos tus dispositivos vinculados a esta bóveda y los proyectos compartidos quedan como copias personales. Al vincular este dispositivo con otro se copia aquí esa bóveda, así que los cambios que nunca envió quedan solo en la copia de la bóveda en uso.",
+  identityResetDone: "Se restableció la sincronización; reinicia Ganbaru para crear una clave de vinculación nueva.",
+  identityResetFailed: "No se pudo restablecer la sincronización",
   deviceKeyUnavailable:
     "No se pudo leer la clave de vinculación de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
   linkingDisabled:

@@ -28,7 +28,7 @@ use ganbaru_sync_replica::service::test_support::{
 };
 use ganbaru_sync_replica::service::{AuthorityAction, AuthorityAnswer};
 use ganbaru_sync_replica::writer::{
-    ActiveWriter, FileKeyStore, SuccessorPlan, SyncFiles, create_writer,
+    ActiveWriter, FileKeyStore, SuccessorPlan, SyncFiles, SyncKey, create_writer, key_reference,
 };
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
@@ -45,6 +45,11 @@ const VAULT_ID: &str = "vault-1";
 /// The device id the pairing identity under `config_dir` derives.
 fn installation_device(config_dir: &Path) -> String {
     ganbaru_handoff::pairing::ensure_device_identity(config_dir).expect("device id")
+}
+
+/// Reference of the device key of `vault_id` on the installation under `config_dir`.
+fn device_key_reference(config_dir: &Path, vault_id: &str) -> String {
+    key_reference(&installation_device(config_dir), vault_id, SyncKey::Device)
 }
 
 /// Topic the counting hook reports for each changed note.
@@ -233,6 +238,7 @@ async fn hub_vault(
             .space(&SpaceId::personal(VAULT_ID)),
         &FileKeyStore::new(
             directory.join("keys"),
+            coordinator.clone(),
             crate::sync::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
@@ -750,6 +756,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         &laptop_files,
         &FileKeyStore::new(
             laptop_directory.path().join("keys"),
+            LAPTOP_DEVICE.to_string(),
             crate::sync::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
@@ -1117,7 +1124,7 @@ async fn a_failed_pass_without_a_recorded_key_loss_keeps_the_phone_linked() {
         pair.phone_config_dir(),
         "sync",
         VAULT_ID,
-        &format!("device-key:{VAULT_ID}"),
+        &device_key_reference(pair.phone_config_dir(), VAULT_ID),
     );
     host.recover_lost_keys().await;
     assert!(host.pairing().has_links().expect("links"));
@@ -1132,7 +1139,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
     let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
     let (pair, managers, host) = linked_phone_host(wrapper.clone()).await;
     let config_dir = pair.phone_config_dir();
-    let device_reference = format!("device-key:{VAULT_ID}");
+    let device_reference = device_key_reference(config_dir, VAULT_ID);
     let lost_device = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
@@ -1145,7 +1152,11 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         config_dir,
         "sync",
         VAULT_ID,
-        &format!("device-root:{VAULT_ID}"),
+        &key_reference(
+            &installation_device(config_dir),
+            VAULT_ID,
+            SyncKey::DeviceRoot,
+        ),
     );
     let lost_person = seal_vault_key(
         wrapper.as_ref(),
@@ -1159,7 +1170,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         config_dir,
         "sync",
         "vault-2",
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
     );
     let lost_alias = vault_keys_alias(VAULT_ID);
     wrapper.forget(&lost_alias).expect("lose the vault key");
@@ -1222,14 +1233,14 @@ async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the
         config_dir,
         "sync",
         VAULT_ID,
-        &format!("device-key:{VAULT_ID}"),
+        &device_key_reference(pair.phone_config_dir(), VAULT_ID),
     );
     let inactive_key = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
         "sync",
         "vault-2",
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
     );
     wrapper
         .forget(&vault_keys_alias("vault-2"))
@@ -1237,7 +1248,7 @@ async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the
     read_protected_file(
         managers.key_wrapper().as_ref(),
         &vault_keys_alias("vault-2"),
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
         &inactive_key,
     )
     .expect_err("lost key");

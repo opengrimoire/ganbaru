@@ -3,8 +3,8 @@ use super::authority::{AnchorKeys, Founding, ensure_charter};
 use super::carry_forward;
 use super::writer::{
     FileKeyStore, RESERVATION_BLOCK, SpaceFiles, SuccessorPlan, SyncFiles, SyncKey, SyncKeyStore,
-    WriterCheck, WriterRecord, check_writer, create_writer, read_record, read_stored_writer,
-    record_matches,
+    WriterCheck, WriterRecord, check_writer, create_writer, ensure_device_key, read_record,
+    read_stored_writer, record_matches,
 };
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::{DatabaseAccessMode, DatabasePoolRegistry};
@@ -79,7 +79,12 @@ impl TestDirectory {
     }
 
     fn keys(&self) -> FileKeyStore {
-        FileKeyStore::new(self.0.join("keys"), test_wrapper())
+        self.keys_of(DEVICE_ID)
+    }
+
+    /// The keys this installation holds as `device_id`.
+    fn keys_of(&self, device_id: &str) -> FileKeyStore {
+        FileKeyStore::new(self.0.join("keys"), device_id.to_string(), test_wrapper())
     }
 }
 
@@ -179,7 +184,8 @@ async fn check(
 ) -> WriterCheck {
     let files = directory.files();
     let stored = read_stored_writer(&files, &directory.keys()).expect("read stored writer");
-    check_writer(engine, conn, ctx, &files, &device().public_key(), stored)
+    let device_key = device().public_key();
+    check_writer(engine, conn, ctx, &files, (DEVICE_ID, &device_key), stored)
         .await
         .expect("check writer")
 }
@@ -296,14 +302,18 @@ fn records_naming_a_non_canonical_writer_id_are_refused() {
 fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
     let directory = TestDirectory::new("sealed-keys");
     let wrapper = Arc::new(TestKeyWrapper::default());
-    let keys = FileKeyStore::new(directory.path().join("keys"), wrapper.clone());
+    let keys = FileKeyStore::new(
+        directory.path().join("keys"),
+        DEVICE_ID.to_string(),
+        wrapper.clone(),
+    );
     let (pkcs8, _) = DeviceKeyPair::generate().expect("device key");
     keys.write(VAULT_ID, SyncKey::Device, pkcs8.as_slice())
         .expect("store device key");
     let path = directory
         .path()
         .join("keys")
-        .join(format!("device-key-{VAULT_ID}.key"));
+        .join(format!("device-key-{VAULT_ID}-{DEVICE_ID}.key"));
     let stored = std::fs::read(&path).expect("stored file");
     assert!(ganbaru_handoff::key_wrap::is_envelope(&stored));
     assert!(
@@ -392,6 +402,85 @@ fn writer_survives_restarts_and_rotates_after_a_restore() {
             stored.key_index, original_index,
             "a successor derives its key at a new index"
         );
+        drop(conn);
+        registry.close_all().await.expect("close pools");
+    });
+}
+
+#[test]
+fn another_device_never_seals_with_the_writer_of_a_replaced_identity() {
+    block_on(async {
+        let directory = TestDirectory::new("replaced-identity");
+        let registry = DatabasePoolRegistry::default();
+        let engine = Engine::vault();
+        let files = directory.files();
+        let keys = directory.keys();
+        let pool = create_vault(&registry, &directory.path().join("vault.sqlite")).await;
+        let mut conn = acquire(&pool).await;
+        let ctx = context(&mut conn).await;
+        let mut writer = create_writer(
+            &files,
+            &keys,
+            SuccessorPlan::default(),
+            &device(),
+            DEVICE_ID,
+            NOW_MS,
+        )
+        .expect("create writer");
+        let original = writer.id();
+        writer.set_paused(true).expect("pause");
+        add_note(&mut conn, "note-1").await;
+        let report = engine
+            .seal(&mut conn, &ctx, &mut writer.local(), NOW_MS)
+            .await
+            .expect("seal");
+        writer
+            .committed(report.last_seq.expect("sealed operations"))
+            .expect("record commit");
+        drop(writer);
+        assert!(matches!(
+            check(&engine, &mut conn, &ctx, &directory).await,
+            WriterCheck::Ready(_)
+        ));
+
+        // The device key is the recorded one, so only the id tells the devices apart.
+        let device_key = device().public_key();
+        let stored = read_stored_writer(&files, &keys).expect("read stored writer");
+        let replaced = check_writer(
+            &engine,
+            &mut conn,
+            &ctx,
+            &files,
+            ("device-replacement", &device_key),
+            stored,
+        )
+        .await
+        .expect("check writer");
+        let WriterCheck::Successor(plan) = replaced else {
+            panic!("the writer belongs to the replaced identity");
+        };
+        let fresh = directory.keys_of("device-replacement");
+        let replacement =
+            ensure_device_key(&fresh, VAULT_ID).expect("device key of the replacement");
+        assert_ne!(
+            replacement.public_key(),
+            ensure_device_key(&keys, VAULT_ID)
+                .expect("device key of the replaced identity")
+                .public_key(),
+            "a replaced identity shares no device key"
+        );
+        let successor = create_writer(
+            &files,
+            &fresh,
+            plan,
+            &replacement,
+            "device-replacement",
+            NOW_MS,
+        )
+        .expect("create successor");
+        assert_ne!(successor.id(), original);
+        assert_eq!(successor.record().sequenced, None);
+        assert!(successor.record().paused, "the person's pause is kept");
         drop(conn);
         registry.close_all().await.expect("close pools");
     });

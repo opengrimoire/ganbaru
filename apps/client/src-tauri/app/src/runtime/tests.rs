@@ -179,7 +179,6 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "chat::organization::chat_remove_custom_agent",
         "chat::organization::chat_restore_custom_agent",
         "distractions::commands::",
-        "crate::sync::commands::sync_reset_state",
         "crate::sync::commands::sync_take_anchor",
         "crate::sync::commands::sync_promote_device",
         "crate::sync::commands::sync_regenerate_recovery_kit",

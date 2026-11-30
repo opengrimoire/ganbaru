@@ -13,8 +13,8 @@ use role::{LinkEvent, LinkRole, transition};
 
 pub use storage::write_private_file_atomically;
 use storage::{
-    persist_initialized_state, persist_state, quarantine_invalid_labels, read_state,
-    recover_private_state, validate_state,
+    persist_initialized_state, persist_state, persist_state_locked, quarantine_invalid_labels,
+    read_state, recover_private_state, validate_state,
 };
 
 #[cfg(desktop)]
@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const PAIRING_STATE_FILE: &str = "vault-handoff.json";
 const PAIRING_STATE_SCHEMA_VERSION: u32 = 3;
@@ -89,9 +89,15 @@ pub trait IdentityKeyStore: Send + Sync {
 /// Prefix of the error returned while the key store holding the TLS key cannot be read.
 pub const DEVICE_KEY_UNAVAILABLE_ERROR: &str =
     "this device's linking key could not be read from the system keyring";
-/// Error returned when a linked device's TLS key is gone from its key store. Unlinking lets the
-/// next start create a fresh identity, because no peer pins it anymore.
-pub const DEVICE_KEY_MISSING_ERROR: &str = "this device's linking key is missing from the system keyring; unlink this device, restart the app, and link it again";
+/// Error returned when this device's TLS key is gone from its key store and its identity is
+/// still in use. Unlinking removes the pins of linked peers, and resetting sync drops what spaces
+/// hold under the id, so the next start creates a fresh identity.
+pub const DEVICE_KEY_MISSING_ERROR: &str = "this device's linking key is missing from the system keyring; unlink this device if it is linked, reset sync, restart Ganbaru, then link again";
+
+/// Decides whether the identity of the given device id, whose TLS key is gone, may be replaced
+/// by a fresh one under a new id. An error names what the replacement would lose, or why that
+/// cannot be told, and keeps the identity.
+pub type IdentityReplacementGuard = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,6 +368,10 @@ struct PairingManagerInner {
     key_store: Option<Arc<dyn IdentityKeyStore>>,
     /// The PKCS#8 key once loaded, so later handshakes do not reach the key store again.
     private_key: Option<Vec<u8>>,
+    /// Who allows a lost identity to be replaced; without one it never is.
+    replacement_guard: Option<IdentityReplacementGuard>,
+    /// Whether the TLS key was found gone, so status reads never reach the key store.
+    identity_lost: bool,
     #[cfg(desktop)]
     invitations: BTreeMap<String, PendingInvitation>,
     #[cfg(desktop)]
@@ -377,8 +387,9 @@ pub struct PairingManager {
 impl PairingManager {
     /// Loads pairing state from `app_config_dir`, creating the TLS identity on first use, and
     /// returns this device's id. The id derives from the TLS certificate, so an unlinked device
-    /// whose key is gone starts with a new one here and keeps it until the next start: nothing
-    /// that reads the id after startup can hold a replaced one.
+    /// whose key is gone, and whose identity the replacement guard releases, starts with a new
+    /// one here and keeps it until the next start: nothing that reads the id after startup can
+    /// hold a replaced one.
     pub fn initialize(&self, app_config_dir: PathBuf) -> Result<String, String> {
         let state = load_or_create_state(&app_config_dir)?;
         let staging_root = app_config_dir.join(STAGING_DIRECTORY);
@@ -396,6 +407,7 @@ impl PairingManager {
         inner.state = Some(state);
         inner.disabled_reason = None;
         inner.private_key = None;
+        inner.identity_lost = false;
         #[cfg(desktop)]
         {
             inner.invitations.clear();
@@ -439,6 +451,36 @@ impl PairingManager {
         inner.key_store = Some(store);
         inner.private_key = None;
         Ok(())
+    }
+
+    /// Selects who allows a lost identity to be replaced. Set it before [`Self::initialize`]:
+    /// without a guard a lost identity is kept.
+    pub fn set_identity_replacement_guard(
+        &self,
+        guard: IdentityReplacementGuard,
+    ) -> Result<(), String> {
+        self.lock()?.replacement_guard = Some(guard);
+        Ok(())
+    }
+
+    /// Whether this run found the TLS key gone, read without reaching the key store.
+    pub fn identity_lost(&self) -> Result<bool, String> {
+        Ok(self.lock()?.identity_lost)
+    }
+
+    /// Records that the key of `device_id` is gone and returns the error that says so.
+    fn note_identity_lost(&self, device_id: &str) -> String {
+        match self.lock() {
+            Ok(mut inner) => {
+                if initialized_state(&inner)
+                    .is_ok_and(|state| state.identity.device_id == device_id)
+                {
+                    inner.identity_lost = true;
+                }
+                DEVICE_KEY_MISSING_ERROR.to_string()
+            }
+            Err(error) => error,
+        }
     }
 
     /// This device's pairing ID, read without loading the TLS key.
@@ -486,9 +528,9 @@ impl PairingManager {
                     validate_private_key(&key)?;
                     key
                 }
-                Ok(None) => return Err(DEVICE_KEY_MISSING_ERROR.to_string()),
+                Ok(None) => return Err(self.note_identity_lost(&device_id)),
                 Err(error) if crate::key_wrap::is_key_protection_lost(&error) => {
-                    return Err(DEVICE_KEY_MISSING_ERROR.to_string());
+                    return Err(self.note_identity_lost(&device_id));
                 }
                 Err(error) => return Err(format!("{DEVICE_KEY_UNAVAILABLE_ERROR}: {error}")),
             },
@@ -501,6 +543,7 @@ impl PairingManager {
         let mut inner = self.lock()?;
         if initialized_state(&inner)?.identity.device_id == device_id {
             inner.private_key = Some(key.clone());
+            inner.identity_lost = false;
         }
         Ok((device_id, tls_identity(certificate, key)))
     }
@@ -553,10 +596,12 @@ impl PairingManager {
 
     /// Creates a fresh identity, and with it a new device id, when the stored key vanished or can
     /// never be opened again, and returns this device's id. A device whose certificate a peer or
-    /// coordinator pins keeps its identity until it is unlinked, and so does one whose key store
-    /// cannot answer now. Runs only while the app starts, before anything reads the id.
+    /// coordinator pins keeps its identity until it is unlinked, one whose key store cannot
+    /// answer now keeps it too, and so does one the replacement guard does not release, which is
+    /// every device without a guard. Runs only while the app starts, before anything reads the
+    /// id.
     pub fn replace_lost_identity(&self) -> Result<String, String> {
-        let (device_id, store) = {
+        let (device_id, store, guard) = {
             let inner = self.lock()?;
             let state = initialized_state(&inner)?;
             let device_id = state.identity.device_id.clone();
@@ -566,7 +611,7 @@ impl PairingManager {
                         && state.identity.private_key.is_none()
                         && !is_pinned(state) =>
                 {
-                    (device_id, store)
+                    (device_id, store, inner.replacement_guard.clone())
                 }
                 _ => return Ok(device_id),
             }
@@ -586,6 +631,15 @@ impl PairingManager {
                 return Ok(device_id);
             }
         }
+        let released = match guard {
+            Some(guard) => guard(&device_id),
+            None => Err("nothing on this device releases its identity".to_string()),
+        };
+        if let Err(reason) = released {
+            let error = self.note_identity_lost(&device_id);
+            eprintln!("{error}; the identity is kept: {reason}");
+            return Ok(device_id);
+        }
         // The old file can never be opened, and removing it clears the key store's record of a
         // lost key, so a later failure on a relinked device is not read as that loss.
         if let Err(error) = store.remove(&device_id) {
@@ -601,6 +655,7 @@ impl PairingManager {
             .ok_or_else(|| "pairing state path is not initialized".to_string())?;
         persist_state(&path, &next)?;
         inner.state = Some(next);
+        inner.identity_lost = false;
         #[cfg(desktop)]
         inner.invitations.clear();
         Ok(device_id)
@@ -1109,9 +1164,16 @@ fn ensure_enrollment_target(
     }
 }
 
-/// Serializes the first creation of a pairing state in this process, so two callers never mint
-/// two identities for one directory.
-static STATE_CREATION: Mutex<()> = Mutex::new(());
+/// Serializes the first creation of a pairing state and every replacement of its file in this
+/// process: a replacement briefly leaves the file absent, and a caller that looked then would
+/// mint a second identity. A holder of a manager's `inner` may take it, never the reverse.
+static STATE_FILE: Mutex<()> = Mutex::new(());
+
+fn lock_state_file() -> Result<MutexGuard<'static, ()>, String> {
+    STATE_FILE
+        .lock()
+        .map_err(|_| "pairing state file lock is unavailable".to_string())
+}
 
 /// This device's id in the app config directory `app_config_dir`, creating the TLS identity it
 /// derives from when none exists. It needs no manager and works while linking is disabled.
@@ -1121,9 +1183,7 @@ pub fn ensure_device_identity(app_config_dir: &Path) -> Result<String, String> {
 
 /// The validated pairing state in `app_config_dir`, created with a fresh identity when absent.
 fn load_or_create_state(app_config_dir: &Path) -> Result<PairingState, String> {
-    let _creating = STATE_CREATION
-        .lock()
-        .map_err(|_| "pairing state creation lock is unavailable".to_string())?;
+    let _file = lock_state_file()?;
     fs::create_dir_all(app_config_dir)
         .map_err(|error| format!("create app config directory: {error}"))?;
     let path = app_config_dir.join(PAIRING_STATE_FILE);
@@ -1132,7 +1192,7 @@ fn load_or_create_state(app_config_dir: &Path) -> Result<PairingState, String> {
         let mut state = read_state(&path)?;
         if quarantine_invalid_labels(&mut state) {
             eprintln!("pairing state held invalid device labels; they were replaced");
-            persist_state(&path, &state)?;
+            persist_state_locked(&path, &state)?;
         }
         state
     } else {
@@ -1143,7 +1203,7 @@ fn load_or_create_state(app_config_dir: &Path) -> Result<PairingState, String> {
             revoked_peers: BTreeMap::new(),
             role: LinkRole::Unlinked { reason: None },
         };
-        persist_state(&path, &state)?;
+        persist_state_locked(&path, &state)?;
         state
     };
     validate_state(&state)?;

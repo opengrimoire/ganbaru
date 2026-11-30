@@ -60,6 +60,19 @@ pub fn device_id_for_fingerprint(fingerprint: &[u8]) -> Result<String, DeviceIdE
     Ok(id)
 }
 
+/// Whether `id` has the form [`device_id_for_fingerprint`] gives every device id.
+pub fn is_derived_device_id(id: &str) -> bool {
+    id.len() == DEVICE_ID_CHARS
+        && id
+            .strip_prefix(DEVICE_ID_PREFIX)
+            .is_some_and(|digits| digits.bytes().all(is_digit))
+}
+
+/// Whether `byte` is a digit of the lowercase Crockford base32 alphabet.
+fn is_digit(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'a'..=b'z') && !matches!(byte, b'i' | b'l' | b'o' | b'u')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +92,23 @@ mod tests {
             assert_eq!(id, expected);
             assert_eq!(id.len(), DEVICE_ID_CHARS);
             validate_device_id(&id).expect("a derived id is a valid device id");
+            assert!(is_derived_device_id(&id));
+        }
+    }
+
+    #[test]
+    fn only_the_derived_form_counts_as_a_derived_id() {
+        for id in [
+            "",
+            "d-",
+            "device-phone",
+            "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3",
+            "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3aa",
+            "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3u",
+            "d-TCQTGPBWK9T3DCPRF29YKXF6A3JMJV3A",
+            "2-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3a",
+        ] {
+            assert!(!is_derived_device_id(id), "{id}");
         }
     }
 

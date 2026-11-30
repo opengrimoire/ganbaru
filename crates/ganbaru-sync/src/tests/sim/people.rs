@@ -9,7 +9,8 @@ use ganbaru_sync_contracts::{
 
 use super::super::block_on;
 use super::super::people::{
-    admit, guest, member_at, mirror, person_device, person_row, propose_in_child, space_parent,
+    admit, device_named, guest, member_at, mirror, person_device, person_row, propose_in_child,
+    space_parent,
 };
 use super::super::replica::{
     Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_key, person,
@@ -19,8 +20,8 @@ use super::super::space_keys::TestKeys;
 use crate::authorization::OWNER_CAPABILITIES;
 
 /// The device a transfer candidate takes a shared space with.
-const CANDIDATE_DEVICE: &str = "candidate.desktop";
-/// The key index of [`CANDIDATE_DEVICE`] and of the admin key offered to it.
+const CANDIDATE_LABEL: &str = "candidate.desktop";
+/// The key index of [`CANDIDATE_LABEL`] and of the admin key offered to it.
 const CANDIDATE: usize = 7;
 
 /// `entry` in `space`, signed by the admin key `admin`.
@@ -61,12 +62,13 @@ async fn transfer(anchor: &mut Replica, space: &mut Shared, candidate: &PersonKe
         anchor,
         space,
         &device_key(candidate, CANDIDATE),
-        person_device(candidate, CANDIDATE_DEVICE, CANDIDATE, 300),
+        person_device(candidate, CANDIDATE_LABEL, CANDIDATE),
     )
     .await
     .unwrap();
+    let candidate_device = device_named(CANDIDATE_LABEL);
     let offer = Entry::SetRole(SetRole::Device {
-        device_id: CANDIDATE_DEVICE.to_owned(),
+        device_id: candidate_device.clone(),
         role: DeviceRole::Admin(device_admin(CANDIDATE).public_key()),
     });
     let offered = admin_signed(space, &anchor_admin(&person()), anchor.now_ms, offer);
@@ -91,13 +93,13 @@ async fn transfer(anchor: &mut Replica, space: &mut Shared, candidate: &PersonKe
             &mut anchor.conn,
             &ctx,
             &taker.public_key(),
-            CANDIDATE_DEVICE,
+            &candidate_device,
         )
         .await
         .unwrap()
         .unwrap();
     let take = Entry::Handover(Handover {
-        new_anchor_device_id: CANDIDATE_DEVICE.to_owned(),
+        new_anchor_device_id: candidate_device.clone(),
         epoch: point.epoch + 1,
         continues_from_revision: point.revision,
         continues_from_hash: point.entry_hash,
@@ -106,7 +108,7 @@ async fn transfer(anchor: &mut Replica, space: &mut Shared, candidate: &PersonKe
     let mut new_anchor = Identity::new(
         [0x5c; 32],
         &device_key(candidate, CANDIDATE),
-        CANDIDATE_DEVICE,
+        &candidate_device,
         None,
     );
     anchor
@@ -128,7 +130,7 @@ async fn transfer(anchor: &mut Replica, space: &mut Shared, candidate: &PersonKe
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(view.anchor_device_id, CANDIDATE_DEVICE);
+    assert_eq!(view.anchor_device_id, candidate_device);
 }
 
 /// A space parent entry passes the anchor's checks once, and followers cannot check the parent
@@ -241,9 +243,10 @@ fn a_new_owner_stays_a_member_at_revisions_before_the_transfer() {
             u64::try_from(taken).unwrap(),
         );
         assert!(enrolled < taken);
+        let candidate_device = device_named(CANDIDATE_LABEL);
         for revision in [enrolled, taken - 1, taken, taken + 1] {
             assert!(
-                member_at(&mut anchor, id, CANDIDATE_DEVICE, revision).await,
+                member_at(&mut anchor, id, &candidate_device, revision).await,
                 "revision {revision}"
             );
         }

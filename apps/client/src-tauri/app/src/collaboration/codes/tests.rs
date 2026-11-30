@@ -18,7 +18,9 @@ use ganbaru_sync_contracts::{
 use std::cell::Cell;
 
 const NOW: i64 = 1_800_000_000_000;
-const DEVICE: &str = "anchor.desktop";
+const DEVICE_FINGERPRINT: [u8; 32] = [7; 32];
+/// The id [`DEVICE_FINGERPRINT`] derives.
+const DEVICE: &str = "d-4e84x516pdbgm55ta12ddjtey1v8jvsg";
 
 fn key(seed: u8) -> PersonKeyPair {
     PersonKeyPair::from_seed(&[seed; 32]).unwrap()
@@ -85,12 +87,14 @@ async fn shared_project(pool: &SqlitePool, anchored: bool) {
         "INSERT INTO sync_spaces
             (space_id, vault_id, kind, parent_space_id, membership, created_at_ms,
              anchor_device_id, local_device_id)
-         VALUES (?, 'vault-1', 'personal', NULL, 'explicit', 0, 'anchor.desktop', 'other.desktop'),
-                (?, 'vault-2', 'shared', ?, 'explicit', 0, 'anchor.desktop', ?)",
+         VALUES (?, 'vault-1', 'personal', NULL, 'explicit', 0, ?, 'other.desktop'),
+                (?, 'vault-2', 'shared', ?, 'explicit', 0, ?, ?)",
     )
     .bind([1_u8; 16].as_slice())
+    .bind(DEVICE)
     .bind(space.as_bytes().as_slice())
     .bind([1_u8; 16].as_slice())
+    .bind(DEVICE)
     .bind(if anchored { DEVICE } else { "other.desktop" })
     .execute(pool)
     .await
@@ -531,7 +535,7 @@ async fn issue_into_ledger(
     now_ms: i64,
 ) -> Result<SignedInvitation, CollaborationError> {
     let owner = key(1);
-    let device = Device::of(&owner, DEVICE);
+    let device = Device::inviting(&owner, DEVICE_FINGERPRINT);
     let parent = SpaceId::personal("vault-1");
     let mut charter = Charter {
         space: parent,
@@ -758,7 +762,7 @@ async fn a_withdrawn_invitation_ends_the_approval_instead_of_being_offered_again
         .unwrap()
         .unwrap();
     let owner = key(1);
-    let device = Device::of(&owner, DEVICE);
+    let device = Device::inviting(&owner, DEVICE_FINGERPRINT);
     let mut records = records_store::load(&pool).await.unwrap();
     records
         .ledger

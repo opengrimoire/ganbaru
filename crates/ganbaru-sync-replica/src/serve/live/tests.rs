@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const VAULT: &str = "vault-live";
-const PHONE: &str = "device-phone";
+/// The device id of [`PHONE_CERTIFICATE`].
+const PHONE: &str = "d-cgrsdtws881z73x8v9gtemanfgmr5r04";
 const PHONE_CERTIFICATE: &[u8] = b"phone certificate";
 const ASSIGNMENT: &str = "assignment-1";
 

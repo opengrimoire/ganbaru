@@ -47,6 +47,15 @@ fn installation_device(config_dir: &Path) -> String {
     ganbaru_handoff::pairing::ensure_device_identity(config_dir).expect("device id")
 }
 
+/// The TLS certificate fingerprint of the pairing identity under `config_dir`.
+fn installation_fingerprint(config_dir: &Path) -> [u8; 32] {
+    let manager = PairingManager::default();
+    manager
+        .initialize(config_dir.to_path_buf())
+        .expect("open pairing identity");
+    ganbaru_sync_contracts::tls_fingerprint(&manager.certificate().expect("certificate"))
+}
+
 /// Reference of the device key of `vault_id` on the installation under `config_dir`.
 fn device_key_reference(config_dir: &Path, vault_id: &str) -> String {
     key_reference(&installation_device(config_dir), vault_id, SyncKey::Device)
@@ -153,7 +162,7 @@ impl HubSpace {
             Enrollment {
                 device_id: installation_device(config_dir),
                 device_key,
-                tls_fingerprint: [14; 32],
+                tls_fingerprint: installation_fingerprint(config_dir),
                 label: "Phone".to_string(),
                 device_kind: DeviceKind::Mobile,
             },
@@ -224,7 +233,7 @@ async fn hub_vault(
     let anchor = anchor_keys();
     let founding = Founding {
         device_id: &coordinator,
-        tls_fingerprint: [12; 32],
+        tls_fingerprint: installation_fingerprint(desktop_config),
         discovery_key: [7; ganbaru_handoff::protocol::DISCOVERY_KEY_BYTES],
         person,
         now_ms: now,
@@ -650,7 +659,7 @@ async fn count_rows(pool: &SqlitePool, sql: &'static str) -> i64 {
 #[tokio::test]
 async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     use sha2::{Digest, Sha256};
-    const LAPTOP_DEVICE: &str = "device-laptop";
+    const LAPTOP_DEVICE: &str = "d-2rw5c6h5j2e03j1mmm76e1jjgbpgcrv7";
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new("headless-removed-hub");
     let hub_registry = DatabasePoolRegistry::default();

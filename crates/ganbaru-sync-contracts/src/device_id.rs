@@ -60,6 +60,12 @@ pub fn device_id_for_fingerprint(fingerprint: &[u8]) -> Result<String, DeviceIdE
     Ok(id)
 }
 
+/// Whether `id` is the id of the device whose TLS certificate has the SHA-256 digest
+/// `fingerprint`.
+pub fn device_id_matches(id: &str, fingerprint: &[u8; DEVICE_ID_FINGERPRINT_BYTES]) -> bool {
+    device_id_for_fingerprint(fingerprint).is_ok_and(|derived| derived == id)
+}
+
 /// Whether `id` has the form [`device_id_for_fingerprint`] gives every device id.
 pub fn is_derived_device_id(id: &str) -> bool {
     id.len() == DEVICE_ID_CHARS
@@ -110,6 +116,15 @@ mod tests {
         ] {
             assert!(!is_derived_device_id(id), "{id}");
         }
+    }
+
+    #[test]
+    fn an_id_matches_only_the_fingerprint_it_derives_from() {
+        let id = device_id_for_fingerprint(&[7; 32]).expect("derive device id");
+        assert!(device_id_matches(&id, &[7; 32]));
+        assert!(!device_id_matches(&id, &[8; 32]));
+        assert!(!device_id_matches(&id.to_uppercase(), &[7; 32]));
+        assert!(!device_id_matches("device-phone", &[7; 32]));
     }
 
     #[test]

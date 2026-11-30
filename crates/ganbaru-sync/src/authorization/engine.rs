@@ -26,8 +26,8 @@ use super::ContestAction;
 use super::selection::{handover_point, kit_point, select_for_sequencing};
 use super::{
     AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, OWNER_CAPABILITIES,
-    PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter, rederive,
-    refuse_legacy, select, stored_space_keys, write_space_keys,
+    PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
+    names_derived_anchor, rederive, refuse_legacy, select, stored_space_keys, write_space_keys,
 };
 
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
@@ -234,16 +234,20 @@ pub(crate) async fn record_charter(
 impl Engine {
     /// Installs the space charter, revision 0 of the authorization log, after verifying it with
     /// the context's person key. Installing the same charter again does nothing; a different one
-    /// is refused. A shared space charter installs only when its parent's log binds its digest,
-    /// because the space id leaves out the anchor admin key: any holder of the person key can
-    /// sign another charter with the same id, and only the bind tells the founded one apart.
+    /// is refused, as is one whose anchor device id does not derive from its certificate. A
+    /// shared space charter installs only when its parent's log binds its digest, because the
+    /// space id leaves out the anchor admin key: any holder of the person key can sign another
+    /// charter with the same id, and only the bind tells the founded one apart.
     pub async fn install_charter(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
         charter: &SignedCharter,
     ) -> SyncResult<()> {
-        if charter.charter.space != ctx.space || charter.verify(&ctx.person_key).is_err() {
+        if charter.charter.space != ctx.space
+            || charter.verify(&ctx.person_key).is_err()
+            || !names_derived_anchor(charter)
+        {
             return Err(SyncError::InvalidCharter);
         }
         let mut tx = conn.begin().await?;

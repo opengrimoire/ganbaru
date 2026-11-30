@@ -17,7 +17,7 @@ use ganbaru_sync_contracts::{
 
 use super::block_on;
 use super::containment::receive;
-use super::people::{admit, guest, person_device, propose_in_child};
+use super::people::{admit, device_named, guest, person_device, propose_in_child};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Identity, Replica, VAULT_ID, anchor_device_key, committed, device_key, owner_id, person,
@@ -649,7 +649,8 @@ fn sibling_create_of_a_fresh_root_is_denied_whatever_arrives_first() {
             replica.pull(&mut anchor).await;
         }
         let holder = guest(0x42);
-        let device = "guest-42.desktop";
+        let label = "guest-42.desktop";
+        let device = device_named(label);
         propose_in_child(
             &mut anchor,
             &mut sibling,
@@ -666,7 +667,7 @@ fn sibling_create_of_a_fresh_root_is_denied_whatever_arrives_first() {
             &mut anchor,
             &mut sibling,
             &device_key(&holder, 2),
-            person_device(&holder, device, 2, 142),
+            person_device(&holder, label, 2),
         )
         .await
         .unwrap();
@@ -674,11 +675,11 @@ fn sibling_create_of_a_fresh_root_is_denied_whatever_arrives_first() {
         let late_writer = sibling.enroll(&mut anchor, 3, 0x44).await;
         sibling.install_on(&mut early, early_writer).await;
         sibling.install_on(&mut late, late_writer).await;
-        forger.act_as(&holder, [0x45; 32], device);
+        forger.act_as(&holder, [0x45; 32], &device);
         sibling
             .install_on(
                 &mut forger,
-                Identity::new([0x46; 32], &device_key(&holder, 2), device, None),
+                Identity::new([0x46; 32], &device_key(&holder, 2), &device, None),
             )
             .await;
         let Shared {
@@ -885,7 +886,8 @@ async fn forged_recreate_is_held(salt: u64, seed: u8, shared: SharedRoot<'_>) {
         replica.pull(&mut anchor).await;
     }
     let holder = guest(seed + 1);
-    let device = format!("guest-{seed}.desktop");
+    let label = format!("guest-{seed}.desktop");
+    let device = device_named(&label);
     propose_in_child(
         &mut anchor,
         &mut space,
@@ -898,7 +900,7 @@ async fn forged_recreate_is_held(salt: u64, seed: u8, shared: SharedRoot<'_>) {
         &mut anchor,
         &mut space,
         &device_key(&holder, 3),
-        person_device(&holder, &device, 3, 153),
+        person_device(&holder, &label, 3),
     )
     .await
     .unwrap();

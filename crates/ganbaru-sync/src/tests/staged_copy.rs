@@ -8,8 +8,8 @@ use ganbaru_sync_contracts::{Charter, SignedCharter, sign_charter};
 use super::authorization::{admin_entry, view};
 use super::block_on;
 use super::replica::{
-    ANCHOR_DEVICE_ID, Replica, START_MS, VAULT_ID, anchor_admin, anchor_device_key, device_id,
-    person, recovery_admin,
+    ANCHOR_DEVICE_ID, ANCHOR_TLS_FINGERPRINT, Replica, START_MS, VAULT_ID, anchor_admin,
+    anchor_device_key, device_id, person, recovery_admin,
 };
 use crate::{AuthorizationView, SyncError, local};
 
@@ -40,7 +40,7 @@ fn refounded_charter(replica: &Replica) -> SignedCharter {
             kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: ANCHOR_DEVICE_ID.to_owned(),
             anchor_device_key: anchor_device_key(&person).public_key(),
-            anchor_tls_fingerprint: [3; 32],
+            anchor_tls_fingerprint: ANCHOR_TLS_FINGERPRINT,
             anchor_admin_key: anchor_admin(&person).public_key(),
             recovery_admin_key: recovery_admin(&person).public_key(),
             discovery_key: [4; 32],

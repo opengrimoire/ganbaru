@@ -134,7 +134,7 @@ fn an_acceptance_enrolls_a_device_of_the_invitee_once() {
             .err(),
         Some(CollaborationError::Replayed)
     );
-    let laptop = Device::of(&world.guest, "guest-laptop");
+    let laptop = Device::of(&world.guest);
     let second = accept_invitation(
         &issued.invitation,
         &world.guest,
@@ -154,7 +154,7 @@ fn only_the_named_invitee_can_accept() {
     let mut world = World::new();
     let issued = world.issue();
     let stranger = person();
-    let stranger_device = Device::of(&stranger, "stranger-desktop");
+    let stranger_device = Device::of(&stranger);
     assert_eq!(
         issued
             .invitation
@@ -677,7 +677,7 @@ fn pending_invitations_are_limited_per_pair_space_and_invitee() {
 /// Invariant 9.
 fn an_invitation_signed_by_another_device_is_refused() {
     let mut world = World::new();
-    let other = Device::of(&world.owner, "owner-laptop");
+    let other = Device::of(&world.owner);
     let refused = world.ledger.issue(
         world.draft(),
         World::owner_standing(),

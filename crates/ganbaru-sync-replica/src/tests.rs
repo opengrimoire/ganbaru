@@ -39,7 +39,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 const VAULT_ID: &str = "vault-sync-test";
-const DEVICE_ID: &str = "device-test";
+const DEVICE_ID: &str = "d-1bcynrfymaytymkqjmefn530nhp4typh";
 const NOW_MS: u64 = 1_800_000_000_000;
 
 /// The platform key stand-in every test key store of this process shares, so a store opened
@@ -137,12 +137,12 @@ async fn create_vault(registry: &DatabasePoolRegistry, path: &Path) -> sqlx::Sql
 
 /// Initializes the test space, founded by [`DEVICE_ID`] as its anchor.
 async fn context(conn: &mut SqliteConnection) -> SpaceContext {
-    context_founded(conn, [11; 32]).await
+    context_founded(conn, [12; 32]).await
 }
 
-/// Initializes the test space, founded by [`DEVICE_ID`] as its anchor listening with
-/// `tls_fingerprint`. Another fingerprint founds another charter for the same space.
-async fn context_founded(conn: &mut SqliteConnection, tls_fingerprint: [u8; 32]) -> SpaceContext {
+/// Initializes the test space, founded by [`DEVICE_ID`] as its anchor under `discovery_key`.
+/// Another discovery key founds another charter for the same space.
+async fn context_founded(conn: &mut SqliteConnection, discovery_key: [u8; 32]) -> SpaceContext {
     Engine::vault()
         .init_space(conn, VAULT_ID, NOW_MS)
         .await
@@ -153,8 +153,8 @@ async fn context_founded(conn: &mut SqliteConnection, tls_fingerprint: [u8; 32])
         .expect("space context");
     let founding = Founding {
         device_id: DEVICE_ID,
-        tls_fingerprint,
-        discovery_key: [12; 32],
+        tls_fingerprint: [11; 32],
+        discovery_key,
         person: &person(),
         now_ms: NOW_MS,
     };

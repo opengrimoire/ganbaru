@@ -67,7 +67,9 @@ pub use crypto::{
 pub use device_certificate::{
     DeviceCertificate, DeviceCertificateError, SignedDeviceCertificate, sign_device_certificate,
 };
-pub use device_id::{DeviceIdError, device_id_for_fingerprint, is_derived_device_id};
+pub use device_id::{
+    DeviceIdError, device_id_for_fingerprint, device_id_matches, is_derived_device_id,
+};
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{

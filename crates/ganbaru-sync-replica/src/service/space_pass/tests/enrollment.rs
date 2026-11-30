@@ -219,10 +219,11 @@ fn requests_no_device_may_prove_stay_unanswered() {
         let charter = pair.share("one").await;
         pair.settle().await;
 
-        // A device the personal log never enrolled.
+        // A device the personal log never enrolled, under the id of its own certificate.
+        const GHOST: &str = "d-5g2c5q9xq3gz7r44gm05x0wjjsqh4n35";
         let ghost = DeviceCertificate {
             person_key: person().public_key(),
-            device_id: "device-ghost".to_string(),
+            device_id: GHOST.to_string(),
             device_key: DeviceKeyPair::from_seed(&[0x51; 32])
                 .expect("ghost device key")
                 .public_key(),
@@ -276,7 +277,7 @@ fn requests_no_device_may_prove_stay_unanswered() {
         expected.sort();
         for device in [&pair.coordinator, &pair.member] {
             assert_eq!(enrollment_rows(device).await, expected);
-            assert!(!holds(device, charter.charter.space, "device-ghost").await);
+            assert!(!holds(device, charter.charter.space, GHOST).await);
             let spaces: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM sync_spaces WHERE space_id = ?")
                     .bind(foreign.charter.space.as_bytes().as_slice())

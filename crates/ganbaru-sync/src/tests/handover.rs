@@ -19,7 +19,7 @@ use ganbaru_sync_contracts::{
 
 use super::arrival_orders;
 use super::authorization::admin_entry;
-use super::people::{access, admit, guest, person_device, signed_in};
+use super::people::{access, admit, device_named, guest, person_device, signed_in};
 use super::replica::{
     ANCHOR_DEVICE_ID, START_MS, anchor_admin, anchor_device_key, device_admin, device_id,
     device_key, enroll_entry, person, recovery_admin, test_charter,
@@ -395,15 +395,17 @@ impl Log {
     }
 }
 
+/// Bound of the replica indexes the cases enroll.
+const REPLICA_INDEXES: usize = 64;
+
 /// The device key the enrollment of `device` names: the charter's for the anchor device, the
 /// test key of its index for a replica device.
 fn enrolled_key(device: &str) -> DevicePublicKey {
     if device == ANCHOR_DEVICE_ID {
         return anchor_device_key(&person()).public_key();
     }
-    let index = device
-        .strip_prefix("device-")
-        .and_then(|index| index.parse().ok())
+    let index = (0..REPLICA_INDEXES)
+        .find(|index| device_id(*index) == device)
         .expect("a replica device id");
     device_key(&person(), index).public_key()
 }
@@ -1554,9 +1556,14 @@ fn the_reversal_check_walks_a_long_abandoned_branch_once() {
 }
 
 /// The device of the transfer candidate in [`Log::offered`].
-const CANDIDATE_DEVICE: &str = "candidate.desktop";
-/// The key index of [`CANDIDATE_DEVICE`], and of the admin key offered to it.
+const CANDIDATE_LABEL: &str = "candidate.desktop";
+/// The key index of [`CANDIDATE_LABEL`], and of the admin key offered to it.
 const CANDIDATE: usize = 7;
+
+/// The id of [`CANDIDATE_LABEL`].
+fn candidate_device() -> String {
+    device_named(CANDIDATE_LABEL)
+}
 
 fn candidate() -> ganbaru_contacts::PersonKeyPair {
     guest(0x71)
@@ -1564,7 +1571,7 @@ fn candidate() -> ganbaru_contacts::PersonKeyPair {
 
 fn offer(key: &AdminKeyPair) -> Entry {
     Entry::SetRole(SetRole::Device {
-        device_id: CANDIDATE_DEVICE.to_owned(),
+        device_id: candidate_device(),
         role: DeviceRole::Admin(key.public_key()),
     })
 }
@@ -1575,12 +1582,12 @@ fn can_edit() -> Capabilities {
 
 impl Log {
     /// The candidate's admission with `capabilities` until `expires`, by the anchor device, and
-    /// the enrollment of [`CANDIDATE_DEVICE`] by its own key, after `at`.
+    /// the enrollment of [`CANDIDATE_LABEL`] by its own key, after `at`.
     fn admit_candidate(&mut self, at: &At, capabilities: Capabilities, expires: Option<i64>) -> At {
         let owner = anchor_device_key(&person());
         let entry = admit(&candidate().public_key(), capabilities, expires);
         let admitted = self.append_device(at, &owner, entry);
-        let device = person_device(&candidate(), CANDIDATE_DEVICE, CANDIDATE, 300);
+        let device = person_device(&candidate(), CANDIDATE_LABEL, CANDIDATE);
         self.append_device(&admitted, &device_key(&candidate(), CANDIDATE), device)
     }
 
@@ -1598,7 +1605,7 @@ impl Log {
 
     /// The candidate's take of their device from `at`.
     fn transfer(&mut self, at: &At) -> At {
-        self.handover(at, &device_admin(CANDIDATE), CANDIDATE_DEVICE)
+        self.handover(at, &device_admin(CANDIDATE), &candidate_device())
     }
 }
 
@@ -1615,7 +1622,7 @@ fn a_take_by_a_full_access_candidate_transfers_the_space() {
             (taken.revision, candidate().public_key())
         ]
     );
-    assert_eq!(selected.admins, [CANDIDATE_DEVICE.to_owned()].into());
+    assert_eq!(selected.admins, [candidate_device()].into());
     assert_eq!((selected.kit_key, selected.recovery_admin_key), (key, key));
     assert_eq!(
         selected.capabilities[&person().public_key()],
@@ -1647,8 +1654,8 @@ fn a_take_by_a_full_access_candidate_transfers_the_space() {
     assert_eq!(log.check(&rotated), Ok(()));
     let selected = log.assert_selects(&rotated);
     assert_eq!(selected.kit_key, other_recovery(96).public_key());
-    assert_eq!(selected.admins, [CANDIDATE_DEVICE.to_owned()].into());
-    let again = log.handover(&rotated, &new_owner, CANDIDATE_DEVICE);
+    assert_eq!(selected.admins, [candidate_device()].into());
+    let again = log.handover(&rotated, &new_owner, &candidate_device());
     assert_eq!(log.check(&again), Ok(()));
 }
 
@@ -1696,7 +1703,7 @@ fn only_an_offered_full_access_candidate_of_a_shared_space_takes_ownership() {
     let signed = log.append(&offered, &key, promote(MEMBER));
     assert_eq!(log.check(&signed), Err(ProposalRejection::NotAdmin));
     // The kit names only a device of the owner.
-    let by_kit = log.handover(&offered, &recovery_admin(&person()), CANDIDATE_DEVICE);
+    let by_kit = log.handover(&offered, &recovery_admin(&person()), &candidate_device());
     assert_eq!(log.check(&by_kit), Err(ProposalRejection::NotPermitted));
     // Access narrowed after the offer ends the candidacy.
     let narrowed = log.append_device(

@@ -326,7 +326,8 @@ fn chains<'a>(space: SpaceId, ops: &[&'a [u8]]) -> Result<Vec<Chain<'a>>, Checkp
 }
 
 /// The verified charter of a checkpoint: its founder signed it, it founds a shared space with
-/// the id it derives, the checkpoint names that space, and its hash is the invited one.
+/// the id it derives, its anchor device id derives from its certificate, the checkpoint names
+/// that space, and its hash is the invited one.
 fn verified_charter(
     bytes: &[u8],
     space: SpaceId,
@@ -339,6 +340,7 @@ fn verified_charter(
         || !matches!(founded.kind, SpaceKind::Shared { .. })
         || founded.shared_space_id() != Some(space)
         || charter.verify(&founded.founder).is_err()
+        || !authorization::names_derived_anchor(&charter)
     {
         return Err(CheckpointRefusal::Charter);
     }

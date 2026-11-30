@@ -16,7 +16,7 @@ use ganbaru_handoff::protocol::{
     read_control_limited, relay, validate_identifier, write_control,
 };
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId, device_id_matches};
 use ganbaru_sync_replica::anchor_link::local_compatibility;
 use ganbaru_sync_replica::authority::{Enrollment, admin_enroll_entry, ensure_admin_key, propose};
 use ganbaru_sync_replica::hub::SyncHub;
@@ -521,6 +521,10 @@ impl SetupRoute {
         let Some((ctx, view)) = self.authorization(vault_id).await? else {
             return send_error(stream, NO_VAULT_CODE, NO_VAULT, false).await;
         };
+        let enrollment = &request.enrollment;
+        if !device_id_matches(&enrollment.device_id, &enrollment.tls_fingerprint) {
+            return refuse_setup(stream, "the device id does not match its certificate").await;
+        }
         let enrolled = view
             .devices
             .iter()

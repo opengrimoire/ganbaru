@@ -2,8 +2,8 @@
 //! an anchor it no longer is.
 
 use super::{
-    DirectTransport, HUB_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, block_on, contact_source,
-    device_key, hub_keys, open_hub, phone_ids, test_contact,
+    DirectTransport, HUB_DEVICE, LAPTOP_DEVICE, PHONE_DEVICE, Replica, TABLET_DEVICE, block_on,
+    contact_source, device_key, hub_keys, open_hub, phone_ids, seeded_device, test_contact,
 };
 use crate::authority::{self, Enrollment};
 use crate::client::{self, PeerIds};
@@ -17,8 +17,6 @@ use ganbaru_sync_contracts::{
 };
 use std::sync::Arc;
 use tokio::sync::watch;
-
-pub(super) const LAPTOP_DEVICE: &str = "device-laptop";
 
 pub(super) fn laptop_ids() -> PeerIds {
     PeerIds {
@@ -81,21 +79,18 @@ pub(super) async fn commit_sequenced(replica: &mut Replica) {
     replica.writer.committed(seq).expect("record commit");
 }
 
-pub(super) fn enroll_mobile(
-    space: SpaceId,
-    charter: Digest32,
-    device_id: &str,
-    seed: u8,
-) -> SignedProposal {
+/// The enrollment of [`seeded_device`] `seed` as a mobile, signed with the hub's admin key.
+pub(super) fn enroll_mobile(space: SpaceId, charter: Digest32, seed: u8) -> SignedProposal {
+    let device_id = seeded_device(seed);
     authority::propose(
         space,
         charter,
         &hub_keys().admin,
         authority::enroll_entry(Enrollment {
-            device_id: device_id.to_string(),
-            device_key: device_key(device_id).public_key(),
+            device_key: device_key(&device_id).public_key(),
             tls_fingerprint: [seed; 32],
-            label: device_id.to_string(),
+            label: device_id.clone(),
+            device_id,
             device_kind: DeviceKind::Mobile,
         }),
         NOW_MS + 1,
@@ -221,8 +216,8 @@ fn a_promoted_desktop_takes_the_anchor_and_collects_what_the_hub_holds() {
         assert!(authority::unlinked_devices(&hub_view, HUB_DEVICE, |_| false).is_empty());
 
         // The hub no longer anchors: it holds what devices propose for the laptop to collect.
-        let wearable = enroll_mobile(space, charter, "device-watch", 40);
-        let duplicate = enroll_mobile(space, charter, PHONE_DEVICE, 41);
+        let wearable = enroll_mobile(space, charter, 40);
+        let duplicate = enroll_mobile(space, charter, 26);
         for proposal in [&wearable, &duplicate] {
             assert_eq!(
                 hold(&hub_replica, proposal).await,
@@ -338,27 +333,15 @@ async fn restored_hub(label: &str) -> (Replica, Replica) {
     let mut phone = Replica::new(&format!("phone-{label}"), PHONE_DEVICE).await;
     let charter = hub_replica.charter().await;
     let space = hub_replica.ctx.space;
-    sequence_here(
-        &mut hub_replica,
-        &enroll_mobile(space, charter, "device-watch", 50),
-    )
-    .await;
+    sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 50)).await;
     let backup = hub_replica.directory.path().join("backup.sqlite");
     sqlx::query("VACUUM INTO ?")
         .bind(backup.to_string_lossy().into_owned())
         .execute(&hub_replica.pool)
         .await
         .expect("back up the hub");
-    sequence_here(
-        &mut hub_replica,
-        &enroll_mobile(space, charter, "device-ring", 51),
-    )
-    .await;
-    sequence_here(
-        &mut hub_replica,
-        &enroll_mobile(space, charter, "device-band", 52),
-    )
-    .await;
+    sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 51)).await;
+    sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 52)).await;
     phone
         .exchange(&forwarding_hub(&hub_replica), &phone_ids())
         .await
@@ -530,7 +513,7 @@ fn a_proposal_the_old_anchor_sequenced_after_the_handover_point_is_sequenced_aga
             authority::enroll_entry(Enrollment {
                 device_id: LAPTOP_DEVICE.to_string(),
                 device_key: device_key(LAPTOP_DEVICE).public_key(),
-                tls_fingerprint: [36; 32],
+                tls_fingerprint: [27; 32],
                 label: "Laptop".to_string(),
                 device_kind: DeviceKind::Desktop,
             }),
@@ -556,7 +539,7 @@ fn a_proposal_the_old_anchor_sequenced_after_the_handover_point_is_sequenced_aga
         let stored = laptop.stored().await;
 
         // The old anchor sequences one more proposal from its outbox after the laptop's exchange.
-        let late = enroll_mobile(space, charter, "device-late", 37);
+        let late = enroll_mobile(space, charter, 37);
         let outbox_path = hub_replica.directory.files().outbox_path();
         let mut outbox = Outbox::load(&outbox_path).expect("outbox");
         outbox.add(late.clone()).expect("queue");
@@ -607,7 +590,7 @@ fn a_proposal_the_old_anchor_sequenced_after_the_handover_point_is_sequenced_aga
                 .await
                 .devices
                 .iter()
-                .any(|device| device.device_id == "device-late"),
+                .any(|device| device.device_id == seeded_device(37)),
             "the handover superseded the late entry"
         );
 
@@ -637,20 +620,18 @@ fn a_proposal_the_old_anchor_sequenced_after_the_handover_point_is_sequenced_aga
                 .await
                 .devices
                 .iter()
-                .any(|device| device.device_id == "device-late")
+                .any(|device| device.device_id == seeded_device(37))
         );
         hub_replica.close().await;
         laptop.close().await;
     });
 }
 
-/// Enrolls and promotes a desktop through the hub's writer and returns its replica and admin
-/// key, with the log pulled.
-async fn promoted_desktop(
-    hub_replica: &mut Replica,
-    device_id: &str,
-    seed: u8,
-) -> (Replica, AdminKeyPair) {
+/// Enrolls and promotes [`seeded_device`] `seed` as a desktop through the hub's writer and
+/// returns its replica and admin key, with the log pulled.
+async fn promoted_desktop(hub_replica: &mut Replica, seed: u8) -> (Replica, AdminKeyPair) {
+    let device_id = seeded_device(seed);
+    let device_id = device_id.as_str();
     let desktop = Replica::new(&format!("{device_id}-promoted"), device_id).await;
     let admin = AdminKeyPair::from_seed(&[seed; 32]).expect("admin seed");
     let charter = hub_replica.charter().await;
@@ -705,15 +686,14 @@ fn holding_hub(replica: &Replica) -> DirectTransport {
 fn a_members_proposal_the_handover_superseded_reaches_the_new_anchor() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-member-race", HUB_DEVICE).await;
-        let (mut laptop, laptop_admin) =
-            promoted_desktop(&mut hub_replica, LAPTOP_DEVICE, 45).await;
+        let (mut laptop, laptop_admin) = promoted_desktop(&mut hub_replica, 27).await;
         let mut phone = Replica::new("phone-member-race", PHONE_DEVICE).await;
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
         let laptop_stored = laptop.stored().await;
 
         // The phone's proposal reaches the hub, still anchor, after the laptop's exchange.
-        let late = enroll_mobile(space, charter, "device-member-late", 46);
+        let late = enroll_mobile(space, charter, 46);
         let phone_outbox = phone.directory.files().outbox_path();
         let mut outbox = Outbox::load(&phone_outbox).expect("phone outbox");
         outbox.add(late.clone()).expect("queue");
@@ -804,7 +784,7 @@ fn a_members_proposal_the_handover_superseded_reaches_the_new_anchor() {
                 .await
                 .devices
                 .iter()
-                .any(|device| device.device_id == "device-member-late")
+                .any(|device| device.device_id == seeded_device(46))
         );
         hub_replica.close().await;
         laptop.close().await;
@@ -816,9 +796,8 @@ fn a_members_proposal_the_handover_superseded_reaches_the_new_anchor() {
 fn a_new_anchor_catches_up_with_the_hubs_writers_but_not_quarantined_ones() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-catch-up", HUB_DEVICE).await;
-        let (mut laptop, laptop_admin) =
-            promoted_desktop(&mut hub_replica, LAPTOP_DEVICE, 47).await;
-        let (mut desk, desk_admin) = promoted_desktop(&mut hub_replica, "device-desk", 48).await;
+        let (mut laptop, laptop_admin) = promoted_desktop(&mut hub_replica, 27).await;
+        let (mut desk, desk_admin) = promoted_desktop(&mut hub_replica, 48).await;
         let mut phone = Replica::new("phone-catch-up", PHONE_DEVICE).await;
         phone.seal_note("note-phone").await;
         phone
@@ -897,7 +876,7 @@ fn a_new_anchor_catches_up_with_the_hubs_writers_but_not_quarantined_ones() {
 fn only_the_anchor_finalizes_a_rejection() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-final-rejection", HUB_DEVICE).await;
-        let (laptop, _) = promoted_desktop(&mut hub_replica, LAPTOP_DEVICE, 47).await;
+        let (laptop, _) = promoted_desktop(&mut hub_replica, 27).await;
         let mut phone = Replica::new("phone-final-rejection", PHONE_DEVICE).await;
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
@@ -909,7 +888,7 @@ fn only_the_anchor_finalizes_a_rejection() {
 
         // The anchor would reject this enrollment as a duplicate, but a member hub that does
         // not anchor answers only that it cannot sequence, so the proposal keeps waiting.
-        let duplicate = enroll_mobile(space, charter, PHONE_DEVICE, 48);
+        let duplicate = enroll_mobile(space, charter, 26);
         let mut outbox =
             Outbox::load(&phone.directory.files().outbox_path()).expect("phone outbox");
         outbox.add(duplicate.clone()).expect("queue");

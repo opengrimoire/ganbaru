@@ -101,7 +101,6 @@ These hold in the current build and keep every invariant above unless a line say
 
 - Each space has a single anchor, which is its root of trust: a compromised anchor can admit or remove anyone there, the recovery kit and handover are the only remedy, and a multi-anchor quorum is not built.
 - A stolen person key acts as that person; person key rotation is not built.
-- A person device certificate names a device id its person chooses, so a member can enroll another installation's unused id first and deny that installation the space, without gaining its keys or TLS identity; ids derived from device keys are planned.
 - A narrowing contested by a concurrent ownership take freezes sharing changes in that space until the candidate yields, with no bounded resolution, because letting the recovery kit settle it would let a previous owner undo any transfer.
 - A transfer keeps no cutoffs for the previous owner, so their operations at revisions before the transfer are still judged as the owner's.
 - A transfer checks for child spaces only when it is offered, so the owner can found a private channel or direct conversation under the project before the candidate takes it and keeps owning and anchoring it afterwards.

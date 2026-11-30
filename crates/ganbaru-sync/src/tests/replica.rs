@@ -10,8 +10,8 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, Change, ChangeAction, Charter, Content, DeviceKeyPair, DeviceKind, DeviceRole,
     Digest32, Enroll, Entry, Envelope, GroupId, Handover, Proposal, ProposalRejection,
     RecoverySeed, Remove, SignedCertificate, SignedCharter, SignedProposal, SpaceId, TableId,
-    Value, VersionVector, WriterCertificate, WriterId, WriterKeyPair, sign_certificate,
-    sign_charter, sign_proposal,
+    Value, VersionVector, WriterCertificate, WriterId, WriterKeyPair, device_id_for_fingerprint,
+    device_id_matches, sign_certificate, sign_charter, sign_proposal,
 };
 use sqlx::sqlite::SqliteOwnedBuf;
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
@@ -90,8 +90,11 @@ impl SequenceReservation for Reservation {
     }
 }
 
-/// Device id of the anchor every test space is chartered with.
-pub(super) const ANCHOR_DEVICE_ID: &str = "device-anchor";
+/// TLS fingerprint of the anchor every test space is chartered with.
+pub(super) const ANCHOR_TLS_FINGERPRINT: [u8; 32] = [1; 32];
+/// Device id of the anchor every test space is chartered with, derived from
+/// [`ANCHOR_TLS_FINGERPRINT`].
+pub(super) const ANCHOR_DEVICE_ID: &str = "d-dc2rqasmm13xr7ckxkrjf6ra01tvtcxp";
 /// Devices `device_id(0)` through `device_id(ENROLLED_DEVICES - 1)` are enrolled in every test
 /// space before any replica starts.
 pub(super) const ENROLLED_DEVICES: usize = 16;
@@ -160,7 +163,7 @@ pub(super) fn test_charter(person: &PersonKeyPair, space: SpaceId) -> SignedChar
             kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: ANCHOR_DEVICE_ID.to_owned(),
             anchor_device_key: anchor_device_key(person).public_key(),
-            anchor_tls_fingerprint: [1; 32],
+            anchor_tls_fingerprint: ANCHOR_TLS_FINGERPRINT,
             anchor_admin_key: anchor_admin(person).public_key(),
             recovery_admin_key: recovery_admin(person).public_key(),
             discovery_key: [2; 32],
@@ -1574,8 +1577,14 @@ const ENGINE_DUMPED: &[(&str, &[&str])] = &[
     ("sync_row_creations", &[]),
 ];
 
+/// The device id of replica device `index`, derived from its TLS fingerprint.
 pub(super) fn device_id(index: usize) -> String {
-    format!("device-{index}")
+    device_id_for_fingerprint(&tls_fingerprint(index)).expect("test device id should derive")
+}
+
+#[test]
+fn the_anchor_device_id_derives_from_its_fingerprint() {
+    assert!(device_id_matches(ANCHOR_DEVICE_ID, &ANCHOR_TLS_FINGERPRINT));
 }
 
 /// Exchanges operations between every pair until no replica stores or seals anything new and

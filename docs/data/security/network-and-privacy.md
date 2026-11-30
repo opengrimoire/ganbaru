@@ -105,7 +105,7 @@ Accepted by design: a recovery kit is a full admin key, the Android Keystore key
 
 Open follow-ups, rated medium or low and deferred:
 
-- Any LAN host that connects receives the member's TLS certificate, which names no device or vault but stays the same, so a listener stays linkable across hourly discovery tags until a membership proof precedes the server certificate. Identities created before that change keep a device id in their certificate name until relinked.
+- Any LAN host that connects receives the member's TLS certificate, which names no device or vault but stays the same, so a listener stays linkable across hourly discovery tags until a membership proof precedes the server certificate.
 - Record exchange holds unpaired fork evidence per peer and stream, up to about 288 MiB across 96 pinned peers with no total cap; a busy push charges held halves to the sender again; a page that carries two fork pairs of one writer keeps only the lower; and the kit slot lookup runs one query per bound carrier on every page.
 - The record store has no byte budget per space for writers of unselected chains, and a removed device can mint up to 64 unnamed writers that each keep up to 1,024 entries.
 - A grindable yield priority and a kit enrollment that binds a stolen enrollee key once per instance stay within their slot bounds.

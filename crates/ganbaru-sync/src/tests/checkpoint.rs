@@ -8,7 +8,7 @@ use ganbaru_sync_contracts::checkpoint::seal_checkpoint;
 use ganbaru_sync_contracts::{
     AccessLevel, Change, ChangeAction, ChildSpace, Content, DeviceCertificate, DeviceKeyPair,
     DeviceKind, EncryptionKeyPair, Entry, Envelope, Field, GroupValue, RowKey, ScopeKind,
-    ScopeRoot, SpaceId, SpaceMembership, Value, VersionVector,
+    ScopeRoot, SignedCharter, SpaceId, SpaceMembership, Value, VersionVector, sign_charter,
 };
 
 use super::authorization;
@@ -590,6 +590,38 @@ fn malformed_payload_counts_and_lengths_are_refused_before_reading() {
             *refusal == CheckpointRefusal::Charter
         })
         .await;
+    });
+}
+
+#[test]
+fn a_charter_whose_anchor_id_does_not_derive_from_its_certificate_is_refused() {
+    block_on(async {
+        let mut source = source(0x73, 1).await;
+        let (charter, _) = source.parts().await;
+        let mut joiner = source.joiner(0x73).await;
+        let anchor = anchor_device_key(&person());
+        // The operation count is malformed, and the charter is checked before it, so a charter
+        // the import accepts is refused as malformed.
+        for (anchor_id, expected) in [
+            (ANCHOR_DEVICE_ID.to_owned(), CheckpointRefusal::Malformed),
+            (guest_device(), CheckpointRefusal::Charter),
+        ] {
+            let mut founded = SignedCharter::decode(&charter).unwrap().charter;
+            founded.anchor_device_id = anchor_id.clone();
+            founded.space = founded.shared_space_id().unwrap();
+            let signed = sign_charter(&founded, &person()).unwrap();
+            let bytes = signed.encode();
+            let mut payload = encode_payload(&bytes, &[]).unwrap();
+            let count_at = 4 + bytes.len();
+            payload[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+            source.shared.ctx.space = founded.space;
+            source.shared.charter = signed.hash();
+            let checkpoint = source.sealed(&payload, &anchor_id, &anchor);
+            refused(&mut joiner, &checkpoint, &source, |refusal| {
+                *refusal == expected
+            })
+            .await;
+        }
     });
 }
 

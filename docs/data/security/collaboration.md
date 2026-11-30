@@ -101,6 +101,7 @@ These hold in the current build and keep every invariant above unless a line say
 
 - Each space has a single anchor, which is its root of trust: a compromised anchor can admit or remove anyone there, the recovery kit and handover are the only remedy, and a multi-anchor quorum is not built.
 - A stolen person key acts as that person; person key rotation is not built.
+- A charter and an enrollment carry no proof of the TLS key, only a device id that derives from the fingerprint beside it. The owner of a space who saw another installation's id and fingerprint can name both there with a device key of their own, which refuses that installation in the space for the life of its log without lending its keys or TLS identity. Quarantine covers the whole vault, so quarantining that id drops the real device in every space. A person device entry proves the TLS key, so other members cannot do this.
 - A narrowing contested by a concurrent ownership take freezes sharing changes in that space until the candidate yields, with no bounded resolution, because letting the recovery kit settle it would let a previous owner undo any transfer.
 - A transfer keeps no cutoffs for the previous owner, so their operations at revisions before the transfer are still judged as the owner's.
 - A transfer checks for child spaces only when it is offered, so the owner can found a private channel or direct conversation under the project before the candidate takes it and keeps owning and anchoring it afterwards.

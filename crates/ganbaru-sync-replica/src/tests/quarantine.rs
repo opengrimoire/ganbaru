@@ -25,8 +25,6 @@ fn quarantine_persists_devices_until_lifted_and_refuses_malformed_files() {
     let reloaded = Quarantine::load(&path).expect("reload after lift");
     assert!(!reloaded.contains(DEVICE_B) && reloaded.contains(DEVICE_C));
 
-    std::fs::write(&path, br#"{"schemaVersion":2,"devices":[]}"#).expect("write newer");
-    assert!(Quarantine::load(&path).is_err());
     std::fs::write(&path, vec![b' '; MAX_QUARANTINE_BYTES + 1]).expect("write oversized");
     assert!(Quarantine::load(&path).is_err());
 }
@@ -47,10 +45,27 @@ fn quarantine_takes_only_ids_a_certificate_can_derive() {
     for device_id in ["", "device-b", "d-", &too_long, &upper] {
         std::fs::write(
             &path,
-            format!(r#"{{"schemaVersion":1,"devices":["{device_id}"]}}"#),
+            format!(r#"{{"schemaVersion":2,"devices":["{device_id}"]}}"#),
         )
         .expect("write malformed");
-        assert!(Quarantine::load(&path).is_err(), "{device_id}");
+        let error = Quarantine::load(&path).expect_err("a malformed id");
+        assert!(error.contains("malformed"), "{device_id}: {error}");
+    }
+}
+
+#[test]
+fn a_quarantine_of_another_schema_version_is_refused_by_name() {
+    let directory = TestDirectory::new("quarantine-schema");
+    let path = directory.vault_files().quarantine_path();
+    let mut quarantine = Quarantine::load(&path).expect("missing file is empty");
+    assert!(quarantine.add(DEVICE_B).expect("quarantine"));
+    for version in [1, 3] {
+        let bytes = format!(r#"{{"schemaVersion":{version},"devices":["{DEVICE_B}"]}}"#);
+        std::fs::write(&path, &bytes).expect("write another version");
+        let error = Quarantine::load(&path).expect_err("another version");
+        assert!(error.contains(&path.display().to_string()), "{error}");
+        assert!(error.contains("schema version"), "{error}");
+        assert_eq!(std::fs::read(&path).expect("kept file"), bytes.as_bytes());
     }
 }
 

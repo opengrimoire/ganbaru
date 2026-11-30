@@ -121,6 +121,35 @@ fn staged_copy_with_a_truncated_log_regains_the_removal() {
 }
 
 #[test]
+fn staged_copy_under_a_charter_with_an_underived_anchor_id_is_refused() {
+    block_on(async {
+        let mut staged = Replica::anchor(0, 142).await;
+        let mut charter = charter_of(&mut staged).await.charter;
+        charter.anchor_device_id = device_id(3);
+        let charter = sign_charter(&charter, &person()).unwrap();
+        // The copy holds the same charter, so nothing but the anchor id can refuse it.
+        sqlx::query("UPDATE sync_spaces SET charter = ? WHERE space_id = ?")
+            .bind(charter.encode())
+            .bind(staged.ctx.space.as_bytes().as_slice())
+            .execute(&mut staged.conn)
+            .await
+            .unwrap();
+        let before = staged.snapshot().await;
+
+        let ctx = staged.ctx.clone();
+        let result = staged
+            .engine
+            .reverify_staged_authorization(&mut staged.conn, None, &ctx, &charter, START_MS)
+            .await;
+        assert!(
+            matches!(result, Err(SyncError::InvalidCharter)),
+            "{result:?}"
+        );
+        assert_eq!(staged.snapshot().await, before);
+    });
+}
+
+#[test]
 fn staged_copy_with_a_replaced_charter_is_refused() {
     block_on(async {
         let mut hub = Replica::anchor(0, 141).await;

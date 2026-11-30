@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount, type Snippet } from "svelte";
   import Bot from "@lucide/svelte/icons/bot";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
@@ -8,13 +9,18 @@
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import Loading from "$lib/components/ui/Loading.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { getContacts } from "$lib/stores/contacts.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import AddContactDialog from "./AddContactDialog.svelte";
   import { floatPanel } from "./float-panel";
+  import { AGENT_PARTICIPANT, CONTACT_PARTICIPANT, participantGroup, type ParticipantSelection } from "./model";
+  import PersonAvatar from "./PersonAvatar.svelte";
 
   /**
    * The one member picker: contacts and agents in one searchable list with multi-selection chips, the way
@@ -25,6 +31,7 @@
     title,
     agents = [],
     memberAgentIds = new Set<string>(),
+    memberContactKeys = new Set<string>(),
     includeContacts = true,
     includeAgents = false,
     horizontalAlign = "end",
@@ -39,12 +46,14 @@
     /** Every agent of the vault; members of the target space are shown as already added. */
     agents?: readonly ChatAiAgentRead[];
     memberAgentIds?: ReadonlySet<string>;
+    /** Person keys of the contacts already in the target. */
+    memberContactKeys?: ReadonlySet<string>;
     includeContacts?: boolean;
     includeAgents?: boolean;
     horizontalAlign?: "start" | "end";
     confirmLabel?: string | null;
-    /** Receives the selected agent IDs; when absent the confirmation stays unavailable. */
-    onConfirm?: (agentIds: string[]) => void | Promise<void>;
+    /** Receives the selected agents and contacts; when absent the confirmation stays unavailable. */
+    onConfirm?: (selection: ParticipantSelection) => void | Promise<void>;
     onClose: () => void;
     onNewAgent?: () => void;
   } = $props();
@@ -57,36 +66,52 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   let query = $state("");
-  let selectedIds = $state<ReadonlySet<string>>(new Set());
+  const contacts = getContacts();
+  let selectedAgentIds = $state<ReadonlySet<string>>(new Set());
+  let selectedContactKeys = $state<ReadonlySet<string>>(new Set());
   let addContactOpen = $state(false);
   let confirming = $state(false);
 
-  const normalizedQuery = $derived(query.trim().toLocaleLowerCase());
-  const candidates = $derived(agents.filter((agent) => !memberAgentIds.has(agent.participant.id)));
-  const matchingCandidates = $derived(candidates.filter((agent) =>
-    !normalizedQuery
-    || agent.participant.displayName.toLocaleLowerCase().includes(normalizedQuery)));
-  const selectedAgents = $derived(candidates.filter((agent) => selectedIds.has(agent.participant.id)));
+  const agentGroup = $derived(participantGroup(includeAgents ? agents : [], AGENT_PARTICIPANT, memberAgentIds, selectedAgentIds, query));
+  const contactGroup = $derived(participantGroup(includeContacts ? contacts.activeContacts : [], CONTACT_PARTICIPANT, memberContactKeys, selectedContactKeys, query));
+  const contactsFailed = $derived(!contacts.loaded && !contacts.loading && contacts.error !== null);
+  const selectedCount = $derived(agentGroup.selected.length + contactGroup.selected.length);
+  const searchLabel = $derived.by(() => {
+    if (!includeAgents) return t("contacts.picker.searchContacts");
+    return includeContacts ? t("contacts.picker.search") : t("contacts.picker.searchAgents");
+  });
   const nestedOpen = $derived(addContactOpen);
-  const confirmText = $derived(selectedIds.size > 0 ? t("contacts.picker.confirmCount", selectedIds.size) : (confirmLabel ?? t("contacts.picker.confirm")));
+  const confirmText = $derived(selectedCount > 0 ? t("contacts.picker.confirmCount", selectedCount) : (confirmLabel ?? t("contacts.picker.confirm")));
+
+  onMount(() => {
+    if (includeContacts) void contacts.ensureLoaded();
+  });
 
   function agentDetail(agent: ChatAiAgentRead): string {
     if (agentNeedsSetupHere(agent.configurationState)) return t("chat.organization.needsSetup");
     return t("chat.organization.aiAgent");
   }
 
-  function setSelected(agentId: string, selected: boolean): void {
-    const next = new Set(selectedIds);
-    if (selected) next.add(agentId);
-    else next.delete(agentId);
-    selectedIds = next;
+  function withMembership(ids: ReadonlySet<string>, id: string, included: boolean): ReadonlySet<string> {
+    const next = new Set(ids);
+    if (included) next.add(id);
+    else next.delete(id);
+    return next;
+  }
+
+  function setAgentSelected(agentId: string, selected: boolean): void {
+    selectedAgentIds = withMembership(selectedAgentIds, agentId, selected);
+  }
+
+  function setContactSelected(personKey: string, selected: boolean): void {
+    selectedContactKeys = withMembership(selectedContactKeys, personKey, selected);
   }
 
   async function confirm(): Promise<void> {
-    if (!onConfirm || selectedIds.size === 0 || confirming) return;
+    if (!onConfirm || selectedCount === 0 || confirming) return;
     confirming = true;
     try {
-      await onConfirm([...selectedIds]);
+      await onConfirm({ agents: agentGroup.selected, contacts: contactGroup.selected });
     } finally {
       confirming = false;
     }
@@ -101,6 +126,14 @@
   </button>
 {/snippet}
 
+{#snippet chip(name: string, avatar: Snippet, onRemove: () => void)}
+  <span class="inline-flex max-w-full items-center gap-1 rounded-full border border-border py-0.5 pr-1 pl-0.5 text-panel-detail">
+    {@render avatar()}
+    <span class="min-w-0 truncate" dir="auto">{name}</span>
+    <button type="button" class="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("contacts.picker.remove", name)} onclick={onRemove}><X size={11} /></button>
+  </span>
+{/snippet}
+
 {#snippet content(mobileLayout: boolean)}
   <div class={cn("flex items-center justify-between gap-2", mobileLayout ? "min-h-14 border-b border-border/70 px-2" : "px-3 pt-2.5 pb-1.5")}>
     <h2 class={cn("min-w-0 flex-1 truncate", mobileLayout ? "px-2 text-base font-semibold" : "text-panel-detail font-medium text-muted-foreground")}>{title}</h2>
@@ -109,16 +142,17 @@
     {/if}
   </div>
   <div class={cn("shrink-0 px-2", mobileLayout ? "pt-2 pb-1" : "pb-1")}>
-    <SearchField bind:value={query} inline label={includeAgents ? t("contacts.picker.search") : t("contacts.picker.searchContacts")} clearLabel={t("contacts.picker.clearSearch")} focusOnMount={!mobileLayout} />
+    <SearchField bind:value={query} inline label={searchLabel} clearLabel={t("contacts.picker.clearSearch")} focusOnMount={!mobileLayout} />
   </div>
-  {#if selectedAgents.length > 0}
+  {#if selectedCount > 0}
     <div class="flex flex-wrap gap-1 px-2 pb-1">
-      {#each selectedAgents as agent (agent.participant.id)}
-        <span class="inline-flex max-w-full items-center gap-1 rounded-full border border-border py-0.5 pr-1 pl-0.5 text-panel-detail">
-          <ChatParticipantAvatar participant={agent.participant} {agent} size={CHIP_AVATAR_SIZE} />
-          <span class="min-w-0 truncate" dir="auto">{agent.participant.displayName}</span>
-          <button type="button" class="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("contacts.picker.remove", agent.participant.displayName)} onclick={() => setSelected(agent.participant.id, false)}><X size={11} /></button>
-        </span>
+      {#each contactGroup.selected as contact (contact.publicKey)}
+        {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={CHIP_AVATAR_SIZE} />{/snippet}
+        {@render chip(contact.displayName, avatar, () => setContactSelected(contact.publicKey, false))}
+      {/each}
+      {#each agentGroup.selected as agent (agent.participant.id)}
+        {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={CHIP_AVATAR_SIZE} />{/snippet}
+        {@render chip(agent.participant.displayName, avatar, () => setAgentSelected(agent.participant.id, false))}
       {/each}
     </div>
   {/if}
@@ -129,23 +163,40 @@
         <span class="truncate">{t("contacts.picker.contacts")}</span>
         {@render headingAction(t("contacts.picker.addContact"), UserRoundPlus, mobileLayout, () => { addContactOpen = true; })}
       </div>
-      <p class="picker-empty">{t("contacts.picker.noContacts")}</p>
+      {#if contactsFailed}
+        <Notice class="px-2 pb-1.5 text-panel-detail" message={t("contacts.picker.contactsFailed")} onRetry={() => void contacts.refresh()} retryLabel={t("contacts.picker.retry")} copy={false} />
+      {:else if !contacts.loaded}
+        <Loading layout="rows" label={t("contacts.picker.loadingContacts")} />
+      {:else if contactGroup.status === "empty"}
+        <p class="picker-empty">{t("contacts.picker.noContacts")}</p>
+      {:else if contactGroup.status === "allAdded"}
+        <p class="picker-empty">{t("contacts.picker.allContactsAdded")}</p>
+      {:else if contactGroup.status === "noMatches"}
+        <p class="picker-empty">{t("contacts.picker.noMatches")}</p>
+      {/if}
+      {#each contactGroup.matching as contact (contact.publicKey)}
+        <label class="menu-item cursor-pointer gap-2.5">
+          <Checkbox checked={selectedContactKeys.has(contact.publicKey)} onChange={(checked) => setContactSelected(contact.publicKey, checked)} />
+          <PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />
+          <span class="min-w-0 flex-1 truncate" dir="auto">{contact.displayName}</span>
+        </label>
+      {/each}
     {/if}
     {#if includeAgents}
       <div class="picker-group-label menu-label">
         <span class="truncate">{t("contacts.picker.agents")}</span>
         {#if onNewAgent}{@render headingAction(t("contacts.picker.newAgent"), Bot, mobileLayout, onNewAgent)}{/if}
       </div>
-      {#if agents.length === 0}
+      {#if agentGroup.status === "empty"}
         <p class="picker-empty">{t("contacts.picker.noAgents")}</p>
-      {:else if candidates.length === 0}
+      {:else if agentGroup.status === "allAdded"}
         <p class="picker-empty">{t("contacts.picker.allAdded")}</p>
-      {:else if matchingCandidates.length === 0}
+      {:else if agentGroup.status === "noMatches"}
         <p class="picker-empty">{t("contacts.picker.noMatches")}</p>
       {/if}
-      {#each matchingCandidates as agent (agent.participant.id)}
+      {#each agentGroup.matching as agent (agent.participant.id)}
         <label class="menu-item cursor-pointer gap-2.5">
-          <Checkbox checked={selectedIds.has(agent.participant.id)} onChange={(checked) => setSelected(agent.participant.id, checked)} />
+          <Checkbox checked={selectedAgentIds.has(agent.participant.id)} onChange={(checked) => setAgentSelected(agent.participant.id, checked)} />
           <ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />
           <span class="min-w-0 flex-1 truncate" dir="auto">{agent.participant.displayName}</span>
           <span class="max-w-[45%] truncate text-panel-detail text-muted-foreground">{agentDetail(agent)}</span>
@@ -155,12 +206,12 @@
   </div>
   <div class={cn("relative z-10 flex shrink-0 items-center justify-end gap-2 bg-popover px-3", mobileLayout ? "py-3" : "py-2")}>
     <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
-    {#if selectedIds.size > 0}
-      <span class="min-w-0 flex-1 truncate text-panel-detail text-muted-foreground">{t("contacts.picker.selected", selectedIds.size)}</span>
+    {#if selectedCount > 0}
+      <span class="min-w-0 flex-1 truncate text-panel-detail text-muted-foreground">{t("contacts.picker.selected", selectedCount)}</span>
     {/if}
     <button type="button" class="picker-button" onclick={onClose}>{t("contacts.picker.cancel")}</button>
     {#if onConfirm}
-      <button type="button" class="picker-button primary" disabled={selectedIds.size === 0 || confirming} onclick={() => void confirm()}>{confirmText}</button>
+      <button type="button" class="picker-button primary" disabled={selectedCount === 0 || confirming} onclick={() => void confirm()}>{confirmText}</button>
     {:else}
       <button type="button" class="picker-button primary control-unavailable" aria-disabled="true">{confirmText}</button>
     {/if}

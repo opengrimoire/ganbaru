@@ -9,6 +9,7 @@
 //! entries the relay serves are offered to the record store, which keeps only what verifies.
 
 mod assets;
+pub(crate) mod authorization;
 mod checkpoint;
 mod connection;
 pub mod mailbox;
@@ -19,6 +20,7 @@ pub use connection::{
 };
 
 use crate::assets::AssetStore;
+use crate::records::RecordExchange;
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::SyncSeq;
 use ganbaru_handoff::protocol::relay::{
@@ -113,6 +115,8 @@ pub struct RelayPass {
     pub pushed: usize,
     /// Operations this replica stored from the relay.
     pub pulled: usize,
+    /// Authorization records this replica stored from the relay's authorization lane.
+    pub records: usize,
     /// Operations this replica holds that the relay refused to take, which wait for a direct
     /// connection or a later pass. `None` when the pass stopped before the relay reported what
     /// it holds, so nothing is known about delivery.
@@ -231,6 +235,7 @@ impl RelayProblem {
             | RelayRefusalCode::NotFound
             | RelayRefusalCode::AssetMismatch
             | RelayRefusalCode::MailboxFull
+            | RelayRefusalCode::AuthorizationFull
             | RelayRefusalCode::UnknownCheckpoint
             | RelayRefusalCode::CheckpointFull => Self::Refused,
         }
@@ -292,6 +297,11 @@ pub struct RelaySession<'a> {
     pub engine: &'a Engine,
     pub pool: &'a SqlitePool,
     pub ctx: &'a SpaceContext,
+    /// The device this installation is in the space.
+    pub own_device_id: &'a str,
+    /// The record exchange of the vault, whose budgets and storage backstop bound the records
+    /// the relay serves and which remembers what this device read of the relay's lane.
+    pub records: &'a RecordExchange,
     /// The installation's keys, which open its envelopes of each key epoch.
     pub holder: &'a dyn SpaceKeyHolder,
     /// The installation's admin key, which keeps the relay's admin set and repairs a wrong
@@ -324,6 +334,7 @@ impl RelaySession<'_> {
     /// particular records or assets are reported in [`RelayPass::problem`].
     pub async fn pass(&self, target: &RelayTarget) -> Result<RelayPass, RelayError> {
         let mut pass = RelayPass::default();
+        let relay = self.relay_peer(target);
         let mut keys = self.open_keys().await?;
         let Some(mut epoch) = keys.newest_epoch() else {
             return Err(RelayError::new(
@@ -351,6 +362,8 @@ impl RelaySession<'_> {
                 } => {
                     // The relay is at a newer epoch than any key this replica holds.
                     self.admit_epochs(&mut connection, epoch, &mut pass).await?;
+                    self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
+                        .await?;
                     let drained = self.pull(&mut connection, &keys, &mut pass).await?;
                     keys = self.open_keys().await?;
                     let newest = keys.newest_epoch().unwrap_or(epoch);
@@ -395,6 +408,9 @@ impl RelaySession<'_> {
             }
         };
         pass.epoch = current;
+        let lane_read = self
+            .pull_authorization(&mut connection, &keys, &relay, &mut pass)
+            .await?;
         if let Some(store) = self.assets {
             self.upload_assets(&mut connection, &keys, store, current, &mut pass)
                 .await?;
@@ -419,6 +435,10 @@ impl RelaySession<'_> {
                 self.keep_admin_set(&mut connection, admin, &mut pass)
                     .await?;
             }
+        }
+        if lane_read {
+            self.push_authorization(&mut connection, &keys, current, &relay, &mut pass)
+                .await?;
         }
         if let Some(store) = self.assets {
             self.download_assets(&mut connection, &keys, store, &mut pass)
@@ -460,7 +480,11 @@ impl RelaySession<'_> {
             return Ok(true);
         };
         let have = vector_to_relay(&self.stored().await?);
-        match connection.request(&RelayRequest::Wait { have }).await? {
+        let request = RelayRequest::Wait {
+            have,
+            authorization_after: self.records.lane_cursor(&self.relay_peer(target)),
+        };
+        match connection.request(&request).await? {
             RelayResponse::Waited { ready } => Ok(ready),
             other => Err(unexpected("Waited", &other)),
         }

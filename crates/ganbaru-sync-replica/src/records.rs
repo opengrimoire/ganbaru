@@ -14,7 +14,9 @@ use ganbaru_sync::{
     AuthorizationStorage, Engine, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
     RecordWants, SpaceContext, SyncError,
 };
-use ganbaru_sync_contracts::{Content, Envelope, OperationKind, SpaceId, WriterId};
+use ganbaru_sync_contracts::{
+    Content, Envelope, OperationKind, RelayAuthorizationId, SpaceId, WriterId,
+};
 use sqlx::SqliteConnection;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +41,8 @@ enum Stream {
     Wanted,
     /// Pages the peer pushes.
     Push,
+    /// Pages of a relay's authorization lane.
+    Relay,
 }
 
 /// Length of one admission window.
@@ -411,6 +415,22 @@ struct Inner {
     kit_lineage: BTreeSet<Vec<u8>>,
     /// Peers whose last session failed, so the next one is a new connection.
     away: BTreeSet<Peer>,
+    /// What this device knows of each relay's authorization lane.
+    lanes: HashMap<Peer, RelayLane>,
+}
+
+/// What this device knows of the authorization lane of one relay.
+#[derive(Debug, Default)]
+pub(crate) struct RelayLane {
+    /// Arrival position reading continues after.
+    pub(crate) cursor: u64,
+    /// Ids read so far, by whether the frame opened.
+    pub(crate) ids: BTreeMap<RelayAuthorizationId, bool>,
+    /// The state the last complete push left: the record store's bytes and envelopes, the ids
+    /// the lane held, and the key epoch.
+    pub(crate) pushed: Option<(u64, u64, usize, u32)>,
+    /// The newest key epoch this device held when it last read the lane.
+    pub(crate) newest_epoch: u32,
 }
 
 /// Device-local state of record exchange, shared by every session and listener of one
@@ -501,6 +521,7 @@ impl RecordExchange {
         inner.backstop = None;
         // Pages pulled while it ran left out what it did not store.
         inner.pulled.clear();
+        inner.lanes.clear();
         inner.kit_lineage.clear();
     }
 
@@ -531,7 +552,8 @@ impl RecordExchange {
             && inner.sessions == 0
             && inner.backstop.is_none()
             && inner.kit_lineage.is_empty()
-            && inner.away.is_empty())
+            && inner.away.is_empty()
+            && inner.lanes.is_empty())
     }
 
     /// Forgets the cursors of the peer `device` in `space`, as when it connects anew, and lets every wanted entry be asked
@@ -615,6 +637,84 @@ impl RecordExchange {
             .collect();
         self.keep_unpaired(peer, stream, unpaired);
         Ok(admission)
+    }
+
+    /// Classes and admits `envelopes` that `peer` sent on `stream`, charging the ingress windows
+    /// and the backstop. Returns how many the store did not hold.
+    async fn take(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        (peer, class): (&Peer, PeerClass),
+        stream: Stream,
+        envelopes: Vec<Vec<u8>>,
+    ) -> Result<usize, String> {
+        let classes = engine
+            .record_classes(conn, ctx, &envelopes)
+            .await
+            .map_err(|error| format!("class authorization records: {error}"))?;
+        let (all, not_kit) = sizes(&envelopes, &classes);
+        self.received(peer, class, all, not_kit);
+        let kept = self.backstop_filter(envelopes, &classes);
+        let now = super::now_ms()?;
+        let RecordAdmission {
+            admitted, missing, ..
+        } = self
+            .admit_from(engine, conn, ctx, (peer, class), stream, kept, now)
+            .await
+            .map_err(|error| format!("store authorization records: {error}"))?;
+        // Wanted entries a newly stored envelope references are asked for again right away.
+        let mut inner = self.lock();
+        for backoff in inner.backoff.values_mut() {
+            for hash in &missing.hashes {
+                backoff.remove(hash.as_slice());
+            }
+            for writer in &missing.writers {
+                backoff.remove(writer.as_bytes().as_slice());
+            }
+        }
+        Ok(admitted)
+    }
+
+    /// Admits `envelopes` that arrived on the authorization lane of `relay` in `ctx`'s space, as
+    /// records a direct peer serves are admitted. Returns how many the store did not hold.
+    pub(crate) async fn take_relayed(
+        &self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        relay: &Peer,
+        envelopes: Vec<Vec<u8>>,
+    ) -> Result<usize, String> {
+        if envelopes.is_empty() {
+            return Ok(0);
+        }
+        let peer = (relay, PeerClass::Normal);
+        self.take(engine, conn, ctx, peer, Stream::Relay, envelopes)
+            .await
+    }
+
+    /// Whether the ingress window of `relay` still takes a page of its authorization lane.
+    pub(crate) fn takes_relayed(&self, relay: &Peer) -> bool {
+        let (normal, low) = self.receive_budget(relay, PeerClass::Normal);
+        normal.bytes.min(low.bytes) > 0 && normal.envelopes.min(low.envelopes) > 0
+    }
+
+    /// Takes what this device knows of the authorization lane of `relay`. A pass that does not
+    /// put it back with [`Self::keep_lane`] makes the next one read the lane from its start.
+    pub(crate) fn take_lane(&self, relay: &Peer) -> RelayLane {
+        self.lock().lanes.remove(relay).unwrap_or_default()
+    }
+
+    /// Keeps what a pass learned of the authorization lane of `relay`.
+    pub(crate) fn keep_lane(&self, relay: &Peer, lane: RelayLane) {
+        self.lock().lanes.insert(relay.clone(), lane);
+    }
+
+    /// Where reading the authorization lane of `relay` continues.
+    pub(crate) fn lane_cursor(&self, relay: &Peer) -> u64 {
+        self.lock().lanes.get(relay).map_or(0, |lane| lane.cursor)
     }
 
     /// Marks the peer `device` in `space` whose session failed, so the next session with it starts as a new
@@ -1216,42 +1316,16 @@ impl<T: SyncTransport> RecordSession<'_, T> {
             return Ok(0);
         }
         let mut conn = self.conn().await?;
-        let classes = self
-            .engine
-            .record_classes(&mut conn, self.ctx, &envelopes)
-            .await
-            .map_err(|error| format!("class authorization records: {error}"))?;
-        let (all, not_kit) = sizes(&envelopes, &classes);
         self.state
-            .received(&self.key(), self.peer_class, all, not_kit);
-        let kept = self.state.backstop_filter(envelopes, &classes);
-        let now = super::now_ms()?;
-        let RecordAdmission {
-            admitted, missing, ..
-        } = self
-            .state
-            .admit_from(
+            .take(
                 self.engine,
                 &mut conn,
                 self.ctx,
                 (&self.key(), self.peer_class),
                 stream,
-                kept,
-                now,
+                envelopes,
             )
             .await
-            .map_err(|error| format!("store authorization records: {error}"))?;
-        // Wanted entries a newly stored envelope references are asked for again right away.
-        let mut inner = self.state.lock();
-        for backoff in inner.backoff.values_mut() {
-            for hash in &missing.hashes {
-                backoff.remove(hash.as_slice());
-            }
-            for writer in &missing.writers {
-                backoff.remove(writer.as_bytes().as_slice());
-            }
-        }
-        Ok(admitted)
     }
 
     /// The page bytes the ingress windows still allow, `None` once one is spent. A pulled page

@@ -1151,7 +1151,8 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .naming
                 .set(name_relay::RelayNaming::Due, &mut state.status);
         } else if self.relay {
-            let step = relay_step(session, &state.writer, state.status.relay.as_ref()).await;
+            let previous = state.status.relay.as_ref();
+            let step = relay_step(session, &state.records, &state.writer, previous).await;
             exchanged |= step.status.is_some();
             outcome.more |= step.more;
             state.status.relay = step.status;
@@ -1184,7 +1185,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         #[cfg(desktop)]
         {
-            outcome.more |= self.sequence_proposals(state).await? && !self.links.is_empty();
+            // Members learn of the new records from this device's links or from the relay.
+            let reaches_members = !self.links.is_empty() || state.status.relay.is_some();
+            outcome.more |= self.sequence_proposals(state).await? && reaches_members;
             self.upload_joiner_checkpoints(state).await;
             if self.moves_operations(state) {
                 match self.take_from_old_anchor(state).await {

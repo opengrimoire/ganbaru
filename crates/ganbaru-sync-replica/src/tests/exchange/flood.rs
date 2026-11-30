@@ -1647,7 +1647,7 @@ fn self_takes_of_a_puppet_admin_spend_one_kit_slot_per_kit_proposal() {
 
 /// A data operation of `writer`'s chain after `previous`, at the selected head's revision,
 /// whose one change carries `bytes` bytes filled with `fill`, in blob fields within their bound.
-fn large_changes(
+pub(super) fn large_changes(
     previous: &[u8],
     key: &WriterKeyPair,
     revision: u64,

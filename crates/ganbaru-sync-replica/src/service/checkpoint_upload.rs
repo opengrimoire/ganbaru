@@ -6,6 +6,7 @@ use super::host::SyncHost;
 use super::relay_pass::relay_target;
 use super::{RuntimeState, Session, acquire, blocking};
 use crate::checkpoint::{JoinerCheckpointRefusal, joiner_checkpoint};
+use crate::records::RecordExchange;
 use crate::relay::{METERED_MAX_ASSET_BYTES, RelayCheckpoint, RelayLimits, RelaySession};
 use crate::writer::ActiveWriter;
 use ganbaru_sync_contracts::SpaceId;
@@ -115,6 +116,8 @@ pub(super) async fn upload_joiner_checkpoint<H: SyncHost>(
         engine: &session.engine,
         pool: &session.pool,
         ctx: &session.ctx,
+        own_device_id,
+        records: &RecordExchange::default(),
         holder: holder.as_ref(),
         admin: None,
         own_writers: &own_writers,

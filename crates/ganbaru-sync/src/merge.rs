@@ -16,7 +16,6 @@ use sqlx::{Row, SqliteConnection};
 
 use crate::Engine;
 use crate::codec;
-use crate::collision;
 use crate::error::{SyncResult, corrupt};
 use crate::exclusion;
 use crate::hydrate;
@@ -100,9 +99,6 @@ pub(crate) struct Batch {
     /// another space, a bind, or a row they name. The call leaves their domain rows unwritten,
     /// so the edits survive until they seal.
     pub(crate) held_local: BTreeSet<(TableId, String)>,
-    /// Rows whose applied creation lost to a creation of another space when the call last
-    /// compared them, see [`crate::collision`].
-    pub(crate) outranked: BTreeSet<(TableId, String)>,
     /// Writers known to write in `space`. Writers are never removed from a space, so only
     /// membership is remembered.
     members: BTreeSet<WriterId>,
@@ -119,25 +115,8 @@ impl Batch {
             republish: BTreeMap::new(),
             released: BTreeMap::new(),
             held_local: BTreeSet::new(),
-            outranked: BTreeSet::new(),
             members: BTreeSet::new(),
         })
-    }
-
-    /// Keeps in `outranked` whether the applied row loses to a creation apply skipped, see
-    /// [`collision::outranking`].
-    pub(crate) async fn compare_claims(
-        &mut self,
-        conn: &mut SqliteConnection,
-        (table, key): (TableId, &str),
-    ) -> SyncResult<()> {
-        let row = (table, key.to_string());
-        if collision::outranking(conn, table, key).await?.is_some() {
-            self.outranked.insert(row);
-        } else {
-            self.outranked.remove(&row);
-        }
-        Ok(())
     }
 
     /// Whether `writer` writes in the batch's space. A retained version of any other writer is

@@ -1019,20 +1019,9 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
         let network = Network::default();
         let mut inviter = Inviter::new(&network, &relay).await;
         let space = inviter.space();
-        name_relay_on(
-            &inviter.alice.device,
-            ALICE_VAULT,
-            inviter.alice.key().public_key(),
-            &relay,
-            space,
-        )
-        .await;
-        inviter.alice.device.pass().await;
-        inviter.relay = Some(Server {
-            mode: ServerMode::Relay,
-            endpoints: relay.target.endpoints.clone(),
-            certificate_fingerprint: relay.target.certificate_fingerprint,
-        });
+        name_relay_on(&inviter.alice.device, &relay).await;
+        inviter.relay = inviter.alice.view(space).await.server;
+        assert_eq!(inviter.relay, Some(relay_server(&relay)));
         let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
         network.set_offline(inviter.alice.id(), true);
         let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);

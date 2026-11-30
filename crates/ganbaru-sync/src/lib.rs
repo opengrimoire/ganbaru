@@ -44,6 +44,7 @@ mod apply;
 mod authorization;
 mod bind;
 mod checkpoint;
+mod collision;
 mod compact;
 mod conflicts;
 mod edges;

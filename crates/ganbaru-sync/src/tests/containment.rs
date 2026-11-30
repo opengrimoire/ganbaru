@@ -37,7 +37,7 @@ fn channel_sql() -> String {
 
 /// A replica whose personal space holds a note and a second project, and whose shared space of
 /// [`PROJECT`] holds the project, a task, and a channel with its conversation, all sealed.
-async fn shared_vault(salt: u8) -> (Replica, Shared) {
+pub(super) async fn shared_vault(salt: u8) -> (Replica, Shared) {
     let mut replica = Replica::new(0, u64::from(salt)).await;
     let mut shared = Shared::found(&mut replica, PROJECT, salt).await;
     shared.root(&mut replica, PROJECT, "active").await;

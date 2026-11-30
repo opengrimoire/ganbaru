@@ -2,8 +2,8 @@
 //!
 //! A write or tombstone needs the row's recorded home to be the operation's space. A create
 //! of a key whose recorded home is another space is a key collision: the first applied creation
-//! keeps the row, and this one is recorded in `sync_key_collisions` and skipped, as are later
-//! changes of the space to that key, or to rows whose planned walk passes it, from the colliding
+//! keeps the row, and this one is recorded in `sync_key_collisions` and skipped, even when it
+//! outranks the applied one, which apply reports (see [`crate::collision`]). So are later changes of the space to that key, or to rows whose planned walk passes it, from the colliding
 //! writer or from a context that covers the recorded creation. A write of another space's row
 //! with no such recorded creation stays invalid. Otherwise a create needs any recorded home of
 //! its key to be the operation's space, so a concurrent create of the same key in the same space

@@ -507,6 +507,128 @@ fn spaces_converge_under_random_binds_and_edits() {
     });
 }
 
+/// Whether a recorded creation outranks the applied creation of task `key`.
+async fn outranked(replica: &mut Replica, key: &str) -> bool {
+    crate::collision::outranking(&mut replica.conn, projects::TASKS_TABLE, key)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+async fn collisions(replica: &mut Replica) -> i64 {
+    replica
+        .count("SELECT COUNT(*) FROM sync_key_collisions")
+        .await
+}
+
+/// A creation sealed past a bind's cutoffs by a writer that did not see the bind competes with
+/// the bound space's creation of the same key, so the replica that applied the bound space's
+/// first records it and detects that its row lost, and the replica that met them in the other
+/// order detects none. A creation in the log's space of a row the bind moved never outranks it.
+#[test]
+fn spaces_collision_at_a_bind_detects_the_losing_creation_in_either_order() {
+    block_on(async {
+        let mut replicas = vault(602, 2).await;
+        let personal = replicas[0].ctx.space;
+        replicas[0].exec(&task_sql("task-m", 0, "Moved", 2)).await;
+        seal_spaces(&mut replicas[0]).await;
+        let shared = found(&mut replicas, &project(0)).await;
+        replicas[2]
+            .exec(&task_sql("task-x", 1, "Personal", 2))
+            .await;
+        assert_eq!(seal_spaces(&mut replicas[2]).await, 1);
+        replicas[0].sequence(shared.entry()).await.unwrap().unwrap();
+        apply_spaces(&mut replicas[0]).await;
+        seal_spaces(&mut replicas[0]).await;
+        replicas[0].exec(&task_sql("task-x", 0, "Shared", 2)).await;
+        assert!(seal_spaces(&mut replicas[0]).await >= 1);
+
+        let spaces = [personal, shared.ctx.space];
+        for (target, source) in [(0, 2), (1, 2), (1, 0)] {
+            let (to, from) = pair(&mut replicas, target, source);
+            exchange(to, from, &spaces).await;
+        }
+        let expected = [(shared.ctx.space, true), (personal, false)];
+        for (replica, (space, loses)) in replicas.iter_mut().zip(expected) {
+            let index = replica.index;
+            assert_eq!(
+                home(replica, projects::TASKS_TABLE, "task-x").await,
+                Some(space),
+                "replica {index}"
+            );
+            assert_eq!(collisions(replica).await, 1, "replica {index}");
+            assert_eq!(outranked(replica, "task-x").await, loses, "replica {index}");
+            replica.check_invariants().await;
+        }
+
+        let replica = &mut replicas[0];
+        assert_eq!(
+            home(replica, projects::TASKS_TABLE, "task-m").await,
+            Some(shared.ctx.space)
+        );
+        let creation = (replica.identity.id(), 99);
+        let row = (projects::TASKS_TABLE, "task-m");
+        crate::collision::record(&mut replica.conn, personal, row, creation)
+            .await
+            .unwrap();
+        assert!(!outranked(replica, "task-m").await);
+    });
+}
+
+/// A bind that rolls an operation back keeps the key collision the operation met, whatever space
+/// holds the key, instead of applying the creation to a row of another space.
+#[test]
+fn spaces_collision_survives_the_rollback_of_a_bind() {
+    block_on(async {
+        let mut replicas = vault(603, 2).await;
+        let personal = replicas[0].ctx.space;
+        let shared = found(&mut replicas, &project(0)).await;
+        replicas[0].sequence(shared.entry()).await.unwrap().unwrap();
+        settle(&mut replicas).await;
+        replicas[1].exec(&task_sql("task-x", 0, "Shared", 2)).await;
+        assert_eq!(seal_spaces(&mut replicas[1]).await, 1);
+        replicas[2]
+            .exec(&task_sql("task-x", 1, "Personal", 2))
+            .await;
+        assert_eq!(seal_spaces(&mut replicas[2]).await, 1);
+        let (to, from) = pair(&mut replicas, 1, 2);
+        exchange(to, from, &[personal]).await;
+        assert_eq!(collisions(&mut replicas[1]).await, 1);
+
+        // The anchor binds another project without having met the colliding operation.
+        let other = found(&mut replicas, &project(2)).await;
+        replicas[0].sequence(other.entry()).await.unwrap().unwrap();
+        apply_spaces(&mut replicas[0]).await;
+        let (to, from) = pair(&mut replicas, 1, 0);
+        exchange(to, from, &[personal]).await;
+
+        let replica = &mut replicas[1];
+        assert_eq!(
+            home(replica, projects::PROJECTS_TABLE, &project(2)).await,
+            Some(other.ctx.space),
+            "the bind settled"
+        );
+        assert_eq!(
+            home(replica, projects::TASKS_TABLE, "task-x").await,
+            Some(shared.ctx.space)
+        );
+        assert_eq!(collisions(replica).await, 1);
+        assert!(outranked(replica, "task-x").await);
+        assert_eq!(
+            replica
+                .count(
+                    "SELECT COUNT(*) FROM sync_register_versions v
+                     JOIN sync_writers w ON w.writer_id = v.writer_id
+                     JOIN sync_rows r ON r.table_id = v.table_id AND r.row_key = v.row_key
+                     WHERE v.row_key = 'task-x' AND w.space_id <> r.space_id"
+                )
+                .await,
+            0
+        );
+        replica.check_invariants().await;
+    });
+}
+
 /// A key created in two spaces at once stays, on each replica, in the space whose creation the
 /// replica applied first, and the later creation is recorded and skipped as a key collision in
 /// either direction, so no operation is held. The row never spans two spaces, and replicas that

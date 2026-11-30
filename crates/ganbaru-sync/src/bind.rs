@@ -41,7 +41,10 @@ use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{Engine, SpaceContext, apply, enforce, exclusion, materialize, reseal, seal, sql};
+use crate::{
+    Engine, SpaceContext, apply, collision, enforce, exclusion, materialize, reseal, scope, seal,
+    sql,
+};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -742,9 +745,10 @@ pub(crate) struct Classes<'a> {
 /// settled bind although its writer had settled that bind too: it knew the bind's revision and
 /// had applied every operation through the cutoffs, so its own seal would have written the row
 /// into the bound space. That holds the operation as invalid, on every replica alike, since the
-/// verdict reads only the operation. A key collision past the cutoff (a create of a key another
-/// space holds, or a change of it whose writer saw that collision) is left to containment,
-/// which records and skips it.
+/// verdict reads only the operation. A key collision past the cutoff is left to containment,
+/// which records and skips it: a create of a key another space holds, or a change of it whose
+/// writer saw that collision, and a create that competes with a creation of the bound space
+/// because its writer, which did not see the bind, places the row in the log's space.
 pub(crate) async fn classify<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -761,6 +765,7 @@ pub(crate) async fn classify<'a>(
     if binds.is_empty() {
         return Ok(Some(classes));
     }
+    let personal = scope::personal_space(conn).await?;
     let overlay = Overlay::from_changes(op.changes);
     let mut resolver = Resolver::new();
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
@@ -817,8 +822,28 @@ pub(crate) async fn classify<'a>(
                 }
                 collided.insert(key);
             }
-            Some(_) => {
-                classes.skipped.insert(key);
+            Some(_) if collided.contains(&key) => {}
+            Some(bound) => {
+                // A row the bound space created, which a writer that did not see the bind
+                // creates outside the bound root, was never moved: the two creations compete
+                // for the key, and a replica that met this one first holds it in the log's
+                // space, so containment records it here.
+                let competes = change.action == ChangeAction::Create
+                    && recorded == Some(bound.child)
+                    && !collision::created_in(conn, op.space, key.0, key.1).await?
+                    && match resolver
+                        .resolve_planned(engine, conn, &overlay, key.0, key.1)
+                        .await?
+                    {
+                        Home::Personal => personal == Some(op.space),
+                        Home::Space(space) | Home::Pending(space) => space == op.space,
+                        Home::Unresolved(_) => false,
+                    };
+                if competes {
+                    collided.insert(key);
+                } else {
+                    classes.skipped.insert(key);
+                }
             }
             None if unknown && binds.values().any(|bound| op.seq > bound.cutoff(op.writer)) => {
                 classes.skipped.insert(key);
@@ -914,6 +939,47 @@ async fn applied_through(
 struct RolledBack {
     writer: WriterId,
     seq: Seq,
+    /// The rows it created that its space collided on.
+    collided: BTreeSet<(TableId, String)>,
+}
+
+impl RolledBack {
+    /// Whether the change of `row` met a key collision, which keeps it skipped: the operation
+    /// collided on the row, the row lives in another space, or the row has no merge state and
+    /// the operation saw its collision.
+    async fn collides(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        context: &VersionVector,
+        (table, key): (TableId, &str),
+    ) -> SyncResult<bool> {
+        if self.collided.contains(&(table, key.to_string())) {
+            return Ok(true);
+        }
+        match merge::row_home(conn, table, key).await? {
+            Some(home) => Ok(home != space),
+            None => apply::saw_collision(conn, space, self.writer, context, table, key).await,
+        }
+    }
+}
+
+/// The rows operation `(writer, seq)` created that its space collided on.
+async fn collided_rows(
+    conn: &mut SqliteConnection,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<BTreeSet<(TableId, String)>> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT table_id, row_key FROM sync_key_collisions WHERE writer_id = ? AND seq = ?",
+    )
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(table, key)| Ok((table_id(table)?, key)))
+        .collect()
 }
 
 /// Settles one bind: rolls the applied row changes past its cutoffs back, judges and re-homes
@@ -1005,7 +1071,12 @@ async fn roll_back(
         .rows_affected();
         op_state::expect_one(affected, OpMove::Unapply)?;
         writers.insert(writer);
-        rolled_back.push(RolledBack { writer, seq });
+        let collided = collided_rows(conn, writer, seq).await?;
+        rolled_back.push(RolledBack {
+            writer,
+            seq,
+            collided,
+        });
     }
     for writer in &writers {
         reseal::remove_effects(conn, batch, *writer, bound.cutoff(*writer)).await?;
@@ -1060,6 +1131,8 @@ async fn rehome(
             .bind(&key)
             .execute(&mut *conn)
             .await?;
+        // The row's claim is now the bound space's, which a recorded creation may outrank.
+        batch.compare_claims(conn, (table, &key)).await?;
         batch.dirty.insert((table, key));
     }
     Ok(())
@@ -1126,6 +1199,13 @@ async fn replay(
                         .entry((change.table, change.row.as_str().to_string()))
                         .or_insert(GroupMask(0));
                     *mask = GroupMask(mask.0 | change.mask().0);
+                }
+                continue;
+            }
+            if !classes.based.contains(&key) && op.collides(conn, ctx.space, &context, key).await? {
+                if change.action == ChangeAction::Create {
+                    collision::record(conn, ctx.space, key, (op.writer, op.seq)).await?;
+                    batch.compare_claims(conn, key).await?;
                 }
                 continue;
             }

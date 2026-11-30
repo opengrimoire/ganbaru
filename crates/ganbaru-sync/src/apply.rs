@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::MAX_OPERATIONS_PER_CHAIN;
 use ganbaru_sync_contracts::{
-    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, SpaceId,
-    TableId, VersionVector, WriterId, ends_group, hlc,
+    AuthorizationRecord, Change, ChangeAction, Content, Envelope, Hlc, OperationKind, Seq, TableId,
+    VersionVector, WriterId, ends_group, hlc,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
@@ -28,8 +28,8 @@ use crate::seal::{self, SealReport, SealSlot, baseline};
 use crate::store::HoldReason;
 use crate::visibility::{DeriveScope, RowRef, Visibility};
 use crate::{
-    Engine, LocalWriter, SpaceContext, authorization, bind, exclusion, fork, hydrate, materialize,
-    repair, sql, store,
+    Engine, LocalWriter, SpaceContext, authorization, bind, collision, exclusion, fork, hydrate,
+    materialize, repair, sql, store,
 };
 
 mod containment;
@@ -89,6 +89,8 @@ pub struct ApplyReport {
     pub changes: usize,
     /// Operations held as invalid in the call.
     pub held: usize,
+    /// Rows found to live here by a creation that loses to one of another space.
+    pub outranked: usize,
     /// Domain tables the call changed.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported.
@@ -928,28 +930,6 @@ async fn admitted_rows<'a>(
     Ok(Some(unknown))
 }
 
-/// Records that operation `(writer, seq)` of `space` created a row its space collided on.
-async fn record_collision(
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    change: &Change,
-    writer: WriterId,
-    seq: Seq,
-) -> SyncResult<()> {
-    sqlx::query(
-        "INSERT INTO sync_key_collisions (table_id, row_key, space_id, writer_id, seq)
-         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-    )
-    .bind(merge::table_param(change.table))
-    .bind(change.row.as_str())
-    .bind(space.as_bytes().as_slice())
-    .bind(writer.as_bytes().as_slice())
-    .bind(seq_i64(seq)?)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
 /// Excludes fork branches and records the entries of excluded operations, either of which may
 /// select the chain again.
 async fn reselect(
@@ -1076,8 +1056,9 @@ async fn apply_one(
             for change in changes {
                 let key = (change.table, change.row.as_str());
                 if change.action == ChangeAction::Create && unknown.collided.contains(&key) {
-                    record_collision(conn, ctx.space, change, candidate.writer, candidate.seq)
-                        .await?;
+                    let creation = (candidate.writer, candidate.seq);
+                    collision::record(conn, ctx.space, key, creation).await?;
+                    batch.compare_claims(conn, key).await?;
                 }
                 if unknown.skipped.contains(&key) {
                     continue;
@@ -1973,6 +1954,7 @@ impl Engine {
                 ..ApplyReport::default()
             });
         };
+        report.outranked = batch.outranked.len();
         report.changed_tables = changed.tables;
         report.notices = changed.notices;
         report.more |= changed.stale_left;

@@ -17,7 +17,7 @@ This is the setup guide. Every step is a command you can paste, so you can also 
 Pick one mode per server, and one server per vault.
 
 - **Anchor** (recommended on hardware you own, such as a home server, NAS, or old PC): a full, always-on copy of the vault. It keeps every device syncing while your computers are off, takes the anchor role, and lets a new computer or phone [join through it](#adding-a-device-through-the-server). It holds the vault keys and can read the whole vault, so encryption does not protect the vault from that machine.
-- **Relay** (for a rented server): stores encrypted changes until your devices pick them up. It cannot read them; it sees only sizes, timing, and opaque ids. It keeps at most 2 GiB per vault for 90 days (`--quota-mib`, `--max-age-days`).
+- **Relay** (for a rented server): stores encrypted changes until your devices pick them up. It cannot read them; it sees only sizes, timing, and opaque ids. It keeps at most 2 GiB per vault, with the shared spaces it adds, for 90 days (`--quota-mib`, `--max-age-days`).
 
 ## What you need
 
@@ -150,6 +150,10 @@ An anchor takes the anchor role only when it is added. If a desktop later takes 
 ## Contact mailboxes
 
 A relay can also hold person mailboxes, so people who are never online together can exchange contact requests, invitations, and acceptances. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. A mailbox needs a relay; an anchor holds none. Sending and receiving invitations needs a mailbox for each person, and the app creates one from a relay setup code that differs from the vault's own server code. A desktop enters that code under Settings > Contacts > Invitations.
+
+## Shared spaces
+
+An admin of a vault added with a setup code can add further spaces to the same relay without another code. Their admin signs each claim, and so does the admin of the new space. A vault adds at most 64 spaces unless `--max-claims` says otherwise, and `--max-claims 0` turns this off and keeps the spaces already added. The vault and the spaces it added share one storage quota, and when they exceed it the relay trims the oldest data of whichever holds the most. Removing a space frees its place; removing the vault keeps the spaces it added, still under one quota. A space added this way cannot add others. The app does not ask for this yet.
 
 ## Shared space checkpoints
 

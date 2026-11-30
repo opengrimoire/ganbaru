@@ -4,7 +4,7 @@
 //! removed admin's key leaves the relay although a planted floor keeps pulls from draining, a
 //! stalled flush registers nothing, a rotation during a pass ends it without failure, asset
 //! chunks round trip and a tampered chunk is refused, and an access proof bound to another
-//! connection is refused.
+//! connection is refused. An admin of a claimed space claims a further one without a setup token.
 
 use super::flood::{authorization_record, operation_of, seal_next, throwaway_writer};
 use super::handover::{commit_sequenced, sequence_here};
@@ -18,8 +18,8 @@ use crate::client::{MAX_EXCHANGE_BYTES, PeerIds};
 use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
 use crate::relay::{
-    Connection, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession, RelayTarget,
-    UNMETERED_MAX_ASSET_BYTES, claim_space,
+    Claimant, Connection, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
+    RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
 };
 use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, add_note};
 use ganbaru_handoff::dial::LoopbackPolicy;
@@ -320,6 +320,64 @@ async fn remove_and_rotate(hub: &mut Keyed, device_id: &str) {
         .expect("the anchor seals it");
     }
     commit_sequenced(&mut hub.replica).await;
+}
+
+#[test]
+fn an_admin_claims_a_further_space_without_a_setup_token() {
+    block_on(async {
+        let relay = start_relay("relay-claims").await;
+        let (hub_device, _) = keyed_space("claims", &[]).await;
+        let shared = ganbaru_sync_contracts::SpaceId::from_bytes([7; 16]);
+        let first = SpaceKey::generate(1).expect("space key");
+        let vault_admin = hub_keys().admin;
+        let (_, shared_admin) = AdminKeyPair::generate().expect("admin key");
+        let claim = |space, admin| {
+            let (target, first, shared_admin) = (&relay.target, &first, &shared_admin);
+            async move {
+                claim_space_authorized(
+                    target,
+                    shared,
+                    LoopbackPolicy::Allow,
+                    &Claimant { space, admin },
+                    first,
+                    shared_admin,
+                    &[shared_admin.public_key()],
+                )
+                .await
+            }
+        };
+        let vault = hub_device.replica.ctx.space;
+        let before = claim(vault, &vault_admin).await.expect_err("no claimant");
+        assert_eq!(before.problem, RelayProblem::AdminRefused);
+        hub_device.claim(&relay).await;
+        let stranger = claim(vault, &shared_admin)
+            .await
+            .expect_err("not an admin of the claimant");
+        assert_eq!(stranger.problem, RelayProblem::AdminRefused);
+        claim(vault, &vault_admin)
+            .await
+            .expect("claim the shared space");
+        let again = claim(vault, &vault_admin)
+            .await
+            .expect_err("already claimed");
+        assert_eq!(again.problem, RelayProblem::AlreadyClaimed);
+
+        let access = first.relay_access_key(&shared).expect("access key");
+        let mut connection = Connection::open(&relay.target, shared, LoopbackPolicy::Allow)
+            .await
+            .expect("connect");
+        connection.hello().await.expect("hello");
+        let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(1));
+        let answer = connection
+            .request(&RelayRequest::Auth {
+                epoch: 1,
+                signature: encode_relay_bytes(&signature),
+            })
+            .await
+            .expect("authenticate");
+        assert!(!matches!(answer, RelayResponse::Refused { .. }));
+        hub_device.close().await;
+    });
 }
 
 #[test]

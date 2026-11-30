@@ -2,8 +2,8 @@
 //! through an argument parser dependency.
 
 use crate::store::{
-    CheckpointPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE, MIN_QUOTA_BYTES,
-    MailboxPolicy, RetentionPolicy,
+    CheckpointPolicy, ClaimPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE,
+    MIN_QUOTA_BYTES, MailboxPolicy, RetentionPolicy,
 };
 use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
@@ -40,7 +40,7 @@ Anchor: an always-on copy of one vault. It can read the vault, so run it on hard
 
 Relay: holds encrypted changes for devices that are not online together. It cannot read them.
   ganbaru-server relay [--listen <address:port>] [--quota-mib <n>] [--max-age-days <n>]
-                       [--max-mailboxes <n>] [--max-checkpoints <n>]
+                       [--max-mailboxes <n>] [--max-checkpoints <n>] [--max-claims <n>]
   ganbaru-server relay setup --endpoint <host:port> [--endpoint <host:port> ...]
   ganbaru-server relay spaces
   ganbaru-server relay remove-space --space <space id>
@@ -53,7 +53,8 @@ anchor               runs the anchor on 0.0.0.0:43823 unless --listen is given.
 anchor setup         prints a setup code, valid for 10 minutes and one vault, to paste in a desktop:
                      one that adds this server, or a new one that joins through it.
 anchor backup        writes an encrypted backup that opens with the recovery kit. Stop the anchor first.
-relay                runs the relay on 0.0.0.0:43823 unless --listen is given. The quota applies to each vault.
+relay                runs the relay on 0.0.0.0:43823 unless --listen is given. The quota applies to each vault,
+                     with the shared spaces it adds. A vault adds up to 64 without a setup code; 0 turns that off.
                      It holds up to 1024 contact mailboxes, each created with a setup code; 0 turns them off.
 relay setup          prints a one-time setup code that lets one desktop add this relay.
 relay spaces         lists the vaults this relay stores, with their epoch and stored bytes.
@@ -69,12 +70,14 @@ pub struct ServeConfig {
     pub data_dir: PathBuf,
     /// Address the relay listens on.
     pub listen: SocketAddr,
-    /// Storage limits of each space.
+    /// Storage limits of each space claimed with a setup code and the spaces it claimed.
     pub retention: RetentionPolicy,
     /// How many contact mailboxes and messages the relay holds.
     pub mailboxes: MailboxPolicy,
     /// How many one-time checkpoint grants the relay holds.
     pub checkpoints: CheckpointPolicy,
+    /// How many further spaces a vault may claim without a setup code.
+    pub claims: ClaimPolicy,
 }
 
 /// Settings of the `relay setup` and `anchor setup` commands.
@@ -296,6 +299,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             "--max-age-days",
             "--max-mailboxes",
             "--max-checkpoints",
+            "--max-claims",
         ],
     )?;
     let listen = parse_listen(&flags)?;
@@ -333,6 +337,10 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
     if let Some(value) = single(&flags, "--max-checkpoints")? {
         checkpoints.max_checkpoints = parse_count("--max-checkpoints", &value)?;
     }
+    let mut claims = ClaimPolicy::default();
+    if let Some(value) = single(&flags, "--max-claims")? {
+        claims.max_claims_per_claimant = parse_count("--max-claims", &value)?;
+    }
     Ok(ServeConfig {
         data_dir: data_dir(&flags)?,
         listen,
@@ -342,6 +350,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
         },
         mailboxes,
         checkpoints,
+        claims,
     })
 }
 
@@ -401,6 +410,7 @@ fn parse_revoke_setup(flags: Flags) -> Result<RevokeSetupConfig, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::DEFAULT_MAX_CLAIMS_PER_CLAIMANT;
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_string).collect()
@@ -475,6 +485,16 @@ mod tests {
         assert_eq!(config.checkpoints.max_checkpoints, 0);
         assert!(parse_text("relay --data-dir d --max-checkpoints x").is_err());
         assert!(parse_text("anchor --data-dir d --max-checkpoints 4").is_err());
+        assert_eq!(config.claims, ClaimPolicy::default());
+        let Command::Relay(config) = parse_text("relay --data-dir d --max-claims 3").unwrap()
+        else {
+            panic!("expected relay");
+        };
+        assert_eq!(config.claims.max_claims_per_claimant, 3);
+        assert!(parse_text("relay --data-dir d --max-claims x").is_err());
+        assert!(parse_text("relay --data-dir d --max-claims 1 --max-claims 2").is_err());
+        assert!(parse_text("anchor --data-dir d --max-claims 4").is_err());
+        assert!(USAGE.contains(&format!("up to {DEFAULT_MAX_CLAIMS_PER_CLAIMANT} without")));
         let Command::Relay(config) = parse_text(
             "relay --data-dir d --listen 127.0.0.1:9000 --quota-mib 100 --max-age-days 7",
         )

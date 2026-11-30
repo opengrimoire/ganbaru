@@ -1,7 +1,7 @@
 //! The relay's TLS listener and per-connection sessions.
 //!
 //! A session starts unauthenticated with small frames, names its space, and then either claims
-//! the space, runs signed admin commands, or authenticates with an epoch credential. Every
+//! the space with a setup token or an admin of a space claimed with one, runs signed admin commands, or authenticates with an epoch credential. Every
 //! signature covers the connection's TLS exporter, so a captured credential or admin command
 //! cannot be replayed on another connection.
 //!
@@ -19,24 +19,26 @@ use crate::limits::{
     MAX_RATE_LIMITED_SOURCES, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, RateLimiter, SourceKey,
     TLS_HANDSHAKE_TIMEOUT, WRITE_TIMEOUT,
 };
-use crate::store::{AdminChange, ClaimRequest, RelayStore, StoreError};
+use crate::store::{AdminChange, ClaimAuthority, ClaimRequest, RelayStore, StoreError};
 use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN,
-    RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT,
-    RelayAdminAction, RelayAdminCommand, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
-    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange,
-    decode_relay_access_key, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
-    decode_relay_signature, decode_relay_space, decode_relay_writer, encode_relay_asset,
-    encode_relay_bytes,
+    MAX_RELAY_ADMIN_KEYS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN,
+    RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL,
+    RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction, RelayAdminCommand,
+    RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry, RelayRefusalCode,
+    RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange, decode_relay_access_key,
+    decode_relay_admin_key, decode_relay_asset, decode_relay_bytes, decode_relay_signature,
+    decode_relay_space, decode_relay_writer, encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
     read_frame_length, write_frame,
 };
+use ganbaru_sync_contracts::keys::SIGNATURE_BYTES;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
 use ganbaru_sync_contracts::{
-    MailboxOwnerPublicKey, RelayAssetChunk, RelayRecord, SpaceId, WriterId,
+    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, RelayAssetChunk, RelayRecord,
+    SpaceId, WriterId,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -49,6 +51,44 @@ use tokio::sync::{Notify, RwLock};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
+
+/// The decoded fields every claim carries about the space it creates.
+struct ClaimParts {
+    access_key: RelayAccessPublicKey,
+    admins: Vec<AdminPublicKey>,
+    signer: AdminPublicKey,
+    signature: [u8; SIGNATURE_BYTES],
+}
+
+impl ClaimParts {
+    fn decode(
+        access_key: &str,
+        admins: &[String],
+        signer: &str,
+        signature: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            access_key: decode_relay_access_key(access_key)?,
+            admins: admins
+                .iter()
+                .map(|admin| decode_relay_admin_key(admin))
+                .collect::<Result<_, _>>()?,
+            signer: decode_relay_admin_key(signer)?,
+            signature: decode_relay_signature(signature)?,
+        })
+    }
+
+    /// Checks that an admin of the new space signed `payload` under `domain`.
+    fn verify(&self, domain: &[u8], payload: &[u8]) -> Result<(), &'static str> {
+        if self.admins.len() > MAX_RELAY_ADMIN_KEYS || !self.admins.contains(&self.signer) {
+            return Err("signer is not in the admin set");
+        }
+        if !self.signer.verify(domain, payload, &self.signature) {
+            return Err("admin signature is invalid");
+        }
+        Ok(())
+    }
+}
 
 /// How often the relay trims every space by age and drops expired setup tokens.
 pub const RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(10 * 60);
@@ -604,6 +644,35 @@ impl Session {
                 .await
             }
             (
+                Phase::Space(space),
+                RelayRequest::ClaimAuthorized {
+                    claimant,
+                    claimant_signer,
+                    claimant_signature,
+                    epoch,
+                    access_key,
+                    admins,
+                    counter,
+                    signer,
+                    signature,
+                },
+            ) => {
+                let space = *space;
+                self.claim_authorized(
+                    space,
+                    &claimant,
+                    &claimant_signer,
+                    &claimant_signature,
+                    epoch,
+                    &access_key,
+                    &admins,
+                    counter,
+                    &signer,
+                    &signature,
+                )
+                .await
+            }
+            (
                 Phase::Space(_) | Phase::Authenticated { .. },
                 RelayRequest::Admin {
                     action,
@@ -739,50 +808,98 @@ impl Session {
         signer: &str,
         signature: &str,
     ) -> (RelayResponse, Next) {
-        let parsed = (|| -> Result<_, String> {
-            let access_key = decode_relay_access_key(access_key)?;
-            let admins = admins
-                .iter()
-                .map(|admin| decode_relay_admin_key(admin))
-                .collect::<Result<Vec<_>, _>>()?;
-            let signer = decode_relay_admin_key(signer)?;
-            let signature = decode_relay_signature(signature)?;
-            Ok((access_key, admins, signer, signature))
-        })();
-        let (access_key, admins, signer, signature) = match parsed {
-            Ok(parsed) => parsed,
+        let parts = match ClaimParts::decode(access_key, admins, signer, signature) {
+            Ok(parts) => parts,
             Err(error) => return bad_request(&error),
         };
-        if admins.len() > MAX_RELAY_ADMIN_KEYS || !admins.contains(&signer) {
-            return refused(
-                RelayRefusalCode::AdminSignature,
-                "signer is not in the admin set",
-            );
-        }
         let payload = self.binding(space).admin_payload(
             counter,
             &RelayAdminCommand::Claim {
                 epoch,
-                access_key: &access_key,
-                admins: &admins,
+                access_key: &parts.access_key,
+                admins: &parts.admins,
             },
         );
-        if !signer.verify(RELAY_ADMIN_DOMAIN, &payload, &signature) {
+        if let Err(reason) = parts.verify(RELAY_ADMIN_DOMAIN, &payload) {
+            return refused(RelayRefusalCode::AdminSignature, reason);
+        }
+        self.store_claim(ClaimRequest {
+            space,
+            authority: ClaimAuthority::SetupToken(token),
+            epoch,
+            access_key: parts.access_key,
+            admins: &parts.admins,
+            counter,
+        })
+        .await
+    }
+
+    /// Creates `space` on the authority of an admin of `claimant`. Both signatures verify before
+    /// the store is read, and the store decides whether the claimant's signer is its admin.
+    #[allow(clippy::too_many_arguments)]
+    async fn claim_authorized(
+        &mut self,
+        space: SpaceId,
+        claimant: &str,
+        claimant_signer: &str,
+        claimant_signature: &str,
+        epoch: u32,
+        access_key: &str,
+        admins: &[String],
+        counter: u64,
+        signer: &str,
+        signature: &str,
+    ) -> (RelayResponse, Next) {
+        let parsed = (|| -> Result<_, String> {
+            Ok((
+                ClaimParts::decode(access_key, admins, signer, signature)?,
+                decode_relay_space(claimant)?,
+                decode_relay_admin_key(claimant_signer)?,
+                decode_relay_signature(claimant_signature)?,
+            ))
+        })();
+        let (parts, claimant, claimant_signer, claimant_signature) = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return bad_request(&error),
+        };
+        let payload = self
+            .binding(space)
+            .authorized_claim_payload(&RelayAuthorizedClaim {
+                claimant: &claimant,
+                epoch,
+                access_key: &parts.access_key,
+                admins: &parts.admins,
+                counter,
+            });
+        if let Err(reason) = parts.verify(RELAY_CLAIM_ADMIN_DOMAIN, &payload) {
+            return refused(RelayRefusalCode::AdminSignature, reason);
+        }
+        if !claimant_signer.verify(RELAY_CLAIM_DOMAIN, &payload, &claimant_signature) {
             return refused(
                 RelayRefusalCode::AdminSignature,
-                "admin signature is invalid",
+                "claimant signature is invalid",
             );
         }
-        let claim = ClaimRequest {
+        self.store_claim(ClaimRequest {
             space,
-            token,
+            authority: ClaimAuthority::Claimant {
+                space: claimant,
+                signer: claimant_signer,
+            },
             epoch,
-            access_key,
-            admins: &admins,
+            access_key: parts.access_key,
+            admins: &parts.admins,
             counter,
-        };
+        })
+        .await
+    }
+
+    async fn store_claim(&self, claim: ClaimRequest<'_>) -> (RelayResponse, Next) {
         match self.shared.store.claim(&claim, unix_time_ms()).await {
-            Ok(()) => (RelayResponse::Claimed { epoch }, Next::Continue),
+            Ok(()) => (
+                RelayResponse::Claimed { epoch: claim.epoch },
+                Next::Continue,
+            ),
             Err(error) => store_failure(error),
         }
     }
@@ -1079,7 +1196,10 @@ impl Session {
                     }),
                 Err(error) => return bad_request(&error),
             },
-            RelayRequest::Hello { .. } | RelayRequest::Auth { .. } | RelayRequest::Claim { .. } => {
+            RelayRequest::Hello { .. }
+            | RelayRequest::Auth { .. }
+            | RelayRequest::Claim { .. }
+            | RelayRequest::ClaimAuthorized { .. } => {
                 return bad_request("the connection is already authenticated");
             }
             RelayRequest::Admin { .. } => return bad_request("admin is handled before"),

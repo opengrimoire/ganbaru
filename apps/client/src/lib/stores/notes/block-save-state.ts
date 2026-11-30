@@ -25,6 +25,11 @@ interface NotesUnsavedBlock {
   base: NotesBlockUpdate | null;
   /** The edit sequence number of the block's latest local change; a save of an older one leaves it unsaved. */
   revision: number;
+  /**
+   * The oldest edit revision whose queued save may still be sent, 0 when any may. A replay raises it, because saves
+   * queued before it carry text without the canonical changes the replay took.
+   */
+  oldestSave: number;
 }
 
 /**
@@ -46,6 +51,8 @@ export type NotesBlockSaveEvent =
   | { type: "flushed" }
   /** A save of `revision` was acknowledged with the saved content. */
   | { type: "saved"; revision: number; saved: NotesBlockUpdate }
+  /** Typing newer than a replayed save was carried onto the saved content and waits to be saved as `revision`. */
+  | { type: "replayed"; update: NotesBlockUpdate; revision: number }
   /** A structural edit that captured the block at `revision` committed. */
   | { type: "committed"; revision: number }
   /** A refused save cannot be replayed without the user choosing. */
@@ -64,12 +71,14 @@ export const CLEAN_BLOCK_SAVE: NotesBlockSaveState = { phase: "clean" };
 export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBlockSaveEvent): NotesBlockSaveState {
   switch (event.type) {
     case "edited":
-      if (state.phase === "clean") return { phase: "dirty", base: event.base, revision: event.revision, scheduled: null };
+      if (state.phase === "clean") {
+        return { phase: "dirty", base: event.base, revision: event.revision, oldestSave: 0, scheduled: null };
+      }
       return { ...state, revision: event.revision };
     case "scheduled": {
       const scheduled = { update: event.update, revision: event.revision };
       if (state.phase === "held") return { ...state, conflict: { ...state.conflict, mine: event.update } };
-      if (state.phase === "clean") return { phase: "dirty", base: null, revision: event.revision, scheduled };
+      if (state.phase === "clean") return { phase: "dirty", base: null, revision: event.revision, oldestSave: 0, scheduled };
       return { ...state, scheduled };
     }
     case "flushed":
@@ -77,11 +86,16 @@ export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBloc
     case "saved":
       if (state.phase !== "dirty") return state;
       return state.revision === event.revision ? CLEAN_BLOCK_SAVE : { ...state, base: event.saved };
+    case "replayed": {
+      if (state.phase !== "dirty") return state;
+      const { update, revision } = event;
+      return { ...state, revision, oldestSave: revision, scheduled: { update, revision } };
+    }
     case "committed":
       return state.phase === "dirty" && state.revision === event.revision && !state.scheduled ? CLEAN_BLOCK_SAVE : state;
     case "held":
-      if (state.phase === "clean") return { phase: "held", base: null, revision: 0, conflict: event.conflict };
-      return { phase: "held", base: state.base, revision: state.revision, conflict: event.conflict };
+      if (state.phase === "clean") return { phase: "held", base: null, revision: 0, oldestSave: 0, conflict: event.conflict };
+      return { phase: "held", base: state.base, revision: state.revision, oldestSave: state.oldestSave, conflict: event.conflict };
     case "abandoned":
       return state.phase === "dirty" ? CLEAN_BLOCK_SAVE : state;
     case "settled":

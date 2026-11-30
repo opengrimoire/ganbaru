@@ -1,7 +1,7 @@
 import { notesErrorDetail } from "$lib/notes/failure";
 import { appendNotesBlockChildren, trashNotesBlock, updateNotesBlock } from "$lib/api/notes";
 import { isNotesEditConflict } from "$lib/api/notes/mutation";
-import { recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
+import { mergeNotesBlockText, recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
 import { applyBlockUpdate, blockUpdateFromBlock } from "$lib/notes/blocks/factory";
 import { rebaseNotesBlockEdit } from "$lib/notes/editor/block-rebase";
 import { NotesHeldEditError } from "./held-edit-notice.svelte";
@@ -83,6 +83,9 @@ interface ScheduledTimer {
   handle: ReturnType<typeof setTimeout>;
   scheduled: NotesScheduledBlockSave;
 }
+
+/** Times a refused save is replayed on content that keeps changing before it is held for the user. */
+const MAX_REPLAY_ATTEMPTS = 3;
 
 /**
  * Create debounced block persistence helpers for the Notes store. Each block's save lifecycle and the write queue
@@ -180,13 +183,25 @@ export function createNotesBlockPersistence(
     context.replaceBlock(applyBlockUpdate(block, update));
   }
 
-  async function saveBlockNow(blockId: string, update: NotesBlockUpdate, revision = revisionOf(blockId)): Promise<void> {
+  async function saveBlockNow(
+    blockId: string,
+    queuedUpdate: NotesBlockUpdate,
+    queuedRevision = revisionOf(blockId),
+  ): Promise<void> {
     const saveGeneration = queue.generation;
     const pageId = context.currentPageId?.() ?? null;
     const save = enqueue(async () => {
       await context.beforeSave(blockId);
       const state = readState(blockId);
       if (saveGeneration !== queue.generation || state.phase === "held") return;
+      let sent: NotesScheduledBlockSave = { update: queuedUpdate, revision: queuedRevision };
+      if (state.phase === "dirty" && queuedRevision < state.oldestSave) {
+        // A replay superseded this save. Its typing waits in the scheduled save, which a flush expects to be sent now.
+        if (!state.scheduled) return;
+        sent = state.scheduled;
+        dispatch(blockId, { type: "flushed" });
+      }
+      const { update, revision } = sent;
       const base = state.phase === "dirty" ? state.base : null;
       let saved: NotesBlock;
       let rebased = false;
@@ -217,7 +232,7 @@ export function createNotesBlockPersistence(
       if (!block) return;
       const revisions = { edit_revision: saved.edit_revision, content_revision: saved.content_revision };
       context.replaceBlock({ ...block, ...revisions });
-      if (rebased) replayLaterTyping(blockId, pageId, update, block, saved);
+      if (rebased) await replayLaterTyping(blockId, pageId, update, saved);
     });
     saveChains.set(blockId, save);
     try {
@@ -228,8 +243,26 @@ export function createNotesBlockPersistence(
   }
 
   /**
-   * Replays a save refused because the block's canonical content changed meanwhile. Returns the saved block, or
-   * `null` when the edit is held for the user because both sides changed the text or the block was removed.
+   * Merges block text both sides changed. A failed merge counts as an abstained one, so the edit is held for the
+   * user and nothing is lost.
+   */
+  async function mergeText(
+    base: Record<string, unknown>,
+    local: Record<string, unknown>,
+    canonical: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return await mergeNotesBlockText(base, local, canonical);
+    } catch (error) {
+      console.warn("Notes block text merge failed:", error);
+      return null;
+    }
+  }
+
+  /**
+   * Replays a save refused because the block's canonical content changed meanwhile, again from the new content when
+   * it changes during the replay. Returns the saved block, or `null` when the edit is held for the user because the
+   * texts do not merge, the block was removed, or its content kept changing, or when the page's writes were discarded.
    */
   async function replayRefusedSave(
     blockId: string,
@@ -238,18 +271,28 @@ export function createNotesBlockPersistence(
     update: NotesBlockUpdate,
     readCanonicalBlock: (blockId: string, pageId: string | null) => Promise<NotesBlock | null>,
   ): Promise<NotesBlock | null> {
-    const canonical = await readCanonicalBlock(blockId, pageId);
-    const result = rebaseNotesBlockEdit(base ?? undefined, update, canonical ? blockUpdateFromBlock(canonical) : null);
-    if (result.kind === "rebased" && canonical) {
-      try {
-        return await updateNotesBlock(blockId, result.update, canonical.content_revision);
-      } catch (error) {
-        if (isNotesEditConflict(error)) dispatch(blockId, { type: "abandoned" });
-        throw error;
+    const replayGeneration = queue.generation;
+    for (let attempt = 1; ; attempt += 1) {
+      const canonical = await readCanonicalBlock(blockId, pageId);
+      const result = await rebaseNotesBlockEdit(
+        base ?? undefined,
+        update,
+        canonical ? blockUpdateFromBlock(canonical) : null,
+        mergeText,
+      );
+      if (replayGeneration !== queue.generation) return null;
+      if (canonical && result.kind === "rebased") {
+        try {
+          return await updateNotesBlock(blockId, result.update, canonical.content_revision);
+        } catch (error) {
+          if (!isNotesEditConflict(error)) throw error;
+          if (replayGeneration !== queue.generation) return null;
+          if (attempt < MAX_REPLAY_ATTEMPTS) continue;
+        }
       }
+      holdConflict({ blockId, pageId, kind: canonical ? "text" : "removed", mine: update, theirs: canonical });
+      return null;
     }
-    holdConflict({ blockId, pageId, kind: canonical ? "text" : "removed", mine: update, theirs: canonical });
-    return null;
   }
 
   /** Holds a block edit for the user to choose, keeping typing scheduled after the refused save as the held text. */
@@ -261,23 +304,35 @@ export function createNotesBlockPersistence(
 
   /**
    * Carries typing made while a replayed save was in flight onto the merged content it saved, so the next save keeps
-   * the canonical changes the replay took. Typing that clashes with what the replay took is held for the user.
+   * the canonical changes the replay took. Typing that clashes with what the replay took is held for the user, and
+   * typing made during the merge is merged again from the newest content.
    */
-  function replayLaterTyping(
+  async function replayLaterTyping(
     blockId: string,
     pageId: string | null,
     sent: NotesBlockUpdate,
-    current: NotesBlock,
     saved: NotesBlock,
-  ): void {
-    const later = blockUpdateFromBlock(current);
-    const result = rebaseNotesBlockEdit(sent, later, blockUpdateFromBlock(saved));
-    if (result.kind !== "rebased") {
-      holdConflict({ blockId, pageId, kind: "text", mine: later, theirs: saved });
+  ): Promise<void> {
+    const replayGeneration = queue.generation;
+    for (;;) {
+      const current = context.readBlock(blockId);
+      if (!current) return;
+      const revision = revisionOf(blockId);
+      const later = blockUpdateFromBlock(current);
+      const result = await rebaseNotesBlockEdit(sent, later, blockUpdateFromBlock(saved), mergeText);
+      if (replayGeneration !== queue.generation || readState(blockId).phase !== "dirty") return;
+      if (revisionOf(blockId) !== revision) continue;
+      if (result.kind !== "rebased") {
+        holdConflict({ blockId, pageId, kind: "text", mine: later, theirs: saved });
+        return;
+      }
+      dispatch(blockId, { type: "replayed", update: result.update, revision: ++editSequence });
+      const latest = context.readBlock(blockId);
+      if (!latest) return;
+      const revisions = { edit_revision: saved.edit_revision, content_revision: saved.content_revision };
+      context.replaceBlock(applyBlockUpdate({ ...latest, ...revisions }, result.update));
       return;
     }
-    context.replaceBlock(applyBlockUpdate({ ...current, edit_revision: saved.edit_revision, content_revision: saved.content_revision }, result.update));
-    scheduleBlockSave(blockId, result.update);
   }
 
   function readBlockConflict(blockId: string): NotesBlockEditConflict | undefined {

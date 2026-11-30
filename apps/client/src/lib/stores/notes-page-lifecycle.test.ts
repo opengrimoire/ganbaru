@@ -14,6 +14,7 @@ const backend = vi.hoisted(() => ({
   openCalls: [] as string[],
   deferredOpenPageId: null as string | null,
   pendingOpens: [] as Array<{ reject: (error: Error) => void }>,
+  pendingCompoundEdits: [] as Array<{ reject: (error: Error) => void }>,
   pendingCreates: [] as Array<{
     pageId: string;
     resolve: (page: NotesLoadedPage) => void;
@@ -34,6 +35,10 @@ vi.mock("$lib/vault/config", () => ({
   onConfigChangedElsewhere: () => () => undefined,
   getConfigKey: (_key: string, fallback: unknown) => fallback,
   setConfigKey: vi.fn(),
+}));
+
+vi.mock("$lib/api/notes/compound-edits", () => ({
+  applyNotesCompoundEdit: () => new Promise((_, reject) => backend.pendingCompoundEdits.push({ reject })),
 }));
 
 vi.mock("$lib/api/notes", async (importOriginal) => {
@@ -113,6 +118,7 @@ function openResponse(pageValue: NotesPage): NotesPageOpenResponse {
   const block: NotesBlock = {
     object: "block",
     id: write.id,
+    edit_revision: "0".repeat(64),
     parent: { type: "page_id", page_id: pageValue.id },
     created_time: now,
     last_edited_time: now,
@@ -148,6 +154,7 @@ describe("Notes page lifecycle", () => {
     backend.openCalls.length = 0;
     backend.deferredOpenPageId = null;
     backend.pendingOpens.length = 0;
+    backend.pendingCompoundEdits.length = 0;
     backend.pendingCreates.length = 0;
     backend.pendingTrashes.length = 0;
     backend.pendingBlockSaves.length = 0;
@@ -458,13 +465,10 @@ describe("Notes page lifecycle", () => {
     await notes.load();
     await notes.selectPage(rootId);
     const refused = () => new Error(`Notes edit conflict: block block-${rootId} changed; reload before retrying`);
-    await notes.updateBlockText(`block-${rootId}`, "Changed");
-    void notes.retryEditorMutations().catch(() => undefined);
-    await vi.waitFor(() => expect(backend.pendingBlockSaves).toHaveLength(1));
     backend.deferredOpenPageId = rootId;
-    backend.pendingBlockSaves[0]?.reject(refused());
-    await vi.waitFor(() => expect(backend.pendingBlockSaves).toHaveLength(2));
-    backend.pendingBlockSaves[1]?.reject(refused());
+    void notes.insertParagraphAdjacent(`block-${rootId}`, "next").catch(() => undefined);
+    await vi.waitFor(() => expect(backend.pendingCompoundEdits).toHaveLength(1));
+    backend.pendingCompoundEdits[0]?.reject(refused());
     await vi.waitFor(() => expect(backend.pendingOpens).toHaveLength(1));
     backend.pendingOpens[0]?.reject(new Error("Vault offline"));
     await vi.waitFor(() => expect(notes.editorBanner).toEqual({ kind: "reload-failed", error: "Vault offline" }));
@@ -475,6 +479,7 @@ describe("Notes page lifecycle", () => {
     await notes.retryEditorMutations();
     expect(notes.editorBanner.kind).toBe("none");
   });
+
   it("closes an open descendant whose parent is a block in the deleted note", async () => {
     backend.pages.set(childId, page(childId, { type: "block_id", block_id: "parent-block" }));
     const { getNotes } = await import("./notes.svelte");

@@ -41,6 +41,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "notes::conflicts::notes_resolve_conflict",
         "notes::conflicts::notes_change_block_text",
         "notes::conflicts::notes_record_set_aside_edit",
+        "notes::conflicts::notes_merge_block_text",
         "notes::conflicts::notes_preview_mismatched_value",
         "notes::conflicts::notes_settle_mismatched_value",
         "notes::notes_load_workspace_shell",

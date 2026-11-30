@@ -283,6 +283,42 @@ export async function changeNotesBlockText(change: NotesBlockTextChange): Promis
 }
 
 /**
+ * Validates merged block text from the native side, which holds the same text keys as the text it merged.
+ *
+ * @param value The encoded text group, or `null` when the merge abstained.
+ * @param keys The keys both merged sides hold.
+ */
+export function mapNotesMergedBlockText(value: unknown, keys: readonly string[]): UnknownRecord | null {
+  if (value === null) return null;
+  const label = "notes merged block text";
+  const parsed: unknown = JSON.parse(readString(value, label));
+  const { stored, view } = mapNotesBlockText(parsed, label);
+  const merged = Object.keys(stored);
+  if (!view || merged.length !== keys.length || !keys.every((key) => Object.hasOwn(stored, key))) {
+    throw new Error(`${label} does not match the text it merged`);
+  }
+  return stored;
+}
+
+/**
+ * Merges two edits of one block's text group on the native side.
+ *
+ * @returns The merged text group, or `null` when the edits need the user's choice.
+ */
+export async function mergeNotesBlockText(
+  base: UnknownRecord,
+  local: UnknownRecord,
+  canonical: UnknownRecord,
+): Promise<UnknownRecord | null> {
+  const value = await invoke<unknown>("notes_merge_block_text", {
+    base: JSON.stringify(base),
+    left: JSON.stringify(local),
+    right: JSON.stringify(canonical),
+  });
+  return mapNotesMergedBlockText(value, Object.keys(local));
+}
+
+/**
  * Records unsaved local text a held edit sets aside in the page's history, so it stays restorable there; resolves to
  * the snapshot id, or null when history is off or the block is no longer on the page.
  */

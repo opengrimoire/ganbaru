@@ -124,8 +124,8 @@ impl Batch {
         })
     }
 
-    /// Compares the applied creation of `row` with the collisions recorded for it and keeps in
-    /// `outranked` whether it loses, see [`collision::outranking`].
+    /// Keeps in `outranked` whether the applied row loses to a creation apply skipped, see
+    /// [`collision::outranking`].
     pub(crate) async fn compare_claims(
         &mut self,
         conn: &mut SqliteConnection,

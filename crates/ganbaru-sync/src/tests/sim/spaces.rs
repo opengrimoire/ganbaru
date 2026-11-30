@@ -4,17 +4,20 @@
 //! other in.
 
 use ganbaru_sync_contracts::{
-    ChildSpace, DeviceRole, Entry, Proposal, RowKey, ScopeBind, ScopeKind, ScopeRoot,
-    SignedCharter, SpaceId, SpaceKind, SpaceMembership, TableId, sign_charter, sign_proposal,
+    ChildSpace, DeviceRole, Entry, Envelope, Proposal, Remove, RowKey, ScopeBind, ScopeKind,
+    ScopeRoot, SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, TableId, WriterId,
+    sign_charter, sign_proposal,
 };
 
 use super::super::block_on;
 use super::super::replica::{
-    ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_id,
-    device_key, enroll_entry, install_bound_charter, pair, person, quoted, rank, test_charter,
+    ANCHOR_DEVICE_ID, Identity, Replica, VAULT_ID, anchor_admin, anchor_device_key, device_admin,
+    device_id, device_key, enroll_entry, install_bound_charter, pair, person, person_proposal,
+    quoted, rank, recovery_admin, test_charter,
 };
 use super::{Rng, SEED_VARIABLE, SEEDS_VARIABLE, SeedGuard, number};
-use crate::manifest::vault::projects;
+use crate::collision::Claim;
+use crate::manifest::vault::{notes, projects};
 use crate::scope::{Home, Resolver};
 use crate::{SpaceContext, StoreOutcome, SyncError, merge};
 
@@ -568,10 +571,460 @@ fn spaces_collision_at_a_bind_detects_the_losing_creation_in_either_order() {
         );
         let creation = (replica.identity.id(), 99);
         let row = (projects::TASKS_TABLE, "task-m");
-        crate::collision::record(&mut replica.conn, personal, row, creation)
+        crate::collision::record_claim(&mut replica.conn, personal, row, creation, None)
             .await
             .unwrap();
         assert!(!outranked(replica, "task-m").await);
+    });
+}
+
+/// The creation that wins task `key`.
+async fn winner(replica: &mut Replica, key: &str) -> Option<Claim> {
+    crate::collision::winner(&mut replica.conn, projects::TASKS_TABLE, key)
+        .await
+        .unwrap()
+}
+
+/// The creation that wins Notes folder `key`.
+async fn folder_winner(replica: &mut Replica, key: &str) -> Option<Claim> {
+    crate::collision::winner(&mut replica.conn, notes::FOLDERS_TABLE, key)
+        .await
+        .unwrap()
+}
+
+/// SQL adding Notes folder `id` to project `number`, below folder `parent` if it names one.
+fn folder_sql(id: &str, number: usize, parent: Option<&str>) -> String {
+    format!(
+        "INSERT INTO notes_folders
+             (id, project_id, parent_folder_id, name, created_time, last_edited_time)
+         VALUES ('{id}', '{}', {}, 'Folder', {created}, {created});",
+        project(number),
+        parent.map_or_else(|| "NULL".to_owned(), quoted),
+        created = quoted(CREATED),
+    )
+}
+
+/// The winning claim of the personal space, sealed as the latest operation of `replica`.
+async fn personal_claim(replica: &mut Replica) -> Option<Claim> {
+    let seq = replica.stored_vector().await.get(&replica.writer());
+    let space = replica.ctx.space;
+    Some(Claim::new(Some(space), space, (replica.writer(), seq)))
+}
+
+/// A personal creation a bind moves into a space keeps its personal rank there, so a creation in
+/// another space of the same key never wins over it, in whichever order the two arrive.
+#[test]
+fn spaces_collision_ranks_a_row_a_bind_moved_by_the_space_it_was_created_in() {
+    block_on(async {
+        for (salt, orders) in [
+            (777, [(1, 0), (0, 1), (2, 0), (2, 1), (1, 2), (0, 2)]),
+            (778, [(2, 1), (2, 0), (0, 1), (1, 2), (1, 0), (0, 2)]),
+        ] {
+            let mut replicas = vault(salt, 2).await;
+            let personal = replicas[0].ctx.space;
+            let a = found(&mut replicas, &project(0)).await;
+            let b = found(&mut replicas, &project(2)).await;
+            let (t, t_project, y, y_project) = if a.ctx.space < b.ctx.space {
+                (a, 0, b, 2)
+            } else {
+                (b, 2, a, 0)
+            };
+            replicas[0].sequence(t.entry()).await.unwrap().unwrap();
+            settle(&mut replicas).await;
+            replicas[1]
+                .exec(&task_sql("task-x", t_project, "Shared", 2))
+                .await;
+            assert_eq!(seal_spaces(&mut replicas[1]).await, 1);
+            replicas[2]
+                .exec(&task_sql("task-x", y_project, "Private", 2))
+                .await;
+            assert_eq!(seal_spaces(&mut replicas[2]).await, 1);
+            let expected = personal_claim(&mut replicas[2]).await;
+            let (to, from) = pair(&mut replicas, 0, 2);
+            exchange(to, from, &[personal]).await;
+            replicas[0].sequence(y.entry()).await.unwrap().unwrap();
+            apply_spaces(&mut replicas[0]).await;
+            seal_spaces(&mut replicas[0]).await;
+
+            let spaces = [personal, t.ctx.space, y.ctx.space];
+            for (target, source) in orders.into_iter().chain([(1, 0), (2, 0), (0, 1)]) {
+                let (to, from) = pair(&mut replicas, target, source);
+                exchange(to, from, &spaces).await;
+            }
+            for replica in &mut replicas {
+                let index = replica.index;
+                assert_eq!(
+                    winner(replica, "task-x").await,
+                    expected,
+                    "replica {index}, vault {salt}"
+                );
+                replica.check_invariants().await;
+            }
+            for (index, loses) in [(0, false), (1, true), (2, false)] {
+                let replica = &mut replicas[index];
+                let lives = home(replica, projects::TASKS_TABLE, "task-x").await;
+                assert_eq!(lives, Some(if loses { t.ctx.space } else { y.ctx.space }));
+                assert_eq!(outranked(replica, "task-x").await, loses, "replica {index}");
+            }
+        }
+    });
+}
+
+/// Replaying what a bind rolled back decides it as a replica that meets it after the bind does:
+/// neither a write nor a creation lands below a row of another space.
+#[test]
+fn spaces_collision_is_decided_alike_by_the_replay_after_a_bind_and_by_apply() {
+    block_on(async {
+        for (salt, creates) in [(604, false), (605, true)] {
+            let mut replicas = vault(salt, 3).await;
+            let personal = replicas[0].ctx.space;
+            let shared = found(&mut replicas, &project(0)).await;
+            let other = found(&mut replicas, &project(2)).await;
+            replicas[2].exec(&folder_sql("folder-p", 1, None)).await;
+            seal_spaces(&mut replicas[2]).await;
+            replicas[0].sequence(shared.entry()).await.unwrap().unwrap();
+            settle(&mut replicas).await;
+            replicas[1].exec(&folder_sql("folder-x", 0, None)).await;
+            assert_eq!(seal_spaces(&mut replicas[1]).await, 1);
+            let below = if creates {
+                folder_sql("folder-c", 1, Some("folder-x"))
+            } else {
+                "UPDATE notes_folders SET parent_folder_id = 'folder-x' WHERE id = 'folder-p'"
+                    .to_owned()
+            };
+            let top = folder_sql("folder-x", 1, None);
+            replicas[2].exec(&format!("{top}{below}")).await;
+            assert_eq!(seal_spaces(&mut replicas[2]).await, 1);
+            replicas[0].sequence(other.entry()).await.unwrap().unwrap();
+            apply_spaces(&mut replicas[0]).await;
+            seal_spaces(&mut replicas[0]).await;
+
+            // Replica 1 meets the operation before the bind, replica 3 after it.
+            let spaces = [personal, shared.ctx.space, other.ctx.space];
+            for (target, source, spaces) in [
+                (1, 2, &spaces[..]),
+                (1, 0, &spaces[..]),
+                (3, 0, &spaces[..]),
+                (3, 1, &spaces[1..2]),
+                (3, 2, &spaces[..]),
+            ] {
+                let (to, from) = pair(&mut replicas, target, source);
+                exchange(to, from, spaces).await;
+            }
+            let expected = if creates {
+                personal_claim(&mut replicas[2]).await
+            } else {
+                None
+            };
+            for index in [1, 3] {
+                let replica = &mut replicas[index];
+                for (key, space) in [
+                    ("folder-x", Some(shared.ctx.space)),
+                    ("folder-p", Some(personal)),
+                    ("folder-c", None),
+                ] {
+                    assert_eq!(
+                        home(replica, notes::FOLDERS_TABLE, key).await,
+                        space,
+                        "replica {index} {key}"
+                    );
+                }
+                assert_eq!(
+                    replica
+                        .count(
+                            "SELECT COUNT(*) FROM notes_folders WHERE parent_folder_id IS NOT NULL"
+                        )
+                        .await,
+                    0,
+                    "replica {index}"
+                );
+                assert_eq!(
+                    folder_winner(replica, "folder-c").await,
+                    expected,
+                    "replica {index}"
+                );
+                assert_eq!(
+                    collisions(replica).await,
+                    if creates { 2 } else { 1 },
+                    "replica {index}"
+                );
+                replica.check_invariants().await;
+            }
+        }
+    });
+}
+
+/// A creation past a bind's cutoffs is recorded when its planned home is another bound space,
+/// and when an earlier operation of its writer created the parent it names and collided.
+#[test]
+fn spaces_collision_past_a_cutoff_records_creations_in_another_bound_space_and_below_a_collision() {
+    block_on(async {
+        for (salt, number) in [(606, 2), (607, 1)] {
+            let mut replicas = vault(salt, 4).await;
+            let personal = replicas[0].ctx.space;
+            // Neither operation of the last member saw a bind.
+            let unaware = replicas.len() - 1;
+            replicas[unaware]
+                .exec(&folder_sql("folder-x", number, None))
+                .await;
+            assert_eq!(seal_spaces(&mut replicas[unaware]).await, 1);
+            let top = personal_claim(&mut replicas[unaware]).await;
+            replicas[unaware]
+                .exec(&folder_sql("folder-c", number, Some("folder-x")))
+                .await;
+            assert_eq!(seal_spaces(&mut replicas[unaware]).await, 1);
+            let child = personal_claim(&mut replicas[unaware]).await;
+            let shared = found(&mut replicas, &project(0)).await;
+            let other = found(&mut replicas, &project(2)).await;
+
+            for entry in [shared.entry(), other.entry()] {
+                replicas[0].sequence(entry).await.unwrap().unwrap();
+                apply_spaces(&mut replicas[0]).await;
+                seal_spaces(&mut replicas[0]).await;
+            }
+            replicas[0].exec(&folder_sql("folder-x", 0, None)).await;
+            assert_eq!(seal_spaces(&mut replicas[0]).await, 1);
+
+            // Replica 1 meets the bound space first, replica 2 the personal creations, and
+            // replica 3 the personal ones between the binds and the bound space.
+            let all = [personal, shared.ctx.space, other.ctx.space];
+            for (target, source, spaces) in [
+                (1, 0, &all[..]),
+                (1, unaware, &all[..]),
+                (2, unaware, &all[..]),
+                (2, 0, &all[..]),
+                (3, 0, &all[..1]),
+                (3, unaware, &all[..]),
+                (3, 0, &all[..]),
+                (0, unaware, &all[..]),
+            ] {
+                let (to, from) = pair(&mut replicas, target, source);
+                exchange(to, from, spaces).await;
+            }
+            for replica in &mut replicas {
+                let index = replica.index;
+                for (key, expected) in [("folder-x", top), ("folder-c", child)] {
+                    assert_eq!(
+                        folder_winner(replica, key).await,
+                        expected,
+                        "replica {index} {key}, vault {salt}"
+                    );
+                }
+                replica.check_invariants().await;
+            }
+        }
+    });
+}
+
+/// Stores what `from` holds of the space both act in, except the operations of `without`.
+async fn pull_without(to: &mut Replica, from: &mut Replica, without: WriterId) {
+    let known = to.stored_vector().await;
+    let mut ops = from.ops_since(&known).await;
+    ops.retain(|bytes| Envelope::decode(bytes).unwrap().writer != without);
+    to.receive(&ops).await;
+    apply_spaces(to).await;
+}
+
+/// A removal that excludes the operation that created a row a bind moved leaves the decision on
+/// a creation of the same key by a writer that did not see the bind as it was, in whichever
+/// order the removal and that creation arrive, and so does a chain that takes the removal back.
+#[test]
+fn spaces_collision_decision_survives_the_removal_of_the_creator_of_a_moved_row() {
+    block_on(async {
+        let mut replicas = vault(610, 7).await;
+        let personal = replicas[0].ctx.space;
+        replicas[0]
+            .sequence(Entry::SetRole(SetRole::Device {
+                device_id: device_id(1),
+                role: DeviceRole::Admin(device_admin(1).public_key()),
+            }))
+            .await
+            .unwrap()
+            .unwrap();
+        let creator = replicas[2].writer();
+        replicas[2].exec(&task_sql("task-m", 0, "Moved", 2)).await;
+        assert_eq!(seal_spaces(&mut replicas[2]).await, 1);
+        replicas[3].exec(&task_sql("task-m", 1, "Unaware", 2)).await;
+        assert_eq!(seal_spaces(&mut replicas[3]).await, 1);
+        let expected = personal_claim(&mut replicas[3]).await;
+        let (to, from) = pair(&mut replicas, 0, 2);
+        exchange(to, from, &[personal]).await;
+        let shared = found(&mut replicas, &project(0)).await;
+        let spaces = [personal, shared.ctx.space];
+        replicas[0].sequence(shared.entry()).await.unwrap().unwrap();
+        apply_spaces(&mut replicas[0]).await;
+        seal_spaces(&mut replicas[0]).await;
+
+        // An admin that never stored the creator's operations takes over and removes its
+        // device. The recovery key later hands the anchor to a device that did not see that.
+        for index in [1, 7] {
+            let (to, from) = pair(&mut replicas, index, 0);
+            pull_without(to, from, creator).await;
+        }
+        let taker = &mut replicas[1];
+        let handover = taker.handover_proposal(&device_admin(1)).await;
+        taker.seal_handover(&handover, None).await.unwrap().unwrap();
+        let removal = person_proposal(
+            &taker.person,
+            personal,
+            &device_admin(1),
+            taker.now_ms,
+            Entry::Remove(Remove {
+                device_id: device_id(2),
+            }),
+        );
+        taker.sequence_signed(&removal).await.unwrap().unwrap();
+        let restorer = &mut replicas[7];
+        let handover = restorer.handover_proposal(&recovery_admin(&person())).await;
+        restorer
+            .seal_handover(&handover, None)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Replica 4 meets the removal last and 5 before the creation. Replica 6 stores the
+        // creator's operation only after the removal, the bind, and the creation.
+        for (target, sources) in [(4, [0, 3, 1]), (5, [0, 1, 3]), (6, [1, 3, 2])] {
+            for source in sources {
+                let (to, from) = pair(&mut replicas, target, source);
+                if (target, source) == (6, 1) {
+                    pull_without(to, from, creator).await;
+                } else {
+                    exchange(to, from, &spaces).await;
+                }
+                if source == 1 {
+                    let (to, from) = pair(&mut replicas, target, 0);
+                    exchange(to, from, &spaces[1..]).await;
+                }
+            }
+        }
+        for excluded in [true, false] {
+            for index in [4, 5, 6] {
+                let replica = &mut replicas[index];
+                assert_eq!(
+                    replica
+                        .count(
+                            "SELECT COUNT(*) > 0 FROM sync_ops WHERE excluded_revision IS NOT NULL"
+                        )
+                        .await,
+                    i64::from(excluded),
+                    "replica {index}"
+                );
+                assert_eq!(
+                    home(replica, projects::TASKS_TABLE, "task-m").await,
+                    Some(shared.ctx.space),
+                    "replica {index}, excluded {excluded}"
+                );
+                assert!(
+                    !outranked(replica, "task-m").await,
+                    "replica {index}, excluded {excluded}"
+                );
+                if excluded {
+                    assert_eq!(winner(replica, "task-m").await, expected, "replica {index}");
+                }
+                replica.check_invariants().await;
+            }
+            let winners = [
+                winner(&mut replicas[4], "task-m").await,
+                winner(&mut replicas[5], "task-m").await,
+                winner(&mut replicas[6], "task-m").await,
+            ];
+            assert_eq!(winners[0], winners[1]);
+            assert_eq!(winners[0], winners[2]);
+            for index in [4, 5, 6] {
+                let (to, from) = pair(&mut replicas, index, 7);
+                exchange(to, from, &[personal]).await;
+            }
+        }
+    });
+}
+
+/// One seeded run in which replicas create tasks of a few keys in random projects while binds
+/// move the projects into shared spaces, so the keys collide across spaces. Every replica ends
+/// naming the same winner of every key, whatever row it holds.
+async fn run_colliding(seed: u64) -> usize {
+    let _guard = SeedGuard(seed);
+    let mut rng = Rng(seed);
+    let mut replicas = vault(800 + seed, 3).await;
+    let mut shared: Vec<Shared> = Vec::new();
+    let mut unbound: Vec<usize> = (0..PROJECTS).collect();
+    for step in 0..STEPS {
+        let actor = rng.below(replicas.len());
+        match rng.below(100) {
+            0..=34 => {
+                let key = format!("task-{}", rng.below(6));
+                let taken = replicas[actor]
+                    .scalar_text(&format!("SELECT id FROM project_tasks WHERE id = '{key}'"))
+                    .await;
+                let sql = if taken.is_some() {
+                    let word = WORDS[rng.below(WORDS.len())];
+                    format!("UPDATE project_tasks SET title = '{word}' WHERE id = '{key}'")
+                } else {
+                    let position = u32::try_from(step).unwrap() + 2;
+                    task_sql(&key, rng.below(PROJECTS), "Task", position)
+                };
+                replicas[actor].exec(&sql).await;
+            }
+            35..=54 => {
+                seal_spaces(&mut replicas[actor]).await;
+            }
+            55..=84 => {
+                let source = (actor + 1 + rng.below(replicas.len() - 1)) % replicas.len();
+                let spaces = shuffled(&mut rng, &replicas[actor].spaces());
+                let (to, from) = pair(&mut replicas, actor, source);
+                exchange(to, from, &spaces).await;
+            }
+            _ => {
+                if shared.len() == MAX_SHARED {
+                    continue;
+                }
+                let number = unbound.remove(rng.below(unbound.len()));
+                let space = found(&mut replicas, &project(number)).await;
+                let entry = space.entry();
+                shared.push(space);
+                replicas[0].sequence(entry).await.unwrap().unwrap();
+            }
+        }
+        replicas[actor].check_invariants().await;
+    }
+    settle(&mut replicas).await;
+    let mut contested = 0;
+    for number in 0..6 {
+        let key = format!("task-{number}");
+        let expected = winner(&mut replicas[0], &key).await;
+        for replica in &mut replicas {
+            let index = replica.index;
+            assert_eq!(
+                winner(replica, &key).await,
+                expected,
+                "replica {index} {key}"
+            );
+            contested += usize::from(
+                replica
+                    .count(&format!(
+                        "SELECT COUNT(*) FROM sync_row_claims WHERE row_key = '{key}'"
+                    ))
+                    .await
+                    > 0,
+            );
+        }
+    }
+    contested
+}
+
+#[test]
+fn spaces_collision_winners_agree_under_random_binds_and_colliding_creations() {
+    block_on(async {
+        let seeds = match number(SEED_VARIABLE) {
+            Some(seed) => seed..seed + 1,
+            None => 0..number(SEEDS_VARIABLE).unwrap_or(DEFAULT_SEEDS),
+        };
+        let several = seeds.end - seeds.start >= DEFAULT_SEEDS;
+        let mut contested = 0;
+        for seed in seeds {
+            contested += run_colliding(seed).await;
+        }
+        assert!(!several || contested > 0, "no key collided");
     });
 }
 

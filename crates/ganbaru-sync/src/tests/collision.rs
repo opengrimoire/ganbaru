@@ -5,16 +5,32 @@ use ganbaru_sync_contracts::{Seq, SpaceId, WriterId};
 
 use super::block_on;
 use super::containment::{next_op, receive, shared_vault};
+use super::replica::Replica;
 use super::seal_firewall::{row_space, sealed_create};
-use crate::collision::{Claim, outranking, record};
+use crate::collision::{Claim, outranking, record_claim, record_move, record_row_move, winner};
 use crate::manifest::vault::{projects, quick_notes};
 
 fn space(byte: u8) -> SpaceId {
     SpaceId::from_bytes([byte; 16])
 }
 
-fn creation(writer: u8, seq: Seq) -> Option<(WriterId, Seq)> {
-    Some((WriterId::from_bytes([writer; 16]), seq))
+fn creation(writer: u8, seq: Seq) -> (WriterId, Seq) {
+    (WriterId::from_bytes([writer; 16]), seq)
+}
+
+/// Adds a shared space whose id lies `offset` from `base`.
+async fn near(replica: &mut Replica, base: SpaceId, offset: i128) -> SpaceId {
+    let number = u128::from_be_bytes(*base.as_bytes());
+    let space = SpaceId::from_bytes(number.wrapping_add_signed(offset).to_be_bytes());
+    sqlx::query(
+        "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         SELECT ?, vault_id, 'shared', space_id, 0 FROM sync_spaces WHERE kind = 'personal'",
+    )
+    .bind(space.as_bytes().as_slice())
+    .execute(&mut replica.conn)
+    .await
+    .unwrap();
+    space
 }
 
 #[test]
@@ -23,7 +39,6 @@ fn collision_order_prefers_the_personal_space_then_the_lowest_space_writer_and_s
     let claim = |id, creation| Claim::new(personal, space(id), creation);
     let order = [
         claim(9, creation(2, 1)),
-        claim(1, None),
         claim(1, creation(1, 7)),
         claim(1, creation(1, 8)),
         claim(1, creation(2, 1)),
@@ -103,51 +118,86 @@ fn collision_between_shared_spaces_is_won_by_the_lowest_space_id_whatever_the_ar
         let row = (projects::TASKS_TABLE, "task-a");
         for reversed in [false, true] {
             let (mut replica, shared) = shared_vault(90).await;
-            let home = *shared.ctx.space.as_bytes();
-            let number = u128::from_be_bytes(home);
-            let near = |offset: i128| {
-                SpaceId::from_bytes(number.wrapping_add_signed(offset).to_be_bytes())
-            };
-            let claim = |space| (space, creation(5, 1).unwrap());
-            for space in [near(1), near(-1), near(-2)] {
-                sqlx::query(
-                    "INSERT INTO sync_spaces
-                         (space_id, vault_id, kind, parent_space_id, created_at_ms)
-                     SELECT ?, vault_id, 'shared', space_id, 0 FROM sync_spaces
-                     WHERE kind = 'personal'",
-                )
-                .bind(space.as_bytes().as_slice())
-                .execute(&mut replica.conn)
-                .await
-                .unwrap();
-            }
+            let home = shared.ctx.space;
+            let above = near(&mut replica, home, 1).await;
+            let mut below = [
+                near(&mut replica, home, -1).await,
+                near(&mut replica, home, -2).await,
+            ];
+            let lowest = below[1];
 
             // Above the home, and in the home itself, a creation loses.
-            for (space, creation) in [claim(near(1)), claim(shared.ctx.space)] {
-                record(&mut replica.conn, space, row, creation)
+            for space in [above, home] {
+                record_claim(&mut replica.conn, space, row, creation(5, 1), None)
                     .await
                     .unwrap();
                 let winner = outranking(&mut replica.conn, row.0, row.1).await.unwrap();
                 assert_eq!(winner, None);
             }
 
-            let mut below = [claim(near(-1)), claim(near(-2))];
             if reversed {
                 below.reverse();
             }
-            for (space, creation) in below {
-                record(&mut replica.conn, space, row, creation)
+            for space in below {
+                record_claim(&mut replica.conn, space, row, creation(5, 1), None)
                     .await
                     .unwrap();
             }
             let winner = outranking(&mut replica.conn, row.0, row.1).await.unwrap();
             assert_eq!(
                 winner,
-                Some(Claim::new(
-                    Some(replica.ctx.space),
-                    near(-2),
-                    creation(5, 1)
-                ))
+                Some(Claim::new(Some(replica.ctx.space), lowest, creation(5, 1)))
+            );
+        }
+    });
+}
+
+/// A bind of either competing space changes where its creation belongs and not which one wins.
+#[test]
+fn collision_between_shared_spaces_keeps_its_winner_when_a_bind_moves_either_side() {
+    block_on(async {
+        let row = (projects::TASKS_TABLE, "task-a");
+        for (offset, losing_side) in [(-1, false), (-1, true), (1, false), (1, true)] {
+            let (mut replica, shared) = shared_vault(91).await;
+            let home = shared.ctx.space;
+            let other = near(&mut replica, home, offset).await;
+            let child = near(&mut replica, home, 5).await;
+            record_claim(&mut replica.conn, other, row, creation(5, 1), None)
+                .await
+                .unwrap();
+            let before = winner(&mut replica.conn, row.0, row.1).await.unwrap();
+            let other_wins = offset < 0;
+            assert_eq!(
+                before == Some(Claim::new(Some(replica.ctx.space), other, creation(5, 1))),
+                other_wins
+            );
+            assert_eq!(
+                outranking(&mut replica.conn, row.0, row.1).await.unwrap(),
+                before.filter(|_| other_wins)
+            );
+
+            let moves_applied = other_wins == losing_side;
+            if moves_applied {
+                record_row_move(&mut replica.conn, home, row, child)
+                    .await
+                    .unwrap();
+                sqlx::query("UPDATE sync_rows SET space_id = ? WHERE row_key = 'task-a'")
+                    .bind(child.as_bytes().as_slice())
+                    .execute(&mut replica.conn)
+                    .await
+                    .unwrap();
+            } else {
+                record_move(&mut replica.conn, other, row, creation(5, 1), child)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                winner(&mut replica.conn, row.0, row.1).await.unwrap(),
+                before
+            );
+            assert_eq!(
+                outranking(&mut replica.conn, row.0, row.1).await.unwrap(),
+                before.filter(|_| other_wins)
             );
         }
     });

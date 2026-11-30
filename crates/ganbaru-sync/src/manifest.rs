@@ -67,6 +67,8 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_version_assets",
     "sync_version_asset_rules",
     "sync_key_collisions",
+    "sync_row_claims",
+    "sync_row_moves",
     "sync_superseded_binds",
     "sync_held_roots",
     "sync_denied_edits",

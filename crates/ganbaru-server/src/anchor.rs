@@ -21,7 +21,7 @@ use crate::lock_data_dir;
 use crate::server::unix_time_ms;
 use crate::setup::{render_qr, write_firewall_hint};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint, random_token};
+use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
 use ganbaru_handoff::protocol::anchor::{ANCHOR_SETUP_LIFETIME, AnchorSetupCode};
 use ganbaru_handoff::protocol::relay::{RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_replica::access::vault_connection_hook;
@@ -56,32 +56,12 @@ fn prepare(paths: &DataPaths) -> Result<(), String> {
     Ok(())
 }
 
-/// The server's stable device id, created on first use.
-fn load_device_id(paths: &DataPaths) -> Result<String, String> {
-    let path = paths.device_id();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text.trim().to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let device_id = random_token("server")?;
-            ganbaru_atomic_files::write_file_atomically(
-                &path,
-                device_id.as_bytes(),
-                ganbaru_atomic_files::FileAccess::OwnerOnly,
-            )
-            .map_err(|error| format!("write {}: {error}", path.display()))?;
-            Ok(device_id)
-        }
-        Err(error) => Err(format!("read {}: {error}", path.display())),
-    }
-}
-
 /// Opens the device identity and publishes its certificate fingerprint. The caller holds the
 /// data directory lock.
 fn open_identity(paths: &DataPaths) -> Result<(String, PairingManager, String), String> {
     prepare(paths)?;
-    let device_id = load_device_id(paths)?;
     let pairing = PairingManager::default();
-    pairing.initialize(paths.config(), device_id.clone())?;
+    let device_id = pairing.initialize(paths.config())?;
     let fingerprint = certificate_fingerprint(pairing.certificate()?.as_ref());
     state::store_fingerprint(paths, &fingerprint)?;
     Ok((device_id, pairing, fingerprint))
@@ -246,6 +226,7 @@ pub async fn backup(config: AnchorBackupConfig) -> Result<String, String> {
     let active =
         Activation::load(&paths)?.ok_or_else(|| "this server runs no vault yet".to_string())?;
     paths.refuse_lost_database()?;
+    let (device_id, _, _) = open_identity(&paths)?;
     let pools = DatabasePoolRegistry::default();
     let pool = pools.connect_path(paths.database()).await?;
     let keys = async {
@@ -255,7 +236,7 @@ pub async fn backup(config: AnchorBackupConfig) -> Result<String, String> {
             .map_err(|error| format!("open the vault: {error}"))?;
         backup_seal_keys(
             &mut conn,
-            Arc::new(KeyFiles::new(paths.keys())),
+            Arc::new(KeyFiles::new(paths.keys(), device_id)),
             &active.vault_id,
         )
         .await

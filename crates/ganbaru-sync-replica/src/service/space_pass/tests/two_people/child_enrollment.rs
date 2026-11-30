@@ -226,7 +226,7 @@ fn a_parent_member_enrolls_in_an_inherit_child_and_resumes_each_cut() {
             alice,
             &bob,
             "Bob's device enrolling in the child",
-            || async { child_enrolls(alice, child, BOB).await },
+            || async { child_enrolls(alice, child, bob.id()).await },
         )
         .await;
         for _ in 0..2 {
@@ -268,7 +268,7 @@ fn a_parent_member_enrolls_in_an_inherit_child_and_resumes_each_cut() {
             .await
             .devices
             .iter()
-            .find(|device| device.device_id == BOB)
+            .find(|device| device.device_id == bob.id())
             .expect("the child enrolls Bob")
             .enrolled_revision;
         let enrolled = alice.view(child).await.devices.len();
@@ -314,7 +314,7 @@ fn a_parent_member_enrolls_in_an_inherit_child_and_resumes_each_cut() {
             ControlMessage::SyncCheckpointGet {
                 protocol_version: protocol::PROTOCOL_VERSION,
                 space_id: child.to_hex(),
-                device_id: BOB.to_string(),
+                device_id: bob.id().to_string(),
                 offset: 0,
             },
         )
@@ -351,7 +351,7 @@ fn a_restricted_child_gives_a_member_it_does_not_list_nothing() {
         assert!(!holds(&bob, child).await);
         assert!(!stores(&bob, child), "Bob keeps no files of the child");
         assert_eq!(bob.device.count("notes_pages", "page-private").await, 0);
-        assert!(!child_enrolls(alice, child, BOB).await);
+        assert!(!child_enrolls(alice, child, bob.id()).await);
         let proposal = enrollment(
             &bob,
             &bob.device,
@@ -363,7 +363,7 @@ fn a_restricted_child_gives_a_member_it_does_not_list_nothing() {
             ask_enroll(&network, &bob.device, alice, inviter.space(), &proposal).await,
             Ok(Err(ProposalRejection::NotListed))
         );
-        assert!(!child_enrolls(alice, child, BOB).await);
+        assert!(!child_enrolls(alice, child, bob.id()).await);
     });
 }
 
@@ -448,8 +448,8 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
                 "a child the parent's log does not bind"
             );
         }
-        assert!(!child_enrolls(alice, target.0, BOB).await);
-        assert!(!child_enrolls(alice, target.0, &format!("{BOB}-laptop")).await);
+        assert!(!child_enrolls(alice, target.0, bob.id()).await);
+        assert!(!child_enrolls(alice, target.0, bob.laptop.id()).await);
 
         // The same manual device signature over an unaltered proposal is accepted, so the
         // forged case above fails on the person signature alone.
@@ -464,7 +464,7 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
             ),
             "an unaltered proposal under the manual signature"
         );
-        assert!(child_enrolls(alice, target.0, BOB).await);
+        assert!(child_enrolls(alice, target.0, bob.id()).await);
     });
 }
 
@@ -538,7 +538,7 @@ fn a_parent_removal_takes_the_device_out_of_the_child_and_rotates_its_key() {
         let (child, _) = found_child(&inviter, SpaceMembership::Inherit).await;
         add_page(alice, "page-shared").await;
         settle_until(alice, &bob, "the child's page reaching Bob", || async {
-            child_enrolls(alice, child, BOB).await
+            child_enrolls(alice, child, bob.id()).await
                 && !joining(&bob, child).await
                 && bob.device.count("notes_pages", "page-shared").await == 1
         })
@@ -548,7 +548,7 @@ fn a_parent_removal_takes_the_device_out_of_the_child_and_rotates_its_key() {
         remove_bob(alice, &bob, parent).await;
         settle_until(alice, &bob, "the child rotating past Bob", || async {
             let view = alice.view(child).await;
-            child_removed(alice, child, BOB).await
+            child_removed(alice, child, bob.id()).await
                 && view.pending_removal.is_none()
                 && view.key_epoch > epoch
         })
@@ -592,7 +592,7 @@ fn a_listed_member_enrolls_in_a_restricted_child_until_the_parent_removes_them()
             &bob,
             "the restricted child's page reaching Bob",
             || async {
-                child_enrolls(alice, child, BOB).await
+                child_enrolls(alice, child, bob.id()).await
                     && !joining(&bob, child).await
                     && bob.device.count("notes_pages", "page-listed").await == 1
             },
@@ -604,7 +604,7 @@ fn a_listed_member_enrolls_in_a_restricted_child_until_the_parent_removes_them()
         remove_bob(alice, &bob, parent).await;
         settle_until(alice, &bob, "the child ending Bob's grant", || async {
             !alice.access(child, &bob_key).await.member
-                && child_removed(alice, child, BOB).await
+                && child_removed(alice, child, bob.id()).await
                 && alice.view(child).await.pending_removal.is_none()
         })
         .await;
@@ -643,7 +643,7 @@ fn a_parent_narrowing_keeps_a_listed_member_of_a_restricted_folder() {
             alice,
             &bob,
             "Bob enrolled in the restricted child",
-            || async { child_enrolls(alice, child, BOB).await && !joining(&bob, child).await },
+            || async { child_enrolls(alice, child, bob.id()).await && !joining(&bob, child).await },
         )
         .await;
         let bob_key = bob.key().public_key();
@@ -680,7 +680,7 @@ fn a_member_enrolls_in_a_child_nested_two_levels_down() {
         let (child, _) = found_child(&inviter, SpaceMembership::Inherit).await;
         add_page(alice, "page-root").await;
         settle_until(alice, &bob, "Bob holding the child", || async {
-            child_enrolls(alice, child, BOB).await && !joining(&bob, child).await
+            child_enrolls(alice, child, bob.id()).await && !joining(&bob, child).await
         })
         .await;
 
@@ -705,7 +705,7 @@ fn a_member_enrolls_in_a_child_nested_two_levels_down() {
             .charter
             .space;
         settle_until(alice, &bob, "Bob holding the grandchild", || async {
-            child_enrolls(alice, grandchild, BOB).await
+            child_enrolls(alice, grandchild, bob.id()).await
                 && holds(&bob, grandchild).await
                 && !joining(&bob, grandchild).await
         })

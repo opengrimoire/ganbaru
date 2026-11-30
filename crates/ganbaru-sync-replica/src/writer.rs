@@ -217,7 +217,9 @@ pub enum SyncKey {
 
 /// Storage of sync secrets outside the vault. The stored-key methods keep the device identity
 /// and the root secret; the derived accessors hand out the writer and admin keys of a space,
-/// so the root itself stays behind the store.
+/// so the root itself stays behind the store. A store belongs to one device id and reads only
+/// that device's keys, so an installation whose identity was replaced starts with fresh ones: a
+/// space's log refuses for life a device key it enrolled under another id.
 pub trait SyncKeyStore: Send + Sync {
     fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String>;
     fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String>;
@@ -312,34 +314,45 @@ fn derive_admin_key(root: &DeviceRootSecret, space: &SpaceId) -> Result<AdminKey
         .map_err(|error| format!("derive sync admin key: {error}"))
 }
 
-/// The name a sync secret is stored under.
-pub fn key_reference(vault_id: &str, key: SyncKey) -> String {
+/// The name a sync secret of the device `device_id` is stored under. Every key names the device
+/// it belongs to except the recovery seed, which belongs to the vault.
+pub fn key_reference(device_id: &str, vault_id: &str, key: SyncKey) -> String {
     match key {
-        SyncKey::DeviceRoot => format!("device-root:{vault_id}"),
-        SyncKey::Device => format!("device-key:{vault_id}"),
+        SyncKey::DeviceRoot => format!("device-root:{vault_id}:{device_id}"),
+        SyncKey::Device => format!("device-key:{vault_id}:{device_id}"),
         SyncKey::RecoverySeed => format!("recovery-seed:{vault_id}"),
-        SyncKey::DeviceEncryption => format!("device-encryption-key:{vault_id}"),
+        SyncKey::DeviceEncryption => format!("device-encryption-key:{vault_id}:{device_id}"),
     }
 }
 
 /// Desktop key store in the operating-system keyring.
 #[cfg(desktop)]
-pub struct KeyringStore;
+pub struct KeyringStore {
+    device_id: String,
+}
 
 #[cfg(desktop)]
 impl KeyringStore {
     const SERVICE: &'static str = "com.ganbaru.sync";
 
-    fn entry(vault_id: &str, key: SyncKey) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(Self::SERVICE, &key_reference(vault_id, key))
-            .map_err(|error| format!("open sync key store: {error}"))
+    /// The keys of the device `device_id`.
+    pub fn new(device_id: String) -> Self {
+        Self { device_id }
+    }
+
+    fn entry(&self, vault_id: &str, key: SyncKey) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(
+            Self::SERVICE,
+            &key_reference(&self.device_id, vault_id, key),
+        )
+        .map_err(|error| format!("open sync key store: {error}"))
     }
 }
 
 #[cfg(desktop)]
 impl SyncKeyStore for KeyringStore {
     fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
-        match Self::entry(vault_id, key)?.get_password() {
+        match self.entry(vault_id, key)?.get_password() {
             Ok(encoded) => URL_SAFE_NO_PAD
                 .decode(encoded)
                 .map(Some)
@@ -350,13 +363,13 @@ impl SyncKeyStore for KeyringStore {
     }
 
     fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
-        Self::entry(vault_id, key)?
+        self.entry(vault_id, key)?
             .set_password(&URL_SAFE_NO_PAD.encode(secret))
             .map_err(|error| format!("store sync key: {error}"))
     }
 
     fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
-        match Self::entry(vault_id, key)?.delete_credential() {
+        match self.entry(vault_id, key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(format!("remove sync key: {error}")),
         }
@@ -368,18 +381,24 @@ impl SyncKeyStore for KeyringStore {
 /// open reports [`ganbaru_handoff::key_wrap::KEY_PROTECTION_LOST_ERROR`].
 pub struct FileKeyStore {
     directory: PathBuf,
+    device_id: String,
     wrapper: Arc<dyn KeyWrapper>,
 }
 
 impl FileKeyStore {
-    pub fn new(directory: PathBuf, wrapper: Arc<dyn KeyWrapper>) -> Self {
-        Self { directory, wrapper }
+    /// The keys of the device `device_id` in `directory`.
+    pub fn new(directory: PathBuf, device_id: String, wrapper: Arc<dyn KeyWrapper>) -> Self {
+        Self {
+            directory,
+            device_id,
+            wrapper,
+        }
     }
 
     fn path(&self, vault_id: &str, key: SyncKey) -> PathBuf {
         self.directory.join(format!(
             "{}.{}",
-            key_reference(vault_id, key).replace(':', "-"),
+            key_reference(&self.device_id, vault_id, key).replace(':', "-"),
             key_wrap::KEY_FILE_EXTENSION
         ))
     }
@@ -390,7 +409,7 @@ impl SyncKeyStore for FileKeyStore {
         key_wrap::read_protected_file(
             self.wrapper.as_ref(),
             &key_wrap::vault_keys_alias(vault_id),
-            &key_reference(vault_id, key),
+            &key_reference(&self.device_id, vault_id, key),
             &self.path(vault_id, key),
         )
         .map_err(|error| format!("read sync key: {error}"))
@@ -400,7 +419,7 @@ impl SyncKeyStore for FileKeyStore {
         key_wrap::write_protected_file(
             self.wrapper.as_ref(),
             &key_wrap::vault_keys_alias(vault_id),
-            &key_reference(vault_id, key),
+            &key_reference(&self.device_id, vault_id, key),
             &self.path(vault_id, key),
             secret,
         )
@@ -416,10 +435,19 @@ impl SyncKeyStore for FileKeyStore {
 /// Key store that keeps secrets in memory only, for tests and hosts without a keyring.
 #[derive(Debug, Default)]
 pub struct MemoryKeyStore {
-    secrets: Mutex<HashMap<String, Vec<u8>>>,
+    device_id: String,
+    secrets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl MemoryKeyStore {
+    /// A store of the device `device_id` over the same secrets.
+    pub fn for_device(&self, device_id: String) -> Self {
+        Self {
+            device_id,
+            secrets: self.secrets.clone(),
+        }
+    }
+
     fn secrets(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>>, String> {
         self.secrets
             .lock()
@@ -429,17 +457,23 @@ impl MemoryKeyStore {
 
 impl SyncKeyStore for MemoryKeyStore {
     fn read(&self, vault_id: &str, key: SyncKey) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.secrets()?.get(&key_reference(vault_id, key)).cloned())
+        Ok(self
+            .secrets()?
+            .get(&key_reference(&self.device_id, vault_id, key))
+            .cloned())
     }
 
     fn write(&self, vault_id: &str, key: SyncKey, secret: &[u8]) -> Result<(), String> {
-        self.secrets()?
-            .insert(key_reference(vault_id, key), secret.to_vec());
+        self.secrets()?.insert(
+            key_reference(&self.device_id, vault_id, key),
+            secret.to_vec(),
+        );
         Ok(())
     }
 
     fn remove(&self, vault_id: &str, key: SyncKey) -> Result<(), String> {
-        self.secrets()?.remove(&key_reference(vault_id, key));
+        self.secrets()?
+            .remove(&key_reference(&self.device_id, vault_id, key));
         Ok(())
     }
 }
@@ -458,9 +492,9 @@ pub fn read_device_key(
         .transpose()
 }
 
-/// The installation's device key for a vault, created once and never replaced, because the
-/// space's log enrolls its public half. Key stores may block, so callers run this off the async
-/// runtime.
+/// The installation's device key for a vault, created once per device id and never replaced
+/// while the id lasts, because the space's log enrolls its public half with the id. Key stores
+/// may block, so callers run this off the async runtime.
 pub fn ensure_device_key(keys: &dyn SyncKeyStore, vault_id: &str) -> Result<DeviceKeyPair, String> {
     if let Some(device) = read_device_key(keys, vault_id)? {
         return Ok(device);
@@ -941,6 +975,16 @@ impl SuccessorPlan {
         }
     }
 
+    /// The plan after `record` turned out to be another device's: a first writer, which keeps
+    /// only what the person chose. A predecessor or a high-water would claim the other device's
+    /// chain.
+    fn of_another_device(record: &WriterRecord) -> Self {
+        Self {
+            paused: record.paused,
+            ..Self::default()
+        }
+    }
+
     /// The plan that retires `record` because the database lost part of its chain or of the
     /// log it sequenced: the successor keeps the high-water marked as restored, so the anchor
     /// treats a head one revision behind it as a restore too. The first restore found at
@@ -979,13 +1023,14 @@ pub enum WriterCheck {
 
 /// Keeps the recorded writer when the database still holds its chain. A copied or restored
 /// database, a lost root secret, a record of another space, a writer certified by another
-/// device key, or a writer the space no longer accepts needs a successor.
+/// device key, or a writer the space no longer accepts needs a successor. A writer certified for
+/// another device id is that device's, so nothing of it is kept but the pause.
 pub async fn check_writer(
     engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     files: &SpaceFiles,
-    device_key: &DevicePublicKey,
+    (device_id, device_key): (&str, &DevicePublicKey),
     stored: Option<StoredWriter>,
 ) -> Result<WriterCheck, String> {
     if *files.space_id() != ctx.space {
@@ -998,6 +1043,14 @@ pub async fn check_writer(
         .decode(&record.certificate)
         .ok()
         .and_then(|bytes| SignedCertificate::decode(&bytes).ok());
+    if certificate
+        .as_ref()
+        .is_some_and(|signed| signed.certificate.device_id != device_id)
+    {
+        return Ok(WriterCheck::Successor(SuccessorPlan::of_another_device(
+            &record,
+        )));
+    }
     let (Some(key), Some(certificate)) = (key, certificate) else {
         return Ok(WriterCheck::Successor(SuccessorPlan::retiring(&record)));
     };

@@ -38,6 +38,8 @@ export interface PairingStatus {
   replicaReady: boolean;
   canInvite: boolean;
   untouchedStarterVault: boolean;
+  /** Whether this device lost its linking key and a vault still needs the identity. */
+  identityLost: boolean;
   /** A device waiting for this coordinator to approve it; absent where linking cannot be hosted. */
   pendingEnrollment?: PendingEnrollment | null;
   networkAccess?: DesktopNetworkAccess;
@@ -182,6 +184,7 @@ function parseStatus(value: unknown): PairingStatus {
     typeof value.replicaReady !== "boolean"
     || typeof value.canInvite !== "boolean"
     || typeof value.untouchedStarterVault !== "boolean"
+    || typeof value.identityLost !== "boolean"
   ) {
     throw new Error("Invalid pairing status response");
   }
@@ -215,6 +218,7 @@ function parseStatus(value: unknown): PairingStatus {
     replicaReady: value.replicaReady,
     canInvite: value.canInvite,
     untouchedStarterVault: value.untouchedStarterVault,
+    identityLost: value.identityLost,
     pendingEnrollment: value.pendingEnrollment === undefined
       ? undefined
       : parsePendingEnrollment(value.pendingEnrollment),

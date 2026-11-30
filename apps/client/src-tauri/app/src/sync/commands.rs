@@ -30,7 +30,6 @@ use tauri::{AppHandle, Runtime, State, Webview};
 /// How long a recovery action may wait for the service to run it.
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long Reset sync state may wait for the service to run it.
-#[cfg(desktop)]
 const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an authority action may wait for the service to run it.
 #[cfg(desktop)]
@@ -162,10 +161,11 @@ pub async fn sync_recovery_discard(
         .map(|_| ())
 }
 
-/// Resets sync state on the coordinating computer: unlinks every device linked for the vault,
-/// clears the engine tables and this installation's writer state, and founds a new space that
-/// republishes every current row. Unlinked devices pair again. A client refuses it.
-#[cfg(desktop)]
+/// Resets sync state on the coordinating computer or an unlinked device: unlinks every device
+/// linked for the vault and clears the engine tables and this installation's writer state. A
+/// computer then founds a new space that republishes every current row, unless it lost its
+/// linking key; a phone or a computer without its key links again after a restart. Unlinked
+/// devices pair again. A client refuses it.
 #[tauri::command]
 pub async fn sync_reset_state(runtime: State<'_, SyncRuntime>) -> Result<(), String> {
     let reply = runtime.request_reset()?;

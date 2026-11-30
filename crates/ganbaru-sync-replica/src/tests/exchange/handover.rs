@@ -380,7 +380,7 @@ async fn restored_hub(label: &str) -> (Replica, Replica) {
             &mut conn,
             &hub_replica.ctx,
             &files,
-            &device_key(HUB_DEVICE).public_key(),
+            (HUB_DEVICE, &device_key(HUB_DEVICE).public_key()),
             stored,
         )
         .await

@@ -5,8 +5,8 @@ use super::{
     CoordinatorPin, LinkedPeer, MAX_LINKED_PEERS, MAX_REVOKED_PEERS, PAIRING_STATE_SCHEMA_VERSION,
     PairingManagerInner, PairingState, PendingAcknowledgement, PendingActivation, RevokedPeer,
     StoredIdentity, StoredOutgoingTransfer, UnlinkReason, certificate_fingerprint,
-    decode_certificate, decode_private_key, initialized_state, random_token,
-    validate_pinned_endpoint,
+    decode_certificate, decode_private_key, device_id_of, initialized_state, lock_state_file,
+    random_token, validate_pinned_endpoint,
 };
 use crate::protocol::{self, validate_device_label, validate_identifier};
 use serde::{Deserialize, Serialize};
@@ -114,15 +114,14 @@ fn displayable_label(label: &str) -> String {
     cleaned
 }
 
-pub(super) fn validate_state(state: &PairingState, expected_device_id: &str) -> Result<(), String> {
+pub(super) fn validate_state(state: &PairingState) -> Result<(), String> {
     if state.schema_version != PAIRING_STATE_SCHEMA_VERSION {
         return Err("pairing state schema version is unsupported".to_string());
     }
-    if state.identity.device_id != expected_device_id {
-        return Err("pairing identity belongs to a different device".to_string());
+    let certificate = decode_certificate(&state.identity.certificate)?;
+    if state.identity.device_id != device_id_of(certificate.as_ref())? {
+        return Err("pairing identity does not match its certificate".to_string());
     }
-    validate_identifier("device id", &state.identity.device_id)?;
-    decode_certificate(&state.identity.certificate)?;
     if let Some(private_key) = state.identity.private_key.as_deref() {
         decode_private_key(private_key)?;
     }
@@ -191,10 +190,10 @@ pub(super) fn validate_state(state: &PairingState, expected_device_id: &str) -> 
         protocol::validate_coordinator_endpoints(&coordinator.reported_endpoints)?;
     }
     if let Some(pending) = state.role.pending_acknowledgement() {
-        validate_pending_acknowledgement(pending, expected_device_id)?;
+        validate_pending_acknowledgement(pending, &state.identity.device_id)?;
     }
     if let Some((activation, _)) = state.role.activation() {
-        validate_pending_activation(activation, expected_device_id)?;
+        validate_pending_activation(activation, &state.identity.device_id)?;
     }
     if let Some(transfer) = state.role.outgoing() {
         validate_stored_outgoing(transfer)?;
@@ -395,6 +394,12 @@ pub(super) fn read_state(path: &Path) -> Result<PairingState, String> {
 }
 
 pub(super) fn persist_state(path: &Path, state: &PairingState) -> Result<(), String> {
+    let _file = lock_state_file()?;
+    persist_state_locked(path, state)
+}
+
+/// [`persist_state`] for a caller that holds [`lock_state_file`].
+pub(super) fn persist_state_locked(path: &Path, state: &PairingState) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&StoredPairingState::from(state))
         .map_err(|error| format!("encode pairing state: {error}"))?;
     write_private_file_atomically(path, &bytes)

@@ -31,6 +31,7 @@ describe("linked-device status cache", () => {
       replicaReady: true,
       canInvite: true,
       untouchedStarterVault: false,
+      identityLost: true,
     });
     const { getCachedPairingStatus, readPairingStatus } = await import("./vault-handoff");
 
@@ -39,6 +40,7 @@ describe("linked-device status cache", () => {
 
     expect(getCachedPairingStatus()).toBe(status);
     expect(status.devices).toHaveLength(1);
+    expect(status.identityLost).toBe(true);
   });
 
   it("refuses a status that does not state whether the starter vault is untouched", async () => {
@@ -76,6 +78,7 @@ describe("pending enrollment status", () => {
     replicaReady: false,
     canInvite: true,
     untouchedStarterVault: false,
+    identityLost: false,
   };
 
   it("reports the waiting device with the code it shows", async () => {

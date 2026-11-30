@@ -1019,9 +1019,7 @@ fn resolve_staged_link_folder(
 #[cfg(all(test, desktop))]
 pub(crate) fn test_linked_phone(root: &std::path::Path) -> PairingManager {
     let desktop = PairingManager::default();
-    desktop
-        .initialize(root.join("desktop"), "device-desktop".to_string())
-        .unwrap();
+    desktop.initialize(root.join("desktop")).unwrap();
     let invitation = desktop
         .create_invitation(
             "127.0.0.1:9".parse().unwrap(),
@@ -1031,9 +1029,7 @@ pub(crate) fn test_linked_phone(root: &std::path::Path) -> PairingManager {
         )
         .unwrap();
     let phone = PairingManager::default();
-    phone
-        .initialize(root.join("phone"), "device-phone".to_string())
-        .unwrap();
+    phone.initialize(root.join("phone")).unwrap();
     let (_, identity) = desktop.identity().unwrap();
     phone
         .record_coordinator(&invitation, identity.certificate.as_ref(), None)

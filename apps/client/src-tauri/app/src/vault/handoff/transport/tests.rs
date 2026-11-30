@@ -92,22 +92,23 @@ impl LocalPair {
     }
 
     /// A coordinator serving `hub` that presents `charter` at pairing, as the coordinator of a
-    /// vault whose space it founded does.
+    /// vault whose space it founded does. Its pairing identity lives in `desktop_root`.
     pub(crate) async fn start_with_hub_charter(
+        desktop_root: TestDirectory,
         hub: Option<crate::sync::hub::SyncHub>,
         charter: PinnedCharter,
     ) -> Self {
-        Self::start_with_sealer(
-            hub,
+        Self::start_on(
+            desktop_root,
             server::limits::ConnectionLimits::default(),
-            EnrollmentApprovals::default(),
-            LanAdmission::default(),
-            std::sync::Arc::new(move || {
-                let charter = charter.clone();
-                Box::pin(async move { Ok(Some(charter)) })
-            }),
-            None,
-            None,
+            CoordinatorServices {
+                hub,
+                enrollment_sealer: Some(std::sync::Arc::new(move || {
+                    let charter = charter.clone();
+                    Box::pin(async move { Ok(Some(charter)) })
+                })),
+                ..CoordinatorServices::default()
+            },
         )
         .await
     }
@@ -166,18 +167,36 @@ impl LocalPair {
         quarantined: Option<QuarantinedDevices>,
         log_admission: Option<MemberAdmissionSource>,
     ) -> Self {
-        let desktop_root = TestDirectory::new("desktop");
+        Self::start_on(
+            TestDirectory::new("desktop"),
+            limits,
+            CoordinatorServices {
+                hub,
+                enrollment_sealer: Some(sealer),
+                approvals,
+                admission,
+                quarantined,
+                log_admission,
+                ..CoordinatorServices::default()
+            },
+        )
+        .await
+    }
+
+    async fn start_on(
+        desktop_root: TestDirectory,
+        limits: server::limits::ConnectionLimits,
+        services: CoordinatorServices,
+    ) -> Self {
+        let approvals = services.approvals.clone();
         let phone_root = TestDirectory::new("phone");
         let desktop = PairingManager::default();
         desktop
-            .initialize(
-                desktop_root.path().to_path_buf(),
-                "device-desktop".to_string(),
-            )
+            .initialize(desktop_root.path().to_path_buf())
             .expect("initialize desktop");
         let phone = PairingManager::default();
         phone
-            .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+            .initialize(phone_root.path().to_path_buf())
             .expect("initialize phone");
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -197,15 +216,7 @@ impl LocalPair {
             limits,
             LoopbackPolicy::Allow,
             desktop.clone(),
-            CoordinatorServices {
-                hub,
-                enrollment_sealer: Some(sealer),
-                approvals: approvals.clone(),
-                admission,
-                quarantined,
-                log_admission,
-                ..CoordinatorServices::default()
-            },
+            services,
             receiver,
         ));
         Self {
@@ -252,14 +263,11 @@ impl LocalPair {
         let phone_root = TestDirectory::new("controlled-phone");
         let desktop = PairingManager::default();
         desktop
-            .initialize(
-                desktop_root.path().to_path_buf(),
-                "device-desktop".to_string(),
-            )
+            .initialize(desktop_root.path().to_path_buf())
             .expect("initialize desktop");
         let phone = PairingManager::default();
         phone
-            .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+            .initialize(phone_root.path().to_path_buf())
             .expect("initialize phone");
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -316,7 +324,7 @@ impl LocalPair {
             protocol_version: PROTOCOL_VERSION,
             compatibility: super::super::protocol::test_compatibility(),
             vault_id: "vault-1".to_string(),
-            device_id: "device-phone".to_string(),
+            device_id: self.phone.device_id().expect("device id"),
             transfer_id: transfer_id.to_string(),
             archive_bytes: bytes.len() as u64,
             archive_sha256: sha256_file(&path).expect("bundle digest"),
@@ -566,7 +574,7 @@ async fn peers_outside_the_address_policy_are_closed_before_the_tls_handshake() 
     let root = TestDirectory::new("address-policy");
     let desktop = PairingManager::default();
     desktop
-        .initialize(root.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(root.path().to_path_buf())
         .expect("initialize desktop");
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -628,7 +636,7 @@ async fn the_wildcard_listener_asks_admission_about_the_address_each_peer_reache
     let root = TestDirectory::new("wildcard-admission");
     let desktop = PairingManager::default();
     desktop
-        .initialize(root.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(root.path().to_path_buf())
         .expect("initialize desktop");
     let listener = server::CoordinatorListener::bind(0).expect("bind wildcard listener");
     let port = listener.port().expect("listener port");
@@ -751,7 +759,7 @@ async fn revoked_phone_clears_its_stale_link_after_authenticated_reconnect() {
     let pair = LocalPair::start().await;
     pair.enroll().await;
     pair.desktop
-        .unlink_device("device-phone")
+        .unlink_device(&pair.phone.device_id().expect("device id"))
         .expect("unlink offline phone");
 
     let response = request_person_key(&pair.phone)
@@ -874,10 +882,7 @@ async fn invalid_device_identity_cannot_download_bundle() {
     let attacker_root = TestDirectory::new("attacker");
     let attacker = PairingManager::default();
     attacker
-        .initialize(
-            attacker_root.path().to_path_buf(),
-            "device-attacker".to_string(),
-        )
+        .initialize(attacker_root.path().to_path_buf())
         .expect("initialize attacker");
     let (_, desktop_identity) = pair.desktop.identity().expect("desktop identity");
     attacker
@@ -888,7 +893,7 @@ async fn invalid_device_identity_cannot_download_bundle() {
         )
         .expect("record coordinator pin");
     let mut forged = metadata;
-    forged.device_id = "device-phone".to_string();
+    forged.device_id = attacker.device_id().expect("attacker device id");
 
     let error = download_bundle(
         &attacker,
@@ -1009,10 +1014,7 @@ async fn several_enrolled_devices_authenticate_with_distinct_certificates() {
     let second_root = TestDirectory::new("second-client");
     let second = PairingManager::default();
     second
-        .initialize(
-            second_root.path().to_path_buf(),
-            "device-laptop".to_string(),
-        )
+        .initialize(second_root.path().to_path_buf())
         .expect("initialize second client");
     let invitation = pair
         .desktop
@@ -1092,7 +1094,7 @@ async fn malformed_and_oversized_metadata_is_rejected_by_endpoint() {
             "metadata": {
                 "protocolVersion": PROTOCOL_VERSION,
                 "vaultId": "vault-1",
-                "deviceId": "device-phone",
+                "deviceId": pair.phone.device_id().expect("device id"),
                 "transferId": "transfer-invalid",
                 "archiveBytes": archive_bytes,
                 "archiveSha256": digest,
@@ -1276,7 +1278,7 @@ async fn person_key_is_released_only_to_an_enrolled_device() {
         ControlMessage::PersonKeyRequest {
             protocol_version: PROTOCOL_VERSION,
             vault_id: "vault-1".to_string(),
-            device_id: "device-phone".to_string(),
+            device_id: pair.phone.device_id().expect("device id"),
         },
     )
     .await;
@@ -1291,12 +1293,13 @@ async fn person_key_is_released_only_to_an_enrolled_device() {
     let released_key = public_key.clone();
     let released_pkcs8 = base64url(&pkcs8);
     let expected_pkcs8 = released_pkcs8.clone();
+    let phone_device = pair.phone.device_id().expect("device id");
     let coordinator = tokio::spawn(async move {
         let request = requests.recv().await.expect("key request");
         assert!(matches!(
             request.operation,
             CoordinatorOperation::ReleasePersonKey { ref vault_id, ref device_id }
-                if vault_id == "vault-1" && device_id == "device-phone"
+                if vault_id == "vault-1" && *device_id == phone_device
         ));
         request
             .response
@@ -1331,7 +1334,7 @@ async fn sync_requests_reach_the_hub_only_from_enrolled_devices() {
     let hello = |protocol_version| ControlMessage::SyncHello {
         protocol_version,
         space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
-        device_id: "device-phone".to_string(),
+        device_id: pair.phone.device_id().expect("device id"),
         manifest_version: 1,
         stored: Vec::new(),
         probe: None,
@@ -1351,7 +1354,10 @@ async fn sync_requests_reach_the_hub_only_from_enrolled_devices() {
     pair.enroll().await;
     assert_eq!(
         sync_peer(&pair.phone).expect("sync peer"),
-        Some(("vault-1".to_string(), "device-phone".to_string()))
+        Some((
+            "vault-1".to_string(),
+            pair.phone.device_id().expect("device id")
+        ))
     );
     let response = sync_request(&pair.phone, hello(PROTOCOL_VERSION))
         .await
@@ -1375,7 +1381,7 @@ async fn coordinator_without_a_hub_refuses_sync_requests() {
         ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
             space_id: ganbaru_sync_contracts::SpaceId::personal("vault-1").to_hex(),
-            device_id: "device-phone".to_string(),
+            device_id: pair.phone.device_id().expect("device id"),
             known: Vec::new(),
         },
     )
@@ -1511,9 +1517,10 @@ async fn the_listener_refuses_a_quarantined_device_and_survives_an_unreadable_li
     };
     assert!(served().await, "a linked device is served");
 
-    *list.lock().expect("list") = Ok(std::collections::BTreeSet::from([
-        "device-phone".to_string()
-    ]));
+    *list.lock().expect("list") = Ok(std::collections::BTreeSet::from([pair
+        .phone
+        .device_id()
+        .expect("device id")]));
     assert!(
         !served().await,
         "a quarantined device is turned away after the handshake"

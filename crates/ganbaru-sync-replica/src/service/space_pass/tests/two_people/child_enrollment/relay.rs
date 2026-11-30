@@ -36,7 +36,7 @@ async fn joined_over_relay(network: &Network, relay: &TestRelay) -> (Inviter, Pe
         crate::relay::RelayTarget::of(&bob.view(parent).await).is_some()
     })
     .await;
-    network.set_offline(ALICE, true);
+    network.set_offline(inviter.alice.id(), true);
     (inviter, bob, issued)
 }
 
@@ -154,7 +154,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             .insert(child);
         let grant = through_mailboxes(&relay, &mut inviter.alice, &mut bob, &first.request).await;
         assert!(grant.is_some(), "a parent member gets a grant");
-        assert!(child_enrolls(&inviter.alice, child, BOB).await);
+        assert!(child_enrolls(&inviter.alice, child, bob.id()).await);
         bob.device.pass().await;
         assert!(!holds(&bob, child).await, "the cut left no import");
         cut::AFTER_RELAY_FETCH
@@ -192,7 +192,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             "a replay enrolls nothing new"
         );
 
-        network.set_offline(ALICE, false);
+        network.set_offline(inviter.alice.id(), false);
         let alice = &inviter.alice;
         add_page(alice, "page-after").await;
         settle_until(alice, &bob, "the confirmed child reaching Bob", || async {
@@ -223,7 +223,7 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
         }
         assert!(!holds(&bob, child).await);
         assert!(!stores(&bob, child), "Bob keeps no files of the child");
-        assert!(!child_enrolls(&inviter.alice, child, BOB).await);
+        assert!(!child_enrolls(&inviter.alice, child, bob.id()).await);
 
         let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
         admit_bob(&inviter.alice, &bob, target, editing).await;
@@ -238,24 +238,24 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
 
 /// Marks Bob's device held for data in `space` on Alice's device, as a frozen contest leaves it,
 /// or clears the mark.
-async fn set_held(alice: &Person, space: SpaceId, held: bool) {
+async fn set_held(alice: &Person, bob: &Person, space: SpaceId, held: bool) {
     let mut conn = acquire(&alice.device.pool).await.expect("connection");
     sqlx::query("UPDATE sync_devices SET held = ? WHERE space_id = ? AND device_id = ?")
         .bind(i64::from(held))
         .bind(space.as_bytes().as_slice())
-        .bind(BOB)
+        .bind(bob.id())
         .execute(&mut *conn)
         .await
         .expect("mark the device held");
 }
 
 /// Whether Bob's device is marked held in `space` on Alice's device.
-async fn is_held(alice: &Person, space: SpaceId) -> bool {
+async fn is_held(alice: &Person, bob: &Person, space: SpaceId) -> bool {
     let mut conn = acquire(&alice.device.pool).await.expect("connection");
     let held: i64 =
         sqlx::query_scalar("SELECT held FROM sync_devices WHERE space_id = ? AND device_id = ?")
             .bind(space.as_bytes().as_slice())
-            .bind(BOB)
+            .bind(bob.id())
             .fetch_one(&mut *conn)
             .await
             .expect("read the held mark");
@@ -264,7 +264,7 @@ async fn is_held(alice: &Person, space: SpaceId) -> bool {
 
 /// Whether the collaboration pass on Alice's device lets `request` through to her sync service.
 async fn vouched(alice: &Person, request: &ChildEnrollRequest) -> bool {
-    crate::service::anchors_parent_member(&alice.device.pool, ALICE, request)
+    crate::service::anchors_parent_member(&alice.device.pool, alice.id(), request)
         .await
         .expect("check the request")
 }
@@ -304,7 +304,7 @@ fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
                 .is_none(),
             "a request dated past the mailbox window"
         );
-        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+        assert!(!child_enrolls(&inviter.alice, target.0, bob.id()).await);
 
         inviter
             .alice
@@ -373,13 +373,13 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .is_none(),
             "an author other than the certified device"
         );
-        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+        assert!(!child_enrolls(&inviter.alice, target.0, bob.id()).await);
 
         let quarantine = crate::service::sync_files(&inviter.alice.device.host, ALICE_VAULT)
             .expect("sync files")
             .quarantine_path();
         let mut quarantined = Quarantine::load(&quarantine).expect("Alice's quarantine");
-        quarantined.add(BOB).expect("quarantine Bob's device");
+        quarantined.add(bob.id()).expect("quarantine Bob's device");
         let held = enrollment(&bob, &bob.device, &person, &device, target);
         assert!(
             through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(held))
@@ -387,15 +387,15 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .is_none(),
             "a quarantined device"
         );
-        quarantined.lift(BOB).expect("lift the quarantine");
+        quarantined.lift(bob.id()).expect("lift the quarantine");
         assert!(
             !Quarantine::load(&quarantine)
                 .expect("Alice's quarantine")
-                .contains(BOB),
+                .contains(bob.id()),
             "the quarantine is lifted"
         );
 
-        set_held(&inviter.alice, parent, true).await;
+        set_held(&inviter.alice, &bob, parent, true).await;
         let contested = enrollment(&bob, &bob.device, &person, &device, target);
         assert!(
             through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(contested))
@@ -403,8 +403,11 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .is_none(),
             "a device held in a contest"
         );
-        set_held(&inviter.alice, parent, false).await;
-        assert!(!is_held(&inviter.alice, parent).await, "the hold is lifted");
+        set_held(&inviter.alice, &bob, parent, false).await;
+        assert!(
+            !is_held(&inviter.alice, &bob, parent).await,
+            "the hold is lifted"
+        );
 
         // Bob's personal space is a parent Alice holds no log of.
         let elsewhere = ChildEnrollRequest {
@@ -418,7 +421,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .is_none(),
             "a parent Alice holds no log of"
         );
-        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+        assert!(!child_enrolls(&inviter.alice, target.0, bob.id()).await);
 
         let member = request(enrollment(&bob, &bob.device, &person, &device, target));
         assert!(
@@ -438,7 +441,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
                 .is_none(),
             "a device the parent removed"
         );
-        assert!(!child_enrolls(&inviter.alice, target.0, BOB).await);
+        assert!(!child_enrolls(&inviter.alice, target.0, bob.id()).await);
         for _ in 0..2 {
             bob.device.pass().await;
         }

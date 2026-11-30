@@ -47,8 +47,16 @@ fn enrollment<'a>(invitation: &'a PairingInvitation, phone: &'a StoredIdentity) 
 }
 
 fn enroll_device(manager: &PairingManager, device_id: &str, device_label: &str, now_ms: i64) {
-    let identity = create_identity(device_id.to_string()).expect("peer identity");
+    let identity = peer_identity(device_id).expect("peer identity");
     enroll_identity(manager, "vault-1", &identity, device_label, now_ms).expect("enroll device");
+}
+
+/// A TLS identity enrolled under `device_id`.
+fn peer_identity(device_id: &str) -> Result<StoredIdentity, String> {
+    Ok(StoredIdentity {
+        device_id: device_id.to_string(),
+        ..create_identity()?
+    })
 }
 
 fn enroll_identity(
@@ -91,7 +99,7 @@ fn invitation_is_single_use_and_not_restored_after_restart() {
     let temporary = TestDirectory::new("single-use");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let invitation = manager
         .create_invitation(
@@ -102,7 +110,7 @@ fn invitation_is_single_use_and_not_restored_after_restart() {
         )
         .expect("invitation");
     assert_eq!(invitation.expires_at_ms, 180_100);
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     manager
         .enroll_peer(enrollment(&invitation, &phone), 101)
         .expect("enroll");
@@ -115,7 +123,7 @@ fn invitation_is_single_use_and_not_restored_after_restart() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     assert!(
         restarted
@@ -130,9 +138,9 @@ fn repeated_enrollment_updates_one_existing_membership() {
     let temporary = TestDirectory::new("repeat-enrollment");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
 
     for now_ms in [100, 200] {
         let invitation = manager
@@ -158,9 +166,9 @@ fn revoked_peer_is_remembered_across_restart_and_removed_by_reenrollment() {
     let temporary = TestDirectory::new("revoked-peer");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     let invitation = manager
         .create_invitation(
             "127.0.0.1:41000".parse().expect("endpoint"),
@@ -184,7 +192,7 @@ fn revoked_peer_is_remembered_across_restart_and_removed_by_reenrollment() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     assert!(
         restarted
@@ -216,15 +224,12 @@ fn stored_coordinator_pins_must_use_the_lowercase_fingerprint_format() {
     let phone_root = TestDirectory::new("coordinator-pin-format-phone");
     let phone = PairingManager::default();
     phone
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("initialize phone");
     let desktop_root = TestDirectory::new("coordinator-pin-format-desktop");
     let desktop = PairingManager::default();
     desktop
-        .initialize(
-            desktop_root.path().to_path_buf(),
-            "device-desktop".to_string(),
-        )
+        .initialize(desktop_root.path().to_path_buf())
         .expect("initialize desktop");
     let invitation = desktop
         .create_invitation(
@@ -252,7 +257,7 @@ fn stored_coordinator_pins_must_use_the_lowercase_fingerprint_format() {
     .expect("write state");
 
     let error = PairingManager::default()
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect_err("reject an uppercase coordinator pin");
     assert!(
         error.contains("coordinator certificate fingerprint is invalid"),
@@ -281,7 +286,7 @@ fn stored_peer_fingerprints_must_equal_the_recomputed_lowercase_digest() {
     }
     fn restart_error(root: &Path) -> String {
         PairingManager::default()
-            .initialize(root.to_path_buf(), "device-desktop".to_string())
+            .initialize(root.to_path_buf())
             .expect_err("reject a fingerprint that differs from the recomputed digest")
     }
 
@@ -289,9 +294,9 @@ fn stored_peer_fingerprints_must_equal_the_recomputed_lowercase_digest() {
         let temporary = TestDirectory::new("peer-fingerprint-format");
         let manager = PairingManager::default();
         manager
-            .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+            .initialize(temporary.path().to_path_buf())
             .expect("initialize");
-        let phone = create_identity("device-phone".to_string()).expect("phone identity");
+        let phone = peer_identity("device-phone").expect("phone identity");
         let invitation = manager
             .create_invitation(
                 "127.0.0.1:41000".parse().expect("endpoint"),
@@ -324,13 +329,13 @@ fn linked_client_accepts_only_its_existing_coordinator() {
     let phone_root = TestDirectory::new("coordinator-target-phone");
     let phone = PairingManager::default();
     phone
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("initialize phone");
 
     let first_root = TestDirectory::new("coordinator-target-first");
     let first = PairingManager::default();
     first
-        .initialize(first_root.path().to_path_buf(), "device-first".to_string())
+        .initialize(first_root.path().to_path_buf())
         .expect("initialize first coordinator");
     let first_invitation = first
         .create_invitation(
@@ -373,10 +378,7 @@ fn linked_client_accepts_only_its_existing_coordinator() {
     let second_root = TestDirectory::new("coordinator-target-second");
     let second = PairingManager::default();
     second
-        .initialize(
-            second_root.path().to_path_buf(),
-            "device-second".to_string(),
-        )
+        .initialize(second_root.path().to_path_buf())
         .expect("initialize second coordinator");
     let second_invitation = second
         .create_invitation(
@@ -436,7 +438,7 @@ fn linked_client_accepts_only_its_existing_coordinator() {
             .expect("coordinator pin")
             .expect("coordinator")
             .device_id,
-        "device-first"
+        first_invitation.coordinator_device_id
     );
 }
 
@@ -446,15 +448,12 @@ fn linked_phone(label: &str) -> (TestDirectory, PairingManager, PairingInvitatio
     let phone_root = TestDirectory::new(&format!("{label}-phone"));
     let phone = PairingManager::default();
     phone
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("initialize phone");
     let desktop_root = TestDirectory::new(&format!("{label}-desktop"));
     let desktop = PairingManager::default();
     desktop
-        .initialize(
-            desktop_root.path().to_path_buf(),
-            "device-desktop".to_string(),
-        )
+        .initialize(desktop_root.path().to_path_buf())
         .expect("initialize desktop");
     let invitation = desktop
         .create_invitation(
@@ -507,7 +506,7 @@ fn a_pin_without_contact_fields_loads_as_a_pin_before_its_first_exchange() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("load a pin without contact fields");
     let pin = pin_of(&restarted);
     assert_eq!(pin.last_endpoint, None);
@@ -599,7 +598,7 @@ fn coordinator_contact_writes_only_on_change_and_only_for_the_current_pin() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     let pin = pin_of(&restarted);
     assert_eq!(pin.current_endpoint(), "192.168.1.30:43821");
@@ -678,7 +677,7 @@ fn stored_contact_fields_are_validated_on_load() {
         )
         .expect("write state");
         let error = PairingManager::default()
-            .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+            .initialize(phone_root.path().to_path_buf())
             .expect_err("refuse invalid stored contact");
         assert!(error.contains(expected), "{field}: {error}");
     }
@@ -689,14 +688,14 @@ fn several_peers_survive_restart_and_can_be_unlinked_individually() {
     let temporary = TestDirectory::new("several-peers");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     enroll_device(&manager, "device-phone", "Phone", 100);
     enroll_device(&manager, "device-laptop", "Laptop", 200);
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     let peers = restarted.linked_peers().expect("linked peers");
     assert_eq!(peers.len(), 2);
@@ -725,10 +724,10 @@ fn memberships_belong_to_their_vault_and_a_moved_device_replaces_its_old_one() {
     let temporary = TestDirectory::new("vault-scoped-peers");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
-    let laptop = create_identity("device-laptop".to_string()).expect("laptop identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
+    let laptop = peer_identity("device-laptop").expect("laptop identity");
     enroll_identity(&manager, "vault-old", &phone, "Phone", 100).expect("enroll phone");
     enroll_identity(&manager, "vault-old", &laptop, "Laptop", 200).expect("enroll laptop");
 
@@ -771,16 +770,16 @@ fn memberships_in_two_vaults_survive_restart() {
     let temporary = TestDirectory::new("two-vault-peers");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
-    let laptop = create_identity("device-laptop".to_string()).expect("laptop identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
+    let laptop = peer_identity("device-laptop").expect("laptop identity");
     enroll_identity(&manager, "vault-old", &phone, "Phone", 100).expect("enroll phone");
     enroll_identity(&manager, "vault-new", &laptop, "Laptop", 200).expect("enroll laptop");
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart with memberships in two vaults");
     for (vault_id, device_id) in [
         ("vault-old", "device-phone"),
@@ -797,10 +796,9 @@ fn stored_limit_revokes_the_oldest_membership_of_another_vault_first() {
     let temporary = TestDirectory::new("membership-limit");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let identity =
-        |index: usize| create_identity(format!("device-{index}")).expect("peer identity");
+    let identity = |index: usize| peer_identity(&format!("device-{index}")).expect("peer identity");
     let old_vault = (0..MAX_LINKED_PEERS).map(identity).collect::<Vec<_>>();
     for (index, peer) in old_vault.iter().enumerate() {
         enroll_identity(
@@ -876,7 +874,7 @@ fn stored_limit_revokes_the_oldest_membership_of_another_vault_first() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart at the stored limit");
     assert_eq!(
         restarted.linked_peers().expect("linked peers").len(),
@@ -889,7 +887,7 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
     let temporary = TestDirectory::new("schema-one-migration");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     enroll_device(&manager, "device-phone", "Phone", 100);
 
@@ -918,7 +916,7 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
     let original = fs::read(&state_path).expect("read unsupported state");
     let manager = PairingManager::default();
     let error = manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect_err("reject obsolete pairing schema");
     assert_eq!(error, "pairing state schema version is unsupported");
     assert_eq!(
@@ -932,7 +930,7 @@ fn expired_invitation_is_rejected() {
     let temporary = TestDirectory::new("expired");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let invitation = manager
         .create_invitation(
@@ -942,7 +940,7 @@ fn expired_invitation_is_rejected() {
             100,
         )
         .expect("invitation");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     assert!(
         manager
             .enroll_peer(enrollment(&invitation, &phone), invitation.expires_at_ms,)
@@ -956,7 +954,7 @@ fn unlink_clears_the_peer_but_refuses_active_transfer_state() {
     let temporary = TestDirectory::new("unlink");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let invitation = manager
         .create_invitation(
@@ -966,7 +964,7 @@ fn unlink_clears_the_peer_but_refuses_active_transfer_state() {
             100,
         )
         .expect("invitation");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     manager
         .enroll_peer(enrollment(&invitation, &phone), 101)
         .expect("enroll");
@@ -1003,7 +1001,7 @@ fn activation_acknowledgement_survives_restart() {
     let (temporary, manager, _, _) = linked_phone("pending-ack");
     let pending = PendingAcknowledgement {
         vault_id: "vault-1".to_string(),
-        device_id: "device-phone".to_string(),
+        device_id: manager.device_id().expect("device id"),
         transfer_id: "transfer-1".to_string(),
     };
     activate_coordinator_copy(&manager, pending.clone()).expect("record activation");
@@ -1011,7 +1009,7 @@ fn activation_acknowledgement_survives_restart() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-phone".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     assert!(restarted.replica_ready().expect("replica state"));
     assert_eq!(
@@ -1088,7 +1086,7 @@ fn enrollment_rejects_control_and_bidi_labels_without_spending_the_invitation() 
     let temporary = TestDirectory::new("label-rejection");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let invitation = manager
         .create_invitation(
@@ -1098,7 +1096,7 @@ fn enrollment_rejects_control_and_bidi_labels_without_spending_the_invitation() 
             100,
         )
         .expect("invitation");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     for label in [
         "phone\u{0007}",
         "a\u{202E}b",
@@ -1133,7 +1131,7 @@ fn stored_invalid_labels_are_quarantined_on_load_and_keep_the_link() {
     let temporary = TestDirectory::new("label-quarantine");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     enroll_device(&manager, "device-phone", "Phone", 100);
     enroll_device(&manager, "device-laptop", "Laptop", 200);
@@ -1154,7 +1152,7 @@ fn stored_invalid_labels_are_quarantined_on_load_and_keep_the_link() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("an invalid stored label must not block startup");
     let labels: BTreeMap<String, String> = restarted
         .linked_peers_for("vault-1")
@@ -1179,7 +1177,7 @@ fn disabled_linking_reports_why_instead_of_running() {
     let temporary = TestDirectory::new("linking-disabled");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     manager
         .disable("decode pairing state: broken".to_string())
@@ -1208,7 +1206,7 @@ fn enrollment_verification_persists_nothing_and_returns_the_code_the_device_show
     let temporary = TestDirectory::new("verify-enrollment");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let create = |now_ms| {
         manager
@@ -1221,8 +1219,8 @@ fn enrollment_verification_persists_nothing_and_returns_the_code_the_device_show
             .expect("invitation")
     };
     let invitation = create(100);
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
-    let intruder = create_identity("device-intruder".to_string()).expect("intruder identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
+    let intruder = peer_identity("device-intruder").expect("intruder identity");
     let phone_certificate = decode_certificate(&phone.certificate).expect("phone certificate");
     let intruder_certificate =
         decode_certificate(&intruder.certificate).expect("intruder certificate");
@@ -1241,7 +1239,7 @@ fn enrollment_verification_persists_nothing_and_returns_the_code_the_device_show
     assert!(manager.linked_peers().expect("peers").is_empty());
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     assert!(
         restarted
@@ -1281,7 +1279,7 @@ fn a_discarded_invitation_cannot_be_verified_or_enrolled() {
     let temporary = TestDirectory::new("discard-invitation");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let invitation = manager
         .create_invitation(
@@ -1291,7 +1289,7 @@ fn a_discarded_invitation_cannot_be_verified_or_enrolled() {
             100,
         )
         .expect("invitation");
-    let phone = create_identity("device-phone".to_string()).expect("phone identity");
+    let phone = peer_identity("device-phone").expect("phone identity");
     manager
         .discard_invitation(&invitation.invitation_id)
         .expect("discard");
@@ -1353,15 +1351,97 @@ impl IdentityKeyStore for MemoryKeyStore {
     }
 }
 
+/// A guard that releases every identity, as on a device whose vaults hold nothing under it.
+fn releases_identity() -> IdentityReplacementGuard {
+    Arc::new(|_| Ok(()))
+}
+
 fn manager_with_store(root: &Path, store: &Arc<MemoryKeyStore>) -> PairingManager {
+    manager_with_guard(root, store, Some(releases_identity()))
+}
+
+fn manager_with_guard(
+    root: &Path,
+    store: &Arc<MemoryKeyStore>,
+    guard: Option<IdentityReplacementGuard>,
+) -> PairingManager {
     let manager = PairingManager::default();
     manager
         .set_identity_key_store(store.clone())
         .expect("key store");
+    if let Some(guard) = guard {
+        manager
+            .set_identity_replacement_guard(guard)
+            .expect("replacement guard");
+    }
+    manager.initialize(root.to_path_buf()).expect("initialize");
     manager
-        .initialize(root.to_path_buf(), "device-desktop".to_string())
+}
+
+#[test]
+fn a_lost_identity_is_kept_unless_the_guard_releases_it() {
+    let temporary = TestDirectory::new("replacement-guard");
+    let store = Arc::new(MemoryKeyStore::default());
+    let manager = manager_with_store(temporary.path(), &store);
+    let (lost_id, _) = manager.identity().expect("identity");
+    assert!(!manager.identity_lost().expect("lost"));
+
+    // A guard that is asked although the key is there would refuse it.
+    let refuses: IdentityReplacementGuard = Arc::new(|_| Err("a space is shared".to_string()));
+    let healthy = manager_with_guard(temporary.path(), &store, Some(refuses.clone()));
+    assert!(!healthy.identity_lost().expect("lost"));
+
+    store.forget(&lost_id);
+    let before = state_text(temporary.path());
+    for guard in [None, Some(refuses)] {
+        let kept = manager_with_guard(temporary.path(), &store, guard);
+        assert!(kept.identity_lost().expect("lost"));
+        assert_eq!(kept.device_id().expect("device id"), lost_id);
+        assert_eq!(
+            kept.identity().map(|_| ()).unwrap_err(),
+            DEVICE_KEY_MISSING_ERROR
+        );
+        assert_eq!(state_text(temporary.path()), before);
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let record = asked.clone();
+    let released = manager_with_guard(
+        temporary.path(),
+        &store,
+        Some(Arc::new(move |device_id: &str| {
+            record.lock().expect("asked").push(device_id.to_string());
+            Ok(())
+        })),
+    );
+    assert_eq!(
+        *asked.lock().expect("asked"),
+        std::slice::from_ref(&lost_id)
+    );
+    assert!(!released.identity_lost().expect("lost"));
+    assert_ne!(released.device_id().expect("device id"), lost_id);
+}
+
+#[test]
+fn saving_the_state_never_lets_another_caller_mint_an_identity() {
+    let temporary = TestDirectory::new("state-file-race");
+    let manager = PairingManager::default();
+    let device_id = manager
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    manager
+    let root = temporary.path().to_path_buf();
+    let expected = device_id.clone();
+    let reader = std::thread::spawn(move || {
+        for _ in 0..200 {
+            assert_eq!(ensure_device_identity(&root).expect("identity"), expected);
+        }
+    });
+    for _ in 0..50 {
+        let inner = manager.lock().expect("state");
+        persist_initialized_state(&inner).expect("persist");
+    }
+    reader.join().expect("every read saw the one identity");
+    assert_eq!(manager.device_id().expect("device id"), device_id);
 }
 
 fn state_text(root: &Path) -> String {
@@ -1378,7 +1458,7 @@ fn tls_key_moves_into_the_key_store_and_leaves_the_state_file() {
     let store = Arc::new(MemoryKeyStore::default());
     let manager = manager_with_store(temporary.path(), &store);
 
-    assert_eq!(manager.device_id().expect("device id"), "device-desktop");
+    let device_id = manager.device_id().expect("device id");
     assert_eq!(
         store.reads.load(std::sync::atomic::Ordering::SeqCst),
         0,
@@ -1388,7 +1468,7 @@ fn tls_key_moves_into_the_key_store_and_leaves_the_state_file() {
     let (_, identity) = manager.identity().expect("identity");
     let key = private_key_bytes(&identity);
     KeyPair::try_from(key.as_slice()).expect("stored key is a usable PKCS#8 key");
-    assert_eq!(store.key("device-desktop").as_deref(), Some(key.as_slice()));
+    assert_eq!(store.key(&device_id).as_deref(), Some(key.as_slice()));
     assert!(!state_text(temporary.path()).contains("privateKey"));
 
     let restarted = manager_with_store(temporary.path(), &store);
@@ -1415,12 +1495,16 @@ fn tls_key_stays_in_the_state_file_when_the_key_store_refuses_it() {
     let manager = manager_with_store(temporary.path(), &store);
 
     let (_, identity) = manager.identity().expect("identity from the state file");
-    assert!(store.key("device-desktop").is_none());
+    assert!(
+        store
+            .key(&manager.device_id().expect("device id"))
+            .is_none()
+    );
     assert!(state_text(temporary.path()).contains("privateKey"));
 
     let without_store = PairingManager::default();
     without_store
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize without a key store");
     let (_, reloaded) = without_store.identity().expect("identity");
     assert_eq!(private_key_bytes(&reloaded), private_key_bytes(&identity));
@@ -1432,8 +1516,8 @@ fn a_lost_tls_key_blocks_a_linked_device_until_it_is_unlinked() {
     let store = Arc::new(MemoryKeyStore::default());
     let manager = manager_with_store(temporary.path(), &store);
     enroll_device(&manager, "device-phone", "Phone", 100);
-    let (_, original) = manager.identity().expect("identity");
-    store.forget("device-desktop");
+    let (lost_id, original) = manager.identity().expect("identity");
+    store.forget(&lost_id);
 
     let restarted = manager_with_store(temporary.path(), &store);
     assert_eq!(
@@ -1444,10 +1528,19 @@ fn a_lost_tls_key_blocks_a_linked_device_until_it_is_unlinked() {
     assert!(!state_text(temporary.path()).contains("privateKey"));
 
     restarted.unlink().expect("unlink");
-    let (_, replaced) = restarted.identity().expect("fresh identity");
+    assert_eq!(
+        restarted.identity().map(|_| ()).unwrap_err(),
+        DEVICE_KEY_MISSING_ERROR,
+        "the id never changes while the app runs"
+    );
+    assert_eq!(restarted.device_id().expect("device id"), lost_id);
+
+    let restarted = manager_with_store(temporary.path(), &store);
+    let (replaced_id, replaced) = restarted.identity().expect("fresh identity");
+    assert_ne!(replaced_id, lost_id);
     assert_ne!(replaced.certificate, original.certificate);
     assert_eq!(
-        store.key("device-desktop").as_deref(),
+        store.key(&replaced_id).as_deref(),
         Some(private_key_bytes(&replaced).as_slice())
     );
 }
@@ -1466,7 +1559,7 @@ fn a_device_unlinked_for_lost_key_protection_keeps_the_reason_until_it_links_aga
             wrapper.clone(),
         )))
         .expect("key store");
-    let (_, original) = phone.identity().expect("identity");
+    let (device_id, original) = phone.identity().expect("identity");
     assert!(!state_text(phone_root.path()).contains("privateKey"));
     assert!(phone.has_links().expect("links"));
 
@@ -1474,10 +1567,10 @@ fn a_device_unlinked_for_lost_key_protection_keeps_the_reason_until_it_links_aga
         .unlink_for(UnlinkReason::KeyProtectionLost)
         .expect("unlink");
     wrapper
-        .forget(&linking_key_alias("device-phone"))
+        .forget(&linking_key_alias(&device_id))
         .expect("forget");
     crate::key_wrap::remove_key_file(
-        &ProtectedIdentityKeyStore::new(keys.clone(), wrapper.clone()).path("device-phone"),
+        &ProtectedIdentityKeyStore::new(keys.clone(), wrapper.clone()).path(&device_id),
     )
     .expect("remove key");
     phone
@@ -1493,13 +1586,17 @@ fn a_device_unlinked_for_lost_key_protection_keeps_the_reason_until_it_links_aga
         )))
         .expect("key store");
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .set_identity_replacement_guard(releases_identity())
+        .expect("replacement guard");
+    restarted
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     assert_eq!(
         restarted.unlink_reason().expect("reason"),
         Some(UnlinkReason::KeyProtectionLost)
     );
-    let (_, replaced) = restarted.identity().expect("fresh identity");
+    let (replaced_id, replaced) = restarted.identity().expect("fresh identity");
+    assert_ne!(replaced_id, device_id);
     assert_ne!(replaced.certificate, original.certificate);
 
     restarted
@@ -1525,21 +1622,28 @@ fn an_unlinked_device_whose_sealed_key_is_lost_gets_a_fresh_identity() {
             )))
             .expect("key store");
         manager
-            .initialize(temporary.path().to_path_buf(), "device-phone".to_string())
+            .set_identity_replacement_guard(releases_identity())
+            .expect("replacement guard");
+        manager
+            .initialize(temporary.path().to_path_buf())
             .expect("initialize");
         manager
     };
-    let (_, original) = open().identity().expect("identity");
+    let (device_id, original) = open().identity().expect("identity");
     wrapper
-        .forget(&linking_key_alias("device-phone"))
+        .forget(&linking_key_alias(&device_id))
         .expect("forget");
 
     let restarted = open();
     assert!(!restarted.has_links().expect("links"));
-    let (_, replaced) = restarted.identity().expect("fresh identity");
+    let started_id = restarted.device_id().expect("device id");
+    assert_ne!(started_id, device_id, "the new id is settled at startup");
+    let (replaced_id, replaced) = restarted.identity().expect("fresh identity");
     assert_ne!(replaced.certificate, original.certificate);
-    let (_, reopened) = open().identity().expect("reopened identity");
+    assert_eq!(replaced_id, started_id);
+    let (reopened_id, reopened) = open().identity().expect("reopened identity");
     assert_eq!(reopened.certificate, replaced.certificate);
+    assert_eq!(reopened_id, replaced_id);
 }
 
 #[test]
@@ -1556,10 +1660,10 @@ fn a_linked_device_whose_sealed_key_is_lost_keeps_its_identity_until_unlinked() 
             wrapper.clone(),
         )))
         .expect("key store");
-    phone.identity().expect("identity");
+    let (device_id, _) = phone.identity().expect("identity");
     let before = state_text(phone_root.path());
     wrapper
-        .forget(&linking_key_alias("device-phone"))
+        .forget(&linking_key_alias(&device_id))
         .expect("forget");
 
     let restarted = PairingManager::default();
@@ -1567,7 +1671,7 @@ fn a_linked_device_whose_sealed_key_is_lost_keeps_its_identity_until_unlinked() 
         .set_identity_key_store(Arc::new(ProtectedIdentityKeyStore::new(keys, wrapper)))
         .expect("key store");
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     let error = restarted.identity().map(|_| ()).unwrap_err();
     assert_eq!(error, DEVICE_KEY_MISSING_ERROR);
@@ -1623,7 +1727,7 @@ fn handoff_staging_is_private_even_when_it_already_exists() {
     std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))
         .expect("widen staging");
     PairingManager::default()
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let mode = std::fs::metadata(&staging)
         .expect("staging metadata")
@@ -1637,15 +1741,15 @@ fn device_certificate_subject_names_no_device() {
     let root = TestDirectory::new("certificate-subject");
     let manager = PairingManager::default();
     manager
-        .initialize(
-            root.path().to_path_buf(),
-            "device-subject-check".to_string(),
-        )
+        .initialize(root.path().to_path_buf())
         .expect("initialize device");
     let (device_id, identity) = manager.identity().expect("device identity");
     let certificate = identity.certificate.as_ref();
 
-    assert_eq!(device_id, "device-subject-check");
+    assert_eq!(
+        device_id,
+        device_id_of(certificate).expect("derived device id")
+    );
     assert!(
         !certificate
             .windows(device_id.len())
@@ -1749,7 +1853,7 @@ fn pairing_pins_a_signed_charter_of_the_vault_whichever_device_founded_it() {
     drop(phone);
     let reloaded = PairingManager::default();
     reloaded
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("reload phone");
     assert_eq!(pin_of(&reloaded).charter, Some(charter));
 }
@@ -1759,7 +1863,7 @@ fn only_linked_desktops_keep_the_admin_key_they_send_across_restarts() {
     let temporary = TestDirectory::new("admin-key");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     let admin_key = crate::protocol::encode_sync_admin_key(
         &ganbaru_sync_contracts::AdminKeyPair::from_seed(&[4; 32])
@@ -1767,7 +1871,7 @@ fn only_linked_desktops_keep_the_admin_key_they_send_across_restarts() {
             .public_key(),
     );
     let enroll = |device_id: &str, device_kind: DeviceKind, admin: &str| {
-        let identity = create_identity(device_id.to_string()).expect("identity");
+        let identity = peer_identity(device_id).expect("identity");
         let invitation = manager
             .create_invitation(
                 "127.0.0.1:41000".parse().expect("endpoint"),
@@ -1796,7 +1900,7 @@ fn only_linked_desktops_keep_the_admin_key_they_send_across_restarts() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     let mut keys: Vec<(String, Option<String>)> = restarted
         .linked_peers()
@@ -1816,15 +1920,17 @@ fn only_linked_desktops_keep_the_admin_key_they_send_across_restarts() {
 
 #[test]
 fn device_certificates_name_no_device() {
-    let device_id = "device-phone-identifying";
-    let identity = create_identity(device_id.to_string()).expect("phone identity");
+    let identity = create_identity().expect("phone identity");
     let der = base64::engine::general_purpose::STANDARD
         .decode(&identity.certificate)
         .expect("certificate encoding");
     let contains = |needle: &[u8]| der.windows(needle.len()).any(|window| window == needle);
-    assert!(!contains(device_id.as_bytes()));
+    assert!(!contains(identity.device_id.as_bytes()));
     assert!(contains(DEVICE_CERTIFICATE_NAME.as_bytes()));
-    assert_eq!(identity.device_id, device_id);
+    assert_eq!(
+        identity.device_id,
+        device_id_of(&der).expect("derived device id")
+    );
 }
 
 #[test]
@@ -1832,7 +1938,7 @@ fn a_revoked_member_needs_a_new_copy_when_it_links_again() {
     let (phone_root, phone, invitation, certificate) = linked_phone("revoked-copy");
     let pending = PendingAcknowledgement {
         vault_id: "vault-1".to_string(),
-        device_id: "device-phone".to_string(),
+        device_id: phone.device_id().expect("device id"),
         transfer_id: "transfer-1".to_string(),
     };
     activate_coordinator_copy(&phone, pending).expect("activate copy");
@@ -1849,7 +1955,7 @@ fn a_revoked_member_needs_a_new_copy_when_it_links_again() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     assert!(!restarted.replica_ready().expect("copy readiness"));
     restarted
@@ -1870,14 +1976,14 @@ fn linking_a_device_ends_an_earlier_unlink_or_revocation() {
     assert!(phone.is_linked_for("vault-1").expect("linked"));
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     assert!(!restarted.revoked_by_coordinator().expect("revoked"));
 
     let temporary = TestDirectory::new("coordinator-after-unlink");
     let desktop = PairingManager::default();
     desktop
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     desktop
         .unlink_for(UnlinkReason::KeyProtectionLost)
@@ -1889,13 +1995,13 @@ fn linking_a_device_ends_an_earlier_unlink_or_revocation() {
 #[test]
 fn a_device_linked_to_a_coordinator_cannot_link_devices_of_its_own() {
     let (phone_root, phone, _, _) = linked_phone("member-enrolls");
-    let tablet = create_identity("device-tablet".to_string()).expect("tablet identity");
+    let tablet = peer_identity("device-tablet").expect("tablet identity");
     let refused = enroll_identity(&phone, "vault-1", &tablet, "Tablet", 500).unwrap_err();
     assert!(refused.contains("linked to a coordinator"), "{refused}");
     assert!(phone.linked_peers().expect("peers").is_empty());
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart keeps a loadable state");
 }
 
@@ -1903,7 +2009,6 @@ fn a_device_linked_to_a_coordinator_cannot_link_devices_of_its_own() {
 /// `expected` and leave the file unchanged.
 fn assert_stored_state_refused(
     root: &Path,
-    device_id: &str,
     edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
     expected: &str,
 ) {
@@ -1915,7 +2020,7 @@ fn assert_stored_state_refused(
     let written = serde_json::to_vec_pretty(&value).expect("encode state");
     fs::write(&state_path, &written).expect("write contradictory state");
     let error = PairingManager::default()
-        .initialize(root.to_path_buf(), device_id.to_string())
+        .initialize(root.to_path_buf())
         .expect_err("refuse contradictory state");
     assert!(error.contains(expected), "{error}");
     assert_eq!(fs::read(&state_path).expect("unchanged state"), written);
@@ -1954,7 +2059,7 @@ fn an_interrupted_activation_survives_restart_and_returns_to_its_readiness() {
     let activation = PendingActivation {
         acknowledgement: PendingAcknowledgement {
             vault_id: "vault-1".to_string(),
-            device_id: "device-phone".to_string(),
+            device_id: phone.device_id().expect("device id"),
             transfer_id: "transfer-2".to_string(),
         },
         target: PathBuf::from("/vaults/Ganbaru"),
@@ -1967,7 +2072,7 @@ fn an_interrupted_activation_survives_restart_and_returns_to_its_readiness() {
 
     let restarted = PairingManager::default();
     restarted
-        .initialize(phone_root.path().to_path_buf(), "device-phone".to_string())
+        .initialize(phone_root.path().to_path_buf())
         .expect("restart");
     assert_eq!(
         restarted.pending_activation().expect("activation"),
@@ -2064,7 +2169,10 @@ fn stored_member_states_that_no_role_holds_are_refused() {
         (
             "activating-relative",
             |state| {
-                state.insert("activation".to_string(), activation_json("Ganbaru"));
+                let mut activation = activation_json("Ganbaru");
+                activation["activation"]["acknowledgement"]["deviceId"] =
+                    state["identity"]["deviceId"].clone();
+                state.insert("activation".to_string(), activation);
             },
             "folders are inconsistent",
         ),
@@ -2080,7 +2188,7 @@ fn stored_member_states_that_no_role_holds_are_refused() {
     ];
     for (label, edit, expected) in cases {
         let (root, _, _, _) = linked_phone(label);
-        assert_stored_state_refused(root.path(), "device-phone", edit, expected);
+        assert_stored_state_refused(root.path(), edit, expected);
     }
 }
 
@@ -2117,33 +2225,31 @@ fn stored_coordinator_states_that_no_role_holds_are_refused() {
         let temporary = TestDirectory::new(label);
         let manager = PairingManager::default();
         manager
-            .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+            .initialize(temporary.path().to_path_buf())
             .expect("initialize");
         enroll_device(&manager, "device-phone", "Phone", 100);
-        assert_stored_state_refused(temporary.path(), "device-desktop", edit, expected);
+        assert_stored_state_refused(temporary.path(), edit, expected);
     }
 }
 
 #[test]
 fn every_role_round_trips_through_the_stored_state() {
     let (phone_root, phone, _, _) = linked_phone("round-trip");
-    let restart = |root: &Path, device_id: &str| {
+    let restart = |root: &Path| {
         let manager = PairingManager::default();
-        manager
-            .initialize(root.to_path_buf(), device_id.to_string())
-            .expect("restart");
+        manager.initialize(root.to_path_buf()).expect("restart");
         manager
     };
     activate_coordinator_copy(
         &phone,
         PendingAcknowledgement {
             vault_id: "vault-1".to_string(),
-            device_id: "device-phone".to_string(),
+            device_id: phone.device_id().expect("device id"),
             transfer_id: "transfer-1".to_string(),
         },
     )
     .expect("activate");
-    let restarted = restart(phone_root.path(), "device-phone");
+    let restarted = restart(phone_root.path());
     assert!(restarted.replica_ready().expect("ready"));
     assert!(restarted.has_pending_transfer().expect("pending"));
     restarted
@@ -2152,13 +2258,13 @@ fn every_role_round_trips_through_the_stored_state() {
     restarted
         .accept_coordinator_revocation(&pin_of(&restarted))
         .expect("revoke");
-    let revoked = restart(phone_root.path(), "device-phone");
+    let revoked = restart(phone_root.path());
     assert!(revoked.revoked_by_coordinator().expect("revoked"));
     assert!(!revoked.has_links().expect("links"));
     revoked
         .unlink_for(UnlinkReason::KeyProtectionLost)
         .expect("unlink");
-    let unlinked = restart(phone_root.path(), "device-phone");
+    let unlinked = restart(phone_root.path());
     assert!(!unlinked.revoked_by_coordinator().expect("revoked"));
     assert_eq!(
         unlinked.unlink_reason().expect("reason"),
@@ -2171,7 +2277,7 @@ fn unlinking_the_last_device_ends_the_coordinator_role() {
     let temporary = TestDirectory::new("last-device");
     let manager = PairingManager::default();
     manager
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("initialize");
     enroll_device(&manager, "device-phone", "Phone", 100);
     manager
@@ -2186,7 +2292,7 @@ fn unlinking_the_last_device_ends_the_coordinator_role() {
     assert!(!manager.has_links().expect("links"));
     let restarted = PairingManager::default();
     restarted
-        .initialize(temporary.path().to_path_buf(), "device-desktop".to_string())
+        .initialize(temporary.path().to_path_buf())
         .expect("restart");
     assert_eq!(
         restarted
@@ -2200,7 +2306,7 @@ fn unlinking_the_last_device_ends_the_coordinator_role() {
 fn desktop_manager(root: &Path) -> PairingManager {
     let manager = PairingManager::default();
     manager
-        .initialize(root.to_path_buf(), "device-desktop".to_string())
+        .initialize(root.to_path_buf())
         .expect("initialize desktop");
     manager
 }
@@ -2377,7 +2483,6 @@ fn a_stored_copy_without_an_expiry_is_refused() {
     drop(manager);
     assert_stored_state_refused(
         temporary.path(),
-        "device-desktop",
         |state| {
             state["outgoingTransfer"]
                 .as_object_mut()
@@ -2386,4 +2491,39 @@ fn a_stored_copy_without_an_expiry_is_refused() {
         },
         "expiresAtMs",
     );
+}
+
+#[test]
+fn the_first_start_derives_the_device_id_from_the_certificate_and_keeps_it() {
+    let temporary = TestDirectory::new("derived-id");
+    let ensured = ensure_device_identity(temporary.path()).expect("mint before any manager");
+    let manager = PairingManager::default();
+    let device_id = manager
+        .initialize(temporary.path().to_path_buf())
+        .expect("initialize");
+    assert_eq!(device_id, ensured);
+    assert_eq!(manager.device_id().expect("device id"), device_id);
+    let certificate = manager.certificate().expect("certificate");
+    assert_eq!(
+        device_id,
+        device_id_of(certificate.as_ref()).expect("derived device id")
+    );
+    let restarted = PairingManager::default()
+        .initialize(temporary.path().to_path_buf())
+        .expect("restart");
+    assert_eq!(restarted, device_id);
+}
+
+#[test]
+fn a_stored_id_that_does_not_match_its_certificate_is_refused() {
+    for device_id in ["device-desktop", "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3a"] {
+        let temporary = TestDirectory::new("mismatched-id");
+        ensure_device_identity(temporary.path()).expect("mint");
+        assert_stored_state_refused(
+            temporary.path(),
+            |state| state["identity"]["deviceId"] = device_id.into(),
+            "pairing identity does not match its certificate",
+        );
+        assert!(ensure_device_identity(temporary.path()).is_err());
+    }
 }

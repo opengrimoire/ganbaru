@@ -15,6 +15,7 @@ import { invalidateNotesPageCoverAssetUrl } from "$lib/api/notes/page-covers";
 import { invalidateNotesPageIconAssetUrl } from "$lib/api/notes/page-icons";
 import { blockPlainText, createBlockUpdate } from "$lib/notes/blocks/factory";
 import { planNotesInsertedBlockFocus, planNotesPageLoadFocus } from "$lib/notes/editor/focus";
+import { notesMergedSinceCaptureError } from "./compound-edits";
 import { NotesHeldEditError } from "./held-edit-notice.svelte";
 import { nextSelectedNotesPageIdInProject } from "$lib/notes/pages/selection";
 import { notesPageCoverAssetPath } from "$lib/notes/pages/cover";
@@ -56,6 +57,9 @@ interface NotesPageActionsContext {
    * "handled" when the copy flow took it over.
    */
   offerSpaceCopy?: (pageId: string, destination: NotesMovePageRequest) => Promise<"stays" | "handled">;
+  captureToken?: () => number;
+  /** Whether a merge changed the block's text after `token` was taken, or its edit is held. */
+  textChangedSince?: (blockId: string, token: number) => boolean;
   readSelectedPageId: () => string | null;
   readPages: () => NotesPage[];
   readAllPages: () => NotesPage[];
@@ -215,12 +219,15 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
       first_block_id: firstBlockId,
       title: clearText ? "" : blockPlainText(block).trim(),
     };
+    const token = context.captureToken?.() ?? null;
     context.localApplyBlockUpdate(blockId, createBlockUpdate("child_page", request.title));
     context.resetUndoHistory(sourcePageId);
     context.requestBlockFocus(blockId);
     let loaded: NotesLoadedPage | null = null;
     return context.enqueueEditorMutation(async () => {
       await context.awaitPageReady(sourcePageId);
+      // The title was read from the block's text and the native write expects no revision of it.
+      if (!loaded && token !== null && context.textChangedSince?.(blockId, token)) throw notesMergedSinceCaptureError();
       loaded ??= await createNotesChildPageFromBlock(blockId, request);
       await context.activateReturnedPage(loaded, "hierarchy");
       context.requestBlockFocus(

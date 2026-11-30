@@ -11,6 +11,7 @@ import {
   createNotesUndoSnapshotForBlocks,
   type NotesUndoSnapshot,
 } from "$lib/notes/history/undo-history";
+import { notesUndoSnapshotOperations } from "$lib/notes/history/undo-operations";
 import type { NotesBlock, NotesChildDatabaseBlock, NotesParent } from "$lib/notes/types";
 import { createNotesUndoController } from "./undo";
 
@@ -239,6 +240,153 @@ describe("notes undo controller", () => {
     });
     controller.dispose();
   });
+  describe("after a text merge", () => {
+    /** A controller whose edit clock and merge cutoffs the test moves, recording each native request. */
+    function merging() {
+      let clock = 0;
+      const cutoffs = new Map<string, number>();
+      const blocks = new Map([[blockId, paragraph("one two")], [secondBlockId, paragraph("Second", secondBlockId)]]);
+      const requests: NotesCompoundEdit[] = [];
+      const refusals: unknown[] = [];
+      const adapter = createNotesCompoundTestAdapter(notesApi);
+      compoundAdapter = async (request) => { requests.push(request); return adapter(request); };
+      let persisted = Promise.resolve();
+      let gate: Promise<void> = Promise.resolve();
+      const readTreeState = () => treeFromBlocks([...blocks.values()]);
+      const controller = createNotesUndoController({
+        applyPostMutation: () => undefined,
+        enqueueEditorMutation: (mutation) => {
+          persisted = gate.then(mutation).catch((error: unknown) => { refusals.push(error); });
+          return persisted;
+        },
+        readSelectedPageId: () => pageId,
+        readTreeState,
+        captureToken: () => clock,
+        mergedSince: (id, token) => token < (cutoffs.get(id) ?? 0),
+        loadPageTreeForUndo: async () => undefined,
+        requestBlockFocus: () => undefined,
+        flushPendingMutations: async () => undefined,
+        applyLocalSnapshot: (target, source) => {
+          for (const operation of notesUndoSnapshotOperations(target, source)) {
+            const block = operation.type === "update" ? target.blocks.find(({ id }) => id === operation.block_id) : undefined;
+            if (block) blocks.set(block.id, block);
+          }
+        },
+      });
+      const ids = [blockId, secondBlockId];
+      /** Records one typing entry over the given blocks. */
+      const type = (texts: Record<string, string>, groupKey: string | null = null) => {
+        const before = controller.snapshotBlocks(blockId, ids);
+        clock += 1;
+        for (const [id, content] of Object.entries(texts)) blocks.set(id, { ...paragraph(content, id), edit_revision: blocks.get(id)?.edit_revision });
+        const after = controller.snapshotBlocks(blockId, ids);
+        controller.record({ kind: "typing", before, after, groupKey });
+      };
+      const merge = (content: string) => {
+        const merged = { ...paragraph(content), edit_revision: "9".repeat(64) };
+        cutoffs.set(blockId, ++clock);
+        controller.reconcileCanonicalBlocks([merged]);
+        blocks.set(blockId, merged);
+      };
+      return {
+        controller, requests, refusals, type, merge,
+        text: (id = blockId) => { const block = blocks.get(id); return block ? blockPlainText(block) : undefined; },
+        pause: () => { let release!: () => void; gate = new Promise((resolve) => { release = resolve; }); return () => release(); },
+        settle: () => persisted,
+      };
+    }
+
+    it("refuses an undo captured before the merge and its redo, keeping the entry on the stack", async () => {
+      const h = merging();
+      h.type({ [blockId]: "1 two" });
+      h.merge("1 2");
+
+      await h.controller.undo();
+      await h.settle();
+      expect(h.text()).toBe("1 2");
+      expect(h.controller.canRedo()).toBe(true);
+      await h.controller.redo();
+      await h.settle();
+
+      expect(h.requests).toEqual([]);
+      expect(h.refusals.map(String)).toEqual(Array(2).fill(expect.stringContaining("Notes edit conflict:")));
+      expect(h.text()).toBe("1 2");
+      expect(h.controller.canUndo()).toBe(true);
+      expect(h.controller.canRedo()).toBe(false);
+      h.controller.dispose();
+    });
+
+    it("refuses a group whole when one of its blocks was merged", async () => {
+      const h = merging();
+      h.type({ [blockId]: "1 two", [secondBlockId]: "Second typed" });
+      h.merge("1 2");
+
+      await h.controller.undo();
+      await h.settle();
+
+      expect(h.requests).toEqual([]);
+      expect(h.text(secondBlockId)).toBe("Second typed");
+      h.controller.dispose();
+    });
+
+    it("undoes an entry that changed another block of the page", async () => {
+      const h = merging();
+      h.type({ [secondBlockId]: "Second typed" });
+      h.merge("1 2");
+
+      await h.controller.undo();
+      await h.settle();
+
+      expect(h.requests.map((request) => request.operations.map((operation) => "block_id" in operation && operation.block_id)))
+        .toEqual([[secondBlockId]]);
+      expect(h.text()).toBe("1 2");
+      h.controller.dispose();
+    });
+
+    it("refuses an undo queued before the merge and applied after it", async () => {
+      const h = merging();
+      h.type({ [blockId]: "1 two" });
+      const release = h.pause();
+      await h.controller.undo();
+      h.merge("1 2");
+      release();
+      await h.settle();
+
+      expect(h.requests).toEqual([]);
+      expect(h.refusals).toHaveLength(1);
+      h.controller.dispose();
+    });
+
+    it("starts a new entry for typing after the merge instead of growing the one before it", async () => {
+      const h = merging();
+      h.type({ [blockId]: "1 two" }, "typing");
+      h.merge("1 2");
+      h.type({ [blockId]: "1 2 after" }, "typing");
+
+      await h.controller.undo();
+      await h.settle();
+
+      expect(h.text()).toBe("1 2");
+      expect(h.requests).toHaveLength(1);
+      expect(h.controller.canUndo()).toBe(true);
+      h.controller.dispose();
+    });
+
+    it("leaves refused entries out of the saved recovery state", async () => {
+      const h = merging();
+      h.type({ [blockId]: "1 two" });
+      h.merge("1 2");
+      h.type({ [secondBlockId]: "Second typed" });
+
+      await h.controller.persist();
+
+      const [, saved] = notesApi.saveNotesUndoState.mock.calls.at(-1) as unknown as [string, string];
+      expect(saved).toContain("Second typed");
+      expect(saved).not.toContain("1 two");
+      h.controller.dispose();
+    });
+  });
+
   it("applies typing undo locally before background persistence", async () => {
     let currentTree = tree(paragraph("ab"));
     let locallyAppliedText: string | null = null;

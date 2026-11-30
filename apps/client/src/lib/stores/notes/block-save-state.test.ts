@@ -107,6 +107,22 @@ describe("block save transitions", () => {
     });
   });
 
+  it("schedules replayed typing as a new edit that an earlier save does not clean", () => {
+    const state = dirty(3, { update: text("typed"), revision: 3 });
+    const replayed = transitionBlockSave(state, { type: "replayed", update: text("merged"), revision: 4 });
+    expect(replayed).toEqual(dirty(4, { update: text("merged"), revision: 4 }));
+    expect(transitionBlockSave(replayed, { type: "saved", revision: 3, saved: text("s") })).toMatchObject({ phase: "dirty" });
+    expect(transitionBlockSave(replayed, { type: "edited", base: null, revision: 5 })).toMatchObject({ revision: 5 });
+    expect(transitionBlockSave(replayed, { type: "saved", revision: 4, saved: text("s") })).toBe(CLEAN_BLOCK_SAVE);
+  });
+
+  it("ignores replayed typing for a clean or held block", () => {
+    const event = { type: "replayed", update: text("merged"), revision: 4 } as const;
+    expect(transitionBlockSave(CLEAN_BLOCK_SAVE, event)).toBe(CLEAN_BLOCK_SAVE);
+    const state = held(2);
+    expect(transitionBlockSave(state, event)).toBe(state);
+  });
+
   it("abandons only a dirty block, never a held one", () => {
     expect(transitionBlockSave(dirty(1, { update: text("a"), revision: 1 }), { type: "abandoned" })).toBe(CLEAN_BLOCK_SAVE);
     const state = held(1);

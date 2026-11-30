@@ -8,7 +8,6 @@ mod chains;
 mod chat;
 mod chat_scope_rules;
 mod checkpoint;
-mod collision;
 mod compaction;
 mod conformance;
 mod containment;

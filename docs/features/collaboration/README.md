@@ -104,7 +104,7 @@ For agents, no layer widens another, as in access control: an agent keeps the ch
 
 A person has an identity and access. An agent has an identity and a provider with its default model, and the channel sets its access, instructions, and model override. Everything else is shared:
 
-- The same picker lists contacts and the agents of detected providers, and offers to invite a person at the end of the list. A picker lists only the kinds its target can take: today Chat channels list agents, because people join a channel through Share, and Calendar lists active contacts, with no action yet to add the chosen ones to the event. Agents and contacts are confirmed as separate kinds, so a contact is never added as an agent.
+- The same picker lists contacts and the agents of detected providers, and offers to invite a person at the end of the list. A picker lists only the kinds its target can take: today Chat channels list agents, because people join a channel through Share, and Calendar offers no picker until contacts can be invited to an event. Agents and contacts are confirmed as separate kinds, so a contact is never added as an agent.
 - The access step for a person presents a role preset, a summary line, a history boundary, and a Custom expansion; an added agent needs no step, because it takes the channel's access.
 - The same member rows, grouped as People and Agents, with the local person pinned first.
 

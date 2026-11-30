@@ -2,17 +2,17 @@
 //!
 //! A write or tombstone needs the row's recorded home to be the operation's space. A create
 //! of a key whose recorded home is another space is a key collision: the first applied creation
-//! keeps the row, and this one is recorded in `sync_key_collisions` and skipped, even when it
-//! outranks the applied one, which apply reports (see [`crate::collision`]). So are later changes
-//! of the space to that key, or to rows whose planned walk passes it, from the colliding writer
-//! or from a context that covers the recorded creation. A write of another space's row with no
-//! such recorded creation stays invalid. Otherwise a create needs any recorded home of its key to
-//! be the operation's space, so a concurrent create of the same key in the same space still
-//! applies, and its planned home, resolved with the operation's own values read first, to be that
-//! space: its parents resolve there, or the row is the registered root of that space. The parents
-//! of a registered root point above it and are never followed, so outward references need not
-//! resolve in the space. A write that carries a value naming the row's parent must leave the
-//! row's planned home in the space as well. Reference values are not otherwise checked.
+//! keeps the row, and this one is recorded in `sync_key_collisions` and skipped, as are later
+//! changes of the space to that key, or to rows whose planned walk passes it, from the colliding
+//! writer or from a context that covers the recorded creation. A write of another space's row
+//! with no such recorded creation stays invalid. Otherwise a create needs any recorded home of
+//! its key to be the operation's space, so a concurrent create of the same key in the same space
+//! still applies, and its planned home, resolved with the operation's own
+//! values read first, to be that space: its parents resolve there, or the row is the registered
+//! root of that space. The parents of a registered root point above it and are never followed,
+//! so outward references need not resolve in the space. A write that carries a value naming
+//! the row's parent must leave the row's planned home in the space as well. Reference values
+//! are not otherwise checked.
 //!
 //! A [`Parent::ReferencedBy`] parent allows one referrer. A change that names a row through
 //! such a reference is refused when another change of the operation names that row too, and
@@ -25,8 +25,6 @@
 //! admitted, and the resolver leaves the named row contested.
 //!
 //! An operation that breaks containment is held as invalid, see [`super::admitted_rows`].
-
-use std::collections::BTreeSet;
 
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Field, GroupId, Seq, SpaceId, TableId, VersionVector, WriterId,
@@ -92,7 +90,7 @@ pub(super) async fn contained<'a>(
     let passed = |unknown: &Unknown<'_>, row: &(TableId, &str)| {
         unknown.skipped.contains(row)
             || unknown.deferred.contains(row)
-            || unknown.based.contains_key(row)
+            || unknown.based.contains(row)
     };
     for change in op.changes {
         let row = (change.table, change.row.as_str());
@@ -137,10 +135,7 @@ pub(super) async fn contained<'a>(
                 .resolve_planned(engine, conn, &overlay, row.0, row.1)
                 .await?;
             if !check.admits(home) {
-                let sealed = (op.space, op.writer, op.context);
-                if walks_through_collision(engine, conn, sealed, &unknown.collided, &overlay, row)
-                    .await?
-                {
+                if walks_through_collision(engine, conn, op, unknown, &overlay, row).await? {
                     unknown.collide(row);
                     continue;
                 }
@@ -201,60 +196,28 @@ pub(crate) async fn saw_collision(
     .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
-    saw_any(&rows, writer, context)
-}
-
-/// Whether an operation of `space` by `writer` with causal `context` saw a creation of row
-/// `key` of `table` that apply skipped, as a key collision or because of a bind.
-pub(crate) async fn saw_claim(
-    conn: &mut SqliteConnection,
-    (space, writer, context): (SpaceId, WriterId, &VersionVector),
-    table: TableId,
-    key: &str,
-) -> SyncResult<bool> {
-    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT writer_id, seq FROM sync_row_claims
-         WHERE table_id = ? AND row_key = ? AND space_id = ?",
-    )
-    .bind(table_param(table))
-    .bind(key)
-    .bind(space.as_bytes().as_slice())
-    .fetch_all(&mut *conn)
-    .await?;
-    saw_any(&rows, writer, context)
-}
-
-/// Whether one of the stored creations came from `writer` or is covered by `context`.
-fn saw_any(
-    creations: &[(Vec<u8>, i64)],
-    writer: WriterId,
-    context: &VersionVector,
-) -> SyncResult<bool> {
-    for (creator, seq) in creations {
-        let (creator, seq) = (writer_id(creator)?, seq_param(*seq)?);
-        if creator == writer || context.covers(&creator, seq) {
+    for (collider, seq) in rows {
+        let (collider, seq) = (writer_id(&collider)?, seq_param(seq)?);
+        if collider == writer || context.covers(&collider, seq) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Whether the planned walk of `row` passes a row other than itself that an operation of
-/// `space` by `writer` with causal `context` saw its space collide on, or that it collided on
-/// itself, as `collided` lists.
-pub(crate) async fn walks_through_collision(
+/// Whether the planned walk of `row` passes a row other than itself that `op` saw its space
+/// collide on.
+async fn walks_through_collision(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    (space, writer, context): (SpaceId, WriterId, &VersionVector),
-    collided: &BTreeSet<(TableId, &str)>,
+    op: &Operation<'_>,
+    unknown: &Unknown<'_>,
     overlay: &Overlay,
     row: (TableId, &str),
 ) -> SyncResult<bool> {
     let path = scope::planned_path(engine, conn, overlay, row.0, row.1).await?;
     for (table, key) in path.iter().skip(1) {
-        if collided.contains(&(*table, key.as_str()))
-            || saw_collision(conn, space, writer, context, *table, key).await?
-        {
+        if covers_collision(conn, op, unknown, *table, key).await? {
             return Ok(true);
         }
     }

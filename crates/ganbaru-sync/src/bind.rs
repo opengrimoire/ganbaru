@@ -41,10 +41,7 @@ use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
-use crate::{
-    Engine, SpaceContext, apply, collision, enforce, exclusion, materialize, reseal, scope, seal,
-    sql,
-};
+use crate::{Engine, SpaceContext, apply, enforce, exclusion, materialize, reseal, seal, sql};
 
 /// Most spaces on the walk from a space to the personal space, the personal space excluded.
 /// A log whose space is this deep binds nothing more.
@@ -626,13 +623,6 @@ impl Bound {
             .iter()
             .all(|(other, seq)| *other == writer || context.covers(other, *seq))
     }
-
-    /// Whether the writer of `op` had settled the bind when it sealed.
-    fn seen_by(&self, op: &Operation<'_>) -> bool {
-        self.outcome == Outcome::Applied
-            && op.revision >= self.revision
-            && self.covered_by(op.writer, op.context)
-    }
 }
 
 /// The binds the log of `space` records, by revision.
@@ -737,16 +727,11 @@ pub(crate) struct Operation<'a> {
 /// How a bind sorts the changes of an operation of the log's space.
 #[derive(Debug, Default)]
 pub(crate) struct Classes<'a> {
-    /// Changes past their writer's cutoff to rows a bind moves, which never apply, with the
-    /// space the bind moves the row into, when the row tells.
-    pub(crate) skipped: BTreeMap<(TableId, &'a str), Option<SpaceId>>,
+    /// Changes past their writer's cutoff to rows a bind moves, which never apply.
+    pub(crate) skipped: BTreeSet<(TableId, &'a str)>,
     /// Changes through their writer's cutoff to rows a bind moves, which apply as base changes
-    /// and need not resolve into the operation's space, with the space the bind moves the row
-    /// into.
-    pub(crate) based: BTreeMap<(TableId, &'a str), SpaceId>,
-    /// Changes past their writer's cutoff that meet a key collision, see
-    /// [`crate::apply::saw_collision`].
-    pub(crate) collided: BTreeSet<(TableId, &'a str)>,
+    /// and need not resolve into the operation's space.
+    pub(crate) based: BTreeSet<(TableId, &'a str)>,
 }
 
 /// Sorts the changes of `op` that touch rows a bind of its space moves: rows whose recorded home
@@ -757,11 +742,9 @@ pub(crate) struct Classes<'a> {
 /// settled bind although its writer had settled that bind too: it knew the bind's revision and
 /// had applied every operation through the cutoffs, so its own seal would have written the row
 /// into the bound space. That holds the operation as invalid, on every replica alike, since the
-/// verdict reads only the operation. A key collision past the cutoff is recorded and skipped: a
-/// create of a key another space holds, or a change of it whose writer saw that collision; a
-/// create that competes with a creation of the bound space because its writer, which did not see
-/// the bind, places the row anywhere but in that space; and a change whose walk passes a row the
-/// operation's space collided on.
+/// verdict reads only the operation. A key collision past the cutoff (a create of a key another
+/// space holds, or a change of it whose writer saw that collision) is left to containment,
+/// which records and skips it.
 pub(crate) async fn classify<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -778,20 +761,15 @@ pub(crate) async fn classify<'a>(
     if binds.is_empty() {
         return Ok(Some(classes));
     }
-    let sealed = (op.space, op.writer, op.context);
     let overlay = Overlay::from_changes(op.changes);
     let mut resolver = Resolver::new();
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
+    let mut collided: BTreeSet<(TableId, &str)> = BTreeSet::new();
     for change in op.changes {
         let key = (change.table, change.row.as_str());
         let recorded = merge::row_home(conn, change.table, key.1).await?;
         let mut bound = recorded.and_then(|home| binds.get(&home));
         let mut unknown = false;
-        let moved = if change.action == ChangeAction::Create {
-            collision::moved(conn, op.space, key.0, key.1).await?
-        } else {
-            None
-        };
         if bound.is_none() && recorded.is_none_or(|home| home == op.space) {
             match resolver
                 .resolve_planned(engine, conn, &overlay, change.table, key.1)
@@ -810,122 +788,45 @@ pub(crate) async fn classify<'a>(
         }
         match bound {
             Some(bound) if op.seq <= bound.cutoff(op.writer) => {
-                classes.based.insert(key, bound.child);
+                classes.based.insert(key);
             }
-            Some(bound) if bound.seen_by(op) => {
+            Some(bound)
+                if bound.outcome == Outcome::Applied
+                    && op.revision >= bound.revision
+                    && bound.covered_by(op.writer, op.context) =>
+            {
                 // A writer that saw the bind and creates a key the bound space holds makes a
                 // key collision, as does its later change of that key once it saw the
-                // collision. Both are skipped, so a creation can never stop a writer of the
-                // operation's space. A fresh root never lived in the log's
+                // collision. Containment records and skips them, so a creation can never stop
+                // a writer of the operation's space. A fresh root never lived in the log's
                 // space, and a replica outside the bound space holds no row of it, so a writer
                 // that saw its bind and changes it is held on every replica alike.
                 let fresh_root = bound.fresh
                     && bound.root.key.as_str() == key.1
                     && root_table(engine, bound.root.kind) == Some(key.0);
                 let collides = !fresh_root
-                    && (recorded.is_some_and(|home| home != op.space)
-                        && (change.action == ChangeAction::Create
-                            || classes.collided.contains(&key)
-                            || apply::saw_claim(conn, sealed, key.0, key.1).await?)
-                        || apply::walks_through_collision(
-                            engine,
-                            conn,
-                            sealed,
-                            &classes.collided,
-                            &overlay,
-                            key,
+                    && recorded.is_some_and(|home| home != op.space)
+                    && (change.action == ChangeAction::Create
+                        || collided.contains(&key)
+                        || apply::saw_collision(
+                            conn, op.space, op.writer, op.context, key.0, key.1,
                         )
                         .await?);
                 if !collides {
                     return Ok(None);
                 }
-                classes.collided.insert(key);
+                collided.insert(key);
             }
-            Some(_) if classes.collided.contains(&key) => {}
-            Some(bound) => {
-                // A row the bound space created, which a writer that did not see the bind
-                // creates outside the bound root, was never moved: the two creations compete
-                // for the key, and a replica that met this one first holds it in the log's
-                // space. So is a row below one the operation's space collided on.
-                let mut to = Some(bound.child);
-                let mut competes = false;
-                if recorded == Some(bound.child) && moved.is_none() {
-                    if change.action == ChangeAction::Create {
-                        match resolver
-                            .resolve_planned(engine, conn, &overlay, key.0, key.1)
-                            .await?
-                        {
-                            Home::Space(space) | Home::Pending(space) => {
-                                competes = space != bound.child;
-                            }
-                            Home::Unresolved(Unresolved::Missing) => {
-                                to = skipped_into(engine, conn, op.space, &overlay, &classes, key)
-                                    .await?;
-                            }
-                            Home::Personal | Home::Unresolved(_) => competes = true,
-                        }
-                    } else {
-                        competes = apply::saw_collision(
-                            conn, op.space, op.writer, op.context, key.0, key.1,
-                        )
-                        .await?;
-                    }
-                }
-                if competes
-                    || apply::walks_through_collision(
-                        engine,
-                        conn,
-                        sealed,
-                        &classes.collided,
-                        &overlay,
-                        key,
-                    )
-                    .await?
-                {
-                    classes.collided.insert(key);
-                } else {
-                    classes.skipped.insert(key, to);
-                }
-            }
-            // A bind moved the row out of the space and a removal then dropped it, so this
-            // replica skips what one that has not met the removal skips.
-            None if recorded.is_none_or(|home| home == op.space)
-                && moved.and_then(|to| binds.get(&to)).is_some_and(|bound| {
-                    op.seq > bound.cutoff(op.writer) && !bound.seen_by(op)
-                }) =>
-            {
-                classes.skipped.insert(key, moved);
+            Some(_) => {
+                classes.skipped.insert(key);
             }
             None if unknown && binds.values().any(|bound| op.seq > bound.cutoff(op.writer)) => {
-                let to = skipped_into(engine, conn, op.space, &overlay, &classes, key).await?;
-                classes.skipped.insert(key, to);
+                classes.skipped.insert(key);
             }
             None => {}
         }
     }
     Ok(Some(classes))
-}
-
-/// The space a bind of `space` moves a row into whose walk meets one a bind skipped: where the
-/// first row of the walk goes that the binds moved or skipped.
-async fn skipped_into(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    overlay: &Overlay,
-    classes: &Classes<'_>,
-    row: (TableId, &str),
-) -> SyncResult<Option<SpaceId>> {
-    for (table, key) in scope::planned_path(engine, conn, overlay, row.0, row.1).await? {
-        let to = match classes.skipped.get(&(table, key.as_str())) {
-            Some(to) => *to,
-            None => collision::leaves_for(conn, space, table, &key).await?,
-        };
-        if to.is_some() {
-            return Ok(to);
-        }
-    }
-    Ok(None)
 }
 
 /// Settles every pending bind of `ctx.space` that holds its scope and whose cutoffs the replica
@@ -1051,7 +952,6 @@ async fn settle_one(
         .await?;
     if valid {
         rehome(engine, conn, ctx, batch, bound).await?;
-        record_excluded_moves(engine, conn, ctx.space, bound, true).await?;
         // The scope is active now, so the rows the device held back resolve into the bound
         // space and seal there.
         sqlx::query("DELETE FROM sync_held_roots WHERE scope_kind = ? AND root_key = ?")
@@ -1061,12 +961,7 @@ async fn settle_one(
             .await?;
     }
     refresh_scopes(conn).await?;
-    replay(engine, conn, ctx, batch, &rolled_back, now_ms).await?;
-    // What the rollback and the moves changed may have settled a claim this batch reported.
-    for (table, key) in batch.outranked.clone() {
-        batch.compare_claims(conn, (table, &key)).await?;
-    }
-    Ok(())
+    replay(engine, conn, ctx, batch, &rolled_back, now_ms).await
 }
 
 /// Moves every applied row change operation of `ctx.space` past its writer's cutoff of `bound`
@@ -1165,130 +1060,14 @@ async fn rehome(
             .bind(&key)
             .execute(&mut *conn)
             .await?;
-        collision::record_row_move(conn, ctx.space, (table, &key), bound.child).await?;
-        batch.compare_claims(conn, (table, &key)).await?;
         batch.dirty.insert((table, key));
     }
     Ok(())
 }
 
-/// Records what the settled binds of `space` move of the operation `(writer, seq)`, which a
-/// removal excludes as this replica stores it, see [`record_excluded_moves`].
-pub(crate) async fn record_stored_moves(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    writer: WriterId,
-    seq: Seq,
-) -> SyncResult<()> {
-    for bound in binds(conn, space).await? {
-        if bound.outcome == Outcome::Applied && seq <= bound.cutoff(writer) {
-            record_excluded_moves(engine, conn, space, &bound, false).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Records as moved by `bound` the rows that only operations a removal excludes created through
-/// its cutoffs, so a removal this replica met before the bind settled leaves the same record as
-/// one it meets later. The rows the excluded operations change are placed by what they and, as
-/// the bind settles, the applied ones wrote, the later write winning. Once it settled the
-/// recorded homes place them, so storing an excluded operation reads no applied ones again.
-async fn record_excluded_moves(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    space: SpaceId,
-    bound: &Bound,
-    settling: bool,
-) -> SyncResult<()> {
-    let rows: Vec<(Vec<u8>, i64, Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT writer_id, seq, envelope, excluded_revision IS NOT NULL FROM sync_ops
-         WHERE space_id = ?1 AND kind = ?2 AND length(envelope) > 0
-            AND ((?3 AND state = 'applied') OR excluded_revision IS NOT NULL)
-            AND EXISTS (
-                SELECT 1 FROM sync_ops
-                WHERE space_id = ?1 AND kind = ?2 AND excluded_revision IS NOT NULL
-            )
-         ORDER BY clock, writer_id, seq",
-    )
-    .bind(space.as_bytes().as_slice())
-    .bind(i64::from(OperationKind::Changes.as_u8()))
-    .bind(settling)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut created: Vec<(WriterId, Seq, TableId, String)> = Vec::new();
-    let mut written: BTreeMap<(TableId, String), Change> = BTreeMap::new();
-    let mut touched: BTreeSet<(TableId, String)> = BTreeSet::new();
-    for (writer, seq, bytes, excluded) in rows {
-        let writer = log::writer_id(&writer)?;
-        let seq = stored_u64(seq, "operation sequence")?;
-        if seq > bound.cutoff(writer) {
-            continue;
-        }
-        // Nothing has judged an excluded operation, so one that does not decode moves nothing.
-        let Some(Content::Changes(carried)) = Envelope::decode(&bytes)
-            .ok()
-            .and_then(|envelope| envelope.operation().ok())
-            .map(|operation| operation.content)
-        else {
-            continue;
-        };
-        for change in carried {
-            if engine.manifest().table(change.table).is_none()
-                || change.action == ChangeAction::Tombstone
-            {
-                continue;
-            }
-            let key = (change.table, change.row.as_str().to_string());
-            if excluded {
-                touched.insert(key.clone());
-                if change.action == ChangeAction::Create {
-                    created.push((writer, seq, key.0, key.1.clone()));
-                }
-            }
-            match written.get_mut(&key) {
-                Some(row) => {
-                    if change.action == ChangeAction::Create {
-                        row.action = ChangeAction::Create;
-                    }
-                    for group in change.groups {
-                        row.groups.retain(|kept| kept.group != group.group);
-                        row.groups.push(group);
-                    }
-                }
-                None => {
-                    written.insert(key, change);
-                }
-            }
-        }
-    }
-    written.retain(|key, _| touched.contains(key));
-    let overlay = Overlay::from_changes(written.values());
-    let mut resolver = Resolver::new();
-    for (writer, seq, table, key) in created {
-        let recorded = merge::row_home(conn, table, &key).await?;
-        let moves = match recorded {
-            Some(home) if home == bound.child => true,
-            Some(home) if home != space => false,
-            _ => {
-                resolver
-                    .resolve_planned(engine, conn, &overlay, table, &key)
-                    .await?
-                    == Home::Space(bound.child)
-            }
-        };
-        if moves {
-            let creation = (writer, seq);
-            collision::record_move(conn, space, (table, &key), creation, bound.child).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Applies the rolled back operations again, in order, against the settled homes, deciding each
-/// one as a replica that meets it after the bind does (see [`apply::admit`]). What the bind
-/// skips of a local writer is captured again. An operation that is not admitted is held as
-/// invalid or waits, and its writer's later rolled back operations wait behind it.
+/// Applies the rolled back operations again, in order, against the settled homes. A local
+/// writer's skipped changes are captured again. An operation [`classify`] holds is held as
+/// invalid, and its writer's later rolled back operations wait behind it.
 async fn replay(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -1301,7 +1080,6 @@ async fn replay(
         return Ok(());
     }
     let retention = exclusion::Retention::load(conn, ctx.space).await?;
-    let excluding = exclusion::excluding(conn, ctx.space).await?;
     let local = local_writers(conn, ctx.space).await?;
     let mut stopped: BTreeSet<WriterId> = BTreeSet::new();
     let mut recaptures: BTreeMap<(TableId, String), GroupMask> = BTreeMap::new();
@@ -1327,12 +1105,7 @@ async fn replay(
             return Err(corrupt("a rolled back operation carries no row changes"));
         };
         let context = log::decode_context(&context)?.unwrap_or_default();
-        if !exclusion::ready(&batch.applied, &context, &excluding) {
-            stop_below(conn, ctx, batch, op).await?;
-            stopped.insert(op.writer);
-            continue;
-        }
-        let sealed = Operation {
+        let sorted = Operation {
             space: ctx.space,
             writer: op.writer,
             seq: op.seq,
@@ -1340,43 +1113,40 @@ async fn replay(
             context: &context,
             changes,
         };
-        let device = log::writer(conn, ctx.space, op.writer)
-            .await?
-            .ok_or_else(|| corrupt("a rolled back operation of an unknown writer"))?
-            .device_id;
-        let admitted = match apply::admit(engine, conn, &sealed, &device, &excluding).await? {
-            apply::Admission::Admitted(admitted) => admitted,
-            apply::Admission::Held => {
-                hold_invalid(conn, ctx, batch, op).await?;
-                stopped.insert(op.writer);
-                continue;
-            }
-            apply::Admission::Waiting => {
-                stop_below(conn, ctx, batch, op).await?;
-                stopped.insert(op.writer);
-                continue;
-            }
+        let Some(classes) = classify(engine, conn, &sorted, false).await? else {
+            hold_invalid(conn, ctx, batch, op).await?;
+            stopped.insert(op.writer);
+            continue;
         };
-        if local.contains(&op.writer) {
-            for change in changes {
-                if admitted.leaves(change) {
+        for change in changes {
+            let key = (change.table, change.row.as_str());
+            if classes.skipped.contains(&key) {
+                if local.contains(&op.writer) {
                     let mask = recaptures
                         .entry((change.table, change.row.as_str().to_string()))
                         .or_insert(GroupMask(0));
                     *mask = GroupMask(mask.0 | change.mask().0);
                 }
+                continue;
             }
+            let table = engine
+                .manifest()
+                .table(change.table)
+                .ok_or_else(|| corrupt("change of an unknown table reached a bind"))?;
+            merge::apply_change(
+                engine,
+                conn,
+                batch,
+                op.writer,
+                op.seq,
+                operation.header.clock,
+                &context,
+                table,
+                change,
+                retention.retains(op.writer, op.seq),
+            )
+            .await?;
         }
-        apply::apply_changes(
-            engine,
-            conn,
-            batch,
-            &sealed,
-            operation.header.clock,
-            &admitted,
-            retention.retains(op.writer, op.seq),
-        )
-        .await?;
         let (state, _) = op_state::target(OpState::Waiting, OpMove::Apply)?.columns();
         let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE sync_ops SET state = ? WHERE space_id = ? AND writer_id = ? AND seq = ? AND {}",
@@ -1400,8 +1170,9 @@ async fn replay(
     Ok(())
 }
 
-/// Holds a rolled back operation as invalid, so its writer's later operations wait behind it as
-/// they would on a replica that met it after the bind.
+/// Holds a rolled back operation as invalid and lowers its writer's applied sequence below it,
+/// so its writer's later operations wait behind it as they would on a replica that met it after
+/// the bind.
 async fn hold_invalid(
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
@@ -1423,17 +1194,6 @@ async fn hold_invalid(
     .await?
     .rows_affected();
     op_state::expect_one(affected, OpMove::HoldInvalid)?;
-    stop_below(conn, ctx, batch, op).await
-}
-
-/// Lowers the applied sequence of a rolled back operation's writer below the operation, which
-/// did not apply again, so its writer's later operations wait behind it.
-async fn stop_below(
-    conn: &mut SqliteConnection,
-    ctx: &SpaceContext,
-    batch: &mut Batch,
-    op: &RolledBack,
-) -> SyncResult<()> {
     let below = op.seq - 1;
     batch.applied.set(op.writer, below);
     sqlx::query(

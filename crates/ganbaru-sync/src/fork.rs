@@ -755,7 +755,6 @@ pub(crate) async fn drop_branch(
     applied: Seq,
 ) -> SyncResult<()> {
     let stored = keep.max(1);
-    crate::collision::forget(conn, writer, keep).await?;
     sqlx::query("DELETE FROM sync_ops WHERE space_id = ? AND writer_id = ? AND seq > ?")
         .bind(space.as_bytes().as_slice())
         .bind(writer.as_bytes().as_slice())

@@ -1,7 +1,7 @@
 import { notesErrorDetail } from "$lib/notes/failure";
 import { appendNotesBlockChildren, trashNotesBlock, updateNotesBlock } from "$lib/api/notes";
 import { isNotesEditConflict } from "$lib/api/notes/mutation";
-import { recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
+import { mergeNotesBlockText, recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
 import { applyBlockUpdate, blockUpdateFromBlock } from "$lib/notes/blocks/factory";
 import { rebaseNotesBlockEdit } from "$lib/notes/editor/block-rebase";
 import { NotesHeldEditError } from "./held-edit-notice.svelte";
@@ -45,6 +45,8 @@ export interface NotesBlockPersistenceContext {
    * on the canonical content instead of being abandoned.
    */
   readCanonicalBlock?: (blockId: string, pageId: string | null) => Promise<NotesBlock | null>;
+  /** Whether an input composition is open in the block, whose end writes text from before any merge made meanwhile. */
+  isComposing?: (blockId: string) => boolean;
   /** The page the editor shows now; a held edit keeps the page it was made on. */
   currentPageId?: () => string | null;
   /** Called when a block edit is held or its held text changes, and with `null` once the user's choice settles it. */
@@ -55,6 +57,10 @@ export interface NotesBlockPersistenceContext {
 }
 
 export interface NotesBlockPersistence {
+  /** A mark of the content the editor holds now, for {@link NotesBlockPersistence.mergedSince}. */
+  captureToken: () => number;
+  /** Whether a merge changed a block after `token` was taken, so content captured with it may not be written. */
+  mergedSince: (blockId: string, token: number) => boolean;
   readCanonicalRevision: (blockId: string) => string | undefined;
   acknowledgeCanonicalBlocks: (blocks: readonly NotesBlock[]) => void;
   retryEditorMutations: () => Promise<void>;
@@ -84,6 +90,12 @@ interface ScheduledTimer {
   scheduled: NotesScheduledBlockSave;
 }
 
+/** The unsaved blocks a structural edit captured when it was queued, with their edit revision and last queued save. */
+type QueuedCapture = Map<string, { revision: number; update: NotesBlockUpdate | undefined }>;
+
+/** Times a refused save is replayed on content that keeps changing before it is held for the user. */
+const MAX_REPLAY_ATTEMPTS = 3;
+
 /**
  * Create debounced block persistence helpers for the Notes store. Each block's save lifecycle and the write queue
  * are explicit states moved only by the transitions in `block-save-state.ts`; this module runs their effects
@@ -95,8 +107,15 @@ export function createNotesBlockPersistence(
   /** Unsaved blocks by ID; a block without an entry is clean. */
   const blockStates = new Map<string, NotesBlockSaveState>();
   const timers = new Map<string, ScheduledTimer>();
-  /** The latest queued save of each block, so a flush without a scheduled save waits for it. */
-  const saveChains = new Map<string, Promise<void>>();
+  /** The latest queued save of each block and its text, so a flush without a scheduled save waits for it. */
+  const saveChains = new Map<string, { save: Promise<void>; update: NotesBlockUpdate }>();
+  /**
+   * The edit sequence number of each block's last merge, kept whatever phase the block is in until the page's writes
+   * are discarded. Nothing captured before it may be written on a revision that merge produced.
+   */
+  const mergeCutoffs = new Map<string, number>();
+  /** The unsaved blocks each queued structural edit captured, in queue order. */
+  const queuedCaptures = new Set<QueuedCapture>();
   const canonicalRevisions = new Map<string, string>();
   const canonicalContentRevisions = new Map<string, string>();
   let editSequence = 0;
@@ -112,6 +131,12 @@ export function createNotesBlockPersistence(
   function revisionOf(blockId: string): number {
     const state = readState(blockId);
     return state.phase === "clean" ? 0 : state.revision;
+  }
+
+  /** The edit revision of a save queued now. A clean block's text is as new as its last merge, if it had one. */
+  function captureRevision(blockId: string): number {
+    const state = readState(blockId);
+    return state.phase === "clean" ? editSequence : state.revision;
   }
 
   /** Move one block through its save lifecycle and run the effects the move implies. */
@@ -166,6 +191,8 @@ export function createNotesBlockPersistence(
 
   function markBlockLocallyChanged(blockId: string): void {
     const block = readState(blockId).phase === "clean" ? context.readBlock(blockId) : undefined;
+    // Kept for a save that runs after a structural edit took the block out of the tree, so it is still checked.
+    if (block?.content_revision) canonicalContentRevisions.set(blockId, block.content_revision);
     dispatch(blockId, { type: "edited", base: block ? blockUpdateFromBlock(block) : null, revision: ++editSequence });
   }
 
@@ -180,13 +207,26 @@ export function createNotesBlockPersistence(
     context.replaceBlock(applyBlockUpdate(block, update));
   }
 
-  async function saveBlockNow(blockId: string, update: NotesBlockUpdate, revision = revisionOf(blockId)): Promise<void> {
+  async function saveBlockNow(
+    blockId: string,
+    queuedUpdate: NotesBlockUpdate,
+    queuedRevision = captureRevision(blockId),
+  ): Promise<void> {
     const saveGeneration = queue.generation;
     const pageId = context.currentPageId?.() ?? null;
     const save = enqueue(async () => {
       await context.beforeSave(blockId);
       const state = readState(blockId);
       if (saveGeneration !== queue.generation || state.phase === "held") return;
+      let sent: NotesScheduledBlockSave = { update: queuedUpdate, revision: queuedRevision };
+      if (queuedRevision < (mergeCutoffs.get(blockId) ?? 0)) {
+        // A merge superseded this save. Its typing is saved, or waits in the scheduled save that a flush expects sent now.
+        if (state.phase !== "dirty" || !state.scheduled) return;
+        sent = state.scheduled;
+        dispatch(blockId, { type: "flushed" });
+        saveChains.set(blockId, { save, update: sent.update });
+      }
+      const { update, revision } = sent;
       const base = state.phase === "dirty" ? state.base : null;
       let saved: NotesBlock;
       let rebased = false;
@@ -198,14 +238,20 @@ export function createNotesBlockPersistence(
           if (isNotesEditConflict(error)) dispatch(blockId, { type: "abandoned" });
           throw error;
         }
-        const replayed = await replayRefusedSave(blockId, pageId, base, update, readCanonicalBlock);
+        const replayed = await replayRefusedSave(blockId, pageId, base, update, readCanonicalBlock, saveGeneration);
         if (!replayed) return;
         saved = replayed;
         rebased = true;
       }
       if (saveGeneration !== queue.generation) return;
       acknowledgeCanonicalBlocks([saved]);
+      if (rebased) markMerged(blockId);
       context.reconcileCanonicalBlocks?.([saved]);
+      if (rebased && isCaptured(blockId)) {
+        holdConflict({ blockId, pageId, kind: "text", mine: update, theirs: saved });
+        refreshRevisions(blockId, saved);
+        return;
+      }
       const current = readState(blockId);
       const latest = current.phase === "clean" || (current.phase === "dirty" && current.revision === revision);
       dispatch(blockId, { type: "saved", revision, saved: blockUpdateFromBlock(saved) });
@@ -213,23 +259,46 @@ export function createNotesBlockPersistence(
         if (context.readBlock(blockId)) context.replaceBlock(saved);
         return;
       }
-      const block = context.readBlock(blockId);
-      if (!block) return;
-      const revisions = { edit_revision: saved.edit_revision, content_revision: saved.content_revision };
-      context.replaceBlock({ ...block, ...revisions });
-      if (rebased) replayLaterTyping(blockId, pageId, update, block, saved);
+      refreshRevisions(blockId, saved);
+      if (rebased) await replayLaterTyping(blockId, pageId, update, saved, saveGeneration);
     });
-    saveChains.set(blockId, save);
+    saveChains.set(blockId, { save, update: queuedUpdate });
     try {
       await save;
     } finally {
-      if (saveChains.get(blockId) === save) saveChains.delete(blockId);
+      if (saveChains.get(blockId)?.save === save) saveChains.delete(blockId);
+    }
+  }
+
+  /** Give the local block the revisions of its saved content, keeping the local text. */
+  function refreshRevisions(blockId: string, saved: NotesBlock): void {
+    const block = context.readBlock(blockId);
+    if (!block) return;
+    const revisions = { edit_revision: saved.edit_revision, content_revision: saved.content_revision };
+    context.replaceBlock({ ...block, ...revisions });
+  }
+
+  /**
+   * Merges block text both sides changed. A failed merge counts as an abstained one, so the edit is held for the
+   * user and nothing is lost.
+   */
+  async function mergeText(
+    base: Record<string, unknown>,
+    local: Record<string, unknown>,
+    canonical: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return await mergeNotesBlockText(base, local, canonical);
+    } catch (error) {
+      console.warn("Notes block text merge failed:", error);
+      return null;
     }
   }
 
   /**
-   * Replays a save refused because the block's canonical content changed meanwhile. Returns the saved block, or
-   * `null` when the edit is held for the user because both sides changed the text or the block was removed.
+   * Replays a save refused because the block's canonical content changed meanwhile, again from the new content when
+   * it changes during the replay. Returns the saved block, or `null` when the edit is held for the user because the
+   * texts do not merge, the block was removed, or its content kept changing, or when the page's writes were discarded.
    */
   async function replayRefusedSave(
     blockId: string,
@@ -237,47 +306,126 @@ export function createNotesBlockPersistence(
     base: NotesBlockUpdate | null,
     update: NotesBlockUpdate,
     readCanonicalBlock: (blockId: string, pageId: string | null) => Promise<NotesBlock | null>,
+    saveGeneration: number,
   ): Promise<NotesBlock | null> {
-    const canonical = await readCanonicalBlock(blockId, pageId);
-    const result = rebaseNotesBlockEdit(base ?? undefined, update, canonical ? blockUpdateFromBlock(canonical) : null);
-    if (result.kind === "rebased" && canonical) {
-      try {
-        return await updateNotesBlock(blockId, result.update, canonical.content_revision);
-      } catch (error) {
-        if (isNotesEditConflict(error)) dispatch(blockId, { type: "abandoned" });
-        throw error;
+    for (let attempt = 1; ; attempt += 1) {
+      const canonical = await readCanonicalBlock(blockId, pageId);
+      const result = await rebaseNotesBlockEdit(
+        base ?? undefined,
+        update,
+        canonical ? blockUpdateFromBlock(canonical) : null,
+        mergeText,
+      );
+      if (saveGeneration !== queue.generation) return null;
+      if (canonical && result.kind === "rebased" && !isCaptured(blockId)) {
+        try {
+          return await updateNotesBlock(blockId, result.update, canonical.content_revision);
+        } catch (error) {
+          if (!isNotesEditConflict(error)) throw error;
+          if (saveGeneration !== queue.generation) return null;
+          if (attempt < MAX_REPLAY_ATTEMPTS) continue;
+        }
       }
+      holdConflict({ blockId, pageId, kind: canonical ? "text" : "removed", mine: update, theirs: canonical });
+      return null;
     }
-    holdConflict({ blockId, pageId, kind: canonical ? "text" : "removed", mine: update, theirs: canonical });
-    return null;
   }
 
-  /** Holds a block edit for the user to choose, keeping typing scheduled after the refused save as the held text. */
+  /**
+   * Holds a block edit for the user to choose, keeping typing scheduled after the refused save as the held text, or
+   * else the typing a queued structural edit captured.
+   */
   function holdConflict(conflict: NotesBlockEditConflict): void {
     const state = readState(conflict.blockId);
-    const later = state.phase === "dirty" ? state.scheduled?.update : undefined;
-    dispatch(conflict.blockId, { type: "held", conflict: later ? { ...conflict, mine: later } : conflict });
+    const scheduled = state.phase === "dirty" ? state.scheduled?.update : undefined;
+    const mine = scheduled ?? capturedUpdate(conflict.blockId) ?? conflict.mine;
+    dispatch(conflict.blockId, { type: "held", conflict: { ...conflict, mine } });
+  }
+
+  /** Holds the typing of a block missing from the tree, unless the block has no save waiting. */
+  function holdLaterTyping(conflict: NotesBlockEditConflict): void {
+    const { blockId } = conflict;
+    const state = readState(blockId);
+    if (state.phase !== "dirty") return;
+    const mine = state.scheduled?.update ?? saveChains.get(blockId)?.update ?? conflict.mine;
+    if (mine === conflict.mine && !isCaptured(blockId)) {
+      dispatch(blockId, { type: "abandoned" });
+      return;
+    }
+    dispatch(blockId, { type: "held", conflict: { ...conflict, mine: capturedUpdate(blockId) ?? mine } });
+  }
+
+  /** The typing of a block that the earliest queued structural edit captured. */
+  function capturedUpdate(blockId: string): NotesBlockUpdate | undefined {
+    for (const captured of queuedCaptures) {
+      const update = captured.get(blockId)?.update;
+      if (update) return update;
+    }
+    return undefined;
+  }
+
+  /** Whether a queued structural edit or an input composition holds the block's text from before a merge. */
+  function isCaptured(blockId: string): boolean {
+    if (context.isComposing?.(blockId)) return true;
+    return [...queuedCaptures].some((captured) => captured.has(blockId));
+  }
+
+  /** Record that a merge produced the block's canonical revision, so nothing captured earlier may be written on it. */
+  function markMerged(blockId: string): void {
+    mergeCutoffs.set(blockId, ++editSequence);
+  }
+
+  function captureToken(): number {
+    return editSequence;
+  }
+
+  function mergedSince(blockId: string, token: number): boolean {
+    const cutoff = mergeCutoffs.get(blockId);
+    return cutoff !== undefined && (token < cutoff || readState(blockId).phase === "held");
   }
 
   /**
    * Carries typing made while a replayed save was in flight onto the merged content it saved, so the next save keeps
-   * the canonical changes the replay took. Typing that clashes with what the replay took is held for the user.
+   * the canonical changes the replay took. Typing that clashes with what the replay took is held for the user, and
+   * typing made during the merge is merged again from the newest content.
    */
-  function replayLaterTyping(
+  async function replayLaterTyping(
     blockId: string,
     pageId: string | null,
     sent: NotesBlockUpdate,
-    current: NotesBlock,
     saved: NotesBlock,
-  ): void {
-    const later = blockUpdateFromBlock(current);
-    const result = rebaseNotesBlockEdit(sent, later, blockUpdateFromBlock(saved));
-    if (result.kind !== "rebased") {
-      holdConflict({ blockId, pageId, kind: "text", mine: later, theirs: saved });
+    saveGeneration: number,
+  ): Promise<void> {
+    for (;;) {
+      const current = context.readBlock(blockId);
+      if (!current) {
+        // The block left the tree meanwhile, so its later typing has no text to merge with.
+        markMerged(blockId);
+        holdLaterTyping({ blockId, pageId, kind: "text", mine: sent, theirs: saved });
+        return;
+      }
+      const revision = revisionOf(blockId);
+      const later = blockUpdateFromBlock(current);
+      const result = await rebaseNotesBlockEdit(sent, later, blockUpdateFromBlock(saved), mergeText);
+      if (saveGeneration !== queue.generation || readState(blockId).phase !== "dirty") return;
+      if (isCaptured(blockId)) {
+        markMerged(blockId);
+        holdConflict({ blockId, pageId, kind: "text", mine: sent, theirs: saved });
+        return;
+      }
+      if (revisionOf(blockId) !== revision) continue;
+      if (result.kind !== "rebased") {
+        holdConflict({ blockId, pageId, kind: "text", mine: later, theirs: saved });
+        return;
+      }
+      markMerged(blockId);
+      dispatch(blockId, { type: "replayed", update: result.update, revision: ++editSequence });
+      const latest = context.readBlock(blockId);
+      if (!latest) return;
+      const revisions = { edit_revision: saved.edit_revision, content_revision: saved.content_revision };
+      context.replaceBlock(applyBlockUpdate({ ...latest, ...revisions }, result.update));
       return;
     }
-    context.replaceBlock(applyBlockUpdate({ ...current, edit_revision: saved.edit_revision, content_revision: saved.content_revision }, result.update));
-    scheduleBlockSave(blockId, result.update);
   }
 
   function readBlockConflict(blockId: string): NotesBlockEditConflict | undefined {
@@ -338,13 +486,13 @@ export function createNotesBlockPersistence(
       dispatch(blockId, { type: "settled" });
       acknowledgeCanonicalBlocks([saved]);
       context.reconcileCanonicalBlocks?.([saved]);
-      if (context.readBlock(blockId)) context.replaceBlock(saved);
-      if (!canonical) context.onCanonicalChanged?.();
+      if (local) context.replaceBlock(saved);
+      if (!canonical || !local) context.onCanonicalChanged?.();
     });
   }
 
   function scheduleBlockSave(blockId: string, update: NotesBlockUpdate): void {
-    dispatch(blockId, { type: "scheduled", update, revision: revisionOf(blockId) });
+    dispatch(blockId, { type: "scheduled", update, revision: captureRevision(blockId) });
   }
 
   /** Sends a block's scheduled save to the write queue, or returns `null` when none is scheduled. */
@@ -359,7 +507,7 @@ export function createNotesBlockPersistence(
   async function flushBlockSave(blockId: string): Promise<void> {
     const flushed = flushScheduledSave(blockId);
     if (flushed) return flushed;
-    await saveChains.get(blockId);
+    await saveChains.get(blockId)?.save;
   }
 
   /** Serializes content, structural edits, and history writes in input order. */
@@ -453,6 +601,8 @@ export function createNotesBlockPersistence(
     canonicalRevisions.clear();
     canonicalContentRevisions.clear();
     saveChains.clear();
+    mergeCutoffs.clear();
+    queuedCaptures.clear();
     mutationChain = Promise.resolve();
     dispatchQueue({ type: "discarded" });
   }
@@ -460,21 +610,52 @@ export function createNotesBlockPersistence(
   /** Captures pending typing before a structural edit enters the same write queue. */
   function enqueueEditorMutation(mutation: () => Promise<void>): Promise<void> {
     void flushPendingBlockSaves().catch(() => undefined);
-    const captured = [...blockStates]
-      .filter(([, state]) => state.phase === "dirty")
-      .map(([blockId]) => [blockId, revisionOf(blockId)] as const);
+    const captured: QueuedCapture = new Map();
+    for (const [blockId, state] of blockStates) {
+      if (state.phase !== "dirty") continue;
+      captured.set(blockId, { revision: state.revision, update: saveChains.get(blockId)?.update });
+    }
+    queuedCaptures.add(captured);
+    const generation = queue.generation;
     return enqueue(async () => {
       try {
         await mutation();
       } catch (error) {
-        if (isNotesEditConflict(error)) for (const [blockId] of captured) dispatch(blockId, { type: "abandoned" });
+        if (isNotesEditConflict(error)) {
+          queuedCaptures.delete(captured);
+          if (generation === queue.generation) undoRefusedCapture(captured);
+        }
         throw error;
       }
-      for (const [blockId, revision] of captured) dispatch(blockId, { type: "committed", revision });
+      queuedCaptures.delete(captured);
+      for (const [blockId, { revision }] of captured) dispatch(blockId, { type: "committed", revision });
     });
   }
 
+  /**
+   * Drops the local effects of a refused structural edit. Its dirty blocks are abandoned to the canonical reload. A
+   * block whose typing was held gets that typing back, because the local block shows what the refused edit made of it.
+   */
+  function undoRefusedCapture(captured: QueuedCapture): void {
+    for (const [blockId, { revision, update }] of captured) {
+      const state = dispatch(blockId, { type: "abandoned" });
+      if (state.phase !== "held" || !update) continue;
+      const local = context.readBlock(blockId);
+      if (local && state.revision > revision && state.conflict.pageId) {
+        // Typing made on the result of the refused edit has no block to return to, so the page's history keeps it.
+        recordNotesSetAsideEdit(state.conflict.pageId, blockId, blockUpdateFromBlock(local)).catch((error: unknown) => {
+          console.warn("Recording typing of a refused Notes edit failed:", error);
+        });
+      }
+      for (const other of queuedCaptures) other.delete(blockId);
+      dispatch(blockId, { type: "scheduled", update, revision: state.revision });
+      if (local) context.replaceBlock(applyBlockUpdate(local, update));
+    }
+  }
+
   return {
+    captureToken,
+    mergedSince,
     readCanonicalRevision,
     acknowledgeCanonicalBlocks,
     retryEditorMutations,

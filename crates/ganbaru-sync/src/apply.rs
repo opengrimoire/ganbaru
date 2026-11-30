@@ -28,13 +28,13 @@ use crate::seal::{self, SealReport, SealSlot, baseline};
 use crate::store::HoldReason;
 use crate::visibility::{DeriveScope, RowRef, Visibility};
 use crate::{
-    Engine, LocalWriter, SpaceContext, authorization, bind, collision, exclusion, fork, hydrate,
-    materialize, repair, sql, store,
+    Engine, LocalWriter, SpaceContext, authorization, bind, exclusion, fork, hydrate, materialize,
+    repair, sql, store,
 };
 
 mod containment;
 
-pub(crate) use containment::{saw_claim, saw_collision, walks_through_collision};
+pub(crate) use containment::saw_collision;
 
 /// Most operations one apply transaction takes, so a batch of single-change operations stays
 /// within the 50 ms desktop apply budget.
@@ -89,8 +89,6 @@ pub struct ApplyReport {
     pub changes: usize,
     /// Operations held as invalid in the call.
     pub held: usize,
-    /// Rows found to live here by a creation that loses to one of another space.
-    pub outranked: usize,
     /// Domain tables the call changed.
     pub changed_tables: Vec<&'static str>,
     /// Changes the registered hooks reported.
@@ -826,19 +824,15 @@ struct Reach {
 
 /// Rows an operation writes or tombstones without knowing them.
 #[derive(Debug, Default)]
-pub(crate) struct Unknown<'a> {
+struct Unknown<'a> {
     /// Rows only an operation past the bound of a removal created, whose changes are skipped.
     skipped: BTreeSet<(TableId, &'a str)>,
     /// Rows only a forked branch created, whose changes apply to a row that waits for a
     /// creation.
     deferred: BTreeSet<(TableId, &'a str)>,
     /// Rows a bind moves out of the space, changed through their writer's bind cutoff, which
-    /// apply as base changes without resolving into the space, see [`crate::bind`], with the
-    /// space the bind moves each into.
-    based: BTreeMap<(TableId, &'a str), SpaceId>,
-    /// Rows among `skipped` that a bind moves out of the space, changed past their writer's
-    /// bind cutoff, with the space the bind moves each into when the row tells.
-    moved: BTreeMap<(TableId, &'a str), Option<SpaceId>>,
+    /// apply as base changes without resolving into the space, see [`crate::bind`].
+    based: BTreeSet<(TableId, &'a str)>,
     /// Rows a key collision skips, see [`containment::contained`]: their creations are recorded
     /// in `sync_key_collisions` and every change of them is skipped.
     collided: BTreeSet<(TableId, &'a str)>,
@@ -850,108 +844,6 @@ impl<'a> Unknown<'a> {
         self.collided.insert(row);
         self.skipped.insert(row);
     }
-
-    /// Whether `change` is skipped because a bind moves its row out of the space.
-    pub(crate) fn leaves(&self, change: &Change) -> bool {
-        self.moved
-            .contains_key(&(change.table, change.row.as_str()))
-    }
-}
-
-/// How apply decides an operation's row changes before the write rules judge them.
-pub(crate) enum Admission<'a> {
-    /// They apply, except what this lists.
-    Admitted(Unknown<'a>),
-    /// The operation is held as invalid.
-    Held,
-    /// It waits for a baseline to restate a row.
-    Waiting,
-}
-
-/// Decides the row changes of `op`, which apply and the replay of a rolled back operation
-/// share, so both skip, record, and hold the same ones.
-pub(crate) async fn admit<'a>(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    op: &bind::Operation<'a>,
-    device: &str,
-    excluding: &BTreeMap<WriterId, exclusion::Excluding>,
-) -> SyncResult<Admission<'a>> {
-    let reach = Reach {
-        beyond: exclusion::beyond_bound(op.context, excluding),
-        past_fork: exclusion::past_fork(op.context, excluding),
-    };
-    let Some(mut unknown) = admitted_rows(engine, conn, op, reach).await? else {
-        return Ok(Admission::Held);
-    };
-    // Rows a bind moved into the space that its baseline has not restated yet.
-    let Some(collided) = baseline::admit(
-        engine,
-        conn,
-        (op.space, device),
-        op.changes,
-        &unknown.skipped,
-    )
-    .await?
-    else {
-        return Ok(Admission::Waiting);
-    };
-    for index in collided {
-        let change = &op.changes[index];
-        unknown.collide((change.table, change.row.as_str()));
-    }
-    Ok(Admission::Admitted(unknown))
-}
-
-/// Applies the changes of an admitted operation and records the creations it skips.
-pub(crate) async fn apply_changes(
-    engine: &Engine,
-    conn: &mut SqliteConnection,
-    batch: &mut Batch,
-    op: &bind::Operation<'_>,
-    clock: Hlc,
-    unknown: &Unknown<'_>,
-    retain: bool,
-) -> SyncResult<()> {
-    let creation = (op.writer, op.seq);
-    for change in op.changes {
-        let key = (change.table, change.row.as_str());
-        let creates = change.action == ChangeAction::Create;
-        if creates && unknown.collided.contains(&key) {
-            collision::record(conn, op.space, key, creation).await?;
-            collision::record_claim(conn, op.space, key, creation, None).await?;
-            batch.compare_claims(conn, key).await?;
-        } else if creates && let Some(to) = unknown.moved.get(&key) {
-            collision::record_claim(conn, op.space, key, creation, *to).await?;
-            batch.compare_claims(conn, key).await?;
-        }
-        if unknown.skipped.contains(&key) {
-            continue;
-        }
-        if unknown.deferred.contains(&key) {
-            merge::defer_creation(conn, batch.space, change.table, change.row.as_str()).await?;
-        }
-        let table = engine
-            .manifest()
-            .table(change.table)
-            .ok_or_else(|| corrupt("change of an unknown table reached apply"))?;
-        merge::apply_change(
-            engine, conn, batch, op.writer, op.seq, clock, op.context, table, change, retain,
-        )
-        .await?;
-        if creates {
-            // A row a bind already moved takes a base creation that applies after the move.
-            if let Some(child) = unknown.based.get(&key)
-                && merge::row_home(conn, key.0, key.1)
-                    .await?
-                    .is_some_and(|home| home != op.space)
-            {
-                collision::record_move(conn, op.space, key, creation, *child).await?;
-            }
-            batch.compare_claims(conn, key).await?;
-        }
-    }
-    Ok(())
 }
 
 /// The rows of `changes` that are written or tombstoned without being known, or `None` when the
@@ -960,41 +852,41 @@ pub(crate) async fn apply_changes(
 /// operation's space (see [`containment`]). A change to a row the space collided on, which the
 /// operation covers, is skipped instead, see [`containment::covers_collision`]. A row is known
 /// when it is published, created earlier in the operation, or created by a late operation of a
-/// removed device. Changes a bind of the space moves are sorted first, see [`bind::classify`].
+/// removed device.
+/// Changes a bind of the space moves are sorted first, see [`bind::classify`].
 async fn admitted_rows<'a>(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    bound: &bind::Operation<'a>,
+    op: &containment::Operation<'a>,
+    (seq, revision): (Seq, u64),
     reach: Reach,
 ) -> SyncResult<Option<Unknown<'a>>> {
-    let changes = bound.changes;
-    let op = &containment::Operation {
-        space: bound.space,
-        writer: bound.writer,
-        context: bound.context,
-        changes,
-    };
+    let changes = op.changes;
     if changes
         .iter()
         .any(|change| engine.manifest().table(change.table).is_none())
     {
         return Ok(None);
     }
+    let bound = bind::Operation {
+        space: op.space,
+        writer: op.writer,
+        seq,
+        revision,
+        context: op.context,
+        changes,
+    };
     let Some(classes) =
-        bind::classify(engine, conn, bound, reach.beyond || reach.past_fork).await?
+        bind::classify(engine, conn, &bound, reach.beyond || reach.past_fork).await?
     else {
         return Ok(None);
     };
     let mut created: BTreeSet<(TableId, &str)> = BTreeSet::new();
     let mut unknown = Unknown {
-        skipped: classes.skipped.keys().copied().collect(),
-        moved: classes.skipped,
+        skipped: classes.skipped,
         based: classes.based,
         ..Unknown::default()
     };
-    for row in classes.collided {
-        unknown.collide(row);
-    }
     for change in changes {
         let key = (change.table, change.row.as_str());
         if unknown.skipped.contains(&key) {
@@ -1036,6 +928,28 @@ async fn admitted_rows<'a>(
     Ok(Some(unknown))
 }
 
+/// Records that operation `(writer, seq)` of `space` created a row its space collided on.
+async fn record_collision(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    change: &Change,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_key_collisions (table_id, row_key, space_id, writer_id, seq)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(merge::table_param(change.table))
+    .bind(change.row.as_str())
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Excludes fork branches and records the entries of excluded operations, either of which may
 /// select the chain again.
 async fn reselect(
@@ -1056,7 +970,7 @@ async fn apply_one(
     batch: &mut Batch,
     sealing: &mut Sealing<'_, '_, '_>,
     candidate: &mut Candidate,
-    (context, excluding): (&VersionVector, &BTreeMap<WriterId, exclusion::Excluding>),
+    (context, reach): (&VersionVector, Reach),
     retention: &mut Retention,
     report: &mut ApplyReport,
 ) -> SyncResult<Outcome> {
@@ -1073,6 +987,16 @@ async fn apply_one(
     match &operation.content {
         Content::Genesis(_) | Content::Acknowledgement => Ok(Outcome::Applied),
         Content::Changes(changes) => {
+            let op = containment::Operation {
+                space: ctx.space,
+                writer: candidate.writer,
+                context,
+                changes,
+            };
+            let position = (candidate.seq, operation.header.authorization_revision);
+            let Some(mut unknown) = admitted_rows(engine, conn, &op, position, reach).await? else {
+                return Ok(Outcome::Held);
+            };
             // The write rules are judged once readiness holds, so the selected chain has reached
             // the operation's revision and every version its context covers is applied here.
             let writer = log::writer(conn, ctx.space, candidate.writer)
@@ -1087,19 +1011,22 @@ async fn apply_one(
             if floor.is_some_and(|floor| operation.header.authorization_revision < floor) {
                 return Ok(Outcome::Held);
             }
-            let op = bind::Operation {
-                space: ctx.space,
-                writer: candidate.writer,
-                seq: candidate.seq,
-                revision: operation.header.authorization_revision,
-                context,
+            // Rows a bind moved into the space that its baseline has not restated yet.
+            let Some(collided) = baseline::admit(
+                engine,
+                conn,
+                (ctx.space, &writer.device_id),
                 changes,
+                &unknown.skipped,
+            )
+            .await?
+            else {
+                return Ok(Outcome::Waiting);
             };
-            let unknown = match admit(engine, conn, &op, &writer.device_id, excluding).await? {
-                Admission::Admitted(unknown) => unknown,
-                Admission::Held => return Ok(Outcome::Held),
-                Admission::Waiting => return Ok(Outcome::Waiting),
-            };
+            for index in collided {
+                let change = &changes[index];
+                unknown.collide((change.table, change.row.as_str()));
+            }
             let judge = Judge::load(
                 conn,
                 ctx.space,
@@ -1146,9 +1073,37 @@ async fn apply_one(
             if !sealing.seal_rows(engine, conn, ctx, batch, touched).await? {
                 return Ok(Outcome::PendingCaptures);
             }
-            let retain = retention.retains(candidate.writer, candidate.seq);
-            let clock = operation.header.clock;
-            apply_changes(engine, conn, batch, &op, clock, &unknown, retain).await?;
+            for change in changes {
+                let key = (change.table, change.row.as_str());
+                if change.action == ChangeAction::Create && unknown.collided.contains(&key) {
+                    record_collision(conn, ctx.space, change, candidate.writer, candidate.seq)
+                        .await?;
+                }
+                if unknown.skipped.contains(&key) {
+                    continue;
+                }
+                if unknown.deferred.contains(&key) {
+                    merge::defer_creation(conn, batch.space, change.table, change.row.as_str())
+                        .await?;
+                }
+                let table = engine
+                    .manifest()
+                    .table(change.table)
+                    .ok_or_else(|| corrupt("change of an unknown table reached apply"))?;
+                merge::apply_change(
+                    engine,
+                    conn,
+                    batch,
+                    candidate.writer,
+                    candidate.seq,
+                    operation.header.clock,
+                    context,
+                    table,
+                    change,
+                    retention.retains(candidate.writer, candidate.seq),
+                )
+                .await?;
+            }
             report.changes += changes.len();
             Ok(Outcome::Applied)
         }
@@ -1844,6 +1799,10 @@ impl Engine {
                         report: &mut sealed,
                         now_ms,
                     };
+                    let reach = Reach {
+                        beyond: exclusion::beyond_bound(&member_context, &heads.excluding),
+                        past_fork: exclusion::past_fork(&member_context, &heads.excluding),
+                    };
                     match apply_one(
                         self,
                         &mut savepoint,
@@ -1851,7 +1810,7 @@ impl Engine {
                         &mut batch,
                         &mut sealing,
                         &mut member,
-                        (&member_context, &heads.excluding),
+                        (&member_context, reach),
                         &mut retention,
                         &mut report,
                     )
@@ -1911,6 +1870,10 @@ impl Engine {
                 report: &mut sealed,
                 now_ms,
             };
+            let reach = Reach {
+                beyond: exclusion::beyond_bound(&context, &heads.excluding),
+                past_fork: exclusion::past_fork(&context, &heads.excluding),
+            };
             match apply_one(
                 self,
                 &mut tx,
@@ -1918,7 +1881,7 @@ impl Engine {
                 &mut batch,
                 &mut sealing,
                 &mut candidate,
-                (&context, &heads.excluding),
+                (&context, reach),
                 &mut retention,
                 &mut report,
             )
@@ -2010,7 +1973,6 @@ impl Engine {
                 ..ApplyReport::default()
             });
         };
-        report.outranked = batch.outranked.len();
         report.changed_tables = changed.tables;
         report.notices = changed.notices;
         report.more |= changed.stale_left;

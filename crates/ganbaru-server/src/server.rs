@@ -1,9 +1,10 @@
 //! The relay's TLS listener and per-connection sessions.
 //!
 //! A session starts unauthenticated with small frames, names its space, and then either claims
-//! the space with a setup token or an admin of a space claimed with one, runs signed admin commands, or authenticates with an epoch credential. Every
-//! signature covers the connection's TLS exporter, so a captured credential or admin command
-//! cannot be replayed on another connection.
+//! the space with a setup token or an admin of a space claimed with one, runs signed admin
+//! commands, or authenticates with an epoch credential. Every signature covers the connection's
+//! TLS exporter, so a captured credential or admin command cannot be replayed on another
+//! connection.
 //!
 //! A session may instead name a mailbox, see [`mailbox`], or open a checkpoint grant, see
 //! [`checkpoint`].
@@ -1049,7 +1050,7 @@ impl Session {
                         })
                         .collect(),
                     stored_bytes: state.stored_bytes,
-                    quota_bytes: store.retention().quota_bytes,
+                    quota_bytes: state.quota_bytes,
                     admins: state
                         .admins
                         .iter()

@@ -3,6 +3,7 @@
 
 use super::{Client, Relay, issue_token, refusal, start_relay};
 use crate::server::ConnectionLimits;
+use crate::store::RetentionPolicy;
 use crate::tests::{access, admin, space_id};
 use ganbaru_handoff::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RelayAdminCommand,
@@ -101,6 +102,12 @@ async fn an_authorized_claim_creates_a_space_its_members_use() {
         Some(RelayRefusalCode::SpaceExists)
     );
     assert_eq!(refusal(&client.auth(shared, 1, &claim.access).await), None);
+    // The state reports the limit that applies to the space, not the whole quota.
+    assert!(matches!(
+        client.send(&RelayRequest::State).await,
+        RelayResponse::State { quota_bytes, .. }
+            if quota_bytes == RetentionPolicy::default().claimed_bytes()
+    ));
 
     // The claimant's admin key has no authority inside the new space.
     let mut client = Client::connect(&relay).await;

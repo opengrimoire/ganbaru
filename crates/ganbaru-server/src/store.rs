@@ -53,6 +53,11 @@ const EPOCH_PAGE_ROWS: i64 = 256;
 pub const DEFAULT_MAX_CLAIMS_PER_CLAIMANT: u64 = 64;
 /// Default storage quota of one space claimed with a setup token and the spaces it claimed.
 pub const DEFAULT_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// What the quota divides by for the own data of a space that has claimed others; the spaces it
+/// claimed share the rest. The line is fixed because every member of a shared space can fill it,
+/// and must not trim the claimant's personal data, while a full claimant must still leave shared
+/// spaces room. Half favors neither.
+pub const CLAIMANT_QUOTA_DIVISOR: u64 = 2;
 /// Smallest quota a relay accepts, so a space always holds many pages.
 pub const MIN_QUOTA_BYTES: u64 = 64 * 1024 * 1024;
 /// Default age after which records and unread assets are trimmed.
@@ -64,10 +69,23 @@ pub const MIN_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetentionPolicy {
     /// Bytes of records and asset chunks a space claimed with a setup token and every space it
-    /// claimed may hold together.
+    /// claimed may hold together. It has the whole quota while it has claimed none, and
+    /// [`Self::claimant_bytes`] afterwards.
     pub quota_bytes: u64,
     /// Age after which a record, or an asset not read since, is trimmed.
     pub max_age: Duration,
+}
+
+impl RetentionPolicy {
+    /// Bytes a space that has claimed others may hold itself.
+    pub fn claimant_bytes(&self) -> u64 {
+        self.quota_bytes / CLAIMANT_QUOTA_DIVISOR
+    }
+
+    /// Bytes the spaces of one claimant may hold together, the rest of the quota.
+    pub fn claimed_bytes(&self) -> u64 {
+        self.quota_bytes - self.claimant_bytes()
+    }
 }
 
 impl Default for RetentionPolicy {
@@ -260,6 +278,8 @@ pub struct SpaceState {
     pub writers: Vec<WriterRange>,
     /// Bytes of stored records and chunks.
     pub stored_bytes: u64,
+    /// Limit that applies to the space. Claimed spaces of one claimant share theirs.
+    pub quota_bytes: u64,
     /// Admin set.
     pub admins: Vec<AdminPublicKey>,
     /// Last accepted admin counter.
@@ -386,11 +406,6 @@ impl RelayStore {
         self
     }
 
-    /// Retention the store applies.
-    pub fn retention(&self) -> RetentionPolicy {
-        self.retention
-    }
-
     /// Mailbox limits the store applies.
     pub fn mailbox_policy(&self) -> MailboxPolicy {
         self.mailboxes
@@ -468,7 +483,9 @@ impl RelayStore {
 
     /// Creates a space with a setup token, consuming the token, or on the authority of an admin
     /// of a space claimed with one, within that claimant's limit. The claimant is checked first,
-    /// so only its admins learn whether the space exists.
+    /// so only its admins learn whether the space exists. A claimant's first claim lowers its
+    /// own limit to its share of the quota; the claim trims nothing, and the claimant's next
+    /// write or the next sweep trims the claimant alone.
     pub async fn claim(&self, claim: &ClaimRequest<'_>, now_ms: i64) -> StoreResult<()> {
         if claim.epoch == 0 {
             return refuse(
@@ -520,6 +537,14 @@ impl RelayStore {
             return refuse(RelayRefusalCode::SpaceExists, "space is already claimed");
         }
         if let Some(claimant) = claimant {
+            // A removed claimant comes back only with a setup token. Under another claimant it
+            // would put the spaces it claimed one level deeper, with a quota of their own.
+            if has_claimed_spaces(&mut transaction, &claim.space).await? {
+                return refuse(
+                    RelayRefusalCode::SpaceExists,
+                    "spaces on this relay name the space as their claimant",
+                );
+            }
             let claimed: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM relay_spaces WHERE claimant_id = ?")
                     .bind(claimant.as_bytes().as_slice())
@@ -735,10 +760,14 @@ impl RelayStore {
             return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
         };
         let writers = writer_ranges(&mut connection, space).await?;
+        let limit = QuotaPart::of(space, &row)
+            .limit(&mut connection, &self.retention)
+            .await?;
         Ok(SpaceState {
             current_epoch: row.current_epoch,
             writers,
             stored_bytes: row.stored_bytes,
+            quota_bytes: from_sql(limit),
             admins: row.admins,
             admin_counter: row.admin_counter,
         })
@@ -1242,23 +1271,25 @@ impl RelayStore {
         Ok(complete)
     }
 
-    /// Trims a space by age, then the spaces that share its quota until they fit it, oldest
-    /// first: records in arrival order, which is always the front of their writer, and assets
-    /// whole in order of last read. Over quota, each item comes from the space that holds the
-    /// most, so filling one shared space does not push out what smaller spaces hold.
+    /// Trims a space by age, then its part of the quota to that part's limit, oldest first:
+    /// records in arrival order, which is always the front of their writer, and assets whole in
+    /// order of last read. A space claimed with a setup token is a part of its own, and the
+    /// spaces it claimed are another, so neither trims the other. Among claimed spaces each item
+    /// comes from the one that holds the most, so filling one does not push out what smaller
+    /// ones hold.
     pub async fn enforce_retention(&self, space: &SpaceId, now_ms: i64) -> StoreResult<()> {
         let max_age_ms = i64::try_from(self.retention.max_age.as_millis()).unwrap_or(i64::MAX);
         let cutoff = now_ms.saturating_sub(max_age_ms);
-        let quota = i64::try_from(self.retention.quota_bytes).unwrap_or(i64::MAX);
         let mut connection = self.pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         let Some(row) = space_row(&mut transaction, space).await? else {
             return Ok(());
         };
-        let claimant = row.claimant.unwrap_or(*space);
+        let part = QuotaPart::of(space, &row);
+        let limit = part.limit(&mut transaction, &self.retention).await?;
         while evict_next(&mut transaction, space, cutoff, false).await? {}
-        while let Some((stored, largest)) = group_usage(&mut transaction, &claimant).await? {
-            if stored <= quota || !evict_next(&mut transaction, &largest, cutoff, true).await? {
+        while let Some((stored, largest)) = part.usage(&mut transaction).await? {
+            if stored <= limit || !evict_next(&mut transaction, &largest, cutoff, true).await? {
                 break;
             }
         }
@@ -1380,28 +1411,79 @@ async fn evict_next(
     Ok(true)
 }
 
-/// Bytes a claimant and every space it claimed hold together, with the space among them that
-/// holds the most. `None` when none of them exists.
-async fn group_usage(
+/// The spaces that one limit covers and that trimming chooses among.
+enum QuotaPart {
+    /// A space claimed with a setup token, alone.
+    Claimant(SpaceId),
+    /// Every space the named space claimed, also after that space is gone.
+    ClaimedBy(SpaceId),
+}
+
+impl QuotaPart {
+    fn of(space: &SpaceId, row: &SpaceRow) -> Self {
+        row.claimant.map_or(Self::Claimant(*space), Self::ClaimedBy)
+    }
+
+    /// Bytes the spaces of this part may hold together.
+    async fn limit(
+        &self,
+        connection: &mut SqliteConnection,
+        retention: &RetentionPolicy,
+    ) -> StoreResult<i64> {
+        let bytes = match self {
+            Self::Claimant(space) if has_claimed_spaces(connection, space).await? => {
+                retention.claimant_bytes()
+            }
+            Self::Claimant(_) => retention.quota_bytes,
+            Self::ClaimedBy(_) => retention.claimed_bytes(),
+        };
+        Ok(i64::try_from(bytes).unwrap_or(i64::MAX))
+    }
+
+    /// Bytes the spaces of this part hold together, with the space among them that holds the
+    /// most. `None` when none of them exists.
+    async fn usage(
+        &self,
+        connection: &mut SqliteConnection,
+    ) -> StoreResult<Option<(i64, SpaceId)>> {
+        let (query, id) = match self {
+            Self::Claimant(space) => (
+                "SELECT space_id, stored_bytes FROM relay_spaces WHERE space_id = ?",
+                space,
+            ),
+            Self::ClaimedBy(claimant) => (
+                "SELECT space_id, stored_bytes FROM relay_spaces WHERE claimant_id = ? \
+                 ORDER BY stored_bytes DESC, space_id",
+                claimant,
+            ),
+        };
+        let rows = sqlx::query(query)
+            .bind(id.as_bytes().as_slice())
+            .fetch_all(&mut *connection)
+            .await?;
+        let mut total = 0i64;
+        for row in &rows {
+            total = total.saturating_add(row.try_get("stored_bytes")?);
+        }
+        let Some(largest) = rows.first() else {
+            return Ok(None);
+        };
+        let largest: Vec<u8> = largest.try_get("space_id")?;
+        Ok(Some((total, space_from_sql(&largest)?)))
+    }
+}
+
+/// Whether the relay holds a space that names `claimant`, which need not exist itself.
+async fn has_claimed_spaces(
     connection: &mut SqliteConnection,
     claimant: &SpaceId,
-) -> StoreResult<Option<(i64, SpaceId)>> {
-    let rows = sqlx::query(
-        "SELECT space_id, stored_bytes FROM relay_spaces WHERE space_id = ?1 OR claimant_id = ?1 \
-         ORDER BY stored_bytes DESC, space_id",
-    )
-    .bind(claimant.as_bytes().as_slice())
-    .fetch_all(&mut *connection)
-    .await?;
-    let mut total = 0i64;
-    for row in &rows {
-        total = total.saturating_add(row.try_get("stored_bytes")?);
-    }
-    let Some(largest) = rows.first() else {
-        return Ok(None);
-    };
-    let largest: Vec<u8> = largest.try_get("space_id")?;
-    Ok(Some((total, space_from_sql(&largest)?)))
+) -> StoreResult<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM relay_spaces WHERE claimant_id = ? LIMIT 1")
+            .bind(claimant.as_bytes().as_slice())
+            .fetch_optional(&mut *connection)
+            .await?;
+    Ok(found.is_some())
 }
 
 struct SpaceRow {

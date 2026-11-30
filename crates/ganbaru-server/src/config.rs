@@ -54,7 +54,8 @@ anchor setup         prints a setup code, valid for 10 minutes and one vault, to
                      one that adds this server, or a new one that joins through it.
 anchor backup        writes an encrypted backup that opens with the recovery kit. Stop the anchor first.
 relay                runs the relay on 0.0.0.0:43823 unless --listen is given. The quota applies to each vault,
-                     with the shared spaces it adds. A vault adds up to 64 without a setup code; 0 turns that off.
+                     with the shared spaces it adds: a vault that adds some keeps half of it, and they share the rest.
+                     A vault adds up to 64 without a setup code; 0 turns that off.
                      It holds up to 1024 contact mailboxes, each created with a setup code; 0 turns them off.
 relay setup          prints a one-time setup code that lets one desktop add this relay.
 relay spaces         lists the vaults this relay stores, with their epoch and stored bytes.

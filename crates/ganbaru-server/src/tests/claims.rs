@@ -2,8 +2,8 @@
 //! shares with the spaces it claimed.
 
 use super::{
-    DAY_MS, TempDir, access, admin, claim_with, claimed_store, code_of, header_of, open_store,
-    record, space_id, writer_id,
+    DAY_MS, TempDir, access, admin, chunk, chunk_header, claim_with, claimed_store, code_of,
+    header_of, record, space_id, writer_id,
 };
 use crate::store::{
     AdminChange, ClaimAuthority, ClaimPolicy, ClaimRequest, RelayStore, RetentionPolicy, StoreError,
@@ -267,23 +267,147 @@ async fn malformed_authorized_claims_leave_nothing_behind() {
     assert_eq!(store.spaces().await.unwrap().len(), 1);
 }
 
+/// Encoded size of one record that [`fill`] pushes.
+fn one_record() -> u64 {
+    record(space_id(1), writer_id(1), 1, 1, 5, FILL_BYTES).len() as u64
+}
+
+/// A store whose quota holds `records` records, with space 1 claimed by setup token.
+async fn store_for(dir: &TempDir, records: u64, owner: &AdminKeyPair) -> RelayStore {
+    let retention = RetentionPolicy {
+        quota_bytes: one_record() * records,
+        ..RetentionPolicy::default()
+    };
+    vault_store(dir, retention, space_id(1), owner).await
+}
+
+async fn limit(store: &RelayStore, space: SpaceId) -> u64 {
+    store.state(&space).await.unwrap().quota_bytes
+}
+
+async fn floor(store: &RelayStore, space: SpaceId) -> u64 {
+    store.state(&space).await.unwrap().writers[0].floor
+}
+
+#[test]
+fn the_parts_of_a_quota_add_up_to_it() {
+    for quota_bytes in [0, 1, 7, 8, u64::MAX] {
+        let retention = RetentionPolicy {
+            quota_bytes,
+            ..RetentionPolicy::default()
+        };
+        let sum = retention
+            .claimant_bytes()
+            .checked_add(retention.claimed_bytes());
+        assert_eq!(sum, Some(quota_bytes));
+    }
+}
+
 #[tokio::test]
-async fn a_claimant_and_its_claims_share_one_quota() {
+async fn a_flooded_shared_space_trims_nothing_of_the_vault() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = store_for(&dir, 8, &owner).await;
+    let (vault, shared) = (space_id(1), space_id(2));
+    claim_under(&store, shared, vault, &owner).await.unwrap();
+    fill(&store, vault, 1..=3).await;
+    let sealed = chunk(vault, [7; 32], 1, 0, 1, 3);
+    store
+        .put_asset_chunk(&vault, 1, &chunk_header(&sealed), &sealed, NO_AGE_LIMIT)
+        .await
+        .unwrap();
+    let before = store.state(&vault).await.unwrap();
+    // The vault stays the largest space while the flood begins.
+    fill(&store, shared, 1..=2).await;
+    fill(&store, shared, 3..=20).await;
+    let flood = chunk(shared, [8; 32], 1, 0, 1, 3);
+    store
+        .put_asset_chunk(&shared, 1, &chunk_header(&flood), &flood, NO_AGE_LIMIT)
+        .await
+        .unwrap();
+    store.sweep(NO_AGE_LIMIT).await.unwrap();
+    assert_eq!(store.state(&vault).await.unwrap(), before);
+    assert_eq!(
+        store
+            .asset_chunk(&vault, 1, &[7; 32], 0, NO_AGE_LIMIT)
+            .await
+            .unwrap(),
+        sealed
+    );
+    assert!(stored(&store, shared).await <= one_record() * 4);
+    assert!(floor(&store, shared).await > 1);
+}
+
+#[tokio::test]
+async fn a_full_vault_leaves_shared_spaces_room_and_trims_only_itself() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = store_for(&dir, 8, &owner).await;
+    let one = one_record();
+    let (vault, shared) = (space_id(1), space_id(2));
+    claim_under(&store, shared, vault, &owner).await.unwrap();
+    fill(&store, vault, 1..=8).await;
+    assert_eq!(stored(&store, vault).await, one * 4);
+    fill(&store, shared, 1..=4).await;
+    assert_eq!(stored(&store, shared).await, one * 4);
+    // More of the vault trims the vault, also in a sweep, and never the shared space.
+    fill(&store, vault, 9..=12).await;
+    store.sweep(NO_AGE_LIMIT).await.unwrap();
+    assert_eq!(stored(&store, vault).await, one * 4);
+    assert_eq!(floor(&store, vault).await, 9);
+    assert_eq!(stored(&store, shared).await, one * 4);
+    assert_eq!(floor(&store, shared).await, 1);
+}
+
+#[tokio::test]
+async fn a_first_claim_halves_the_vault_and_the_last_removal_restores_it() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = store_for(&dir, 8, &owner).await;
+    let one = one_record();
+    let (vault, shared) = (space_id(1), space_id(2));
+    fill(&store, vault, 1..=8).await;
+    assert_eq!(stored(&store, vault).await, one * 8);
+    assert_eq!(limit(&store, vault).await, one * 8);
+
+    let shared_owner = claim_under(&store, shared, vault, &owner).await.unwrap();
+    claim_under(&store, space_id(3), vault, &owner)
+        .await
+        .unwrap();
+    assert_eq!(limit(&store, vault).await, one * 4);
+    assert_eq!(limit(&store, shared).await, one * 4);
+    // Neither the claim nor a shared push trims the vault; the sweep does, and only the vault.
+    fill(&store, shared, 1..=4).await;
+    assert_eq!(stored(&store, vault).await, one * 8);
+    store.sweep(NO_AGE_LIMIT).await.unwrap();
+    assert_eq!(stored(&store, vault).await, one * 4);
+    assert_eq!(stored(&store, shared).await, one * 4);
+
+    store
+        .apply_admin(
+            &shared,
+            &shared_owner.public_key(),
+            2,
+            AdminChange::RemoveSpace,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(limit(&store, vault).await, one * 4);
+    assert!(store.remove_space(&space_id(3)).await.unwrap());
+    assert_eq!(limit(&store, vault).await, one * 8);
+    fill(&store, vault, 9..=12).await;
+    assert_eq!(stored(&store, vault).await, one * 8);
+    store.sweep(NO_AGE_LIMIT).await.unwrap();
+    assert_eq!(stored(&store, vault).await, one * 8);
+}
+
+#[tokio::test]
+async fn claimed_spaces_share_their_limit_and_the_largest_gives_way() {
     let dir = TempDir::new();
     let (owner, other) = (admin(), admin());
-    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner).await;
-    fill(&store, space_id(1), 1..=1).await;
-    let one = stored(&store, space_id(1)).await;
-    drop(store);
-    // Room for six records across the group.
-    let store = open_store(
-        &dir,
-        RetentionPolicy {
-            quota_bytes: one * 6,
-            ..RetentionPolicy::default()
-        },
-    )
-    .await;
+    let store = store_for(&dir, 8, &owner).await;
+    let one = one_record();
     let token = RelaySetupToken::generate().unwrap();
     store.add_setup_token(&token, i64::MAX).await.unwrap();
     let key = access(&space_id(9), 1);
@@ -295,27 +419,52 @@ async fn a_claimant_and_its_claims_share_one_quota() {
             .await
             .unwrap();
     }
-    fill(&store, space_id(9), 1..=6).await;
-    fill(&store, space_id(2), 1..=2).await;
-    fill(&store, space_id(3), 1..=3).await;
+    fill(&store, space_id(9), 1..=8).await;
+    fill(&store, space_id(2), 1..=1).await;
+    fill(&store, space_id(3), 1..=6).await;
+    assert_eq!(stored(&store, space_id(2)).await, one);
     assert_eq!(stored(&store, space_id(3)).await, one * 3);
-    // The group is full: the space that holds the most gives up its own oldest records.
-    fill(&store, space_id(3), 4..=6).await;
-    assert_eq!(stored(&store, space_id(1)).await, one);
-    assert_eq!(stored(&store, space_id(2)).await, one * 2);
-    assert_eq!(stored(&store, space_id(3)).await, one * 3);
-    // Writes to the claimant count too, and take from the largest space of the group.
-    fill(&store, space_id(1), 2..=2).await;
-    assert_eq!(stored(&store, space_id(1)).await, one * 2);
-    assert_eq!(stored(&store, space_id(3)).await, one * 2);
-    // A space outside the group is untouched.
-    assert_eq!(stored(&store, space_id(9)).await, one * 6);
+    // A space outside the group is untouched and has the whole quota.
+    assert_eq!(stored(&store, space_id(9)).await, one * 8);
+    assert_eq!(limit(&store, space_id(9)).await, one * 8);
 
-    // Without their claimant the claimed spaces still share one quota.
+    // Without their claimant the claimed spaces keep the same limit.
     assert!(store.remove_space(&space_id(1)).await.unwrap());
-    fill(&store, space_id(2), 3..=8).await;
+    assert_eq!(limit(&store, space_id(2)).await, one * 4);
+    fill(&store, space_id(2), 2..=8).await;
+    store.sweep(NO_AGE_LIMIT).await.unwrap();
     let left = stored(&store, space_id(2)).await + stored(&store, space_id(3)).await;
-    assert_eq!(left, one * 6);
+    assert_eq!(left, one * 4);
+}
+
+#[tokio::test]
+async fn a_removed_claimant_is_not_claimed_under_another_one() {
+    let dir = TempDir::new();
+    let (owner, other) = (admin(), admin());
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner).await;
+    let token = RelaySetupToken::generate().unwrap();
+    store.add_setup_token(&token, i64::MAX).await.unwrap();
+    let key = access(&space_id(9), 1);
+    claim_with(&store, space_id(9), &token, &key, &other)
+        .await
+        .unwrap();
+    claim_under(&store, space_id(2), space_id(1), &owner)
+        .await
+        .unwrap();
+    assert!(store.remove_space(&space_id(1)).await.unwrap());
+    assert_eq!(
+        code_of(claim_under(&store, space_id(1), space_id(9), &other).await),
+        RelayRefusalCode::SpaceExists
+    );
+    // A signer outside the claimant learns nothing about it.
+    assert_eq!(
+        code_of(claim_under(&store, space_id(1), space_id(9), &owner).await),
+        RelayRefusalCode::AdminSignature
+    );
+    assert!(store.remove_space(&space_id(2)).await.unwrap());
+    claim_under(&store, space_id(1), space_id(9), &other)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

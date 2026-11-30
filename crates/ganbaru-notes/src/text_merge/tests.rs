@@ -512,9 +512,9 @@ fn private_parser_keys_abstain_wherever_they_are() {
     for key in [
         "$serde_json::private::RawValue",
         "$serde_json::private::Number",
-        r"$serde_json::private::RawValue",
-        r"$serde_json::private::RawValue",
-        r"$serde_json::private::Number",
+        "\x5cu0024serde_json::private::RawValue",
+        "$serde_json::\x5cu0070rivate::RawValue",
+        "\x5cu0024serde_json::private::Number",
     ] {
         for value in [r#""[1]""#, r#""5""#, "5", "{}"] {
             let object = format!(r#"{{"{key}":{value}}}"#);

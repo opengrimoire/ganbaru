@@ -127,9 +127,9 @@ mod tests {
     fn reserved_keys_are_refused_with_and_without_escapes() {
         for key in [
             "$serde_json::private::RawValue",
-            r"$serde_json::private::RawValue",
+            "\x5cu0024serde_json::private::RawValue",
             "$serde_json::private::Number",
-            r"$serde_json::private::Number",
+            "$serde_json::\x5cu0070rivate::Number",
             "$serde_json::private::anything",
         ] {
             for encoded in [

@@ -1,10 +1,64 @@
 /**
  * Shared vocabulary for the Contacts and sharing experience: the access ladder every Share dialog uses, the role
- * vocabulary the invitation mock still reads, and the placeholder shown behind the blurred contact card.
- * docs/features/collaboration/README.md owns the product rules.
+ * vocabulary the invitation mock still reads, the participant picker's groups and selection, and the placeholder shown
+ * behind the blurred contact card. docs/features/collaboration/README.md owns the product rules.
  */
 
 import { COLLABORATION_CAPABILITIES, type AccessLevel, type CollaborationCapability } from "$lib/api/collaboration";
+import type { Contact } from "$lib/api/contacts";
+import type { ChatAiAgentRead } from "$lib/chat/contracts";
+
+/** What the participant picker confirms. Agents and contacts keep their own types, so neither can stand in for the other. */
+export interface ParticipantSelection {
+  agents: ChatAiAgentRead[];
+  contacts: Contact[];
+}
+
+/** How one kind of participant is identified and searched in the picker. */
+export interface ParticipantKind<T> {
+  id: (entry: T) => string;
+  name: (entry: T) => string;
+}
+
+export const AGENT_PARTICIPANT: ParticipantKind<ChatAiAgentRead> = {
+  id: (agent) => agent.participant.id,
+  name: (agent) => agent.participant.displayName,
+};
+
+/** A contact is identified by its person key, the identity other people's records name it by. */
+export const CONTACT_PARTICIPANT: ParticipantKind<Contact> = {
+  id: (contact) => contact.publicKey,
+  name: (contact) => contact.displayName,
+};
+
+/** One group of the picker: why it offers nobody, or who it offers, with the selected entries in list order. */
+export interface ParticipantGroup<T> {
+  status: "empty" | "allAdded" | "noMatches" | "listed";
+  /** Entries that can be picked and match the search. */
+  matching: T[];
+  /** Entries chosen and still available, whether or not they match the search. */
+  selected: T[];
+}
+
+/**
+ * Builds one picker group. Entries that are already members are never offered, and a selected entry that stopped being
+ * available (a contact blocked meanwhile, an agent added elsewhere) leaves the selection.
+ */
+export function participantGroup<T>(
+  entries: readonly T[],
+  kind: ParticipantKind<T>,
+  memberIds: ReadonlySet<string>,
+  selectedIds: ReadonlySet<string>,
+  query: string,
+): ParticipantGroup<T> {
+  const needle = query.trim().toLocaleLowerCase();
+  const candidates = entries.filter((entry) => !memberIds.has(kind.id(entry)));
+  const matching = candidates.filter((entry) => kind.name(entry).toLocaleLowerCase().includes(needle));
+  const selected = candidates.filter((entry) => selectedIds.has(kind.id(entry)));
+  if (entries.length === 0) return { status: "empty", matching, selected };
+  if (candidates.length === 0) return { status: "allAdded", matching, selected };
+  return { status: matching.length === 0 ? "noMatches" : "listed", matching, selected };
+}
 
 /** Levels a person can be invited with or moved to; ownership is transferred, never granted. */
 export const GRANTABLE_ACCESS_LEVELS = ["can_view", "can_comment", "can_edit", "full_access"] as const satisfies readonly AccessLevel[];

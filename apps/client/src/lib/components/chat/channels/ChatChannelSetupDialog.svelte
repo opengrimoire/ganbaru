@@ -12,6 +12,7 @@
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import type { ParticipantSelection } from "$lib/components/contacts/model";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
@@ -105,8 +106,8 @@
     return true;
   }
 
-  function addMembers(agentIds: string[]): void {
-    selectedAgentIds = new Set([...selectedAgentIds, ...agentIds]);
+  function addMembers({ agents }: ParticipantSelection): void {
+    selectedAgentIds = new Set([...selectedAgentIds, ...agents.map((agent) => agent.participant.id)]);
   }
 
   /**
@@ -325,6 +326,7 @@
     title={t("contacts.picker.title")}
     agents={chat.agents}
     memberAgentIds={selectedAgentIds}
+    includeContacts={false}
     includeAgents
     onConfirm={addMembers}
     onClose={() => { pickerOpen = false; }}

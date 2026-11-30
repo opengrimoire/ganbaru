@@ -21,11 +21,11 @@ function text(value: string): NotesBlockUpdate {
 const conflict: NotesBlockEditConflict = { blockId: "b", pageId: "p", kind: "text", mine: text("mine"), theirs: null };
 
 function dirty(revision: number, scheduled: { update: NotesBlockUpdate; revision: number } | null = null): NotesBlockSaveState {
-  return { phase: "dirty", base: text("base"), revision, oldestSave: 0, scheduled };
+  return { phase: "dirty", base: text("base"), revision, scheduled };
 }
 
 function held(revision: number): NotesBlockSaveState {
-  return { phase: "held", base: text("base"), revision, oldestSave: 0, conflict };
+  return { phase: "held", base: text("base"), revision, conflict };
 }
 
 describe("block save transitions", () => {
@@ -51,7 +51,6 @@ describe("block save transitions", () => {
       phase: "dirty",
       base: null,
       revision: 0,
-      oldestSave: 0,
       scheduled: { update: text("a"), revision: 0 },
     });
   });
@@ -104,17 +103,16 @@ describe("block save transitions", () => {
       phase: "held",
       base: null,
       revision: 0,
-      oldestSave: 0,
       conflict,
     });
   });
 
-  it("schedules replayed typing as a new edit and supersedes the saves queued before it", () => {
+  it("schedules replayed typing as a new edit that an earlier save does not clean", () => {
     const state = dirty(3, { update: text("typed"), revision: 3 });
     const replayed = transitionBlockSave(state, { type: "replayed", update: text("merged"), revision: 4 });
-    expect(replayed).toEqual({ ...dirty(4, { update: text("merged"), revision: 4 }), oldestSave: 4 });
+    expect(replayed).toEqual(dirty(4, { update: text("merged"), revision: 4 }));
     expect(transitionBlockSave(replayed, { type: "saved", revision: 3, saved: text("s") })).toMatchObject({ phase: "dirty" });
-    expect(transitionBlockSave(replayed, { type: "edited", base: null, revision: 5 })).toMatchObject({ revision: 5, oldestSave: 4 });
+    expect(transitionBlockSave(replayed, { type: "edited", base: null, revision: 5 })).toMatchObject({ revision: 5 });
     expect(transitionBlockSave(replayed, { type: "saved", revision: 4, saved: text("s") })).toBe(CLEAN_BLOCK_SAVE);
   });
 

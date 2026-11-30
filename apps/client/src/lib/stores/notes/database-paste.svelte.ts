@@ -33,6 +33,8 @@ interface DatabasePasteContext {
   recordUndo: (before: NotesUndoSnapshot | null, after: NotesUndoSnapshot | null) => void;
   reconcileIdentity?: (block: NotesChildDatabaseBlock) => void;
   reconcileCanonicalBlocks?: (blocks: readonly NotesBlock[]) => void;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
 }
 
 /** Own transient database paste choices without retaining copied row data. */
@@ -42,7 +44,7 @@ export function createNotesDatabasePasteController(context: DatabasePasteContext
   let generation = 0;
   let writeToken = 0;
   const creating = new SvelteSet<string>();
-  const compoundContext = { readSelectedPageId: context.readPageId, blockById: context.blockById, applyPostMutation: context.apply, reconcileCanonicalBlocks: context.reconcileCanonicalBlocks };
+  const compoundContext = { readSelectedPageId: context.readPageId, blockById: context.blockById, applyPostMutation: context.apply, reconcileCanonicalBlocks: context.reconcileCanonicalBlocks, captureToken: context.captureToken, mergedSince: context.mergedSince };
 
   function dispatch(event: NotesDatabasePasteEvent): void {
     state = transitionDatabasePaste(state, event);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   applyBlockUpdate,
   blockConvertedToType,
@@ -56,6 +56,8 @@ function conflictHarness(local: NotesBlock, canonical: NotesBlock | null) {
     onCanonicalChanged,
     debounceMs: 250,
   });
+  // A debounced save left by one test must not call the mocks of the next.
+  onTestFinished(() => persistence.discardPendingEditorWrites());
   return {
     persistence,
     conflicts,
@@ -671,6 +673,197 @@ describe("notes block persistence when both sides changed the text", () => {
     expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64));
     expect(presentText(read())).toBe("1 2 more");
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("never sends any of several saves queued before the replay finished", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    const first = persistence.flushBlockSave(blockId);
+    type("1 two more words");
+    const second = persistence.flushBlockSave(blockId);
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2 more words"));
+
+    finishReplay();
+    await Promise.all([save, first, second]);
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock.mock.calls.slice(2).map(([, update]) => update))
+      .toEqual([blockWithText(base, "1 2 more words")]);
+    expect(presentText(read())).toBe("1 2 more words");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("sends typing and direct saves made after the block became clean on the merged text", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    finishReplay();
+    await save;
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+
+    await persistence.saveBlockNow(blockId, blockWithText(base, "1 2 direct"));
+    type("1 2 direct typed");
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock.mock.calls.slice(2).map(([, update]) => update))
+      .toEqual([blockWithText(base, "1 2 direct"), blockWithText(base, "1 2 direct typed")]);
+    expect(presentText(read())).toBe("1 2 direct typed");
+  });
+
+  it("retries a bounded number of times and holds the newest canonical content", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, readCanonicalBlock } = conflictHarness(base, canonical);
+    const newest = { ...paragraph("one 2 newest"), content_revision: "d".repeat(64) };
+    readCanonicalBlock.mockResolvedValueOnce(canonical).mockResolvedValueOnce(canonical).mockResolvedValueOnce(newest);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(4);
+    expect(readCanonicalBlock).toHaveBeenCalledTimes(3);
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft, theirs: newest });
+  });
+
+  it("holds the edit as removed when the block is removed during a retry", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2"));
+    const { persistence, readCanonicalBlock } = conflictHarness(base, null);
+    readCanonicalBlock.mockResolvedValueOnce(canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "removed", mine: draft, theirs: null });
+  });
+
+  it("keeps the write for Retry when a retry fails for another reason", async () => {
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused()).mockRejectedValueOnce(new Error("disk full"))
+      .mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, read, conflicts } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await expect(persistence.saveBlockNow(blockId, draft)).rejects.toThrow("disk full");
+    expect(presentText(read())).toBe("1 two");
+    expect(persistence.hasLocalChanges(blockId)).toBe(true);
+
+    await persistence.retryEditorMutations();
+
+    expect(presentText(read())).toBe("1 2");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+    expect(conflicts).toEqual([]);
+  });
+
+  it.each(["first", "second"])("holds nothing when the page is discarded during the %s refusal", async (refusal) => {
+    let refuse!: () => void;
+    const pending = () => new Promise<NotesBlock>((_resolve, reject) => { refuse = () => reject(refused()); });
+    updateNotesBlock.mockReset();
+    if (refusal === "second") updateNotesBlock.mockRejectedValueOnce(refused());
+    updateNotesBlock.mockImplementationOnce(pending);
+    mergeNotesBlockText.mockResolvedValueOnce(refusal === "second" ? textGroup("1 2") : null);
+    const { persistence, conflicts } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    const save = persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(updateNotesBlock).toHaveBeenCalledTimes(refusal === "second" ? 2 : 1));
+
+    persistence.discardPendingEditorWrites();
+    refuse();
+    await save;
+
+    expect(conflicts).toEqual([]);
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("holds instead of merging when a structural edit that captured the block is queued", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    persistence.scheduleBlockSave(blockId, draft);
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = vi.fn(async () => { throw refused(); });
+
+    await persistence.enqueueEditorMutation(structural);
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(structural).toHaveBeenCalledOnce();
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft, theirs: canonical });
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds instead of merging when the structural edit is queued while the merge runs", async () => {
+    let finishMerge!: () => void;
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockImplementationOnce(() => new Promise((resolve) => {
+      finishMerge = () => resolve(textGroup("1 2"));
+    }));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    const save = persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledOnce());
+
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+    finishMerge();
+    await Promise.all([save, structural]);
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ mine: draft, theirs: canonical });
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds the edit when a structural edit is queued while the merged save is in flight", async () => {
+    const { persistence, save, finishReplay, read } = await replaying();
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+
+    finishReplay();
+    await Promise.all([save, structural]);
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two"));
+    expect(presentText(persistence.readBlockConflict(blockId)?.theirs ?? undefined)).toBe("1 2");
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds the edit when a structural edit is queued while later typing is merged", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    let finishMerge!: () => void;
+    mergeNotesBlockText.mockImplementationOnce(() => new Promise((resolve) => {
+      finishMerge = () => resolve(textGroup("1 2 more"));
+    }));
+    finishReplay();
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledTimes(2));
+
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+    finishMerge();
+    await Promise.all([save, structural]);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two more"));
+    expect(presentText(read())).toBe("1 two more");
+  });
+
+  it("holds typing queued for a block that a structural edit removed while its merge was in flight", async () => {
+    const { persistence, save, type, finishReplay, write } = await replaying();
+    type("1 two more");
+    write(undefined);
+    finishReplay();
+    await save;
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two more"));
   });
 });
 

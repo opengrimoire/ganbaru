@@ -1,5 +1,6 @@
 import { notesUndoSnapshotOperations } from "$lib/notes/history/undo-operations";
-import { createNotesCompoundPersistence, notesEditReferences } from "./compound-edits";
+import { isNotesEditConflict } from "$lib/api/notes/mutation";
+import { createNotesCompoundPersistence, notesEditReferences, notesMergedSinceCaptureError } from "./compound-edits";
 import type { NotesCompoundEditResult } from "$lib/api/notes/compound-edits";
 import { reconcileNotesUndoSnapshot } from "$lib/notes/history/undo-compound";
 import type { NotesPostMutationResult } from "$lib/notes/post-mutation";
@@ -29,6 +30,8 @@ const EMPTY_UNDO_STATE: NotesUndoState = { undo: [], redo: [] };
 export interface NotesUndoControllerContext {
   loadUndoReferences?: (pageId: string, blockIds: readonly string[]) => Promise<NotesBlock[]>;
   readCanonicalRevision?: (id: string) => string | undefined;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
   acknowledgeCanonicalBlocks?: (blocks: readonly NotesBlock[]) => void;
   applyPostMutation: (result: NotesPostMutationResult) => void;
   enqueueEditorMutation: (mutation: () => Promise<void>) => Promise<void>;
@@ -86,6 +89,37 @@ export function createNotesUndoController(
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   let mutationChain = Promise.resolve();
   const pendingEntries = new Map<NotesUndoEntry, number>();
+  /** When each snapshot was captured, so an entry knows whether a merge came after it. */
+  const snapshotTokens = new WeakMap<NotesUndoSnapshot, number>();
+  /** The earliest capture of each entry by ID; a coalesced entry keeps its first one. */
+  const entryTokens = new Map<string, number>();
+
+  function readToken(): number {
+    return context.captureToken?.() ?? 0;
+  }
+
+  function withToken(snapshot: NotesUndoSnapshot | null): NotesUndoSnapshot | null {
+    if (snapshot) snapshotTokens.set(snapshot, readToken());
+    return snapshot;
+  }
+
+  /** The blocks an entry changes whose text a merge produced after the entry was captured. */
+  function mergedSubjects(entry: NotesUndoEntry): Set<string> {
+    const token = entryTokens.get(entry.id) ?? 0;
+    const merged = new Set([...entry.before.blocks, ...entry.after.blocks].map(({ id }) => id)
+      .filter((id) => context.mergedSince?.(id, token) ?? false));
+    if (merged.size === 0) return merged;
+    const operations = [
+      ...notesUndoSnapshotOperations(entry.before, entry.after),
+      ...notesUndoSnapshotOperations(entry.after, entry.before),
+    ];
+    const subjects = new Set(operations.flatMap((operation) => "block_id" in operation ? [operation.block_id] : []));
+    return new Set([...merged].filter((id) => subjects.has(id)));
+  }
+
+  function isStale(entry: NotesUndoEntry): boolean {
+    return mergedSubjects(entry).size > 0;
+  }
 
   function retainedEntries(): NotesUndoEntry[] {
     return [...new Set([...state.undo, ...state.redo, ...pendingEntries.keys()])];
@@ -105,12 +139,17 @@ export function createNotesUndoController(
     const pageId = persistPageId();
     if (!pageId) return;
     state = trimNotesUndoStateToByteLimit(state);
+    // A later session has no record of the merge, so entries it refuses are not recovered.
+    const recovery = {
+      undo: state.undo.filter((entry) => !isStale(entry)),
+      redo: state.redo.filter((entry) => !isStale(entry)),
+    };
     try {
-      if (state.undo.length === 0 && state.redo.length === 0) {
+      if (recovery.undo.length === 0 && recovery.redo.length === 0) {
         await clearNotesUndoState(pageId);
         return;
       }
-      await saveNotesUndoState(pageId, serializeNotesUndoState(state));
+      await saveNotesUndoState(pageId, serializeNotesUndoState(recovery));
     } catch (error) {
       console.warn("persist notes undo recovery state failed", error);
     }
@@ -127,6 +166,7 @@ export function createNotesUndoController(
   async function hydrate(pageId: string | null): Promise<void> {
     const requestId = ++hydrateRequestId;
     hydratedPageId = pageId;
+    const token = readToken();
     if (!pageId) {
       state = EMPTY_UNDO_STATE;
       return;
@@ -137,6 +177,8 @@ export function createNotesUndoController(
       state = stateJson
         ? trimNotesUndoStateToByteLimit(parseNotesUndoStateJson(stateJson))
         : EMPTY_UNDO_STATE;
+      entryTokens.clear();
+      for (const entry of [...state.undo, ...state.redo]) entryTokens.set(entry.id, token);
     } catch (error) {
       if (requestId !== hydrateRequestId) return;
       state = EMPTY_UNDO_STATE;
@@ -150,6 +192,7 @@ export function createNotesUndoController(
     hydratedPageId = pageId;
     state = EMPTY_UNDO_STATE;
     pendingEntries.clear();
+    entryTokens.clear();
   }
 
   function snapshot(
@@ -157,13 +200,13 @@ export function createNotesUndoController(
     extraBlocks: readonly NotesBlock[] = [],
     focusSelection: NotesTextSelection | null = null,
   ): NotesUndoSnapshot | null {
-    return createNotesUndoSnapshot(
+    return withToken(createNotesUndoSnapshot(
       context.readSelectedPageId(),
       context.readTreeState(),
       focusBlockId,
       extraBlocks,
       focusSelection,
-    );
+    ));
   }
 
   function snapshotBlocks(
@@ -172,26 +215,44 @@ export function createNotesUndoController(
     extraBlocks: readonly NotesBlock[] = [],
     focusSelection: NotesTextSelection | null = null,
   ): NotesUndoSnapshot | null {
-    return createNotesUndoSnapshotForBlocks(
+    return withToken(createNotesUndoSnapshotForBlocks(
       context.readSelectedPageId(),
       context.readTreeState(),
       focusBlockId,
       blockIds,
       extraBlocks,
       focusSelection,
-    );
+    ));
   }
 
   function record(options: Omit<NotesUndoRecordOptions, "id">): void {
     hydrateRequestId += 1;
+    const open = state.undo.at(-1);
+    // Typing after a merge starts its own entry, which can be undone, instead of growing one that cannot.
+    if (open && open.groupKey !== null && isStale(open)) {
+      state = { ...state, undo: [...state.undo.slice(0, -1), { ...open, groupKey: null }] };
+    }
+    const token = Math.min(...[options.before, options.after].map((snapshot) => (
+      (snapshot ? snapshotTokens.get(snapshot) : undefined) ?? readToken()
+    )));
     state = recordNotesUndoEntry(state, {
       ...options,
       id: crypto.randomUUID(),
     });
+    const entry = state.undo.at(-1);
+    if (entry) entryTokens.set(entry.id, Math.min(token, entryTokens.get(entry.id) ?? token));
+    const retained = new Set(retainedEntries().map(({ id }) => id));
+    for (const id of entryTokens.keys()) if (!retained.has(id)) entryTokens.delete(id);
     schedulePersist();
   }
 
   function applyEntry(entry: NotesUndoEntry, direction: "undo" | "redo"): void {
+    if (isStale(entry)) {
+      // Queued like the write it replaces, so the editor shows the changed-elsewhere notice and the local text stays.
+      void context.enqueueEditorMutation(async () => { throw notesMergedSinceCaptureError(); })
+        .catch((error: unknown) => console.warn(`notes ${direction} refusal failed`, error));
+      return;
+    }
     const target = direction === "undo" ? entry.before : entry.after;
     const source = direction === "undo" ? entry.after : entry.before;
     const operations = notesUndoSnapshotOperations(target, source);
@@ -213,6 +274,12 @@ export function createNotesUndoController(
     context.requestBlockFocus(target.focusBlockId, target.focusSelection);
     context.restoreDocumentSelection?.(target.pageId, target.documentSelection ?? null);
     pendingEntries.set(entry, (pendingEntries.get(entry) ?? 0) + 1);
+    const releasePending = (): void => {
+      const remaining = (pendingEntries.get(entry) ?? 1) - 1;
+      if (remaining > 0) pendingEntries.set(entry, remaining);
+      else pendingEntries.delete(entry);
+    };
+    let sent = false;
     const persistence = context.enqueueEditorMutation(async () => {
       const missing = notesEditReferences(notesUndoSnapshotOperations(target, source)).filter((id) => !expectedRevision(id));
       if (missing.length && context.loadUndoReferences) {
@@ -220,10 +287,16 @@ export function createNotesUndoController(
           if (block.edit_revision) anchorRevisions.set(block.id, block.edit_revision);
         }
       }
-      await persist();
-      const remaining = (pendingEntries.get(entry) ?? 1) - 1;
-      if (remaining > 0) pendingEntries.set(entry, remaining);
-      else pendingEntries.delete(entry);
+      try {
+        // A request already sent is retried as it is: its revisions are from before any later merge.
+        if (!sent && isStale(entry)) throw notesMergedSinceCaptureError();
+        sent = true;
+        await persist();
+      } catch (error) {
+        if (isNotesEditConflict(error)) releasePending();
+        throw error;
+      }
+      releasePending();
     });
     mutationChain = persistence;
     void persistence
@@ -233,13 +306,18 @@ export function createNotesUndoController(
       });
   }
 
-  /** Refresh only concurrency tokens, retaining each historical payload for undo. */
+  /**
+   * Refresh only concurrency tokens, retaining each historical payload for undo. A payload from before a merge keeps
+   * its old token, because writing it on the merged revision would erase what the merge took.
+   */
   function reconcileCanonicalBlocks(blocks: readonly NotesBlock[]): void {
     context.acknowledgeCanonicalBlocks?.(blocks);
     const revisions = new Map(blocks.map((block) => [block.id, block.edit_revision]));
     for (const entry of retainedEntries()) {
+      const stale = mergedSubjects(entry);
       for (const snapshot of [entry.before, entry.after]) {
         for (const block of snapshot.blocks) {
+          if (stale.has(block.id)) continue;
           const revision = revisions.get(block.id);
           if (revision) block.edit_revision = revision;
         }
@@ -253,6 +331,8 @@ export function createNotesUndoController(
     const revisions = new Map(result.blocks.map((block) => [block.id, block.edit_revision]));
     const readRevision = (id: string) => revisions.get(id);
     for (const entry of retainedEntries()) {
+      // The edit committed before the merge its result would hide, so the entry stays refused as it is.
+      if (isStale(entry)) continue;
       if (entry.before.nativeEditId === result.operation_id) reconcileNotesUndoSnapshot(entry.before, result.before_blocks ?? [], result.before_placements ?? [], readRevision);
       if (entry.after.nativeEditId === result.operation_id) reconcileNotesUndoSnapshot(entry.after, result.blocks, result.placements, readRevision);
     }

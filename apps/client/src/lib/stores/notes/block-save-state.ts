@@ -25,11 +25,6 @@ interface NotesUnsavedBlock {
   base: NotesBlockUpdate | null;
   /** The edit sequence number of the block's latest local change; a save of an older one leaves it unsaved. */
   revision: number;
-  /**
-   * The oldest edit revision whose queued save may still be sent, 0 when any may. A replay raises it, because saves
-   * queued before it carry text without the canonical changes the replay took.
-   */
-  oldestSave: number;
 }
 
 /**
@@ -72,13 +67,13 @@ export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBloc
   switch (event.type) {
     case "edited":
       if (state.phase === "clean") {
-        return { phase: "dirty", base: event.base, revision: event.revision, oldestSave: 0, scheduled: null };
+        return { phase: "dirty", base: event.base, revision: event.revision, scheduled: null };
       }
       return { ...state, revision: event.revision };
     case "scheduled": {
       const scheduled = { update: event.update, revision: event.revision };
       if (state.phase === "held") return { ...state, conflict: { ...state.conflict, mine: event.update } };
-      if (state.phase === "clean") return { phase: "dirty", base: null, revision: event.revision, oldestSave: 0, scheduled };
+      if (state.phase === "clean") return { phase: "dirty", base: null, revision: event.revision, scheduled };
       return { ...state, scheduled };
     }
     case "flushed":
@@ -89,13 +84,13 @@ export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBloc
     case "replayed": {
       if (state.phase !== "dirty") return state;
       const { update, revision } = event;
-      return { ...state, revision, oldestSave: revision, scheduled: { update, revision } };
+      return { ...state, revision, scheduled: { update, revision } };
     }
     case "committed":
       return state.phase === "dirty" && state.revision === event.revision && !state.scheduled ? CLEAN_BLOCK_SAVE : state;
     case "held":
-      if (state.phase === "clean") return { phase: "held", base: null, revision: 0, oldestSave: 0, conflict: event.conflict };
-      return { phase: "held", base: state.base, revision: state.revision, oldestSave: state.oldestSave, conflict: event.conflict };
+      if (state.phase === "clean") return { phase: "held", base: null, revision: 0, conflict: event.conflict };
+      return { phase: "held", base: state.base, revision: state.revision, conflict: event.conflict };
     case "abandoned":
       return state.phase === "dirty" ? CLEAN_BLOCK_SAVE : state;
     case "settled":

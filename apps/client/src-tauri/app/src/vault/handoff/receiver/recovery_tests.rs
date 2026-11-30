@@ -20,7 +20,8 @@ use ganbaru_sync_replica::authority::{self, AnchorKeys, Founding, charter_hash, 
 use std::path::{Path, PathBuf};
 
 const VAULT_ID: &str = "vault-recovered";
-const ANCHOR_DEVICE: &str = "device-anchor";
+const ANCHOR_DEVICE: &str = "d-58tyggm3phmvmg24hhxn5db3phe8fczw";
+const JOINED_DEVICE: &str = "d-ktgypmwyhc9bck09bptv8yfjdc74baps";
 const NOW_MS: u64 = 1_800_000_000_000;
 
 /// A private temporary folder removed with the value.
@@ -373,7 +374,7 @@ async fn a_joined_copy_opens_only_when_its_log_enrolls_this_desktop() {
     let device = DeviceKeyPair::from_seed(&[77; 32]).unwrap();
     let admin = AdminKeyPair::from_seed(&[78; 32]).unwrap();
     let joined = JoinedKeys {
-        device_id: "device-joined".to_string(),
+        device_id: JOINED_DEVICE.to_string(),
         device_key: device.public_key(),
         admin_key: admin.public_key(),
     };
@@ -390,7 +391,7 @@ async fn a_joined_copy_opens_only_when_its_log_enrolls_this_desktop() {
         keys_of(VICTIM),
         vec![(
             anchor_admin(),
-            admin_enrollment("device-joined", &device, &admin),
+            admin_enrollment(JOINED_DEVICE, &device, &admin),
         )],
     )
     .await;

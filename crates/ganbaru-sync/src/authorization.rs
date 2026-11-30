@@ -30,7 +30,7 @@ use ganbaru_sync_contracts::{
     DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
     KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
     SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, SpaceParent, VersionVector,
-    WriterId,
+    WriterId, device_id_matches,
 };
 use sqlx::SqliteConnection;
 
@@ -821,6 +821,10 @@ impl AuthState {
         }
         match &proposal.entry {
             Entry::Enroll(enroll) => {
+                // An id commits to its certificate, so an entry cannot take another device's id.
+                if !device_id_matches(&enroll.device_id, &enroll.tls_fingerprint) {
+                    return Err(ProposalRejection::Malformed);
+                }
                 if self.devices.contains_key(&enroll.device_id) {
                     return Err(ProposalRejection::AlreadyEnrolled);
                 }
@@ -1202,10 +1206,11 @@ impl AuthState {
     /// with `manage_members`. Nobody changes a person who holds more than they do, and nobody
     /// names the owner. An inherited entry is the anchor mirroring the parent space, so only the
     /// live anchor device signs it, and it changes only the inherited grant. A person device
-    /// entry is signed by the device key its certificate names, for a live person, with a
-    /// device id, key, and TLS fingerprint the log never held. A removal carries cutoffs exactly
-    /// when it takes the person's last grant away, and any other grant entry carries narrowing
-    /// cutoffs exactly when it drops a capability the person holds.
+    /// entry is signed by the device key its certificate names, for a live person, with a device
+    /// id that derives from the proven TLS certificate, and with an id, key, and TLS fingerprint
+    /// the log never held. A removal carries cutoffs exactly when it takes the person's last
+    /// grant away, and any other grant entry carries narrowing cutoffs exactly when it drops a
+    /// capability the person holds.
     fn check_person(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
         let proposal = &record.proposal.proposal;
         if let Entry::PersonDevice(device) = &proposal.entry {
@@ -1215,7 +1220,9 @@ impl AuthState {
             }
             // Decoding verified the TLS proof already; an entry built in memory is held to it
             // the same way, so a fingerprint enters the log only together with its key.
-            if device.verify().is_err() {
+            if device.verify().is_err()
+                || !device_id_matches(&certificate.device_id, &certificate.tls_fingerprint)
+            {
                 return Err(ProposalRejection::Malformed);
             }
             if !self.person_live(&certificate.person_key) {
@@ -2092,6 +2099,12 @@ pub(crate) fn record_of(bytes: &[u8]) -> Option<AuthorizationRecord> {
         Content::Authorization(record) => Some(*record),
         _ => None,
     }
+}
+
+/// Whether the anchor device id `charter` names derives from the certificate it names.
+pub(crate) fn names_derived_anchor(charter: &SignedCharter) -> bool {
+    let charter = &charter.charter;
+    device_id_matches(&charter.anchor_device_id, &charter.anchor_tls_fingerprint)
 }
 
 /// The stored charter of a space.

@@ -25,7 +25,7 @@ use ganbaru_sync_contracts::{
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
-use crate::authorization::{load_charter, rederive};
+use crate::authorization::{load_charter, names_derived_anchor, rederive};
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, clamp_ms, seq_i64, stored_u64};
 use crate::sql;
@@ -858,7 +858,10 @@ impl crate::Engine {
         charter: &SignedCharter,
         now_ms: u64,
     ) -> SyncResult<ReverifyReport> {
-        if charter.charter.space != ctx.space || charter.verify(&ctx.person_key).is_err() {
+        if charter.charter.space != ctx.space
+            || charter.verify(&ctx.person_key).is_err()
+            || !names_derived_anchor(charter)
+        {
             return Err(SyncError::InvalidCharter);
         }
         let live_rows = match live {

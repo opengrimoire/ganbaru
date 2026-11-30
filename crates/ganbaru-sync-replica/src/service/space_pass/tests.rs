@@ -37,7 +37,8 @@ use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
 use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
 use ganbaru_sync_contracts::{
-    OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, sign_charter,
+    OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, device_id_for_fingerprint,
+    sign_charter,
 };
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -1103,7 +1104,9 @@ fn a_space_without_the_coordinator_is_never_offered() {
 
         // A space this device holds whose charter names another anchor, and no log yet.
         let mut elsewhere = one.charter.clone();
-        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        elsewhere.anchor_tls_fingerprint = [99; 32];
+        elsewhere.anchor_device_id =
+            device_id_for_fingerprint(&elsewhere.anchor_tls_fingerprint).expect("device id");
         elsewhere.space = elsewhere.shared_space_id().expect("shared space id");
         let elsewhere = sign_charter(&elsewhere, &person()).expect("sign charter");
         let space = elsewhere.charter.space;
@@ -1675,7 +1678,9 @@ fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
             sign_charter(&charter, signer).expect("sign charter")
         };
         let mut elsewhere = base.clone();
-        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        elsewhere.anchor_tls_fingerprint = [99; 32];
+        elsewhere.anchor_device_id =
+            device_id_for_fingerprint(&elsewhere.anchor_tls_fingerprint).expect("device id");
         let elsewhere = resign(elsewhere, &person());
         let stranger = PersonKeyPair::from_seed(&[0x33; 32]).expect("stranger");
         let foreign = resign(base.clone(), &stranger);

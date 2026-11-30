@@ -29,7 +29,8 @@ use ganbaru_sync::{LocalWriter, SequenceReservation};
 use ganbaru_sync_contracts::bounds::MAX_WRITERS_PER_DEVICE;
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DeviceKind, ProposalRejection, RecoverySeed, SignedCertificate,
-    VersionVector, WriterCertificate, WriterId, WriterKeyPair, sign_certificate,
+    VersionVector, WriterCertificate, WriterId, WriterKeyPair, device_id_for_fingerprint,
+    sign_certificate,
 };
 use sha2::{Digest as _, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -39,9 +40,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 
-const HUB_DEVICE: &str = "device-hub";
-const PHONE_DEVICE: &str = "device-phone";
-const TABLET_DEVICE: &str = "device-tablet";
+/// The device of TLS fingerprint `[23; 32]`.
+const HUB_DEVICE: &str = "d-w0p3pbesfd4nctwagebxmh2mzmam4ztn";
+/// The device of TLS fingerprint `[26; 32]`.
+const PHONE_DEVICE: &str = "d-qc7qzg5zp4dq15xzp01dvmx8t8bwaq70";
+/// The device of TLS fingerprint `[30; 32]`.
+const TABLET_DEVICE: &str = "d-epmsnbnrabc7cgj1hd14bj41dhec769e";
+/// The device of TLS fingerprint `[27; 32]`.
+const LAPTOP_DEVICE: &str = "d-0t4m7d3tctj9x5qk3375gxk2kdhtstk4";
+
+/// The id of the device whose TLS fingerprint repeats `seed`.
+fn seeded_device(seed: u8) -> String {
+    device_id_for_fingerprint(&[seed; 32]).expect("device id")
+}
 
 /// Calls the hub directly, validating both frames as the transport would.
 struct DirectTransport(SyncHub);
@@ -1242,8 +1253,8 @@ fn proposals_reach_the_anchor_through_the_hub_until_the_chain_holds_them() {
         let hub_replica = Replica::new("hub-proposals", HUB_DEVICE).await;
         let mut phone = Replica::new("phone-proposals", PHONE_DEVICE).await;
         let laptop = Enrollment {
-            device_id: "device-laptop".to_string(),
-            device_key: device_key("device-laptop").public_key(),
+            device_id: LAPTOP_DEVICE.to_string(),
+            device_key: device_key(LAPTOP_DEVICE).public_key(),
             tls_fingerprint: [27; 32],
             label: "Laptop".to_string(),
             device_kind: DeviceKind::Desktop,
@@ -1318,8 +1329,8 @@ fn proposals_reach_the_anchor_through_the_hub_until_the_chain_holds_them() {
             &hub_keys().admin,
             authority::enroll_entry(Enrollment {
                 device_id: PHONE_DEVICE.to_string(),
-                device_key: device_key(PHONE_DEVICE).public_key(),
-                tls_fingerprint: [28; 32],
+                device_key: device_key("another key").public_key(),
+                tls_fingerprint: [26; 32],
                 label: PHONE_DEVICE.to_string(),
                 device_kind: DeviceKind::Mobile,
             }),
@@ -2263,8 +2274,8 @@ fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
             old_charter.hash(),
             &hub_keys().admin,
             authority::enroll_entry(Enrollment {
-                device_id: "device-laptop".to_string(),
-                device_key: device_key("device-laptop").public_key(),
+                device_id: LAPTOP_DEVICE.to_string(),
+                device_key: device_key(LAPTOP_DEVICE).public_key(),
                 tls_fingerprint: [27; 32],
                 label: "Laptop".to_string(),
                 device_kind: DeviceKind::Desktop,
@@ -2400,8 +2411,8 @@ fn a_reset_interrupted_after_the_database_is_cleared_is_repaired_on_the_next_sta
                     &hub_keys().admin,
                     &mut hub.writer.local(),
                     Enrollment {
-                        device_id: "laptop-before-reset".to_string(),
-                        device_key: device_key("laptop-before-reset").public_key(),
+                        device_id: LAPTOP_DEVICE.to_string(),
+                        device_key: device_key(LAPTOP_DEVICE).public_key(),
                         tls_fingerprint: [27; 32],
                         label: "Laptop".to_string(),
                         device_kind: DeviceKind::Desktop,

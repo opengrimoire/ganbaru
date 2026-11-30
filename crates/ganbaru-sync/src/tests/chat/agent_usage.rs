@@ -92,7 +92,7 @@ fn chat_agent_usage_round_trips_with_every_count() {
                 )
                 .await
                 .as_deref(),
-            Some("device-0 participant:reviewer 2026-11-12")
+            Some(format!("{owner} {AGENT} {USAGE_DATE}").as_str())
         );
     });
 }

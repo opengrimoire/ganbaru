@@ -27,8 +27,8 @@ use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageK
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, Capabilities, Charter, DeviceCertificate, DeviceKeyPair,
     DeviceKind, EncryptionKeyPair, Entry, PersonDevice, Proposal, RowKey, ScopeKind, ScopeRoot,
-    SignedCharter, SignedDeviceCertificate, SpaceId, SpaceKind, sign_charter,
-    sign_device_certificate, sign_device_proposal, tls_fingerprint,
+    SignedCharter, SignedDeviceCertificate, SpaceId, SpaceKind, device_id_for_fingerprint,
+    sign_charter, sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
 use ganbaru_sync_replica::service::{SyncRuntime, resends};
 use sqlx::SqlitePool;
@@ -225,8 +225,8 @@ pub(super) struct Device {
 }
 
 impl Device {
-    pub(super) fn of(owner: &PersonKeyPair, id: &str) -> Self {
-        let key = DeviceKeyPair::generate().unwrap().1;
+    /// A desktop device of `owner` with a fresh TLS identity.
+    pub(super) fn of(owner: &PersonKeyPair) -> Self {
         let tls = rcgen::KeyPair::generate().unwrap();
         let tls_certificate = rcgen::CertificateParams::new(vec!["ganbaru-device.local".into()])
             .unwrap()
@@ -234,12 +234,35 @@ impl Device {
             .unwrap()
             .der()
             .to_vec();
+        Self {
+            tls_key: tls.serialize_der(),
+            ..Self::with_fingerprint(owner, tls_fingerprint(&tls_certificate), tls_certificate)
+        }
+    }
+
+    /// A desktop device of `owner` with the TLS fingerprint `fingerprint` and no certificate
+    /// behind it, for tests in which it opens no connection and proves no possession.
+    pub(super) fn inviting(owner: &PersonKeyPair, fingerprint: [u8; 32]) -> Self {
+        Self::with_fingerprint(owner, fingerprint, Vec::new())
+    }
+
+    /// The id the device's TLS fingerprint derives.
+    fn id(&self) -> &str {
+        &self.certificate.certificate.device_id
+    }
+
+    fn with_fingerprint(
+        owner: &PersonKeyPair,
+        fingerprint: [u8; 32],
+        tls_certificate: Vec<u8>,
+    ) -> Self {
+        let key = DeviceKeyPair::generate().unwrap().1;
         let certificate = sign_device_certificate(
             &DeviceCertificate {
                 person_key: owner.public_key(),
-                device_id: id.to_string(),
+                device_id: device_id_for_fingerprint(&fingerprint).unwrap(),
                 device_key: key.public_key(),
-                tls_fingerprint: tls_fingerprint(&tls_certificate),
+                tls_fingerprint: fingerprint,
                 encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
                 device_kind: DeviceKind::Desktop,
                 issued_at_ms: NOW_MS - DAY_MS,
@@ -251,12 +274,12 @@ impl Device {
             key,
             certificate,
             tls_certificate,
-            tls_key: tls.serialize_der(),
+            tls_key: Vec::new(),
         }
     }
 }
 
-/// An owner who shares a Notes page from `owner-desktop`, and a guest on `guest-desktop`.
+/// An owner who shares a Notes page from a desktop, and a guest on another desktop.
 struct World {
     owner: PersonKeyPair,
     owner_device: Device,
@@ -269,8 +292,8 @@ impl World {
         let owner = PersonKeyPair::generate().unwrap().1;
         let guest = PersonKeyPair::generate().unwrap().1;
         Self {
-            owner_device: Device::of(&owner, "owner-desktop"),
-            guest_device: Device::of(&guest, "guest-desktop"),
+            owner_device: Device::of(&owner),
+            guest_device: Device::of(&guest),
             owner,
             guest,
         }
@@ -415,7 +438,7 @@ async fn an_acceptance_is_answered_only_by_the_issuing_device_of_its_inviter() {
 
     let stranger = PersonKeyPair::generate().unwrap().1;
     assert!(
-        !route_as(&pool, &stranger, "owner-desktop", &message).await,
+        !route_as(&pool, &stranger, world.owner_device.id(), &message).await,
         "an acceptance naming another inviter is dropped"
     );
     assert!(
@@ -437,7 +460,7 @@ async fn an_invitation_from_a_blocked_sender_is_dropped() {
     let invitation = world.issue(&mut CollaborationRecords::default());
     let message = invitation_message(&invitation, NOW_MS).unwrap();
 
-    assert!(!route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    assert!(!route_as(&pool, &world.guest, world.guest_device.id(), &message).await);
     assert_eq!(
         records_store::load(&pool)
             .await
@@ -457,7 +480,7 @@ async fn a_one_time_invitation_grant_is_spent_by_the_invitation_it_presents() {
     let invitation = world.issue(&mut CollaborationRecords::default());
     let message = invitation_message(&invitation, NOW_MS).unwrap();
 
-    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    assert!(route_as(&pool, &world.guest, world.guest_device.id(), &message).await);
     let received = records_store::load(&pool).await.unwrap();
     assert!(received.inbox.get(&invitation.invitation.id).is_some());
     let contact = contact_store::contact_by_key(&pool, &world.owner.public_key().to_text())
@@ -473,7 +496,7 @@ async fn a_one_time_invitation_grant_is_spent_by_the_invitation_it_presents() {
 /// A child enrollment request from `person`'s device for a child of a parent space this vault
 /// does not hold.
 fn stranger_child_request(world: &World, person: &PersonKeyPair) -> MailboxMessage {
-    let device = Device::of(person, "stranger-desktop");
+    let device = Device::of(person);
     let entry = PersonDevice::prove(
         device.certificate.clone(),
         device.tls_certificate.clone(),
@@ -517,7 +540,7 @@ async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation
         identity: &identity,
         key: &world.guest,
         runtime: &runtime,
-        device_id: "guest-desktop",
+        device_id: world.guest_device.id(),
         scopes: &scopes,
         code_refusals: &code_refusals,
         now: Utc
@@ -556,7 +579,7 @@ async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
     resends::queue_acceptance(&pool, &world.owner.public_key(), &acceptance, NOW_MS)
         .await
         .unwrap();
-    let mut join = Join::accepted(&invitation, "guest-desktop").record();
+    let mut join = Join::accepted(&invitation, world.guest_device.id()).record();
     join.status = JoinStatus::Ended(JoinEnd::Left);
     let mut records = CollaborationRecords::default();
     records.joins.insert(join.invitation, join);
@@ -571,7 +594,7 @@ async fn a_kept_acceptance_of_a_finished_join_is_dropped_instead_of_resent() {
         identity: &identity,
         key: &world.guest,
         runtime: &runtime,
-        device_id: "guest-desktop",
+        device_id: world.guest_device.id(),
         scopes: &scopes,
         code_refusals: &code_refusals,
         now: Utc.timestamp_millis_opt(NOW_MS + DAY_MS).single().unwrap(),
@@ -625,10 +648,10 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
     insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
     let invitation = world.issue(&mut CollaborationRecords::default());
     let message = invitation_message(&invitation, NOW_MS).unwrap();
-    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    assert!(route_as(&pool, &world.guest, world.guest_device.id(), &message).await);
 
     let records = records_store::load(&pool).await.unwrap();
-    let views = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
+    let views = invitation_views(&pool, &records, world.guest_device.id(), NOW_MS)
         .await
         .unwrap();
     assert_eq!(views.len(), 1);
@@ -674,7 +697,7 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
             NOW_MS + DAY_MS / 24,
         )
         .unwrap();
-    let here = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
+    let here = invitation_views(&pool, &records, world.guest_device.id(), NOW_MS)
         .await
         .unwrap();
     let here = serde_json::to_value(&here[0]).unwrap();
@@ -695,7 +718,7 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
         .execute(&pool)
         .await
         .unwrap();
-    let blocked = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
+    let blocked = invitation_views(&pool, &records, world.guest_device.id(), NOW_MS)
         .await
         .unwrap();
     let blocked = serde_json::to_value(&blocked[0]).unwrap();
@@ -803,12 +826,12 @@ async fn an_invitation_with_an_unreadable_access_end_is_left_out_of_the_list() {
     let unreadable = world.issue_ending(&mut issued, Some(i64::MAX));
     for invitation in [&readable, &unreadable] {
         let message = invitation_message(invitation, NOW_MS).unwrap();
-        assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+        assert!(route_as(&pool, &world.guest, world.guest_device.id(), &message).await);
     }
 
     let records = records_store::load(&pool).await.unwrap();
     assert_eq!(records.inbox.entries().count(), 2);
-    let views = invitation_views(&pool, &records, "guest-desktop", NOW_MS)
+    let views = invitation_views(&pool, &records, world.guest_device.id(), NOW_MS)
         .await
         .unwrap();
     let ids: Vec<_> = views
@@ -961,7 +984,7 @@ async fn a_contact_response_is_refused_without_touching_contacts_or_records() {
         vec![1, 2, 3],
     )
     .unwrap();
-    assert!(!route_as(&pool, &world.owner, "owner-desktop", &message).await);
+    assert!(!route_as(&pool, &world.owner, world.owner_device.id(), &message).await);
     let contacts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM contacts")
         .fetch_one(&pool)
         .await
@@ -980,7 +1003,7 @@ async fn only_a_finished_invitation_is_hidden_and_its_record_stays() {
     insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
     let invitation = world.issue(&mut CollaborationRecords::default());
     let message = invitation_message(&invitation, NOW_MS).unwrap();
-    assert!(route_as(&pool, &world.guest, "guest-desktop", &message).await);
+    assert!(route_as(&pool, &world.guest, world.guest_device.id(), &message).await);
     let id = invitation_id_text(&invitation.invitation.id);
     let ids = vec![id.clone(), "fedcba9876543210fedcba9876543210".to_string()];
 

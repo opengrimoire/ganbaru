@@ -215,7 +215,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
         let invited_anchor = AnchorAddress {
             device_id: super::HUB_DEVICE.to_string(),
             device_key: super::device_key(super::HUB_DEVICE).public_key(),
-            tls_fingerprint: [7; 32],
+            tls_fingerprint: [23; 32],
             endpoints: vec!["192.168.1.20:4000".to_string()],
         };
         let manager = ganbaru_handoff::pairing::PairingManager::default();

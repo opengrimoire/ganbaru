@@ -38,7 +38,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 const VAULT_ID: &str = "vault-anchor-test";
-const FOUNDER: &str = "device-founder";
+const FOUNDER: &str = "d-w0p3pbesfd4nctwagebxmh2mzmam4ztn";
+const RECOVERED: &str = "d-f4aybrnekj3asryjyxefpp6jh7ayg8zt";
+const JOINED: &str = "d-kb9q46fm7kh0re6gkb65ts29qzqzhvcx";
 const NOW_MS: u64 = 1_800_000_000_000;
 const APP_VERSION: &str = "1.2.3";
 const WAIT: Duration = Duration::from_secs(30);
@@ -798,7 +800,7 @@ fn a_recovery_kit_enrolls_a_new_desktop_through_the_server_as_anchor() {
                 charter,
                 &recovery_seed().kit_code(),
                 Enrollment {
-                    device_id: "device-recovered".to_string(),
+                    device_id: RECOVERED.to_string(),
                     device_key: device.public_key(),
                     tls_fingerprint: [42; 32],
                     label: "Recovered".to_string(),
@@ -811,7 +813,7 @@ fn a_recovery_kit_enrolls_a_new_desktop_through_the_server_as_anchor() {
             connection.recover(&proposal).await.unwrap();
             let view = anchor_view(root).await;
             assert!(view.devices.iter().any(|device| {
-                device.device_id == "device-recovered"
+                device.device_id == RECOVERED
                     && device.role == DeviceRole::Admin(admin.public_key())
             }));
         })
@@ -831,7 +833,7 @@ fn a_desktop_joins_through_the_server_as_anchor_with_a_fresh_code() {
             wait_for_anchor(root, &server).await;
             let admin = AdminKeyPair::from_seed(&[51; 32]).unwrap();
             let request = JoinRequest {
-                device_id: "device-joined".to_string(),
+                device_id: JOINED.to_string(),
                 device_label: "Work desktop".to_string(),
                 device_key: DeviceKeyPair::from_seed(&[50; 32]).unwrap().public_key(),
                 admin_key: admin.public_key(),
@@ -847,7 +849,7 @@ fn a_desktop_joins_through_the_server_as_anchor_with_a_fresh_code() {
             };
             let view = anchor_view(root).await;
             assert!(view.devices.iter().any(|device| {
-                device.device_id == "device-joined"
+                device.device_id == JOINED
                     && device.kind == DeviceKind::Desktop
                     && device.role == DeviceRole::Admin(admin.public_key())
                     && device.removed_revision.is_none()
@@ -876,12 +878,33 @@ fn a_desktop_joins_through_the_server_as_anchor_with_a_fresh_code() {
                 .unwrap();
             let impostor = JoinRequest {
                 device_key: DeviceKeyPair::from_seed(&[53; 32]).unwrap().public_key(),
-                ..request
+                ..request.clone()
             };
             assert_eq!(
                 connection.join(&impostor).await,
                 Err(AnchorSetupError::Refused),
                 "another key cannot take an enrolled device id"
+            );
+
+            let other = printed_code(root, &endpoint);
+            let mut connection = open_setup(&other, APP_VERSION, None, LoopbackPolicy::Allow)
+                .await
+                .unwrap();
+            let underived = JoinRequest {
+                device_id: RECOVERED.to_string(),
+                ..request
+            };
+            assert_eq!(
+                connection.join(&underived).await,
+                Err(AnchorSetupError::Refused),
+                "a device joins only under the id its certificate derives"
+            );
+            assert!(
+                !anchor_view(root)
+                    .await
+                    .devices
+                    .iter()
+                    .any(|device| device.device_id == RECOVERED)
             );
         })
         .await;

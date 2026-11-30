@@ -490,7 +490,7 @@ enum Hijack {
 }
 
 /// An admin device id the chain never enrolls.
-const MADE_UP_DEVICE: &str = "device-made-up";
+const MADE_UP_DEVICE: &str = "d-p3fe3jes857hn88p973re9jdhj58k3t8";
 
 /// A writer key seed no replica of these tests uses.
 const FORGER_WRITER_SEED: u8 = 90;
@@ -712,7 +712,7 @@ const LARGE_NOTE_CHARS: usize = 60_000;
 /// Large notes that take more than one relay pull page.
 const LARGE_NOTES: u64 = 12;
 /// An admin device that only ever appears in the authorization chain.
-const SECOND_ADMIN_DEVICE: &str = "device-second-admin";
+const SECOND_ADMIN_DEVICE: &str = "d-3vzr4ja9nkzkjegvz8ag0kgptbbsc470";
 
 /// Opens the relay's database beside its running server.
 async fn relay_database(relay: &TestRelay) -> sqlx::SqlitePool {
@@ -1139,7 +1139,7 @@ fn removed_admin_key_leaves_the_relay_without_a_drained_pull() {
             authority::enroll_entry(Enrollment {
                 device_id: SECOND_ADMIN_DEVICE.to_string(),
                 device_key: device_key(SECOND_ADMIN_DEVICE).public_key(),
-                tls_fingerprint: [62; 32],
+                tls_fingerprint: [61; 32],
                 label: SECOND_ADMIN_DEVICE.to_string(),
                 device_kind: DeviceKind::Desktop,
             }),

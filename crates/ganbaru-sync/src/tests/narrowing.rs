@@ -16,8 +16,8 @@ use super::authorization::{forge, view};
 use super::block_on;
 use super::exclusion::late_changes;
 use super::people::{
-    access, admit, end_expired, guest, inheriting_child, join, mirror, person_device, propose,
-    propose_in_child,
+    access, admit, device_named, end_expired, guest, inheriting_child, join, mirror, person_device,
+    propose, propose_in_child,
 };
 use super::projects::{project_sql, task_sql};
 use super::replica::{
@@ -50,8 +50,9 @@ async fn member(
     )
     .await
     .unwrap();
-    let device = format!("guest-{seed}.desktop");
-    join(anchor, &holder, &device, index).await;
+    let label = format!("guest-{seed}.desktop");
+    join(anchor, &holder, &label, index).await;
+    let device = device_named(&label);
     let mut replica = Replica::new(index, SALT).await;
     replica.act_as(&holder, [seed; 32], &device);
     replica.pull(anchor).await;
@@ -366,7 +367,7 @@ fn an_end_date_ends_the_writer_and_nothing_it_seals_later_applies() {
         let device = "guest-ends.desktop";
         join(&mut anchor, &holder, device, 1).await;
         let mut editor = Replica::new(1, SALT).await;
-        editor.act_as(&holder, [0x82; 32], device);
+        editor.act_as(&holder, [0x82; 32], &device_named(device));
         editor.pull(&mut anchor).await;
         let writer = editor.writer();
         assert_eq!(end_expired(&mut anchor, ends).await.unwrap().len(), 1);
@@ -414,14 +415,15 @@ fn a_mirrored_narrowing_cuts_the_persons_writer_in_the_child_space() {
         anchor.apply_all().await.unwrap();
         let editing = AccessLevel::CanEdit.capabilities();
         let (holder, mut editor) = member(&mut anchor, 0x83, 1, editing).await;
-        let device = format!("guest-{}.desktop", 0x83);
+        let label = format!("guest-{}.desktop", 0x83);
+        let device = device_named(&label);
         assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
         let holder_device = device_key(&holder, 1);
         propose_in_child(
             &mut anchor,
             &mut child,
             &holder_device,
-            person_device(&holder, &device, 1, 101),
+            person_device(&holder, &label, 1),
         )
         .await
         .unwrap();

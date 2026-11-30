@@ -357,7 +357,7 @@ fn distractions_usage_totals_converge_to_each_devices_largest_flush() {
             for step in 0..USAGE_STEPS {
                 let device = rng.below(replicas.len());
                 if rng.chance(60) {
-                    let device_id = format!("device-{device}");
+                    let device_id = device_id(device);
                     let source = SOURCES[rng.below(SOURCES.len())];
                     let key = usage_key(&device_id, source);
                     let total = expected.get(&key).copied().unwrap_or(0)

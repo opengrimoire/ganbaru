@@ -976,7 +976,8 @@ impl PairingManager {
     }
 
     /// Pins the coordinator that just linked this device, with the space charter it presented,
-    /// which must belong to the invitation's vault.
+    /// which must belong to the invitation's vault. The invitation's device id must derive from
+    /// the coordinator's certificate.
     pub fn record_enrolled(
         &self,
         invitation: &PairingInvitation,
@@ -987,6 +988,9 @@ impl PairingManager {
         let fingerprint = certificate_fingerprint(coordinator_certificate);
         if fingerprint != invitation.coordinator_fingerprint {
             return Err("coordinator certificate does not match the QR invitation".to_string());
+        }
+        if device_id_of(coordinator_certificate)? != invitation.coordinator_device_id {
+            return Err("coordinator device id does not match its certificate".to_string());
         }
         if let Some(label) = coordinator_device_label.as_deref() {
             validate_device_label("coordinator device label", label)?;
@@ -1318,6 +1322,9 @@ fn admit_enrollment(
     validate_identifier("device id", enrollment.device_id)?;
     validate_device_label("device label", enrollment.device_label)?;
     let certificate = decode_certificate(enrollment.certificate_b64)?;
+    if device_id_of(certificate.as_ref())? != enrollment.device_id {
+        return Err("the device id does not match its certificate".to_string());
+    }
     decode_sync_device_key(enrollment.sync_device_key)?;
     if let Some(key) = enrollment.sync_admin_key {
         decode_sync_admin_key(key)?;

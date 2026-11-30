@@ -23,7 +23,7 @@ use ganbaru_sync_contracts::{
     VersionVector,
 };
 
-const PHONE_ID: &str = "device-phone";
+const PHONE_ID: &str = "d-epmsnbnrabc7cgj1hd14bj41dhec769e";
 const PHONE_SEED: u8 = 30;
 
 fn phone() -> DeviceKeyPair {

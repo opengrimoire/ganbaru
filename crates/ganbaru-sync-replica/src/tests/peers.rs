@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_handoff::protocol::{ControlMessage, MemberEndpoint, PROTOCOL_VERSION};
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, SpaceId};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, SpaceId, device_id_for_fingerprint,
+};
 
 use super::TestDirectory;
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};
@@ -21,10 +23,20 @@ use crate::peers::plan::{
 };
 
 const VAULT: &str = "vault-peers";
+/// The ids of the devices [`device`] builds.
+const DEVICE_1: &str = "d-dc2rqasmm13xr7ckxkrjf6ra01tvtcxp";
+const DEVICE_2: &str = "d-fc7z60vqzm5v93x6xwc4t6kf3qxhng6m";
+const DEVICE_3: &str = "d-44rbj54eq3ek7r01kqp6v209hbp0dtca";
+const DEVICE_4: &str = "d-0qxg6mv8823jpc3aqagxnq3550hj0wbt";
+const DEVICE_5: &str = "d-8vzce2z0a7gj26q2gxaa6dw1676hrqeb";
+/// The ids of the devices [`certified_device`] builds.
+const CERTIFIED_1: &str = "d-r96mfv05y7akdf97z4v60rdd68f0yg10";
+const CERTIFIED_2: &str = "d-em4a28v0qzppyr2bs20tsrt8ggfhn715";
+const CERTIFIED_3: &str = "d-n5xqv52es8pq6vhq3b6vmrk2m9he58tb";
 
 fn device(index: u8, removed: bool) -> EnrolledDevice {
     EnrolledDevice {
-        device_id: format!("device-{index}"),
+        device_id: device_id_for_fingerprint(&[index; 32]).expect("device id"),
         device_key: DevicePublicKey::from_bytes([index; 32]),
         tls_fingerprint: [index; 32],
         label: None,
@@ -42,7 +54,7 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         epoch: 1,
         revision: 4,
         entry_hash: [7; 32],
-        anchor_device_id: "device-1".to_string(),
+        anchor_device_id: DEVICE_1.to_string(),
         frozen_at: None,
         catch_up: None,
         charter: [8; 32],
@@ -75,7 +87,7 @@ fn sync_hello(vault_id: &str, device_id: &str) -> ControlMessage {
 
 #[test]
 fn member_admission_accepts_enrolled_unquarantined_certificates_and_removed_ones_for_records() {
-    let quarantined = BTreeSet::from(["device-3".to_string()]);
+    let quarantined = BTreeSet::from([DEVICE_3.to_string()]);
     let admission = MemberAdmission::new(
         VAULT,
         &view(vec![
@@ -89,7 +101,7 @@ fn member_admission_accepts_enrolled_unquarantined_certificates_and_removed_ones
 
     assert_eq!(
         admission.certificate(&fingerprint_hex(&[1; 32])),
-        Ok("device-1")
+        Ok(DEVICE_1)
     );
     assert_eq!(
         admission.certificate(&fingerprint_hex(&[2; 32])),
@@ -115,7 +127,7 @@ fn member_admission_accepts_enrolled_unquarantined_certificates_and_removed_ones
 
 #[test]
 fn member_admission_gives_a_snapshot_copy_only_to_live_enrolled_devices_asking_for_themselves() {
-    let quarantined = BTreeSet::from(["device-3".to_string()]);
+    let quarantined = BTreeSet::from([DEVICE_3.to_string()]);
     let admission = MemberAdmission::new(
         VAULT,
         &view(vec![device(1, false), device(2, true), device(3, false)]),
@@ -123,13 +135,13 @@ fn member_admission_gives_a_snapshot_copy_only_to_live_enrolled_devices_asking_f
     );
     let enrolled = fingerprint_hex(&[1; 32]);
 
-    assert_eq!(admission.bootstrap(&enrolled, VAULT, "device-1"), Ok(()));
+    assert_eq!(admission.bootstrap(&enrolled, VAULT, DEVICE_1), Ok(()));
     assert_eq!(
-        admission.bootstrap(&fingerprint_hex(&[2; 32]), VAULT, "device-2"),
+        admission.bootstrap(&fingerprint_hex(&[2; 32]), VAULT, DEVICE_2),
         Err(MemberRefusal::Removed)
     );
     assert_eq!(
-        admission.bootstrap(&fingerprint_hex(&[3; 32]), VAULT, "device-3"),
+        admission.bootstrap(&fingerprint_hex(&[3; 32]), VAULT, DEVICE_3),
         Err(MemberRefusal::Quarantined)
     );
     assert_eq!(
@@ -137,13 +149,42 @@ fn member_admission_gives_a_snapshot_copy_only_to_live_enrolled_devices_asking_f
         Err(MemberRefusal::Unknown)
     );
     assert_eq!(
-        admission.bootstrap(&enrolled, "vault-other", "device-1"),
+        admission.bootstrap(&enrolled, "vault-other", DEVICE_1),
         Err(MemberRefusal::VaultMismatch)
     );
     assert_eq!(
-        admission.bootstrap(&enrolled, VAULT, "device-3"),
+        admission.bootstrap(&enrolled, VAULT, DEVICE_3),
         Err(MemberRefusal::DeviceMismatch)
     );
+}
+
+#[test]
+fn member_admission_never_knows_a_device_whose_id_does_not_derive_from_its_certificate() {
+    // Device 2's certificate enrolled under device 3's id, which the log never should hold.
+    let squatter = EnrolledDevice {
+        device_id: DEVICE_3.to_string(),
+        ..device(2, false)
+    };
+    let admission = MemberAdmission::new(
+        VAULT,
+        &view(vec![device(1, false), squatter]),
+        &BTreeSet::new(),
+    );
+    let fingerprint = fingerprint_hex(&[2; 32]);
+
+    assert_eq!(
+        admission.certificate(&fingerprint),
+        Err(MemberRefusal::Unknown)
+    );
+    assert_eq!(
+        admission.request(&fingerprint, &sync_hello(VAULT, DEVICE_3)),
+        Err(MemberRefusal::Unknown)
+    );
+    assert_eq!(
+        admission.bootstrap(&fingerprint, VAULT, DEVICE_3),
+        Err(MemberRefusal::Unknown)
+    );
+    assert!(!admission.admitted_fingerprints().contains(&fingerprint));
 }
 
 #[test]
@@ -160,33 +201,33 @@ fn held_device_is_refused_a_snapshot_copy() {
 
     assert!(admission.is_held(&fingerprint));
     let refusal = admission
-        .bootstrap(&fingerprint, VAULT, "device-2")
+        .bootstrap(&fingerprint, VAULT, DEVICE_2)
         .unwrap_err();
     assert_eq!(refusal, MemberRefusal::Held);
     assert_eq!(refusal.code(), "device_held");
     assert!(refusal.retryable(), "the hold ends when the contest does");
     // A mismatch keeps its own code.
     assert_eq!(
-        admission.bootstrap(&fingerprint, "vault-other", "device-2"),
+        admission.bootstrap(&fingerprint, "vault-other", DEVICE_2),
         Err(MemberRefusal::VaultMismatch)
     );
     assert_eq!(
-        admission.bootstrap(&fingerprint, VAULT, "device-1"),
+        admission.bootstrap(&fingerprint, VAULT, DEVICE_1),
         Err(MemberRefusal::DeviceMismatch)
     );
 
     // Record exchange stays open, since it is how the contest reaches the device and ends.
-    assert_eq!(admission.certificate(&fingerprint), Ok("device-2"));
+    assert_eq!(admission.certificate(&fingerprint), Ok(DEVICE_2));
     assert!(admission.admitted_fingerprints().contains(&fingerprint));
     assert_eq!(
-        admission.request(&fingerprint, &sync_hello(VAULT, "device-2")),
+        admission.request(&fingerprint, &sync_hello(VAULT, DEVICE_2)),
         Ok(())
     );
 
     // A device that is not held still gets its copy.
     let live = fingerprint_hex(&[1; 32]);
     assert!(!admission.is_held(&live));
-    assert_eq!(admission.bootstrap(&live, VAULT, "device-1"), Ok(()));
+    assert_eq!(admission.bootstrap(&live, VAULT, DEVICE_1), Ok(()));
 }
 
 /// A stand-in certificate for device `index`, and the enrolled device whose TLS fingerprint
@@ -197,9 +238,11 @@ fn certified_device(
 ) -> (rustls::pki_types::CertificateDer<'static>, EnrolledDevice) {
     let certificate = rustls::pki_types::CertificateDer::from(vec![index; 48]);
     let fingerprint = ganbaru_handoff::pairing::certificate_fingerprint(certificate.as_ref());
+    let tls_fingerprint = ganbaru_handoff::protocol::decode_certificate_fingerprint(&fingerprint)
+        .expect("fingerprint");
     let device = EnrolledDevice {
-        tls_fingerprint: ganbaru_handoff::protocol::decode_certificate_fingerprint(&fingerprint)
-            .expect("fingerprint"),
+        device_id: device_id_for_fingerprint(&tls_fingerprint).expect("device id"),
+        tls_fingerprint,
         held,
         ..device(index, false)
     };
@@ -250,7 +293,7 @@ fn coordinator_refuses_held_device_vault_material() {
         log_refusal(Ok(Some(admission.clone())), certificate, request)
     };
 
-    for request in vault_material_requests("device-2") {
+    for request in vault_material_requests(CERTIFIED_2) {
         assert_eq!(
             refusal(&held_certificate, &request),
             Some(MemberRefusal::Held),
@@ -259,17 +302,17 @@ fn coordinator_refuses_held_device_vault_material() {
     }
     // Sync stays open, since record exchange is how the contest reaches the device.
     assert_eq!(
-        refusal(&held_certificate, &sync_hello(VAULT, "device-2")),
+        refusal(&held_certificate, &sync_hello(VAULT, CERTIFIED_2)),
         None
     );
 
     // A device that is not held keeps its copy and person key.
-    for request in vault_material_requests("device-1") {
+    for request in vault_material_requests(CERTIFIED_1) {
         assert_eq!(refusal(&live_certificate, &request), None, "{request:?}");
     }
     // A device linked before its enrollment was sequenced is unknown to the log and keeps its
     // first copy and person key, and so does every device of a coordinator without a log.
-    for request in vault_material_requests("device-3") {
+    for request in vault_material_requests(CERTIFIED_3) {
         assert_eq!(refusal(&unknown_certificate, &request), None, "{request:?}");
         assert_eq!(
             log_refusal(Ok(None), &unknown_certificate, &request),
@@ -307,8 +350,8 @@ fn coordinator_passes_the_space_handshake_of_removed_and_unsequenced_devices() {
     };
 
     for (certificate, device_id, refusal) in [
-        (&removed_certificate, "device-2", MemberRefusal::Removed),
-        (&unknown_certificate, "device-3", MemberRefusal::Unknown),
+        (&removed_certificate, CERTIFIED_2, MemberRefusal::Removed),
+        (&unknown_certificate, CERTIFIED_3, MemberRefusal::Unknown),
     ] {
         // The handshake reaches the hub, which names the spaces that take record exchange.
         assert_eq!(
@@ -336,7 +379,7 @@ fn coordinator_passes_the_space_handshake_of_removed_and_unsequenced_devices() {
         log_refusal(
             Err("database is locked".to_string()),
             &removed_certificate,
-            &handshake("device-2")
+            &handshake(CERTIFIED_2)
         ),
         Some(MemberRefusal::Unavailable)
     );
@@ -358,9 +401,9 @@ async fn recheck_turns_a_removed_member_into_a_refusal() {
         let view = read.lock().expect("view").clone();
         Box::pin(async move { Ok(Some(MemberAdmission::new(VAULT, &view, &BTreeSet::new()))) })
     });
-    let member = member_stream_check(&source, &fingerprint, VAULT, "device-2");
+    let member = member_stream_check(&source, &fingerprint, VAULT, CERTIFIED_2);
     let download = || {
-        vault_material_requests("device-2")
+        vault_material_requests(CERTIFIED_2)
             .into_iter()
             .find(|request| matches!(request, ControlMessage::DownloadBundle { .. }))
             .expect("download request")
@@ -393,7 +436,7 @@ async fn recheck_turns_a_removed_member_into_a_refusal() {
     let stopped: MemberAdmissionSource = Arc::new(|| Box::pin(async { Ok(None) }));
     for source in [&unreadable, &stopped] {
         assert_eq!(
-            member_stream_check(source, &fingerprint, VAULT, "device-2")().await,
+            member_stream_check(source, &fingerprint, VAULT, CERTIFIED_2)().await,
             Ok(())
         );
         assert_eq!(
@@ -434,7 +477,7 @@ fn record_get(vault_id: &str, device_id: &str) -> ControlMessage {
 
 #[test]
 fn member_admission_serves_a_removed_device_record_exchange_only() {
-    let quarantined = BTreeSet::from(["device-3".to_string()]);
+    let quarantined = BTreeSet::from([DEVICE_3.to_string()]);
     let admission = MemberAdmission::new(
         VAULT,
         &view(vec![device(1, false), device(2, true), device(3, true)]),
@@ -443,19 +486,19 @@ fn member_admission_serves_a_removed_device_record_exchange_only() {
     let removed = fingerprint_hex(&[2; 32]);
 
     assert_eq!(
-        admission.request(&removed, &record_get(VAULT, "device-2")),
+        admission.request(&removed, &record_get(VAULT, DEVICE_2)),
         Ok(())
     );
     assert_eq!(
-        admission.request(&removed, &sync_hello(VAULT, "device-2")),
+        admission.request(&removed, &sync_hello(VAULT, DEVICE_2)),
         Err(MemberRefusal::Removed)
     );
     assert_eq!(
-        admission.request(&removed, &record_get(VAULT, "device-1")),
+        admission.request(&removed, &record_get(VAULT, DEVICE_1)),
         Err(MemberRefusal::DeviceMismatch)
     );
     assert_eq!(
-        admission.request(&fingerprint_hex(&[3; 32]), &record_get(VAULT, "device-3")),
+        admission.request(&fingerprint_hex(&[3; 32]), &record_get(VAULT, DEVICE_3)),
         Err(MemberRefusal::Quarantined)
     );
     assert!(
@@ -471,26 +514,26 @@ fn member_admission_refuses_requests_that_are_not_sync_or_name_another_device() 
     let fingerprint = fingerprint_hex(&[1; 32]);
 
     assert_eq!(
-        admission.request(&fingerprint, &sync_hello(VAULT, "device-1")),
+        admission.request(&fingerprint, &sync_hello(VAULT, DEVICE_1)),
         Ok(())
     );
     assert_eq!(
-        admission.request(&fingerprint, &sync_hello(VAULT, "device-4")),
+        admission.request(&fingerprint, &sync_hello(VAULT, DEVICE_4)),
         Err(MemberRefusal::DeviceMismatch)
     );
     assert_eq!(
-        admission.request(&fingerprint, &sync_hello("vault-other", "device-1")),
+        admission.request(&fingerprint, &sync_hello("vault-other", DEVICE_1)),
         Err(MemberRefusal::Unknown)
     );
     assert_eq!(
-        admission.request(&fingerprint_hex(&[6; 32]), &sync_hello(VAULT, "device-1")),
+        admission.request(&fingerprint_hex(&[6; 32]), &sync_hello(VAULT, DEVICE_1)),
         Err(MemberRefusal::Unknown)
     );
     for request in [
         ControlMessage::PersonKeyRequest {
             protocol_version: PROTOCOL_VERSION,
             vault_id: VAULT.to_string(),
-            device_id: "device-1".to_string(),
+            device_id: DEVICE_1.to_string(),
         },
         ControlMessage::ContactRequestStatus {
             protocol_version: PROTOCOL_VERSION,
@@ -515,13 +558,13 @@ fn only_the_anchor_listener_takes_proposals_and_no_member_listener_forwards() {
     let propose = ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
         space_id: SpaceId::personal(VAULT).to_hex(),
-        device_id: "device-2".to_string(),
+        device_id: DEVICE_2.to_string(),
         proposal: "proposal".to_string(),
     };
     let forward = ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
         space_id: SpaceId::personal(VAULT).to_hex(),
-        device_id: "device-2".to_string(),
+        device_id: DEVICE_2.to_string(),
         settled: Vec::new(),
     };
     let devices = || vec![device(1, false), device(2, false), device(3, false)];
@@ -529,8 +572,8 @@ fn only_the_anchor_listener_takes_proposals_and_no_member_listener_forwards() {
 
     // The log names device-1 as the anchor.
     let unnamed = MemberAdmission::new(VAULT, &view(devices()), &BTreeSet::new());
-    let member = unnamed.clone().served_by("device-3");
-    let anchor = unnamed.clone().served_by("device-1");
+    let member = unnamed.clone().served_by(DEVICE_3);
+    let anchor = unnamed.clone().served_by(DEVICE_1);
     assert!(!unnamed.takes_proposals());
     assert!(!member.takes_proposals());
     assert!(anchor.takes_proposals());
@@ -555,10 +598,10 @@ fn only_the_anchor_listener_takes_proposals_and_no_member_listener_forwards() {
     );
     // After a handover to device-3, its listener takes proposals and device-1's does not.
     let mut handed_over = view(devices());
-    handed_over.anchor_device_id = "device-3".to_string();
+    handed_over.anchor_device_id = DEVICE_3.to_string();
     let after = MemberAdmission::new(VAULT, &handed_over, &BTreeSet::new());
-    assert!(after.clone().served_by("device-3").takes_proposals());
-    assert!(!after.served_by("device-1").takes_proposals());
+    assert!(after.clone().served_by(DEVICE_3).takes_proposals());
+    assert!(!after.served_by(DEVICE_1).takes_proposals());
 }
 
 fn endpoint(last: u8) -> String {
@@ -574,20 +617,20 @@ fn peer_book_round_trips_and_keeps_the_newest_observation() {
 
     let minute = OBSERVATION_STEP_MS;
     let mut endpoints = book.endpoints().clone();
-    assert!(endpoints.observe("device-2", &[endpoint(20), endpoint(21)], 2 * minute));
-    assert!(!endpoints.observe("device-2", &[endpoint(20)], minute));
+    assert!(endpoints.observe(DEVICE_2, &[endpoint(20), endpoint(21)], 2 * minute));
+    assert!(!endpoints.observe(DEVICE_2, &[endpoint(20)], minute));
     // A newer hello within the step changes nothing, so repeated hellos write no file.
-    assert!(!endpoints.observe("device-2", &[endpoint(21)], 2 * minute + 1));
-    assert!(endpoints.observe("device-2", &[endpoint(21)], 3 * minute));
+    assert!(!endpoints.observe(DEVICE_2, &[endpoint(21)], 2 * minute + 1));
+    assert!(endpoints.observe(DEVICE_2, &[endpoint(21)], 3 * minute));
     assert!(!endpoints.observe("device 2", &[endpoint(22)], 4 * minute));
-    assert!(!endpoints.observe("device-3", &["8.8.8.8:43821".to_string()], 4 * minute));
+    assert!(!endpoints.observe(DEVICE_3, &["8.8.8.8:43821".to_string()], 4 * minute));
     assert!(endpoints.observe_reported(
         &[MemberEndpoint {
-            device_id: "device-3".to_string(),
+            device_id: DEVICE_3.to_string(),
             endpoint: endpoint(30),
             observed_ms: 2 * minute + 500,
         }],
-        &BTreeSet::from(["device-3".to_string()]),
+        &BTreeSet::from([DEVICE_3.to_string()]),
         5 * minute
     ));
     book.store(endpoints.clone()).expect("store");
@@ -595,7 +638,7 @@ fn peer_book_round_trips_and_keeps_the_newest_observation() {
     let reloaded = PeerBook::load(&path).expect("reload");
     assert_eq!(reloaded.endpoints(), &endpoints);
     assert_eq!(
-        reloaded.endpoints().endpoints("device-2"),
+        reloaded.endpoints().endpoints(DEVICE_2),
         vec![endpoint(21), endpoint(20)]
     );
     let reported: Vec<(String, u64)> = reloaded
@@ -614,8 +657,8 @@ fn peer_book_round_trips_and_keeps_the_newest_observation() {
     );
 
     let mut retained = reloaded.endpoints().clone();
-    assert!(retained.retain_members(&BTreeSet::from(["device-3".to_string()])));
-    assert_eq!(retained.devices(), BTreeSet::from(["device-3".to_string()]));
+    assert!(retained.retain_members(&BTreeSet::from([DEVICE_3.to_string()])));
+    assert_eq!(retained.devices(), BTreeSet::from([DEVICE_3.to_string()]));
 }
 
 #[test]
@@ -720,11 +763,8 @@ fn reported_endpoints_of_unknown_devices_never_evict_and_dial_after_first_hand_o
 fn peer_book_bounds_endpoints_per_member_and_in_total() {
     let mut endpoints = PeerEndpoints::default();
     let many: Vec<String> = (1..=20).map(endpoint).collect();
-    endpoints.observe("device-2", &many, 10);
-    assert_eq!(
-        endpoints.endpoints("device-2").len(),
-        MAX_ENDPOINTS_PER_PEER
-    );
+    endpoints.observe(DEVICE_2, &many, 10);
+    assert_eq!(endpoints.endpoints(DEVICE_2).len(), MAX_ENDPOINTS_PER_PEER);
     for index in 0..10u8 {
         let addresses: Vec<String> = (0..8u8)
             .map(|last| format!("10.0.{index}.{}:43821", last + 1))
@@ -755,20 +795,20 @@ fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
     assert!(PeerBook::load(&path).is_err());
     std::fs::write(
         &path,
-        br#"{"schemaVersion":2,"endpoints":[{"deviceId":"device-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
+        br#"{"schemaVersion":2,"endpoints":[{"deviceId":"book-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
     )
     .expect("write public endpoint");
     assert!(PeerBook::load(&path).is_err());
     let repeated = format!(
         r#"{{"schemaVersion":2,"endpoints":[{entry},{entry}]}}"#,
-        entry = r#"{"deviceId":"device-2","endpoint":"192.168.1.20:43821","observedMs":1,"firstHand":true}"#
+        entry = r#"{"deviceId":"book-2","endpoint":"192.168.1.20:43821","observedMs":1,"firstHand":true}"#
     );
     std::fs::write(&path, repeated).expect("write repeated");
     assert!(PeerBook::load(&path).is_err());
     let crowded: Vec<String> = (1..=9u8)
         .map(|last| {
             format!(
-                r#"{{"deviceId":"device-2","endpoint":"192.168.1.{last}:43821","observedMs":1,"firstHand":true}}"#
+                r#"{{"deviceId":"book-2","endpoint":"192.168.1.{last}:43821","observedMs":1,"firstHand":true}}"#
             )
         })
         .collect();
@@ -897,17 +937,17 @@ fn anchor_pin_follows_a_handover_and_round_trips() {
     let first = AnchorPin::follow(&path, VAULT, Some(&log))
         .expect("follow the founding anchor")
         .expect("the anchor is enrolled");
-    assert_eq!(first.device_id, "device-1");
+    assert_eq!(first.device_id, DEVICE_1);
     assert_eq!(first.certificate_fingerprint, fingerprint_hex(&[1; 32]));
     assert_eq!(AnchorPin::load(&path, VAULT).expect("load"), Some(first));
 
     // A handover in a later epoch moves the pin to the new anchor's enrollment.
     log.epoch = 2;
-    log.anchor_device_id = "device-2".to_string();
+    log.anchor_device_id = DEVICE_2.to_string();
     let moved = AnchorPin::follow(&path, VAULT, Some(&log))
         .expect("follow the handover")
         .expect("the new anchor is enrolled");
-    assert_eq!((moved.device_id.as_str(), moved.epoch), ("device-2", 2));
+    assert_eq!((moved.device_id.as_str(), moved.epoch), (DEVICE_2, 2));
     assert_eq!(moved.certificate_fingerprint, fingerprint_hex(&[2; 32]));
     // Without a readable log, the stored pin stands in.
     assert_eq!(
@@ -922,7 +962,7 @@ fn anchor_pin_the_log_contradicts_is_replaced_or_dropped() {
     let path = directory.path().join("anchor.json");
     let stale = AnchorPin {
         vault_id: VAULT.to_string(),
-        device_id: "device-1".to_string(),
+        device_id: DEVICE_1.to_string(),
         certificate_fingerprint: "f".repeat(64),
         epoch: 1,
     };
@@ -957,13 +997,12 @@ fn anchor_pin_refuses_damaged_files_and_follow_starts_over() {
     let fingerprint = "a".repeat(64);
     for damaged in [
         "not json".to_string(),
-        valid("device-1", &fingerprint, "another-vault"),
+        valid(DEVICE_1, &fingerprint, "another-vault"),
         valid("device 1", &fingerprint, VAULT),
-        valid("device-1", &"A".repeat(64), VAULT),
-        valid("device-1", &"a".repeat(63), VAULT),
-        valid("device-1", &fingerprint, VAULT)
-            .replace("\"schemaVersion\":1", "\"schemaVersion\":9"),
-        valid("device-1", &fingerprint, VAULT).replace('}', ",\"extra\":1}"),
+        valid(DEVICE_1, &"A".repeat(64), VAULT),
+        valid(DEVICE_1, &"a".repeat(63), VAULT),
+        valid(DEVICE_1, &fingerprint, VAULT).replace("\"schemaVersion\":1", "\"schemaVersion\":9"),
+        valid(DEVICE_1, &fingerprint, VAULT).replace('}', ",\"extra\":1}"),
         "x".repeat(MAX_ANCHOR_PIN_BYTES + 1),
     ] {
         std::fs::write(&path, &damaged).expect("write damaged pin");
@@ -971,7 +1010,7 @@ fn anchor_pin_refuses_damaged_files_and_follow_starts_over() {
         assert_eq!(AnchorPin::follow(&path, VAULT, None).expect("follow"), None);
         assert!(!path.exists());
     }
-    std::fs::write(&path, valid("device-1", &fingerprint, VAULT)).expect("write valid pin");
+    std::fs::write(&path, valid(DEVICE_1, &fingerprint, VAULT)).expect("write valid pin");
     assert_eq!(
         AnchorPin::load(&path, VAULT)
             .expect("load")

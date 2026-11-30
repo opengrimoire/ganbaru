@@ -124,7 +124,7 @@ async fn insert_joined(pool: &SqlitePool, id: SpaceId) {
         enroll_by_ms: NOW,
         status: JoinStatus::Joined {
             anchor: LogAnchor {
-                device_id: "anchor.desktop".to_string(),
+                device_id: "d-4e84x516pdbgm55ta12ddjtey1v8jvsg".to_string(),
                 tls_fingerprint: [7; 32],
             },
         },

@@ -16,7 +16,7 @@ use super::authorization::head;
 use super::block_on;
 use super::checkpoint::{merge_state_in, try_build};
 use super::containment::{acting, next_op, receive};
-use super::people::{admit, guest, join, propose, stop_sharing};
+use super::people::{admit, device_named, guest, join, propose, stop_sharing};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Replica, anchor_device_key, device_admin, person, quoted, rank, test_charter,
@@ -1403,7 +1403,7 @@ fn baseline_leaves_out_rows_of_other_people_and_agents_and_names_them_before_the
         let device = "guest-35.desktop";
         join(&mut anchor, &holder, device, 1).await;
         let mut editor = Replica::new(1, 235).await;
-        editor.act_as(&holder, [0x35; 32], device);
+        editor.act_as(&holder, [0x35; 32], &device_named(device));
         editor.pull(&mut anchor).await;
         editor.exec(&task_sql(GUEST_TASK, "Theirs", 2)).await;
         assert_eq!(editor.seal().await.unwrap().changes, 1);

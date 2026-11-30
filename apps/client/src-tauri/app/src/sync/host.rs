@@ -735,8 +735,7 @@ impl HeadlessHost {
     /// unless the process already loaded it. The host reads only the app config directory and
     /// the active vault it points at.
     pub(crate) fn open_with(config_dir: &Path, managers: &ProcessManagers) -> Result<Self, String> {
-        let device_id = crate::vault::ensure_device_id_in(config_dir)?;
-        managers.load_pairing(config_dir, device_id)?;
+        managers.load_pairing(config_dir)?;
         Ok(Self(Arc::new(HeadlessParts {
             config_dir: config_dir.to_path_buf(),
             pairing: managers.pairing().clone(),

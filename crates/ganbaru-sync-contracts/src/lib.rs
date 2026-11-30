@@ -24,6 +24,7 @@ pub mod codec;
 pub mod creator_key;
 pub mod crypto;
 pub mod device_certificate;
+pub mod device_id;
 pub mod device_root;
 pub mod hlc;
 pub mod ids;
@@ -66,6 +67,7 @@ pub use crypto::{
 pub use device_certificate::{
     DeviceCertificate, DeviceCertificateError, SignedDeviceCertificate, sign_device_certificate,
 };
+pub use device_id::{DeviceIdError, device_id_for_fingerprint};
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{

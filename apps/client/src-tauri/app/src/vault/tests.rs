@@ -677,3 +677,27 @@ async fn a_marker_without_the_data_fact_is_refused() {
     assert!(vault.open().await.is_err());
     assert!(read_vault_manifest(&vault.root).is_err());
 }
+
+#[test]
+fn the_device_id_derives_from_the_pairing_identity_and_outlives_unreadable_pairing_state() {
+    let root = unique_path("device-id");
+    fs::create_dir_all(&root).unwrap();
+    let device_id = ensure_device_id_in(&root).expect("mint device id");
+    assert_eq!(
+        ganbaru_handoff::pairing::ensure_device_identity(&root).expect("pairing identity"),
+        device_id
+    );
+
+    fs::write(root.join("vault-handoff.json"), b"unreadable").unwrap();
+    assert_eq!(
+        ensure_device_id_in(&root).expect("cached device id"),
+        device_id
+    );
+    record_device_id_in(&root, "device-replaced").expect("record device id");
+    assert_eq!(
+        ensure_device_id_in(&root).expect("recorded device id"),
+        "device-replaced"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

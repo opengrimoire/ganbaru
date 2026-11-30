@@ -416,7 +416,7 @@ export const vaultHandoff = {
   bundleRequestLimit:
     "Este dispositivo pidió la bóveda demasiadas veces en la última hora. Espera un rato y vuelve a intentarlo.",
   deviceKeyMissing:
-    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo y vuelve a vincularlo.",
+    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo, reinicia Ganbaru y vuelve a vincularlo.",
   deviceKeyUnavailable:
     "No se pudo leer la clave de vinculación de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
   linkingDisabled:

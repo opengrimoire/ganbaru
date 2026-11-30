@@ -62,8 +62,9 @@ impl ProcessManagers {
     /// already loaded it or turned linking off. A loaded state is kept: every write goes through
     /// it, so the file holds nothing newer. The linking key is kept in a sealed file, and key
     /// files found unsealed unlink the device; see
-    /// [`crate::sync::key_protection::remove_unprotected_keys`].
-    pub(crate) fn load_pairing(&self, config_dir: &Path, device_id: String) -> Result<(), String> {
+    /// [`crate::sync::key_protection::remove_unprotected_keys`]. The device id the pairing
+    /// identity settles on is recorded in app state before this returns.
+    pub(crate) fn load_pairing(&self, config_dir: &Path) -> Result<(), String> {
         let _loading = self.lock_loading()?;
         if self.pairing.is_loaded()? {
             return Ok(());
@@ -71,10 +72,10 @@ impl ProcessManagers {
         self.pairing.set_identity_key_store(Arc::new(
             crate::sync::key_protection::identity_key_store(config_dir, self.key_wrapper()),
         ))?;
-        self.pairing
-            .initialize(config_dir.to_path_buf(), device_id)?;
+        self.pairing.initialize(config_dir.to_path_buf())?;
         crate::sync::key_protection::remove_unprotected_keys(config_dir, &self.pairing);
-        Ok(())
+        let device_id = self.pairing.replace_lost_identity()?;
+        super::record_device_id_in(config_dir, &device_id)
     }
 
     fn lock_loading(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {

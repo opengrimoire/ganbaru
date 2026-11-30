@@ -162,7 +162,7 @@ fn a_member_enrolls_in_an_adopted_share_until_the_project_removes_them() {
             &bob,
             "the adopted folder's page reaching Bob",
             || async {
-                child_enrolls(alice, folder, BOB).await
+                child_enrolls(alice, folder, bob.id()).await
                     && holds(&bob, folder).await
                     && !joining(&bob, folder).await
                     && bob.device.count("notes_pages", "page-adopted").await == 1
@@ -186,7 +186,7 @@ fn a_member_enrolls_in_an_adopted_share_until_the_project_removes_them() {
         remove_bob(alice, &bob, project).await;
         settle_until(alice, &bob, "the adopted folder removing Bob", || async {
             !alice.access(folder, &bob_key).await.member
-                && child_removed(alice, folder, BOB).await
+                && child_removed(alice, folder, bob.id()).await
                 && alice.view(folder).await.pending_removal.is_none()
         })
         .await;
@@ -255,7 +255,7 @@ fn the_anchor_lists_and_admits_only_open_shares_the_project_adopted() {
                 "{case}"
             );
         }
-        assert!(!child_enrolls(alice, shares.apart.0, BOB).await);
+        assert!(!child_enrolls(alice, shares.apart.0, bob.id()).await);
 
         alice
             .device
@@ -301,7 +301,7 @@ fn an_adopted_share_with_its_own_list_gives_an_unlisted_member_nothing() {
         assert!(!holds(&bob, folder).await);
         assert!(!stores(&bob, folder), "Bob keeps no files of the share");
         assert_eq!(bob.device.count("notes_pages", "page-private").await, 0);
-        assert!(!child_enrolls(alice, folder, BOB).await);
+        assert!(!child_enrolls(alice, folder, bob.id()).await);
         let proposal = enrollment(
             &bob,
             &bob.device,

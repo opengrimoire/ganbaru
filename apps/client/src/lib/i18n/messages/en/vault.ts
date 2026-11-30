@@ -408,7 +408,7 @@ export const vaultHandoff = {
   bundleRequestLimit:
     "This device asked for the vault too many times in the last hour. Wait a while, then try again.",
   deviceKeyMissing:
-    "This device's linking key is missing from the system keyring. Unlink this device, then link it again.",
+    "This device's linking key is missing from the system keyring. Unlink this device, restart Ganbaru, then link it again.",
   deviceKeyUnavailable:
     "This device's linking key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
   linkingDisabled:

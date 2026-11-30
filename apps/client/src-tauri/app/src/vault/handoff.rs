@@ -231,16 +231,16 @@ fn initialize_linking<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Strin
         .path()
         .app_config_dir()
         .map_err(|error| format!("find app config directory: {error}"))?;
-    let device_id = super::ensure_device_id(app)?;
     // On mobile the managed manager is the process one, which a headless sync pass may have
     // loaded first.
     #[cfg(mobile)]
-    return super::process_managers::process_managers().load_pairing(&config_dir, device_id);
+    return super::process_managers::process_managers().load_pairing(&config_dir);
     #[cfg(desktop)]
     {
         let pairing = app.state::<PairingManager>();
         pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
-        pairing.initialize(config_dir, device_id)
+        let device_id = pairing.initialize(config_dir.clone())?;
+        super::record_device_id_in(&config_dir, &device_id)
     }
 }
 

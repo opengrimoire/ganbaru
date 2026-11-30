@@ -1,8 +1,8 @@
 //! Fork claims of the coordinator about the phone's writer: only signed proof retires it.
 
 use super::{
-    COORDINATOR_DEVICE, HubSpace, PASS_WAIT, PHONE_DEVICE, VAULT_ID, count_rows, hub_vault,
-    insert_note, phone_vault, serving_hub,
+    HubSpace, PASS_WAIT, VAULT_ID, count_rows, hub_vault, insert_note, installation_device,
+    phone_vault, serving_hub,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::status::{SyncErrorCode, SyncState};
@@ -39,12 +39,20 @@ async fn linked_phone(label: &str) -> LinkedPhone {
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new(label);
     let hub_registry = DatabasePoolRegistry::default();
-    let (hub_pool, mut hub_space) = hub_vault(hub_directory.path(), &hub_registry, &person).await;
+    let desktop_root = TestDirectory::new("headless-desktop");
+    let (hub_pool, mut hub_space) = hub_vault(
+        hub_directory.path(),
+        desktop_root.path(),
+        &hub_registry,
+        &person,
+    )
+    .await;
     let pair = LocalPair::start_with_hub_charter(
+        desktop_root,
         Some(serving_hub(
             hub_pool.clone(),
             hub_directory.path().join("assets"),
-            COORDINATOR_DEVICE,
+            &hub_space.coordinator,
         )),
         PinnedCharter {
             charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
@@ -58,7 +66,9 @@ async fn linked_phone(label: &str) -> LinkedPhone {
     let phone_key = ensure_device_key(&open_host(&config_dir), VAULT_ID)
         .await
         .expect("phone device key");
-    hub_space.enroll_phone(&hub_pool, phone_key).await;
+    hub_space
+        .enroll_phone(&hub_pool, &config_dir, phone_key)
+        .await;
     for label in ["the priming pass", "the linked pass"] {
         let pass = run_pass(&config_dir, label).await;
         assert_eq!(pass.status.state(), SyncState::Idle, "{:?}", pass.status);
@@ -107,9 +117,9 @@ fn recorded_writer(config_dir: &Path) -> String {
         .writer_id
 }
 
-async fn phone_writer_rows(pool: &SqlitePool) -> i64 {
+async fn phone_writer_rows(config_dir: &Path, pool: &SqlitePool) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM sync_writers WHERE device_id = ?")
-        .bind(PHONE_DEVICE)
+        .bind(installation_device(config_dir))
         .fetch_one(pool)
         .await
         .expect("count phone writers")
@@ -192,7 +202,7 @@ async fn unproven_fork_claim_keeps_the_writer_and_reports_it() {
     // holds no operation there.
     let raised =
         sqlx::query("UPDATE sync_writers SET stored_seq = stored_seq + 1 WHERE device_id = ?")
-            .bind(PHONE_DEVICE)
+            .bind(installation_device(&linked.config_dir))
             .execute(&linked.hub_pool)
             .await
             .expect("raise the claimed head")
@@ -217,7 +227,7 @@ async fn unproven_fork_claim_keeps_the_writer_and_reports_it() {
     }
     let (registry, pool) = linked.open_phone().await;
     assert_eq!(
-        phone_writer_rows(&pool).await,
+        phone_writer_rows(&linked.config_dir, &pool).await,
         1,
         "no successor writer was sealed"
     );
@@ -294,7 +304,7 @@ async fn refused_reseal_consumes_no_writer() {
         .execute(&pool)
         .await
         .expect("lower the applied head");
-    let writers = phone_writer_rows(&pool).await;
+    let writers = phone_writer_rows(&linked.config_dir, &pool).await;
     drop(pool);
     registry.close_all().await.expect("close phone pools");
 
@@ -311,7 +321,7 @@ async fn refused_reseal_consumes_no_writer() {
         writer_id,
         "a refused re-seal keeps the writer: {refused:?}"
     );
-    assert_eq!(phone_writer_rows(&pool).await, writers);
+    assert_eq!(phone_writer_rows(&linked.config_dir, &pool).await, writers);
     drop(pool);
     registry.close_all().await.expect("close phone pools");
     linked.close().await;

@@ -320,25 +320,31 @@ struct Device {
 }
 
 impl Device {
-    /// A device with a migrated vault that holds the test person identity.
-    async fn new(device_id: &str, dialer: Arc<dyn SyncDialer>) -> Self {
-        Self::with_person_key(device_id, dialer, true).await
+    /// A device with a migrated vault that holds the test person identity. `name` only labels
+    /// its directory.
+    async fn new(name: &str, dialer: Arc<dyn SyncDialer>) -> Self {
+        Self::with_person_key(name, dialer, true).await
     }
 
     /// A device with a migrated vault that holds the test person identity, and opens the
     /// person key when `holds_person_key`.
     async fn with_person_key(
-        device_id: &str,
+        name: &str,
         dialer: Arc<dyn SyncDialer>,
         holds_person_key: bool,
     ) -> Self {
-        Self::of_person(device_id, dialer, holds_person_key, PERSON_SEED, VAULT_ID).await
+        Self::of_person(name, dialer, holds_person_key, PERSON_SEED, VAULT_ID).await
+    }
+
+    /// The id the device's TLS certificate derives.
+    fn id(&self) -> &str {
+        &self.host.0.device_id
     }
 
     /// A device of the person `person_seed` derives, with a migrated vault `vault_id` that
     /// holds that person's identity, opening the person key when `holds_person_key`.
     async fn of_person(
-        device_id: &str,
+        name: &str,
         dialer: Arc<dyn SyncDialer>,
         holds_person_key: bool,
         person_seed: [u8; 32],
@@ -346,7 +352,7 @@ impl Device {
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "ganbaru-space-pass-{device_id}-{}-{}",
+            "ganbaru-space-pass-{name}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -354,12 +360,12 @@ impl Device {
         std::fs::create_dir_all(root.join("vault")).expect("create vault directory");
         std::fs::create_dir_all(root.join("config")).expect("create config directory");
         let pairing = PairingManager::default();
-        pairing
-            .initialize(root.join("config"), device_id.to_string())
+        let device_id = pairing
+            .initialize(root.join("config"))
             .expect("initialize pairing");
         let host = TestHost(Arc::new(HostParts {
             root,
-            device_id: device_id.to_string(),
+            device_id,
             pairing,
             pools: DatabasePoolRegistry::default(),
             keys: Arc::default(),
@@ -917,7 +923,7 @@ fn a_removed_space_stops() {
                 &ctx,
                 &admin,
                 &mut writer.local(),
-                MEMBER,
+                pair.member.id(),
                 crate::now_ms().expect("clock"),
             )
             .await
@@ -1032,13 +1038,13 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
     block_on(|| async {
         let (pair, one, _) = pair_with_three_spaces().await;
         let view = view_of(&pair.member, one.charter.space).await;
-        let linked: std::collections::BTreeSet<String> = [COORDINATOR.to_string()].into();
+        let linked: std::collections::BTreeSet<String> = [pair.coordinator.id().to_string()].into();
         // The coordinator is reached through its pin, and a device never links itself.
-        assert!(shared_anchors(std::slice::from_ref(&view), MEMBER, &linked).is_empty());
+        assert!(shared_anchors(std::slice::from_ref(&view), pair.member.id(), &linked).is_empty());
         assert!(
             shared_anchors(
                 std::slice::from_ref(&view),
-                COORDINATOR,
+                pair.coordinator.id(),
                 &Default::default()
             )
             .is_empty()
@@ -1046,35 +1052,46 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
         let anchor = view
             .devices
             .iter()
-            .find(|device| device.device_id == COORDINATOR)
+            .find(|device| device.device_id == pair.coordinator.id())
             .expect("the anchor is enrolled")
             .clone();
         let fingerprint = crate::peers::admission::fingerprint_hex(&anchor.tls_fingerprint);
         // An anchor that is not the coordinator is linked by the certificate the log enrolled.
         assert_eq!(
-            shared_anchors(std::slice::from_ref(&view), MEMBER, &Default::default()),
-            [(COORDINATOR.to_string(), fingerprint)].into()
+            shared_anchors(
+                std::slice::from_ref(&view),
+                pair.member.id(),
+                &Default::default()
+            ),
+            [(pair.coordinator.id().to_string(), fingerprint)].into()
         );
         // A removed anchor, a mobile anchor, and a space that removed this device link nobody.
         let mut removed = view.clone();
         for device in &mut removed.devices {
-            if device.device_id == COORDINATOR {
+            if device.device_id == pair.coordinator.id() {
                 device.removed_revision = Some(view.revision);
             }
         }
         let mut phone = view.clone();
         for device in &mut phone.devices {
-            if device.device_id == COORDINATOR {
+            if device.device_id == pair.coordinator.id() {
                 device.kind = ganbaru_sync_contracts::DeviceKind::Mobile;
             }
         }
         let mut gone = view.clone();
         for device in &mut gone.devices {
-            if device.device_id == MEMBER {
+            if device.device_id == pair.member.id() {
                 device.removed_revision = Some(view.revision);
             }
         }
-        assert!(shared_anchors(&[removed, phone, gone], MEMBER, &Default::default()).is_empty());
+        assert!(
+            shared_anchors(
+                &[removed, phone, gone],
+                pair.member.id(),
+                &Default::default()
+            )
+            .is_empty()
+        );
     });
 }
 
@@ -2066,7 +2083,7 @@ async fn hand_personal_anchor_to_member(pair: &Pair) {
     let promoted = pair
         .coordinator
         .runtime
-        .request_authority(AuthorityAction::Promote(MEMBER.to_string()))
+        .request_authority(AuthorityAction::Promote(pair.member.id().to_string()))
         .expect("request the promotion");
     pair.settle().await;
     assert!(matches!(
@@ -2099,25 +2116,25 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
         let space = one.charter.space;
         assert_eq!(
             view_of(&pair.coordinator, space).await.anchor_device_id,
-            COORDINATOR
+            pair.coordinator.id()
         );
         hand_personal_anchor_to_member(&pair).await;
         let personal = SpaceId::personal(VAULT_ID);
         assert_eq!(
             view_of(&pair.member, personal).await.anchor_device_id,
-            MEMBER
+            pair.member.id()
         );
         pair.settle().await;
         assert_eq!(
             view_of(&pair.coordinator, personal).await.anchor_device_id,
-            MEMBER
+            pair.member.id()
         );
         let mut followed = false;
         for _ in 0..SETTLE_ROUNDS {
             pair.coordinator.pass().await;
             pair.member.pass().await;
-            if view_of(&pair.coordinator, space).await.anchor_device_id == MEMBER
-                && view_of(&pair.member, space).await.anchor_device_id == MEMBER
+            if view_of(&pair.coordinator, space).await.anchor_device_id == pair.member.id()
+                && view_of(&pair.member, space).await.anchor_device_id == pair.member.id()
             {
                 followed = true;
                 break;
@@ -2135,8 +2152,12 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
             .expect("read admin key")
             .expect("space admin key");
         let view = view_of(&pair.member, space).await;
-        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
-        assert!(authority::is_admin(&view, COORDINATOR, &{
+        assert!(authority::is_admin(
+            &view,
+            pair.member.id(),
+            &admin.public_key()
+        ));
+        assert!(authority::is_admin(&view, pair.coordinator.id(), &{
             let keys = pair.coordinator.host.key_store().expect("key store");
             read_admin_key(keys.as_ref(), VAULT_ID, &space)
                 .expect("read admin key")
@@ -2219,14 +2240,14 @@ fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_sp
             "{answer:?}"
         );
         let personal = view_of(&pair.member, SpaceId::personal(VAULT_ID)).await;
-        assert_eq!(personal.anchor_device_id, MEMBER);
+        assert_eq!(personal.anchor_device_id, pair.member.id());
         for _ in 0..3 {
             pair.member.pass().await;
         }
         let view = view_of(&pair.member, space).await;
         assert_eq!(
             view.anchor_device_id,
-            MEMBER,
+            pair.member.id(),
             "{:?}",
             pair.member.runtime.space_statuses()
         );
@@ -2234,10 +2255,14 @@ fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_sp
         let admin = read_admin_key(member_keys.as_ref(), VAULT_ID, &space)
             .expect("read admin key")
             .expect("space admin key");
-        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
+        assert!(authority::is_admin(
+            &view,
+            pair.member.id(),
+            &admin.public_key()
+        ));
         // The kit removed the lost anchor from the space as well.
         assert!(view.devices.iter().any(|device| {
-            device.device_id == COORDINATOR && device.removed_revision.is_some()
+            device.device_id == pair.coordinator.id() && device.removed_revision.is_some()
         }));
         // The member still writes to the space its new anchor sequences.
         pair.member.add_task("one", "after-recovery", 3).await;
@@ -2562,7 +2587,7 @@ fn a_purge_interrupted_after_a_child_is_finished_from_the_parent() {
                         space: child,
                         person_key: personal.person_key,
                     },
-                    MEMBER,
+                    pair.member.id(),
                 )
                 .await
                 .expect("purge the child")

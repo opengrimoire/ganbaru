@@ -172,9 +172,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("create test directory");
         let manager = PairingManager::default();
-        manager
-            .initialize(root.clone(), format!("device-{label}"))
-            .expect("initialize device");
+        manager.initialize(root.clone()).expect("initialize device");
         let (_, identity) = manager.identity().expect("device identity");
         (root, identity.certificate)
     }

@@ -32,11 +32,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const PAIRING_STATE_FILE: &str = "vault-handoff.json";
-const PAIRING_STATE_SCHEMA_VERSION: u32 = 2;
+const PAIRING_STATE_SCHEMA_VERSION: u32 = 3;
 const STAGING_DIRECTORY: &str = "vault-handoff-staging";
 #[cfg(desktop)]
 const INVITATION_LIFETIME_MS: i64 = 3 * 60 * 1_000;
@@ -90,8 +90,8 @@ pub trait IdentityKeyStore: Send + Sync {
 pub const DEVICE_KEY_UNAVAILABLE_ERROR: &str =
     "this device's linking key could not be read from the system keyring";
 /// Error returned when a linked device's TLS key is gone from its key store. Unlinking lets the
-/// next use create a fresh identity, because no peer pins it anymore.
-pub const DEVICE_KEY_MISSING_ERROR: &str = "this device's linking key is missing from the system keyring; unlink this device and link it again";
+/// next start create a fresh identity, because no peer pins it anymore.
+pub const DEVICE_KEY_MISSING_ERROR: &str = "this device's linking key is missing from the system keyring; unlink this device, restart the app, and link it again";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -375,12 +375,12 @@ pub struct PairingManager {
 }
 
 impl PairingManager {
-    pub fn initialize(&self, app_config_dir: PathBuf, device_id: String) -> Result<(), String> {
-        validate_identifier("device id", &device_id)?;
-        fs::create_dir_all(&app_config_dir)
-            .map_err(|error| format!("create app config directory: {error}"))?;
-        let state_path = app_config_dir.join(PAIRING_STATE_FILE);
-        recover_private_state(&state_path)?;
+    /// Loads pairing state from `app_config_dir`, creating the TLS identity on first use, and
+    /// returns this device's id. The id derives from the TLS certificate, so an unlinked device
+    /// whose key is gone starts with a new one here and keeps it until the next start: nothing
+    /// that reads the id after startup can hold a replaced one.
+    pub fn initialize(&self, app_config_dir: PathBuf) -> Result<String, String> {
+        let state = load_or_create_state(&app_config_dir)?;
         let staging_root = app_config_dir.join(STAGING_DIRECTORY);
         // Staging holds whole-vault archives, so an existing directory with wider permissions
         // is tightened too. A file system that refuses the change still allows handoff.
@@ -390,31 +390,8 @@ impl PairingManager {
             eprintln!("could not make the handoff staging directory private: {error}");
         }
 
-        let state = if state_path.exists() {
-            let mut state = read_state(&state_path)?;
-            if quarantine_invalid_labels(&mut state) {
-                eprintln!("pairing state held invalid device labels; they were replaced");
-                persist_state(&state_path, &state)?;
-            }
-            state
-        } else {
-            let state = PairingState {
-                schema_version: PAIRING_STATE_SCHEMA_VERSION,
-                identity: create_identity(device_id.clone())?,
-                linked_peers: BTreeMap::new(),
-                revoked_peers: BTreeMap::new(),
-                role: LinkRole::Unlinked { reason: None },
-            };
-            persist_state(&state_path, &state)?;
-            state
-        };
-        validate_state(&state, &device_id)?;
-
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "pairing state lock is unavailable".to_string())?;
-        inner.state_path = Some(state_path);
+        let mut inner = self.lock()?;
+        inner.state_path = Some(app_config_dir.join(PAIRING_STATE_FILE));
         inner.staging_root = Some(staging_root);
         inner.state = Some(state);
         inner.disabled_reason = None;
@@ -425,7 +402,9 @@ impl PairingManager {
             inner.outgoing_bundles.clear();
         }
         drop(inner);
-        self.restore_outgoing_transfer(super::protocol::unix_time_ms())
+        let device_id = self.replace_lost_identity()?;
+        self.restore_outgoing_transfer(super::protocol::unix_time_ms())?;
+        Ok(device_id)
     }
 
     /// Turns linking off for this run after startup could not load or reconcile pairing state.
@@ -507,9 +486,9 @@ impl PairingManager {
                     validate_private_key(&key)?;
                     key
                 }
-                Ok(None) => return self.replace_lost_identity(&device_id),
+                Ok(None) => return Err(DEVICE_KEY_MISSING_ERROR.to_string()),
                 Err(error) if crate::key_wrap::is_key_protection_lost(&error) => {
-                    return self.replace_lost_identity(&device_id);
+                    return Err(DEVICE_KEY_MISSING_ERROR.to_string());
                 }
                 Err(error) => return Err(format!("{DEVICE_KEY_UNAVAILABLE_ERROR}: {error}")),
             },
@@ -572,39 +551,59 @@ impl PairingManager {
         }
     }
 
-    /// Creates a fresh identity after the stored key vanished or can never be opened again, but
-    /// only while no peer or coordinator pins the old certificate; otherwise the device must be
-    /// unlinked first.
-    fn replace_lost_identity(&self, device_id: &str) -> Result<(String, TlsIdentity), String> {
-        {
-            let mut inner = self.lock()?;
+    /// Creates a fresh identity, and with it a new device id, when the stored key vanished or can
+    /// never be opened again, and returns this device's id. A device whose certificate a peer or
+    /// coordinator pins keeps its identity until it is unlinked, and so does one whose key store
+    /// cannot answer now. Runs only while the app starts, before anything reads the id.
+    pub fn replace_lost_identity(&self) -> Result<String, String> {
+        let (device_id, store) = {
+            let inner = self.lock()?;
             let state = initialized_state(&inner)?;
-            if state.identity.device_id != device_id || state.identity.private_key.is_some() {
-                drop(inner);
-                return self.identity();
+            let device_id = state.identity.device_id.clone();
+            match inner.key_store.clone() {
+                Some(store)
+                    if inner.private_key.is_none()
+                        && state.identity.private_key.is_none()
+                        && !is_pinned(state) =>
+                {
+                    (device_id, store)
+                }
+                _ => return Ok(device_id),
             }
-            if !state.linked_peers.is_empty() || state.role.coordinator().is_some() {
-                return Err(DEVICE_KEY_MISSING_ERROR.to_string());
+        };
+        match store.read(&device_id) {
+            Ok(Some(key)) => {
+                // An unusable key is reported by `identity`, which refuses it too.
+                if validate_private_key(&key).is_ok() {
+                    self.lock()?.private_key = Some(key);
+                }
+                return Ok(device_id);
             }
-            // The old file can never be opened, and removing it clears the key store's record
-            // of a lost key, so a later failure on a relinked device is not read as that loss.
-            if let Some(store) = inner.key_store.as_ref()
-                && let Err(error) = store.remove(device_id)
-            {
-                eprintln!("remove the lost device linking key: {error}");
+            Ok(None) => {}
+            Err(error) if crate::key_wrap::is_key_protection_lost(&error) => {}
+            Err(error) => {
+                eprintln!("{DEVICE_KEY_UNAVAILABLE_ERROR}: {error}");
+                return Ok(device_id);
             }
-            let mut next = state.clone();
-            next.identity = create_identity(device_id.to_string())?;
-            let path = inner
-                .state_path
-                .clone()
-                .ok_or_else(|| "pairing state path is not initialized".to_string())?;
-            persist_state(&path, &next)?;
-            inner.state = Some(next);
-            #[cfg(desktop)]
-            inner.invitations.clear();
         }
-        self.identity()
+        // The old file can never be opened, and removing it clears the key store's record of a
+        // lost key, so a later failure on a relinked device is not read as that loss.
+        if let Err(error) = store.remove(&device_id) {
+            eprintln!("remove the lost device linking key: {error}");
+        }
+        let mut inner = self.lock()?;
+        let mut next = initialized_state(&inner)?.clone();
+        next.identity = create_identity()?;
+        let device_id = next.identity.device_id.clone();
+        let path = inner
+            .state_path
+            .clone()
+            .ok_or_else(|| "pairing state path is not initialized".to_string())?;
+        persist_state(&path, &next)?;
+        inner.state = Some(next);
+        #[cfg(desktop)]
+        inner.invitations.clear();
+        Ok(device_id)
     }
 
     pub fn linked_peers(&self) -> Result<Vec<LinkedPeer>, String> {
@@ -1110,7 +1109,60 @@ fn ensure_enrollment_target(
     }
 }
 
-fn create_identity(device_id: String) -> Result<StoredIdentity, String> {
+/// Serializes the first creation of a pairing state in this process, so two callers never mint
+/// two identities for one directory.
+static STATE_CREATION: Mutex<()> = Mutex::new(());
+
+/// This device's id in the app config directory `app_config_dir`, creating the TLS identity it
+/// derives from when none exists. It needs no manager and works while linking is disabled.
+pub fn ensure_device_identity(app_config_dir: &Path) -> Result<String, String> {
+    Ok(load_or_create_state(app_config_dir)?.identity.device_id)
+}
+
+/// The validated pairing state in `app_config_dir`, created with a fresh identity when absent.
+fn load_or_create_state(app_config_dir: &Path) -> Result<PairingState, String> {
+    let _creating = STATE_CREATION
+        .lock()
+        .map_err(|_| "pairing state creation lock is unavailable".to_string())?;
+    fs::create_dir_all(app_config_dir)
+        .map_err(|error| format!("create app config directory: {error}"))?;
+    let path = app_config_dir.join(PAIRING_STATE_FILE);
+    recover_private_state(&path)?;
+    let state = if path.exists() {
+        let mut state = read_state(&path)?;
+        if quarantine_invalid_labels(&mut state) {
+            eprintln!("pairing state held invalid device labels; they were replaced");
+            persist_state(&path, &state)?;
+        }
+        state
+    } else {
+        let state = PairingState {
+            schema_version: PAIRING_STATE_SCHEMA_VERSION,
+            identity: create_identity()?,
+            linked_peers: BTreeMap::new(),
+            revoked_peers: BTreeMap::new(),
+            role: LinkRole::Unlinked { reason: None },
+        };
+        persist_state(&path, &state)?;
+        state
+    };
+    validate_state(&state)?;
+    Ok(state)
+}
+
+/// The device id a DER TLS certificate stands for.
+fn device_id_of(certificate: &[u8]) -> Result<String, String> {
+    let fingerprint = ganbaru_sync_contracts::tls_fingerprint(certificate);
+    ganbaru_sync_contracts::device_id_for_fingerprint(&fingerprint)
+        .map_err(|error| format!("derive device id: {error}"))
+}
+
+/// Whether a linked device or a coordinator pins this device's certificate.
+fn is_pinned(state: &PairingState) -> bool {
+    !state.linked_peers.is_empty() || state.role.coordinator().is_some()
+}
+
+fn create_identity() -> Result<StoredIdentity, String> {
     let signing_key =
         KeyPair::generate().map_err(|error| format!("generate device key: {error}"))?;
     let mut params = CertificateParams::new(vec!["ganbaru-device.local".to_string()])
@@ -1122,7 +1174,7 @@ fn create_identity(device_id: String) -> Result<StoredIdentity, String> {
         .self_signed(&signing_key)
         .map_err(|error| format!("generate device certificate: {error}"))?;
     Ok(StoredIdentity {
-        device_id,
+        device_id: device_id_of(certificate.der().as_ref())?,
         certificate: base64::engine::general_purpose::STANDARD.encode(certificate.der().as_ref()),
         private_key: Some(
             base64::engine::general_purpose::STANDARD.encode(signing_key.serialize_der()),

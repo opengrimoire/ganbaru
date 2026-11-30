@@ -43,10 +43,6 @@ impl DataPaths {
         self.config().join("keys")
     }
 
-    pub fn device_id(&self) -> PathBuf {
-        self.config().join("device-id")
-    }
-
     /// The replica's vault folder, in the layout a desktop vault has.
     pub fn vault(&self) -> PathBuf {
         self.root.join("vault")

@@ -275,7 +275,7 @@ fn loses_link(
 /// goes, but only when it lost its linking key or the keys of a vault it is linked for. Then
 /// each lost vault alias loses that vault's key files and its platform key, and a
 /// lost linking key of a device that was linked loses its file, cached copy, and platform key;
-/// an unlinked device replaces its linking identity on the next read instead. Key files of other
+/// an unlinked device replaces its linking identity at the next start instead. Key files of other
 /// vaults stay. An active handoff keeps the device linked and its keys in place until it
 /// finishes; the next pass that fails to open a key tries again.
 #[cfg(any(mobile, test))]
@@ -572,9 +572,7 @@ mod tests {
         let plaintext = config.0.join("sync").join("device-key-vault-1.key");
         write(&plaintext, &[0x30, 0x51]);
         let managers = ProcessManagers::with_key_wrapper(Arc::new(TestKeyWrapper::default()));
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         assert!(!plaintext.exists());
         assert_eq!(managers.pairing().unlink_reason().expect("reason"), None);
     }
@@ -584,17 +582,15 @@ mod tests {
         let config = ConfigDirectory::new("linking");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, _) = managers.pairing().identity().expect("identity");
         let state = std::fs::read_to_string(config.0.join("vault-handoff.json")).expect("state");
         assert!(!state.contains("privateKey"));
-        let sealed = identity_key_store(&config.0, wrapper.clone()).path("device-phone");
+        let sealed = identity_key_store(&config.0, wrapper.clone()).path(&device_id);
         assert!(key_wrap::is_envelope(
             &std::fs::read(sealed).expect("sealed key")
         ));
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::linking_key_alias(&device_id)));
     }
 
     #[test]
@@ -602,10 +598,8 @@ mod tests {
         let config = ConfigDirectory::new("lost");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         let seal = |directory: &str, vault_id: &str, reference: &str| {
             let path = config
                 .0
@@ -627,7 +621,7 @@ mod tests {
         let extended = seal("sync", "vault-1-2", "device-root:vault-1-2");
         let lost = vec![
             key_wrap::vault_keys_alias("vault-1"),
-            key_wrap::linking_key_alias("device-phone"),
+            key_wrap::linking_key_alias(&device_id),
         ];
 
         recover_after_key_loss(&config.0, managers.pairing(), wrapper.as_ref(), &lost)
@@ -643,11 +637,11 @@ mod tests {
         assert!(wrapper.has_key(&key_wrap::vault_keys_alias("vault-12")));
         assert!(
             identity_key_store(&config.0, wrapper.clone())
-                .path("device-phone")
+                .path(&device_id)
                 .exists(),
             "an unlinked device replaces its own linking identity"
         );
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::linking_key_alias(&device_id)));
         let (_, kept) = managers.pairing().identity().expect("identity");
         assert_eq!(kept.certificate, original.certificate);
     }
@@ -657,9 +651,7 @@ mod tests {
         let config = ConfigDirectory::new("unavailable");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         let person = config.0.join("contacts").join("person-key-vault-1.key");
         key_wrap::write_protected_file(
             wrapper.as_ref(),
@@ -723,19 +715,21 @@ mod tests {
         let config = ConfigDirectory::new("replaced");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         wrapper
-            .forget(&key_wrap::linking_key_alias("device-phone"))
+            .forget(&key_wrap::linking_key_alias(&device_id))
             .expect("lose the linking key");
-        managers
-            .pairing()
-            .forget_cached_identity_key()
-            .expect("forget cached key");
-        let (_, replaced) = managers.pairing().identity().expect("replaced identity");
+        let managers = ProcessManagers::with_key_wrapper(wrapper);
+        managers.load_pairing(&config.0).expect("reload pairing");
+        let (replaced_id, replaced) = managers.pairing().identity().expect("replaced identity");
         assert_ne!(replaced.certificate, original.certificate);
+        assert_ne!(replaced_id, device_id);
+        assert_eq!(
+            crate::vault::ensure_device_id_in(&config.0).expect("device id"),
+            replaced_id,
+            "app state names the replacement"
+        );
         assert!(
             managers.key_protection().take_lost().is_empty(),
             "a relinked device must not read the replaced key as lost"

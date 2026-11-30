@@ -131,7 +131,7 @@ fn a_snapshot_with_two_shared_spaces_verifies_and_carries_forward() {
             &pair.member.host.active_database_path().expect("database"),
             &copy,
             &files,
-            MEMBER,
+            pair.member.id(),
             crate::now_ms().expect("clock"),
         )
         .await

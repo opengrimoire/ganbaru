@@ -133,7 +133,9 @@ pub(crate) fn ensure_device_id<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<
     ensure_device_id_in(&app_config_dir(app)?)
 }
 
-/// The device id stored in the app config directory `config_dir`, created on first use.
+/// The device id stored in the app config directory `config_dir`. The first use creates the
+/// pairing identity the id derives from, whether or not device linking is enabled. A stored id
+/// keeps serving local data when the pairing state is unreadable.
 pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
     // Most calls find the identity already stored; avoid cloning device state for an update.
     if let Some(device_id) = read_app_state_in(config_dir)?
@@ -143,11 +145,8 @@ pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
     {
         return Ok(device_id.clone());
     }
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| format!("create device id timestamp: {error}"))?
-        .as_nanos();
-    let candidate = format!("device-{timestamp:x}-{:x}", std::process::id());
+    // Minted outside the app state lock, because it writes the pairing state.
+    let minted = ganbaru_handoff::pairing::ensure_device_identity(config_dir)?;
     update_app_state_in(config_dir, |state| {
         if let Some(device_id) = state
             .device_id
@@ -156,8 +155,19 @@ pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
         {
             return Ok(device_id.clone());
         }
-        state.device_id = Some(candidate.clone());
-        Ok(candidate)
+        state.device_id = Some(minted.clone());
+        Ok(minted)
+    })
+}
+
+/// Stores the device id of the pairing identity as the one this installation uses.
+pub(crate) fn record_device_id_in(config_dir: &Path, device_id: &str) -> Result<(), String> {
+    if read_app_state_in(config_dir)?.device_id.as_deref() == Some(device_id) {
+        return Ok(());
+    }
+    update_app_state_in(config_dir, |state| {
+        state.device_id = Some(device_id.to_string());
+        Ok(())
     })
 }
 
